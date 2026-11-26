@@ -364,7 +364,9 @@ class AutoStreamEngine:
         return payload
 
     async def send_hydration(self, ws: Any, locale: str = "tr") -> None:
-        frame = json.dumps(
+        from app.utils.fast_json import dumps_str as fast_dumps_str
+
+        frame = fast_dumps_str(
             {
                 "type": "signal_hydration",
                 "server_ts_ms": int(time.time() * 1000),

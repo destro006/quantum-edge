@@ -132,17 +132,25 @@ class ScalpAnalyzer:
         entry_low = round(entry_mid - half_zone, dec)
         entry_high = round(entry_mid + half_zone, dec)
 
-        tp1_dist = max(sl_dist * 1.4, atr_val * 1.5)
+        tp1_dist = max(sl_dist * 1.60, atr_val * 1.5)
+        tp2_dist = max(sl_dist * 2.80, tp1_dist * 1.65)
+        tp3_dist = max(sl_dist * 3.80, tp2_dist * 1.35)
         if direction == "SELL":
             stop_loss = round(entry_mid + sl_dist, dec)
             tp1 = round(entry_mid - tp1_dist, dec)
-            tp2 = round(entry_mid - sl_dist * 2.2, dec)
-            tp3 = round(entry_mid - sl_dist * 3.0, dec)
+            tp2 = round(entry_mid - tp2_dist, dec)
+            tp3 = round(entry_mid - tp3_dist, dec)
         else:
             stop_loss = round(entry_mid - sl_dist, dec)
             tp1 = round(entry_mid + tp1_dist, dec)
-            tp2 = round(entry_mid + sl_dist * 2.2, dec)
-            tp3 = round(entry_mid + sl_dist * 3.0, dec)
+            tp2 = round(entry_mid + tp2_dist, dec)
+            tp3 = round(entry_mid + tp3_dist, dec)
+
+        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
+        planned_blended_rr = round(
+            0.35 * (abs(tp1 - entry_mid) / max(sl_dist, 1e-9)) + 0.65 * (abs(tp2 - entry_mid) / max(sl_dist, 1e-9)),
+            2,
+        )
 
         vwap_dist_atr = (entry_mid - vwap_now) / max(atr_val, 1e-9)
         ema9_dist_atr = (entry_mid - e9_now) / max(atr_val, 1e-9)
@@ -167,8 +175,9 @@ class ScalpAnalyzer:
         elif direction in ("BUY", "SELL") and (cost_info.veto_fee_erosion or tp1_dist < cost_info.total_cost_px * 8.0):
             direction = "NEUTRAL"
             htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
-
-        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
+        elif direction in ("BUY", "SELL") and (planned_blended_rr < 1.60 or rr_ratio < 1.60):
+            direction = "NEUTRAL"
+            htf_bias = f"R:R Geometri Reddi (Planlanan 1:{planned_blended_rr:.2f} < 1:1.60)"
 
         # Score calculation
         tech_score = 54.0
@@ -257,6 +266,7 @@ class ScalpAnalyzer:
                 "rsi": round(rsi_val, 1),
                 "rsi4": round(rsi4_val, 1),
                 "vwap_dist_atr": round(vwap_dist_atr, 2),
+                "planned_blended_rr": planned_blended_rr,
                 "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
                 "cost_vetoed": bool(cost_info.veto_fee_erosion),
                 "volume_ratio": vol["volume_ratio"],
@@ -310,6 +320,10 @@ class IntradayAnalyzer:
             atr_val=atr_15m,
             hold_hours=2.5,
         )
+        sl_dist_15m = max(abs(tick.price - res.stop_loss), 1e-9)
+        tp1_r_15m = abs(res.tp1 - tick.price) / sl_dist_15m
+        tp2_r_15m = abs(res.tp2 - tick.price) / sl_dist_15m
+        planned_blended_rr = round(0.35 * tp1_r_15m + 0.65 * tp2_r_15m, 2)
         if res.direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
             res.direction = "NEUTRAL"
             res.htf_bias = f"RSI(4) / Aşırı Alım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
@@ -322,6 +336,10 @@ class IntradayAnalyzer:
             res.direction = "NEUTRAL"
             res.htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
             res.technical_score = min(res.technical_score, 45.0)
+        elif res.direction in ("BUY", "SELL") and (planned_blended_rr < 1.60 or tp2_r_15m < 1.60):
+            res.direction = "NEUTRAL"
+            res.htf_bias = f"R:R Geometri Reddi (Planlanan 1:{planned_blended_rr:.2f} < 1:1.60)"
+            res.technical_score = min(res.technical_score, 46.0)
 
         res.style = "INTRADAY"
         res.engine_metrics = {
@@ -329,6 +347,7 @@ class IntradayAnalyzer:
             "style": "INTRADAY",
             "rsi4": round(rsi4_val, 1),
             "vwap_dist_atr": round(vwap_dist_atr, 2),
+            "planned_blended_rr": planned_blended_rr,
             "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
             "cost_vetoed": bool(cost_info.veto_fee_erosion),
         }

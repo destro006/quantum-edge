@@ -108,21 +108,30 @@ def classify_regime(adx_val: float, atr_ratio: float, chop_val: float) -> Regime
 
 
 def _fitness_score(m: ReplayMetrics, telemetry: list[dict[str, Any]]) -> float:
-    """Multi-Objective Fitness: Net Profit + PF + Expectancy minus Drawdown & Consecutive Loss penalties."""
+    """Multi-Objective Fitness: Post-Fee Net + PF + Realized R:R >= 1.60 minus Drawdown & Loss streaks."""
     if m.trades < 2:
         return -999.0
     max_consec = 0
     cur_consec = 0
+    wins_r: list[float] = []
+    losses_r: list[float] = []
     for t in telemetry:
-        if t.get("pnl_r", 0.0) <= 0:
+        pr = float(t.get("pnl_r", 0.0))
+        if pr <= 0:
             cur_consec += 1
             max_consec = max(max_consec, cur_consec)
+            if pr < 0:
+                losses_r.append(abs(pr))
         else:
             cur_consec = 0
+            wins_r.append(pr)
+    avg_rr = (sum(wins_r) / len(wins_r)) / max(sum(losses_r) / max(len(losses_r), 1), 0.1) if wins_r else 0.0
+    rr_bonus = max(-3.0, min(4.0, (avg_rr - 1.60) * 3.5))
     return (
         m.net_profit_pct * 1.6
         + min(m.profit_factor, 5.0) * 2.2
         + m.expectancy_r * 3.0
+        + rr_bonus
         - m.max_drawdown_pct * 1.8
         - max_consec * 0.6
     )
@@ -160,11 +169,11 @@ def optimize_pair_bayesian(
         def objective(trial: Any) -> float:
             cand = base_profile.model_copy(
                 update={
-                    "sl_atr_mult": round(trial.suggest_float("sl_atr_mult", 0.85, 1.65, step=0.05), 2),
-                    "tp_ext_mult": round(trial.suggest_float("tp_ext_mult", 1.00, 1.60, step=0.05), 2),
+                    "sl_atr_mult": round(trial.suggest_float("sl_atr_mult", 0.85, 1.55, step=0.05), 2),
+                    "tp_ext_mult": round(trial.suggest_float("tp_ext_mult", 1.05, 1.65, step=0.05), 2),
                     "trailing_enabled": trial.suggest_categorical("trailing_enabled", [True, False]),
-                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 1.0, 2.2, step=0.1), 2),
-                    "breakeven_trigger_r": round(trial.suggest_float("breakeven_trigger_r", 0.55, 1.25, step=0.05), 2),
+                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 1.80, 2.60, step=0.1), 2),
+                    "breakeven_trigger_r": round(trial.suggest_float("breakeven_trigger_r", 1.25, 1.65, step=0.05), 2),
                     "min_volume_ratio": round(trial.suggest_float("min_volume_ratio", 0.75, 1.35, step=0.05), 2),
                     "max_spread_mult": round(trial.suggest_float("max_spread_mult", 0.70, 1.10, step=0.05), 2),
                 }
@@ -215,9 +224,13 @@ def optimize_pair_bayesian(
     oos_after: ReplayMetrics = after_wf["oos_metrics"]
     train_after, _ = run_vectorized_replay(df_train, spec, cand_profile, style)
 
-    # Strict Absolute Profitability + Multi-Regime OOS Gate (never allow losing challengers into Shadow/Promotion)
+    # Strict Absolute Profitability + Asymmetric R:R >= 1.60 + Multi-Regime OOS Gate
     multi_ok = bool(after_wf["multi_regime_passed"]) if after_wf["folds"] >= 3 else True
-    dd_cap = min(12.0, max(oos_base.max_drawdown_pct + 0.25, 12.0) if oos_base.trades > 0 else 12.0)
+    oos_tel = after_wf.get("oos_telemetry", [])
+    win_r = [float(t.get("pnl_r", 0.0)) for t in oos_tel if float(t.get("pnl_r", 0.0)) > 0]
+    loss_r = [abs(float(t.get("pnl_r", 0.0))) for t in oos_tel if float(t.get("pnl_r", 0.0)) < 0]
+    oos_avg_rr = round((sum(win_r) / len(win_r)) / max(sum(loss_r) / max(len(loss_r), 1), 0.1), 2) if win_r else 0.0
+    dd_cap = min(10.0, max(oos_base.max_drawdown_pct + 0.25, 10.0) if oos_base.trades > 0 else 10.0)
     beats_champion = (
         oos_base.trades < 20
         or oos_base.net_profit_pct <= 0.0
@@ -228,7 +241,8 @@ def optimize_pair_bayesian(
         multi_ok
         and oos_after.trades >= 20
         and oos_after.net_profit_pct > 0.0
-        and oos_after.profit_factor >= 1.20
+        and oos_after.profit_factor >= 1.25
+        and oos_avg_rr >= 1.60
         and oos_after.net_roe_pct > 0.0
         and oos_after.max_drawdown_pct <= dd_cap
         and beats_champion
@@ -482,10 +496,14 @@ class QuantumMetaLearner:
                 self.last_post_mortem_tr = str(saved["last_post_mortem_tr"])
             self.scorecard.load_state(saved.get("forward_scorecard"))
             real_cost_model.load_calibration(saved.get("cost_calibration"))
-            if isinstance(saved.get("walk_forward_summary"), dict):
-                self.walk_forward_summary = saved["walk_forward_summary"]
-            if isinstance(saved.get("wf_pair_metrics"), dict):
-                self.wf_pair_metrics = saved["wf_pair_metrics"]
+            ws = saved.get("walk_forward_summary")
+            if isinstance(ws, dict) and ws.get("engine_schema") == "v3_rr160_safe5x":
+                self.walk_forward_summary = ws
+                if isinstance(saved.get("wf_pair_metrics"), dict):
+                    self.wf_pair_metrics = saved["wf_pair_metrics"]
+            else:
+                self.walk_forward_summary = {}
+                self.wf_pair_metrics = {}
         else:
             self.last_saved_at = await self.storage.save_brain_state(
                 brain_version=self.brain_version,
@@ -503,6 +521,10 @@ class QuantumMetaLearner:
             except Exception:
                 continue
 
+        if not await self.storage.has_migration("clean_reseed_v3_rr160"):
+            purged_cnt = await self.storage.purge_legacy_corrupt_seeds()
+            await self._seed_lessons_from_live_candles()
+            await self.storage.mark_migration("clean_reseed_v3_rr160", {"purged": purged_cnt})
         self.lessons_cache = await self.storage.load_lessons(limit=2000)
         if not self.lessons_cache and self.total_lessons == 0:
             await self._seed_lessons_from_live_candles()
@@ -925,9 +947,10 @@ class QuantumMetaLearner:
         """Run 1 ProcessPoolExecutor Zero-GIL Bayesian TPE + Rolling Walk-Forward + Live Shadow A/B pass."""
         async with event_loop_monitor.cpu_semaphore:
             async with self._lock:
+                priority_seed = [s for s in ("XAUUSD", "XAGUSD", "GBPUSD", "AUDUSD") if s in INSTRUMENTS and not self.pruner.is_quarantined(s)]
                 focus_first = [s for s in self.pruner.focus_set if s in INSTRUMENTS]
                 non_quar = [r["symbol"] for r in self.bandit.top_rankings() if not self.pruner.is_quarantined(r["symbol"])]
-                target_syms = symbols or list(dict.fromkeys(focus_first + non_quar))
+                target_syms = symbols or list(dict.fromkeys(focus_first + priority_seed + non_quar))
                 cost_cfg = asdict(real_cost_model.settings)
                 created_shadows = 0
                 for sym in target_syms[:max_pairs]:
@@ -1119,6 +1142,7 @@ class QuantumMetaLearner:
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
                 v_sum = await asyncio.to_thread(candle_vault.refresh_summary_sync)
                 self.walk_forward_summary = {
+                    "engine_schema": "v3_rr160_safe5x",
                     "run_at": _now_iso(),
                     "timeframe": timeframe,
                     "coverage_days": v_sum.get("coverage_days", 0.0),

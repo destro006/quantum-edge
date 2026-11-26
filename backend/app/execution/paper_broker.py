@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import time
 import uuid
 
+from app.config import settings
 from app.brain.cost_model import real_cost_model
 from app.services.perf_monitor import event_loop_monitor
 from app.database import get_db, get_setting, set_setting
@@ -20,11 +21,80 @@ from app.models import GuardrailsConfig, ManualOrderRequest, TradePosition
 
 
 class PaperBroker:
+    def __init__(self) -> None:
+        self._open_cache_db: str = ""
+        self._open_cache: list[TradePosition] | None = None
+        self._bal_cache_db: str = ""
+        self._bal_cache: dict[str, float] | None = None
+
+    def _invalidate_caches(self) -> None:
+        self._open_cache = None
+        self._bal_cache = None
+
     async def get_balance(self) -> dict[str, float]:
-        return await get_setting(
+        db_key = settings.database_path
+        if self._bal_cache is not None and self._bal_cache_db == db_key:
+            return dict(self._bal_cache)
+        bal = await get_setting(
             "paper_balance",
             {"equity": 100000.0, "starting_equity": 100000.0, "daily_pnl": 0.0},
         )
+        self._bal_cache_db = db_key
+        self._bal_cache = dict(bal)
+        return dict(bal)
+
+    async def sync_open_forward_count(self) -> int:
+        open_pos = await self.list_positions(status="OPEN")
+        try:
+            from app.brain.meta_learner import brain_service
+            brain_service.scorecard.set_open_forward_count(len(open_pos))
+        except Exception:
+            pass
+        return len(open_pos)
+
+    async def _record_forward_close(
+        self,
+        pos: TradePosition,
+        close_px: float,
+        pnl: float,
+        roe: float,
+        reason: str,
+        closed_iso: str,
+        remaining_open: int,
+    ) -> None:
+        try:
+            from app.brain.meta_learner import brain_service
+
+            risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
+            pnl_r = (close_px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - close_px) / risk_px
+            rr_target = abs(pos.tp2 - pos.entry_price) / risk_px
+            lesson = {
+                "id": f"paper-{pos.id}",
+                "symbol": pos.symbol,
+                "style": "INTRADAY",
+                "regime": brain_service.active_pair_regimes.get(pos.symbol, "LOW_VOL"),
+                "direction": pos.direction,
+                "leverage": pos.leverage,
+                "pnl_r": round(pnl_r, 3),
+                "gross_r": round(pnl_r, 3),
+                "pnl_pct": round(pnl_r * 0.5, 3),
+                "rr_target": round(rr_target, 2),
+                "roe_pct": roe,
+                "mfe_r": max(0.0, round(pnl_r, 2)),
+                "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
+                "utc_hour": datetime.now(timezone.utc).hour,
+                "htf_alignment": 1.0,
+                "close_reason": reason,
+                "outcome": 1 if pnl > 0 else 0,
+                "source": pos.broker,
+                "trade_source": "REAL_LIVE" if pos.broker != "PAPER" else "PAPER_LIVE_FORWARD",
+                "created_at": closed_iso,
+            }
+            brain_service.scorecard.set_open_forward_count(remaining_open)
+            brain_service.scorecard.record_trade(lesson)
+            await brain_service.record_closed_trade_lesson(lesson, untouched_forward=True)
+        except Exception:
+            pass
 
     async def get_guardrails(self) -> GuardrailsConfig:
         raw = await get_setting("guardrails", {})
@@ -58,6 +128,9 @@ class PaperBroker:
         return normalized
 
     async def list_positions(self, status: str | None = None) -> list[TradePosition]:
+        db_key = settings.database_path
+        if status == "OPEN" and self._open_cache is not None and self._open_cache_db == db_key:
+            return [p.model_copy() for p in self._open_cache]
         conn = await get_db()
         try:
             if status:
@@ -99,6 +172,9 @@ class PaperBroker:
                         roe_pct=float(r["roe_pct"]) if "roe_pct" in keys and r["roe_pct"] is not None else 0.0,
                     )
                 )
+            if status == "OPEN":
+                self._open_cache_db = db_key
+                self._open_cache = [p.model_copy() for p in out]
             return out
         finally:
             await conn.close()
@@ -300,6 +376,11 @@ class PaperBroker:
             await conn.commit()
         finally:
             await conn.close()
+        self._invalidate_caches()
+        try:
+            brain_service.scorecard.set_open_forward_count(len(open_pos) + 1)
+        except Exception:
+            pass
         event_loop_monitor.record_order_latency((time.perf_counter() - t_exec0) * 1000.0)
         return pos
 
@@ -311,6 +392,7 @@ class PaperBroker:
         balance = await self.get_balance()
         conn = await get_db()
         updated: list[TradePosition] = []
+        closed_events: list[tuple[TradePosition, float, float, float, str]] = []
         now = datetime.now(timezone.utc).isoformat()
         try:
             for pos in open_pos:
@@ -324,12 +406,15 @@ class PaperBroker:
                 hit_sl = (pos.direction == "BUY" and px <= pos.stop_loss) or (
                     pos.direction == "SELL" and px >= pos.stop_loss
                 )
+                hit_tp2 = (pos.direction == "BUY" and px >= pos.tp2) or (
+                    pos.direction == "SELL" and px <= pos.tp2
+                )
                 hit_tp3 = (pos.direction == "BUY" and px >= pos.tp3) or (
                     pos.direction == "SELL" and px <= pos.tp3
                 )
 
-                if hit_sl or hit_tp3:
-                    reason = "STOP_LOSS" if hit_sl else "TAKE_PROFIT_3"
+                if hit_sl or hit_tp2 or hit_tp3:
+                    reason = "STOP_LOSS" if hit_sl else ("TAKE_PROFIT_3" if hit_tp3 else "TAKE_PROFIT_2")
                     balance["equity"] = round(balance["equity"] + pnl, 2)
                     balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
                     await conn.execute(
@@ -339,38 +424,7 @@ class PaperBroker:
                         """,
                         (px, pnl, roe, reason, now, pos.id),
                     )
-                    try:
-                        from app.brain.meta_learner import brain_service
-
-                        risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
-                        pnl_r = (px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - px) / risk_px
-                        rr_target = abs(pos.tp2 - pos.entry_price) / risk_px
-                        await brain_service.record_closed_trade_lesson(
-                            {
-                                "id": f"paper-{pos.id}",
-                                "symbol": pos.symbol,
-                                "style": "INTRADAY",
-                                "regime": brain_service.active_pair_regimes.get(pos.symbol, "LOW_VOL"),
-                                "direction": pos.direction,
-                                "leverage": pos.leverage,
-                                "pnl_r": round(pnl_r, 3),
-                                "gross_r": round(pnl_r, 3),
-                                "pnl_pct": round(pnl_r, 3),
-                                "rr_target": round(rr_target, 2),
-                                "roe_pct": roe,
-                                "mfe_r": max(0.0, round(pnl_r, 2)),
-                                "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
-                                "utc_hour": datetime.now(timezone.utc).hour,
-                                "htf_alignment": 1.0,
-                                "outcome": 1 if pnl > 0 else 0,
-                                "source": pos.broker,
-                                "trade_source": "REAL_LIVE" if pos.broker != "PAPER" else "PAPER_LIVE_FORWARD",
-                                "created_at": now,
-                            },
-                            untouched_forward=True,
-                        )
-                    except Exception:
-                        pass
+                    closed_events.append((pos, px, pnl, roe, reason))
                 else:
                     pos.current_price = px
                     pos.unrealized_pnl = pnl
@@ -384,21 +438,32 @@ class PaperBroker:
         finally:
             await conn.close()
 
-        await set_setting("paper_balance", balance)
+        self._open_cache_db = settings.database_path
+        self._open_cache = [p.model_copy() for p in updated]
+        if closed_events:
+            await set_setting("paper_balance", balance)
+            self._bal_cache_db = settings.database_path
+            self._bal_cache = dict(balance)
+            for c_pos, c_px, c_pnl, c_roe, c_reason in closed_events:
+                await self._record_forward_close(c_pos, c_px, c_pnl, c_roe, c_reason, now, len(updated))
         return updated
 
     async def close_position(self, position_id: str, reason: str = "MANUAL_CLOSE") -> TradePosition | None:
         conn = await get_db()
+        closed_px = 0.0
+        pnl = 0.0
+        roe = 0.0
+        now = datetime.now(timezone.utc).isoformat()
         try:
             cur = await conn.execute("SELECT * FROM trades WHERE id = ?", (position_id,))
             row = await cur.fetchone()
             if not row or row["status"] == "CLOSED":
                 return None
+            closed_px = float(row["current_price"])
             pnl = float(row["unrealized_pnl"])
             keys = set(row.keys())
             margin = float(row["margin_used"]) if "margin_used" in keys and row["margin_used"] is not None else 0.0
             roe = compute_roe_pct(pnl, margin)
-            now = datetime.now(timezone.utc).isoformat()
             await conn.execute(
                 """
                 UPDATE trades SET status = 'CLOSED', realized_pnl = ?, unrealized_pnl = 0, roe_pct = ?,
@@ -414,9 +479,14 @@ class PaperBroker:
         balance["equity"] = round(balance["equity"] + pnl, 2)
         balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
         await set_setting("paper_balance", balance)
+        self._invalidate_caches()
 
         all_pos = await self.list_positions()
-        return next((p for p in all_pos if p.id == position_id), None)
+        remaining_open = sum(1 for p in all_pos if p.status == "OPEN")
+        closed_pos = next((p for p in all_pos if p.id == position_id), None)
+        if closed_pos is not None:
+            await self._record_forward_close(closed_pos, closed_px or closed_pos.current_price, pnl, roe, reason, now, remaining_open)
+        return closed_pos
 
 
 paper_broker = PaperBroker()

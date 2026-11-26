@@ -1,0 +1,7 @@
+# PERMANENT WORKFLOW RULE: STRICT BATCH-ONLY DEPLOYMENT
+
+- STRICTLY FORBIDDEN AFTER INDIVIDUAL PROMPTS: NEVER run `git push`, `railway up`, `fly deploy`, or `vercel --prod` automatically after completing a task or prompt.
+- Verify ALL changes 100% locally (`npm run build`, `tsc --noEmit`, Python tests/checks, optional local `git commit` only without pushing).
+- End every completed prompt with:
+  `✅ Yerel olarak tamamlandı (henüz sunucuya yüklenmedi). Sıradaki komutu bekliyorum — hepsi bitince tek seferde yayınlamak için "YÜKLE" yazın.`
+- SINGLE-SHOT DEPLOY TRIGGER: Push/deploy ONLY when the user explicitly writes "YÜKLE", "DEPLOY ET", or "CANLIYA AL" — then run one final full build check and push/deploy all accumulated changes in one single batch.

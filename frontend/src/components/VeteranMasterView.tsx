@@ -342,7 +342,7 @@ export function VeteranMasterView() {
               <div className="flex items-center justify-between">
                 <span className="text-muted font-sans">{isTr ? "Süre Hedefi" : "Duration"}</span>
                 <span className="text-ink">
-                  {scorecard.days_elapsed.toFixed(1)} / {scorecard.target_days} {isTr ? "Gün" : "Days"}
+                  {scorecard.days_elapsed.toFixed(2)} / {scorecard.target_days} {isTr ? "Gün" : "Days"}
                 </span>
               </div>
               <div className="h-1.5 rounded bg-elevated overflow-hidden">
@@ -356,7 +356,9 @@ export function VeteranMasterView() {
               <div className="flex items-center justify-between">
                 <span className="text-muted font-sans">{isTr ? "Örneklem Sayısı" : "Live Sample"}</span>
                 <span className="text-ink">
-                  {scorecard.total_trades} / {scorecard.target_trades} {isTr ? "Canlı İşlem" : "Trades"}
+                  {isTr
+                    ? `Açık: ${scorecard.open_trades ?? 0} | Kapanan: ${scorecard.total_trades} / ${scorecard.target_trades}`
+                    : `Open: ${scorecard.open_trades ?? 0} | Closed: ${scorecard.total_trades} / ${scorecard.target_trades}`}
                 </span>
               </div>
               <div className="h-1.5 rounded bg-elevated overflow-hidden">

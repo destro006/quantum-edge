@@ -26,14 +26,14 @@ class PairStyleProfile(BaseModel):
     symbol: str
     style: StyleType
     sl_atr_mult: float = Field(default=1.0, ge=0.80, le=1.75)
-    tp_ext_mult: float = Field(default=1.0, ge=1.0, le=1.75)
+    tp_ext_mult: float = Field(default=1.15, ge=1.0, le=1.85)
     trailing_enabled: bool = False
-    trailing_atr_mult: float = Field(default=1.4, ge=0.8, le=3.0)
+    trailing_atr_mult: float = Field(default=1.85, ge=0.8, le=3.0)
     blacklisted_utc_hours: list[int] = Field(default_factory=list)
     min_volume_ratio: float = Field(default=0.85, ge=0.5, le=2.0)
     max_spread_mult: float = Field(default=1.0, ge=0.5, le=1.2)
     news_blackout_min: int = Field(default=15, ge=5, le=60)
-    breakeven_trigger_r: float = Field(default=1.1, ge=0.4, le=1.6)
+    breakeven_trigger_r: float = Field(default=1.30, ge=0.4, le=1.8)
     version: int = 1
     updated_at: str = Field(default_factory=_now_iso)
 

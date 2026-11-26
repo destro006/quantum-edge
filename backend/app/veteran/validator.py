@@ -59,19 +59,19 @@ def run_vectorized_replay(
         e_fast = ema(df["close"], 9).to_numpy(dtype=float)
         e_slow = ema(df["close"], 21).to_numpy(dtype=float)
         base_sl_mult = 1.25
-        base_tp_mult = 2.20
+        base_tp_mult = 2.60
         min_gap = 4
     elif style_u == "SWING":
         e_fast = ema(df["close"], 20).to_numpy(dtype=float)
         e_slow = ema(df["close"], 50).to_numpy(dtype=float)
         base_sl_mult = 1.75
-        base_tp_mult = 2.8
+        base_tp_mult = 3.20
         min_gap = 8
     else:
         e_fast = ema(df["close"], 20).to_numpy(dtype=float)
         e_slow = ema(df["close"], 50).to_numpy(dtype=float)
         base_sl_mult = 1.35
-        base_tp_mult = 2.3
+        base_tp_mult = 2.85
         min_gap = 6
 
     vol_sma = pd.Series(vols).rolling(20, min_periods=1).mean().to_numpy(dtype=float)
@@ -156,9 +156,13 @@ def run_vectorized_replay(
                 # Crypto futures need >=0.62% SL so TP1 clears Binance 0.08% fee + slippage below 15% erosion cap
                 raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
 
-        tp_dist = raw_risk * base_tp_mult * profile.tp_ext_mult
+        tp_dist = max(raw_risk * 2.60, raw_risk * base_tp_mult * profile.tp_ext_mult)
         min_tp1_atr = 1.8 if style_u == "INTRADAY" else (1.5 if style_u == "SCALP" else 2.2)
-        tp1_dist = max(raw_risk * 1.4, local_atr * min_tp1_atr)
+        tp1_dist = max(raw_risk * 1.60, local_atr * min_tp1_atr)
+        planned_blended_rr = 0.35 * (tp1_dist / max(raw_risk, 1e-9)) + 0.65 * (tp_dist / max(raw_risk, 1e-9))
+        if planned_blended_rr < 1.60:
+            i += 1
+            continue
 
         if direction == "BUY":
             stop_px = entry_px - raw_risk
@@ -188,6 +192,10 @@ def run_vectorized_replay(
 
         cur_stop = stop_px
         be_armed = False
+        tp1_hit = False
+        partial_r = 0.0
+        be_trigger_r = max(1.25, float(profile.breakeven_trigger_r))
+        trail_atr_mult = max(1.80, float(profile.trailing_atr_mult))
         best_px = entry_px
         outcome = "TIMEOUT"
         exit_idx = min(n - 1, i + max_hold)
@@ -212,10 +220,14 @@ def run_vectorized_replay(
                     exit_idx = j
                     vol_spike_hit = is_spike
                     break
-                # 2. Check TP hit
+                # 1b. Take max 35% partial at TP1 (>= 1.6R), let 65% runner extend to TP2
+                if not tp1_hit and bh >= tp1_px:
+                    tp1_hit = True
+                    partial_r = 0.35 * (tp1_dist / max(raw_risk, 1e-9))
+                # 2. Check TP2 hit
                 if bh >= tp_px:
                     if profile.trailing_enabled:
-                        trail_floor = tp_px - bar_atr * max(0.8, profile.trailing_atr_mult * 0.75)
+                        trail_floor = tp_px - bar_atr * max(1.2, trail_atr_mult * 0.85)
                         cur_stop = max(cur_stop, trail_floor)
                         if j == min(n - 1, i + max_hold):
                             outcome = "TRAIL"
@@ -227,7 +239,7 @@ def run_vectorized_replay(
                         exit_px = tp_px
                         exit_idx = j
                         break
-                # 3. Update MFE/MAE & arm BE/Trail for NEXT bar with spread-clearing cushion
+                # 3. Delayed BE (>= 1.25R) & wide ATR trailing (> +1.50R, >= 1.8*ATR)
                 fav_r = (bh - entry_px) / raw_risk
                 adv_r = max(0.0, (entry_px - bl) / raw_risk)
                 if adv_r > max_adv_r:
@@ -235,11 +247,11 @@ def run_vectorized_replay(
                 if fav_r > max_fav_r:
                     max_fav_r = fav_r
                     best_px = bh
-                if not be_armed and fav_r >= profile.breakeven_trigger_r:
-                    cur_stop = max(cur_stop, entry_px + max(raw_risk * 0.12, spread_cost_px * 1.5))
+                if not be_armed and fav_r >= be_trigger_r:
+                    cur_stop = max(cur_stop, entry_px + max(raw_risk * 0.08, spread_cost_px * 1.5))
                     be_armed = True
-                if profile.trailing_enabled and fav_r >= 1.1:
-                    trail_stop = best_px - bar_atr * profile.trailing_atr_mult
+                if profile.trailing_enabled and fav_r >= 1.50:
+                    trail_stop = best_px - bar_atr * trail_atr_mult
                     cur_stop = max(cur_stop, trail_stop)
             else:
                 if bh >= cur_stop:
@@ -248,9 +260,12 @@ def run_vectorized_replay(
                     exit_idx = j
                     vol_spike_hit = is_spike
                     break
+                if not tp1_hit and bl <= tp1_px:
+                    tp1_hit = True
+                    partial_r = 0.35 * (tp1_dist / max(raw_risk, 1e-9))
                 if bl <= tp_px:
                     if profile.trailing_enabled:
-                        trail_floor = tp_px + bar_atr * max(0.8, profile.trailing_atr_mult * 0.75)
+                        trail_floor = tp_px + bar_atr * max(1.2, trail_atr_mult * 0.85)
                         cur_stop = min(cur_stop, trail_floor)
                         if j == min(n - 1, i + max_hold):
                             outcome = "TRAIL"
@@ -269,15 +284,16 @@ def run_vectorized_replay(
                 if fav_r > max_fav_r:
                     max_fav_r = fav_r
                     best_px = bl
-                if not be_armed and fav_r >= profile.breakeven_trigger_r:
-                    cur_stop = min(cur_stop, entry_px - max(raw_risk * 0.12, spread_cost_px * 1.5))
+                if not be_armed and fav_r >= be_trigger_r:
+                    cur_stop = min(cur_stop, entry_px - max(raw_risk * 0.08, spread_cost_px * 1.5))
                     be_armed = True
-                if profile.trailing_enabled and fav_r >= 1.1:
-                    trail_stop = best_px + bar_atr * profile.trailing_atr_mult
+                if profile.trailing_enabled and fav_r >= 1.50:
+                    trail_stop = best_px + bar_atr * trail_atr_mult
                     cur_stop = min(cur_stop, trail_stop)
 
         pnl_px = (exit_px - entry_px) if direction == "BUY" else (entry_px - exit_px)
-        gross_r = pnl_px / raw_risk
+        runner_r = pnl_px / raw_risk
+        gross_r = (partial_r + 0.65 * runner_r) if tp1_hit else runner_r
         pnl_r = gross_r - cost_info.cost_in_r
         # Standard 0.5% risk per trade sizing -> net_profit_pct contribution strictly distinct from pnl_r
         risk_pct_per_trade = 0.5

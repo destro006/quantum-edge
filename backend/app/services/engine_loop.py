@@ -18,6 +18,7 @@ from app.execution.paper_broker import paper_broker
 from app.market.feed import market_feed
 from app.market.indicators import build_indicator_series, candles_to_df
 from app.market.instruments import INSTRUMENTS, get_instrument
+from app.utils.fast_json import dumps_str as fast_dumps_str
 from app.models import (
     AlphaFilterConfig,
     AlphaOpportunity,
@@ -55,21 +56,21 @@ class WebSocketHub:
     async def broadcast(self, event_type: str, data: Any) -> None:
         if not self.clients:
             return
-        payload = json.dumps(
+        payload = fast_dumps_str(
             {
                 "type": event_type,
                 "server_ts_ms": int(time.time() * 1000),
                 "data": data,
             }
         )
-        dead: list[WebSocket] = []
-        for ws in list(self.clients):
-            try:
-                await ws.send_text(payload)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
+        clients = list(self.clients)
+        results = await asyncio.gather(
+            *(ws.send_text(payload) for ws in clients),
+            return_exceptions=True,
+        )
+        for ws, res in zip(clients, results):
+            if isinstance(res, BaseException):
+                self.disconnect(ws)
 
 
 ws_hub = WebSocketHub()
@@ -386,7 +387,6 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
 
     for item in analyses:
         sig = item.signal
-        await save_signal(sig)
         results.append(sig)
 
         # Alerts and auto-execution only fire on genuinely live quotes (not delayed / stale / disconnected)
@@ -400,14 +400,20 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                     "signal_alert",
                     {"signal": sig.model_dump(), "deliveries_count": len(deliveries)},
                 )
-                # Guarded Auto-Execution if enabled by user
+                # Guarded Auto-Execution if enabled by user (focus pairs only / never quarantined)
                 try:
                     guardrails = await paper_broker.get_guardrails()
-                    if guardrails.auto_execute_enabled and sig.direction in ("BUY", "SELL"):
+                    if (
+                        guardrails.auto_execute_enabled
+                        and sig.direction in ("BUY", "SELL")
+                        and not brain_service.pruner.is_quarantined(sig.symbol)
+                        and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(sig.symbol))
+                    ):
                         pos = await paper_broker.open_order(
                             ManualOrderRequest(
                                 symbol=sig.symbol,
                                 direction=sig.direction,
+                                entry_price=(sig.entry_low + sig.entry_high) / 2.0,
                                 stop_loss=sig.stop_loss,
                                 tp1=sig.tp1,
                                 tp2=sig.tp2,
@@ -423,6 +429,8 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                 except Exception:
                     pass
 
+    if results:
+        await save_signals_batch(results)
     return results
 
 

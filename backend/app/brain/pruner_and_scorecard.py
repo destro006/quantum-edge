@@ -39,7 +39,12 @@ class PairExpectancyPruner:
         for sym in INSTRUMENTS:
             rows = by_sym.get(sym, [])
             wf = (wf_metrics or {}).get(sym, {})
-            recent = rows[:20] if rows else []
+            # Never let legacy HISTORICAL_REPLAY seed rows quarantine a pair when live forward trades are separate
+            live_rows = [
+                r for r in rows
+                if normalize_trade_source(r.get("trade_source"), r.get("source")) in LIVE_FORWARD_SOURCES
+            ]
+            recent = (live_rows[:20] if live_rows else (rows[:20] if not wf else []))
             trades = len(recent)
 
             if trades > 0:
@@ -65,15 +70,14 @@ class PairExpectancyPruner:
                     else:
                         break
             else:
-                trades = int(wf.get("trades", 0))
-                win_rate = float(wf.get("win_rate_pct", 50.0))
-                post_pf = float(wf.get("profit_factor", 1.2))
-                pre_pf = float(wf.get("gross_profit_factor", post_pf))
-                avg_rr = float(wf.get("avg_rr", 1.8))
+                win_rate = float(wf.get("win_rate_pct", 0.0)) if wf else 0.0
+                post_pf = float(wf.get("profit_factor", 0.0)) if wf else 0.0
+                pre_pf = float(wf.get("gross_profit_factor", post_pf)) if wf else 0.0
+                avg_rr = float(wf.get("avg_rr", 0.0)) if wf else 0.0
                 stop_hunt_pct = 0.0
                 consec_losses = 0
 
-            # Ground Focus & Quarantine strictly on 126-Day Post-Fee Walk-Forward OOS evidence when present
+            # Ground Focus & Quarantine strictly on 126-Day Post-Fee Walk-Forward OOS + Live Forward truth
             wf_trades = int(wf.get("trades", 0)) if wf else 0
             wf_pf = float(wf.get("profit_factor", post_pf)) if wf else post_pf
             pos_folds = int(wf.get("positive_folds", 0)) if wf else 0
@@ -82,17 +86,20 @@ class PairExpectancyPruner:
             wf_dd = float(wf.get("max_drawdown_pct", 0.0)) if wf else 0.0
             if wf_trades > 0:
                 eff_pf = round(wf_pf, 2)
-                pre_pf = float(wf.get("gross_profit_factor", pre_pf))
+                pre_pf = float(wf.get("gross_profit_factor", wf.get("pre_fee_pf", pre_pf)))
                 win_rate = float(wf.get("win_rate_pct", win_rate))
                 if float(wf.get("avg_rr", 0.0)) > 0:
                     avg_rr = float(wf.get("avg_rr", avg_rr))
             else:
                 eff_pf = post_pf
 
+            live_bad = bool(len(live_rows) >= 6 and post_pf < 1.10) or bool(live_rows and consec_losses >= 4)
+            unit_bad = bool((not wf) and ((trades >= 6 and eff_pf < 1.10) or consec_losses >= 4))
             quarantined = bool(
                 (wf_trades >= 10 and (wf_pf < 1.05 or post_net <= 0.0))
-                or (trades >= 6 and post_pf < 1.10)
-                or consec_losses >= 4
+                or (wf and wf_trades < 10 and post_net <= 0.0)
+                or live_bad
+                or unit_bad
             )
             focus_eligible = (
                 bool(
@@ -169,10 +176,15 @@ class ForwardTestScorecard:
     def __init__(self) -> None:
         self.started_at: str = _now_iso()
         self.records: list[dict[str, Any]] = []
+        self.open_forward_trades: int = 0
+
+    def set_open_forward_count(self, count: int) -> None:
+        self.open_forward_trades = max(0, int(count))
 
     def reset(self) -> None:
         self.started_at = _now_iso()
         self.records = []
+        self.open_forward_trades = 0
 
     def export_state(self) -> dict[str, Any]:
         return {
@@ -235,6 +247,7 @@ class ForwardTestScorecard:
                 "started_at": self.started_at,
                 "days_elapsed": days_elapsed,
                 "target_days": int(self.TARGET_DAYS),
+                "open_trades": self.open_forward_trades,
                 "total_trades": 0,
                 "target_trades": self.TARGET_TRADES,
                 "win_rate_pct": 0.0,
@@ -310,6 +323,7 @@ class ForwardTestScorecard:
             "started_at": self.started_at,
             "days_elapsed": days_elapsed,
             "target_days": int(self.TARGET_DAYS),
+            "open_trades": self.open_forward_trades,
             "total_trades": total,
             "target_trades": self.TARGET_TRADES,
             "win_rate_pct": wr,

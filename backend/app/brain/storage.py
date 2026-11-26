@@ -16,6 +16,7 @@ import uuid
 import aiosqlite
 
 from app.config import settings
+from app.utils.fast_json import dumps_str as fast_dumps_str
 
 try:
     import asyncpg  # type: ignore
@@ -490,7 +491,7 @@ class BrainStorage:
             "total_promotions": int(total_promotions),
             "last_saved_at": now_iso,
         }
-        p_json = json.dumps(payload)
+        p_json = fast_dumps_str(payload)
 
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -562,7 +563,7 @@ class BrainStorage:
     ) -> None:
         t0 = time.perf_counter()
         now_iso = _now_iso()
-        p_json = json.dumps(payload)
+        p_json = fast_dumps_str(payload)
         champ_int = 1 if is_champion else 0
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -771,7 +772,7 @@ class BrainStorage:
     async def upsert_shadow_experiment(self, exp: dict[str, Any]) -> None:
         now_iso = _now_iso()
         t_source = normalize_trade_source(exp.get("trade_source"), "SHADOW_LIVE")
-        p_json = json.dumps({**exp, "trade_source": t_source})
+        p_json = fast_dumps_str({**exp, "trade_source": t_source})
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
@@ -868,7 +869,7 @@ class BrainStorage:
             "metrics": metrics or {},
             "created_at": _now_iso(),
         }
-        m_json = json.dumps(entry["metrics"])
+        m_json = fast_dumps_str(entry["metrics"])
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
@@ -1000,14 +1001,19 @@ class BrainStorage:
     async def run_maintenance_and_backup(self, now_dt: datetime | None = None) -> dict[str, Any]:
         """Run WAL checkpoint (TRUNCATE) + atomic daily rolling JSON snapshot off-loop keeping last 7 days."""
         import asyncio
+        from app.utils.fast_json import dumps_bytes as fast_dumps_bytes
 
-        if self._pool is None and self._sqlite_path:
-            conn = await self._sqlite_conn()
-            try:
-                await conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                await conn.commit()
-            finally:
-                await conn.close()
+        sqlite_target = self._sqlite_path if (self._pool is None and self._sqlite_path) else ""
+        if sqlite_target:
+            def _wal_ckpt_sync() -> None:
+                c = sqlite3.connect(sqlite_target, timeout=10.0)
+                try:
+                    c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                    c.commit()
+                finally:
+                    c.close()
+
+            await asyncio.to_thread(_wal_ckpt_sync)
 
         snap = await self.export_backup()
         bdir = self._backup_dir()
@@ -1017,7 +1023,7 @@ class BrainStorage:
             bdir.mkdir(parents=True, exist_ok=True)
             target = bdir / f"brain_backup_{day_str}.json"
             tmp = bdir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}_{day_str}.json"
-            tmp.write_text(json.dumps(snap, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+            tmp.write_bytes(fast_dumps_bytes(snap))
             os.replace(tmp, target)
             existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
             while len(existing) > 7:
@@ -1041,6 +1047,8 @@ class BrainStorage:
 
     async def migrate_sqlite_to_postgres_if_needed(self, sqlite_path: str | None = None) -> dict[str, Any]:
         """Idempotent zero-loss migration hook from local/volume SQLite WAL into PostgreSQL."""
+        import asyncio
+
         if self._pool is None:
             return {"migrated": False, "reason": "no_postgres_pool"}
 
@@ -1054,18 +1062,30 @@ class BrainStorage:
             if done:
                 return {"migrated": False, "reason": "already_migrated"}
 
-        sconn = sqlite3.connect(str(src_path), timeout=10.0)
-        sconn.row_factory = sqlite3.Row
+        def _read_sqlite_migration_sync() -> dict[str, Any]:
+            sconn = sqlite3.connect(str(src_path), timeout=10.0)
+            sconn.row_factory = sqlite3.Row
+            try:
+                return {
+                    "state_row": dict(sconn.execute("SELECT * FROM ai_brain_state WHERE id = 1").fetchone() or {}),
+                    "prof_rows": [dict(r) for r in sconn.execute("SELECT * FROM pair_rule_profiles").fetchall()],
+                    "lesson_rows": [dict(r) for r in sconn.execute("SELECT * FROM trade_lessons").fetchall()],
+                    "shadow_rows": [dict(r) for r in sconn.execute("SELECT * FROM shadow_experiments").fetchall()],
+                    "audit_rows": [dict(r) for r in sconn.execute("SELECT * FROM evolution_audit_log").fetchall()],
+                }
+            finally:
+                sconn.close()
+
         try:
-            state_row = sconn.execute("SELECT * FROM ai_brain_state WHERE id = 1").fetchone()
-            prof_rows = sconn.execute("SELECT * FROM pair_rule_profiles").fetchall()
-            lesson_rows = sconn.execute("SELECT * FROM trade_lessons").fetchall()
-            shadow_rows = sconn.execute("SELECT * FROM shadow_experiments").fetchall()
-            audit_rows = sconn.execute("SELECT * FROM evolution_audit_log").fetchall()
+            dump = await asyncio.to_thread(_read_sqlite_migration_sync)
         except Exception as exc:
-            sconn.close()
             return {"migrated": False, "reason": f"sqlite_read_error:{exc}"}
-        sconn.close()
+
+        state_row = dump["state_row"] or None
+        prof_rows = dump["prof_rows"]
+        lesson_rows = dump["lesson_rows"]
+        shadow_rows = dump["shadow_rows"]
+        audit_rows = dump["audit_rows"]
 
         async with self._pool.acquire() as pg:
             if state_row:
@@ -1220,6 +1240,63 @@ class BrainStorage:
                 """,
                 migration_key,
                 _now_iso(),
-                json.dumps(details),
+                fast_dumps_str(details),
             )
             return {"migrated": True, **details}
+
+    # ------------------------------------------------------------------ Schema Migrations & Clean Re-Seed
+    async def has_migration(self, key: str) -> bool:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT key FROM brain_migrations WHERE key = $1", key)
+                return row is not None
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT key FROM brain_migrations WHERE key = ?", (key,))
+            return (await cur.fetchone()) is not None
+        finally:
+            await conn.close()
+
+    async def mark_migration(self, key: str, details: dict[str, Any]) -> None:
+        now_iso = _now_iso()
+        d_json = fast_dumps_str(details)
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO brain_migrations (key, completed_at, details_json) VALUES ($1,$2,$3) ON CONFLICT (key) DO NOTHING",
+                    key,
+                    now_iso,
+                    d_json,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                "INSERT OR IGNORE INTO brain_migrations (key, completed_at, details_json) VALUES (?, ?, ?)",
+                (key, now_iso, d_json),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def purge_legacy_corrupt_seeds(self) -> int:
+        """Delete corrupted legacy REAL_CANDLE_SEED rows without touching brain_version or PAPER_LIVE_FORWARD rows."""
+        cond = (
+            "source = 'REAL_CANDLE_SEED' AND trade_source = 'HISTORICAL_REPLAY' AND ("
+            "(ABS(spread_ratio - 0.35) < 1e-6 AND ABS(htf_alignment - 1.0) < 1e-6) "
+            "OR leverage > 5.0 OR ABS(pnl_r - pnl_pct) < 1e-6)"
+        )
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(f"DELETE FROM trade_lessons WHERE {cond}")
+                try:
+                    return int(str(res).split()[-1])
+                except Exception:
+                    return 0
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(f"DELETE FROM trade_lessons WHERE {cond}")
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
+        finally:
+            await conn.close()

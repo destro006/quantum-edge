@@ -67,7 +67,15 @@ class VeteranMasterService:
             self.total_rejected = int(raw.get("total_rejected", 0))
             self.total_rollbacks = int(raw.get("total_rollbacks", 0))
             self.last_audit_at = raw.get("last_audit_at")
-            self.last_blind_replay = raw.get("last_blind_replay")
+            cached_blind = raw.get("last_blind_replay")
+            if (
+                isinstance(cached_blind, dict)
+                and cached_blind.get("engine_schema") == "v3_rr160_safe5x"
+                and float(cached_blind.get("avg_leverage", 0.0)) <= 5.0
+            ):
+                self.last_blind_replay = cached_blind
+            else:
+                self.last_blind_replay = None
             for p_raw in raw.get("profiles", []):
                 p = PairStyleProfile.model_validate(p_raw)
                 self.profiles[(p.symbol, p.style)] = p
@@ -288,6 +296,7 @@ class VeteranMasterService:
 
         count = max(len(replayed_pairs), 1)
         summary = {
+            "engine_schema": "v3_rr160_safe5x",
             "run_at": datetime.now(timezone.utc).isoformat(),
             "pairs_replayed": len(replayed_pairs),
             "fixes_deployed": fixes_deployed,
@@ -359,7 +368,7 @@ class VeteranMasterService:
         try:
             from app.services.audit_report import write_all_reports
 
-            write_all_reports()
+            await asyncio.to_thread(write_all_reports)
         except Exception:
             pass
         await self._broadcast_update()
@@ -384,7 +393,7 @@ class VeteranMasterService:
         try:
             from app.services.audit_report import write_all_reports
 
-            write_all_reports()
+            await asyncio.to_thread(write_all_reports)
         except Exception:
             pass
         await self._broadcast_update()

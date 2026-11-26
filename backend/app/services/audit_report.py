@@ -88,7 +88,7 @@ def generate_performance_report_text() -> str:
     after_wr = float(replay.get("after_avg_win_rate_pct", 0.0))
     before_wr = float(replay.get("before_avg_win_rate_pct", PHASE1_BASELINE["before_wr"]))
     after_roe = float(replay.get("after_net_roe_pct", 0.0))
-    avg_lev = float(replay.get("avg_leverage", 20.0))
+    avg_lev = float(replay.get("avg_leverage", 5.0))
     pfs = [float(p.get("after", {}).get("profit_factor", 0.0)) for p in replay.get("pairs", []) if p.get("after", {}).get("trades", 0) > 0]
     avg_pf = round(sum(pfs) / max(len(pfs), 1), 2) if pfs else 0.0
 
@@ -217,8 +217,8 @@ def generate_performance_report_text() -> str:
             "6. 14 GÜNLÜK CANLI İLERİ TEST & CANLIYA GEÇİŞ HAZIRLIK RAPORU",
             "------------------------------------------------------------------------------------------",
             "  • Veri Kaynağı Kısıtı       : Yalnızca PAPER_LIVE_FORWARD ve REAL_LIVE (%0 Replay Bulaşması)",
-            f"  • Geçen Süre                : {sc.get('days_elapsed', 0.0):.1f} / {sc.get('target_days', 14)} Gün",
-            f"  • Dokunulmamış Canlı İşlem  : {sc.get('total_trades', 0)} / {sc.get('target_trades', 200)} İşlem",
+            f"  • Geçen Süre                : {sc.get('days_elapsed', 0.0):.2f} / {sc.get('target_days', 14)} Gün",
+            f"  • Açık / Kapanan Canlı İşlem: Açık Canlı Test Pozisyonu: {sc.get('open_trades', 0)} | Kapanan: {sc.get('total_trades', 0)} / {sc.get('target_trades', 200)} İşlem",
             f"  • Canlı Başarı Oranı / R:R  : %{sc.get('win_rate_pct', 0.0):.1f} (Hedef %52–65) | Ort. R:R 1:{sc.get('avg_rr', 0.0):.2f} (Hedef >= 1:1.60)",
             f"  • Canlı Net Kâr Faktörü     : PF {sc.get('net_profit_factor', 0.0):.2f} (Hedef >= 1.40) | Brüt PF {sc.get('gross_profit_factor', 0.0):.2f}",
             f"  • Canlı Maks. Düşüş (DD)    : %{sc.get('max_drawdown_pct', 0.0):.2f} (Sınır < %10.00)",
@@ -272,7 +272,7 @@ def generate_audit_report_text() -> str:
     after_wr = float(replay.get("after_avg_win_rate_pct", 0.0))
     before_wr = float(replay.get("before_avg_win_rate_pct", PHASE1_BASELINE["before_wr"]))
     after_roe = float(replay.get("after_net_roe_pct", 0.0))
-    avg_lev = float(replay.get("avg_leverage", 20.0))
+    avg_lev = float(replay.get("avg_leverage", 5.0))
 
     lines: list[str] = [
         "================================================================================",

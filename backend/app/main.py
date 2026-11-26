@@ -94,6 +94,7 @@ async def lifespan(_app: FastAPI):
     await quant_pool.start()
     # Hydrate 24/7 Persistent AI Brain BEFORE seeding signals (zero reset across deploys/restarts)
     await brain_service.initialize()
+    await paper_broker.sync_open_forward_count()
     # Load Veteran Master profiles & run quick startup self-diagnosis before seeding signals
     await veteran_service.load()
     if not veteran_service.receipts:

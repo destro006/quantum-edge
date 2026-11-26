@@ -836,6 +836,7 @@ export interface ForwardTestScorecard {
   started_at: string;
   days_elapsed: number;
   target_days: number;
+  open_trades?: number;
   total_trades: number;
   target_trades: number;
   win_rate_pct: number;
