@@ -56,9 +56,22 @@ export default function HomePage() {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let alertRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let tickFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    let bootstrapRetryTimer: ReturnType<typeof setInterval> | null = null;
     let rafId: number | null = null;
     let pendingTickBatch: Parameters<typeof applyTickBatch>[0] | null = null;
     let alive = true;
+
+    bootstrapRetryTimer = setInterval(() => {
+      if (!alive) return;
+      if (useTerminalStore.getState().instruments.length > 0) {
+        if (bootstrapRetryTimer) {
+          clearInterval(bootstrapRetryTimer);
+          bootstrapRetryTimer = null;
+        }
+        return;
+      }
+      void bootstrap();
+    }, 4000);
 
     const flushPendingTicks = () => {
       if (!pendingTickBatch || !alive) return;
@@ -72,7 +85,12 @@ export default function HomePage() {
     const connect = () => {
       if (!alive) return;
       ws = new WebSocket(getWsBase());
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        setWsConnected(true);
+        if (useTerminalStore.getState().instruments.length === 0) {
+          void bootstrap();
+        }
+      };
       ws.onclose = () => {
         setWsConnected(false);
         if (alive) {
@@ -122,6 +140,7 @@ export default function HomePage() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
       if (tickFlushTimer) clearTimeout(tickFlushTimer);
+      if (bootstrapRetryTimer) clearInterval(bootstrapRetryTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       ws?.close();
     };
