@@ -152,6 +152,7 @@ interface TerminalState {
   setBrainState: (state: BrainStateResponse) => void;
   fetchPerfMetrics: () => Promise<void>;
   triggerBrainEvolution: () => Promise<void>;
+  runWalkForwardSuite: () => Promise<void>;
   restoreBrainJson: (payload: Record<string, unknown>) => Promise<void>;
   setVeteranLocale: (loc: "tr" | "en") => void;
   setSelectedLeverage: (lev: LeverageChoice) => void;
@@ -831,6 +832,28 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     } catch (err) {
       set({ brainBusy: false });
       get().showToast(`Beyin evrim hatası: ${(err as Error).message}`, "err");
+    }
+  },
+  runWalkForwardSuite: async () => {
+    set({ brainBusy: true });
+    try {
+      const res = await api.post<{
+        walk_forward: {
+          pairs_evaluated: number;
+          post_fee_net_profit_pct: number;
+          avg_post_fee_pf: number;
+          multi_regime_passed_pairs: number;
+        };
+        state: BrainStateResponse;
+      }>("/api/brain/walk-forward");
+      set({ brainState: res.state, brainBusy: false });
+      get().showToast(
+        `30–90G Walk-Forward (${res.walk_forward.pairs_evaluated} parite): Komisyon sonrası ${res.walk_forward.post_fee_net_profit_pct >= 0 ? "+" : ""}${res.walk_forward.post_fee_net_profit_pct.toFixed(1)}% | PF ${res.walk_forward.avg_post_fee_pf.toFixed(2)}`,
+        res.walk_forward.post_fee_net_profit_pct >= 0 ? "ok" : "warn"
+      );
+    } catch (err) {
+      set({ brainBusy: false });
+      get().showToast(`Walk-Forward hatası: ${(err as Error).message}`, "err");
     }
   },
   restoreBrainJson: async (payload) => {

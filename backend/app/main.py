@@ -417,6 +417,29 @@ async def api_brain_evolve() -> dict[str, Any]:
     return res
 
 
+@app.post("/api/brain/walk-forward")
+async def api_brain_walk_forward() -> dict[str, Any]:
+    res = await brain_service.run_walk_forward_suite(sync_vault=True, timeframe="15m")
+    await ws_hub.broadcast("brain_update", res["state"])
+    return res
+
+
+@app.post("/api/brain/scorecard/reset")
+async def api_brain_scorecard_reset() -> dict[str, Any]:
+    brain_service.scorecard.reset()
+    await brain_service.storage.save_brain_state(
+        brain_version=brain_service.brain_version,
+        cumulative_profit_gain=brain_service.cumulative_profit_gain,
+        total_lessons=brain_service.total_lessons,
+        active_champion_id=brain_service.active_champion_id,
+        total_promotions=brain_service.total_promotions,
+        extra_payload=brain_service._extra_state_payload(),
+    )
+    state = brain_service.build_brain_state()
+    await ws_hub.broadcast("brain_update", state)
+    return state
+
+
 @app.get("/api/brain/backup")
 async def api_brain_backup() -> dict[str, Any]:
     return await brain_service.storage.export_backup()

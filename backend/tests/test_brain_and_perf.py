@@ -200,7 +200,8 @@ async def test_legacy_3_position_cap_auto_migrates_to_unlimited(tmp_path, monkey
     conn = await get_db()
     await conn.close()
 
-    # 2. SignalValidityGuard: chased entry, V-reversal & TTL expiration
+
+def test_validity_guard_and_scalp_trend_lock():
     spec = get_instrument("BTC/USDT")
     tick = _make_test_tick(spec, 61000.0)
     strat = StrategyResult(
@@ -210,9 +211,9 @@ async def test_legacy_3_position_cap_auto_migrates_to_unlimited(tmp_path, monkey
         entry_low=60950.0,
         entry_high=61050.0,
         stop_loss=60750.0,
-        tp1=61450.0,
-        tp2=61850.0,
-        tp3=62300.0,
+        tp1=61800.0,
+        tp2=62200.0,
+        tp3=62700.0,
         rr_ratio=2.8,
         pattern_name="Volatility Squeeze Breakout",
         timeframe="5M",
@@ -221,7 +222,7 @@ async def test_legacy_3_position_cap_auto_migrates_to_unlimited(tmp_path, monkey
         style="SCALP",
     )
     sig = confluence_scorer.evaluate(spec, strat, tick, 0.4, "Bullish", "Local")
-    assert SignalValidityGuard.is_valid(sig, 61200.0, "LIVE", atr_val=150.0) == (False, "CHASED_ENTRY_MISSED")
+    assert SignalValidityGuard.is_valid(sig, 61250.0, "LIVE", atr_val=150.0) == (False, "CHASED_ENTRY_MISSED")
     assert SignalValidityGuard.is_valid(sig, 60760.0, "LIVE", atr_val=150.0) == (True, None)
 
     old_ts = (datetime.now(timezone.utc) - timedelta(minutes=25)).isoformat()
@@ -230,7 +231,7 @@ async def test_legacy_3_position_cap_auto_migrates_to_unlimited(tmp_path, monkey
         expired_sig, 61000.0, "LIVE", atr_val=150.0, now_ts=time.time()
     ) == (False, "SIGNAL_TTL_EXPIRED")
 
-    # 3. Strict Hard Trend-Lock in ScalpAnalyzer when 15m vs 1H conflict
+    # Strict Hard Trend-Lock in ScalpAnalyzer when 15m vs 1H conflict
     up_bars = _make_test_bars(spec, tf_sec=300, count=120, drift_pct=0.0012)
     dn_bars = _make_test_bars(spec, tf_sec=3600, count=120, drift_pct=-0.0012)
     res_mixed = scalp_analyzer.analyze(
@@ -243,6 +244,90 @@ async def test_legacy_3_position_cap_auto_migrates_to_unlimited(tmp_path, monkey
     assert res_mixed.direction == "NEUTRAL"
 
 
+@pytest.mark.asyncio
+async def test_institutional_cost_model_walk_forward_pruner_scorecard_and_live_ramp(tmp_path, monkeypatch):
+    from app import config
+    from app.brain.candle_vault import HistoricalCandleVault
+    from app.brain.cost_model import RealCostModel
+    from app.brain.pruner_and_scorecard import ForwardTestScorecard, PairExpectancyPruner
+    from app.database import init_db
+    from app.execution.paper_broker import paper_broker
+    from app.models import ManualOrderRequest
+    from app.veteran.validator import run_rolling_walk_forward
+
+    # 1. RealCostModel: Asset-class costs, 15% fee-erosion veto, Killzones & Slippage EMA
+    cm = RealCostModel()
+    btc = get_instrument("BTC/USDT")
+    xau = get_instrument("XAUUSD")
+    micro_scalp = cm.evaluate_trade_cost(btc, entry_price=60000.0, stop_loss=59900.0, tp1_price=60200.0, utc_hour=15)
+    assert micro_scalp.cost_to_tp1_ratio > 0.15 and micro_scalp.veto_fee_erosion is True
+    healthy_trade = cm.evaluate_trade_cost(btc, entry_price=60000.0, stop_loss=59500.0, tp1_price=61000.0, utc_hour=15)
+    assert healthy_trade.veto_fee_erosion is False and healthy_trade.cost_in_r > 0.0
+
+    kz_overlap = cm.evaluate_killzone(xau, utc_hour=14)
+    kz_dead = cm.evaluate_killzone(xau, utc_hour=2, volatility_breakout=False)
+    assert kz_overlap.score_boost > 0 and kz_dead.threshold_delta == 10 and kz_dead.pause_micro_scalp is True
+
+    slip_rec = cm.record_live_slippage("XAUUSD", 3500.0, 3500.3, 62.0, xau)
+    assert slip_rec["slippage_pips"] == pytest.approx(3.0, rel=1e-2)
+
+    # 2. HistoricalCandleVault + Rolling 30-90D Multi-Fold Walk-Forward
+    vault = HistoricalCandleVault(db_path=str(tmp_path / "vault.db"))
+    bars = _make_test_bars(xau, tf_sec=900, count=600, drift_pct=0.0005)
+    stored = vault.store_bars_sync("XAUUSD", "15m", bars, "TEST_VAULT")
+    assert stored == 600
+    loaded_bars = vault.get_bars_sync("XAUUSD", "15m", limit=1000)
+    assert len(loaded_bars) == 600
+    wf = run_rolling_walk_forward(pd.DataFrame(loaded_bars), xau, PairStyleProfile(symbol="XAUUSD", style="INTRADAY"), "INTRADAY")
+    assert wf["folds"] >= 3
+    assert wf["oos_metrics"].gross_net_profit_pct >= wf["oos_metrics"].net_profit_pct
+
+    # 3. PairExpectancyPruner: Top Focus + Auto-Quarantine (PF < 1.10 or 4 consec losses)
+    pruner = PairExpectancyPruner()
+    lessons = []
+    for k in range(10):
+        lessons.append({"symbol": "XAUUSD", "pnl_r": 1.8 if k % 4 else -0.8, "outcome": 1 if k % 4 else 0, "mfe_r": 2.0, "mae_r": 0.4})
+        lessons.append({"symbol": "BTC/USDT", "pnl_r": 1.6 if k % 3 else -0.9, "outcome": 1 if k % 3 else 0, "mfe_r": 1.8, "mae_r": 0.3})
+        lessons.append({"symbol": "GBPJPY", "pnl_r": -1.0, "outcome": 0, "mfe_r": 0.5, "mae_r": 1.0})
+    pruner.update(lessons)
+    assert pruner.is_focus("XAUUSD") and pruner.is_quarantined("GBPJPY")
+
+    # 4. ForwardTestScorecard: 14-day / 200-trade progress + Overfit/Wide-Stop warning + Approved
+    sc = ForwardTestScorecard()
+    assert sc.summary()["verdict"] == "NOT_READY"
+    # High WR with tiny R:R (< 1.0) triggers Overfit/Wide Stop warning
+    for idx in range(25):
+        sc.record_trade({"id": f"ow-{idx}", "symbol": "XAUUSD", "pnl_r": 0.4 if idx < 23 else -1.5, "pnl_pct": 0.4 if idx < 23 else -1.5, "rr_target": 0.5})
+    assert sc.summary()["overfit_wide_stop_warning"] is True
+
+    sc.reset()
+    sc.started_at = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    for idx in range(40):
+        win = (idx % 5) != 0
+        sc.record_trade({"id": f"ok-{idx}", "symbol": "XAUUSD", "pnl_r": 2.0 if win else -1.0, "gross_r": 2.1 if win else -1.0, "pnl_pct": 2.0 if win else -1.0, "rr_target": 2.0})
+    s_ok = sc.summary()
+    assert s_ok["verdict"] == "APPROVED" and s_ok["net_profit_factor"] >= 1.40
+
+    # 5. Graduated Live Transition Guard (First 30 live orders clamp risk<=0.5% and lev<=5x)
+    monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "live_ramp.db"))
+    await init_db()
+    g = await paper_broker.get_guardrails()
+    g.active_broker = "CCXT"
+    g.max_risk_per_trade_pct = 2.0
+    g.max_leverage = 20
+    g.graduated_live_ramp = True
+    g.live_executions_completed = 0
+    await paper_broker.save_guardrails(g)
+    pos = await paper_broker.open_order(
+        ManualOrderRequest(symbol="BTC/USDT", direction="BUY", entry_price=60000.0, stop_loss=59000.0, tp1=61500.0, tp2=62500.0, tp3=64000.0),
+        live_price=60005.0,
+        locale="tr",
+    )
+    assert pos.leverage <= 5
+    g_after = await paper_broker.get_guardrails()
+    assert g_after.live_executions_completed == 1
+
+
 def test_turkish_txt_report_generators_and_endpoints():
     perf_txt = generate_performance_report_text()
     for sec in (
@@ -251,6 +336,7 @@ def test_turkish_txt_report_generators_and_endpoints():
         "3. UYGULANAN KALICI ÖĞRENME, HIZ VE KÂR ODAKLI DÜZELTMELER",
         "4. ÖNCESİ vs. SONRASI ÖLÇÜM KARŞILAŞTIRMASI",
         "5. KÂR DOĞRULAMA SONUCU (3 GÜNLÜK TEST & CANLI HAZIRLIK)",
+        "6. GERÇEKÇİ MALİYET, 30–90 GÜNLÜK WALK-FORWARD & CANLIYA HAZIRLIK RAPORU",
     ):
         assert sec in perf_txt
 

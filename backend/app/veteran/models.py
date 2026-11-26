@@ -49,6 +49,10 @@ class ReplayMetrics(BaseModel):
     expectancy_r: float = 0.0
     avg_leverage: float = 1.0
     net_roe_pct: float = 0.0
+    gross_net_profit_pct: float = 0.0
+    gross_profit_factor: float = 0.0
+    total_cost_pct: float = 0.0
+    fee_vetoed_trades: int = 0
 
 
 class LeakDiagnosis(BaseModel):

@@ -182,6 +182,35 @@ def generate_performance_report_text() -> str:
             f"  • Durum: {storage['status_label_tr']}",
             "  • PostgreSQL (`DATABASE_URL`) veya Railway Volume (`/data`) bağlı olduğunda yeniden dağıtımlarda",
             "    tüm beyin sürümü, öğrenilen kurallar ve işlem hafızası %100 korunur.",
+            "",
+            "6. GERÇEKÇİ MALİYET, 30–90 GÜNLÜK WALK-FORWARD & CANLIYA HAZIRLIK RAPORU",
+            "--------------------------------------------------------------------------------",
+        ]
+    )
+    wf = b_state.get("walk_forward_summary") or {}
+    sc = b_state.get("forward_test_scorecard") or {}
+    cm = b_state.get("cost_model") or {}
+    vault = b_state.get("candle_vault") or {}
+    focus_pairs = b_state.get("focus_pairs", [])
+    quarantined_pairs = b_state.get("quarantined_pairs", [])
+    cm_set = cm.get("settings", {})
+
+    lines.extend(
+        [
+            f"  Tarihsel Kasa (Vault)        : {vault.get('symbols_cached', 0)} parite | {vault.get('total_bars', 0)} mum ({wf.get('coverage_days', vault.get('coverage_days', 0))} gün)",
+            f"  Gerçekçi Maliyet Modeli      : Kripto %+{cm_set.get('crypto_roundtrip_fee_pct', 0.08)} komisyon + %{cm_set.get('crypto_slippage_pct', 0.025)} kayma | Altın ${cm_set.get('gold_spread_usd', 0.35)} | FX {cm_set.get('fx_spread_pips', 1.1)} pip",
+            f"  %15 Maliyet/TP1 Veto Kalkanı : {wf.get('fee_vetoed_trades', 0)} düşük marjlı kurulum elendi | Kayma Ölçümü: {cm.get('tracked_live_fills', 0)} canlı dolum (Ort. %{cm.get('avg_observed_slippage_pct', 0.025)})",
+            f"  Walk-Forward (Komisyon Öncesi): Net Kâr {wf.get('pre_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_pre_fee_pf', 0.0):.2f}",
+            f"  Walk-Forward (Komisyon Sonrası): Net Kâr {wf.get('post_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_post_fee_pf', 0.0):.2f} (Maliyet Yükü: -{wf.get('total_cost_drag_pct', 0.0):.2f}%)",
+            f"  Çoklu Rejim Geçişi           : {wf.get('multi_regime_passed_pairs', 0)} / {wf.get('pairs_evaluated', 0)} parite ardışık OOS dönemlerinde kârlı",
+            f"  ⭐ Odak Pariteler (İlk 5)    : {', '.join(focus_pairs) if focus_pairs else 'Henüz belirleniyor'}",
+            f"  ⏸️ Karantinadaki Pariteler   : {', '.join(quarantined_pairs) if quarantined_pairs else 'Yok (Tüm aktif pariteler sağlıklı)'}",
+            "",
+            "  14 Günlük Canlı İleri Test Karnesi (Dokunulmamış Örneklem):",
+            f"    • Durum Kararı             : {sc.get('verdict_label_tr', '🔴 CANLIYA HAZIR DEĞİL')}",
+            f"    • Süre & Örneklem          : {sc.get('days_elapsed', 0):.1f} / {sc.get('target_days', 14)} Gün | {sc.get('total_trades', 0)} / {sc.get('target_trades', 200)} Canlı İşlem",
+            f"    • Başarı Oranı / R:R       : %{sc.get('win_rate_pct', 0.0):.1f} (Hedef %52–65) | R:R 1:{sc.get('avg_rr', 0.0):.2f} (Hedef >= 1:1.6)",
+            f"    • Net Kâr Faktörü / Max DD : PF {sc.get('net_profit_factor', 0.0):.2f} (Hedef >= 1.40) | Maks. Düşüş %{sc.get('max_drawdown_pct', 0.0):.2f} (< %10)",
             "================================================================================",
         ]
     )

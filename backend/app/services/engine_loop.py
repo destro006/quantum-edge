@@ -202,6 +202,7 @@ async def analyze_pair(
             veteran_profile=eff_profile,
             ml_win_prob=ml_prob,
             active_regime=active_regime,
+            pair_tier=brain_service.pruner.tier_for(spec.symbol),
         )
         indicators = build_indicator_series(df_ltf, spec.decimals) if include_chart_data else {}
         return strat, signal, indicators
@@ -565,6 +566,7 @@ async def _score_single_alpha(
             veteran_profile=eff_profile,
             ml_win_prob=ml_prob,
             active_regime=active_regime,
+            pair_tier=brain_service.pruner.tier_for(spec.symbol),
         )
         opp = alpha_scorer.score_opportunity(
             spec=spec,

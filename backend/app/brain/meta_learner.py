@@ -24,6 +24,9 @@ import uuid
 import numpy as np
 import pandas as pd
 
+from app.brain.candle_vault import candle_vault
+from app.brain.cost_model import real_cost_model
+from app.brain.pruner_and_scorecard import ForwardTestScorecard, PairExpectancyPruner
 from app.brain.storage import BrainStorage
 from app.config import settings
 from app.database import ring_store
@@ -32,7 +35,7 @@ from app.market.instruments import INSTRUMENTS, get_instrument
 from app.models import InstrumentSpec, TickSnapshot
 from app.services.perf_monitor import event_loop_monitor
 from app.veteran.models import PairStyleProfile, ReplayMetrics
-from app.veteran.validator import run_vectorized_replay, run_walk_forward_replay
+from app.veteran.validator import run_rolling_walk_forward, run_vectorized_replay, run_walk_forward_replay
 
 try:
     import optuna  # type: ignore
@@ -108,20 +111,21 @@ def optimize_pair_bayesian(
 ) -> dict[str, Any] | None:
     """
     Synchronous CPU-bound Bayesian TPE optimizer (always run via `asyncio.to_thread`):
-      1. Optimizes PairStyleProfile parameters on 70% Train fold.
-      2. Strictly validates the best candidate on the unseen 30% Walk-Forward Out-of-Sample fold.
-      3. Returns candidate payload ONLY if OOS profit improves with zero regression.
+      1. Optimizes PairStyleProfile parameters on in-sample fold using **Post-Fee** Fitness.
+      2. Validates across sequential 30-90 day Rolling Walk-Forward OOS folds (`run_rolling_walk_forward`).
+      3. Returns candidate payload ONLY if multi-regime unseen OOS net profit/PF improves without regression.
     """
     if len(df) < 110:
         return None
 
-    train_base, oos_base, train_tel_base, _ = run_walk_forward_replay(df, spec, base_profile, style)
+    base_wf = run_rolling_walk_forward(df, spec, base_profile, style)
+    oos_base: ReplayMetrics = base_wf["oos_metrics"]
+    split = max(70, min(len(df) - 60, int(len(df) * 0.65)))
+    df_train = df.iloc[:split].reset_index(drop=True)
+    train_base, train_tel_base = run_vectorized_replay(df_train, spec, base_profile, style)
     if train_base.trades < 3 or oos_base.trades < 2:
         return None
     base_fitness = _fitness_score(train_base, train_tel_base)
-
-    split = max(70, min(len(df) - 60, int(len(df) * 0.70)))
-    df_train = df.iloc[:split].reset_index(drop=True)
 
     best_params: dict[str, Any] | None = None
     best_train_score = base_fitness
@@ -181,17 +185,21 @@ def optimize_pair_bayesian(
             "updated_at": _now_iso(),
         }
     )
-    train_after, oos_after, _, _ = run_walk_forward_replay(df, spec, cand_profile, style)
+    after_wf = run_rolling_walk_forward(df, spec, cand_profile, style)
+    oos_after: ReplayMetrics = after_wf["oos_metrics"]
+    train_after, _ = run_vectorized_replay(df_train, spec, cand_profile, style)
 
-    # Walk-Forward Out-of-Sample Anti-Overfitting Gate
+    # Strict Rolling Walk-Forward Out-of-Sample Anti-Overfitting Gate (multi-regime positive post-fee edge)
+    multi_ok = bool(after_wf["multi_regime_passed"]) if after_wf["folds"] >= 3 else True
     oos_improved = (
-        oos_after.trades >= max(2, int(oos_base.trades * 0.5))
+        multi_ok
+        and oos_after.trades >= max(2, int(oos_base.trades * 0.5))
         and (
             oos_after.net_profit_pct > oos_base.net_profit_pct + 0.05
             or oos_after.profit_factor > oos_base.profit_factor + 0.05
         )
         and oos_after.net_profit_pct >= oos_base.net_profit_pct - 0.05
-        and oos_after.max_drawdown_pct <= oos_base.max_drawdown_pct + 0.30
+        and oos_after.max_drawdown_pct <= oos_base.max_drawdown_pct + 0.35
     )
     if not oos_improved:
         return None
@@ -204,6 +212,9 @@ def optimize_pair_bayesian(
         "oos_after": oos_after,
         "oos_profit_delta": round(oos_after.net_profit_pct - oos_base.net_profit_pct, 2),
         "oos_pf_delta": round(oos_after.profit_factor - oos_base.profit_factor, 2),
+        "wf_folds": after_wf["folds"],
+        "positive_folds": after_wf["positive_folds"],
+        "regimes_tested": after_wf.get("regimes_tested", []),
     }
 
 
@@ -380,7 +391,21 @@ class QuantumMetaLearner:
 
         self.meta_filter = MetaLabelingFilter()
         self.bandit = BanditAllocator()
+        self.pruner = PairExpectancyPruner()
+        self.scorecard = ForwardTestScorecard()
+        self.walk_forward_summary: dict[str, Any] = {}
+        self.wf_pair_metrics: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
+
+    def _extra_state_payload(self) -> dict[str, Any]:
+        return {
+            "last_evolution_at": self.last_evolution_at,
+            "last_post_mortem_tr": self.last_post_mortem_tr,
+            "forward_scorecard": self.scorecard.export_state(),
+            "cost_calibration": real_cost_model.export_calibration(),
+            "walk_forward_summary": self.walk_forward_summary,
+            "wf_pair_metrics": self.wf_pair_metrics,
+        }
 
     async def initialize(self) -> None:
         await self.storage.init()
@@ -395,6 +420,12 @@ class QuantumMetaLearner:
             self.last_evolution_at = saved.get("last_evolution_at")
             if saved.get("last_post_mortem_tr"):
                 self.last_post_mortem_tr = str(saved["last_post_mortem_tr"])
+            self.scorecard.load_state(saved.get("forward_scorecard"))
+            real_cost_model.load_calibration(saved.get("cost_calibration"))
+            if isinstance(saved.get("walk_forward_summary"), dict):
+                self.walk_forward_summary = saved["walk_forward_summary"]
+            if isinstance(saved.get("wf_pair_metrics"), dict):
+                self.wf_pair_metrics = saved["wf_pair_metrics"]
         else:
             self.last_saved_at = await self.storage.save_brain_state(
                 brain_version=self.brain_version,
@@ -402,7 +433,7 @@ class QuantumMetaLearner:
                 total_lessons=self.total_lessons,
                 active_champion_id=self.active_champion_id,
                 total_promotions=self.total_promotions,
-                extra_payload={"last_post_mortem_tr": self.last_post_mortem_tr},
+                extra_payload=self._extra_state_payload(),
             )
 
         for row in await self.storage.load_pair_profiles():
@@ -421,6 +452,7 @@ class QuantumMetaLearner:
 
         await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
         self.bandit.update_from_lessons(self.lessons_cache)
+        self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
 
     async def close(self) -> None:
         await self.storage.close()
@@ -549,14 +581,18 @@ class QuantumMetaLearner:
                     },
                 )
 
-    async def record_closed_trade_lesson(self, lesson: dict[str, Any]) -> None:
+    async def record_closed_trade_lesson(self, lesson: dict[str, Any], untouched_forward: bool = False) -> None:
         async with self._lock:
             await self.storage.record_lesson(lesson)
             self.lessons_cache.insert(0, lesson)
             self.lessons_cache = self.lessons_cache[:2000]
             self.total_lessons += 1
             self._lessons_since_pm += 1
+            src = str(lesson.get("source", ""))
+            if untouched_forward or src in ("PAPER", "LIVE_SIM", "MANUAL", "TRIAL", "CCXT", "XM_MT5"):
+                self.scorecard.record_trade(lesson)
             self.bandit.update_from_lessons(self.lessons_cache)
+            self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
             await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
 
             if self._lessons_since_pm >= 10 or (time.time() - self._last_post_mortem_ts) >= 4 * 3600:
@@ -568,10 +604,7 @@ class QuantumMetaLearner:
                 total_lessons=self.total_lessons,
                 active_champion_id=self.active_champion_id,
                 total_promotions=self.total_promotions,
-                extra_payload={
-                    "last_evolution_at": self.last_evolution_at,
-                    "last_post_mortem_tr": self.last_post_mortem_tr,
-                },
+                extra_payload=self._extra_state_payload(),
             )
 
     async def evaluate_shadow_on_ticks(self, prices: dict[str, float]) -> None:
@@ -701,18 +734,22 @@ class QuantumMetaLearner:
                 created_shadows = 0
                 for sym in target_syms[:max_pairs]:
                     spec = get_instrument(sym)
-                    bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
+                    vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, "15m", 6000)
+                    if len(vault_bars) < 220:
+                        vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, "5m", 8000)
+                    bars = vault_bars if len(vault_bars) >= 220 else (ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m"))
                     if len(bars) < 110:
                         continue
                     df = pd.DataFrame(bars)
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
-                    base_prof = self.get_regime_profile(sym, "SCALP", reg)
+                    ev_style = "INTRADAY" if len(vault_bars) >= 220 and bars is vault_bars else "SCALP"
+                    base_prof = self.get_regime_profile(sym, ev_style, reg)
                     res = await asyncio.to_thread(
                         optimize_pair_bayesian,
                         df,
                         spec,
                         base_prof,
-                        "SCALP",
+                        ev_style,
                         16,
                     )
                     if not res:
@@ -721,7 +758,7 @@ class QuantumMetaLearner:
                     exp = {
                         "id": uuid.uuid4().hex[:12],
                         "symbol": sym,
-                        "style": "SCALP",
+                        "style": ev_style,
                         "regime": reg,
                         "champion_version": self.brain_version,
                         "challenger_version": self.brain_version + 1,
@@ -763,6 +800,7 @@ class QuantumMetaLearner:
                 await self.evaluate_shadow_on_ticks(market_feed.latest_prices())
                 await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
                 self.bandit.update_from_lessons(self.lessons_cache)
+                self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
 
                 self.last_evolution_at = _now_iso()
                 self.last_saved_at = await self.storage.save_brain_state(
@@ -771,13 +809,97 @@ class QuantumMetaLearner:
                     total_lessons=self.total_lessons,
                     active_champion_id=self.active_champion_id,
                     total_promotions=self.total_promotions,
-                    extra_payload={
-                        "last_evolution_at": self.last_evolution_at,
-                        "last_post_mortem_tr": self.last_post_mortem_tr,
-                    },
+                    extra_payload=self._extra_state_payload(),
                 )
                 return {
                     "created_shadows": created_shadows,
+                    "state": self.build_brain_state(),
+                }
+
+    async def run_walk_forward_suite(self, sync_vault: bool = True, timeframe: str = "15m") -> dict[str, Any]:
+        """Run off-loop 30-90 day rolling walk-forward validation across all pairs with realistic fees/slippage."""
+        if sync_vault:
+            await candle_vault.sync_portfolio(timeframes=("15m", "1h", "5m"), force=False)
+
+        async with event_loop_monitor.cpu_semaphore:
+            async with self._lock:
+                pair_rows: list[dict[str, Any]] = []
+                wf_map: dict[str, dict[str, Any]] = {}
+                pre_net_sum = 0.0
+                post_net_sum = 0.0
+                cost_sum = 0.0
+                vetoed_sum = 0
+                pre_pfs: list[float] = []
+                post_pfs: list[float] = []
+                passed_cnt = 0
+
+                for sym, spec in INSTRUMENTS.items():
+                    v_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, timeframe, 8000)
+                    bars = v_bars if len(v_bars) >= 180 else (ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m"))
+                    if len(bars) < 90:
+                        continue
+                    df = pd.DataFrame(bars)
+                    reg = self.active_pair_regimes.get(sym, "LOW_VOL")
+                    prof = self.get_regime_profile(sym, "INTRADAY", reg)
+                    wf = await asyncio.to_thread(run_rolling_walk_forward, df, spec, prof, "INTRADAY")
+                    oos_m: ReplayMetrics = wf["oos_metrics"]
+                    pre_net_sum += oos_m.gross_net_profit_pct
+                    post_net_sum += oos_m.net_profit_pct
+                    cost_sum += oos_m.total_cost_pct
+                    vetoed_sum += oos_m.fee_vetoed_trades
+                    if oos_m.trades > 0:
+                        pre_pfs.append(oos_m.gross_profit_factor)
+                        post_pfs.append(oos_m.profit_factor)
+                    if wf.get("multi_regime_passed"):
+                        passed_cnt += 1
+
+                    row = {
+                        "symbol": sym,
+                        "bars": len(df),
+                        "folds": wf["folds"],
+                        "positive_folds": wf["positive_folds"],
+                        "multi_regime_passed": bool(wf.get("multi_regime_passed")),
+                        "regimes_tested": wf.get("regimes_tested", []),
+                        "trades": oos_m.trades,
+                        "win_rate_pct": oos_m.win_rate_pct,
+                        "pre_fee_net_pct": oos_m.gross_net_profit_pct,
+                        "post_fee_net_pct": oos_m.net_profit_pct,
+                        "pre_fee_pf": oos_m.gross_profit_factor,
+                        "profit_factor": oos_m.profit_factor,
+                        "total_cost_pct": oos_m.total_cost_pct,
+                        "max_drawdown_pct": oos_m.max_drawdown_pct,
+                    }
+                    pair_rows.append(row)
+                    wf_map[sym] = row
+
+                self.wf_pair_metrics = wf_map
+                self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                v_sum = candle_vault.summary()
+                self.walk_forward_summary = {
+                    "run_at": _now_iso(),
+                    "timeframe": timeframe,
+                    "coverage_days": v_sum.get("coverage_days", 0.0),
+                    "total_bars": v_sum.get("total_bars", 0),
+                    "pairs_evaluated": len(pair_rows),
+                    "multi_regime_passed_pairs": passed_cnt,
+                    "pre_fee_net_profit_pct": round(pre_net_sum, 2),
+                    "post_fee_net_profit_pct": round(post_net_sum, 2),
+                    "total_cost_drag_pct": round(cost_sum, 2),
+                    "avg_pre_fee_pf": round(sum(pre_pfs) / max(len(pre_pfs), 1), 2) if pre_pfs else 0.0,
+                    "avg_post_fee_pf": round(sum(post_pfs) / max(len(post_pfs), 1), 2) if post_pfs else 0.0,
+                    "fee_vetoed_trades": vetoed_sum,
+                    "pairs": sorted(pair_rows, key=lambda x: x["post_fee_net_pct"], reverse=True),
+                }
+                self.last_saved_at = await self.storage.save_brain_state(
+                    brain_version=self.brain_version,
+                    cumulative_profit_gain=self.cumulative_profit_gain,
+                    total_lessons=self.total_lessons,
+                    active_champion_id=self.active_champion_id,
+                    total_promotions=self.total_promotions,
+                    extra_payload=self._extra_state_payload(),
+                )
+                return {
+                    "walk_forward": self.walk_forward_summary,
                     "state": self.build_brain_state(),
                 }
 
@@ -820,6 +942,13 @@ class QuantumMetaLearner:
             "regime_profiles": reg_summary,
             "bandit_top5": self.bandit.top_rankings()[:5],
             "audit_log": self.audit_log[:30],
+            "walk_forward_summary": self.walk_forward_summary,
+            "pair_leaderboard": self.pruner.leaderboard(),
+            "focus_pairs": list(self.pruner.focus_set),
+            "quarantined_pairs": sorted(self.pruner.quarantined_set),
+            "forward_test_scorecard": self.scorecard.summary(),
+            "cost_model": real_cost_model.summary(),
+            "candle_vault": candle_vault.summary(),
         }
 
 
@@ -827,10 +956,15 @@ brain_service = QuantumMetaLearner()
 
 
 async def background_brain_loop() -> None:
-    """24/7 Server-only background evolution loop (never triggered or reset by frontend reloads)."""
-    await asyncio.sleep(12.0)
+    """24/7 Server-only background evolution + 30-90d Walk-Forward loop."""
+    await asyncio.sleep(15.0)
+    last_vault_wf = 0.0
     while True:
         try:
+            now = time.time()
+            if (now - last_vault_wf) >= 6 * 3600 or not brain_service.walk_forward_summary:
+                last_vault_wf = now
+                await brain_service.run_walk_forward_suite(sync_vault=True, timeframe="15m")
             await brain_service.run_evolution_cycle(max_pairs=3)
             from app.services.engine_loop import ws_hub
 

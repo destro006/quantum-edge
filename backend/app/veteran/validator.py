@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.brain.cost_model import real_cost_model
 from app.execution.leverage import compute_safe_leverage
 from app.market.indicators import adx, atr, choppiness_index, ema, rsi
 from app.models import InstrumentSpec
@@ -79,8 +80,10 @@ def run_vectorized_replay(
     max_hold = STYLE_HOLD_BARS.get(style_u, 24)
     spread_cost_px = spec.max_spread_pips * 0.35 * spec.pip_size * max(0.5, min(1.2, profile.max_spread_mult))
     blacklisted = set(profile.blacklisted_utc_hours)
+    atr_med_val = float(np.median(atr_arr[-min(n, 200):])) if n > 0 else 1.0
 
     telemetry: list[dict[str, Any]] = []
+    fee_vetoed_trades = 0
     i = 25
     while i < n - max_hold - 2:
         bar_ts = int(times[i])
@@ -129,21 +132,45 @@ def run_vectorized_replay(
 
         raw_risk = local_atr * base_sl_mult * profile.sl_atr_mult
         if style_u == "SCALP":
+            kz = real_cost_model.evaluate_killzone(spec, utc_hour, volatility_breakout=(adx_i >= 28.0))
+            if kz.pause_micro_scalp:
+                i += 1
+                continue
             if spec.asset_class == "FOREX":
-                raw_risk = min(max(raw_risk, entry_px * 0.0008, spread_cost_px * 6.0), entry_px * 0.0030 * profile.sl_atr_mult)
+                raw_risk = min(max(raw_risk, entry_px * 0.0011, spread_cost_px * 6.0), entry_px * 0.0035 * profile.sl_atr_mult)
             elif spec.asset_class in ("COMMODITIES", "INDICES"):
-                raw_risk = min(max(raw_risk, entry_px * 0.0012, spread_cost_px * 5.0), entry_px * 0.0045 * profile.sl_atr_mult)
+                raw_risk = min(max(raw_risk, entry_px * 0.0014, spread_cost_px * 5.0), entry_px * 0.0048 * profile.sl_atr_mult)
             else:
-                raw_risk = min(max(raw_risk, entry_px * 0.0018, spread_cost_px * 5.0), entry_px * 0.0055 * profile.sl_atr_mult)
+                # Crypto futures need >=0.62% SL so TP1 clears Binance 0.08% fee + slippage below 15% erosion cap
+                raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
 
         tp_dist = raw_risk * base_tp_mult * profile.tp_ext_mult
 
         if direction == "BUY":
             stop_px = entry_px - raw_risk
             tp_px = entry_px + tp_dist
+            tp1_px = entry_px + raw_risk * 1.4
         else:
             stop_px = entry_px + raw_risk
             tp_px = entry_px - tp_dist
+            tp1_px = entry_px - raw_risk * 1.4
+
+        atr_ratio_i = local_atr / max(atr_med_val, 1e-9)
+        est_hold_hours = (max_hold * 0.5) * (5.0 / 60.0 if style_u == "SCALP" else (15.0 / 60.0 if style_u == "INTRADAY" else 4.0))
+        cost_info = real_cost_model.evaluate_trade_cost(
+            spec=spec,
+            entry_price=entry_px,
+            stop_loss=stop_px,
+            tp1_price=tp1_px,
+            utc_hour=utc_hour,
+            atr_val=local_atr,
+            hold_hours=est_hold_hours,
+            atr_ratio=atr_ratio_i,
+        )
+        if cost_info.veto_fee_erosion:
+            fee_vetoed_trades += 1
+            i += 1
+            continue
 
         cur_stop = stop_px
         be_armed = False
@@ -236,9 +263,11 @@ def run_vectorized_replay(
                     cur_stop = min(cur_stop, trail_stop)
 
         pnl_px = (exit_px - entry_px) if direction == "BUY" else (entry_px - exit_px)
-        pnl_r = (pnl_px - spread_cost_px * 0.5) / raw_risk
+        gross_r = pnl_px / raw_risk
+        pnl_r = gross_r - cost_info.cost_in_r
         # Standard 1.0% risk per trade sizing -> net_profit_pct contribution is directly pnl_r * 1.0
         pnl_pct = pnl_r * 1.0
+        gross_pct = gross_r * 1.0
         lev_plan = compute_safe_leverage(
             spec=spec,
             direction=direction,
@@ -276,7 +305,11 @@ def run_vectorized_replay(
                 "direction": direction,
                 "outcome": outcome,
                 "pnl_r": round(float(pnl_r), 3),
+                "gross_r": round(float(gross_r), 3),
                 "pnl_pct": round(float(pnl_pct), 3),
+                "gross_pct": round(float(gross_pct), 3),
+                "cost_in_r": round(float(cost_info.cost_in_r), 4),
+                "cost_pct": round(float(cost_info.cost_in_r * 1.0), 3),
                 "leverage": lev_plan.leverage,
                 "roe_pct": round(float(trade_roe_pct), 2),
                 "volume_ratio": round(vr, 2),
@@ -296,9 +329,11 @@ def run_vectorized_replay(
         i = exit_idx + min_gap
 
     if not telemetry:
-        return ReplayMetrics(), []
+        return ReplayMetrics(fee_vetoed_trades=fee_vetoed_trades), []
 
     pnls = np.array([t["pnl_pct"] for t in telemetry], dtype=float)
+    gross_pnls = np.array([t["gross_pct"] for t in telemetry], dtype=float)
+    costs_pct = np.array([t["cost_pct"] for t in telemetry], dtype=float)
     r_vals = np.array([t["pnl_r"] for t in telemetry], dtype=float)
     levs = np.array([t["leverage"] for t in telemetry], dtype=float)
     roes = np.array([t["roe_pct"] for t in telemetry], dtype=float)
@@ -311,6 +346,12 @@ def run_vectorized_replay(
     gross_loss = float(abs(pnls[pnls < 0].sum()))
     pf = round(gross_win / max(gross_loss, 0.05), 2) if gross_win > 0 else 0.0
     net_profit = round(float(pnls.sum()), 2)
+
+    pre_win = float(gross_pnls[gross_pnls > 0].sum())
+    pre_loss = float(abs(gross_pnls[gross_pnls < 0].sum()))
+    pre_pf = round(pre_win / max(pre_loss, 0.05), 2) if pre_win > 0 else 0.0
+    pre_net = round(float(gross_pnls.sum()), 2)
+
     expectancy = round(float(r_vals.mean()), 3)
     avg_lev = round(float(levs.mean()), 1)
     net_roe = round(float(roes.sum()), 1)
@@ -335,6 +376,10 @@ def run_vectorized_replay(
         expectancy_r=expectancy,
         avg_leverage=avg_lev,
         net_roe_pct=net_roe,
+        gross_net_profit_pct=pre_net,
+        gross_profit_factor=pre_pf,
+        total_cost_pct=round(float(costs_pct.sum()), 2),
+        fee_vetoed_trades=fee_vetoed_trades,
     )
     return metrics, telemetry
 
@@ -363,3 +408,139 @@ def run_walk_forward_replay(
     train_m, train_tel = run_vectorized_replay(df_train, spec, profile, style)
     oos_m, oos_tel = run_vectorized_replay(df_oos, spec, profile, style)
     return train_m, oos_m, train_tel, oos_tel
+
+
+def run_rolling_walk_forward(
+    df: pd.DataFrame,
+    spec: InstrumentSpec,
+    profile: PairStyleProfile,
+    style: str = "SCALP",
+) -> dict[str, Any]:
+    """
+    30-90 Day Multi-Regime Rolling Walk-Forward Validation:
+      - Splits dataset into sequential rolling (Train -> Unseen OOS Test) folds
+      - On large datasets (>= 1200 bars), uses ~21d In-Sample -> 7d OOS step splits
+      - On shorter datasets, creates 3 chronological rolling folds so multiple market phases are tested
+      - Computes aggregate post-fee & pre-fee metrics and checks multi-regime consistency
+    """
+    n = len(df)
+    if n < 180:
+        tr_m, oos_m, _, oos_tel = run_walk_forward_replay(df, spec, profile, style)
+        return {
+            "folds": 1,
+            "oos_metrics": oos_m,
+            "train_metrics": tr_m,
+            "positive_folds": 1 if oos_m.net_profit_pct > 0 else 0,
+            "multi_regime_passed": bool(oos_m.net_profit_pct > 0 and oos_m.trades >= 2),
+            "oos_telemetry": oos_tel,
+            "fold_details": [],
+        }
+
+    # Build 3 to 5 sequential rolling folds cleanly bounded inside n
+    n_folds = 4 if n >= 1600 else 3
+    test_len = max(80, n // (n_folds + 2))
+    train_len = max(140, test_len * 3)
+    while train_len + n_folds * test_len > n and test_len > 65:
+        test_len = int(test_len * 0.85)
+        train_len = max(120, test_len * 2)
+
+    folds_tel: list[dict[str, Any]] = []
+    fold_details: list[dict[str, Any]] = []
+    train_profits: list[float] = []
+    pos_folds = 0
+    seen_regimes: set[str] = set()
+
+    for f_idx in range(n_folds):
+        test_end = n - (n_folds - 1 - f_idx) * test_len
+        test_start = max(100, test_end - test_len)
+        train_start = max(0, test_start - train_len)
+        if (test_start - train_start) < 90 or (test_end - test_start) < 50:
+            continue
+        df_tr = df.iloc[train_start:test_start].reset_index(drop=True)
+        df_te = df.iloc[max(0, test_start - 25):test_end].reset_index(drop=True)
+        tr_m, _ = run_vectorized_replay(df_tr, spec, profile, style)
+        te_m, te_tel = run_vectorized_replay(df_te, spec, profile, style)
+        train_profits.append(tr_m.net_profit_pct)
+
+        if te_m.trades > 0:
+            avg_adx = sum(float(t.get("adx", 20.0)) for t in te_tel) / len(te_tel)
+            avg_chop = sum(float(t.get("chop", 50.0)) for t in te_tel) / len(te_tel)
+            reg = "STRONG_TREND" if (avg_adx >= 24.0 and avg_chop < 48.0) else ("HIGH_VOL" if avg_chop >= 56.0 else "LOW_VOL")
+            seen_regimes.add(reg)
+        else:
+            reg = "LOW_VOL"
+
+        if te_m.net_profit_pct > 0 and te_m.trades >= 1:
+            pos_folds += 1
+        folds_tel.extend(te_tel)
+        fold_details.append(
+            {
+                "fold": f_idx + 1,
+                "regime": reg,
+                "trades": te_m.trades,
+                "net_profit_pct": te_m.net_profit_pct,
+                "gross_profit_pct": te_m.gross_net_profit_pct,
+                "profit_factor": te_m.profit_factor,
+                "win_rate_pct": te_m.win_rate_pct,
+            }
+        )
+
+    if not folds_tel:
+        return {
+            "folds": len(fold_details),
+            "oos_metrics": ReplayMetrics(),
+            "positive_folds": 0,
+            "multi_regime_passed": False,
+            "oos_telemetry": [],
+            "fold_details": fold_details,
+        }
+
+    pnls = np.array([t["pnl_pct"] for t in folds_tel], dtype=float)
+    gross_pnls = np.array([t.get("gross_pct", t["pnl_pct"]) for t in folds_tel], dtype=float)
+    costs = np.array([t.get("cost_pct", 0.0) for t in folds_tel], dtype=float)
+    r_vals = np.array([t["pnl_r"] for t in folds_tel], dtype=float)
+    levs = np.array([t["leverage"] for t in folds_tel], dtype=float)
+    roes = np.array([t["roe_pct"] for t in folds_tel], dtype=float)
+    wins = int((pnls > 0).sum())
+    trades = len(folds_tel)
+
+    gw = float(pnls[pnls > 0].sum())
+    gl = float(abs(pnls[pnls < 0].sum()))
+    pf = round(gw / max(gl, 0.05), 2) if gw > 0 else 0.0
+    pw = float(gross_pnls[gross_pnls > 0].sum())
+    pl = float(abs(gross_pnls[gross_pnls < 0].sum()))
+    pre_pf = round(pw / max(pl, 0.05), 2) if pw > 0 else 0.0
+
+    eq = np.empty(trades + 1, dtype=float)
+    eq[0] = 100.0
+    for k, p in enumerate(pnls):
+        eq[k + 1] = eq[k] * (1.0 + p / 100.0)
+    peaks = np.maximum.accumulate(eq)
+    max_dd = round(float(((peaks - eq) / np.maximum(peaks, 1e-9) * 100.0).max()), 2)
+
+    agg_oos = ReplayMetrics(
+        trades=trades,
+        wins=wins,
+        losses=trades - wins,
+        win_rate_pct=round(wins / trades * 100.0, 1),
+        net_profit_pct=round(float(pnls.sum()), 2),
+        profit_factor=pf,
+        max_drawdown_pct=max_dd,
+        expectancy_r=round(float(r_vals.mean()), 3),
+        avg_leverage=round(float(levs.mean()), 1),
+        net_roe_pct=round(float(roes.sum()), 1),
+        gross_net_profit_pct=round(float(gross_pnls.sum()), 2),
+        gross_profit_factor=pre_pf,
+        total_cost_pct=round(float(costs.sum()), 2),
+    )
+    req_pos = 2 if len(fold_details) >= 3 else 1
+    multi_ok = bool(pos_folds >= req_pos and agg_oos.net_profit_pct > 0.0 and agg_oos.profit_factor >= 1.08)
+    return {
+        "folds": len(fold_details),
+        "oos_metrics": agg_oos,
+        "positive_folds": pos_folds,
+        "regimes_tested": sorted(seen_regimes),
+        "multi_regime_passed": multi_ok,
+        "oos_telemetry": folds_tel,
+        "fold_details": fold_details,
+    }

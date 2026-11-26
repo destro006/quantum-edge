@@ -316,6 +316,97 @@ export function ExecutionSettingsView() {
               </div>
             </div>
 
+            {/* Institutional Discipline & RealCostModel Settings */}
+            <div className="pt-3 border-t border-hairline space-y-3">
+              <div className="text-[11px] font-semibold text-gold uppercase tracking-wider">
+                {isTr ? "Kurumsal Disiplin & Gerçekçi Maliyet Modeli" : "Institutional Discipline & Real Cost Model"}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer p-2 rounded bg-canvas border border-hairline">
+                  <input
+                    type="checkbox"
+                    checked={guard.a_plus_only_mode ?? false}
+                    onChange={(e) => setGuard({ ...guard, a_plus_only_mode: e.target.checked })}
+                  />
+                  <span className="text-ink leading-tight">
+                    {isTr ? "Sadece A+ Kurulumlar (Günlük 3–8 Yüksek Kalite)" : "A+ Only (3-8/day)"}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer p-2 rounded bg-canvas border border-hairline">
+                  <input
+                    type="checkbox"
+                    checked={guard.focus_pairs_only ?? true}
+                    onChange={(e) => setGuard({ ...guard, focus_pairs_only: e.target.checked })}
+                  />
+                  <span className="text-ink leading-tight">
+                    {isTr ? "Odak Pariteler (Karantinayı Engelle)" : "Focus Pairs Only"}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer p-2 rounded bg-canvas border border-hairline">
+                  <input
+                    type="checkbox"
+                    checked={guard.graduated_live_ramp ?? true}
+                    onChange={(e) => setGuard({ ...guard, graduated_live_ramp: e.target.checked })}
+                  />
+                  <span className="text-ink leading-tight">
+                    {isTr
+                      ? `Kademeli Canlı Geçiş (${Math.min(30, guard.live_executions_completed ?? 0)}/30 ≤%0.5 & 5x)`
+                      : `Live Ramp (${Math.min(30, guard.live_executions_completed ?? 0)}/30)`}
+                  </span>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <label className="space-y-1">
+                  <span className="text-muted text-[11px]">{isTr ? "Kripto Komisyon (%)" : "Crypto Fee (%)"}</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.5"
+                    value={guard.crypto_roundtrip_fee_pct ?? 0.08}
+                    onChange={(e) => setGuard({ ...guard, crypto_roundtrip_fee_pct: Number(e.target.value) })}
+                    className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted text-[11px]">{isTr ? "Kripto Kayma (%)" : "Crypto Slip (%)"}</span>
+                  <input
+                    type="number"
+                    step="0.005"
+                    min="0"
+                    max="0.5"
+                    value={guard.crypto_slippage_pct ?? 0.025}
+                    onChange={(e) => setGuard({ ...guard, crypto_slippage_pct: Number(e.target.value) })}
+                    className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted text-[11px]">{isTr ? "Altın Spread ($)" : "Gold Spread ($)"}</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.05"
+                    max="2"
+                    value={guard.gold_spread_usd ?? 0.35}
+                    onChange={(e) => setGuard({ ...guard, gold_spread_usd: Number(e.target.value) })}
+                    className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted text-[11px]">{isTr ? "Forex Spread (pip)" : "FX Spread (pips)"}</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="5"
+                    value={guard.fx_spread_pips ?? 1.1}
+                    onChange={(e) => setGuard({ ...guard, fx_spread_pips: Number(e.target.value) })}
+                    className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2">
               <button
                 type="submit"

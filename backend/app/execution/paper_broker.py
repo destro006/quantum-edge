@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import uuid
 
+from app.brain.cost_model import real_cost_model
 from app.database import get_db, get_setting, set_setting
 from app.execution.guardrails import calculate_position_size, check_pretrade_guardrails
 from app.execution.leverage import (
@@ -32,6 +33,12 @@ class PaperBroker:
         if cfg.max_open_positions is not None and cfg.max_open_positions <= 0:
             cfg.max_open_positions = None
         set_leverage_policy(cfg.max_leverage, cfg.mt5_account_leverage)
+        real_cost_model.configure(
+            crypto_roundtrip_fee_pct=cfg.crypto_roundtrip_fee_pct,
+            crypto_slippage_pct=cfg.crypto_slippage_pct,
+            gold_spread_usd=cfg.gold_spread_usd,
+            fx_spread_pips=cfg.fx_spread_pips,
+        )
         return cfg
 
     async def save_guardrails(self, cfg: GuardrailsConfig) -> GuardrailsConfig:
@@ -40,6 +47,12 @@ class PaperBroker:
         )
         await set_setting("guardrails", normalized.model_dump())
         set_leverage_policy(normalized.max_leverage, normalized.mt5_account_leverage)
+        real_cost_model.configure(
+            crypto_roundtrip_fee_pct=normalized.crypto_roundtrip_fee_pct,
+            crypto_slippage_pct=normalized.crypto_slippage_pct,
+            gold_spread_usd=normalized.gold_spread_usd,
+            fx_spread_pips=normalized.fx_spread_pips,
+        )
         return normalized
 
     async def list_positions(self, status: str | None = None) -> list[TradePosition]:
@@ -131,10 +144,21 @@ class PaperBroker:
 
         spec = get_instrument(req.symbol)
         entry = round(req.entry_price or live_price, spec.decimals)
+
+        # Graduated Live Transition Guard (Kademeli Canli Gecis): Micro-risk + <=5x leverage for first 30 live trades
+        eff_broker = req.broker or guardrails.active_broker
+        in_live_ramp = bool(
+            eff_broker != "PAPER"
+            and guardrails.graduated_live_ramp
+            and guardrails.live_executions_completed < 30
+        )
+        eff_risk_pct = min(guardrails.max_risk_per_trade_pct, 0.50) if in_live_ramp else guardrails.max_risk_per_trade_pct
+        eff_max_lev = min(guardrails.max_leverage, 5) if in_live_ramp else guardrails.max_leverage
+
         qty = calculate_position_size(
             symbol=spec.symbol,
             equity=balance["equity"],
-            risk_pct=guardrails.max_risk_per_trade_pct,
+            risk_pct=eff_risk_pct,
             entry_price=entry,
             stop_loss=req.stop_loss,
         )
@@ -145,9 +169,9 @@ class PaperBroker:
         initial_pnl = self._compute_pnl(spec.symbol, req.direction, qty, entry, live_price)
 
         if req.leverage is not None:
-            chosen_lev: int | None = int(req.leverage)
+            chosen_lev: int | None = min(int(req.leverage), eff_max_lev) if in_live_ramp else int(req.leverage)
         elif not is_auto and guardrails.default_leverage_mode != "AUTO":
-            chosen_lev = int(guardrails.default_leverage_mode)
+            chosen_lev = min(int(guardrails.default_leverage_mode), eff_max_lev) if in_live_ramp else int(guardrails.default_leverage_mode)
         else:
             chosen_lev = None
 
@@ -159,11 +183,24 @@ class PaperBroker:
             tp2=tp2,
             qty=qty,
             pnl=initial_pnl,
-            max_leverage=guardrails.max_leverage,
+            max_leverage=eff_max_lev,
             requested_leverage=chosen_lev,
             broker_account_leverage=guardrails.mt5_account_leverage,
             enforce_safe_buffer=(chosen_lev is None or is_auto),
         )
+
+        # Log Expected-vs-Actual Slippage into RealCostModel for continuous calibration
+        if req.entry_price:
+            real_cost_model.record_live_slippage(
+                symbol=spec.symbol,
+                signal_entry=req.entry_price,
+                actual_fill=live_price,
+                latency_ms=42.0 if eff_broker == "PAPER" else 85.0,
+                spec=spec,
+            )
+        if eff_broker != "PAPER":
+            guardrails.live_executions_completed += 1
+            await self.save_guardrails(guardrails)
 
         pos = TradePosition(
             id=str(uuid.uuid4()),
@@ -275,6 +312,7 @@ class PaperBroker:
 
                         risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
                         pnl_r = (px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - px) / risk_px
+                        rr_target = abs(pos.tp2 - pos.entry_price) / risk_px
                         await brain_service.record_closed_trade_lesson(
                             {
                                 "id": f"paper-{pos.id}",
@@ -284,7 +322,9 @@ class PaperBroker:
                                 "direction": pos.direction,
                                 "leverage": pos.leverage,
                                 "pnl_r": round(pnl_r, 3),
+                                "gross_r": round(pnl_r, 3),
                                 "pnl_pct": round(pnl_r, 3),
+                                "rr_target": round(rr_target, 2),
                                 "roe_pct": roe,
                                 "mfe_r": max(0.0, round(pnl_r, 2)),
                                 "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
@@ -293,7 +333,8 @@ class PaperBroker:
                                 "outcome": 1 if pnl > 0 else 0,
                                 "source": pos.broker,
                                 "created_at": now,
-                            }
+                            },
+                            untouched_forward=True,
                         )
                     except Exception:
                         pass

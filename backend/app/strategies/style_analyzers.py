@@ -102,18 +102,18 @@ class ScalpAnalyzer:
         micro_high = float(df_5m["high"].iloc[-16:].max())
         micro_low = float(df_5m["low"].iloc[-16:].min())
 
-        # Hard Trend-Lock: zero counter-trend scalps permitted when HTF bias disagrees
+        # Strict Hard Trend-Lock: require aligned 15m AND 1H market structure before any Scalp entry
         bull_lock = dir_15m == "BUY" and dir_1h == "BUY"
         bear_lock = dir_15m == "SELL" and dir_1h == "SELL"
         near_e9_pullback = abs(last_close - e9_now) <= max(atr_val * 0.9, tick.price * 0.002)
         near_e21_pullback = abs(last_close - e21_now) <= max(atr_val * 1.15, tick.price * 0.0028)
 
-        if bull_lock or (dir_1h == "BUY" and dir_15m != "SELL" and e9_now >= e21_now):
+        if bull_lock:
             direction: Direction = "BUY"
-            htf_bias = "HTF 15m+1H Bullish Lock" if bull_lock else "HTF 1H Bullish Scalp Bias"
-        elif bear_lock or (dir_1h == "SELL" and dir_15m != "BUY" and e9_now <= e21_now):
+            htf_bias = "HTF 15m+1H Bullish Lock"
+        elif bear_lock:
             direction = "SELL"
-            htf_bias = "HTF 15m+1H Bearish Lock" if bear_lock else "HTF 1H Bearish Scalp Bias"
+            htf_bias = "HTF 15m+1H Bearish Lock"
         else:
             direction = "NEUTRAL"
             htf_bias = f"Trend Kilidi Bekleniyor (15D:{dir_15m} / 1S:{dir_1h})"

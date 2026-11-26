@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import uuid
 
 from app.ai.news_feed import get_economic_calendar
+from app.brain.cost_model import real_cost_model
 from app.execution.leverage import compute_safe_leverage
 from app.models import InstrumentSpec, PillarBreakdown, SignalRecord, SignalStatus, TickSnapshot
 from app.strategies.base import StrategyResult
@@ -41,6 +42,7 @@ class ConfluenceScorer:
         current_utc_hour: int | None = None,
         ml_win_prob: float | None = None,
         active_regime: str = "LOW_VOL",
+        pair_tier: str = "ACTIVE",
     ) -> SignalRecord:
         tech_score = max(0.0, min(100.0, strategy.technical_score))
         mom_score = max(0.0, min(100.0, strategy.momentum_score))
@@ -102,9 +104,34 @@ class ConfluenceScorer:
             # Blend Meta-Labeling ML win probability smoothly (+/- 7.5 pts)
             weighted += (ml_win_prob - 55.0) * 0.18
 
+        entry_mid = (strategy.entry_low + strategy.entry_high) / 2.0
+        vol_breakout = "breakout" in strategy.pattern_name.lower() or "squeeze" in strategy.pattern_name.lower() or (
+            isinstance(vol_ratio_metric, (int, float)) and vol_ratio_metric >= 1.65
+        )
+        killzone = real_cost_model.evaluate_killzone(spec, utc_hour, volatility_breakout=vol_breakout)
+        cost_bd = real_cost_model.evaluate_trade_cost(
+            spec=spec,
+            entry_price=entry_mid,
+            stop_loss=strategy.stop_loss,
+            tp1_price=strategy.tp1,
+            utc_hour=utc_hour,
+            live_spread_pips=tick.spread_pips,
+        )
+        weighted += killzone.score_boost
+        if pair_tier == "FOCUS":
+            weighted += 2.5
+
+        effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
+        cost_to_tp1_pct = round(cost_bd.cost_to_tp1_ratio * 100.0, 1)
+
         block_reason: str | None = None
-        # Contradictory breaking news, ML Meta-Filter & Veteran Master guards
-        if ml_win_prob is not None and ml_win_prob < 38.0 and strategy.direction != "NEUTRAL":
+        # Contradictory breaking news, Fee-Erosion Veto, Killzone Chop, ML Meta-Filter & Veteran guards
+        if strategy.direction != "NEUTRAL" and cost_bd.veto_fee_erosion:
+            weighted = min(weighted, 60.0)
+            block_reason = (
+                f"Maliyet/Komisyon Kalkanı: Toplam maliyet TP1 hedefinin %{cost_to_tp1_pct:.1f}'ini eritiyor (>%15 veto)"
+            )
+        elif ml_win_prob is not None and ml_win_prob < 38.0 and strategy.direction != "NEUTRAL":
             weighted = min(weighted, 63.0)
             block_reason = f"Meta-Labeling ML Filtresi: Düşük kazanma olasılığı (%{ml_win_prob:.0f})"
         elif strategy.direction != "NEUTRAL" and directional_sent <= -0.45:
@@ -113,6 +140,9 @@ class ConfluenceScorer:
         elif blacklisted_hour:
             weighted = min(weighted, 64.0)
             block_reason = f"Veteran Blacklist: {utc_hour:02d}:00 UTC düşük performans saati engellendi"
+        elif style == "SCALP" and killzone.pause_micro_scalp and strategy.direction != "NEUTRAL":
+            weighted = min(weighted, 66.0)
+            block_reason = f"Düşük Likidite Seansı: {killzone.label_tr} içinde mikro scalp beklemeye alındı"
         elif low_volume_blocked:
             weighted = min(weighted, 66.0)
             block_reason = f"Veteran Volume Gate: Hacim {vol_ratio_metric:.2f}x < min {veteran_profile.min_volume_ratio:.2f}x"
@@ -132,12 +162,18 @@ class ConfluenceScorer:
         status: SignalStatus
         if block_reason:
             status = "BLOCKED"
-        elif strategy.direction != "NEUTRAL" and confidence >= self.QUALIFICATION_THRESHOLD:
+        elif strategy.direction != "NEUTRAL" and confidence >= effective_threshold:
             status = "QUALIFIED"
         else:
             status = "MONITORING"
 
-        entry_mid = (strategy.entry_low + strategy.entry_high) / 2.0
+        is_a_plus = bool(
+            status == "QUALIFIED"
+            and confidence >= 84
+            and (ml_win_prob is None or ml_win_prob >= 58.0)
+            and strategy.rr_ratio >= 1.6
+            and pair_tier != "QUARANTINED"
+        )
         sl_pct = round(abs(entry_mid - strategy.stop_loss) / max(entry_mid, 1e-9) * 100.0, 2)
         lev_plan = compute_safe_leverage(
             spec=spec,
@@ -191,6 +227,10 @@ class ConfluenceScorer:
             broker_leverage_ratio=lev_plan.broker_leverage_ratio,
             ml_win_prob=round(float(ml_win_prob if ml_win_prob is not None else 55.0), 1),
             active_regime=active_regime,
+            pair_tier=pair_tier if pair_tier in ("FOCUS", "ACTIVE", "QUARANTINED") else "ACTIVE",  # type: ignore[arg-type]
+            cost_to_tp1_pct=cost_to_tp1_pct,
+            killzone_label=killzone.label_tr,
+            is_a_plus=is_a_plus,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
 

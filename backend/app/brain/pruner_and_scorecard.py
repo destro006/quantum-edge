@@ -1,0 +1,291 @@
+"""PairExpectancyPruner (Focus Top 3-5 & Auto-Quarantine) + 14-Day Untouched Forward-Test Scorecard."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from app.market.instruments import INSTRUMENTS
+
+PairTier = Literal["FOCUS", "ACTIVE", "QUARANTINED"]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class PairExpectancyPruner:
+    """
+    Scores every tracked pair by post-fee Profit Factor, Win Rate, Avg R:R, and Stop-Hunt Rate.
+    Prioritizes the Top 3-5 cleanest pairs (`FOCUS`) and auto-quarantines pairs whose
+    rolling 20-trade post-fee PF < 1.10 or suffering >= 4 consecutive stop-outs.
+    """
+
+    def __init__(self) -> None:
+        self.stats: dict[str, dict[str, Any]] = {}
+        self.focus_set: list[str] = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD"]
+        self.quarantined_set: set[str] = set()
+
+    def update(self, lessons: list[dict[str, Any]], wf_metrics: dict[str, dict[str, Any]] | None = None) -> None:
+        by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for lsn in lessons:
+            sym = str(lsn.get("symbol", ""))
+            if sym in INSTRUMENTS:
+                by_sym[sym].append(lsn)
+
+        computed: dict[str, dict[str, Any]] = {}
+        for sym in INSTRUMENTS:
+            rows = by_sym.get(sym, [])
+            wf = (wf_metrics or {}).get(sym, {})
+            recent = rows[:20] if rows else []
+            trades = len(recent)
+
+            if trades > 0:
+                gross_vals = [float(r.get("gross_r", r.get("pnl_r", 0.0))) for r in recent]
+                net_vals = [float(r.get("pnl_r", 0.0)) for r in recent]
+                wins = sum(1 for v in net_vals if v > 0)
+                win_rate = round(wins / trades * 100.0, 1)
+                win_sum = sum(v for v in net_vals if v > 0)
+                loss_sum = sum(abs(v) for v in net_vals if v < 0)
+                post_pf = round(win_sum / max(loss_sum, 0.25), 2) if win_sum > 0 else 0.0
+                g_win = sum(v for v in gross_vals if v > 0)
+                g_loss = sum(abs(v) for v in gross_vals if v < 0)
+                pre_pf = round(g_win / max(g_loss, 0.25), 2) if g_win > 0 else 0.0
+                avg_win_r = (win_sum / max(wins, 1)) if wins > 0 else 0.0
+                avg_loss_r = (loss_sum / max(trades - wins, 1)) if (trades - wins) > 0 else 1.0
+                avg_rr = round(avg_win_r / max(avg_loss_r, 0.1), 2) if wins > 0 else 0.0
+                stop_hunts = sum(1 for r in recent if r.get("outcome", 1) == 0 and float(r.get("mae_r", 0.0)) >= 0.85 and float(r.get("mfe_r", 0.0)) >= 0.35)
+                stop_hunt_pct = round(stop_hunts / trades * 100.0, 1)
+                consec_losses = 0
+                for r in recent:
+                    if float(r.get("pnl_r", 0.0)) <= 0:
+                        consec_losses += 1
+                    else:
+                        break
+            else:
+                trades = int(wf.get("trades", 0))
+                win_rate = float(wf.get("win_rate_pct", 50.0))
+                post_pf = float(wf.get("profit_factor", 1.2))
+                pre_pf = float(wf.get("gross_profit_factor", post_pf))
+                avg_rr = float(wf.get("avg_rr", 1.8))
+                stop_hunt_pct = 0.0
+                consec_losses = 0
+
+            # Blend walk-forward OOS PF if available for deeper stability
+            wf_pf = float(wf.get("profit_factor", post_pf)) if wf else post_pf
+            eff_pf = round(0.65 * post_pf + 0.35 * wf_pf, 2) if wf else post_pf
+
+            quarantined = bool((trades >= 6 and eff_pf < 1.10) or consec_losses >= 4)
+            composite_score = round(
+                eff_pf * 32.0 + win_rate * 0.45 + avg_rr * 8.0 - stop_hunt_pct * 0.35 - consec_losses * 5.0,
+                1,
+            )
+            computed[sym] = {
+                "symbol": sym,
+                "trades": trades,
+                "win_rate_pct": win_rate,
+                "pre_fee_pf": pre_pf,
+                "post_fee_pf": eff_pf,
+                "avg_rr": avg_rr,
+                "stop_hunt_pct": stop_hunt_pct,
+                "consec_losses": consec_losses,
+                "quarantined": quarantined,
+                "score": composite_score,
+                "tier": "QUARANTINED" if quarantined else "ACTIVE",
+                "tier_label_tr": "⏸️ Karantinada — Gölge Takip" if quarantined else "Aktif",
+            }
+
+        ranked = sorted(computed.values(), key=lambda x: x["score"], reverse=True)
+        focus: list[str] = []
+        for item in ranked:
+            if not item["quarantined"] and item["post_fee_pf"] >= 1.15 and len(focus) < 5:
+                item["tier"] = "FOCUS"
+                item["tier_label_tr"] = "⭐ Odak Parite"
+                focus.append(item["symbol"])
+        if len(focus) < 3:
+            for item in ranked:
+                if not item["quarantined"] and item["symbol"] not in focus and len(focus) < 3:
+                    item["tier"] = "FOCUS"
+                    item["tier_label_tr"] = "⭐ Odak Parite"
+                    focus.append(item["symbol"])
+
+        self.stats = computed
+        self.focus_set = focus
+        self.quarantined_set = {s for s, v in computed.items() if v["quarantined"]}
+
+    def tier_for(self, symbol: str) -> PairTier:
+        item = self.stats.get(symbol)
+        if not item:
+            return "ACTIVE"
+        return item["tier"]  # type: ignore[return-value]
+
+    def is_quarantined(self, symbol: str) -> bool:
+        return symbol in self.quarantined_set
+
+    def is_focus(self, symbol: str) -> bool:
+        return symbol in self.focus_set
+
+    def leaderboard(self) -> list[dict[str, Any]]:
+        return sorted(self.stats.values(), key=lambda x: (x["tier"] == "FOCUS", not x["quarantined"], x["score"]), reverse=True)
+
+
+class ForwardTestScorecard:
+    """
+    14-Day / 200-Trade Untouched Live Paper Forward-Test Tracker & Live-Readiness Scorecard.
+    """
+
+    TARGET_DAYS = 14.0
+    TARGET_TRADES = 200
+
+    def __init__(self) -> None:
+        self.started_at: str = _now_iso()
+        self.records: list[dict[str, Any]] = []
+
+    def reset(self) -> None:
+        self.started_at = _now_iso()
+        self.records = []
+
+    def export_state(self) -> dict[str, Any]:
+        return {
+            "started_at": self.started_at,
+            "records": self.records[:500],
+        }
+
+    def load_state(self, payload: dict[str, Any] | None) -> None:
+        if not isinstance(payload, dict):
+            return
+        if payload.get("started_at"):
+            self.started_at = str(payload["started_at"])
+        recs = payload.get("records")
+        if isinstance(recs, list):
+            self.records = recs[:500]
+
+    def record_trade(self, trade: dict[str, Any]) -> None:
+        tid = str(trade.get("id", ""))
+        if tid and any(r.get("id") == tid for r in self.records):
+            return
+        if not self.started_at:
+            self.started_at = _now_iso()
+        self.records.insert(
+            0,
+            {
+                "id": tid or f"fwd-{len(self.records)+1}",
+                "symbol": str(trade.get("symbol", "")),
+                "pnl_r": float(trade.get("pnl_r", 0.0)),
+                "gross_r": float(trade.get("gross_r", trade.get("pnl_r", 0.0))),
+                "pnl_pct": float(trade.get("pnl_pct", 0.0)),
+                "rr_target": float(trade.get("rr_target", 1.8)),
+                "outcome": int(trade.get("outcome", 1 if float(trade.get("pnl_r", 0.0)) > 0 else 0)),
+                "created_at": str(trade.get("created_at") or _now_iso()),
+            },
+        )
+        self.records = self.records[:500]
+
+    def summary(self) -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        try:
+            start_dt = datetime.fromisoformat(self.started_at.replace("Z", "+00:00"))
+            days_elapsed = max(0.0, round((now - start_dt).total_seconds() / 86400.0, 2))
+        except Exception:
+            days_elapsed = 0.0
+
+        total = len(self.records)
+        if total == 0:
+            return {
+                "started_at": self.started_at,
+                "days_elapsed": days_elapsed,
+                "target_days": int(self.TARGET_DAYS),
+                "total_trades": 0,
+                "target_trades": self.TARGET_TRADES,
+                "win_rate_pct": 0.0,
+                "avg_rr": 0.0,
+                "net_profit_factor": 0.0,
+                "gross_profit_factor": 0.0,
+                "max_drawdown_pct": 0.0,
+                "net_profit_pct": 0.0,
+                "overfit_wide_stop_warning": False,
+                "verdict": "NOT_READY",
+                "verdict_label_tr": "🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)",
+                "gauges": {
+                    "win_rate": "YELLOW",
+                    "avg_rr": "YELLOW",
+                    "net_pf": "RED",
+                    "max_dd": "GREEN",
+                },
+            }
+
+        net_rs = [float(r.get("pnl_r", 0.0)) for r in self.records]
+        gross_rs = [float(r.get("gross_r", r.get("pnl_r", 0.0))) for r in self.records]
+        pcts = [float(r.get("pnl_pct", r.get("pnl_r", 0.0))) for r in reversed(self.records)]
+
+        wins = sum(1 for r in net_rs if r > 0)
+        losses = total - wins
+        wr = round(wins / total * 100.0, 1)
+
+        win_r_sum = sum(r for r in net_rs if r > 0)
+        loss_r_sum = sum(abs(r) for r in net_rs if r < 0)
+        net_pf = round(win_r_sum / max(loss_r_sum, 0.25), 2) if win_r_sum > 0 else 0.0
+
+        g_win = sum(r for r in gross_rs if r > 0)
+        g_loss = sum(abs(r) for r in gross_rs if r < 0)
+        gross_pf = round(g_win / max(g_loss, 0.25), 2) if g_win > 0 else 0.0
+
+        avg_win_r = (win_r_sum / wins) if wins > 0 else 0.0
+        avg_loss_r = (loss_r_sum / losses) if losses > 0 else 1.0
+        realized_rr = round(avg_win_r / max(avg_loss_r, 0.1), 2) if wins > 0 else round(
+            sum(float(r.get("rr_target", 1.8)) for r in self.records) / total, 2
+        )
+
+        eq = 100.0
+        peak = 100.0
+        max_dd = 0.0
+        for p in pcts:
+            eq *= 1.0 + p / 100.0
+            peak = max(peak, eq)
+            max_dd = max(max_dd, (peak - eq) / max(peak, 1e-9) * 100.0)
+        max_dd = round(max_dd, 2)
+        net_profit_pct = round(sum(pcts), 2)
+
+        overfit_warn = bool(wr > 85.0 and realized_rr < 1.0)
+
+        g_wr = "YELLOW" if overfit_warn else ("GREEN" if 52.0 <= wr <= 65.0 or (wr > 65.0 and realized_rr >= 1.2) else ("YELLOW" if wr >= 45.0 else "RED"))
+        g_rr = "GREEN" if realized_rr >= 1.6 else ("YELLOW" if realized_rr >= 1.15 else "RED")
+        g_pf = "GREEN" if net_pf >= 1.40 else ("YELLOW" if net_pf >= 1.15 else "RED")
+        g_dd = "GREEN" if max_dd < 10.0 else ("YELLOW" if max_dd <= 15.0 else "RED")
+
+        sample_ok = days_elapsed >= self.TARGET_DAYS or total >= self.TARGET_TRADES
+        metrics_healthy = net_pf >= 1.40 and realized_rr >= 1.60 and max_dd < 10.0 and not overfit_warn and wr >= 52.0
+
+        if sample_ok and metrics_healthy:
+            verdict = "APPROVED"
+            verdict_tr = "🟢 CANLIYA GEÇİŞ ONAYLANDI"
+        elif total >= 10 and net_pf >= 1.15 and max_dd <= 15.0:
+            verdict = "TESTING"
+            verdict_tr = "🟡 TEST SÜRÜYOR"
+        else:
+            verdict = "NOT_READY"
+            verdict_tr = "🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)"
+
+        return {
+            "started_at": self.started_at,
+            "days_elapsed": days_elapsed,
+            "target_days": int(self.TARGET_DAYS),
+            "total_trades": total,
+            "target_trades": self.TARGET_TRADES,
+            "win_rate_pct": wr,
+            "avg_rr": realized_rr,
+            "net_profit_factor": net_pf,
+            "gross_profit_factor": gross_pf,
+            "max_drawdown_pct": max_dd,
+            "net_profit_pct": net_profit_pct,
+            "overfit_wide_stop_warning": overfit_warn,
+            "verdict": verdict,
+            "verdict_label_tr": verdict_tr,
+            "gauges": {
+                "win_rate": g_wr,
+                "avg_rr": g_rr,
+                "net_pf": g_pf,
+                "max_dd": g_dd,
+            },
+        }

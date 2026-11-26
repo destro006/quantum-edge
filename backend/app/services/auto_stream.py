@@ -92,6 +92,7 @@ class AutoStreamEngine:
         self.full_cycles: int = 0
         self.purged_total: int = 0
         self._last_alerted: dict[tuple[str, str], tuple[str, float]] = {}
+        self._daily_aplus_execs: tuple[str, int] = ("", 0)
 
     def seed_from_cache(self) -> None:
         for style in ("SCALP", "INTRADAY", "SWING"):
@@ -304,22 +305,32 @@ class AutoStreamEngine:
                         try:
                             guardrails = await paper_broker.get_guardrails()
                             if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
-                                pos = await paper_broker.open_order(
-                                    ManualOrderRequest(
-                                        symbol=active_sig.symbol,
-                                        direction=active_sig.direction,
-                                        stop_loss=active_sig.stop_loss,
-                                        tp1=active_sig.tp1,
-                                        tp2=active_sig.tp2,
-                                        tp3=active_sig.tp3,
-                                        signal_id=active_sig.id,
-                                    ),
-                                    live_price=item.tick.price,
-                                    news_guard_active=False,
-                                    confidence=active_sig.confidence,
-                                    is_auto=True,
-                                )
-                                await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
+                                from app.brain.meta_learner import brain_service
+                                today_utc = datetime.utcnow().strftime("%Y-%m-%d")
+                                if self._daily_aplus_execs[0] != today_utc:
+                                    self._daily_aplus_execs = (today_utc, 0)
+                                is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
+                                focus_ok = (not guardrails.focus_pairs_only) or (not is_quar)
+                                a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
+                                if focus_ok and a_plus_ok:
+                                    pos = await paper_broker.open_order(
+                                        ManualOrderRequest(
+                                            symbol=active_sig.symbol,
+                                            direction=active_sig.direction,
+                                            entry_price=(active_sig.entry_low + active_sig.entry_high) / 2.0,
+                                            stop_loss=active_sig.stop_loss,
+                                            tp1=active_sig.tp1,
+                                            tp2=active_sig.tp2,
+                                            tp3=active_sig.tp3,
+                                            signal_id=active_sig.id,
+                                        ),
+                                        live_price=item.tick.price,
+                                        news_guard_active=False,
+                                        confidence=active_sig.confidence,
+                                        is_auto=True,
+                                    )
+                                    self._daily_aplus_execs = (today_utc, self._daily_aplus_execs[1] + 1)
+                                    await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
                         except Exception:
                             pass
 

@@ -4,7 +4,7 @@ QUANTUM EDGE — KALICI 24/7 AI BEYNİ, PERFORMANS & KÂR DOĞRULAMA RAPORU
 
 1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ
 --------------------------------------------------------------------------------
-Rapor Oluşturma Zamanı      : 2026-11-27 01:00:52 TRT (UTC+3) | 2026-11-26 22:00:52 UTC
+Rapor Oluşturma Zamanı      : 2026-11-27 01:48:02 TRT (UTC+3) | 2026-11-26 22:48:02 UTC
 Aktif Kalıcı Beyin Sürümü   : v1 (champion-v1)
 Veritabanı / Hafıza Durumu  : Kalıcı Hafıza: Yerel SQLite (WAL) [LOCAL_WAL]
 Hedef Depolama Yolu         : 
@@ -91,4 +91,21 @@ Canlı Railway Kalıcılık Notu:
   • Durum: Kalıcı Hafıza: Yerel SQLite (WAL)
   • PostgreSQL (`DATABASE_URL`) veya Railway Volume (`/data`) bağlı olduğunda yeniden dağıtımlarda
     tüm beyin sürümü, öğrenilen kurallar ve işlem hafızası %100 korunur.
+
+6. GERÇEKÇİ MALİYET, 30–90 GÜNLÜK WALK-FORWARD & CANLIYA HAZIRLIK RAPORU
+--------------------------------------------------------------------------------
+  Tarihsel Kasa (Vault)        : 0 parite | 0 mum (0.0 gün)
+  Gerçekçi Maliyet Modeli      : Kripto %+0.08 komisyon + %0.025 kayma | Altın $0.35 | FX 1.1 pip
+  %15 Maliyet/TP1 Veto Kalkanı : 0 düşük marjlı kurulum elendi | Kayma Ölçümü: 1 canlı dolum (Ort. %0.0083)
+  Walk-Forward (Komisyon Öncesi): Net Kâr +0.00% | Ort. PF 0.00
+  Walk-Forward (Komisyon Sonrası): Net Kâr +0.00% | Ort. PF 0.00 (Maliyet Yükü: -0.00%)
+  Çoklu Rejim Geçişi           : 0 / 0 parite ardışık OOS dönemlerinde kârlı
+  ⭐ Odak Pariteler (İlk 5)    : XAUUSD, BTC/USDT, ETH/USDT, SOL/USDT, EURUSD
+  ⏸️ Karantinadaki Pariteler   : Yok (Tüm aktif pariteler sağlıklı)
+
+  14 Günlük Canlı İleri Test Karnesi (Dokunulmamış Örneklem):
+    • Durum Kararı             : 🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)
+    • Süre & Örneklem          : 0.0 / 14 Gün | 0 / 200 Canlı İşlem
+    • Başarı Oranı / R:R       : %0.0 (Hedef %52–65) | R:R 1:0.00 (Hedef >= 1:1.6)
+    • Net Kâr Faktörü / Max DD : PF 0.00 (Hedef >= 1.40) | Maks. Düşüş %0.00 (< %10)
 ================================================================================

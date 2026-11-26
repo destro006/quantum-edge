@@ -34,6 +34,7 @@ export function VeteranMasterView() {
     fetchBrainState,
     fetchPerfMetrics,
     triggerBrainEvolution,
+    runWalkForwardSuite,
     restoreBrainJson,
     runBlindScalpReplay,
     rollbackVeteranSnapshot,
@@ -52,6 +53,7 @@ export function VeteranMasterView() {
       fetchBrainState: s.fetchBrainState,
       fetchPerfMetrics: s.fetchPerfMetrics,
       triggerBrainEvolution: s.triggerBrainEvolution,
+      runWalkForwardSuite: s.runWalkForwardSuite,
       restoreBrainJson: s.restoreBrainJson,
       runBlindScalpReplay: s.runBlindScalpReplay,
       rollbackVeteranSnapshot: s.rollbackVeteranSnapshot,
@@ -84,6 +86,18 @@ export function VeteranMasterView() {
   const regimeProfiles = brainState?.regime_profiles ?? [];
   const banditTop = brainState?.bandit_top5 ?? [];
   const brainLogs = brainState?.audit_log ?? [];
+  const scorecard = brainState?.forward_test_scorecard;
+  const wfSummary = brainState?.walk_forward_summary;
+  const pairLeaderboard = brainState?.pair_leaderboard ?? [];
+  const costSummary = brainState?.cost_model;
+  const vaultSummary = brainState?.candle_vault;
+
+  const gaugeTone = (g?: "GREEN" | "YELLOW" | "RED") =>
+    g === "GREEN"
+      ? "border-long/40 bg-long/10 text-long"
+      : g === "YELLOW"
+        ? "border-gold/40 bg-gold/10 text-gold"
+        : "border-short/40 bg-short/10 text-short";
 
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -159,12 +173,20 @@ export function VeteranMasterView() {
             <span>{isTr ? "Bayezyen Evrim Turu" : "Run Bayesian Evolve"}</span>
           </button>
           <button
+            onClick={() => void runWalkForwardSuite()}
+            disabled={brainBusy}
+            className="h-8 px-3 rounded bg-long/15 hover:bg-long/25 border border-long/40 text-long text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isTr ? "30–90G Walk-Forward Doğrula" : "30-90D Walk-Forward"}</span>
+          </button>
+          <button
             onClick={() => void runBlindScalpReplay()}
             disabled={veteranBusy}
             className="h-8 px-3 rounded bg-gold/20 hover:bg-gold/30 border border-gold/40 text-gold text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
             <FlaskConical className="w-3.5 h-3.5" />
-            <span>{isTr ? "3 Günlük Kör Scalp Tekrarı" : "3-Day Blind Scalp Replay"}</span>
+            <span>{isTr ? "3G Hızlı Duman Testi (Smoke)" : "3-Day Quick Smoke Replay"}</span>
           </button>
           <a
             href={`${apiBase}/api/audit/performance-report.txt`}
@@ -257,6 +279,180 @@ export function VeteranMasterView() {
             DB Kayıt: <strong className="text-ink">{storage?.last_save_ms ?? 0} ms</strong>
           </span>
         </div>
+      </div>
+
+      {/* 14-Day Untouched Live Forward-Test Scorecard & Readiness Verdict */}
+      {scorecard && (
+        <section className="p-4 rounded bg-panel border border-hairline space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                {isTr
+                  ? "Canlıya Geçiş Hazırlık Karnesi (14 Günlük İleri Test)"
+                  : "Live-Readiness Scorecard (14-Day Forward Test)"}
+              </h2>
+              <p className="text-[11px] text-muted">
+                {isTr
+                  ? "Dokunulmamış canlı simülasyon işlemleriyle gerçek komisyon/kayma sonrası istatistiksel geçerlilik takibi."
+                  : "Tracks untouched forward-test trades after real fees & slippage."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {scorecard.overfit_wide_stop_warning && (
+                <span className="px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-gold/15 border border-gold/40 text-gold">
+                  ⚠️ {isTr ? "Ezberleme / Geniş Stop Uyarısı" : "Overfit / Wide Stop Warning"}
+                </span>
+              )}
+              <span
+                className={`px-3 py-1 rounded text-xs font-mono font-semibold border ${
+                  scorecard.verdict === "APPROVED"
+                    ? "bg-long/15 border-long/40 text-long"
+                    : scorecard.verdict === "TESTING"
+                      ? "bg-gold/15 border-gold/40 text-gold"
+                      : "bg-short/15 border-short/40 text-short"
+                }`}
+              >
+                {scorecard.verdict_label_tr}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono tabular-nums">
+            <div className="p-2.5 rounded bg-canvas border border-hairline space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-muted font-sans">{isTr ? "Süre Hedefi" : "Duration"}</span>
+                <span className="text-ink">
+                  {scorecard.days_elapsed.toFixed(1)} / {scorecard.target_days} {isTr ? "Gün" : "Days"}
+                </span>
+              </div>
+              <div className="h-1.5 rounded bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-gold"
+                  style={{ width: `${Math.min(100, (scorecard.days_elapsed / Math.max(scorecard.target_days, 1)) * 100)}%` }}
+                />
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-canvas border border-hairline space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-muted font-sans">{isTr ? "Örneklem Sayısı" : "Live Sample"}</span>
+                <span className="text-ink">
+                  {scorecard.total_trades} / {scorecard.target_trades} {isTr ? "Canlı İşlem" : "Trades"}
+                </span>
+              </div>
+              <div className="h-1.5 rounded bg-elevated overflow-hidden">
+                <div
+                  className="h-full bg-long"
+                  style={{ width: `${Math.min(100, (scorecard.total_trades / Math.max(scorecard.target_trades, 1)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono tabular-nums">
+            <div className={`p-3 rounded border ${gaugeTone(scorecard.gauges.win_rate)}`}>
+              <div className="text-[11px] opacity-80 font-sans">
+                {isTr ? "Başarı Oranı (Hedef %52–65)" : "Win Rate (52-65%)"}
+              </div>
+              <div className="text-base font-bold mt-0.5">%{scorecard.win_rate_pct.toFixed(1)}</div>
+            </div>
+            <div className={`p-3 rounded border ${gaugeTone(scorecard.gauges.avg_rr)}`}>
+              <div className="text-[11px] opacity-80 font-sans">
+                {isTr ? "Ort. R:R (Hedef ≥ 1:1.6)" : "Avg R:R (≥ 1.6)"}
+              </div>
+              <div className="text-base font-bold mt-0.5">1 : {scorecard.avg_rr.toFixed(2)}</div>
+            </div>
+            <div className={`p-3 rounded border ${gaugeTone(scorecard.gauges.net_pf)}`}>
+              <div className="text-[11px] opacity-80 font-sans">
+                {isTr ? "Net Kâr Faktörü (Hedef ≥ 1.40)" : "Post-Fee PF (≥ 1.40)"}
+              </div>
+              <div className="text-base font-bold mt-0.5">{scorecard.net_profit_factor.toFixed(2)}</div>
+            </div>
+            <div className={`p-3 rounded border ${gaugeTone(scorecard.gauges.max_dd)}`}>
+              <div className="text-[11px] opacity-80 font-sans">
+                {isTr ? "Maks. Düşüş (Hedef < %10)" : "Max Drawdown (< 10%)"}
+              </div>
+              <div className="text-base font-bold mt-0.5">%{scorecard.max_drawdown_pct.toFixed(2)}</div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 30-90 Day Rolling Walk-Forward + Cost/Slippage + Focus/Quarantine Leaderboard */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <section className="xl:col-span-5 p-4 rounded bg-panel border border-hairline space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-ink">
+              {isTr ? "30–90 Günlük Walk-Forward & Maliyet Modeli" : "30-90D Walk-Forward & Real Cost Model"}
+            </span>
+            <span className="font-mono text-[11px] text-gold">
+              {vaultSummary?.total_bars ?? 0} {isTr ? "mum" : "bars"} ({vaultSummary?.coverage_days ?? 0} {isTr ? "gün" : "d"})
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+            <div className="p-2 rounded bg-canvas border border-hairline">
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Komisyon Öncesi Kâr" : "Pre-Fee Net"}</div>
+              <div className="text-sm font-bold text-ink">
+                {(wfSummary?.pre_fee_net_profit_pct ?? 0) >= 0 ? "+" : ""}
+                {(wfSummary?.pre_fee_net_profit_pct ?? 0).toFixed(2)}%
+              </div>
+            </div>
+            <div className="p-2 rounded bg-canvas border border-hairline">
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Komisyon Sonrası Kâr" : "Post-Fee Net"}</div>
+              <div className={`text-sm font-bold ${(wfSummary?.post_fee_net_profit_pct ?? 0) >= 0 ? "text-long" : "text-short"}`}>
+                {(wfSummary?.post_fee_net_profit_pct ?? 0) >= 0 ? "+" : ""}
+                {(wfSummary?.post_fee_net_profit_pct ?? 0).toFixed(2)}%
+              </div>
+            </div>
+            <div className="p-2 rounded bg-canvas border border-hairline">
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Çoklu Rejim Geçişi" : "Multi-Regime Pass"}</div>
+              <div className="text-sm font-bold text-gold">
+                {wfSummary?.multi_regime_passed_pairs ?? 0} / {wfSummary?.pairs_evaluated ?? 0}
+              </div>
+            </div>
+            <div className="p-2 rounded bg-canvas border border-hairline">
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Canlı Kayma (Slippage)" : "Live Slippage"}</div>
+              <div className="text-sm font-bold text-ink">
+                %{costSummary?.avg_observed_slippage_pct?.toFixed(3) ?? "0.025"} ({costSummary?.tracked_live_fills ?? 0} {isTr ? "dolum" : "fills"})
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="xl:col-span-7 p-4 rounded bg-panel border border-hairline space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-ink">
+              {isTr ? "Otonom Parite Budama (⭐ Odak Pariteler & ⏸️ Karantina)" : "Pair Expectancy Pruner (Focus & Quarantine)"}
+            </span>
+            <span className="text-[11px] font-mono text-muted">
+              {brainState?.focus_pairs?.length ?? 0} {isTr ? "Odak" : "Focus"} · {brainState?.quarantined_pairs?.length ?? 0} {isTr ? "Karantina" : "Quarantined"}
+            </span>
+          </div>
+          <div className="max-h-44 overflow-y-auto divide-y divide-hairline/60 font-mono tabular-nums">
+            {pairLeaderboard.slice(0, 10).map((item) => (
+              <div key={item.symbol} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-bold text-ink">{item.symbol}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-sans ${
+                      item.tier === "FOCUS"
+                        ? "bg-gold/15 text-gold"
+                        : item.tier === "QUARANTINED"
+                          ? "bg-short/15 text-short"
+                          : "bg-elevated text-muted"
+                    }`}
+                  >
+                    {item.tier_label_tr}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 text-muted shrink-0">
+                  <span>PF <strong className={item.post_fee_pf >= 1.15 ? "text-long" : "text-short"}>{item.post_fee_pf.toFixed(2)}</strong></span>
+                  <span>WR %{item.win_rate_pct.toFixed(0)}</span>
+                  <span>R:R {item.avg_rr.toFixed(1)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
 
       {/* Champion vs. Challenger Shadow A/B & Post-Mortem + Bandit Allocation */}

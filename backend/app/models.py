@@ -138,6 +138,10 @@ class SignalRecord(BaseModel):
     broker_leverage_ratio: str = ""
     ml_win_prob: float = 55.0
     active_regime: str = "LOW_VOL"
+    pair_tier: Literal["FOCUS", "ACTIVE", "QUARANTINED"] = "ACTIVE"
+    cost_to_tp1_pct: float = 0.0
+    killzone_label: str = ""
+    is_a_plus: bool = False
     created_at: str
 
 
@@ -218,6 +222,14 @@ class GuardrailsConfig(BaseModel):
     max_leverage: int = Field(default=20, ge=1, le=50)
     default_leverage_mode: Literal["AUTO", "3", "5", "10", "20"] = "AUTO"
     mt5_account_leverage: Literal[100, 200, 500] = 500
+    a_plus_only_mode: bool = False
+    focus_pairs_only: bool = True
+    graduated_live_ramp: bool = True
+    live_executions_completed: int = 0
+    crypto_roundtrip_fee_pct: float = Field(default=0.08, ge=0.0, le=0.5)
+    crypto_slippage_pct: float = Field(default=0.025, ge=0.0, le=0.5)
+    gold_spread_usd: float = Field(default=0.35, ge=0.05, le=2.0)
+    fx_spread_pips: float = Field(default=1.1, ge=0.1, le=5.0)
 
 
 class TradePosition(BaseModel):

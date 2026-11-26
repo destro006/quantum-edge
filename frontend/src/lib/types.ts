@@ -178,6 +178,10 @@ export interface SignalRecord {
   broker_leverage_ratio?: string;
   ml_win_prob?: number;
   active_regime?: string;
+  pair_tier?: "FOCUS" | "ACTIVE" | "QUARANTINED";
+  cost_to_tp1_pct?: number;
+  killzone_label?: string;
+  is_a_plus?: boolean;
   created_at: string;
 }
 
@@ -255,6 +259,14 @@ export interface GuardrailsConfig {
   max_leverage?: number;
   default_leverage_mode?: "AUTO" | "3" | "5" | "10" | "20";
   mt5_account_leverage?: 100 | 200 | 500;
+  a_plus_only_mode?: boolean;
+  focus_pairs_only?: boolean;
+  graduated_live_ramp?: boolean;
+  live_executions_completed?: number;
+  crypto_roundtrip_fee_pct?: number;
+  crypto_slippage_pct?: number;
+  gold_spread_usd?: number;
+  fx_spread_pips?: number;
 }
 
 export interface TradePosition {
@@ -804,6 +816,59 @@ export interface BanditRankItem {
   priority_score: number;
 }
 
+export interface ForwardTestScorecard {
+  started_at: string;
+  days_elapsed: number;
+  target_days: number;
+  total_trades: number;
+  target_trades: number;
+  win_rate_pct: number;
+  avg_rr: number;
+  net_profit_factor: number;
+  gross_profit_factor: number;
+  max_drawdown_pct: number;
+  net_profit_pct: number;
+  overfit_wide_stop_warning: boolean;
+  verdict: "NOT_READY" | "TESTING" | "APPROVED";
+  verdict_label_tr: string;
+  gauges: {
+    win_rate: "GREEN" | "YELLOW" | "RED";
+    avg_rr: "GREEN" | "YELLOW" | "RED";
+    net_pf: "GREEN" | "YELLOW" | "RED";
+    max_dd: "GREEN" | "YELLOW" | "RED";
+  };
+}
+
+export interface PairLeaderboardItem {
+  symbol: string;
+  trades: number;
+  win_rate_pct: number;
+  pre_fee_pf: number;
+  post_fee_pf: number;
+  avg_rr: number;
+  stop_hunt_pct: number;
+  consec_losses: number;
+  quarantined: boolean;
+  score: number;
+  tier: "FOCUS" | "ACTIVE" | "QUARANTINED";
+  tier_label_tr: string;
+}
+
+export interface WalkForwardSummary {
+  run_at?: string;
+  timeframe?: string;
+  coverage_days?: number;
+  total_bars?: number;
+  pairs_evaluated?: number;
+  multi_regime_passed_pairs?: number;
+  pre_fee_net_profit_pct?: number;
+  post_fee_net_profit_pct?: number;
+  total_cost_drag_pct?: number;
+  avg_pre_fee_pf?: number;
+  avg_post_fee_pf?: number;
+  fee_vetoed_trades?: number;
+}
+
 export interface BrainStateResponse {
   brain_version: number;
   active_champion_id: string;
@@ -824,6 +889,29 @@ export interface BrainStateResponse {
   regime_profiles: RegimeProfileSummary[];
   bandit_top5: BanditRankItem[];
   audit_log: EvolutionLogEntry[];
+  walk_forward_summary?: WalkForwardSummary;
+  pair_leaderboard?: PairLeaderboardItem[];
+  focus_pairs?: string[];
+  quarantined_pairs?: string[];
+  forward_test_scorecard?: ForwardTestScorecard;
+  cost_model?: {
+    settings: {
+      crypto_roundtrip_fee_pct: number;
+      crypto_slippage_pct: number;
+      gold_spread_usd: number;
+      fx_spread_pips: number;
+    };
+    tracked_live_fills: number;
+    avg_observed_slippage_pct: number;
+    avg_fill_latency_ms: number;
+  };
+  candle_vault?: {
+    symbols_cached: number;
+    series_count: number;
+    total_bars: number;
+    coverage_days: number;
+    last_sync_at?: string | null;
+  };
 }
 
 export interface PerfMetricsResponse {

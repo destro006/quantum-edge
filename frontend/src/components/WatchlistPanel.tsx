@@ -17,12 +17,14 @@ const WatchlistRow = memo(function WatchlistRow({
   inst,
   active,
   sig,
+  tier,
   isTr,
   onSelect,
 }: {
   inst: InstrumentWithTick;
   active: boolean;
   sig?: SignalRecord;
+  tier?: "FOCUS" | "ACTIVE" | "QUARANTINED";
   isTr: boolean;
   onSelect: (sym: string) => void;
 }) {
@@ -44,6 +46,22 @@ const WatchlistRow = memo(function WatchlistRow({
           <span className="font-mono text-xs font-semibold text-ink truncate">
             {inst.symbol}
           </span>
+          {tier === "FOCUS" && (
+            <span
+              className="text-[9px] px-1 py-0.2 rounded bg-gold/15 border border-gold/40 text-gold font-mono shrink-0"
+              title={isTr ? "Odak Parite (Yüksek Beklenti)" : "Focus Pair"}
+            >
+              ⭐ {isTr ? "Odak" : "Focus"}
+            </span>
+          )}
+          {tier === "QUARANTINED" && (
+            <span
+              className="text-[9px] px-1 py-0.2 rounded bg-short/15 border border-short/40 text-short font-mono shrink-0"
+              title={isTr ? "Karantinada — Yalnızca Gölge Takip" : "Quarantined"}
+            >
+              ⏸️ {isTr ? "Karantina" : "Shadow"}
+            </span>
+          )}
         </div>
         {isDisconnected ? (
           <span className="font-mono text-[10px] font-semibold text-short">
@@ -100,7 +118,7 @@ const WatchlistRow = memo(function WatchlistRow({
 });
 
 export function WatchlistPanel() {
-  const { instruments, selectedSymbol, setSelectedSymbol, signals, styleSignals, locale } =
+  const { instruments, selectedSymbol, setSelectedSymbol, signals, styleSignals, brainState, locale } =
     useTerminalStore(
       useShallow((s) => ({
         instruments: s.instruments,
@@ -108,11 +126,20 @@ export function WatchlistPanel() {
         setSelectedSymbol: s.setSelectedSymbol,
         signals: s.signals,
         styleSignals: s.styleSignals,
+        brainState: s.brainState,
         locale: s.locale,
       }))
     );
   const [filter, setFilter] = useState<"ALL" | AssetClass>("ALL");
   const isTr = locale === "tr";
+
+  const tierBySymbol = useMemo(() => {
+    const map = new Map<string, "FOCUS" | "ACTIVE" | "QUARANTINED">();
+    for (const row of brainState?.pair_leaderboard ?? []) {
+      map.set(row.symbol, row.tier);
+    }
+    return map;
+  }, [brainState?.pair_leaderboard]);
 
   const visible = useMemo(
     () => instruments.filter((i) => filter === "ALL" || i.asset_class === filter),
@@ -162,6 +189,7 @@ export function WatchlistPanel() {
             inst={inst}
             active={inst.symbol === selectedSymbol}
             sig={latestSignalBySymbol.get(inst.symbol)}
+            tier={tierBySymbol.get(inst.symbol)}
             isTr={isTr}
             onSelect={setSelectedSymbol}
           />
