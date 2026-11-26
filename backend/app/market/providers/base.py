@@ -11,7 +11,14 @@ class FeedUnavailableError(ValueError):
     """Raised when no real market data exists for a symbol. Callers must never substitute fake data."""
 
 
-TIMEFRAME_SECONDS: dict[str, int] = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400}
+TIMEFRAME_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
 MIN_HISTORY_BARS = 60
 
 
@@ -25,10 +32,12 @@ class Quote:
     volume_24h: Optional[float]
     quote_ts: float  # exchange timestamp of the price (seconds)
     received_ts: float  # local receive time
-    provider: str  # "binance" | "mt5" | "yahoo"
-    provider_label: str  # e.g. "BINANCE WS", "BINANCE.US WS", "XM MT5", "YFINANCE"
+    provider: str  # "binance" | "mt5" | "spot" | "yahoo"
+    provider_label: str  # e.g. "BINANCE WS", "SWISSQUOTE SPOT", "XM MT5", "YFINANCE"
     provider_symbol: str
     spread_estimated: bool = False
+    is_fallback: bool = False
+    is_spot: bool = True
 
 
 @dataclass

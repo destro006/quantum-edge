@@ -31,11 +31,16 @@ const WatchlistRow = memo(function WatchlistRow({
   const tick = inst.tick;
   const feedState = tick?.status ?? inst.feed?.status ?? "DISCONNECTED";
   const isDisconnected = !tick || feedState === "DISCONNECTED";
+  const isFallback = Boolean(tick?.is_fallback || tick?.scalp_locked);
+  const tvRef = tick?.tv_symbol || inst.tv_symbol || inst.feed?.tv_symbol || inst.symbol;
+  const feedLabelTr =
+    tick?.feed_badge_tr || inst.feed?.feed_badge_tr || tick?.source || inst.feed?.provider || (isTr ? "BAĞLI DEĞİL" : "DISCONNECTED");
   const up = (tick?.change_24h_pct ?? 0) >= 0;
 
   return (
     <button
       onClick={() => onSelect(inst.symbol)}
+      title={`TV: ${tvRef} · ${tick?.daily_change_anchor ?? "UTC 00:00"}`}
       className={`w-full px-2.5 py-2 text-left transition-colors flex flex-col gap-1 ${
         active ? "bg-elevated/90" : "hover:bg-elevated/40"
       }`}
@@ -75,17 +80,17 @@ const WatchlistRow = memo(function WatchlistRow({
       </div>
 
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-muted truncate flex items-center gap-1">
+        <span className={`truncate flex items-center gap-1 ${isFallback ? "text-gold" : "text-muted"}`}>
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              feedState === "LIVE"
+              feedState === "LIVE" && !isFallback
                 ? "bg-long"
-                : feedState === "DELAYED" || feedState === "STALE"
+                : feedState === "DELAYED" || feedState === "STALE" || isFallback
                   ? "bg-gold"
                   : "bg-short"
             }`}
           />
-          <span>{tick?.source || inst.feed?.provider || (isTr ? "BAĞLI DEĞİL" : "DISCONNECTED")}</span>
+          <span className="truncate">{isTr ? feedLabelTr.replace(/^●\s*/, "") : tick?.source || inst.feed?.provider}</span>
         </span>
         <div className="flex items-center gap-1.5 font-mono tabular-nums">
           {sig && !isDisconnected && (

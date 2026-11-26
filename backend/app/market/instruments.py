@@ -200,6 +200,27 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {
 }
 
 
+TV_REFERENCE_MAP: dict[str, str] = {
+    "BTC/USDT": "BINANCE:BTCUSDT",
+    "ETH/USDT": "BINANCE:ETHUSDT",
+    "SOL/USDT": "BINANCE:SOLUSDT",
+    "BNB/USDT": "BINANCE:BNBUSDT",
+    "XRP/USDT": "BINANCE:XRPUSDT",
+    "DOGE/USDT": "BINANCE:DOGEUSDT",
+    "XAUUSD": "OANDA:XAUUSD",
+    "XAGUSD": "OANDA:XAGUSD",
+    "EURUSD": "OANDA:EURUSD",
+    "GBPUSD": "OANDA:GBPUSD",
+    "USDJPY": "OANDA:USDJPY",
+    "GBPJPY": "OANDA:GBPJPY",
+    "AUDUSD": "OANDA:AUDUSD",
+    "USDCAD": "OANDA:USDCAD",
+    "EURJPY": "OANDA:EURJPY",
+    "NAS100": "OANDA:NAS100USD",
+    "US30": "OANDA:US30USD",
+}
+
+
 def get_instrument(symbol: str) -> InstrumentSpec:
     normalized = symbol.upper().replace("-", "/")
     if normalized in INSTRUMENTS:
@@ -209,6 +230,11 @@ def get_instrument(symbol: str) -> InstrumentSpec:
         if key.replace("/", "") == normalized:
             return spec
     raise KeyError(f"Unknown instrument: {symbol}")
+
+
+for _sym, _spec in INSTRUMENTS.items():
+    if not _spec.tv_symbol:
+        _spec.tv_symbol = TV_REFERENCE_MAP.get(_sym, _sym)
 
 
 def list_instruments() -> list[InstrumentSpec]:

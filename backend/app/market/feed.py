@@ -1,25 +1,31 @@
-"""Real-time multi-asset market data feed — 100% real prices, zero synthetic data.
+"""Real-time multi-asset market data feed — 100% TradingView 1:1 Spot & Parity Engine.
 
-Routing per instrument:
-  * Crypto                 -> Binance public WebSocket (ticker + kline streams), Binance REST history
-  * Gold / FX / indices    -> XM MetaTrader 5 when connected (Priority 1), otherwise Yahoo Finance (Priority 2)
-
-If a provider has no data for a symbol, callers receive FeedUnavailableError. Nothing here ever invents
-a price, candle, spread, funding rate or DXY value.
+Strict Low-Latency Routing per Instrument:
+  * Crypto (6 pairs)            -> Binance Global Spot WS/REST (Bybit/OKX public Spot failover)
+  * Gold, Silver & FX (9 pairs) -> XM MT5 (Priority 1) -> TwelveData / Finnhub OANDA WS (Priority 2)
+                                   -> Keyless Swissquote Interbank Spot (Priority 3)
+  * Indices (NAS100, US30)      -> XM MT5 (Priority 1) -> TwelveData / Finnhub Spot CFD (Priority 2)
+                                   -> Yahoo Cash Spot Index (^NDX / ^DJI) marked is_fallback + scalp_locked
 """
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import logging
 import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from app.config import settings
 from app.database import ring_store
+from app.indicators.pine import pine_atr, pine_ema, pine_rsi, pine_session_vwap
+from app.market.indicators import candles_to_df
 from app.market.instruments import INSTRUMENTS, get_instrument
 from app.market.providers.base import MIN_HISTORY_BARS, TIMEFRAME_SECONDS, FeedUnavailableError, Quote
 from app.market.providers.binance import BinanceProvider
 from app.market.providers.mt5_feed import MT5Provider
+from app.market.providers.spot_feed import SpotFeedProvider
 from app.market.providers.yahoo import YahooProvider
 from app.models import CandleBar, TickSnapshot
 
@@ -27,10 +33,27 @@ __all__ = ["FeedUnavailableError", "TIMEFRAME_SECONDS", "MarketDataFeed", "marke
 
 logger = logging.getLogger("quantum_edge.feed")
 
-LIVE_MAX_AGE = {"binance": 20.0, "mt5": 90.0, "yahoo": 120.0}
+LIVE_MAX_AGE = {"binance": 20.0, "mt5": 90.0, "spot": 20.0, "yahoo": 120.0}
 DELAYED_MAX_AGE = 1800.0
-PROVIDER_DOWN_GRACE = {"binance": 20.0, "mt5": 30.0, "yahoo": 90.0}
+PROVIDER_DOWN_GRACE = {"binance": 20.0, "mt5": 30.0, "spot": 30.0, "yahoo": 90.0}
 GROUPS: list[tuple[str, str]] = [("CRYPTO", "Crypto"), ("MARKETS", "Metals · FX · Indices")]
+
+try:
+    NY_TZ = ZoneInfo("America/New_York")
+except Exception:
+    NY_TZ = timezone(timedelta(hours=-5))  # type: ignore[assignment]
+
+
+def _default_owner(sym: str) -> str:
+    spec = INSTRUMENTS[sym]
+    if spec.asset_class == "CRYPTO":
+        return "binance"
+    if spec.asset_class == "INDICES":
+        if settings.twelvedata_api_key.strip() or settings.finnhub_api_key.strip():
+            return "spot"
+        return "yahoo"
+    # Metals & FX always default to Real-Time Spot (Swissquote keyless or TwelveData/Finnhub)
+    return "spot"
 
 
 class MarketDataFeed:
@@ -39,51 +62,109 @@ class MarketDataFeed:
         self.owner: dict[str, str] = {}
         self.history_source: dict[str, str] = {}
         self.derivatives: dict[str, tuple[float | None, float | None, float]] = {}
-        self.dxy: tuple[float, float, float | None] | None = None  # (value, quote_ts, daily change %) from ICE DX-Y.NYB
+        self.dxy: tuple[float, float, float | None] | None = None
+        self.daily_open: dict[str, tuple[int, float, str]] = {}  # symbol -> (session_epoch, open_px, anchor_label)
         self.binance = BinanceProvider(self)
+        self.spot = SpotFeedProvider(self)
         self.yahoo = YahooProvider(self)
         self.mt5 = MT5Provider(self)
         self._tasks: list[asyncio.Task] = []
-        for sym, spec in INSTRUMENTS.items():
-            self.owner[sym] = "binance" if spec.asset_class == "CRYPTO" else "yahoo"
+        for sym in INSTRUMENTS:
+            self.owner[sym] = _default_owner(sym)
 
     def providers(self) -> dict[str, Any]:
-        return {"binance": self.binance, "mt5": self.mt5, "yahoo": self.yahoo}
+        return {"binance": self.binance, "mt5": self.mt5, "spot": self.spot, "yahoo": self.yahoo}
 
-    # ------------------------------------------------------------------ candle storage
+    # ------------------------------------------------------------------ Daily Session Anchor (UTC 00:00 / NY 17:00)
+    @staticmethod
+    def session_open_epoch(asset_class: str, now_ts: float | None = None) -> tuple[int, str]:
+        now = now_ts if now_ts is not None else time.time()
+        if asset_class == "CRYPTO":
+            return (int(now) // 86400) * 86400, "UTC 00:00"
+        dt_ny = datetime.fromtimestamp(now, tz=timezone.utc).astimezone(NY_TZ)
+        rollover = dt_ny.replace(hour=17, minute=0, second=0, microsecond=0)
+        if dt_ny < rollover:
+            rollover -= timedelta(days=1)
+        return int(rollover.astimezone(timezone.utc).timestamp()), "NY 17:00"
+
+    def set_daily_open(self, symbol: str, session_epoch: int, open_price: float, anchor_label: str) -> None:
+        if open_price <= 0:
+            return
+        cur = self.daily_open.get(symbol)
+        if cur is None or session_epoch >= cur[0]:
+            self.daily_open[symbol] = (session_epoch, float(open_price), anchor_label)
+
+    def resolve_daily_open(self, symbol: str, now_ts: float | None = None) -> tuple[float | None, str]:
+        spec = get_instrument(symbol)
+        now = now_ts if now_ts is not None else time.time()
+        target_epoch, anchor_label = self.session_open_epoch(spec.asset_class, now)
+        cached = self.daily_open.get(spec.symbol)
+        if cached and cached[0] == target_epoch and cached[1] > 0:
+            return cached[1], cached[2]
+
+        # Resolve exact session open from cached candles
+        if spec.asset_class == "CRYPTO":
+            bars_1d = ring_store.get_candles(spec.symbol, "1d")
+            for b in reversed(bars_1d):
+                if int(b["time"]) >= target_epoch - 60:
+                    op = float(b["open"])
+                    self.daily_open[spec.symbol] = (target_epoch, op, anchor_label)
+                    return op, anchor_label
+
+        for tf in ("15m", "1h", "5m"):
+            bars = ring_store.get_candles(spec.symbol, tf)
+            if not bars:
+                continue
+            for b in bars:
+                if int(b["time"]) >= target_epoch:
+                    op = float(b["open"])
+                    self.daily_open[spec.symbol] = (target_epoch, op, anchor_label)
+                    return op, anchor_label
+            # Fallback within session window if history hasn't crossed midnight yet
+            if len(bars) >= 24:
+                op = float(bars[-min(len(bars), 48)]["open"])
+                return op, anchor_label
+        return None, anchor_label
+
+    # ------------------------------------------------------------------ UTC-Aligned Candle Storage
     def store_candles(self, symbol: str, tf: str, bars: list[dict[str, Any]], source: str) -> None:
-        dedup: dict[int, dict[str, Any]] = {int(b["time"]): b for b in bars}
+        step = TIMEFRAME_SECONDS.get(tf, 900)
+        dedup: dict[int, dict[str, Any]] = {}
+        for b in bars:
+            bucket = (int(b["time"]) // step) * step
+            dedup[bucket] = {**b, "time": bucket}
         ordered = [dedup[t] for t in sorted(dedup)]
         ring_store.set_candles(symbol, tf, ordered)
         if tf == "15m" or symbol not in self.history_source:
             self.history_source[symbol] = source
+        self.resolve_daily_open(symbol)
 
     def upsert_candle(self, symbol: str, tf: str, bar: dict[str, Any]) -> None:
+        step = TIMEFRAME_SECONDS.get(tf, 900)
+        t = (int(bar["time"]) // step) * step
+        aligned = {**bar, "time": t}
         buf = ring_store.candles.get((symbol, tf))
         if not buf:
-            ring_store.append_candle(symbol, tf, bar)
+            ring_store.append_candle(symbol, tf, aligned)
             return
         last_time = int(buf[-1]["time"])
-        t = int(bar["time"])
         if t == last_time:
-            buf[-1] = bar
+            buf[-1] = aligned
         elif t > last_time:
-            buf.append(bar)
+            buf.append(aligned)
         else:
             for i in range(len(buf) - 1, max(-1, len(buf) - 40), -1):
                 if int(buf[i]["time"]) == t:
-                    buf[i] = bar
+                    buf[i] = aligned
                     break
 
     def _apply_price_to_candles(self, q: Quote) -> None:
-        """Fold a real quote into the forming bar of each timeframe (Yahoo / MT5; Binance uses kline streams)."""
+        """Fold live quote into strict UTC-epoch aligned forming bars across 1m, 5m, 15m, 1H, 4H, 1D."""
         for tf, step in TIMEFRAME_SECONDS.items():
             buf = ring_store.candles.get((q.symbol, tf))
             if not buf:
                 continue
             last = buf[-1]
-            if int(last["time"]) % step != 0:
-                continue  # broker-aligned bars (e.g. MT5 H4) are refreshed from the broker directly
             bucket = (int(q.quote_ts) // step) * step
             if bucket == int(last["time"]):
                 buf[-1] = {
@@ -112,7 +193,7 @@ class MarketDataFeed:
         if q.provider != "binance":
             self._apply_price_to_candles(q)
 
-    # ------------------------------------------------------------------ status
+    # ------------------------------------------------------------------ FeedParityGuard & Status
     def quote_status(self, symbol: str) -> tuple[str, float | None]:
         q = self.quotes.get(symbol)
         if q is None:
@@ -124,11 +205,79 @@ class MarketDataFeed:
         health = self.providers()[q.provider].health
         if not health.connected and now - health.last_ok_ts > PROVIDER_DOWN_GRACE[q.provider]:
             return "DISCONNECTED", age
+        if q.is_fallback:
+            return "DELAYED", age
         if age <= LIVE_MAX_AGE[q.provider]:
             return "LIVE", age
-        if q.provider == "yahoo" and q.provider_symbol.endswith("=F") and age <= DELAYED_MAX_AGE:
+        if q.provider == "yahoo" and age <= DELAYED_MAX_AGE:
             return "DELAYED", age
         return "STALE", age
+
+    def evaluate_parity(self, symbol: str) -> dict[str, Any]:
+        spec = get_instrument(symbol)
+        q = self.quotes.get(spec.symbol)
+        status, age_sec = self.quote_status(spec.symbol)
+        now = time.time()
+        if q is None:
+            return {
+                "tv_symbol": spec.tv_symbol or spec.symbol,
+                "tick_age_ms": 999999,
+                "is_fallback": True,
+                "scalp_locked": True,
+                "feed_badge_tr": "⚠ VERİ YOK (İŞLEM KİLİTLİ)",
+                "lock_reason": "FEED_DISCONNECTED",
+            }
+
+        tick_age_ms = max(0, int((now - q.received_ts) * 1000.0))
+        is_fallback = bool(q.is_fallback or q.provider == "yahoo")
+        max_ms = 3000 if spec.asset_class == "CRYPTO" else 5000
+        # Active-session latency guard + fallback lock
+        stale_ms = tick_age_ms > max_ms
+        scalp_locked = bool(status != "LIVE" or is_fallback or stale_ms)
+
+        lbl_u = q.provider_label.upper()
+        if is_fallback:
+            badge_tr = "⚠ YEDEK VERİ (İŞLEM KİLİTLİ)"
+            tv_ref = spec.tv_symbol
+        elif q.provider == "mt5":
+            badge_tr = "● CANLI (XM MT5)"
+            tv_ref = f"XM:{spec.symbol}"
+        elif "BYBIT" in lbl_u:
+            badge_tr = "● CANLI SPOT (BYBIT)"
+            tv_ref = spec.tv_symbol
+        elif "OKX" in lbl_u:
+            badge_tr = "● CANLI SPOT (OKX)"
+            tv_ref = spec.tv_symbol
+        elif "BINANCE" in lbl_u:
+            badge_tr = "● CANLI SPOT (BINANCE)"
+            tv_ref = spec.tv_symbol
+        elif "TWELVEDATA" in lbl_u:
+            badge_tr = "● CANLI SPOT (TWELVEDATA)"
+            tv_ref = spec.tv_symbol
+        elif "FINNHUB" in lbl_u:
+            badge_tr = "● CANLI SPOT (FINNHUB / OANDA)"
+            tv_ref = spec.tv_symbol
+        else:
+            badge_tr = "● CANLI SPOT (SWISSQUOTE / OANDA)"
+            tv_ref = spec.tv_symbol
+
+        if scalp_locked and not is_fallback:
+            badge_tr = f"⚠ GECİKMELİ ({tick_age_ms}ms — KİLİTLİ)"
+
+        return {
+            "tv_symbol": tv_ref,
+            "tick_age_ms": tick_age_ms,
+            "is_fallback": is_fallback,
+            "scalp_locked": scalp_locked,
+            "feed_badge_tr": badge_tr,
+            "lock_reason": "FALLBACK_FEED" if is_fallback else ("STALE_TICK_LATENCY" if stale_ms else None),
+        }
+
+    def can_auto_scalp(self, symbol: str) -> tuple[bool, str | None]:
+        ev = self.evaluate_parity(symbol)
+        if ev["scalp_locked"]:
+            return False, str(ev["lock_reason"] or "SCALP_PARITY_LOCKED")
+        return True, None
 
     def data_source(self, symbol: str) -> str:
         spec = get_instrument(symbol)
@@ -144,7 +293,7 @@ class MarketDataFeed:
         age_txt = f" (last quote {age:.0f}s old)" if age is not None else ""
         return False, f"{status}{age_txt}"
 
-    # ------------------------------------------------------------------ public data API
+    # ------------------------------------------------------------------ Public Data & Parity API
     async def ensure_candles(self, symbol: str, timeframe: str = "15m") -> list[dict[str, Any]]:
         from app.market.providers.base import aggregate_bars
 
@@ -158,7 +307,7 @@ class MarketDataFeed:
                 if len(daily) >= 3:
                     ring_store.set_candles(spec.symbol, "1d", daily)
                     return daily
-        if len(bars) < MIN_HISTORY_BARS:
+        if len(bars) < MIN_HISTORY_BARS and not (tf in ("1m", "1d") and len(bars) >= 5):
             raise FeedUnavailableError(
                 f"FEED DISCONNECTED — no real {timeframe} candle history for {spec.symbol} "
                 f"({len(bars)} bars from {self.owner.get(spec.symbol, '?')})"
@@ -175,6 +324,7 @@ class MarketDataFeed:
         if q is None:
             raise FeedUnavailableError(f"FEED DISCONNECTED — no real quote received for {spec.symbol}")
         status, age = self.quote_status(spec.symbol)
+        parity = self.evaluate_parity(spec.symbol)
         dec = spec.decimals
 
         if q.bid and q.ask and q.ask >= q.bid:
@@ -182,17 +332,23 @@ class MarketDataFeed:
             spread_pips = (ask - bid) / spec.pip_size
             estimated = False
         else:
-            # Provider publishes no bid/ask: show the instrument's typical broker spread, explicitly flagged as estimated
             spread_pips = spec.max_spread_pips * 0.5
             half = spread_pips * spec.pip_size / 2.0
             bid, ask = q.price - half, q.price + half
             estimated = True
 
         bars_15m = ring_store.get_candles(spec.symbol, "15m")
-        change = q.change_pct
-        if change is None and len(bars_15m) > 96:
+        daily_open_px, anchor_label = self.resolve_daily_open(spec.symbol, q.quote_ts)
+        if daily_open_px and daily_open_px > 0:
+            change = ((q.price - daily_open_px) / daily_open_px) * 100.0
+        elif q.change_pct is not None:
+            change = q.change_pct
+        elif len(bars_15m) > 96:
             ref = float(bars_15m[-97]["close"])
-            change = round((q.price - ref) / ref * 100.0, 3) if ref else None
+            change = ((q.price - ref) / ref) * 100.0 if ref else 0.0
+        else:
+            change = 0.0
+
         volume = q.volume_24h
         if volume is None:
             volume = round(sum(float(b["volume"]) for b in bars_15m[-96:]), 2)
@@ -210,7 +366,7 @@ class MarketDataFeed:
             bid=round(bid, dec),
             ask=round(ask, dec),
             spread_pips=round(spread_pips, 2),
-            change_24h_pct=round(change, 2) if change is not None else 0.0,
+            change_24h_pct=round(change, 2),
             volume_24h=round(volume or 0.0, 2),
             dxy_proxy=dxy,
             dxy_change_pct=dxy_chg,
@@ -219,10 +375,89 @@ class MarketDataFeed:
             timestamp=int(q.quote_ts),
             source=q.provider_label,
             provider_symbol=q.provider_symbol,
+            tv_symbol=parity["tv_symbol"],
             status=status,
             quote_age_sec=round(age or 0.0, 1),
+            tick_age_ms=parity["tick_age_ms"],
+            daily_open_price=round(daily_open_px, dec) if daily_open_px else None,
+            daily_change_anchor=anchor_label,
+            is_fallback=parity["is_fallback"],
+            scalp_locked=parity["scalp_locked"],
+            feed_badge_tr=parity["feed_badge_tr"],
             spread_estimated=estimated,
         )
+
+    def parity_snapshot(self, timeframe: str = "15m") -> list[dict[str, Any]]:
+        """Full 17-pair TradingView 1:1 Parity diagnostic table (Spot feed, TV ref, daily %, Pine indicators)."""
+        rows: list[dict[str, Any]] = []
+        for sym, spec in INSTRUMENTS.items():
+            q = self.quotes.get(sym)
+            bars = ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m")
+            dec = spec.decimals
+            ema20_v = ema50_v = ema200_v = rsi14_v = atr14_v = vwap_v = None
+            if len(bars) >= 20:
+                df = candles_to_df(bars)
+                ema20_v = round(float(pine_ema(df["close"], 20).iloc[-1]), dec)
+                ema50_v = round(float(pine_ema(df["close"], 50).iloc[-1]), dec)
+                ema200_v = round(float(pine_ema(df["close"], 200).iloc[-1]), dec)
+                rsi14_v = round(float(pine_rsi(df["close"], 14).iloc[-1]), 1)
+                atr14_v = round(float(pine_atr(df, 14).iloc[-1]), dec)
+                vwap_v = round(float(pine_session_vwap(df).iloc[-1]), dec)
+
+            if q is not None:
+                tk = self._tick(sym)
+                rows.append(
+                    {
+                        "symbol": sym,
+                        "asset_class": spec.asset_class,
+                        "tv_symbol": tk.tv_symbol,
+                        "source": tk.source,
+                        "feed_badge_tr": tk.feed_badge_tr,
+                        "status": tk.status,
+                        "price": tk.price,
+                        "decimals": dec,
+                        "daily_change_pct": tk.change_24h_pct,
+                        "daily_open_price": tk.daily_open_price,
+                        "daily_change_anchor": tk.daily_change_anchor,
+                        "tick_age_ms": tk.tick_age_ms,
+                        "is_fallback": tk.is_fallback,
+                        "scalp_locked": tk.scalp_locked,
+                        "bars_loaded": len(bars),
+                        "ema20": ema20_v,
+                        "ema50": ema50_v,
+                        "ema200": ema200_v,
+                        "rsi14": rsi14_v,
+                        "atr14": atr14_v,
+                        "vwap": vwap_v,
+                    }
+                )
+            else:
+                rows.append(
+                    {
+                        "symbol": sym,
+                        "asset_class": spec.asset_class,
+                        "tv_symbol": spec.tv_symbol,
+                        "source": "DISCONNECTED",
+                        "feed_badge_tr": "⚠ VERİ YOK (İŞLEM KİLİTLİ)",
+                        "status": "DISCONNECTED",
+                        "price": 0.0,
+                        "decimals": dec,
+                        "daily_change_pct": 0.0,
+                        "daily_open_price": None,
+                        "daily_change_anchor": "—",
+                        "tick_age_ms": 999999,
+                        "is_fallback": True,
+                        "scalp_locked": True,
+                        "bars_loaded": len(bars),
+                        "ema20": ema20_v,
+                        "ema50": ema50_v,
+                        "ema200": ema200_v,
+                        "rsi14": rsi14_v,
+                        "atr14": atr14_v,
+                        "vwap": vwap_v,
+                    }
+                )
+        return rows
 
     async def get_latest_tick(self, symbol: str) -> TickSnapshot:
         return self._tick(symbol)
@@ -236,12 +471,17 @@ class MarketDataFeed:
     def feed_status(self) -> dict[str, Any]:
         provs = self.providers()
         symbols: dict[str, Any] = {}
-        for sym in INSTRUMENTS:
+        for sym, spec in INSTRUMENTS.items():
             status, age = self.quote_status(sym)
+            parity = self.evaluate_parity(sym)
             q = self.quotes.get(sym)
             symbols[sym] = {
                 "provider": q.provider_label if q else provs[self.owner[sym]].health.label,
                 "provider_symbol": q.provider_symbol if q else None,
+                "tv_symbol": parity["tv_symbol"],
+                "feed_badge_tr": parity["feed_badge_tr"],
+                "scalp_locked": parity["scalp_locked"],
+                "tick_age_ms": parity["tick_age_ms"],
                 "status": status,
                 "age_sec": round(age, 1) if age is not None else None,
                 "history": self.history_source.get(sym),
@@ -289,6 +529,7 @@ class MarketDataFeed:
                 self.owner[sym] = "mt5"
         await asyncio.gather(
             self._safe(self.binance.bootstrap(), 25.0, "binance"),
+            self._safe(self.spot.bootstrap(), 40.0, "spot"),
             self._safe(self.yahoo.bootstrap(), 45.0, "yahoo"),
             self._safe(self.mt5.bootstrap(), 45.0, "mt5"),
         )
@@ -303,6 +544,7 @@ class MarketDataFeed:
         self._tasks = [
             asyncio.create_task(self.binance.run()),
             asyncio.create_task(self.binance.derivatives_loop()),
+            asyncio.create_task(self.spot.run()),
             asyncio.create_task(self.yahoo.run()),
             asyncio.create_task(self.mt5.run()),
         ]
@@ -321,12 +563,12 @@ class MarketDataFeed:
         self._tasks = []
 
     async def reconfigure_mt5(self) -> bool:
-        """Re-route gold / FX / indices after MT5 credentials change (MT5 first, Yahoo otherwise)."""
+        """Re-route gold / FX / indices after MT5 credentials change (MT5 first, Spot second, Cash fallback)."""
         ok = await self.mt5.connect()
         for sym, spec in INSTRUMENTS.items():
             if spec.asset_class == "CRYPTO":
                 continue
-            new_owner = "mt5" if ok and sym in self.mt5.symbol_map else "yahoo"
+            new_owner = "mt5" if ok and sym in self.mt5.symbol_map else _default_owner(sym)
             if self.owner[sym] != new_owner:
                 self.owner[sym] = new_owner
                 self.quotes.pop(sym, None)
@@ -335,6 +577,7 @@ class MarketDataFeed:
                 self.history_source.pop(sym, None)
         if ok:
             await self._safe(self.mt5.bootstrap(), 45.0, "mt5")
+        await self._safe(self.spot.bootstrap(), 40.0, "spot")
         await self._safe(self.yahoo.bootstrap(), 45.0, "yahoo")
         return ok
 

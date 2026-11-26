@@ -19,11 +19,22 @@ import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore"
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 
 const TIMEFRAMES = [
+  { id: "1m", tr: "1D", en: "1M" },
   { id: "5m", tr: "5D", en: "5M" },
   { id: "15m", tr: "15D", en: "15M" },
   { id: "1h", tr: "1S", en: "1H" },
   { id: "4h", tr: "4S", en: "4H" },
+  { id: "1d", tr: "1G", en: "1D" },
 ];
+
+const TF_SECONDS_MAP: Record<string, number> = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "1h": 3600,
+  "4h": 14400,
+  "1d": 86400,
+};
 
 const OVERLAY_CHIPS: { key: keyof OverlayToggles; labelTr: string; labelEn: string }[] = [
   { key: "emaRibbon", labelTr: "EMA 20/50/200", labelEn: "EMA 20/50/200" },
@@ -39,6 +50,7 @@ export function ChartWorkspace() {
     analysis,
     analysisError,
     selectedSymbol,
+    instruments,
     activeAnalysisStyle,
     timeframe,
     locale,
@@ -53,6 +65,7 @@ export function ChartWorkspace() {
       analysis: s.analysis,
       analysisError: s.analysisError,
       selectedSymbol: s.selectedSymbol,
+      instruments: s.instruments,
       activeAnalysisStyle: s.activeAnalysisStyle,
       timeframe: s.timeframe,
       locale: s.locale,
@@ -64,6 +77,9 @@ export function ChartWorkspace() {
       loadingAnalysis: s.loadingAnalysis,
     }))
   );
+
+  const selectedSpec = instruments.find((i) => i.symbol === selectedSymbol);
+  const dec = selectedSpec?.decimals ?? 2;
 
   const isTr = locale === "tr";
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -163,6 +179,13 @@ export function ChartWorkspace() {
     const isNewInstrument = lastSymbolTfRef.current !== key;
 
     if (isNewInstrument || candleData.length > 0) {
+      cs.applyOptions({
+        priceFormat: {
+          type: "price",
+          precision: dec,
+          minMove: Number((1 / Math.pow(10, dec)).toFixed(dec)),
+        },
+      });
       cs.setData(candleData);
       lastCandleRef.current = candleData.length > 0 ? { ...analysis.candles[analysis.candles.length - 1] } : null;
     }
@@ -264,28 +287,47 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr]);
+  }, [analysis, overlays, isTr, dec]);
 
-  // 60fps Zero-Reconcile Imperative Candle Update directly into Lightweight Charts Canvas
+  // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
     const cs = candleSeriesRef.current;
     const baseCandle = lastCandleRef.current;
     if (!cs || !baseCandle || !liveTick || liveTick.status === "DISCONNECTED") return;
     if (liveTick.symbol !== selectedSymbol) return;
-    const updated = {
-      time: baseCandle.time as unknown as Time,
-      open: baseCandle.open,
-      high: Math.max(baseCandle.high, liveTick.price),
-      low: Math.min(baseCandle.low, liveTick.price),
-      close: liveTick.price,
+    const step = TF_SECONDS_MAP[timeframe] ?? 900;
+    const tickTs = Math.floor((liveTick.timestamp || Math.floor(Date.now() / 1000)) / step) * step;
+    if (tickTs < baseCandle.time) return;
+
+    const updated =
+      tickTs > baseCandle.time
+        ? {
+            time: tickTs as unknown as Time,
+            open: baseCandle.close,
+            high: Math.max(baseCandle.close, liveTick.price),
+            low: Math.min(baseCandle.close, liveTick.price),
+            close: liveTick.price,
+          }
+        : {
+            time: baseCandle.time as unknown as Time,
+            open: baseCandle.open,
+            high: Math.max(baseCandle.high, liveTick.price),
+            low: Math.min(baseCandle.low, liveTick.price),
+            close: liveTick.price,
+          };
+    lastCandleRef.current = {
+      time: tickTs,
+      open: updated.open,
+      high: updated.high,
+      low: updated.low,
+      close: updated.close,
     };
-    lastCandleRef.current = { ...baseCandle, high: updated.high, low: updated.low, close: updated.close };
     try {
       cs.update(updated);
     } catch {
       // ignore if series unmounted or bar time rotated
     }
-  }, [liveTick, selectedSymbol]);
+  }, [liveTick, selectedSymbol, timeframe]);
 
   const tick = liveTick ?? analysis?.tick;
   const sig = analysis?.signal;
@@ -298,13 +340,30 @@ export function ChartWorkspace() {
           {analysis ? (
             <div className="flex items-baseline gap-2 flex-wrap">
               <span className="font-mono text-sm font-bold text-ink">{analysis.symbol}</span>
+              {(tick?.tv_symbol || selectedSpec?.tv_symbol) && (
+                <span
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-hairline text-muted"
+                  title={
+                    isTr
+                      ? `TradingView 1:1 Eşleşme Referansı · Günlük Açılış: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+                      : "TradingView 1:1 Reference Symbol"
+                  }
+                >
+                  TV: {tick?.tv_symbol || selectedSpec?.tv_symbol}
+                </span>
+              )}
               <span className="font-mono text-base font-bold tabular-nums text-ink">
-                {tick?.price}
+                {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
               </span>
               <span
                 className={`font-mono text-xs tabular-nums ${
                   (tick?.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
                 }`}
+                title={
+                  isTr
+                    ? `Günlük Değişim Bazı: ${tick?.daily_change_anchor ?? "UTC 00:00"} (${tick?.daily_open_price ?? "—"})`
+                    : `Daily anchor: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+                }
               >
                 {(tick?.change_24h_pct ?? 0) >= 0 ? "+" : ""}
                 {tick?.change_24h_pct.toFixed(2)}%
@@ -312,17 +371,19 @@ export function ChartWorkspace() {
               <span className="text-[11px] font-mono text-muted tabular-nums">
                 Spread {tick?.spread_pips}p{tick?.spread_estimated ? (isTr ? " (tahmini)" : " (est.)") : ""}
               </span>
-              {tick?.source && (
+              {(tick?.feed_badge_tr || tick?.source) && (
                 <span
                   className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                    tick.status === "LIVE"
+                    tick.status === "LIVE" && !tick.is_fallback && !tick.scalp_locked
                       ? "bg-long/10 border-long/40 text-long"
-                      : tick.status === "DELAYED" || tick.status === "STALE"
+                      : tick.status === "DELAYED" || tick.status === "STALE" || tick.is_fallback || tick.scalp_locked
                         ? "bg-gold/10 border-gold/40 text-gold"
                         : "bg-short/15 border-short/40 text-short"
                   }`}
                 >
-                  {formatFeedState(tick.status || "LIVE", locale)}: {tick.source}
+                  {isTr && tick.feed_badge_tr
+                    ? tick.feed_badge_tr
+                    : `${formatFeedState(tick.status || "LIVE", locale)}: ${tick.source}`}
                 </span>
               )}
               {sig && (

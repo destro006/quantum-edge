@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
+    # Optional Real-Time Spot FX / Metals / Indices APIs (Priority 2 before keyless Swissquote Spot)
+    twelvedata_api_key: str = ""
+    finnhub_api_key: str = ""
+
     # Storage & Service URLs
     database_url: str = ""
     data_dir: str = ""

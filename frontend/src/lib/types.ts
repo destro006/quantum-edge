@@ -33,14 +33,25 @@ export interface TickSnapshot {
   timestamp: number;
   source?: string;
   provider_symbol?: string;
+  tv_symbol?: string;
   status?: FeedState;
   quote_age_sec?: number;
+  tick_age_ms?: number;
+  daily_open_price?: number | null;
+  daily_change_anchor?: string;
+  is_fallback?: boolean;
+  scalp_locked?: boolean;
+  feed_badge_tr?: string;
   spread_estimated?: boolean;
 }
 
 export interface FeedSymbolStatus {
   provider: string;
   provider_symbol?: string | null;
+  tv_symbol?: string | null;
+  feed_badge_tr?: string | null;
+  scalp_locked?: boolean;
+  tick_age_ms?: number | null;
   status: FeedState;
   age_sec?: number | null;
   history?: string | null;
@@ -84,6 +95,7 @@ export interface InstrumentWithTick {
   pip_size: number;
   contract_size: number;
   max_spread_pips: number;
+  tv_symbol?: string;
   tick: TickSnapshot | null;
   feed?: FeedSymbolStatus;
 }

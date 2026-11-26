@@ -179,6 +179,11 @@ async def get_feed_status() -> dict[str, Any]:
     return status
 
 
+@app.get("/api/feeds/parity")
+async def get_feeds_parity(timeframe: str = Query("15m")) -> list[dict[str, Any]]:
+    return await asyncio.to_thread(market_feed.parity_snapshot, timeframe)
+
+
 # ---------------------------------------------------------------------------
 # Market Data & Strategy Analysis Endpoints
 # ---------------------------------------------------------------------------

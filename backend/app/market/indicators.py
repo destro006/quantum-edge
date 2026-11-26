@@ -8,6 +8,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.indicators.pine import (
+    pine_adx,
+    pine_atr,
+    pine_ema,
+    pine_rsi,
+    pine_session_vwap,
+)
 from app.models import ChartMarker, ChartPriceLine, ChartZoneOverlay, IndicatorPoint, IndicatorSeries
 
 
@@ -20,7 +27,7 @@ def candles_to_df(candles: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def ema(series: pd.Series, period: int) -> pd.Series:
-    return series.ewm(span=period, adjust=False).mean()
+    return pine_ema(series, period)
 
 
 def sma(series: pd.Series, period: int) -> pd.Series:
@@ -28,14 +35,7 @@ def sma(series: pd.Series, period: int) -> pd.Series:
 
 
 def rsi(series: pd.Series, period: int = 14) -> pd.Series:
-    delta = series.diff()
-    gain = delta.clip(lower=0.0)
-    loss = (-delta).clip(lower=0.0)
-    avg_gain = gain.ewm(alpha=1.0 / period, adjust=False, min_periods=1).mean()
-    avg_loss = loss.ewm(alpha=1.0 / period, adjust=False, min_periods=1).mean()
-    rs = avg_gain / avg_loss.replace(0.0, np.nan)
-    out = 100.0 - (100.0 / (1.0 + rs))
-    return out.fillna(50.0)
+    return pine_rsi(series, period)
 
 
 def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -48,35 +48,11 @@ def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> 
 
 
 def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    high = df["high"]
-    low = df["low"]
-    prev_close = df["close"].shift(1).fillna(df["open"])
-    tr = pd.concat(
-        [
-            high - low,
-            (high - prev_close).abs(),
-            (low - prev_close).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    return tr.ewm(alpha=1.0 / period, adjust=False, min_periods=1).mean()
+    return pine_atr(df, period)
 
 
 def adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    high = df["high"]
-    low = df["low"]
-    up_move = high.diff()
-    down_move = -low.diff()
-
-    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
-    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-
-    tr_atr = atr(df, period).replace(0.0, np.nan)
-    plus_di = 100.0 * pd.Series(plus_dm, index=df.index).ewm(alpha=1.0 / period, adjust=False).mean() / tr_atr
-    minus_di = 100.0 * pd.Series(minus_dm, index=df.index).ewm(alpha=1.0 / period, adjust=False).mean() / tr_atr
-
-    dx = (100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0.0, np.nan)).fillna(0.0)
-    return dx.ewm(alpha=1.0 / period, adjust=False, min_periods=1).mean().fillna(20.0)
+    return pine_adx(df, period)
 
 
 def bollinger_bands(series: pd.Series, period: int = 20, std_mult: float = 2.0) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -122,17 +98,8 @@ def detect_volatility_squeeze(df: pd.DataFrame) -> dict[str, Any]:
 
 
 def anchored_vwap(df: pd.DataFrame, anchor_lookback: int = 48) -> pd.Series:
-    start = max(0, len(df) - anchor_lookback)
-    tp = (df["high"] + df["low"] + df["close"]) / 3.0
-    vol = df["volume"].clip(lower=1.0)
-    vwap_full = pd.Series(index=df.index, dtype=float)
-    # Pre-anchor rolling VWAP
-    if start > 0:
-        vwap_full.iloc[:start] = (tp.iloc[:start] * vol.iloc[:start]).rolling(12, min_periods=1).sum() / vol.iloc[:start].rolling(12, min_periods=1).sum()
-    cum_pv = (tp.iloc[start:] * vol.iloc[start:]).cumsum()
-    cum_v = vol.iloc[start:].cumsum()
-    vwap_full.iloc[start:] = cum_pv / cum_v
-    return vwap_full.bfill().ffill()
+    """TradingView Session VWAP (hlc3, strict 00:00 UTC daily reset)."""
+    return pine_session_vwap(df)
 
 
 def volume_delta_zscore(df: pd.DataFrame, lookback: int = 30) -> dict[str, float]:

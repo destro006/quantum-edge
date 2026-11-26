@@ -26,6 +26,7 @@ class InstrumentSpec(BaseModel):
     pip_size: float
     contract_size: float
     max_spread_pips: float
+    tv_symbol: str = ""
 
 
 class CandleBar(BaseModel):
@@ -50,10 +51,17 @@ class TickSnapshot(BaseModel):
     funding_rate: Optional[float] = None
     open_interest_delta_pct: Optional[float] = None
     timestamp: int
-    source: str = ""  # e.g. "BINANCE WS", "BINANCE.US WS", "XM MT5", "YFINANCE"
+    source: str = ""  # e.g. "BINANCE WS", "SWISSQUOTE SPOT", "XM MT5", "YFINANCE"
     provider_symbol: str = ""
+    tv_symbol: str = ""
     status: str = "LIVE"  # LIVE | DELAYED | STALE | DISCONNECTED
     quote_age_sec: float = 0.0
+    tick_age_ms: int = 0
+    daily_open_price: Optional[float] = None
+    daily_change_anchor: str = "UTC 00:00"
+    is_fallback: bool = False
+    scalp_locked: bool = False
+    feed_badge_tr: str = ""
     spread_estimated: bool = False
 
 

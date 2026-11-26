@@ -224,6 +224,31 @@ def generate_performance_report_text() -> str:
             f"  • Ezberleme / Geniş Stop    : {'EVET — İnceleme Gerekli' if sc.get('overfit_wide_stop_warning') else 'YOK (Temiz)'}",
             f"  • CANLIYA GEÇİŞ KARARI      : {sc.get('verdict_label_tr', '🔴 CANLIYA HAZIR DEĞİL')}",
             f"  • Önerilen Sonraki Adım     : {next_step_tr}",
+            "",
+            "7. TRADINGVIEW 1:1 EŞLEŞME DOĞRULAMA TABLOSU (SPOT + PINE SCRIPT)",
+            "------------------------------------------------------------------------------------------",
+            f"  {'Parite':<10s} | {'TV Referans':<18s} | {'Kaynak':<17s} | {'Fiyat':>10s} | {'Günlük % (Baz)':<16s} | {'ms':>5s} | {'Scalp'} | {'RSI14'} | {'EMA20 / EMA200'}",
+            "  " + "-" * 116,
+        ]
+    )
+    parity_rows = market_feed.parity_snapshot("15m")
+    for pr in parity_rows:
+        dec = int(pr.get("decimals", 2))
+        px_str = f"{float(pr.get('price', 0.0)):.{dec}f}" if pr.get("price") else "—"
+        chg_str = f"{float(pr.get('daily_change_pct', 0.0)):+.2f}% ({pr.get('daily_change_anchor', '—')})"
+        lat_str = f"{int(pr.get('tick_age_ms', 0))}" if int(pr.get("tick_age_ms", 999999)) < 999999 else "—"
+        shield_str = "KİLİT" if pr.get("scalp_locked") else "AÇIK"
+        rsi_str = f"{pr['rsi14']:.1f}" if pr.get("rsi14") is not None else "—"
+        e20 = f"{pr['ema20']:.{dec}f}" if pr.get("ema20") is not None else "—"
+        e200 = f"{pr['ema200']:.{dec}f}" if pr.get("ema200") is not None else "—"
+        lines.append(
+            f"  {pr['symbol']:<10s} | {pr['tv_symbol']:<18s} | {pr['source'][:17]:<17s} | {px_str:>10s} | {chg_str:<16s} | {lat_str:>5s} | {shield_str:<5s} | {rsi_str:>5s} | {e20} / {e200}"
+        )
+    lines.extend(
+        [
+            "  • İsteğe Bağlı Ücretsiz Spot/Endeks API Anahtarları: Railway / .env ortamına",
+            "    `TWELVEDATA_API_KEY` ve/veya `FINNHUB_API_KEY` eklendiğinde NAS100/US30 dahil tüm Spot",
+            "    akışları XM MT5 dışı saatlerde bile doğrudan TwelveData/Finnhub OANDA WS'e yükselir.",
             "==========================================================================================",
         ]
     )

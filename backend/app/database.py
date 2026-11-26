@@ -15,9 +15,9 @@ from app.config import settings
 
 
 class RingBufferStore:
-    """Zero-dependency high-frequency in-memory ring buffers (Redis-free local mode)."""
+    """Zero-dependency high-frequency in-memory ring buffers (550 bars for 500+ Pine warmup)."""
 
-    def __init__(self, max_candles: int = 320, max_ticks: int = 120) -> None:
+    def __init__(self, max_candles: int = 550, max_ticks: int = 120) -> None:
         self.candles: dict[tuple[str, str], deque[dict[str, Any]]] = {}
         self.ticks: dict[str, deque[dict[str, Any]]] = {}
         self.max_candles = max_candles

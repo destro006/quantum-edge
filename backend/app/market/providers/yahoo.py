@@ -20,8 +20,6 @@ if TYPE_CHECKING:
     from app.market.feed import MarketDataFeed
 
 YAHOO_SYMBOLS: dict[str, str] = {
-    "XAUUSD": "GC=F",
-    "XAGUSD": "SI=F",
     "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
     "USDJPY": "JPY=X",
@@ -29,8 +27,11 @@ YAHOO_SYMBOLS: dict[str, str] = {
     "AUDUSD": "AUDUSD=X",
     "USDCAD": "CAD=X",
     "EURJPY": "EURJPY=X",
-    "NAS100": "NQ=F",
-    "US30": "YM=F",
+    "NAS100": "^NDX",
+    "US30": "^DJI",
+    # Futures kept strictly out of primary routing (emergency history seed only):
+    "XAUUSD": "GC=F",
+    "XAGUSD": "SI=F",
 }
 # Used only to backfill crypto candle history when Binance REST is unreachable (live ticks stay on Binance WS)
 YAHOO_CRYPTO_HISTORY: dict[str, str] = {
@@ -114,9 +115,15 @@ class YahooProvider:
         return bars
 
     async def _load_history(self, client: httpx.AsyncClient, symbol: str, ysym: str, label: str) -> None:
+        r1 = await self._chart(client, ysym, "1m", "5d")
         r5 = await self._chart(client, ysym, "5m", "5d")
-        r15 = await self._chart(client, ysym, "15m", "10d")
+        r15 = await self._chart(client, ysym, "15m", "15d")
         r60 = await self._chart(client, ysym, "60m", "60d")
+        r1d = await self._chart(client, ysym, "1d", "2y")
+        if r1:
+            bars = self._bars(r1)
+            if len(bars) >= 30:
+                self.feed.store_candles(symbol, "1m", bars, label)
         if r5:
             bars = self._bars(r5)
             if len(bars) >= MIN_HISTORY_BARS:
@@ -132,6 +139,10 @@ class YahooProvider:
                 four_hour = aggregate_bars(hourly, 14400)
                 if len(four_hour) >= MIN_HISTORY_BARS:
                     self.feed.store_candles(symbol, "4h", four_hour, label)
+        if r1d:
+            daily = self._bars(r1d)
+            if len(daily) >= 5:
+                self.feed.store_candles(symbol, "1d", daily, label)
 
     async def bootstrap(self) -> None:
         symbols = self.owned_symbols()
@@ -179,9 +190,11 @@ class YahooProvider:
                 quote_ts=float(qts),
                 received_ts=time.time(),
                 provider="yahoo",
-                provider_label="YFINANCE",
+                provider_label="YEDEK VERİ (GECİKMELİ)" if ysym.startswith("^") else "YFINANCE YEDEK",
                 provider_symbol=ysym,
                 spread_estimated=True,
+                is_fallback=True,
+                is_spot=False,
             )
         )
         return True

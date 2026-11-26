@@ -4,7 +4,7 @@ QUANTUM EDGE — TAM SİSTEM TEŞHİS, KÂR OPTİMİZASYONU VE DÜZELTME RAPORU
 
 1. GENEL SİSTEM SAĞLIK ÖZETİ
 --------------------------------------------------------------------------------
-Tarih / Saat            : 2026-11-27 02:11:31 TRT (UTC+3) | 2026-11-26 23:11:31 UTC
+Tarih / Saat            : 2026-11-27 02:21:06 TRT (UTC+3) | 2026-11-26 23:21:06 UTC
 Test Edilen Modüller    : Canlı Veri Akışı, Trend Kilidi & Geçerlilik Kalkanı,
                           3 Günlük Kör Tekrar, Kaldıraç/Risk Motoru, Kalıcı AI Beyni,
                           Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon
@@ -20,15 +20,15 @@ Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
   BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
   XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
   DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  XAUUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  XAGUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  EURUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  GBPUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  USDJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  GBPJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  AUDUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  USDCAD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  EURJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  XAUUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  XAGUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  EURUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  GBPUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  USDJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  GBPJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  AUDUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  USDCAD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  EURJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
   NAS100     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
   US30       | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
   * Not: Binance US/Global WS ile kripto anlık (<1sn), Yahoo Finance ile Forex canlı;
