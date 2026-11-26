@@ -25,7 +25,7 @@ class PairExpectancyPruner:
 
     def __init__(self) -> None:
         self.stats: dict[str, dict[str, Any]] = {}
-        self.focus_set: list[str] = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD"]
+        self.focus_set: list[str] = ["XAUUSD", "XAGUSD"]
         self.quarantined_set: set[str] = set()
 
     def update(self, lessons: list[dict[str, Any]], wf_metrics: dict[str, dict[str, Any]] | None = None) -> None:
@@ -73,33 +73,58 @@ class PairExpectancyPruner:
                 stop_hunt_pct = 0.0
                 consec_losses = 0
 
-            # Blend walk-forward OOS PF if available for deeper stability
+            # Ground Focus & Quarantine strictly on 126-Day Post-Fee Walk-Forward OOS evidence when present
+            wf_trades = int(wf.get("trades", 0)) if wf else 0
             wf_pf = float(wf.get("profit_factor", post_pf)) if wf else post_pf
-            eff_pf = round(0.65 * post_pf + 0.35 * wf_pf, 2) if wf else post_pf
-            if wf and avg_rr == 0.0:
-                avg_rr = float(wf.get("avg_rr", avg_rr))
+            pos_folds = int(wf.get("positive_folds", 0)) if wf else 0
             pre_net = float(wf.get("pre_fee_net_pct", 0.0)) if wf else 0.0
             post_net = float(wf.get("post_fee_net_pct", 0.0)) if wf else 0.0
             wf_dd = float(wf.get("max_drawdown_pct", 0.0)) if wf else 0.0
+            if wf_trades > 0:
+                eff_pf = round(wf_pf, 2)
+                pre_pf = float(wf.get("gross_profit_factor", pre_pf))
+                win_rate = float(wf.get("win_rate_pct", win_rate))
+                if float(wf.get("avg_rr", 0.0)) > 0:
+                    avg_rr = float(wf.get("avg_rr", avg_rr))
+            else:
+                eff_pf = post_pf
 
-            quarantined = bool((trades >= 6 and eff_pf < 1.10) or consec_losses >= 4)
+            quarantined = bool(
+                (wf_trades >= 10 and (wf_pf < 1.05 or post_net <= 0.0))
+                or (trades >= 6 and post_pf < 1.10)
+                or consec_losses >= 4
+            )
+            focus_eligible = (
+                bool(
+                    not quarantined
+                    and wf_trades >= 10
+                    and post_net > 0.0
+                    and eff_pf >= 1.15
+                    and pos_folds >= 3
+                    and wf_dd <= 12.0
+                )
+                if wf_trades > 0
+                else bool(not quarantined and trades >= 6 and eff_pf >= 1.15)
+            )
             composite_score = round(
-                eff_pf * 32.0 + win_rate * 0.45 + avg_rr * 8.0 - stop_hunt_pct * 0.35 - consec_losses * 5.0,
+                eff_pf * 32.0 + win_rate * 0.45 + avg_rr * 8.0 + pos_folds * 3.5 - stop_hunt_pct * 0.35 - consec_losses * 5.0,
                 1,
             )
             computed[sym] = {
                 "symbol": sym,
-                "trades": trades,
+                "trades": wf_trades if wf_trades > 0 else trades,
                 "win_rate_pct": win_rate,
                 "pre_fee_pf": pre_pf,
                 "post_fee_pf": eff_pf,
                 "pre_fee_net_pct": round(pre_net, 2),
                 "post_fee_net_pct": round(post_net, 2),
+                "positive_folds": pos_folds,
                 "max_drawdown_pct": round(wf_dd, 2),
                 "avg_rr": avg_rr,
                 "stop_hunt_pct": stop_hunt_pct,
                 "consec_losses": consec_losses,
                 "quarantined": quarantined,
+                "focus_eligible": focus_eligible,
                 "score": composite_score,
                 "tier": "QUARANTINED" if quarantined else "ACTIVE",
                 "tier_label_tr": "⏸️ Karantinada — Gölge Takip" if quarantined else "Aktif",
@@ -108,16 +133,10 @@ class PairExpectancyPruner:
         ranked = sorted(computed.values(), key=lambda x: x["score"], reverse=True)
         focus: list[str] = []
         for item in ranked:
-            if not item["quarantined"] and item["post_fee_pf"] >= 1.15 and len(focus) < 5:
+            if item["focus_eligible"] and len(focus) < 5:
                 item["tier"] = "FOCUS"
                 item["tier_label_tr"] = "⭐ Odak Parite"
                 focus.append(item["symbol"])
-        if len(focus) < 3:
-            for item in ranked:
-                if not item["quarantined"] and item["symbol"] not in focus and len(focus) < 3:
-                    item["tier"] = "FOCUS"
-                    item["tier_label_tr"] = "⭐ Odak Parite"
-                    focus.append(item["symbol"])
 
         self.stats = computed
         self.focus_set = focus

@@ -6,8 +6,10 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from app.brain.cost_model import real_cost_model
 from app.market.indicators import (
     adx,
+    anchored_vwap,
     atr,
     detect_fair_value_gaps,
     detect_order_blocks,
@@ -94,6 +96,8 @@ class ScalpAnalyzer:
         e21_now = float(e21.iloc[-1])
         atr_val = float(atr(df_5m, 14).iloc[-1] or max(tick.price * 0.002, spec.pip_size * 5))
         rsi_val = float(rsi(closes, 14).iloc[-1])
+        rsi4_val = float(rsi(closes, 4).iloc[-1])
+        vwap_now = float(anchored_vwap(df_5m).iloc[-1])
         vol = volume_delta_zscore(df_5m, lookback=24)
 
         dir_15m = _ema_trend(df_15m)
@@ -118,26 +122,51 @@ class ScalpAnalyzer:
             direction = "NEUTRAL"
             htf_bias = f"Trend Kilidi Bekleniyor (15D:{dir_15m} / 1S:{dir_1h})"
 
-        # Tight ATR stop clamped strictly within 0.15% - 0.40% of price
+        # Tight ATR stop with minimum ATR floor + 15% fee-erosion safety
         entry_mid = tick.price
-        sl_min = entry_mid * 0.0015
-        sl_max = entry_mid * 0.0040
-        sl_dist = min(max(atr_val * 1.15, sl_min), sl_max)
+        sl_min = entry_mid * (0.0060 if spec.asset_class == "CRYPTO" else 0.0015)
+        sl_max = entry_mid * (0.0120 if spec.asset_class == "CRYPTO" else 0.0045)
+        sl_dist = min(max(atr_val * 1.25, sl_min), sl_max)
 
         half_zone = min(sl_dist * 0.18, atr_val * 0.25)
         entry_low = round(entry_mid - half_zone, dec)
         entry_high = round(entry_mid + half_zone, dec)
 
+        tp1_dist = max(sl_dist * 1.4, atr_val * 1.5)
         if direction == "SELL":
             stop_loss = round(entry_mid + sl_dist, dec)
-            tp1 = round(entry_mid - sl_dist * 1.4, dec)
+            tp1 = round(entry_mid - tp1_dist, dec)
             tp2 = round(entry_mid - sl_dist * 2.2, dec)
             tp3 = round(entry_mid - sl_dist * 3.0, dec)
         else:
             stop_loss = round(entry_mid - sl_dist, dec)
-            tp1 = round(entry_mid + sl_dist * 1.4, dec)
+            tp1 = round(entry_mid + tp1_dist, dec)
             tp2 = round(entry_mid + sl_dist * 2.2, dec)
             tp3 = round(entry_mid + sl_dist * 3.0, dec)
+
+        vwap_dist_atr = (entry_mid - vwap_now) / max(atr_val, 1e-9)
+        ema9_dist_atr = (entry_mid - e9_now) / max(atr_val, 1e-9)
+        cost_info = real_cost_model.evaluate_trade_cost(
+            spec=spec,
+            entry_price=entry_mid,
+            stop_loss=stop_loss,
+            tp1_price=tp1,
+            utc_hour=datetime.now(timezone.utc).hour,
+            atr_val=atr_val,
+            hold_hours=0.75,
+        )
+        exhausted = False
+        if direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
+            exhausted = True
+            direction = "NEUTRAL"
+            htf_bias = f"RSI(4) / Aşırı Alım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+        elif direction == "SELL" and (rsi4_val < 22.0 or vwap_dist_atr < -1.35 or ema9_dist_atr < -1.25):
+            exhausted = True
+            direction = "NEUTRAL"
+            htf_bias = f"RSI(4) / Aşırı Satım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+        elif direction in ("BUY", "SELL") and (cost_info.veto_fee_erosion or tp1_dist < cost_info.total_cost_px * 8.0):
+            direction = "NEUTRAL"
+            htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
 
         rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
 
@@ -168,6 +197,10 @@ class ScalpAnalyzer:
             mom_score += 8.0
         if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
             mom_score -= 10.0
+
+        if exhausted or cost_info.veto_fee_erosion:
+            tech_score = min(tech_score, 45.0)
+            mom_score = min(mom_score, 48.0)
 
         tech_score = max(15.0, min(98.0, tech_score))
         mom_score = max(15.0, min(98.0, mom_score))
@@ -222,6 +255,10 @@ class ScalpAnalyzer:
                 "ema9": round(e9_now, dec),
                 "ema21": round(e21_now, dec),
                 "rsi": round(rsi_val, 1),
+                "rsi4": round(rsi4_val, 1),
+                "vwap_dist_atr": round(vwap_dist_atr, 2),
+                "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
+                "cost_vetoed": bool(cost_info.veto_fee_erosion),
                 "volume_ratio": vol["volume_ratio"],
                 "delta_zscore": vol["delta_zscore"],
                 "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
@@ -257,8 +294,44 @@ class IntradayAnalyzer:
             timeframe=timeframe,
             news_guard_active=news_guard_active,
         )
+        closes_15m = df_15m["close"]
+        atr_15m = float(atr(df_15m, 14).iloc[-1] or max(tick.price * 0.002, spec.pip_size * 5))
+        rsi4_val = float(rsi(closes_15m, 4).iloc[-1])
+        vwap_now = float(anchored_vwap(df_15m).iloc[-1])
+        e9_now = float(ema(closes_15m, 9).iloc[-1])
+        vwap_dist_atr = (tick.price - vwap_now) / max(atr_15m, 1e-9)
+        ema9_dist_atr = (tick.price - e9_now) / max(atr_15m, 1e-9)
+        cost_info = real_cost_model.evaluate_trade_cost(
+            spec=spec,
+            entry_price=tick.price,
+            stop_loss=res.stop_loss,
+            tp1_price=res.tp1,
+            utc_hour=datetime.now(timezone.utc).hour,
+            atr_val=atr_15m,
+            hold_hours=2.5,
+        )
+        if res.direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
+            res.direction = "NEUTRAL"
+            res.htf_bias = f"RSI(4) / Aşırı Alım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            res.technical_score = min(res.technical_score, 45.0)
+        elif res.direction == "SELL" and (rsi4_val < 22.0 or vwap_dist_atr < -1.35 or ema9_dist_atr < -1.25):
+            res.direction = "NEUTRAL"
+            res.htf_bias = f"RSI(4) / Aşırı Satım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            res.technical_score = min(res.technical_score, 45.0)
+        elif res.direction in ("BUY", "SELL") and (cost_info.veto_fee_erosion or abs(res.tp1 - tick.price) < cost_info.total_cost_px * 8.0):
+            res.direction = "NEUTRAL"
+            res.htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
+            res.technical_score = min(res.technical_score, 45.0)
+
         res.style = "INTRADAY"
-        res.engine_metrics = {**res.engine_metrics, "style": "INTRADAY"}
+        res.engine_metrics = {
+            **res.engine_metrics,
+            "style": "INTRADAY",
+            "rsi4": round(rsi4_val, 1),
+            "vwap_dist_atr": round(vwap_dist_atr, 2),
+            "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
+            "cost_vetoed": bool(cost_info.veto_fee_erosion),
+        }
         return res
 
 

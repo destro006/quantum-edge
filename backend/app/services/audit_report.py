@@ -155,7 +155,8 @@ def generate_performance_report_text() -> str:
         "      tekil-örnek koruması ve idempotent `migrate_sqlite_to_postgres_if_needed()` kancası eklendi.",
         "  • Kâr Koruma & Budama (`cost_model.py`, `validator.py`, `pruner_and_scorecard.py`):",
         f"    - Gerçekçi maliyet + %15 Maliyet/TP1 Vetosu + Killzone filtresiyle {len(focus_pairs)} Odak",
-        f"      Pariteye ({', '.join(sorted(focus_pairs)) or 'NAS100, XAUUSD, US30'}) sermaye yoğunlaştırıldı.",
+        f"      Pariteye ({', '.join(sorted(focus_pairs)) or 'Henüz Nitelikli Odak Parite Yok'}) sermaye yoğunlaştırıldı.",
+        f"    - ML Sabit Sütun Temizliği: elenen özellikler = {', '.join(ml.get('dropped_features') or []) or 'Yok (13/13 aktif)'}",
         "",
         "4. ÖNCESİ vs. SONRASI PERFORMANS ÖLÇÜM KARŞILAŞTIRMASI",
         "------------------------------------------------------------------------------------------",
@@ -201,13 +202,14 @@ def generate_performance_report_text() -> str:
             f"  {sym:<11s} | {gross_pct:+7.2f}% | {net_pct:+7.2f}% | {wr_pct:5.1f}% | {pf_val:6.2f} | 1:{rr_val:4.2f} | {dd_val:6.2f}% | {tier_str}"
         )
 
+    focus_label = ", ".join(sorted(focus_pairs)) or "Henüz Nitelikli Odak Parite Yok"
     verdict = str(sc.get("verdict", "NOT_READY"))
     if verdict == "APPROVED":
         next_step_tr = "14 günlük / 200 işlemlik dokunulmamış canlı ileri test kriterleri karşılandı; Kademeli Canlı Geçiş (%0.50 risk / maks 5x kaldıraç) ile ilk 30 emre geçilebilir."
     elif verdict == "TESTING":
-        next_step_tr = "Yalnızca odak paritelerde (NAS100, XAUUSD, US30) PAPER_LIVE_FORWARD testi devam ediyor; 14 gün / 200 işlem tamamlanana kadar gerçek sermayeye geçmeyin."
+        next_step_tr = f"Yalnızca odak paritelerde ({focus_label}) PAPER_LIVE_FORWARD testi devam ediyor; 14 gün / 200 işlem tamamlanana kadar gerçek sermayeye geçmeyin."
     else:
-        next_step_tr = "Yalnızca Odak Paritelerde (NAS100, XAUUSD, US30) 7/24 PAPER_LIVE_FORWARD örneklemi toplayın (hedef >= 200 işlem, Net PF >= 1.40, R:R >= 1.60)."
+        next_step_tr = f"Yalnızca Odak Paritelerde ({focus_label}) 7/24 PAPER_LIVE_FORWARD örneklemi toplayın (hedef >= 200 işlem, Net PF >= 1.40, R:R >= 1.60)."
 
     lines.extend(
         [

@@ -29,9 +29,9 @@ class EventLoopMonitor:
 
     async def run(self) -> None:
         interval = 0.25
-        # Let initial asyncio tasks settle before measuring steady-state loop jitter
+        # Let initial asyncio tasks & ProcessPoolExecutor warmup settle before measuring loop jitter
         try:
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(5.0)
         except asyncio.CancelledError:
             return
         while True:

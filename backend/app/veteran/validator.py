@@ -10,7 +10,7 @@ import pandas as pd
 
 from app.brain.cost_model import real_cost_model
 from app.execution.leverage import compute_safe_leverage
-from app.market.indicators import adx, atr, choppiness_index, ema, rsi
+from app.market.indicators import adx, anchored_vwap, atr, choppiness_index, ema, rsi
 from app.models import InstrumentSpec
 from app.veteran.models import PairStyleProfile, ReplayMetrics
 
@@ -48,6 +48,8 @@ def run_vectorized_replay(
     chop_arr = choppiness_index(df, 14).to_numpy(dtype=float)
     rsi_arr = rsi(df["close"], 14).to_numpy(dtype=float)
     rsi4_arr = rsi(df["close"], 4).to_numpy(dtype=float)
+    vwap_arr = anchored_vwap(df).to_numpy(dtype=float)
+    e9_arr = ema(df["close"], 9).to_numpy(dtype=float)
     e5_arr = ema(df["close"], 5).to_numpy(dtype=float)
     e35_arr = ema(df["close"], 35).to_numpy(dtype=float)
     e_macro = ema(df["close"], 100).to_numpy(dtype=float)
@@ -56,8 +58,8 @@ def run_vectorized_replay(
     if style_u == "SCALP":
         e_fast = ema(df["close"], 9).to_numpy(dtype=float)
         e_slow = ema(df["close"], 21).to_numpy(dtype=float)
-        base_sl_mult = 1.20
-        base_tp_mult = 2.10
+        base_sl_mult = 1.25
+        base_tp_mult = 2.20
         min_gap = 4
     elif style_u == "SWING":
         e_fast = ema(df["close"], 20).to_numpy(dtype=float)
@@ -74,7 +76,10 @@ def run_vectorized_replay(
 
     vol_sma = pd.Series(vols).rolling(20, min_periods=1).mean().to_numpy(dtype=float)
     vol_ratio_arr = np.where(vol_sma > 0.0, vols / np.maximum(vol_sma, 1e-9), 1.0)
-    # If provider emits zero volume (some FX feeds), neutralize volume gating so valid FX replays still run
+    hl_range_arr = np.maximum(highs - lows, 1e-9)
+    hl_sma_arr = pd.Series(hl_range_arr).rolling(20, min_periods=1).mean().to_numpy(dtype=float)
+    tick_vol_ratio_arr = np.where(hl_sma_arr > 0.0, hl_range_arr / np.maximum(hl_sma_arr, 1e-9), 1.0)
+    # If provider emits zero volume (some FX feeds), use normalized tick-range volatility ratio
     has_real_volume = bool((vols > 0.0).sum() >= max(10, n // 5))
 
     max_hold = STYLE_HOLD_BARS.get(style_u, 24)
@@ -92,7 +97,7 @@ def run_vectorized_replay(
             i += 1
             continue
 
-        vr = float(vol_ratio_arr[i]) if has_real_volume else 1.15
+        vr = float(vol_ratio_arr[i]) if has_real_volume else float(tick_vol_ratio_arr[i])
         if has_real_volume and vr < profile.min_volume_ratio:
             i += 1
             continue
@@ -107,12 +112,21 @@ def run_vectorized_replay(
         ef = e_fast[i]
         es = e_slow[i]
         em = float(e_macro[i])
+        e9_i = float(e9_arr[i])
+        vwap_i = float(vwap_arr[i])
         ef_prev = e_fast[i - 2]
         rsi_i = float(rsi_arr[i])
+        rsi4_i = float(rsi4_arr[i])
+        local_atr = max(float(atr_arr[i]), c * 0.0004, spec.pip_size * 4.0)
+
+        vwap_dist_atr = (c - vwap_i) / max(local_atr, 1e-9)
+        ema9_dist_atr = (c - e9_i) / max(local_atr, 1e-9)
+        near_value_zone = (abs(vwap_dist_atr) <= 1.20) or (abs(c - e9_i) <= local_atr * 1.15) or (abs(c - es) <= local_atr * 1.25)
 
         direction: str | None = None
-        rsi_ok_buy = rsi_i <= 74.0 or adx_i >= 35.0
-        rsi_ok_sell = rsi_i >= 26.0 or adx_i >= 35.0
+        # Hard non-bypassable RSI(4) & VWAP/EMA9 exhaustion guard + pullback value zone
+        rsi_ok_buy = (rsi_i <= 74.0 or adx_i >= 35.0) and (rsi4_i <= 78.0) and (vwap_dist_atr <= 1.35) and (ema9_dist_atr <= 1.25) and near_value_zone
+        rsi_ok_sell = (rsi_i >= 26.0 or adx_i >= 35.0) and (rsi4_i >= 22.0) and (vwap_dist_atr >= -1.35) and (ema9_dist_atr >= -1.25) and near_value_zone
         if c > ef > es and ef >= ef_prev * 0.9992 and c >= opens[i] and c >= em * 0.9985 and rsi_ok_buy:
             direction = "BUY"
         elif c < ef < es and ef <= ef_prev * 1.0008 and c <= opens[i] and c <= em * 1.0015 and rsi_ok_sell:
@@ -125,8 +139,6 @@ def run_vectorized_replay(
         if direction is None:
             i += 1
             continue
-
-        local_atr = max(float(atr_arr[i]), c * 0.0004, spec.pip_size * 4.0)
 
         entry_px = c + (spread_cost_px * 0.5 if direction == "BUY" else -spread_cost_px * 0.5)
 
@@ -145,15 +157,17 @@ def run_vectorized_replay(
                 raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
 
         tp_dist = raw_risk * base_tp_mult * profile.tp_ext_mult
+        min_tp1_atr = 1.8 if style_u == "INTRADAY" else (1.5 if style_u == "SCALP" else 2.2)
+        tp1_dist = max(raw_risk * 1.4, local_atr * min_tp1_atr)
 
         if direction == "BUY":
             stop_px = entry_px - raw_risk
             tp_px = entry_px + tp_dist
-            tp1_px = entry_px + raw_risk * 1.4
+            tp1_px = entry_px + tp1_dist
         else:
             stop_px = entry_px + raw_risk
             tp_px = entry_px - tp_dist
-            tp1_px = entry_px - raw_risk * 1.4
+            tp1_px = entry_px - tp1_dist
 
         atr_ratio_i = local_atr / max(atr_med_val, 1e-9)
         est_hold_hours = (max_hold * 0.5) * (5.0 / 60.0 if style_u == "SCALP" else (15.0 / 60.0 if style_u == "INTRADAY" else 4.0))
@@ -167,7 +181,7 @@ def run_vectorized_replay(
             hold_hours=est_hold_hours,
             atr_ratio=atr_ratio_i,
         )
-        if cost_info.veto_fee_erosion:
+        if cost_info.veto_fee_erosion or tp1_dist < cost_info.total_cost_px * 8.0:
             fee_vetoed_trades += 1
             i += 1
             continue
@@ -265,9 +279,10 @@ def run_vectorized_replay(
         pnl_px = (exit_px - entry_px) if direction == "BUY" else (entry_px - exit_px)
         gross_r = pnl_px / raw_risk
         pnl_r = gross_r - cost_info.cost_in_r
-        # Standard 1.0% risk per trade sizing -> net_profit_pct contribution is directly pnl_r * 1.0
-        pnl_pct = pnl_r * 1.0
-        gross_pct = gross_r * 1.0
+        # Standard 0.5% risk per trade sizing -> net_profit_pct contribution strictly distinct from pnl_r
+        risk_pct_per_trade = 0.5
+        pnl_pct = pnl_r * risk_pct_per_trade
+        gross_pct = gross_r * risk_pct_per_trade
         lev_plan = compute_safe_leverage(
             spec=spec,
             direction=direction,
@@ -276,8 +291,14 @@ def run_vectorized_replay(
             tp2=tp_px,
             enforce_safe_buffer=True,
         )
+        capped_lev = min(5, max(1, lev_plan.leverage))
         eff_pnl_px = pnl_r * raw_risk
-        trade_roe_pct = (eff_pnl_px / max(entry_px, 1e-9)) * lev_plan.leverage * 100.0
+        trade_roe_pct = (eff_pnl_px / max(entry_px, 1e-9)) * capped_lev * 100.0
+        spread_ratio_val = cost_info.spread_px / max(spec.max_spread_pips * spec.pip_size, 1e-9)
+        macro_dist_i = (c - em) / max(local_atr, 1e-9)
+        ema_sep_i = (ef - es) / max(local_atr, 1e-9)
+        raw_htf_align = float(np.tanh(0.45 * macro_dist_i + 0.55 * ema_sep_i))
+        htf_alignment_val = raw_htf_align if direction == "BUY" else -raw_htf_align
 
         # Post-exit diagnostics over next 8 bars
         post_end = min(n, exit_idx + 9)
@@ -309,18 +330,20 @@ def run_vectorized_replay(
                 "pnl_pct": round(float(pnl_pct), 3),
                 "gross_pct": round(float(gross_pct), 3),
                 "cost_in_r": round(float(cost_info.cost_in_r), 4),
-                "cost_pct": round(float(cost_info.cost_in_r * 1.0), 3),
-                "leverage": lev_plan.leverage,
+                "cost_pct": round(float(cost_info.cost_in_r * risk_pct_per_trade), 3),
+                "leverage": capped_lev,
                 "roe_pct": round(float(trade_roe_pct), 2),
                 "volume_ratio": round(vr, 2),
+                "spread_ratio": round(float(spread_ratio_val), 4),
+                "htf_alignment": round(float(htf_alignment_val), 4),
                 "max_favorable_r": round(float(max_fav_r), 2),
                 "mfe_r": round(float(max_fav_r), 2),
                 "mae_r": round(float(max_adv_r), 2),
                 "adx": round(adx_i, 1),
                 "chop": round(float(chop_arr[i]), 1),
                 "ewo": round(float((e5_arr[i] - e35_arr[i]) / max(c, 1e-9) * 100.0), 3),
-                "rsi4": round(float(rsi4_arr[i]), 1),
-                "vwap_dist": round(float((c - ef) / max(local_atr, 1e-9)), 3),
+                "rsi4": round(float(rsi4_i), 1),
+                "vwap_dist": round(float(vwap_dist_atr), 3),
                 "bar_volatility_spike": vol_spike_hit,
                 "wick_stop_then_tp": wick_stop_then_tp,
                 "post_exit_extra_r": round(float(post_exit_extra_r), 2),
@@ -448,6 +471,7 @@ def run_rolling_walk_forward(
     fold_details: list[dict[str, Any]] = []
     train_profits: list[float] = []
     pos_folds = 0
+    total_fee_vetoed = 0
     seen_regimes: set[str] = set()
 
     for f_idx in range(n_folds):
@@ -460,6 +484,7 @@ def run_rolling_walk_forward(
         df_te = df.iloc[max(0, test_start - 25):test_end].reset_index(drop=True)
         tr_m, _ = run_vectorized_replay(df_tr, spec, profile, style)
         te_m, te_tel = run_vectorized_replay(df_te, spec, profile, style)
+        total_fee_vetoed += int(te_m.fee_vetoed_trades)
         train_profits.append(tr_m.net_profit_pct)
 
         if te_m.trades > 0:
@@ -478,6 +503,7 @@ def run_rolling_walk_forward(
                 "fold": f_idx + 1,
                 "regime": reg,
                 "trades": te_m.trades,
+                "fee_vetoed_trades": te_m.fee_vetoed_trades,
                 "net_profit_pct": te_m.net_profit_pct,
                 "gross_profit_pct": te_m.gross_net_profit_pct,
                 "profit_factor": te_m.profit_factor,
@@ -488,7 +514,7 @@ def run_rolling_walk_forward(
     if not folds_tel:
         return {
             "folds": len(fold_details),
-            "oos_metrics": ReplayMetrics(),
+            "oos_metrics": ReplayMetrics(fee_vetoed_trades=total_fee_vetoed),
             "positive_folds": 0,
             "multi_regime_passed": False,
             "oos_telemetry": [],
@@ -532,6 +558,7 @@ def run_rolling_walk_forward(
         gross_net_profit_pct=round(float(gross_pnls.sum()), 2),
         gross_profit_factor=pre_pf,
         total_cost_pct=round(float(costs.sum()), 2),
+        fee_vetoed_trades=total_fee_vetoed,
     )
     req_pos = 2 if len(fold_details) >= 3 else 1
     multi_ok = bool(pos_folds >= req_pos and agg_oos.net_profit_pct > 0.0 and agg_oos.profit_factor >= 1.08)

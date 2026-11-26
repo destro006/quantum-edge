@@ -146,17 +146,44 @@ class PaperBroker:
             raise ValueError(reason or fallback_msg)
 
         spec = get_instrument(req.symbol)
-        entry = round(req.entry_price or live_price, spec.decimals)
+        from app.brain.meta_learner import brain_service
+        if brain_service.pruner.is_quarantined(spec.symbol):
+            q_msg = (
+                f"{spec.symbol} karantinada — negatif 126G Walk-Forward beklentisi nedeniyle işlem engellendi."
+                if (locale or "tr").lower().startswith("tr")
+                else f"{spec.symbol} is quarantined — execution blocked."
+            )
+            raise ValueError(q_msg)
 
-        # Graduated Live Transition Guard (Kademeli Canli Gecis): Micro-risk + <=5x leverage for first 30 live trades
+        # Safe default 5x cap until 14-day untouched forward scorecard reaches APPROVED
         eff_broker = req.broker or guardrails.active_broker
+        scorecard_approved = brain_service.scorecard.summary().get("verdict") == "APPROVED"
         in_live_ramp = bool(
             eff_broker != "PAPER"
             and guardrails.graduated_live_ramp
             and guardrails.live_executions_completed < 30
         )
-        eff_risk_pct = min(guardrails.max_risk_per_trade_pct, 0.50) if in_live_ramp else guardrails.max_risk_per_trade_pct
-        eff_max_lev = min(guardrails.max_leverage, 5) if in_live_ramp else guardrails.max_leverage
+        raw_entry = round(req.entry_price or live_price, spec.decimals)
+        cost_info = real_cost_model.evaluate_trade_cost(
+            spec=spec,
+            entry_price=live_price,
+            stop_loss=req.stop_loss,
+            tp1_price=req.tp1,
+            utc_hour=datetime.now(timezone.utc).hour,
+            atr_val=max(abs(raw_entry - req.stop_loss), spec.pip_size * 5.0),
+        )
+        if eff_broker == "PAPER":
+            paper_slip = cost_info.spread_px * 0.5 + cost_info.slippage_px
+            fill_price = round(live_price + paper_slip if req.direction == "BUY" else max(spec.pip_size, live_price - paper_slip), spec.decimals)
+        else:
+            fill_price = live_price
+        entry = round(req.entry_price or fill_price, spec.decimals) if eff_broker != "PAPER" else fill_price
+
+        is_manual_override = req.leverage is not None and not is_auto and not in_live_ramp
+        eff_risk_pct = min(guardrails.max_risk_per_trade_pct, 0.50) if (in_live_ramp or not scorecard_approved) else guardrails.max_risk_per_trade_pct
+        eff_max_lev = guardrails.max_leverage if is_manual_override else (
+            min(guardrails.max_leverage, 5) if (in_live_ramp or not scorecard_approved) else guardrails.max_leverage
+        )
 
         qty = calculate_position_size(
             symbol=spec.symbol,
@@ -172,9 +199,9 @@ class PaperBroker:
         initial_pnl = self._compute_pnl(spec.symbol, req.direction, qty, entry, live_price)
 
         if req.leverage is not None:
-            chosen_lev: int | None = min(int(req.leverage), eff_max_lev) if in_live_ramp else int(req.leverage)
+            chosen_lev: int | None = min(int(req.leverage), eff_max_lev)
         elif not is_auto and guardrails.default_leverage_mode != "AUTO":
-            chosen_lev = min(int(guardrails.default_leverage_mode), eff_max_lev) if in_live_ramp else int(guardrails.default_leverage_mode)
+            chosen_lev = min(int(guardrails.default_leverage_mode), eff_max_lev)
         else:
             chosen_lev = None
 
@@ -192,13 +219,14 @@ class PaperBroker:
             enforce_safe_buffer=(chosen_lev is None or is_auto),
         )
 
-        # Log Expected-vs-Actual Slippage into RealCostModel for continuous calibration
+        # Log real measured execution latency and expected-vs-actual slippage into RealCostModel
         if req.entry_price:
+            measured_latency_ms = max(0.2, round((time.perf_counter() - t_exec0) * 1000.0, 2))
             real_cost_model.record_live_slippage(
                 symbol=spec.symbol,
                 signal_entry=req.entry_price,
-                actual_fill=live_price,
-                latency_ms=42.0 if eff_broker == "PAPER" else 85.0,
+                actual_fill=fill_price,
+                latency_ms=measured_latency_ms,
                 spec=spec,
             )
         if eff_broker != "PAPER":

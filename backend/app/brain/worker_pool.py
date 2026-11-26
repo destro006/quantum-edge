@@ -18,6 +18,23 @@ import pandas as pd
 logger = logging.getLogger("quantum_edge.brain.worker_pool")
 
 
+FEATURE_NAMES = [
+    "symbol_id",
+    "style_id",
+    "atr_ratio",
+    "adx",
+    "chop",
+    "ewo",
+    "rsi4",
+    "vwap_dist",
+    "relative_vol",
+    "spread_ratio",
+    "news_sentiment",
+    "utc_hour",
+    "htf_alignment",
+]
+
+
 def _noop_ping() -> int:
     return 1
 
@@ -114,7 +131,10 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     X = np.array(rows_x, dtype=float)
     y = np.array(rows_y, dtype=int)
     w = np.array(rows_w, dtype=float)
-    if len(np.unique(y)) < 2:
+    stds = np.std(X, axis=0)
+    active_indices = [idx for idx, s in enumerate(stds) if float(s) >= 1e-9]
+    dropped_features = [FEATURE_NAMES[idx] for idx, s in enumerate(stds) if float(s) < 1e-9]
+    if len(np.unique(y)) < 2 or not active_indices:
         return {
             "kind": "CALIBRATED_PRIOR",
             "samples": len(valid),
@@ -122,16 +142,19 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
             "scaler_bytes": None,
             "source_counts": src_counts,
             "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
+            "active_indices": active_indices,
+            "dropped_features": dropped_features,
         }
 
+    X_active = X[:, active_indices]
     scaler_bytes: bytes | None = None
     if len(valid) >= 40 and HistGradientBoostingClassifier is not None:
         clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
-        clf.fit(X, y, sample_weight=w)
+        clf.fit(X_active, y, sample_weight=w)
         kind = "HistGradientBoosting"
     else:
         scaler = StandardScaler()
-        Xs = scaler.fit_transform(X)
+        Xs = scaler.fit_transform(X_active)
         clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
         clf.fit(Xs, y, sample_weight=w)
         scaler_bytes = pickle.dumps(scaler)
@@ -144,6 +167,8 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
         "scaler_bytes": scaler_bytes,
         "source_counts": src_counts,
         "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
+        "active_indices": active_indices,
+        "dropped_features": dropped_features,
     }
 
 

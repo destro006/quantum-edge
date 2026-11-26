@@ -227,7 +227,7 @@ class GuardrailsConfig(BaseModel):
     max_open_positions: Optional[int] = Field(default=None, ge=0, le=500)
     news_guard_block: bool = True
     min_confidence_exec: int = Field(default=75, ge=60, le=100)
-    max_leverage: int = Field(default=20, ge=1, le=50)
+    max_leverage: int = Field(default=5, ge=1, le=50)
     default_leverage_mode: Literal["AUTO", "3", "5", "10", "20"] = "AUTO"
     mt5_account_leverage: Literal[100, 200, 500] = 500
     a_plus_only_mode: bool = False

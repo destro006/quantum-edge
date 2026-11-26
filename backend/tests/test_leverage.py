@@ -60,6 +60,7 @@ def test_safe_leverage_enforces_liquidation_buffer_and_max_cap():
             assert plan.broker_leverage_ratio == ""
         else:
             assert plan.broker_leverage_ratio == "1:500"
+    set_leverage_policy(5, 500)
 
     # Strict max_leverage cap enforcement even when SL is tight or requested higher
     btc = get_instrument("BTC/USDT")
@@ -99,6 +100,7 @@ def test_position_telemetry_and_whatsapp_formatter():
         tp2=2675.0,
         qty=1.0,
         pnl=500.0,
+        max_leverage=20,
         requested_leverage=10,
         broker_account_leverage=500,
     )
@@ -189,7 +191,19 @@ async def test_paper_broker_leverage_persistence_and_roe_updates(tmp_path):
 
 def test_vectorized_replay_outputs_leverage_and_roe():
     spec = get_instrument("BTC/USDT")
-    df = candles_to_df(_make_test_bars(spec, tf_sec=300, count=220, drift_pct=0.001))
+    bars = _make_test_bars(spec, tf_sec=300, count=220, drift_pct=0.0004)
+    # Inject realistic intraday waves around Session VWAP so RSI(4) exhaustion filter allows valid pullbacks
+    px = bars[0]["open"]
+    for idx, b in enumerate(bars):
+        step = 0.0016 if (idx % 6) in (1, 2, 3) else -0.0011
+        o = px
+        c = o * (1.0 + step)
+        b["open"] = round(o, spec.decimals)
+        b["close"] = round(c, spec.decimals)
+        b["high"] = round(max(o, c) * 1.0012, spec.decimals)
+        b["low"] = round(min(o, c) * 0.9988, spec.decimals)
+        px = c
+    df = candles_to_df(bars)
     metrics, _ = run_vectorized_replay(df, spec, PairStyleProfile(symbol="BTC/USDT", style="SCALP"), style="SCALP")
     assert metrics.trades > 0
     assert metrics.avg_leverage >= 1.0

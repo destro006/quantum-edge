@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import math
 from pathlib import Path
 import sys
 import time
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -22,22 +24,23 @@ from app.veteran.models import PairStyleProfile, ReplayMetrics
 from app.veteran.service import VeteranMasterService
 
 
-def _make_uptrend_with_wick_hunts_df(base: float = 2600.0, count: int = 160) -> pd.DataFrame:
-    """Create a realistic trending OHLCV DataFrame with occasional liquidity wick spikes for testing."""
-    start = int(time.time()) - count * 300
+def _make_uptrend_with_wick_hunts_df(base: float = 2600.0, count: int = 480) -> pd.DataFrame:
+    """Create a deterministic London/NY killzone random-walk uptrend with value pullbacks & stop-hunt wicks."""
+    rng = np.random.default_rng(11)
+    start = int(datetime(2026, 8, 3, 6, 30, tzinfo=timezone.utc).timestamp())
     px = base
     rows = []
     for i in range(count):
+        ts = start + (i // 120) * 86400 + (i % 120) * 300
         open_px = px
-        close_px = px * (1.0 + (0.0014 if i % 5 != 0 else -0.0005))
+        close_px = open_px * (1.0 + 0.0004 + float(rng.normal(0.0, 0.0022)))
         high_px = max(open_px, close_px) + base * 0.0010
         low_px = min(open_px, close_px) - base * 0.0009
-        # Every 15th bar injects a sharp stop-hunt wick below prior lows before resuming higher
-        if i in (36, 56, 76, 96, 116):
-            low_px = min(open_px, close_px) - base * 0.0042
+        if i >= 35 and i % 9 == 4:
+            low_px = min(open_px, close_px) - base * 0.0050
         rows.append(
             {
-                "time": start + i * 300,
+                "time": ts,
                 "open": round(open_px, 2),
                 "high": round(high_px, 2),
                 "low": round(low_px, 2),

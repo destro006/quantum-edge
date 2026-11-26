@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.models import InstrumentSpec
 
 # Live policy cache synced from GuardrailsConfig so synchronous signal/replay callers respect user caps.
-_POLICY_MAX_LEVERAGE: int = 20
+_POLICY_MAX_LEVERAGE: int = 5
 _POLICY_MT5_ACCOUNT_LEVERAGE: int = 500
 
 

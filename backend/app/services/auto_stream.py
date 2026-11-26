@@ -310,7 +310,7 @@ class AutoStreamEngine:
                                 if self._daily_aplus_execs[0] != today_utc:
                                     self._daily_aplus_execs = (today_utc, 0)
                                 is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
-                                focus_ok = (not guardrails.focus_pairs_only) or (not is_quar)
+                                focus_ok = (not is_quar) and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(active_sig.symbol))
                                 a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
                                 parity_ok = True
                                 if st == "SCALP":

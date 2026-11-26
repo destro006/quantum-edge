@@ -238,8 +238,11 @@ class AutonomousTrialEngine:
             return
         book = self.sim.books["TRIAL"]
         open_syms = {p.symbol for p in book.positions}
+        from app.brain.meta_learner import brain_service
         for ep in self.state.elite_pairs:
             if ep.symbol in open_syms:
+                continue
+            if brain_service.pruner.is_quarantined(ep.symbol):
                 continue
             last_close = max((p.closed_ts or 0.0 for p in book.closed if p.symbol == ep.symbol), default=0.0)
             if now - last_close < REENTRY_COOLDOWN_SEC:

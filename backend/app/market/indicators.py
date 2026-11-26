@@ -183,29 +183,38 @@ def detect_session_levels(df: pd.DataFrame) -> dict[str, Any]:
 
 
 def detect_liquidity_sweeps(df: pd.DataFrame, asia_high: float, asia_low: float, decimals: int) -> dict[str, Any]:
-    """Detect recent stop-hunt liquidity sweeps above Asia/Swing High or below Asia/Swing Low."""
+    """Detect recent stop-hunt liquidity sweeps above Asia/Swing High or below Asia/Swing Low (vectorized)."""
+    n = len(df)
     recent = df.iloc[-14:]
     bull_sweep = None
     bear_sweep = None
 
-    swing_low = float(df.iloc[-40:-14]["low"].min()) if len(df) > 40 else asia_low
-    swing_high = float(df.iloc[-40:-14]["high"].max()) if len(df) > 40 else asia_high
+    swing_low = float(df["low"].iloc[-40:-14].min()) if n > 40 else asia_low
+    swing_high = float(df["high"].iloc[-40:-14].max()) if n > 40 else asia_high
     ref_low = min(asia_low, swing_low)
     ref_high = max(asia_high, swing_high)
 
-    for _, row in recent.iterrows():
-        if float(row["low"]) < ref_low and float(row["close"]) > ref_low:
-            bull_sweep = {
-                "time": int(row["time"]),
-                "swept_level": round(ref_low, decimals),
-                "wick_low": round(float(row["low"]), decimals),
-            }
-        if float(row["high"]) > ref_high and float(row["close"]) < ref_high:
-            bear_sweep = {
-                "time": int(row["time"]),
-                "swept_level": round(ref_high, decimals),
-                "wick_high": round(float(row["high"]), decimals),
-            }
+    lows = recent["low"].to_numpy(dtype=float)
+    highs = recent["high"].to_numpy(dtype=float)
+    closes = recent["close"].to_numpy(dtype=float)
+    times = recent["time"].to_numpy(dtype=int)
+
+    bull_hits = np.flatnonzero((lows < ref_low) & (closes > ref_low))
+    if len(bull_hits) > 0:
+        idx = int(bull_hits[-1])
+        bull_sweep = {
+            "time": int(times[idx]),
+            "swept_level": round(ref_low, decimals),
+            "wick_low": round(float(lows[idx]), decimals),
+        }
+    bear_hits = np.flatnonzero((highs > ref_high) & (closes < ref_high))
+    if len(bear_hits) > 0:
+        idx = int(bear_hits[-1])
+        bear_sweep = {
+            "time": int(times[idx]),
+            "swept_level": round(ref_high, decimals),
+            "wick_high": round(float(highs[idx]), decimals),
+        }
 
     return {
         "bull_sweep": bull_sweep,
@@ -237,117 +246,145 @@ def detect_mss_choch(df: pd.DataFrame) -> dict[str, Any]:
 
 
 def detect_fair_value_gaps(df: pd.DataFrame, decimals: int, max_items: int = 4) -> list[ChartZoneOverlay]:
-    """Detect bullish (low[i] > high[i-2]) and bearish (high[i] < low[i-2]) Fair Value Gaps."""
+    """Detect unmitigated bullish and bearish Fair Value Gaps using vectorized suffix extrema."""
     zones: list[ChartZoneOverlay] = []
     n = len(df)
     if n < 10:
         return zones
 
-    end_time = int(df["time"].iloc[-1])
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    times = df["time"].to_numpy(dtype=int)
+    end_time = int(times[-1])
     start_idx = max(2, n - 55)
     atr_val = float(atr(df, 14).iloc[-1] or 1e-6)
     min_gap = atr_val * 0.18
 
-    for i in range(start_idx, n):
-        c0_high = float(df["high"].iloc[i - 2])
-        c0_low = float(df["low"].iloc[i - 2])
-        c2_high = float(df["high"].iloc[i])
-        c2_low = float(df["low"].iloc[i])
-        t_start = int(df["time"].iloc[i - 1])
+    # Future suffix min low / max high strictly after bar i (last bar sentinel preserves unmitigated check)
+    fut_min_low = np.empty(n, dtype=float)
+    fut_min_low[:-1] = np.minimum.accumulate(lows[:0:-1])[::-1]
+    fut_min_low[-1] = np.inf
+    fut_max_high = np.empty(n, dtype=float)
+    fut_max_high[:-1] = np.maximum.accumulate(highs[:0:-1])[::-1]
+    fut_max_high[-1] = -np.inf
 
-        if c2_low - c0_high > min_gap:
-            later_low = float(df["low"].iloc[i + 1 :].min()) if i + 1 < n else c2_low
-            mitigated = later_low <= c0_high
-            if not mitigated:
-                zones.append(
-                    ChartZoneOverlay(
-                        id=f"fvg-bull-{i}",
-                        kind="FVG_BULL",
-                        label="Bull FVG",
-                        start_time=t_start,
-                        end_time=end_time,
-                        high=round(c2_low, decimals),
-                        low=round(c0_high, decimals),
-                        mitigated=mitigated,
-                    )
-                )
-        elif c0_low - c2_high > min_gap:
-            later_high = float(df["high"].iloc[i + 1 :].max()) if i + 1 < n else c2_high
-            mitigated = later_high >= c0_low
-            if not mitigated:
-                zones.append(
-                    ChartZoneOverlay(
-                        id=f"fvg-bear-{i}",
-                        kind="FVG_BEAR",
-                        label="Bear FVG",
-                        start_time=t_start,
-                        end_time=end_time,
-                        high=round(c0_low, decimals),
-                        low=round(c2_high, decimals),
-                        mitigated=mitigated,
-                    )
-                )
+    s = slice(start_idx, n)
+    c0_h = highs[start_idx - 2 : n - 2]
+    c0_l = lows[start_idx - 2 : n - 2]
+    c2_h = highs[s]
+    c2_l = lows[s]
 
-    return zones[-max_items:]
+    bull_mask = ((c2_l - c0_h) > min_gap) & (np.where(np.arange(start_idx, n) + 1 < n, fut_min_low[s], c2_l) > c0_h)
+    bear_mask = (~((c2_l - c0_h) > min_gap)) & ((c0_l - c2_h) > min_gap) & (
+        np.where(np.arange(start_idx, n) + 1 < n, fut_max_high[s], c2_h) < c0_l
+    )
+
+    hits: list[tuple[int, ChartZoneOverlay]] = []
+    for off in np.flatnonzero(bull_mask):
+        idx = start_idx + int(off)
+        hits.append((
+            idx,
+            ChartZoneOverlay(
+                id=f"fvg-bull-{idx}",
+                kind="FVG_BULL",
+                label="Bull FVG",
+                start_time=int(times[idx - 1]),
+                end_time=end_time,
+                high=round(float(lows[idx]), decimals),
+                low=round(float(highs[idx - 2]), decimals),
+                mitigated=False,
+            ),
+        ))
+    for off in np.flatnonzero(bear_mask):
+        idx = start_idx + int(off)
+        hits.append((
+            idx,
+            ChartZoneOverlay(
+                id=f"fvg-bear-{idx}",
+                kind="FVG_BEAR",
+                label="Bear FVG",
+                start_time=int(times[idx - 1]),
+                end_time=end_time,
+                high=round(float(lows[idx - 2]), decimals),
+                low=round(float(highs[idx]), decimals),
+                mitigated=False,
+            ),
+        ))
+    hits.sort(key=lambda item: item[0])
+    zones = [z for _, z in hits[-max_items:]]
+    return zones
 
 
 def detect_order_blocks(df: pd.DataFrame, decimals: int, max_items: int = 3) -> list[ChartZoneOverlay]:
-    """Detect institutional Order Blocks (last opposing candle before displacement)."""
-    zones: list[ChartZoneOverlay] = []
+    """Detect institutional Order Blocks using vectorized NumPy displacement & mitigation masks."""
     n = len(df)
     if n < 12:
-        return zones
+        return []
 
-    atr_series = atr(df, 14)
-    end_time = int(df["time"].iloc[-1])
+    opens = df["open"].to_numpy(dtype=float)
+    closes = df["close"].to_numpy(dtype=float)
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    times = df["time"].to_numpy(dtype=int)
+    atr_arr = np.maximum(atr(df, 14).to_numpy(dtype=float), 1e-6)
+    end_time = int(times[-1])
     start_idx = max(1, n - 65)
+    end_idx = n - 2
+    if start_idx >= end_idx:
+        return []
 
-    for i in range(start_idx, n - 2):
-        o = float(df["open"].iloc[i])
-        c = float(df["close"].iloc[i])
-        h = float(df["high"].iloc[i])
-        l = float(df["low"].iloc[i])
-        t = int(df["time"].iloc[i])
-        local_atr = float(atr_series.iloc[i] or 1e-6)
+    # Suffix min/max starting from i+2 (idx+2 <= n-1 always holds for idx < n-2)
+    suf_min_low = np.minimum.accumulate(lows[::-1])[::-1]
+    suf_max_high = np.maximum.accumulate(highs[::-1])[::-1]
 
-        next_body = abs(float(df["close"].iloc[i + 1]) - float(df["open"].iloc[i + 1]))
-        next_bull = float(df["close"].iloc[i + 1]) > float(df["open"].iloc[i + 1])
-        next_bear = float(df["close"].iloc[i + 1]) < float(df["open"].iloc[i + 1])
+    s0 = slice(start_idx, end_idx)
+    s1 = slice(start_idx + 1, end_idx + 1)
+    s2 = slice(start_idx + 2, end_idx + 2)
 
-        # Bullish OB: bearish candle followed by strong bullish displacement
-        if c < o and next_bull and next_body > 1.25 * local_atr and float(df["close"].iloc[i + 2]) > h:
-            later_low = float(df["low"].iloc[i + 2 :].min())
-            if later_low > l * 0.998:
-                zones.append(
-                    ChartZoneOverlay(
-                        id=f"ob-bull-{i}",
-                        kind="OB_BULL",
-                        label="Bullish OB",
-                        start_time=t,
-                        end_time=end_time,
-                        high=round(max(o, c), decimals),
-                        low=round(l, decimals),
-                        mitigated=False,
-                    )
-                )
-        # Bearish OB: bullish candle followed by strong bearish displacement
-        elif c > o and next_bear and next_body > 1.25 * local_atr and float(df["close"].iloc[i + 2]) < l:
-            later_high = float(df["high"].iloc[i + 2 :].max())
-            if later_high < h * 1.002:
-                zones.append(
-                    ChartZoneOverlay(
-                        id=f"ob-bear-{i}",
-                        kind="OB_BEAR",
-                        label="Bearish OB",
-                        start_time=t,
-                        end_time=end_time,
-                        high=round(h, decimals),
-                        low=round(min(o, c), decimals),
-                        mitigated=False,
-                    )
-                )
+    o0, c0, h0, l0 = opens[s0], closes[s0], highs[s0], lows[s0]
+    o1, c1 = opens[s1], closes[s1]
+    c2 = closes[s2]
+    next_body = np.abs(c1 - o1)
+    disp = next_body > (1.25 * atr_arr[s0])
 
-    return zones[-max_items:]
+    bull_mask = (c0 < o0) & (c1 > o1) & disp & (c2 > h0) & (suf_min_low[s2] > l0 * 0.998)
+    bear_mask = (~((c0 < o0) & (c1 > o1) & disp & (c2 > h0))) & (c0 > o0) & (c1 < o1) & disp & (c2 < l0) & (
+        suf_max_high[s2] < h0 * 1.002
+    )
+
+    hits: list[tuple[int, ChartZoneOverlay]] = []
+    for off in np.flatnonzero(bull_mask):
+        idx = start_idx + int(off)
+        hits.append((
+            idx,
+            ChartZoneOverlay(
+                id=f"ob-bull-{idx}",
+                kind="OB_BULL",
+                label="Bullish OB",
+                start_time=int(times[idx]),
+                end_time=end_time,
+                high=round(float(max(opens[idx], closes[idx])), decimals),
+                low=round(float(lows[idx]), decimals),
+                mitigated=False,
+            ),
+        ))
+    for off in np.flatnonzero(bear_mask):
+        idx = start_idx + int(off)
+        hits.append((
+            idx,
+            ChartZoneOverlay(
+                id=f"ob-bear-{idx}",
+                kind="OB_BEAR",
+                label="Bearish OB",
+                start_time=int(times[idx]),
+                end_time=end_time,
+                high=round(float(highs[idx]), decimals),
+                low=round(float(min(opens[idx], closes[idx])), decimals),
+                mitigated=False,
+            ),
+        ))
+    hits.sort(key=lambda item: item[0])
+    return [z for _, z in hits[-max_items:]]
 
 
 def detect_opening_range_breakout(df: pd.DataFrame, decimals: int) -> dict[str, Any]:
