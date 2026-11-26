@@ -483,6 +483,7 @@ class QuantumMetaLearner:
 
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
         self.meta_filter.load_fitted_artifact(fit_res)
+        await asyncio.to_thread(candle_vault.refresh_summary_sync)
         self.bandit.update_from_lessons(self.lessons_cache)
         self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
 
@@ -809,20 +810,22 @@ class QuantumMetaLearner:
                     spec = get_instrument(sym)
                     vault_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "15m", 6000)
                     ev_style = "INTRADAY"
-                    if not vault_col or len(vault_col.get("close", [])) < 220:
+                    if not (isinstance(vault_col, np.ndarray) and len(vault_col) >= 220):
                         vault_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "5m", 8000)
-                        if vault_col and len(vault_col.get("close", [])) >= 220:
+                        if isinstance(vault_col, np.ndarray) and len(vault_col) >= 220:
                             ev_style = "SCALP"
 
-                    if vault_col and len(vault_col.get("close", [])) >= 220:
+                    if isinstance(vault_col, np.ndarray) and len(vault_col) >= 220:
                         bars_payload: Any = vault_col
-                        closes_seq = vault_col["close"]
+                        last_close = float(vault_col[-1, 4])
+                        prev_close = float(vault_col[-2, 4]) if len(vault_col) >= 2 else last_close
                     else:
                         ring_bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
                         if len(ring_bars) < 110:
                             continue
                         bars_payload = ring_bars
-                        closes_seq = [b["close"] for b in ring_bars]
+                        last_close = float(ring_bars[-1]["close"])
+                        prev_close = float(ring_bars[-2]["close"]) if len(ring_bars) >= 2 else last_close
                         ev_style = "SCALP"
 
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
@@ -839,8 +842,6 @@ class QuantumMetaLearner:
                     if not res:
                         continue
 
-                    last_close = float(closes_seq[-1])
-                    prev_close = float(closes_seq[-2]) if len(closes_seq) >= 2 else last_close
                     exp = {
                         "id": uuid.uuid4().hex[:12],
                         "symbol": sym,
@@ -928,9 +929,9 @@ class QuantumMetaLearner:
 
                 for sym, spec in INSTRUMENTS.items():
                     v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, timeframe, 8000)
-                    if v_col and len(v_col.get("close", [])) >= 180:
+                    if isinstance(v_col, np.ndarray) and len(v_col) >= 180:
                         bars_payload: Any = v_col
-                        bar_count = len(v_col["close"])
+                        bar_count = len(v_col)
                     else:
                         ring_bars = ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m")
                         if len(ring_bars) < 90:
@@ -981,7 +982,7 @@ class QuantumMetaLearner:
 
                 self.wf_pair_metrics = wf_map
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
-                v_sum = candle_vault.summary()
+                v_sum = await asyncio.to_thread(candle_vault.refresh_summary_sync)
                 self.walk_forward_summary = {
                     "run_at": _now_iso(),
                     "timeframe": timeframe,

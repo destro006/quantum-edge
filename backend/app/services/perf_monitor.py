@@ -14,7 +14,7 @@ class EventLoopMonitor:
     def __init__(self, maxlen: int = 240) -> None:
         self._lags_ms: deque[float] = deque(maxlen=maxlen)
         self._order_latencies_ms: deque[float] = deque(maxlen=120)
-        self.cpu_semaphore = asyncio.Semaphore(2)
+        self.cpu_semaphore = asyncio.Semaphore(1)
         self.last_lag_ms: float = 0.0
         self.last_order_ms: float = 0.0
         self.started_ts: float = time.time()
@@ -29,6 +29,11 @@ class EventLoopMonitor:
 
     async def run(self) -> None:
         interval = 0.25
+        # Let initial asyncio tasks settle before measuring steady-state loop jitter
+        try:
+            await asyncio.sleep(2.0)
+        except asyncio.CancelledError:
+            return
         while True:
             t0 = time.perf_counter()
             try:

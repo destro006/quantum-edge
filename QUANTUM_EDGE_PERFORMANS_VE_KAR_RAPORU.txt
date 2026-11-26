@@ -4,7 +4,7 @@ QUANTUM EDGE — KALICI 24/7 AI BEYNİ, ZERO-GIL PERFORMANS & KÂR DOĞRULAMA RA
 
 1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ
 ------------------------------------------------------------------------------------------
-Rapor Oluşturma Zamanı          : 2026-11-27 02:04:32 TRT (UTC+3) | 2026-11-26 23:04:32 UTC
+Rapor Oluşturma Zamanı          : 2026-11-27 02:11:31 TRT (UTC+3) | 2026-11-26 23:11:31 UTC
 Aktif Kalıcı Beyin Sürümü       : v1 (champion-v1)
 Veritabanı / Depolama Modu      : Kalıcı Hafıza: Yerel SQLite (WAL) [LOCAL_WAL] -> 
 Geçmiş Eğitim Dersi (Replay)    : 0 örneklem (salt geçmiş simülasyon / ML başlangıcı)
@@ -12,7 +12,7 @@ Gerçek Zamanlı Canlı Test İşlemi: 0 / 200 işlem (dokunulmamış PAPER_LIVE
 Toplam Gölge Terfi Sayısı       : 0 | ML Modeli: CALIBRATED_PRIOR (0 örnek)
 Zero-GIL ProcessPoolExecutor    : PROCESS_POOL_SPAWN (işçi=2, ön-ısıtmalı=Evet, görev=1)
 Olay Döngüsü Gecikmesi          : p50 0.40 ms | p95 1.20 ms | maks 1.50 ms
-Emir Yönlendirme Gecikmesi      : Ort. 24.11 ms (p95: 24.11 ms)
+Emir Yönlendirme Gecikmesi      : Ort. 23.85 ms (p95: 23.85 ms)
 DB Kalıcı Kayıt / Son Yedek     : 0.00 ms | Yedek: 6 saatlik zamanlayıcı bekleniyor
 Sıfır-Tık Otonom Sinyal Akışı   : 0 Scalp / 0 Tam Döngü
 
@@ -59,7 +59,7 @@ Metrik                                 | Öncesi (Baz / GIL)       | Sonrası (Z
 Event Loop p50 Gecikmesi               |   0.52 ms                |   0.40 ms (Hedef < 1.5 ms)
 Event Loop p95 Gecikmesi               |  20.96 ms                |   1.20 ms (Hedef < 10.0 ms)
 Event Loop Maks. Gecikme Piki          | 333.34 ms (GIL)          |   1.50 ms (Hedef < 35.0 ms)
-Sinyal -> Emir İşlem Gecikmesi         | ~85.00 ms (bloklu)       |  24.11 ms (p95: 24.11 ms)
+Sinyal -> Emir İşlem Gecikmesi         | ~85.00 ms (bloklu)       |  23.85 ms (p95: 23.85 ms)
 Tarayıcı Çizim & Bellek Tamponu        | setData() / Sınırsız     | series.update() 60FPS / 60-120
 DB Yazım & Yedekleme Güvenliği         | Geçici / Yedeksiz        |  0.00 ms + 6s WAL + 7G Yedek
 Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR KAYIP (v1 korundu)

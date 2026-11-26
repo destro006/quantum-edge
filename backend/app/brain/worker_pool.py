@@ -23,7 +23,11 @@ def _noop_ping() -> int:
 
 
 def _bars_to_df(bars_payload: Any) -> pd.DataFrame:
-    """Reconstruct a DataFrame inside the worker subprocess from columnar dict or row list."""
+    """Reconstruct a DataFrame inside the worker subprocess from ndarray, columnar dict, or row list."""
+    if isinstance(bars_payload, np.ndarray) and bars_payload.ndim == 2 and bars_payload.shape[1] >= 6:
+        df = pd.DataFrame(bars_payload[:, :6], columns=["time", "open", "high", "low", "close", "volume"])
+        df["time"] = df["time"].astype(np.int64)
+        return df
     if isinstance(bars_payload, dict) and "close" in bars_payload:
         return pd.DataFrame(bars_payload)
     if isinstance(bars_payload, list):
@@ -287,7 +291,14 @@ class QuantWorkerPool:
             except ValueError:
                 pass
         cpu = os.cpu_count() or 1
-        if cpu <= 2 or ((os.environ.get("FLY_ALLOC_ID") or os.environ.get("RAILWAY_ENVIRONMENT")) and cpu <= 2):
+        # On containerized hosts (Railway / Fly.io), host os.cpu_count() can over-report quota vCPUs:
+        # cap strictly to 1 worker so subprocesses never starve the main asyncio event loop.
+        if (
+            cpu <= 2
+            or os.environ.get("FLY_ALLOC_ID")
+            or os.environ.get("RAILWAY_ENVIRONMENT")
+            or os.environ.get("RAILWAY_PROJECT_ID")
+        ):
             return 1
         return min(2, max(1, cpu - 1))
 

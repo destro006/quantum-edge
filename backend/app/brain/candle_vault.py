@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS vault_sync_meta (
     synced_ts REAL NOT NULL,
     PRIMARY KEY (symbol, timeframe)
 );
+
+CREATE INDEX IF NOT EXISTS idx_vault_candles_ts ON vault_candles(ts);
 """
 
 
@@ -61,6 +63,7 @@ class HistoricalCandleVault:
         self._explicit_db_path = db_path
         self._initialized = False
         self._last_full_sync_ts: float = 0.0
+        self._cached_summary: dict[str, Any] | None = None
 
     @property
     def db_path(self) -> str:
@@ -124,6 +127,7 @@ class HistoricalCandleVault:
                 (symbol, timeframe, source, total_cnt, max_ts, _now_iso(), now_ts),
             )
             conn.commit()
+            self._cached_summary = None
             return total_cnt
         finally:
             conn.close()
@@ -158,19 +162,36 @@ class HistoricalCandleVault:
         finally:
             conn.close()
 
-    def get_bars_columnar_sync(self, symbol: str, timeframe: str, limit: int = 8640) -> dict[str, list[Any]]:
-        """Compact columnar representation for fast pickling across ProcessPoolExecutor boundaries."""
-        rows = self.get_bars_sync(symbol, timeframe, limit=limit)
-        if not rows:
-            return {}
-        return {
-            "time": [r["time"] for r in rows],
-            "open": [r["open"] for r in rows],
-            "high": [r["high"] for r in rows],
-            "low": [r["low"] for r in rows],
-            "close": [r["close"] for r in rows],
-            "volume": [r["volume"] for r in rows],
-        }
+    def get_bars_columnar_sync(self, symbol: str, timeframe: str, limit: int = 8640) -> Any:
+        """Compact float64 NumPy ndarray for fast zero-copy pickling across ProcessPoolExecutor boundaries."""
+        import numpy as np
+
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT ts, open, high, low, close, volume
+                FROM vault_candles
+                WHERE symbol = ? AND timeframe = ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                (symbol, timeframe, int(limit)),
+            ).fetchall()
+            if not rows:
+                return None
+            arr = np.empty((len(rows), 6), dtype=np.float64)
+            n = len(rows)
+            for idx, r in enumerate(reversed(rows)):
+                arr[idx, 0] = r[0]
+                arr[idx, 1] = r[1]
+                arr[idx, 2] = r[2]
+                arr[idx, 3] = r[3]
+                arr[idx, 4] = r[4]
+                arr[idx, 5] = r[5]
+            return arr
+        finally:
+            conn.close()
 
     def _needs_sync_sync(self, symbol: str, timeframe: str, min_bars: int) -> bool:
         conn = self._connect()
@@ -321,14 +342,27 @@ class HistoricalCandleVault:
                         continue
                     await asyncio.sleep(0.08)
         self._last_full_sync_ts = time.time()
-        return self.summary()
+        return await asyncio.to_thread(self.refresh_summary_sync)
 
     def summary(self) -> dict[str, Any]:
+        """O(1) cached metadata summary; avoids synchronous full-table SQLite scans on the event loop."""
+        if self._cached_summary is not None:
+            return dict(self._cached_summary)
+        return {
+            "db_path": self.db_path,
+            "symbols_cached": 0,
+            "series_count": 0,
+            "total_bars": 0,
+            "coverage_days": 0.0,
+            "last_sync_at": None,
+        }
+
+    def refresh_summary_sync(self) -> dict[str, Any]:
         try:
             conn = self._connect()
             try:
                 rows = conn.execute(
-                    "SELECT symbol, timeframe, bar_count, synced_at FROM vault_sync_meta"
+                    "SELECT symbol, timeframe, bar_count, last_ts, synced_at FROM vault_sync_meta"
                 ).fetchall()
                 total_bars = sum(int(r["bar_count"]) for r in rows)
                 symbols = sorted({str(r["symbol"]) for r in rows})
@@ -339,7 +373,7 @@ class HistoricalCandleVault:
                 cov_days = 0.0
                 if span_row and span_row["min_ts"] and span_row["max_ts"]:
                     cov_days = round((int(span_row["max_ts"]) - int(span_row["min_ts"])) / 86400.0, 1)
-                return {
+                self._cached_summary = {
                     "db_path": self.db_path,
                     "symbols_cached": len(symbols),
                     "series_count": len(rows),
@@ -347,6 +381,7 @@ class HistoricalCandleVault:
                     "coverage_days": cov_days,
                     "last_sync_at": last_sync,
                 }
+                return dict(self._cached_summary)
             finally:
                 conn.close()
         except Exception as exc:

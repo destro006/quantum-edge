@@ -375,8 +375,8 @@ auto_stream = AutoStreamEngine()
 
 
 async def background_scalp_stream_loop() -> None:
-    """High-frequency 2.5s Scalp (5m/1m) & SignalValidityGuard autonomous stream."""
-    await asyncio.sleep(1.5)
+    """High-frequency 4.0s Scalp (5m/1m) & SignalValidityGuard autonomous stream."""
+    await asyncio.sleep(3.0)
     while True:
         try:
             await auto_stream.evaluate_styles(("SCALP",), dispatch_alerts=True, persist_all=False)
@@ -384,12 +384,12 @@ async def background_scalp_stream_loop() -> None:
             break
         except Exception:
             logger.exception("Scalp auto-stream cycle failed")
-        await asyncio.sleep(2.5)
+        await asyncio.sleep(4.0)
 
 
 async def background_htf_stream_loop() -> None:
-    """Continuous 10s Intraday (15m) + Swing (4H) + Alpha Scanner autonomous stream."""
-    await asyncio.sleep(3.0)
+    """Continuous 15s Intraday (15m) + Swing (4H) + Alpha Scanner autonomous stream."""
+    await asyncio.sleep(6.0)
     while True:
         try:
             await auto_stream.evaluate_styles(("INTRADAY", "SWING"), dispatch_alerts=True, persist_all=True)
@@ -398,4 +398,4 @@ async def background_htf_stream_loop() -> None:
             break
         except Exception:
             logger.exception("HTF auto-stream cycle failed")
-        await asyncio.sleep(10.0)
+        await asyncio.sleep(15.0)

@@ -998,7 +998,9 @@ class BrainStorage:
         }
 
     async def run_maintenance_and_backup(self, now_dt: datetime | None = None) -> dict[str, Any]:
-        """Run WAL checkpoint (TRUNCATE) + atomic daily rolling JSON snapshot keeping last 7 days."""
+        """Run WAL checkpoint (TRUNCATE) + atomic daily rolling JSON snapshot off-loop keeping last 7 days."""
+        import asyncio
+
         if self._pool is None and self._sqlite_path:
             conn = await self._sqlite_conn()
             try:
@@ -1009,27 +1011,30 @@ class BrainStorage:
 
         snap = await self.export_backup()
         bdir = self._backup_dir()
-        bdir.mkdir(parents=True, exist_ok=True)
         day_str = (now_dt or datetime.now(timezone.utc)).strftime("%Y%m%d")
-        target = bdir / f"brain_backup_{day_str}.json"
-        tmp = bdir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}_{day_str}.json"
-        tmp.write_text(json.dumps(snap, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, target)
 
-        existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
-        while len(existing) > 7:
-            oldest = existing.pop(0)
-            try:
-                oldest.unlink(missing_ok=True)
-            except Exception:
-                pass
+        def _write_and_prune_sync() -> tuple[str, int]:
+            bdir.mkdir(parents=True, exist_ok=True)
+            target = bdir / f"brain_backup_{day_str}.json"
+            tmp = bdir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}_{day_str}.json"
+            tmp.write_text(json.dumps(snap, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, target)
+            existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
+            while len(existing) > 7:
+                oldest = existing.pop(0)
+                try:
+                    oldest.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            return str(target), len(existing)
 
+        target_str, retained = await asyncio.to_thread(_write_and_prune_sync)
         self.last_backup_at = _now_iso()
-        self.last_backup_path = str(target)
-        self.backups_retained = len(existing)
+        self.last_backup_path = target_str
+        self.backups_retained = retained
         return {
             "ok": True,
-            "backup_path": str(target),
+            "backup_path": target_str,
             "backups_retained": self.backups_retained,
             "last_backup_at": self.last_backup_at,
         }
