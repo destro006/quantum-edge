@@ -1,0 +1,172 @@
+"use client";
+
+import { memo, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import type { AssetClass, InstrumentWithTick, SignalRecord } from "@/lib/types";
+import { useTerminalStore } from "@/store/useTerminalStore";
+
+const FILTERS: { labelTr: string; labelEn: string; value: "ALL" | AssetClass }[] = [
+  { labelTr: "Tümü", labelEn: "All", value: "ALL" },
+  { labelTr: "Kripto", labelEn: "Crypto", value: "CRYPTO" },
+  { labelTr: "Altın", labelEn: "Gold", value: "COMMODITIES" },
+  { labelTr: "Forex", labelEn: "Forex", value: "FOREX" },
+  { labelTr: "Endeks", labelEn: "Index", value: "INDICES" },
+];
+
+const WatchlistRow = memo(function WatchlistRow({
+  inst,
+  active,
+  sig,
+  isTr,
+  onSelect,
+}: {
+  inst: InstrumentWithTick;
+  active: boolean;
+  sig?: SignalRecord;
+  isTr: boolean;
+  onSelect: (sym: string) => void;
+}) {
+  const tick = inst.tick;
+  const feedState = tick?.status ?? inst.feed?.status ?? "DISCONNECTED";
+  const isDisconnected = !tick || feedState === "DISCONNECTED";
+  const up = (tick?.change_24h_pct ?? 0) >= 0;
+
+  return (
+    <button
+      onClick={() => onSelect(inst.symbol)}
+      className={`w-full px-2.5 py-2 text-left transition-colors flex flex-col gap-1 ${
+        active ? "bg-elevated/90" : "hover:bg-elevated/40"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {active && <span className="w-1.5 h-1.5 rounded-full bg-gold shrink-0" />}
+          <span className="font-mono text-xs font-semibold text-ink truncate">
+            {inst.symbol}
+          </span>
+        </div>
+        {isDisconnected ? (
+          <span className="font-mono text-[10px] font-semibold text-short">
+            {isTr ? "KAPALI" : "FEED OFF"}
+          </span>
+        ) : (
+          <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+            {tick.price.toFixed(inst.decimals)}
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="text-muted truncate flex items-center gap-1">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              feedState === "LIVE"
+                ? "bg-long"
+                : feedState === "DELAYED" || feedState === "STALE"
+                  ? "bg-gold"
+                  : "bg-short"
+            }`}
+          />
+          <span>{tick?.source || inst.feed?.provider || (isTr ? "BAĞLI DEĞİL" : "DISCONNECTED")}</span>
+        </span>
+        <div className="flex items-center gap-1.5 font-mono tabular-nums">
+          {sig && !isDisconnected && (
+            <span
+              className={`px-1 rounded text-[10px] ${
+                sig.status === "QUALIFIED"
+                  ? sig.direction === "BUY"
+                    ? "bg-long/15 text-long"
+                    : "bg-short/15 text-short"
+                  : "bg-elevated text-muted"
+              }`}
+            >
+              %{sig.confidence}
+            </span>
+          )}
+          {isDisconnected ? (
+            <span className="text-[10px] text-short">
+              {isTr ? "BAĞLI DEĞİL" : "DISCONNECTED"}
+            </span>
+          ) : (
+            <span className={up ? "text-long" : "text-short"}>
+              {up ? "+" : ""}
+              {tick.change_24h_pct.toFixed(2)}%
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+});
+
+export function WatchlistPanel() {
+  const { instruments, selectedSymbol, setSelectedSymbol, signals, styleSignals, locale } =
+    useTerminalStore(
+      useShallow((s) => ({
+        instruments: s.instruments,
+        selectedSymbol: s.selectedSymbol,
+        setSelectedSymbol: s.setSelectedSymbol,
+        signals: s.signals,
+        styleSignals: s.styleSignals,
+        locale: s.locale,
+      }))
+    );
+  const [filter, setFilter] = useState<"ALL" | AssetClass>("ALL");
+  const isTr = locale === "tr";
+
+  const visible = useMemo(
+    () => instruments.filter((i) => filter === "ALL" || i.asset_class === filter),
+    [instruments, filter]
+  );
+
+  const latestSignalBySymbol = useMemo(() => {
+    const map = new Map<string, SignalRecord>();
+    for (const s of styleSignals.length > 0 ? styleSignals : signals) {
+      const prev = map.get(s.symbol);
+      if (!prev || s.confidence > prev.confidence) {
+        map.set(s.symbol, s);
+      }
+    }
+    return map;
+  }, [signals, styleSignals]);
+
+  return (
+    <section className="w-60 bg-panel border-r border-hairline flex flex-col shrink-0 min-h-0">
+      <div className="px-2.5 py-2 border-b border-hairline flex items-center justify-between">
+        <span className="text-xs font-semibold text-ink">
+          {isTr ? "Çoklu Piyasa İzleme Listesi" : "Multi-Asset Watchlist"}
+        </span>
+        <span className="text-[11px] font-mono text-muted">{visible.length}</span>
+      </div>
+
+      <div className="px-2 py-1.5 border-b border-hairline grid grid-cols-5 gap-1">
+        {FILTERS.map((f) => (
+          <button
+            key={f.value}
+            onClick={() => setFilter(f.value)}
+            className={`py-1 rounded text-[10px] font-medium transition-colors ${
+              filter === f.value
+                ? "bg-elevated text-ink border border-hairline"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            {isTr ? f.labelTr : f.labelEn}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex-1 overflow-y-auto divide-y divide-hairline/60">
+        {visible.map((inst) => (
+          <WatchlistRow
+            key={inst.symbol}
+            inst={inst}
+            active={inst.symbol === selectedSymbol}
+            sig={latestSignalBySymbol.get(inst.symbol)}
+            isTr={isTr}
+            onSelect={setSelectedSymbol}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}

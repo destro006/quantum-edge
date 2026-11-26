@@ -1,0 +1,435 @@
+"""Method-specific trading style analyzers (Scalp 5m, Intraday 15m, Swing 4H) & strict signal sorter."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from app.market.indicators import (
+    adx,
+    atr,
+    detect_fair_value_gaps,
+    detect_order_blocks,
+    ema,
+    rsi,
+    volume_delta_zscore,
+)
+from app.models import (
+    ChartMarker,
+    ChartPriceLine,
+    Direction,
+    InstrumentSpec,
+    SignalRecord,
+    TickSnapshot,
+)
+from app.strategies.base import StrategyResult
+from app.strategies.registry import strategy_registry
+
+STYLE_TIMEFRAMES: dict[str, str] = {
+    "SCALP": "5m",
+    "INTRADAY": "15m",
+    "SWING": "4h",
+}
+
+
+def _parse_iso_ts(raw: str) -> float:
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def sort_signals_strict(signals: list[SignalRecord]) -> list[SignalRecord]:
+    """Strict descending sort: confidence DESC -> rr_ratio DESC -> newest timestamp."""
+    return sorted(
+        signals,
+        key=lambda s: (s.confidence, s.rr_ratio, _parse_iso_ts(s.created_at)),
+        reverse=True,
+    )
+
+
+def _ema_trend(df: pd.DataFrame) -> Direction:
+    close = float(df["close"].iloc[-1])
+    e20 = ema(df["close"], 20)
+    e50 = ema(df["close"], 50)
+    e20_now = float(e20.iloc[-1])
+    e20_prev = float(e20.iloc[-4]) if len(e20) >= 4 else float(e20.iloc[0])
+    e50_now = float(e50.iloc[-1])
+
+    if close > e20_now and e20_now >= e50_now * 0.9985 and e20_now >= e20_prev * 0.9995:
+        return "BUY"
+    if close < e20_now and e20_now <= e50_now * 1.0015 and e20_now <= e20_prev * 1.0005:
+        return "SELL"
+    return "NEUTRAL"
+
+
+class ScalpAnalyzer:
+    """
+    Ultra-fast 1m-5m Scalp Analyzer:
+      - EMA 9 / EMA 21 pullback & micro-structure slope
+      - Volume-delta bursts & RSI micro-momentum
+      - Tight ATR Stop-Loss clamped to 0.15%-0.40% of entry
+      - Fast TP1 (1.4R) / TP2 (2.2R) / TP3 (3.0R)
+      - Strict spread check + 15m/1H Hard Trend-Lock alignment
+    """
+
+    style = "SCALP"
+
+    def analyze(
+        self,
+        spec: InstrumentSpec,
+        df_5m: pd.DataFrame,
+        df_15m: pd.DataFrame,
+        df_1h: pd.DataFrame,
+        tick: TickSnapshot,
+        news_guard_active: bool = False,
+    ) -> StrategyResult:
+        dec = spec.decimals
+        closes = df_5m["close"]
+        e9 = ema(closes, 9)
+        e21 = ema(closes, 21)
+        e9_now = float(e9.iloc[-1])
+        e9_prev = float(e9.iloc[-3]) if len(e9) >= 3 else float(e9.iloc[0])
+        e21_now = float(e21.iloc[-1])
+        atr_val = float(atr(df_5m, 14).iloc[-1] or max(tick.price * 0.002, spec.pip_size * 5))
+        rsi_val = float(rsi(closes, 14).iloc[-1])
+        vol = volume_delta_zscore(df_5m, lookback=24)
+
+        dir_15m = _ema_trend(df_15m)
+        dir_1h = _ema_trend(df_1h)
+        last_close = float(closes.iloc[-1])
+        micro_high = float(df_5m["high"].iloc[-16:].max())
+        micro_low = float(df_5m["low"].iloc[-16:].min())
+
+        # Hard Trend-Lock: zero counter-trend scalps permitted when HTF bias disagrees
+        bull_lock = dir_15m == "BUY" and dir_1h == "BUY"
+        bear_lock = dir_15m == "SELL" and dir_1h == "SELL"
+        near_e9_pullback = abs(last_close - e9_now) <= max(atr_val * 0.9, tick.price * 0.002)
+        near_e21_pullback = abs(last_close - e21_now) <= max(atr_val * 1.15, tick.price * 0.0028)
+
+        if bull_lock or (dir_1h == "BUY" and dir_15m != "SELL" and e9_now >= e21_now):
+            direction: Direction = "BUY"
+            htf_bias = "HTF 15m+1H Bullish Lock" if bull_lock else "HTF 1H Bullish Scalp Bias"
+        elif bear_lock or (dir_1h == "SELL" and dir_15m != "BUY" and e9_now <= e21_now):
+            direction = "SELL"
+            htf_bias = "HTF 15m+1H Bearish Lock" if bear_lock else "HTF 1H Bearish Scalp Bias"
+        else:
+            direction = "NEUTRAL"
+            htf_bias = f"Trend Kilidi Bekleniyor (15D:{dir_15m} / 1S:{dir_1h})"
+
+        # Tight ATR stop clamped strictly within 0.15% - 0.40% of price
+        entry_mid = tick.price
+        sl_min = entry_mid * 0.0015
+        sl_max = entry_mid * 0.0040
+        sl_dist = min(max(atr_val * 1.15, sl_min), sl_max)
+
+        half_zone = min(sl_dist * 0.18, atr_val * 0.25)
+        entry_low = round(entry_mid - half_zone, dec)
+        entry_high = round(entry_mid + half_zone, dec)
+
+        if direction == "SELL":
+            stop_loss = round(entry_mid + sl_dist, dec)
+            tp1 = round(entry_mid - sl_dist * 1.4, dec)
+            tp2 = round(entry_mid - sl_dist * 2.2, dec)
+            tp3 = round(entry_mid - sl_dist * 3.0, dec)
+        else:
+            stop_loss = round(entry_mid - sl_dist, dec)
+            tp1 = round(entry_mid + sl_dist * 1.4, dec)
+            tp2 = round(entry_mid + sl_dist * 2.2, dec)
+            tp3 = round(entry_mid + sl_dist * 3.0, dec)
+
+        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
+
+        # Score calculation
+        tech_score = 54.0
+        if (direction == "BUY" and bull_lock) or (direction == "SELL" and bear_lock):
+            tech_score += 22.0
+        elif (direction == "BUY" and dir_1h == "BUY") or (direction == "SELL" and dir_1h == "SELL"):
+            tech_score += 12.0
+        else:
+            tech_score -= 10.0
+
+        if (direction == "BUY" and e9_now > e21_now and e9_now >= e9_prev) or (
+            direction == "SELL" and e9_now < e21_now and e9_now <= e9_prev
+        ):
+            tech_score += 12.0
+        if near_e9_pullback or near_e21_pullback:
+            tech_score += 8.0
+        if tick.spread_pips > spec.max_spread_pips * 0.85:
+            tech_score -= 16.0
+
+        mom_score = 55.0
+        if vol["volume_ratio"] >= 1.25:
+            mom_score += min(22.0, (vol["volume_ratio"] - 1.0) * 24.0)
+        if (direction == "BUY" and vol["delta_zscore"] > 0.3) or (direction == "SELL" and vol["delta_zscore"] < -0.3):
+            mom_score += 14.0
+        if (direction == "BUY" and 48.0 <= rsi_val <= 68.0) or (direction == "SELL" and 32.0 <= rsi_val <= 52.0):
+            mom_score += 8.0
+        if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
+            mom_score -= 10.0
+
+        tech_score = max(15.0, min(98.0, tech_score))
+        mom_score = max(15.0, min(98.0, mom_score))
+
+        zones = detect_order_blocks(df_5m, dec, max_items=2) + detect_fair_value_gaps(df_5m, dec, max_items=2)
+        price_lines = [
+            ChartPriceLine(id="scalp-ema9", label="EMA 9 (5m)", price=round(e9_now, dec), color="#38BDF8", style="dotted", category="LEVEL"),
+            ChartPriceLine(id="scalp-ema21", label="EMA 21 (5m)", price=round(e21_now, dec), color="#D4A84B", style="dashed", category="LEVEL"),
+            ChartPriceLine(id="scalp-hi", label="Micro High", price=round(micro_high, dec), color="#F2495C", style="dotted", category="LIQUIDITY"),
+            ChartPriceLine(id="scalp-lo", label="Micro Low", price=round(micro_low, dec), color="#00C896", style="dotted", category="LIQUIDITY"),
+        ]
+        markers: list[ChartMarker] = []
+        if direction in ("BUY", "SELL"):
+            markers.append(
+                ChartMarker(
+                    time=int(df_5m["time"].iloc[-1]),
+                    position="belowBar" if direction == "BUY" else "aboveBar",
+                    color="#00C896" if direction == "BUY" else "#F2495C",
+                    shape="arrowUp" if direction == "BUY" else "arrowDown",
+                    text=f"Scalp {direction} (Vol {vol['volume_ratio']}x)",
+                )
+            )
+
+        pattern = "EMA 9/21 Micro Pullback"
+        if vol["volume_ratio"] >= 1.35:
+            pattern = f"Volume Burst ({vol['volume_ratio']}x) + EMA 9/21 Scalp"
+
+        return StrategyResult(
+            direction=direction,
+            technical_score=round(tech_score, 1),
+            momentum_score=round(mom_score, 1),
+            entry_low=entry_low,
+            entry_high=entry_high,
+            stop_loss=stop_loss,
+            tp1=tp1,
+            tp2=tp2,
+            tp3=tp3,
+            rr_ratio=rr_ratio,
+            pattern_name=pattern,
+            timeframe="5M",
+            htf_bias=htf_bias,
+            reasoning=(
+                f"5m EMA9 {e9_now:.{dec}f} vs EMA21 {e21_now:.{dec}f}, RSI {rsi_val:.1f}, "
+                f"Delta Z {vol['delta_zscore']:+.2f}, tight ATR SL {sl_dist / entry_mid * 100:.2f}%."
+            ),
+            style="SCALP",
+            zones=zones,
+            price_lines=price_lines,
+            markers=markers,
+            engine_metrics={
+                "style": "SCALP",
+                "ema9": round(e9_now, dec),
+                "ema21": round(e21_now, dec),
+                "rsi": round(rsi_val, 1),
+                "volume_ratio": vol["volume_ratio"],
+                "delta_zscore": vol["delta_zscore"],
+                "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
+                "trend_lock_15m": dir_15m,
+                "trend_lock_1h": dir_1h,
+            },
+        )
+
+
+class IntradayAnalyzer:
+    """
+    Intraday Analyzer (15m - 1H):
+      - Delegates to the pair-specific quantitative engine (SMC/ICT Killzones, Squeeze, ORB/VWAP).
+    """
+
+    style = "INTRADAY"
+
+    def analyze(
+        self,
+        spec: InstrumentSpec,
+        df_15m: pd.DataFrame,
+        df_4h: pd.DataFrame,
+        tick: TickSnapshot,
+        timeframe: str = "15m",
+        news_guard_active: bool = False,
+    ) -> StrategyResult:
+        engine = strategy_registry.get_engine(spec)
+        res = engine.analyze(
+            spec=spec,
+            df_ltf=df_15m,
+            df_htf=df_4h,
+            tick=tick,
+            timeframe=timeframe,
+            news_guard_active=news_guard_active,
+        )
+        res.style = "INTRADAY"
+        res.engine_metrics = {**res.engine_metrics, "style": "INTRADAY"}
+        return res
+
+
+class SwingAnalyzer:
+    """
+    Multi-Day Swing Analyzer (4H - 1D equivalent macro view):
+      - Evaluates macro 4H structure (EMA 50/200, ADX, major multi-day S/R levels, 0.50-0.618 Fib retracement)
+      - Aligns with macro AI news trend
+      - Targets high R:R extensions (TP1 2.0R, TP2 3.2R, TP3 5.0R — >= 1:3+)
+    """
+
+    style = "SWING"
+
+    def analyze(
+        self,
+        spec: InstrumentSpec,
+        df_4h: pd.DataFrame,
+        tick: TickSnapshot,
+        ai_sentiment: float = 0.0,
+        news_guard_active: bool = False,
+    ) -> StrategyResult:
+        dec = spec.decimals
+        closes = df_4h["close"]
+        e50 = ema(closes, 50)
+        e200 = ema(closes, 200)
+        e50_now = float(e50.iloc[-1])
+        e50_prev = float(e50.iloc[-6]) if len(e50) >= 6 else float(e50.iloc[0])
+        e200_now = float(e200.iloc[-1])
+        atr_4h = float(atr(df_4h, 14).iloc[-1] or max(tick.price * 0.008, spec.pip_size * 20))
+        adx_4h = float(adx(df_4h, 14).iloc[-1])
+        rsi_4h = float(rsi(closes, 14).iloc[-1])
+
+        # Derive multi-day S/R from 4H bars (60 bars = 10 days, 180 bars = 30 days)
+        macro_slice = df_4h.iloc[-min(len(df_4h), 120):]
+        daily_high = float(df_4h["high"].iloc[-18:].max())
+        daily_low = float(df_4h["low"].iloc[-18:].min())
+        macro_high = float(macro_slice["high"].max())
+        macro_low = float(macro_slice["low"].min())
+        macro_range = max(macro_high - macro_low, atr_4h)
+
+        # Deep 0.50-0.618 retracement zones
+        fib_618_bull = macro_high - 0.618 * macro_range
+        fib_618_bear = macro_low + 0.618 * macro_range
+
+        bull_macro = e50_now >= e200_now and tick.price >= e200_now * 0.992 and e50_now >= e50_prev * 0.998
+        bear_macro = e50_now <= e200_now and tick.price <= e200_now * 1.008 and e50_now <= e50_prev * 1.002
+
+        if bull_macro and ai_sentiment >= -0.25:
+            direction: Direction = "BUY"
+            htf_bias = "Macro 4H/1D Bullish Structure"
+        elif bear_macro and ai_sentiment <= 0.25:
+            direction = "SELL"
+            htf_bias = "Macro 4H/1D Bearish Structure"
+        elif tick.price > e200_now and tick.price > e50_now and e50_now >= e50_prev:
+            direction = "BUY"
+            htf_bias = "Swing Bullish Continuation (EMA 50)"
+        elif tick.price < e200_now and tick.price < e50_now and e50_now <= e50_prev:
+            direction = "SELL"
+            htf_bias = "Swing Bearish Continuation (EMA 50)"
+        else:
+            direction = "NEUTRAL"
+            htf_bias = "Macro Consolidation"
+
+        entry_mid = tick.price
+        min_sl_pct = 0.0070 if spec.asset_class in ("CRYPTO", "INDICES") else 0.0035
+        max_sl_pct = 0.0350 if spec.asset_class == "CRYPTO" else 0.0200
+        sl_dist = min(max(atr_4h * 1.75, entry_mid * min_sl_pct), entry_mid * max_sl_pct)
+
+        half_zone = min(sl_dist * 0.16, atr_4h * 0.35)
+        entry_low = round(entry_mid - half_zone, dec)
+        entry_high = round(entry_mid + half_zone, dec)
+
+        if direction == "SELL":
+            stop_loss = round(entry_mid + sl_dist, dec)
+            tp1 = round(entry_mid - sl_dist * 2.0, dec)
+            tp2 = round(entry_mid - sl_dist * 3.2, dec)
+            tp3 = round(entry_mid - sl_dist * 5.0, dec)
+        else:
+            stop_loss = round(entry_mid - sl_dist, dec)
+            tp1 = round(entry_mid + sl_dist * 2.0, dec)
+            tp2 = round(entry_mid + sl_dist * 3.2, dec)
+            tp3 = round(entry_mid + sl_dist * 5.0, dec)
+
+        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
+
+        in_bull_ote = abs(entry_mid - fib_618_bull) <= atr_4h * 2.0 or abs(entry_mid - e50_now) <= atr_4h * 1.5
+        in_bear_ote = abs(entry_mid - fib_618_bear) <= atr_4h * 2.0 or abs(entry_mid - e50_now) <= atr_4h * 1.5
+
+        tech_score = 56.0
+        if (direction == "BUY" and bull_macro) or (direction == "SELL" and bear_macro):
+            tech_score += 22.0
+        if (direction == "BUY" and in_bull_ote) or (direction == "SELL" and in_bear_ote):
+            tech_score += 12.0
+        if adx_4h >= 22.0:
+            tech_score += 8.0
+
+        mom_score = 54.0 + min(22.0, max(0.0, adx_4h - 12.0) * 1.1)
+        if (direction == "BUY" and 46.0 <= rsi_4h <= 66.0) or (direction == "SELL" and 34.0 <= rsi_4h <= 54.0):
+            mom_score += 12.0
+        if (direction == "BUY" and ai_sentiment > 0.15) or (direction == "SELL" and ai_sentiment < -0.15):
+            mom_score += 10.0
+
+        tech_score = max(15.0, min(98.0, tech_score))
+        mom_score = max(15.0, min(98.0, mom_score))
+
+        zones = detect_order_blocks(df_4h, dec, max_items=3) + detect_fair_value_gaps(df_4h, dec, max_items=3)
+        price_lines = [
+            ChartPriceLine(id="swing-res", label="Major Daily Res", price=round(macro_high, dec), color="#F2495C", style="dashed", category="LIQUIDITY"),
+            ChartPriceLine(id="swing-sup", label="Major Daily Sup", price=round(macro_low, dec), color="#00C896", style="dashed", category="LIQUIDITY"),
+            ChartPriceLine(id="swing-d-hi", label="72H Swing High", price=round(daily_high, dec), color="#D4A84B", style="dotted", category="LEVEL"),
+            ChartPriceLine(id="swing-d-lo", label="72H Swing Low", price=round(daily_low, dec), color="#38BDF8", style="dotted", category="LEVEL"),
+            ChartPriceLine(
+                id="swing-fib",
+                label="Fib 0.618 OTE",
+                price=round(fib_618_bull if direction != "SELL" else fib_618_bear, dec),
+                color="#A78BFA",
+                style="dotted",
+                category="LEVEL",
+            ),
+        ]
+        markers: list[ChartMarker] = []
+        if direction in ("BUY", "SELL"):
+            markers.append(
+                ChartMarker(
+                    time=int(df_4h["time"].iloc[-1]),
+                    position="belowBar" if direction == "BUY" else "aboveBar",
+                    color="#D4A84B",
+                    shape="circle",
+                    text=f"Swing {direction} 1:{rr_ratio}",
+                )
+            )
+
+        pattern = "Macro 4H Retracement (EMA 50/200 + Fib 0.618)"
+        if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
+            mom_score = max(25.0, mom_score - 8.0)
+
+        return StrategyResult(
+            direction=direction,
+            technical_score=round(tech_score, 1),
+            momentum_score=round(mom_score, 1),
+            entry_low=entry_low,
+            entry_high=entry_high,
+            stop_loss=stop_loss,
+            tp1=tp1,
+            tp2=tp2,
+            tp3=tp3,
+            rr_ratio=rr_ratio,
+            pattern_name=pattern,
+            timeframe="4H",
+            htf_bias=htf_bias,
+            reasoning=(
+                f"Macro 4H EMA50 {e50_now:.{dec}f} vs EMA200 {e200_now:.{dec}f}, ADX {adx_4h:.1f}, "
+                f"Daily Range {macro_low:.{dec}f}–{macro_high:.{dec}f}, Projected 1:{rr_ratio} swing target."
+            ),
+            style="SWING",
+            zones=zones,
+            price_lines=price_lines,
+            markers=markers,
+            engine_metrics={
+                "style": "SWING",
+                "ema50": round(e50_now, dec),
+                "ema200": round(e200_now, dec),
+                "adx_4h": round(adx_4h, 1),
+                "rsi_4h": round(rsi_4h, 1),
+                "macro_high": round(macro_high, dec),
+                "macro_low": round(macro_low, dec),
+                "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
+            },
+        )
+
+
+scalp_analyzer = ScalpAnalyzer()
+intraday_analyzer = IntradayAnalyzer()
+swing_analyzer = SwingAnalyzer()

@@ -1,0 +1,840 @@
+export type AssetClass = "CRYPTO" | "COMMODITIES" | "FOREX" | "INDICES";
+export type Direction = "BUY" | "SELL" | "NEUTRAL";
+export type SignalStatus = "QUALIFIED" | "MONITORING" | "BLOCKED" | "EXPIRED";
+export type BrokerType = "PAPER" | "CCXT" | "XM_MT5";
+export type NavTab =
+  | "terminal"
+  | "alpha"
+  | "simulation"
+  | "veteran"
+  | "engines"
+  | "news"
+  | "whatsapp"
+  | "execution";
+export type AlphaPreset = "SNIPER" | "BALANCED" | "ACTIVE" | "CUSTOM";
+export type TimeframeScope = "SCALP" | "INTRADAY" | "SWING";
+export type SignalStyle = "SCALP" | "INTRADAY" | "SWING";
+export type TradingStyle = "ALL" | SignalStyle;
+export type FeedState = "LIVE" | "DELAYED" | "STALE" | "DISCONNECTED";
+export type TrendRegime = "STRONG_TREND" | "MODERATE_TREND" | "RANGING_CHOP";
+
+export interface TickSnapshot {
+  symbol: string;
+  price: number;
+  bid: number;
+  ask: number;
+  spread_pips: number;
+  change_24h_pct: number;
+  volume_24h: number;
+  dxy_proxy?: number | null;
+  dxy_change_pct?: number | null;
+  funding_rate?: number | null;
+  open_interest_delta_pct?: number | null;
+  timestamp: number;
+  source?: string;
+  provider_symbol?: string;
+  status?: FeedState;
+  quote_age_sec?: number;
+  spread_estimated?: boolean;
+}
+
+export interface FeedSymbolStatus {
+  provider: string;
+  provider_symbol?: string | null;
+  status: FeedState;
+  age_sec?: number | null;
+  history?: string | null;
+  has_history: boolean;
+}
+
+export interface FeedGroupStatus {
+  key: string;
+  label: string;
+  state: FeedState;
+  badge: string;
+  total: number;
+  live: number;
+  delayed: number;
+  stale: number;
+  disconnected: number;
+}
+
+export interface FeedProviderHealth {
+  name: string;
+  label: string;
+  connected: boolean;
+  last_ok_ts: number;
+  last_error?: string | null;
+}
+
+export interface FeedStatusResponse {
+  ts: number;
+  groups: FeedGroupStatus[];
+  providers: FeedProviderHealth[];
+  symbols: Record<string, FeedSymbolStatus>;
+}
+
+export interface InstrumentWithTick {
+  symbol: string;
+  display_name: string;
+  asset_class: AssetClass;
+  engine_key: "crypto" | "gold_smc" | "forex_majors";
+  engine_label: string;
+  decimals: number;
+  pip_size: number;
+  contract_size: number;
+  max_spread_pips: number;
+  tick: TickSnapshot | null;
+  feed?: FeedSymbolStatus;
+}
+
+export interface CandleBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface IndicatorPoint {
+  time: number;
+  value: number;
+}
+
+export interface IndicatorSeries {
+  ema20: IndicatorPoint[];
+  ema50: IndicatorPoint[];
+  ema200: IndicatorPoint[];
+  vwap: IndicatorPoint[];
+}
+
+export interface ChartZoneOverlay {
+  id: string;
+  kind: "OB_BULL" | "OB_BEAR" | "FVG_BULL" | "FVG_BEAR";
+  label: string;
+  start_time: number;
+  end_time: number;
+  high: number;
+  low: number;
+  mitigated: boolean;
+}
+
+export interface ChartPriceLine {
+  id: string;
+  label: string;
+  price: number;
+  color: string;
+  style: "solid" | "dashed" | "dotted";
+  category: "LEVEL" | "LIQUIDITY" | "ORB";
+}
+
+export interface ChartMarker {
+  time: number;
+  position: "aboveBar" | "belowBar";
+  color: string;
+  shape: "arrowUp" | "arrowDown" | "circle" | "square";
+  text: string;
+}
+
+export interface PillarBreakdown {
+  technical_score: number;
+  momentum_score: number;
+  ai_sentiment_score: number;
+  rr_spread_score: number;
+  weighted_total: number;
+}
+
+export interface SignalRecord {
+  id: string;
+  symbol: string;
+  display_name: string;
+  asset_class: AssetClass;
+  engine_key: string;
+  timeframe: string;
+  style?: SignalStyle;
+  htf_bias: string;
+  direction: Direction;
+  status: SignalStatus;
+  confidence: number;
+  pillars: PillarBreakdown;
+  entry_low: number;
+  entry_high: number;
+  stop_loss: number;
+  sl_pct: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  rr_ratio: number;
+  spread_pips: number;
+  pattern_name: string;
+  ai_news_check: string;
+  ai_provider: string;
+  reasoning: string;
+  block_reason?: string | null;
+  recommended_leverage?: number;
+  projected_roe_pct?: number;
+  liquidation_price?: number;
+  broker_leverage_ratio?: string;
+  ml_win_prob?: number;
+  active_regime?: string;
+  created_at: string;
+}
+
+export interface PairAnalysisResponse {
+  symbol: string;
+  timeframe: string;
+  tick: TickSnapshot;
+  candles: CandleBar[];
+  indicators: IndicatorSeries;
+  zones: ChartZoneOverlay[];
+  price_lines: ChartPriceLine[];
+  markers: ChartMarker[];
+  signal: SignalRecord;
+  engine_metrics: Record<string, unknown>;
+}
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  source: string;
+  published_at: string;
+  assets: string[];
+  sentiment_score: number;
+  impact: "HIGH" | "MEDIUM" | "LOW";
+  ai_summary: string;
+  provider: string;
+}
+
+export interface EconomicEvent {
+  id: string;
+  currency: string;
+  title: string;
+  impact: "HIGH" | "MEDIUM" | "LOW";
+  scheduled_utc: string;
+  minutes_until: number;
+  forecast: string;
+  previous: string;
+  guard_active: boolean;
+}
+
+export interface RecipientRecord {
+  id: string;
+  name: string;
+  phone: string;
+  assigned_pairs: string[];
+  min_confidence: number;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface WhatsAppDeliveryRecord {
+  id: string;
+  signal_id: string;
+  symbol: string;
+  recipient_id: string;
+  recipient_name: string;
+  recipient_phone: string;
+  status: "DELIVERED" | "FAILED" | "DEMO_PREVIEW";
+  mode: string;
+  latency_ms: number;
+  message_preview: string;
+  error?: string | null;
+  sent_at: string;
+}
+
+export interface GuardrailsConfig {
+  auto_execute_enabled: boolean;
+  kill_switch_active: boolean;
+  active_broker: BrokerType;
+  max_risk_per_trade_pct: number;
+  max_daily_drawdown_pct: number;
+  max_open_positions: number | null;
+  news_guard_block: boolean;
+  min_confidence_exec: number;
+  max_leverage?: number;
+  default_leverage_mode?: "AUTO" | "3" | "5" | "10" | "20";
+  mt5_account_leverage?: 100 | 200 | 500;
+}
+
+export interface TradePosition {
+  id: string;
+  signal_id?: string | null;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  broker: BrokerType;
+  quantity: number;
+  entry_price: number;
+  current_price: number;
+  stop_loss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  status: "OPEN" | "CLOSED";
+  close_reason?: string | null;
+  opened_at: string;
+  closed_at?: string | null;
+  leverage?: number;
+  effective_leverage?: number;
+  broker_leverage_ratio?: string;
+  margin_used?: number;
+  notional_size?: number;
+  liquidation_price?: number;
+  roe_pct?: number;
+}
+
+export interface ExecutionStateResponse {
+  balance: {
+    equity: number;
+    starting_equity: number;
+    daily_pnl: number;
+  };
+  guardrails: GuardrailsConfig;
+  open_positions: TradePosition[];
+  history: TradePosition[];
+}
+
+export interface AlphaFactorBreakdown {
+  rr_score: number;
+  trend_momentum_score: number;
+  volatility_expansion_score: number;
+  ai_catalyst_score: number;
+  historical_expectancy_score: number;
+}
+
+export interface AlphaFilterConfig {
+  preset: AlphaPreset;
+  strictness: number;
+  min_alpha_score: number;
+  min_rr: number;
+  strong_trend_only: boolean;
+  asset_class: "ALL" | AssetClass;
+  timeframe_scope: TimeframeScope;
+  cooldown_minutes: 5 | 15 | 30 | 60;
+  whatsapp_auto_forward_top3: boolean;
+}
+
+export interface AlphaOpportunity {
+  rank: number;
+  signal_id: string;
+  symbol: string;
+  display_name: string;
+  asset_class: AssetClass;
+  engine_key: string;
+  timeframe: string;
+  direction: Direction;
+  price: number;
+  change_24h_pct: number;
+  alpha_score: number;
+  factors: AlphaFactorBreakdown;
+  projected_profit_pct: number;
+  rr_ratio: number;
+  entry_low: number;
+  entry_high: number;
+  stop_loss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  trend_lock_passed: boolean;
+  trend_lock_label: string;
+  trend_regime: TrendRegime;
+  adx: number;
+  squeeze_active: boolean;
+  killzone_active: boolean;
+  ai_catalyst: string;
+  win_rate_pct: number;
+  profit_factor: float_or_number;
+  spread_pips: number;
+  max_spread_pips: number;
+  spread_ok: boolean;
+  sparkline: number[];
+  passes_filter: boolean;
+  filter_reasons: string[];
+  cooldown_remaining_sec: number;
+  recommended_leverage?: number;
+  projected_roe_pct?: number;
+  liquidation_price?: number;
+  broker_leverage_ratio?: string;
+  ml_win_prob?: number;
+  bandit_priority?: number;
+  active_regime?: string;
+  signal: SignalRecord;
+}
+
+type float_or_number = number;
+
+export interface AlphaScannerResponse {
+  filter: AlphaFilterConfig;
+  total_monitored: number;
+  trend_locked_count: number;
+  passing_count: number;
+  filtered_out_count: number;
+  top3: AlphaOpportunity[];
+  opportunities: AlphaOpportunity[];
+  unavailable?: string[];
+  updated_at: string;
+}
+
+export interface StyleSignalsResponse {
+  style: TradingStyle;
+  signals: SignalRecord[];
+  counts: Record<string, number>;
+  unavailable: string[];
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation Lab & 72H Autonomous Trial
+// ---------------------------------------------------------------------------
+
+export type SimBookName = "MANUAL" | "TRIAL";
+export type NewsLabel = "STRONG_TAILWIND" | "TAILWIND" | "NEUTRAL" | "UNCERTAIN" | "CONTRADICTION";
+export type TrialStatus = "IDLE" | "RUNNING" | "PAUSED" | "COMPLETED";
+export type PositionStage = "INITIAL" | "TP1_SCALED" | "TP2_TRAILING" | "EXTENDED";
+export type SimVerdict = "NOT_STARTED" | "IN_PROGRESS" | "READY_FOR_LIVE" | "NOT_READY";
+
+export interface SimEvent {
+  id: string;
+  ts: string;
+  book: SimBookName;
+  position_id: string;
+  symbol: string;
+  kind: string;
+  message: string;
+  news_weight: number;
+  news_driven: boolean;
+  pnl: number;
+}
+
+export interface SimPosition {
+  id: string;
+  book: SimBookName;
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  direction: "BUY" | "SELL";
+  decimals: number;
+  data_source: string;
+  entry_price: number;
+  current_price: number;
+  initial_qty: number;
+  remaining_qty: number;
+  initial_stop: number;
+  stop_loss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  risk_per_unit: number;
+  initial_risk_usd: number;
+  risk_pct: number;
+  atr: number;
+  confidence: number;
+  alpha_score: number;
+  stage: PositionStage;
+  breakeven_active: boolean;
+  trailing_active: boolean;
+  tp_extension: boolean;
+  best_price: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  r_multiple: number;
+  news_weight_entry: number;
+  news_label_entry: NewsLabel;
+  news_weight_current: number;
+  news_label_current: NewsLabel;
+  news_size_multiplier: number;
+  news_tightened: boolean;
+  news_protected_pnl: number;
+  status: "OPEN" | "CLOSED";
+  exit_reason?: string | null;
+  exit_price?: number | null;
+  news_driven_exit: boolean;
+  opened_at: string;
+  opened_ts: number;
+  closed_at?: string | null;
+  hold_minutes: number;
+  leverage?: number;
+  effective_leverage?: number;
+  broker_leverage_ratio?: string;
+  margin_used?: number;
+  notional_size?: number;
+  liquidation_price?: number;
+  roe_pct?: number;
+}
+
+export interface EquityPoint {
+  t: number;
+  equity: number;
+}
+
+export interface ElitePair {
+  rank: number;
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  direction: string;
+  decimals: number;
+  alpha_score: number;
+  adx: number;
+  chop: number;
+  rr_ratio: number;
+  projected_profit_pct: number;
+  spread_pips: number;
+  max_spread_pips: number;
+  trend_lock_passed: boolean;
+  trend_lock_label: string;
+  news_weight: number;
+  news_label: NewsLabel;
+  composite: number;
+  eligible: boolean;
+  reasons: string[];
+  data_source: string;
+  price: number;
+}
+
+export interface TrialStatusView {
+  status: TrialStatus;
+  duration_sec: number;
+  elapsed_sec: number;
+  remaining_sec: number;
+  progress_pct: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  elite_count: number;
+  total_entries: number;
+  last_selection_at?: string | null;
+}
+
+export interface PairScore {
+  symbol: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_pnl: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  max_drawdown_usd: number;
+  avg_hold_minutes: number;
+  news_protected_pnl: number;
+  news_exits: number;
+  open_positions: number;
+}
+
+export interface ReadinessCheck {
+  label: string;
+  passed: boolean;
+  value: string;
+}
+
+export interface SimScorecard {
+  pairs: PairScore[];
+  totals: PairScore;
+  equity: number;
+  return_pct: number;
+  max_drawdown_pct: number;
+  verdict: SimVerdict;
+  verdict_note: string;
+  checks: ReadinessCheck[];
+}
+
+export interface NewsMeter {
+  aggregate_weight: number;
+  label: NewsLabel;
+  source: string;
+  news_driven_exits: number;
+  total_exits: number;
+  news_tightened_stops: number;
+  news_boosted_entries: number;
+  news_blocked_entries: number;
+  news_protected_pnl: number;
+  influence_share_pct: number;
+}
+
+export interface SimOpportunity {
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  direction: "BUY" | "SELL";
+  decimals: number;
+  price: number;
+  alpha_score: number;
+  rr_ratio: number;
+  projected_profit_pct: number;
+  entry_low: number;
+  entry_high: number;
+  stop_loss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  trend_regime: string;
+  passes_filter: boolean;
+  news_weight: number;
+  news_label: NewsLabel;
+  news_headline: string;
+  ai_catalyst: string;
+  data_source: string;
+  recommended_leverage?: number;
+  projected_roe_pct?: number;
+  liquidation_price?: number;
+  broker_leverage_ratio?: string;
+}
+
+export interface SimBookSummary {
+  name: SimBookName;
+  starting_equity: number;
+  balance: number;
+  unrealized_pnl: number;
+  equity: number;
+  return_pct: number;
+  open_positions: number;
+  closed_trades: number;
+  max_drawdown_pct: number;
+}
+
+export interface SimDataMode {
+  live_symbols: string[];
+  delayed_symbols: string[];
+  stale_symbols: string[];
+  disconnected_symbols: string[];
+  note: string;
+}
+
+export interface SimStateResponse {
+  server_ts_ms: number;
+  trial: TrialStatusView;
+  books: Record<SimBookName, SimBookSummary>;
+  open_positions: SimPosition[];
+  events: SimEvent[];
+  news_meter: NewsMeter;
+  elite_pairs: ElitePair[];
+  standby_pairs: ElitePair[];
+  opportunities: SimOpportunity[];
+  scorecard: SimScorecard | null;
+  equity_curves: Partial<Record<SimBookName, EquityPoint[]>>;
+  recent_closed: SimPosition[];
+  data_mode: SimDataMode | null;
+}
+
+export type SimLiveUpdate = Pick<
+  SimStateResponse,
+  "server_ts_ms" | "trial" | "books" | "open_positions" | "events" | "news_meter"
+>;
+
+// ---------------------------------------------------------------------------
+// Veteran Market Master — Autonomous Self-Diagnosis & Auto-Correction
+// ---------------------------------------------------------------------------
+
+export type LeakType =
+  | "STOP_HUNT_WICK"
+  | "EARLY_EXIT_LEAK"
+  | "TOXIC_SESSION_HOURS"
+  | "FALSE_BREAKOUT_SPREAD"
+  | "NEWS_SHOCK_VULNERABILITY";
+
+export type FixStatus = "DEPLOYED" | "REJECTED_NO_EDGE" | "ROLLED_BACK";
+
+export interface PairStyleProfile {
+  symbol: string;
+  style: SignalStyle;
+  sl_atr_mult: number;
+  tp_ext_mult: number;
+  trailing_enabled: boolean;
+  trailing_atr_mult: number;
+  blacklisted_utc_hours: number[];
+  min_volume_ratio: number;
+  max_spread_mult: number;
+  news_blackout_min: number;
+  breakeven_trigger_r: number;
+  version: number;
+  updated_at: string;
+}
+
+export interface ReplayMetrics {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  net_profit_pct: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  expectancy_r: number;
+  avg_leverage?: number;
+  net_roe_pct?: number;
+}
+
+export interface VeteranSnapshot {
+  id: string;
+  version: number;
+  symbol: string;
+  style: string;
+  created_at: string;
+  reason_tr: string;
+  prior_profile: PairStyleProfile;
+  deployed_profile: PairStyleProfile;
+  rolled_back: boolean;
+}
+
+export interface VeteranCommandReceipt {
+  id: string;
+  snapshot_id?: string | null;
+  version: number;
+  symbol: string;
+  display_name: string;
+  style: string;
+  leak_type: LeakType;
+  status: FixStatus;
+  headline_tr: string;
+  headline_en: string;
+  detail_tr: string;
+  detail_en: string;
+  before: ReplayMetrics;
+  after: ReplayMetrics;
+  profit_delta_pct: number;
+  win_rate_delta_pct: number;
+  pf_delta: number;
+  dd_delta_pct: number;
+  parameter_diff: Record<string, { from: unknown; to: unknown }>;
+  trigger: string;
+  created_at: string;
+}
+
+export interface BlindScalpReplayPair {
+  symbol: string;
+  bars: number;
+  before: ReplayMetrics;
+  after: ReplayMetrics;
+  fixed: boolean;
+}
+
+export interface BlindScalpReplaySummary {
+  run_at: string;
+  pairs_replayed: number;
+  fixes_deployed: number;
+  before_avg_win_rate_pct: number;
+  after_avg_win_rate_pct: number;
+  before_net_profit_pct: number;
+  after_net_profit_pct: number;
+  profit_uplift_pct: number;
+  avg_leverage?: number;
+  before_net_roe_pct?: number;
+  after_net_roe_pct?: number;
+  roe_uplift_pct?: number;
+  pairs: BlindScalpReplayPair[];
+  receipts: VeteranCommandReceipt[];
+}
+
+export interface VeteranStateResponse {
+  version: number;
+  auto_audit_enabled: boolean;
+  total_audits: number;
+  total_deployed: number;
+  total_rejected: number;
+  total_rollbacks: number;
+  cumulative_profit_lift_pct: number;
+  avg_win_rate_lift_pct: number;
+  last_audit_at?: string | null;
+  latest_receipt?: VeteranCommandReceipt | null;
+  receipts: VeteranCommandReceipt[];
+  snapshots: VeteranSnapshot[];
+  profiles: PairStyleProfile[];
+  last_blind_replay?: BlindScalpReplaySummary | null;
+}
+
+// ---------------------------------------------------------------------------
+// Persistent 24/7 AI Brain & Performance Metrics
+// ---------------------------------------------------------------------------
+
+export interface BrainStorageStatus {
+  backend_type: "POSTGRESQL" | "VOLUME_WAL" | "EPHEMERAL_SQLITE" | "LOCAL_WAL";
+  is_persistent: boolean;
+  status_label_tr: string;
+  db_target: string;
+  last_save_ms: number;
+  last_error?: string;
+}
+
+export interface ShadowExperiment {
+  id: string;
+  symbol: string;
+  style: string;
+  regime: string;
+  champion_version: number;
+  challenger_version: number;
+  status: "RUNNING" | "PROMOTED" | "REJECTED";
+  oos_profit_delta: number;
+  oos_pf_delta: number;
+  live_samples: number;
+  champion_live_score: number;
+  challenger_live_score: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvolutionLogEntry {
+  id: string;
+  brain_version: number;
+  event_type: string;
+  symbol: string;
+  style: string;
+  summary_tr: string;
+  metrics: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface RegimeProfileSummary {
+  symbol: string;
+  style: string;
+  regime: string;
+  regime_tr: string;
+  version: number;
+  sl_atr_mult: number;
+  tp_ext_mult: number;
+  breakeven_trigger_r: number;
+}
+
+export interface BanditRankItem {
+  symbol: string;
+  wins: number;
+  losses: number;
+  win_rate_est_pct: number;
+  priority_score: number;
+}
+
+export interface BrainStateResponse {
+  brain_version: number;
+  active_champion_id: string;
+  cumulative_profit_gain: number;
+  total_lessons: number;
+  total_promotions: number;
+  last_saved_at?: string | null;
+  last_evolution_at?: string | null;
+  last_post_mortem_tr: string;
+  storage: BrainStorageStatus;
+  ml_filter: {
+    model_kind: string;
+    trained_samples: number;
+    last_trained_at?: string | null;
+  };
+  active_shadows: ShadowExperiment[];
+  recent_shadows: ShadowExperiment[];
+  regime_profiles: RegimeProfileSummary[];
+  bandit_top5: BanditRankItem[];
+  audit_log: EvolutionLogEntry[];
+}
+
+export interface PerfMetricsResponse {
+  event_loop: {
+    p50_lag_ms: number;
+    p95_lag_ms: number;
+    max_lag_ms: number;
+    last_lag_ms: number;
+    samples: number;
+    uptime_sec: number;
+  };
+  storage: BrainStorageStatus;
+  ws_clients: number;
+}

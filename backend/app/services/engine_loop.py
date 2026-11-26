@@ -1,0 +1,677 @@
+"""Async background orchestrator: 1s ticks, strategy scanner, AI news loop, and WebSocket broadcast."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import time
+from typing import Any
+
+from fastapi import WebSocket
+
+from app.ai.intelligence import ai_intelligence
+from app.alerts.dispatcher import dispatch_signal_to_recipients
+from app.brain.meta_learner import brain_service
+from app.database import get_db, get_setting, set_setting
+from app.execution.paper_broker import paper_broker
+from app.market.feed import market_feed
+from app.market.indicators import build_indicator_series, candles_to_df
+from app.market.instruments import INSTRUMENTS, get_instrument
+from app.models import (
+    AlphaFilterConfig,
+    AlphaOpportunity,
+    AlphaScannerResponse,
+    ManualOrderRequest,
+    PairAnalysisResponse,
+    SignalRecord,
+    StyleSignalsResponse,
+)
+from app.services.perf_monitor import event_loop_monitor
+from app.strategies.alpha_scorer import alpha_scorer, apply_preset_defaults
+from app.strategies.confluence import confluence_scorer
+from app.strategies.registry import strategy_registry
+from app.strategies.style_analyzers import (
+    STYLE_TIMEFRAMES,
+    intraday_analyzer,
+    scalp_analyzer,
+    sort_signals_strict,
+    swing_analyzer,
+)
+from app.veteran.service import veteran_service
+
+
+class WebSocketHub:
+    def __init__(self) -> None:
+        self.clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self.clients.discard(ws)
+
+    async def broadcast(self, event_type: str, data: Any) -> None:
+        if not self.clients:
+            return
+        payload = json.dumps(
+            {
+                "type": event_type,
+                "server_ts_ms": int(time.time() * 1000),
+                "data": data,
+            }
+        )
+        dead: list[WebSocket] = []
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+
+ws_hub = WebSocketHub()
+
+
+async def analyze_pair(
+    symbol: str,
+    timeframe: str = "15m",
+    persist_if_qualified: bool = False,
+    style: str | None = None,
+    include_chart_data: bool = True,
+) -> PairAnalysisResponse:
+    spec = get_instrument(symbol)
+    style_norm = style.upper() if style else None
+    if style_norm not in ("SCALP", "INTRADAY", "SWING"):
+        style_norm = None
+
+    effective_tf = STYLE_TIMEFRAMES[style_norm] if style_norm else timeframe
+    tick = await market_feed.get_latest_tick(spec.symbol)
+    ai_sent, ai_summary, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+
+    if style_norm == "SCALP":
+        bars_5m, bars_15m, bars_1h = await asyncio.gather(
+            market_feed.ensure_candles(spec.symbol, "5m"),
+            market_feed.ensure_candles(spec.symbol, "15m"),
+            market_feed.ensure_candles(spec.symbol, "1h"),
+        )
+        effective_tf = "5m"
+        raw_bars = ("SCALP", bars_5m, bars_15m, bars_1h)
+    elif style_norm == "SWING":
+        bars_4h = await market_feed.ensure_candles(spec.symbol, "4h")
+        effective_tf = "4h"
+        raw_bars = ("SWING", bars_4h)
+    else:
+        ltf_bars, htf_bars = await asyncio.gather(
+            market_feed.ensure_candles(spec.symbol, effective_tf),
+            market_feed.ensure_candles(spec.symbol, "4h"),
+        )
+        raw_bars = ("INTRADAY", ltf_bars, htf_bars)
+
+    def _compute_sync() -> tuple[Any, SignalRecord, dict[str, Any]]:
+        if raw_bars[0] == "SCALP":
+            df_ltf = candles_to_df(raw_bars[1])
+            df_15m = candles_to_df(raw_bars[2])
+            df_1h = candles_to_df(raw_bars[3])
+            strat = scalp_analyzer.analyze(
+                spec=spec,
+                df_5m=df_ltf,
+                df_15m=df_15m,
+                df_1h=df_1h,
+                tick=tick,
+                news_guard_active=news_guard_active,
+            )
+        elif raw_bars[0] == "SWING":
+            df_ltf = candles_to_df(raw_bars[1])
+            strat = swing_analyzer.analyze(
+                spec=spec,
+                df_4h=df_ltf,
+                tick=tick,
+                ai_sentiment=ai_sent,
+                news_guard_active=news_guard_active,
+            )
+        else:
+            df_ltf = candles_to_df(raw_bars[1])
+            df_htf = candles_to_df(raw_bars[2])
+            strat = intraday_analyzer.analyze(
+                spec=spec,
+                df_15m=df_ltf,
+                df_4h=df_htf,
+                tick=tick,
+                timeframe=effective_tf,
+                news_guard_active=news_guard_active,
+            )
+            inferred_style = (
+                style_norm
+                or ("SCALP" if effective_tf.lower() in ("1m", "5m") else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY"))
+            )
+            strat.style = inferred_style
+
+        htf_aligned = "COUNTER" not in strat.htf_bias.upper() and strat.direction != "NEUTRAL"
+        ml_prob, active_regime = brain_service.predict_setup_ml(
+            spec=spec,
+            style=strat.style,
+            df_ltf=df_ltf,
+            tick=tick,
+            ai_sentiment=ai_sent,
+            htf_aligned=htf_aligned,
+        )
+        vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
+        regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
+        eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
+        if strat.direction in ("BUY", "SELL") and (eff_profile.sl_atr_mult != 1.0 or eff_profile.tp_ext_mult != 1.0):
+            entry_mid = (strat.entry_low + strat.entry_high) / 2.0
+            base_risk = max(abs(entry_mid - strat.stop_loss), spec.pip_size)
+            adj_risk = base_risk * eff_profile.sl_atr_mult
+            tp1_dist = abs(strat.tp1 - entry_mid)
+            tp2_dist = abs(strat.tp2 - entry_mid) * eff_profile.tp_ext_mult
+            tp3_dist = abs(strat.tp3 - entry_mid) * eff_profile.tp_ext_mult
+            if strat.direction == "BUY":
+                strat.stop_loss = round(entry_mid - adj_risk, spec.decimals)
+                strat.tp1 = round(entry_mid + tp1_dist, spec.decimals)
+                strat.tp2 = round(entry_mid + tp2_dist, spec.decimals)
+                strat.tp3 = round(entry_mid + tp3_dist, spec.decimals)
+            else:
+                strat.stop_loss = round(entry_mid + adj_risk, spec.decimals)
+                strat.tp1 = round(entry_mid - tp1_dist, spec.decimals)
+                strat.tp2 = round(entry_mid - tp2_dist, spec.decimals)
+                strat.tp3 = round(entry_mid - tp3_dist, spec.decimals)
+            strat.rr_ratio = round(abs(strat.tp2 - entry_mid) / max(abs(entry_mid - strat.stop_loss), 1e-9), 2)
+
+        strat.engine_metrics = {
+            **strat.engine_metrics,
+            "veteran_version": eff_profile.version,
+            "veteran_sl_mult": eff_profile.sl_atr_mult,
+            "veteran_tp_ext_mult": eff_profile.tp_ext_mult,
+            "veteran_trailing": eff_profile.trailing_enabled,
+            "veteran_blacklisted_hours": eff_profile.blacklisted_utc_hours,
+            "ml_win_prob": ml_prob,
+            "active_regime": active_regime,
+        }
+
+        signal = confluence_scorer.evaluate(
+            spec=spec,
+            strategy=strat,
+            tick=tick,
+            ai_sentiment=ai_sent,
+            ai_summary=ai_summary,
+            ai_provider=ai_provider,
+            news_guard_active=news_guard_active,
+            veteran_profile=eff_profile,
+            ml_win_prob=ml_prob,
+            active_regime=active_regime,
+        )
+        indicators = build_indicator_series(df_ltf, spec.decimals) if include_chart_data else {}
+        return strat, signal, indicators
+
+    strat, signal, indicators = await asyncio.to_thread(_compute_sync)
+
+    if persist_if_qualified:
+        await save_signal(signal)
+
+    candles = await market_feed.get_candles(spec.symbol, effective_tf) if include_chart_data else []
+
+    return PairAnalysisResponse(
+        symbol=spec.symbol,
+        timeframe=effective_tf,
+        tick=tick,
+        candles=candles,
+        indicators=indicators,
+        zones=strat.zones,
+        price_lines=strat.price_lines,
+        markers=strat.markers,
+        signal=signal,
+        engine_metrics=strat.engine_metrics,
+    )
+
+
+async def save_signal(signal: SignalRecord) -> None:
+    await save_signals_batch([signal])
+
+
+async def save_signals_batch(signals: list[SignalRecord]) -> None:
+    if not signals:
+        return
+    rows = [
+        (
+            sig.id,
+            sig.symbol,
+            sig.timeframe,
+            sig.direction,
+            sig.status,
+            sig.confidence,
+            sig.model_dump_json(),
+            sig.created_at,
+        )
+        for sig in signals
+    ]
+    conn = await get_db()
+    try:
+        await conn.executemany(
+            """
+            INSERT OR REPLACE INTO signals (id, symbol, timeframe, direction, status, confidence, payload_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def list_signals(limit: int = 40) -> list[SignalRecord]:
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            "SELECT payload_json FROM signals ORDER BY created_at DESC LIMIT ?",
+            (max(limit * 3, 120),),
+        )
+        rows = await cur.fetchall()
+        dedup: dict[tuple[str, str], SignalRecord] = {}
+        for r in rows:
+            sig = SignalRecord.model_validate_json(r["payload_json"])
+            key = (sig.symbol, sig.style)
+            if key not in dedup:
+                dedup[key] = sig
+        return sort_signals_strict(list(dedup.values()))[:limit]
+    finally:
+        await conn.close()
+
+
+_style_signal_cache: dict[str, list[SignalRecord]] = {
+    "SCALP": [],
+    "INTRADAY": [],
+    "SWING": [],
+    "ALL": [],
+}
+_style_unavailable: list[str] = []
+_style_cache_updated_at: float = 0.0
+_style_signal_by_id: dict[str, SignalRecord] = {}
+
+
+async def _analyze_symbol_style(symbol: str, style: str) -> SignalRecord:
+    res = await analyze_pair(
+        symbol,
+        timeframe=STYLE_TIMEFRAMES[style],
+        persist_if_qualified=True,
+        style=style,
+        include_chart_data=False,
+    )
+    return res.signal
+
+
+async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
+    global _style_cache_updated_at, _style_unavailable
+    styles = ("SCALP", "INTRADAY", "SWING")
+
+    async def _bounded_style(sym: str, st: str) -> SignalRecord:
+        async with event_loop_monitor.cpu_semaphore:
+            return await _analyze_symbol_style(sym, st)
+
+    tasks = [_bounded_style(sym, st) for st in styles for sym in INSTRUMENTS]
+    raw = await asyncio.gather(*tasks, return_exceptions=True)
+
+    buckets: dict[str, list[SignalRecord]] = {st: [] for st in styles}
+    unavail: set[str] = set()
+    idx = 0
+    for st in styles:
+        for sym in INSTRUMENTS:
+            item = raw[idx]
+            idx += 1
+            if isinstance(item, BaseException):
+                unavail.add(sym)
+            else:
+                buckets[st].append(item)
+                _style_signal_by_id[item.id] = item
+
+    for st in styles:
+        _style_signal_cache[st] = sort_signals_strict(buckets[st])
+    _style_signal_cache["ALL"] = sort_signals_strict(
+        buckets["SCALP"] + buckets["INTRADAY"] + buckets["SWING"]
+    )
+    _style_unavailable = sorted(unavail)
+    _style_cache_updated_at = time.time()
+
+    # Keep lookup map bounded to most recent 400 generated records
+    if len(_style_signal_by_id) > 400:
+        keep_ids = {s.id for s in _style_signal_cache["ALL"]}
+        for k in list(_style_signal_by_id.keys()):
+            if k not in keep_ids:
+                _style_signal_by_id.pop(k, None)
+
+    return _style_signal_cache
+
+
+async def get_signals_by_style(style: str = "ALL", force_refresh: bool = False) -> StyleSignalsResponse:
+    style_norm = style.upper() if style else "ALL"
+    if style_norm not in ("ALL", "SCALP", "INTRADAY", "SWING"):
+        style_norm = "ALL"
+    if force_refresh or not _style_signal_cache["ALL"] or (time.time() - _style_cache_updated_at) > 20.0:
+        await refresh_style_signals_cache()
+
+    return StyleSignalsResponse(
+        style=style_norm,  # type: ignore[arg-type]
+        signals=_style_signal_cache.get(style_norm, []),
+        counts={k: len(v) for k, v in _style_signal_cache.items()},
+        unavailable=_style_unavailable,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+async def find_signal_by_id(signal_id: str) -> SignalRecord | None:
+    if signal_id in _style_signal_by_id:
+        return _style_signal_by_id[signal_id]
+    sigs = await list_signals(limit=200)
+    return next((s for s in sigs if s.id == signal_id), None)
+
+
+_last_alerted: dict[str, tuple[str, float]] = {}
+
+
+async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) -> list[SignalRecord]:
+    async def _bounded_analyze(sym: str) -> PairAnalysisResponse:
+        async with event_loop_monitor.cpu_semaphore:
+            return await analyze_pair(sym, timeframe, persist_if_qualified=False, include_chart_data=False)
+
+    raw = await asyncio.gather(
+        *(_bounded_analyze(sym) for sym in INSTRUMENTS), return_exceptions=True
+    )
+    # Symbols without real market data are skipped — never scored on fabricated prices
+    analyses = [a for a in raw if not isinstance(a, BaseException)]
+    results: list[SignalRecord] = []
+    now = time.time()
+
+    for item in analyses:
+        sig = item.signal
+        await save_signal(sig)
+        results.append(sig)
+
+        # Alerts and auto-execution only fire on genuinely live quotes (not delayed / stale / disconnected)
+        if sig.status == "QUALIFIED" and dispatch_alerts and item.tick.status == "LIVE":
+            prev = _last_alerted.get(sig.symbol)
+            # Cooldown 180s per symbol+direction to prevent duplicate spam during periodic scans
+            if not prev or prev[0] != sig.direction or (now - prev[1]) > 180:
+                _last_alerted[sig.symbol] = (sig.direction, now)
+                deliveries = await dispatch_signal_to_recipients(sig)
+                await ws_hub.broadcast(
+                    "signal_alert",
+                    {"signal": sig.model_dump(), "deliveries_count": len(deliveries)},
+                )
+                # Guarded Auto-Execution if enabled by user
+                try:
+                    guardrails = await paper_broker.get_guardrails()
+                    if guardrails.auto_execute_enabled and sig.direction in ("BUY", "SELL"):
+                        pos = await paper_broker.open_order(
+                            ManualOrderRequest(
+                                symbol=sig.symbol,
+                                direction=sig.direction,
+                                stop_loss=sig.stop_loss,
+                                tp1=sig.tp1,
+                                tp2=sig.tp2,
+                                tp3=sig.tp3,
+                                signal_id=sig.id,
+                            ),
+                            live_price=item.tick.price,
+                            news_guard_active=False,
+                            confidence=sig.confidence,
+                            is_auto=True,
+                        )
+                        await ws_hub.broadcast("execution_update", pos.model_dump())
+                except Exception:
+                    pass
+
+    return results
+
+
+async def background_tick_loop() -> None:
+    """Tier-1/2 non-blocking real quote stream + MTM + live shadow A/B evaluation."""
+    cycle = 0
+    while True:
+        try:
+            ticks = market_feed.latest_ticks()
+            price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED")}
+            open_positions = await paper_broker.mark_to_market(price_map)
+            if cycle % 5 == 0 and price_map:
+                await brain_service.evaluate_shadow_on_ticks(price_map)
+            balance = await paper_broker.get_balance()
+            await ws_hub.broadcast(
+                "tick_batch",
+                {
+                    "ticks": [t.model_dump() for t in ticks],
+                    "open_positions": [p.model_dump() for p in open_positions],
+                    "balance": balance,
+                    "feeds": market_feed.feed_status(),
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            cycle += 1
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        await asyncio.sleep(1.0)
+
+
+TIMEFRAME_SCOPE_MAP: dict[str, str] = {
+    "SCALP": "5m",
+    "INTRADAY": "15m",
+    "SWING": "4h",
+}
+
+_alpha_cooldowns: dict[str, float] = {}
+_latest_alpha_snapshot: AlphaScannerResponse | None = None
+
+
+def get_latest_alpha_snapshot() -> AlphaScannerResponse | None:
+    return _latest_alpha_snapshot
+
+
+async def get_alpha_filter_config() -> AlphaFilterConfig:
+    raw = await get_setting("alpha_filter", {})
+    cfg = AlphaFilterConfig(**raw) if raw else AlphaFilterConfig()
+    return apply_preset_defaults(cfg)
+
+
+async def save_alpha_filter_config(cfg: AlphaFilterConfig) -> AlphaFilterConfig:
+    normalized = apply_preset_defaults(cfg)
+    await set_setting("alpha_filter", normalized.model_dump())
+    return normalized
+
+
+async def _score_single_alpha(
+    symbol: str,
+    timeframe: str,
+    cfg: AlphaFilterConfig,
+    now_ts: float,
+    persist: bool = True,
+) -> AlphaOpportunity:
+    spec = get_instrument(symbol)
+    bars_ltf, bars_1h, bars_4h = await asyncio.gather(
+        market_feed.ensure_candles(spec.symbol, timeframe),
+        market_feed.ensure_candles(spec.symbol, "1h"),
+        market_feed.ensure_candles(spec.symbol, "4h"),
+    )
+    tick = await market_feed.get_latest_tick(spec.symbol)
+    ai_sent, ai_summary, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+    last_sent = _alpha_cooldowns.get(spec.symbol, 0.0)
+    cooldown_sec = cfg.cooldown_minutes * 60
+    remaining = max(0, int(cooldown_sec - (now_ts - last_sent))) if last_sent > 0 else 0
+
+    def _compute_alpha_sync() -> tuple[SignalRecord, AlphaOpportunity]:
+        df_ltf = candles_to_df(bars_ltf)
+        df_1h = candles_to_df(bars_1h)
+        df_4h = candles_to_df(bars_4h)
+
+        engine = strategy_registry.get_engine(spec)
+        strat = engine.analyze(
+            spec=spec,
+            df_ltf=df_ltf,
+            df_htf=df_4h,
+            tick=tick,
+            timeframe=timeframe,
+            news_guard_active=news_guard_active,
+        )
+        ml_prob, active_regime = brain_service.predict_setup_ml(
+            spec=spec,
+            style=strat.style,
+            df_ltf=df_ltf,
+            tick=tick,
+            ai_sentiment=ai_sent,
+            htf_aligned=strat.direction != "NEUTRAL",
+        )
+        vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
+        regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
+        eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
+        if strat.direction in ("BUY", "SELL") and (eff_profile.sl_atr_mult != 1.0 or eff_profile.tp_ext_mult != 1.0):
+            entry_mid = (strat.entry_low + strat.entry_high) / 2.0
+            base_risk = max(abs(entry_mid - strat.stop_loss), spec.pip_size)
+            adj_risk = base_risk * eff_profile.sl_atr_mult
+            tp1_dist = abs(strat.tp1 - entry_mid)
+            tp2_dist = abs(strat.tp2 - entry_mid) * eff_profile.tp_ext_mult
+            tp3_dist = abs(strat.tp3 - entry_mid) * eff_profile.tp_ext_mult
+            if strat.direction == "BUY":
+                strat.stop_loss = round(entry_mid - adj_risk, spec.decimals)
+                strat.tp1 = round(entry_mid + tp1_dist, spec.decimals)
+                strat.tp2 = round(entry_mid + tp2_dist, spec.decimals)
+                strat.tp3 = round(entry_mid + tp3_dist, spec.decimals)
+            else:
+                strat.stop_loss = round(entry_mid + adj_risk, spec.decimals)
+                strat.tp1 = round(entry_mid - tp1_dist, spec.decimals)
+                strat.tp2 = round(entry_mid - tp2_dist, spec.decimals)
+                strat.tp3 = round(entry_mid - tp3_dist, spec.decimals)
+            strat.rr_ratio = round(abs(strat.tp2 - entry_mid) / max(abs(entry_mid - strat.stop_loss), 1e-9), 2)
+
+        strat.engine_metrics = {
+            **strat.engine_metrics,
+            "veteran_version": eff_profile.version,
+            "veteran_sl_mult": eff_profile.sl_atr_mult,
+            "veteran_tp_ext_mult": eff_profile.tp_ext_mult,
+            "veteran_trailing": eff_profile.trailing_enabled,
+            "veteran_blacklisted_hours": eff_profile.blacklisted_utc_hours,
+            "ml_win_prob": ml_prob,
+            "active_regime": active_regime,
+        }
+
+        signal = confluence_scorer.evaluate(
+            spec=spec,
+            strategy=strat,
+            tick=tick,
+            ai_sentiment=ai_sent,
+            ai_summary=ai_summary,
+            ai_provider=ai_provider,
+            news_guard_active=news_guard_active,
+            veteran_profile=eff_profile,
+            ml_win_prob=ml_prob,
+            active_regime=active_regime,
+        )
+        opp = alpha_scorer.score_opportunity(
+            spec=spec,
+            strategy=strat,
+            signal=signal,
+            tick=tick,
+            df_ltf=df_ltf,
+            df_1h=df_1h,
+            df_4h=df_4h,
+            ai_sentiment=ai_sent,
+            filter_cfg=cfg,
+            cooldown_remaining_sec=remaining,
+            bandit_priority=brain_service.bandit.priority_for(spec.symbol),
+        )
+        return signal, opp
+
+    signal, opp = await asyncio.to_thread(_compute_alpha_sync)
+    if persist:
+        await save_signal(signal)
+    return opp
+
+
+async def compute_alpha_opportunities(
+    cfg_override: AlphaFilterConfig | None = None,
+    trigger_auto_forward: bool = False,
+) -> AlphaScannerResponse:
+    global _latest_alpha_snapshot
+    cfg = apply_preset_defaults(cfg_override) if cfg_override else await get_alpha_filter_config()
+    timeframe = TIMEFRAME_SCOPE_MAP.get(cfg.timeframe_scope, "15m")
+    now_ts = time.time()
+
+    async def _bounded_alpha(sym: str) -> AlphaOpportunity:
+        async with event_loop_monitor.cpu_semaphore:
+            return await _score_single_alpha(sym, timeframe, cfg, now_ts, persist=False)
+
+    raw_results = await asyncio.gather(
+        *(_bounded_alpha(sym) for sym in INSTRUMENTS), return_exceptions=True
+    )
+    unavailable = [sym for sym, r in zip(INSTRUMENTS, raw_results) if isinstance(r, BaseException)]
+    raw_opps = [r for r in raw_results if not isinstance(r, BaseException)]
+    await save_signals_batch([opp.signal for opp in raw_opps])
+
+    sorted_opps = sorted(
+        raw_opps,
+        key=lambda o: (
+            o.alpha_score,
+            o.rr_ratio,
+            o.signal.created_at,
+        ),
+        reverse=True,
+    )
+
+    ranked: list[AlphaOpportunity] = []
+    for idx, opp in enumerate(sorted_opps, start=1):
+        ranked.append(opp.model_copy(update={"rank": idx}))
+
+    passing = [o for o in ranked if o.passes_filter]
+    top3 = passing[:3]
+    trend_locked_count = sum(1 for o in ranked if o.trend_lock_passed)
+
+    if trigger_auto_forward and cfg.whatsapp_auto_forward_top3 and top3:
+        cooldown_sec = cfg.cooldown_minutes * 60
+        for opp in top3:
+            last_ts = _alpha_cooldowns.get(opp.symbol, 0.0)
+            if (now_ts - last_ts) >= cooldown_sec:
+                _alpha_cooldowns[opp.symbol] = now_ts
+                await dispatch_signal_to_recipients(opp.signal)
+
+    snapshot = AlphaScannerResponse(
+        filter=cfg,
+        total_monitored=len(ranked),
+        trend_locked_count=trend_locked_count,
+        passing_count=len(passing),
+        filtered_out_count=len(ranked) - len(passing),
+        top3=top3,
+        opportunities=ranked,
+        unavailable=unavailable,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    )
+    _latest_alpha_snapshot = snapshot
+    await ws_hub.broadcast("alpha_update", snapshot.model_dump())
+    return snapshot
+
+
+async def background_scanner_loop() -> None:
+    await asyncio.sleep(2.0)
+    while True:
+        try:
+            await run_full_scan(timeframe="15m", dispatch_alerts=True)
+            await refresh_style_signals_cache()
+            await compute_alpha_opportunities(trigger_auto_forward=True)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        await asyncio.sleep(18.0)
+
+
+async def background_news_loop() -> None:
+    from app.ai.news_feed import refresh_calendar
+
+    while True:
+        try:
+            await ai_intelligence.refresh_news()
+            await refresh_calendar()
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        await asyncio.sleep(60.0)

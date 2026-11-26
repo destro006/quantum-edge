@@ -1,0 +1,348 @@
+"""Realistic Paper Execution Engine with live mark-to-market P&L and TP/SL monitoring."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import uuid
+
+from app.database import get_db, get_setting, set_setting
+from app.execution.guardrails import calculate_position_size, check_pretrade_guardrails
+from app.execution.leverage import (
+    compute_position_telemetry,
+    compute_roe_pct,
+    set_leverage_policy,
+)
+from app.market.instruments import get_instrument
+from app.models import GuardrailsConfig, ManualOrderRequest, TradePosition
+
+
+class PaperBroker:
+    async def get_balance(self) -> dict[str, float]:
+        return await get_setting(
+            "paper_balance",
+            {"equity": 100000.0, "starting_equity": 100000.0, "daily_pnl": 0.0},
+        )
+
+    async def get_guardrails(self) -> GuardrailsConfig:
+        raw = await get_setting("guardrails", {})
+        if isinstance(raw, dict) and raw.get("max_open_positions") in (3, 0):
+            raw = {**raw, "max_open_positions": None}
+            await set_setting("guardrails", raw)
+        cfg = GuardrailsConfig(**raw)
+        if cfg.max_open_positions is not None and cfg.max_open_positions <= 0:
+            cfg.max_open_positions = None
+        set_leverage_policy(cfg.max_leverage, cfg.mt5_account_leverage)
+        return cfg
+
+    async def save_guardrails(self, cfg: GuardrailsConfig) -> GuardrailsConfig:
+        normalized = cfg.model_copy(
+            update={"max_open_positions": None if (cfg.max_open_positions is None or cfg.max_open_positions <= 0) else cfg.max_open_positions}
+        )
+        await set_setting("guardrails", normalized.model_dump())
+        set_leverage_policy(normalized.max_leverage, normalized.mt5_account_leverage)
+        return normalized
+
+    async def list_positions(self, status: str | None = None) -> list[TradePosition]:
+        conn = await get_db()
+        try:
+            if status:
+                cur = await conn.execute(
+                    "SELECT * FROM trades WHERE status = ? ORDER BY opened_at DESC", (status,)
+                )
+            else:
+                cur = await conn.execute("SELECT * FROM trades ORDER BY opened_at DESC LIMIT 80")
+            rows = await cur.fetchall()
+            out: list[TradePosition] = []
+            for r in rows:
+                keys = set(r.keys())
+                out.append(
+                    TradePosition(
+                        id=r["id"],
+                        signal_id=r["signal_id"],
+                        symbol=r["symbol"],
+                        direction=r["direction"],
+                        broker=r["broker"],
+                        quantity=float(r["quantity"]),
+                        entry_price=float(r["entry_price"]),
+                        current_price=float(r["current_price"]),
+                        stop_loss=float(r["stop_loss"]),
+                        tp1=float(r["tp1"]),
+                        tp2=float(r["tp2"]),
+                        tp3=float(r["tp3"]),
+                        unrealized_pnl=float(r["unrealized_pnl"]),
+                        realized_pnl=float(r["realized_pnl"]),
+                        status=r["status"],
+                        close_reason=r["close_reason"],
+                        opened_at=r["opened_at"],
+                        closed_at=r["closed_at"],
+                        leverage=float(r["leverage"]) if "leverage" in keys and r["leverage"] is not None else 1.0,
+                        effective_leverage=float(r["effective_leverage"]) if "effective_leverage" in keys and r["effective_leverage"] is not None else 1.0,
+                        broker_leverage_ratio=str(r["broker_leverage_ratio"] or "") if "broker_leverage_ratio" in keys else "",
+                        margin_used=float(r["margin_used"]) if "margin_used" in keys and r["margin_used"] is not None else 0.0,
+                        notional_size=float(r["notional_size"]) if "notional_size" in keys and r["notional_size"] is not None else 0.0,
+                        liquidation_price=float(r["liquidation_price"]) if "liquidation_price" in keys and r["liquidation_price"] is not None else 0.0,
+                        roe_pct=float(r["roe_pct"]) if "roe_pct" in keys and r["roe_pct"] is not None else 0.0,
+                    )
+                )
+            return out
+        finally:
+            await conn.close()
+
+    def _compute_pnl(self, symbol: str, direction: str, qty: float, entry: float, price: float) -> float:
+        spec = get_instrument(symbol)
+        diff = (price - entry) if direction == "BUY" else (entry - price)
+        if spec.asset_class == "CRYPTO":
+            return round(diff * qty, 2)
+        if spec.symbol.endswith("JPY"):
+            return round((diff / max(price, 1.0)) * spec.contract_size * qty, 2)
+        return round(diff * spec.contract_size * qty, 2)
+
+    async def open_order(
+        self,
+        req: ManualOrderRequest,
+        live_price: float,
+        news_guard_active: bool = False,
+        confidence: int | None = None,
+        is_auto: bool = False,
+        locale: str = "tr",
+    ) -> TradePosition:
+        guardrails = await self.get_guardrails()
+        balance = await self.get_balance()
+        open_pos = await self.list_positions(status="OPEN")
+
+        ok, reason = check_pretrade_guardrails(
+            guardrails=guardrails,
+            open_positions=open_pos,
+            equity=balance["equity"],
+            starting_equity=balance["starting_equity"],
+            daily_pnl=balance["daily_pnl"],
+            news_guard_active=news_guard_active,
+            confidence=confidence,
+            is_auto=is_auto,
+            locale=locale,
+        )
+        if not ok:
+            fallback_msg = (
+                "İşlem risk kalkanı tarafından engellendi."
+                if (locale or "tr").lower().startswith("tr")
+                else "Blocked by execution guardrails."
+            )
+            raise ValueError(reason or fallback_msg)
+
+        spec = get_instrument(req.symbol)
+        entry = round(req.entry_price or live_price, spec.decimals)
+        qty = calculate_position_size(
+            symbol=spec.symbol,
+            equity=balance["equity"],
+            risk_pct=guardrails.max_risk_per_trade_pct,
+            entry_price=entry,
+            stop_loss=req.stop_loss,
+        )
+
+        risk = abs(entry - req.stop_loss)
+        tp2 = req.tp2 or (round(entry + risk * 2.5, spec.decimals) if req.direction == "BUY" else round(entry - risk * 2.5, spec.decimals))
+        tp3 = req.tp3 or (round(entry + risk * 4.0, spec.decimals) if req.direction == "BUY" else round(entry - risk * 4.0, spec.decimals))
+        initial_pnl = self._compute_pnl(spec.symbol, req.direction, qty, entry, live_price)
+
+        if req.leverage is not None:
+            chosen_lev: int | None = int(req.leverage)
+        elif not is_auto and guardrails.default_leverage_mode != "AUTO":
+            chosen_lev = int(guardrails.default_leverage_mode)
+        else:
+            chosen_lev = None
+
+        tel = compute_position_telemetry(
+            spec=spec,
+            direction=req.direction,
+            entry_price=entry,
+            stop_loss=req.stop_loss,
+            tp2=tp2,
+            qty=qty,
+            pnl=initial_pnl,
+            max_leverage=guardrails.max_leverage,
+            requested_leverage=chosen_lev,
+            broker_account_leverage=guardrails.mt5_account_leverage,
+            enforce_safe_buffer=(chosen_lev is None or is_auto),
+        )
+
+        pos = TradePosition(
+            id=str(uuid.uuid4()),
+            signal_id=req.signal_id,
+            symbol=spec.symbol,
+            direction=req.direction,
+            broker=req.broker or guardrails.active_broker,
+            quantity=qty,
+            entry_price=entry,
+            current_price=live_price,
+            stop_loss=round(req.stop_loss, spec.decimals),
+            tp1=round(req.tp1, spec.decimals),
+            tp2=round(tp2, spec.decimals),
+            tp3=round(tp3, spec.decimals),
+            unrealized_pnl=initial_pnl,
+            realized_pnl=0.0,
+            status="OPEN",
+            opened_at=datetime.now(timezone.utc).isoformat(),
+            leverage=tel.leverage,
+            effective_leverage=tel.effective_leverage,
+            broker_leverage_ratio=tel.broker_leverage_ratio,
+            margin_used=tel.margin_used,
+            notional_size=tel.notional_size,
+            liquidation_price=tel.liquidation_price,
+            roe_pct=tel.roe_pct,
+        )
+
+        conn = await get_db()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO trades (
+                    id, signal_id, symbol, direction, broker, quantity, entry_price, current_price,
+                    stop_loss, tp1, tp2, tp3, unrealized_pnl, realized_pnl, status, close_reason, opened_at, closed_at,
+                    leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pos.id,
+                    pos.signal_id,
+                    pos.symbol,
+                    pos.direction,
+                    pos.broker,
+                    pos.quantity,
+                    pos.entry_price,
+                    pos.current_price,
+                    pos.stop_loss,
+                    pos.tp1,
+                    pos.tp2,
+                    pos.tp3,
+                    pos.unrealized_pnl,
+                    0.0,
+                    "OPEN",
+                    None,
+                    pos.opened_at,
+                    None,
+                    pos.leverage,
+                    pos.effective_leverage,
+                    pos.broker_leverage_ratio,
+                    pos.margin_used,
+                    pos.notional_size,
+                    pos.liquidation_price,
+                    pos.roe_pct,
+                ),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+        return pos
+
+    async def mark_to_market(self, prices: dict[str, float]) -> list[TradePosition]:
+        open_pos = await self.list_positions(status="OPEN")
+        if not open_pos:
+            return []
+
+        balance = await self.get_balance()
+        conn = await get_db()
+        updated: list[TradePosition] = []
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            for pos in open_pos:
+                px = prices.get(pos.symbol)
+                if px is None:
+                    updated.append(pos)
+                    continue
+                pnl = self._compute_pnl(pos.symbol, pos.direction, pos.quantity, pos.entry_price, px)
+                roe = compute_roe_pct(pnl, pos.margin_used)
+
+                hit_sl = (pos.direction == "BUY" and px <= pos.stop_loss) or (
+                    pos.direction == "SELL" and px >= pos.stop_loss
+                )
+                hit_tp3 = (pos.direction == "BUY" and px >= pos.tp3) or (
+                    pos.direction == "SELL" and px <= pos.tp3
+                )
+
+                if hit_sl or hit_tp3:
+                    reason = "STOP_LOSS" if hit_sl else "TAKE_PROFIT_3"
+                    balance["equity"] = round(balance["equity"] + pnl, 2)
+                    balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
+                    await conn.execute(
+                        """
+                        UPDATE trades SET current_price = ?, unrealized_pnl = 0, realized_pnl = ?, roe_pct = ?,
+                        status = 'CLOSED', close_reason = ?, closed_at = ? WHERE id = ?
+                        """,
+                        (px, pnl, roe, reason, now, pos.id),
+                    )
+                    try:
+                        from app.brain.meta_learner import brain_service
+
+                        risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
+                        pnl_r = (px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - px) / risk_px
+                        await brain_service.record_closed_trade_lesson(
+                            {
+                                "id": f"paper-{pos.id}",
+                                "symbol": pos.symbol,
+                                "style": "INTRADAY",
+                                "regime": brain_service.active_pair_regimes.get(pos.symbol, "LOW_VOL"),
+                                "direction": pos.direction,
+                                "leverage": pos.leverage,
+                                "pnl_r": round(pnl_r, 3),
+                                "pnl_pct": round(pnl_r, 3),
+                                "roe_pct": roe,
+                                "mfe_r": max(0.0, round(pnl_r, 2)),
+                                "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
+                                "utc_hour": datetime.now(timezone.utc).hour,
+                                "htf_alignment": 1.0,
+                                "outcome": 1 if pnl > 0 else 0,
+                                "source": pos.broker,
+                                "created_at": now,
+                            }
+                        )
+                    except Exception:
+                        pass
+                else:
+                    pos.current_price = px
+                    pos.unrealized_pnl = pnl
+                    pos.roe_pct = roe
+                    await conn.execute(
+                        "UPDATE trades SET current_price = ?, unrealized_pnl = ?, roe_pct = ? WHERE id = ?",
+                        (px, pnl, roe, pos.id),
+                    )
+                    updated.append(pos)
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        await set_setting("paper_balance", balance)
+        return updated
+
+    async def close_position(self, position_id: str, reason: str = "MANUAL_CLOSE") -> TradePosition | None:
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT * FROM trades WHERE id = ?", (position_id,))
+            row = await cur.fetchone()
+            if not row or row["status"] == "CLOSED":
+                return None
+            pnl = float(row["unrealized_pnl"])
+            keys = set(row.keys())
+            margin = float(row["margin_used"]) if "margin_used" in keys and row["margin_used"] is not None else 0.0
+            roe = compute_roe_pct(pnl, margin)
+            now = datetime.now(timezone.utc).isoformat()
+            await conn.execute(
+                """
+                UPDATE trades SET status = 'CLOSED', realized_pnl = ?, unrealized_pnl = 0, roe_pct = ?,
+                close_reason = ?, closed_at = ? WHERE id = ?
+                """,
+                (pnl, roe, reason, now, position_id),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        balance = await self.get_balance()
+        balance["equity"] = round(balance["equity"] + pnl, 2)
+        balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
+        await set_setting("paper_balance", balance)
+
+        all_pos = await self.list_positions()
+        return next((p for p in all_pos if p.id == position_id), None)
+
+
+paper_broker = PaperBroker()

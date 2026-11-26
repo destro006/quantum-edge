@@ -1,0 +1,230 @@
+"""Binance real-time crypto feed: public WebSocket (ticker + kline streams) and REST kline history.
+
+Venue order: Binance global first, then Binance.US (Binance global blocks US-region servers).
+No API key required. Funding rate / open interest come from Binance USDⓈ-M futures when reachable;
+when not reachable they are reported as unavailable (None), never invented.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import websockets
+
+from app.market.instruments import INSTRUMENTS
+from app.market.providers.base import MIN_HISTORY_BARS, TIMEFRAME_SECONDS, ProviderHealth, Quote
+
+if TYPE_CHECKING:
+    from app.market.feed import MarketDataFeed
+
+VENUES: list[dict[str, Any]] = [
+    {
+        "key": "global",
+        "label": "BINANCE WS",
+        "rest": ["https://api.binance.com", "https://api1.binance.com", "https://data-api.binance.vision"],
+        "ws": ["wss://stream.binance.com:9443", "wss://data-stream.binance.vision"],
+    },
+    {
+        "key": "us",
+        "label": "BINANCE.US WS",
+        "rest": ["https://api.binance.us"],
+        "ws": ["wss://stream.binance.us:9443"],
+    },
+]
+FUTURES_REST = "https://fapi.binance.com"
+TIMEFRAMES = list(TIMEFRAME_SECONDS.keys())
+
+
+def _pair(symbol: str) -> str:
+    return symbol.replace("/", "").upper()
+
+
+def _ws_label(host: str) -> str:
+    return "BINANCE.US WS" if "binance.us" in host else "BINANCE WS"
+
+
+class BinanceProvider:
+    def __init__(self, feed: "MarketDataFeed") -> None:
+        self.feed = feed
+        self.health = ProviderHealth(key="binance", label="BINANCE WS")
+        self.symbols = [s for s, spec in INSTRUMENTS.items() if spec.asset_class == "CRYPTO"]
+        self.pair_to_symbol = {_pair(s): s for s in self.symbols}
+        self.rest_base: str | None = None
+        self.venue: dict[str, Any] | None = None
+        self.futures_ok: bool | None = None
+
+    # ------------------------------------------------------------------ history
+    async def _find_rest_venue(self, client: httpx.AsyncClient) -> None:
+        for venue in VENUES:
+            for base in venue["rest"]:
+                try:
+                    r = await client.get(f"{base}/api/v3/ping")
+                    if r.status_code == 200:
+                        self.rest_base = base
+                        self.venue = venue
+                        return
+                    self.health.mark_error(f"{base} ping HTTP {r.status_code}")
+                except Exception as exc:
+                    self.health.mark_error(f"{base} ping {type(exc).__name__}")
+
+    async def _load_klines(self, client: httpx.AsyncClient, symbol: str, tf: str) -> None:
+        assert self.rest_base
+        r = await client.get(
+            f"{self.rest_base}/api/v3/klines", params={"symbol": _pair(symbol), "interval": tf, "limit": 320}
+        )
+        if r.status_code != 200:
+            self.health.mark_error(f"klines {symbol} {tf}: HTTP {r.status_code}")
+            return
+        bars = [
+            {
+                "time": int(k[0] // 1000),
+                "open": float(k[1]),
+                "high": float(k[2]),
+                "low": float(k[3]),
+                "close": float(k[4]),
+                "volume": float(k[5]),
+            }
+            for k in r.json()
+        ]
+        if len(bars) >= MIN_HISTORY_BARS:
+            venue_name = "BINANCE.US" if self.venue and self.venue["key"] == "us" else "BINANCE"
+            self.feed.store_candles(symbol, tf, bars, f"{venue_name} REST")
+
+    async def bootstrap(self) -> None:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await self._find_rest_venue(client)
+            if not self.rest_base:
+                self.health.detail = "Binance REST unreachable — kline history unavailable"
+                return
+            await asyncio.gather(
+                *(self._load_klines(client, s, tf) for s in self.symbols for tf in TIMEFRAMES),
+                return_exceptions=True,
+            )
+        self.health.detail = f"History via {self.rest_base}"
+
+    # ------------------------------------------------------------------ derivatives
+    async def refresh_derivatives(self) -> None:
+        if self.futures_ok is False:
+            return
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            for symbol in self.symbols:
+                pair = _pair(symbol)
+                try:
+                    r1 = await client.get(f"{FUTURES_REST}/fapi/v1/premiumIndex", params={"symbol": pair})
+                    r2 = await client.get(
+                        f"{FUTURES_REST}/futures/data/openInterestHist",
+                        params={"symbol": pair, "period": "1h", "limit": 2},
+                    )
+                except Exception as exc:
+                    self.futures_ok = False
+                    self.health.mark_error(f"futures API unreachable ({type(exc).__name__}) — funding/OI unavailable")
+                    return
+                if r1.status_code in (403, 451) or r2.status_code in (403, 451):
+                    self.futures_ok = False
+                    self.health.mark_error("futures API geo-restricted — funding/OI unavailable")
+                    return
+                funding = float(r1.json().get("lastFundingRate")) if r1.status_code == 200 else None
+                oi_delta = None
+                if r2.status_code == 200:
+                    rows = r2.json()
+                    if len(rows) >= 2:
+                        prev = float(rows[-2]["sumOpenInterest"])
+                        last = float(rows[-1]["sumOpenInterest"])
+                        oi_delta = round((last - prev) / prev * 100.0, 3) if prev else None
+                self.feed.derivatives[symbol] = (funding, oi_delta, time.time())
+                self.futures_ok = True
+
+    async def derivatives_loop(self) -> None:
+        while True:
+            try:
+                await self.refresh_derivatives()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.health.mark_error(f"derivatives: {type(exc).__name__}")
+            await asyncio.sleep(300.0)
+
+    # ------------------------------------------------------------------ live websocket
+    def _streams(self) -> list[str]:
+        streams: list[str] = []
+        for s in self.symbols:
+            p = _pair(s).lower()
+            streams.append(f"{p}@ticker")
+            streams.extend(f"{p}@kline_{tf}" for tf in TIMEFRAMES)
+        return streams
+
+    def _ws_hosts(self) -> list[str]:
+        preferred = list(self.venue["ws"]) if self.venue else []
+        others = [h for v in VENUES for h in v["ws"] if h not in preferred]
+        return preferred + others
+
+    def _handle(self, msg: dict[str, Any], label: str) -> None:
+        data = msg.get("data") or {}
+        symbol = self.pair_to_symbol.get(str(data.get("s", "")).upper())
+        if not symbol:
+            return
+        event = data.get("e")
+        now = time.time()
+        if event == "24hrTicker":
+            bid = float(data["b"]) if data.get("b") else None
+            ask = float(data["a"]) if data.get("a") else None
+            self.feed.update_quote(
+                Quote(
+                    symbol=symbol,
+                    price=float(data["c"]),
+                    bid=bid if bid else None,
+                    ask=ask if ask else None,
+                    change_pct=float(data["P"]) if data.get("P") is not None else None,
+                    volume_24h=float(data["q"]) if data.get("q") is not None else None,
+                    quote_ts=float(data.get("E", now * 1000)) / 1000.0,
+                    received_ts=now,
+                    provider="binance",
+                    provider_label=label,
+                    provider_symbol=str(data["s"]),
+                )
+            )
+            self.health.mark_ok()
+        elif event == "kline":
+            k = data.get("k") or {}
+            tf = k.get("i")
+            if tf in TIMEFRAME_SECONDS:
+                self.feed.upsert_candle(
+                    symbol,
+                    tf,
+                    {
+                        "time": int(k["t"] // 1000),
+                        "open": float(k["o"]),
+                        "high": float(k["h"]),
+                        "low": float(k["l"]),
+                        "close": float(k["c"]),
+                        "volume": float(k["v"]),
+                    },
+                )
+
+    async def run(self) -> None:
+        streams = self._streams()
+        backoff = 1.0
+        while True:
+            for host in self._ws_hosts():
+                url = f"{host}/stream?streams={'/'.join(streams)}"
+                label = _ws_label(host)
+                try:
+                    async with websockets.connect(
+                        url, open_timeout=8, ping_interval=20, ping_timeout=20, max_size=2**22
+                    ) as ws:
+                        self.health.label = label
+                        self.health.mark_ok(f"{host} · {len(streams)} streams")
+                        backoff = 1.0
+                        async for raw in ws:
+                            self._handle(json.loads(raw), label)
+                    self.health.mark_down(f"{host}: stream closed by server")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.health.mark_down(f"{host}: {type(exc).__name__} {str(exc)[:120]}")
+            await asyncio.sleep(min(backoff, 30.0))
+            backoff = min(backoff * 2.0, 30.0)

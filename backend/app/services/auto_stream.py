@@ -1,0 +1,390 @@
+"""Continuous Event-Driven AutoStreamEngine & SignalValidityGuard (Zero-Click Streaming)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import json
+import logging
+import time
+from typing import Any
+
+from app.database import ring_store
+from app.execution.paper_broker import paper_broker
+from app.i18n import localize_signal
+from app.market.feed import market_feed
+from app.market.instruments import INSTRUMENTS
+from app.models import ManualOrderRequest, SignalRecord
+from app.alerts.dispatcher import dispatch_signal_to_recipients
+from app.services import engine_loop
+from app.services.perf_monitor import event_loop_monitor
+from app.strategies.style_analyzers import STYLE_TIMEFRAMES, sort_signals_strict
+
+logger = logging.getLogger("quantum_edge.auto_stream")
+
+
+class SignalValidityGuard:
+    """
+    Purges invalid signals in real time (<1s):
+      - Feed disconnected or missing live price
+      - Stop-Loss or TP2 already hit
+      - Chased / missed entries (> 0.35 ATR past entry zone)
+      - V-reversal structural invalidation (> 0.85 SL distance past entry band)
+      - Style TTL expiration (Scalp 15m, Intraday 90m, Swing 8h)
+    """
+
+    @staticmethod
+    def is_valid(
+        sig: SignalRecord,
+        live_price: float | None,
+        feed_status: str,
+        atr_val: float | None = None,
+        now_ts: float | None = None,
+    ) -> tuple[bool, str | None]:
+        if feed_status == "DISCONNECTED" or live_price is None:
+            return False, "FEED_DISCONNECTED"
+
+        sl_dist = abs(((sig.entry_low + sig.entry_high) / 2.0) - sig.stop_loss)
+        chase_buf = (atr_val * 0.35) if (atr_val and atr_val > 0) else (sl_dist * 0.40)
+
+        if sig.direction == "BUY":
+            if live_price <= sig.stop_loss:
+                return False, "STOP_LOSS_HIT"
+            if live_price >= sig.tp2:
+                return False, "TP2_TARGET_REACHED"
+            if sig.entry_high > 0 and live_price > sig.entry_high + chase_buf:
+                return False, "CHASED_ENTRY_MISSED"
+            if sig.entry_low > 0 and sl_dist > 0 and live_price < sig.entry_low - sl_dist * 0.85:
+                return False, "V_REVERSAL_INVALIDATED"
+        elif sig.direction == "SELL":
+            if live_price >= sig.stop_loss:
+                return False, "STOP_LOSS_HIT"
+            if live_price <= sig.tp2:
+                return False, "TP2_TARGET_REACHED"
+            if sig.entry_low > 0 and live_price < sig.entry_low - chase_buf:
+                return False, "CHASED_ENTRY_MISSED"
+            if sig.entry_high > 0 and sl_dist > 0 and live_price > sig.entry_high + sl_dist * 0.85:
+                return False, "V_REVERSAL_INVALIDATED"
+
+        if now_ts is not None and sig.created_at:
+            try:
+                created_ts = datetime.fromisoformat(sig.created_at.replace("Z", "+00:00")).timestamp()
+                ttl = 900.0 if sig.style == "SCALP" else (5400.0 if sig.style == "INTRADAY" else 28800.0)
+                if (now_ts - created_ts) > ttl:
+                    return False, "SIGNAL_TTL_EXPIRED"
+            except Exception:
+                pass
+
+        return True, None
+
+
+class AutoStreamEngine:
+    """
+    Runs continuous Scalp (1.8s) and Intraday/Swing (7s) evaluations over real cached bars/ticks,
+    computes exact signal deltas (SIGNAL_ADDED, SIGNAL_UPDATED, SIGNAL_PURGED, SCORE_CHANGED),
+    syncs strict score-sorted caches, and pushes zero-lag WebSocket updates.
+    """
+
+    def __init__(self) -> None:
+        self.active_signals: dict[tuple[str, str], SignalRecord] = {}
+        self.last_heartbeat_ms: int = int(time.time() * 1000)
+        self.scalp_cycles: int = 0
+        self.full_cycles: int = 0
+        self.purged_total: int = 0
+        self._last_alerted: dict[tuple[str, str], tuple[str, float]] = {}
+
+    def seed_from_cache(self) -> None:
+        for style in ("SCALP", "INTRADAY", "SWING"):
+            for sig in engine_loop._style_signal_cache.get(style, []):
+                self.active_signals[(sig.symbol, style)] = sig
+        self.last_heartbeat_ms = int(time.time() * 1000)
+
+    def _sync_engine_cache(self) -> dict[str, list[SignalRecord]]:
+        buckets: dict[str, list[SignalRecord]] = {"SCALP": [], "INTRADAY": [], "SWING": []}
+        for (_sym, st), sig in self.active_signals.items():
+            if st in buckets:
+                buckets[st].append(sig)
+                engine_loop._style_signal_by_id[sig.id] = sig
+
+        for st in ("SCALP", "INTRADAY", "SWING"):
+            engine_loop._style_signal_cache[st] = sort_signals_strict(buckets[st])
+        engine_loop._style_signal_cache["ALL"] = sort_signals_strict(
+            buckets["SCALP"] + buckets["INTRADAY"] + buckets["SWING"]
+        )
+        engine_loop._style_unavailable = sorted(
+            sym for sym in INSTRUMENTS if market_feed.quote_status(sym)[0] == "DISCONNECTED"
+        )
+        engine_loop._style_cache_updated_at = time.time()
+        return engine_loop._style_signal_cache
+
+    def _localized_buckets(self, locale: str = "tr") -> dict[str, list[dict[str, Any]]]:
+        return {
+            st: [localize_signal(s, locale).model_dump() for s in engine_loop._style_signal_cache.get(st, [])]
+            for st in ("ALL", "SCALP", "INTRADAY", "SWING")
+        }
+
+    def status_summary(self) -> dict[str, Any]:
+        return {
+            "active": True,
+            "heartbeat_ts_ms": self.last_heartbeat_ms,
+            "scalp_cycles": self.scalp_cycles,
+            "full_cycles": self.full_cycles,
+            "purged_total": self.purged_total,
+            "counts": {k: len(v) for k, v in engine_loop._style_signal_cache.items()},
+        }
+
+    def build_hydration_payload(self, locale: str = "tr") -> dict[str, Any]:
+        from app.veteran.service import veteran_service
+
+        if not self.active_signals and engine_loop._style_signal_cache.get("ALL"):
+            self.seed_from_cache()
+        buckets = self._localized_buckets(locale)
+        return {
+            "heartbeat_ts_ms": self.last_heartbeat_ms or int(time.time() * 1000),
+            "cycles": self.scalp_cycles + self.full_cycles,
+            "purged_total": self.purged_total,
+            "counts": {k: len(v) for k, v in buckets.items()},
+            "signals_by_style": buckets,
+            "feeds": market_feed.feed_status(),
+            "veteran_state": veteran_service.build_state().model_dump(),
+        }
+
+    async def evaluate_styles(
+        self,
+        styles: tuple[str, ...],
+        dispatch_alerts: bool = True,
+        persist_all: bool = False,
+    ) -> dict[str, Any]:
+        now = time.time()
+        deltas: list[dict[str, Any]] = []
+        latest_prices = market_feed.latest_prices()
+
+        # 1. Validity Guard purge across all existing signals first
+        for key, existing in list(self.active_signals.items()):
+            sym, st = key
+            feed_st, _ = market_feed.quote_status(sym)
+            tf = STYLE_TIMEFRAMES.get(st, "15m")
+            bars = ring_store.get_candles(sym, tf)
+            atr_est: float | None = None
+            if len(bars) >= 15:
+                atr_est = sum(abs(float(b["high"]) - float(b["low"])) for b in bars[-14:]) / 14.0
+            ok, reason = SignalValidityGuard.is_valid(
+                existing,
+                latest_prices.get(sym),
+                feed_st,
+                atr_val=atr_est,
+                now_ts=now,
+            )
+            if not ok:
+                self.active_signals.pop(key, None)
+                self.purged_total += 1
+                deltas.append(
+                    {
+                        "event": "SIGNAL_PURGED",
+                        "key": f"{sym}:{st}",
+                        "symbol": sym,
+                        "style": st,
+                        "reason": reason,
+                    }
+                )
+
+        # 2. Evaluate requested styles concurrently with shared GIL-friendly threadpool semaphore
+        async def _bounded_analyze_style(sym: str, st: str):
+            async with event_loop_monitor.cpu_semaphore:
+                return await engine_loop.analyze_pair(
+                    sym,
+                    timeframe=STYLE_TIMEFRAMES[st],
+                    persist_if_qualified=False,
+                    style=st,
+                    include_chart_data=False,
+                )
+
+        tasks = [
+            _bounded_analyze_style(sym, st)
+            for st in styles
+            for sym in INSTRUMENTS
+        ]
+        raw = await asyncio.gather(*tasks, return_exceptions=True)
+
+        to_persist: list[SignalRecord] = []
+        idx = 0
+        for st in styles:
+            for sym in INSTRUMENTS:
+                item = raw[idx]
+                idx += 1
+                key = (sym, st)
+                if isinstance(item, BaseException):
+                    if key in self.active_signals:
+                        self.active_signals.pop(key, None)
+                        self.purged_total += 1
+                        deltas.append(
+                            {
+                                "event": "SIGNAL_PURGED",
+                                "key": f"{sym}:{st}",
+                                "symbol": sym,
+                                "style": st,
+                                "reason": "FEED_UNAVAILABLE",
+                            }
+                        )
+                    continue
+
+                sig = item.signal
+                ok, reason = SignalValidityGuard.is_valid(sig, item.tick.price, item.tick.status)
+                if not ok:
+                    if key in self.active_signals:
+                        self.active_signals.pop(key, None)
+                        self.purged_total += 1
+                        deltas.append(
+                            {
+                                "event": "SIGNAL_PURGED",
+                                "key": f"{sym}:{st}",
+                                "symbol": sym,
+                                "style": st,
+                                "reason": reason,
+                            }
+                        )
+                    continue
+
+                prev = self.active_signals.get(key)
+                if prev is None:
+                    self.active_signals[key] = sig
+                    deltas.append(
+                        {
+                            "event": "SIGNAL_ADDED",
+                            "key": f"{sym}:{st}",
+                            "symbol": sym,
+                            "style": st,
+                            "direction": sig.direction,
+                            "confidence": sig.confidence,
+                        }
+                    )
+                else:
+                    # Keep stable id when setup unchanged to prevent UI churn; emit delta on change
+                    changed_score = sig.confidence != prev.confidence
+                    changed_levels = (
+                        sig.direction != prev.direction
+                        or sig.stop_loss != prev.stop_loss
+                        or sig.tp2 != prev.tp2
+                    )
+                    if changed_score or changed_levels:
+                        self.active_signals[key] = sig
+                        deltas.append(
+                            {
+                                "event": "SCORE_CHANGED" if (changed_score and not changed_levels) else "SIGNAL_UPDATED",
+                                "key": f"{sym}:{st}",
+                                "symbol": sym,
+                                "style": st,
+                                "direction": sig.direction,
+                                "prev_confidence": prev.confidence,
+                                "confidence": sig.confidence,
+                            }
+                        )
+                    else:
+                        # Update timestamp silently without resetting ID
+                        self.active_signals[key] = prev.model_copy(update={"created_at": sig.created_at})
+
+                # Batch SQLite writes instead of 34 separate sequential commits
+                if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED")):
+                    to_persist.append(self.active_signals[key])
+
+                # Automatic WhatsApp dispatch & guarded auto-exec on LIVE qualified setups
+                active_sig = self.active_signals[key]
+                if active_sig.status == "QUALIFIED" and dispatch_alerts and item.tick.status == "LIVE":
+                    last_alert = self._last_alerted.get(key)
+                    if not last_alert or last_alert[0] != active_sig.direction or (now - last_alert[1]) > 180.0:
+                        self._last_alerted[key] = (active_sig.direction, now)
+                        try:
+                            deliveries = await dispatch_signal_to_recipients(active_sig)
+                            await engine_loop.ws_hub.broadcast(
+                                "signal_alert",
+                                {"signal": localize_signal(active_sig, "tr").model_dump(), "deliveries_count": len(deliveries)},
+                            )
+                        except Exception:
+                            pass
+                        try:
+                            guardrails = await paper_broker.get_guardrails()
+                            if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
+                                pos = await paper_broker.open_order(
+                                    ManualOrderRequest(
+                                        symbol=active_sig.symbol,
+                                        direction=active_sig.direction,
+                                        stop_loss=active_sig.stop_loss,
+                                        tp1=active_sig.tp1,
+                                        tp2=active_sig.tp2,
+                                        tp3=active_sig.tp3,
+                                        signal_id=active_sig.id,
+                                    ),
+                                    live_price=item.tick.price,
+                                    news_guard_active=False,
+                                    confidence=active_sig.confidence,
+                                    is_auto=True,
+                                )
+                                await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
+                        except Exception:
+                            pass
+
+        if to_persist:
+            await engine_loop.save_signals_batch(to_persist)
+
+        self._sync_engine_cache()
+        self.last_heartbeat_ms = int(time.time() * 1000)
+        if "SCALP" in styles:
+            self.scalp_cycles += 1
+        if "INTRADAY" in styles or "SWING" in styles:
+            self.full_cycles += 1
+
+        if engine_loop.ws_hub.clients or deltas:
+            buckets = await asyncio.to_thread(self._localized_buckets, "tr")
+        else:
+            buckets = {}
+        payload = {
+            "heartbeat_ts_ms": self.last_heartbeat_ms,
+            "cycles": self.scalp_cycles + self.full_cycles,
+            "purged_total": self.purged_total,
+            "deltas": deltas,
+            "counts": {k: len(v) for k, v in engine_loop._style_signal_cache.items()},
+            "signals_by_style": buckets,
+        }
+        if engine_loop.ws_hub.clients:
+            await engine_loop.ws_hub.broadcast("signal_delta", payload)
+        return payload
+
+    async def send_hydration(self, ws: Any, locale: str = "tr") -> None:
+        frame = json.dumps(
+            {
+                "type": "signal_hydration",
+                "server_ts_ms": int(time.time() * 1000),
+                "data": self.build_hydration_payload(locale),
+            }
+        )
+        await ws.send_text(frame)
+
+
+auto_stream = AutoStreamEngine()
+
+
+async def background_scalp_stream_loop() -> None:
+    """High-frequency 2.5s Scalp (5m/1m) & SignalValidityGuard autonomous stream."""
+    await asyncio.sleep(1.5)
+    while True:
+        try:
+            await auto_stream.evaluate_styles(("SCALP",), dispatch_alerts=True, persist_all=False)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.exception("Scalp auto-stream cycle failed")
+        await asyncio.sleep(2.5)
+
+
+async def background_htf_stream_loop() -> None:
+    """Continuous 10s Intraday (15m) + Swing (4H) + Alpha Scanner autonomous stream."""
+    await asyncio.sleep(3.0)
+    while True:
+        try:
+            await auto_stream.evaluate_styles(("INTRADAY", "SWING"), dispatch_alerts=True, persist_all=True)
+            await engine_loop.compute_alpha_opportunities(trigger_auto_forward=True)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.exception("HTF auto-stream cycle failed")
+        await asyncio.sleep(10.0)

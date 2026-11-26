@@ -1,0 +1,45 @@
+# ==============================================================================
+# QUANTUM EDGE — Fly.io Frankfurt (fra) Production Backend Config
+# Low-latency EU routing (~35ms to Turkey, zero Binance WS geo-block)
+# ==============================================================================
+app = "quantum-edge-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+
+[env]
+  BACKEND_HOST = "0.0.0.0"
+  BACKEND_PORT = "8000"
+  DATA_DIR = "/data"
+  DATABASE_PATH = "/data/quantum_edge.db"
+  ALLOWED_ORIGINS = "*"
+
+[mounts]
+  source = "quantum_brain_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 500
+    soft_limit = 250
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "25s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 2

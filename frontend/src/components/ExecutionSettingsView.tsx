@@ -1,0 +1,470 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CheckCircle2, KeyRound, Save, ShieldAlert } from "lucide-react";
+import { LeverageBadge } from "@/components/LeverageBadge";
+import { api } from "@/lib/api";
+import type { BrokerType, GuardrailsConfig } from "@/lib/types";
+import { useTerminalStore } from "@/store/useTerminalStore";
+
+export function ExecutionSettingsView() {
+  const { execution, locale, updateGuardrails, showToast } = useTerminalStore();
+  const isTr = locale === "tr";
+  const [guard, setGuard] = useState<GuardrailsConfig | null>(execution?.guardrails ?? null);
+  const [brokerStatus, setBrokerStatus] = useState<Record<
+    string,
+    { connected: boolean; message: string }
+  > | null>(null);
+
+  const [groqKey, setGroqKey] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
+  const [mt5Login, setMt5Login] = useState("");
+  const [mt5Password, setMt5Password] = useState("");
+  const [mt5Server, setMt5Server] = useState("XMGlobal-MT5 2");
+  const [ccxtExchange, setCcxtExchange] = useState("binance");
+  const [ccxtKey, setCcxtKey] = useState("");
+  const [ccxtSecret, setCcxtSecret] = useState("");
+  const [keyStatus, setKeyStatus] = useState<{
+    groq_api_key_set?: boolean;
+    gemini_api_key_set?: boolean;
+    mt5_password_set?: boolean;
+    ccxt_api_key_set?: boolean;
+  }>({});
+
+  useEffect(() => {
+    if (execution?.guardrails) setGuard(execution.guardrails);
+  }, [execution?.guardrails]);
+
+  useEffect(() => {
+    void api
+      .get<{
+        groq_api_key_set: boolean;
+        gemini_api_key_set: boolean;
+        mt5_login: string;
+        mt5_password_set: boolean;
+        mt5_server: string;
+        ccxt_exchange: string;
+        ccxt_api_key_set: boolean;
+      }>("/api/settings")
+      .then((s) => {
+        setKeyStatus(s);
+        if (s.mt5_login) setMt5Login(s.mt5_login);
+        if (s.mt5_server) setMt5Server(s.mt5_server);
+        if (s.ccxt_exchange) setCcxtExchange(s.ccxt_exchange);
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveGuardrails = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!guard) return;
+    void updateGuardrails(guard);
+  };
+
+  const saveApiAndBrokerKeys = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const payload: Record<string, unknown> = {
+        mt5_login: mt5Login,
+        mt5_server: mt5Server,
+        ccxt_exchange: ccxtExchange,
+      };
+      if (groqKey) payload.groq_api_key = groqKey;
+      if (geminiKey) payload.gemini_api_key = geminiKey;
+      if (mt5Password) payload.mt5_password = mt5Password;
+      if (ccxtKey) payload.ccxt_api_key = ccxtKey;
+      if (ccxtSecret) payload.ccxt_api_secret = ccxtSecret;
+
+      const updated = await api.put<typeof keyStatus>("/api/settings", payload);
+      setKeyStatus(updated);
+      setGroqKey("");
+      setGeminiKey("");
+      setMt5Password("");
+      setCcxtKey("");
+      setCcxtSecret("");
+      showToast(isTr ? "AI ve Borsa anahtarları güncellendi" : "AI & Broker credentials updated in runtime", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "err");
+    }
+  };
+
+  const testBrokers = async () => {
+    try {
+      const res = await api.post<Record<string, { connected: boolean; message: string }>>(
+        "/api/execution/brokers/test"
+      );
+      setBrokerStatus(res);
+    } catch (err) {
+      showToast((err as Error).message, "err");
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-canvas">
+      <div>
+        <h1 className="text-lg font-semibold text-ink">
+          {isTr ? "Korumalı Oto-İşlem, XM MT5 & AI Anahtarları" : "Guarded Auto-Execution, XM MT5 & AI Keys"}
+        </h1>
+        <p className="text-xs text-muted">
+          {isTr
+            ? "Pozisyon boyutlandırma, günlük kayıp limitleri, Acil Durdur (Kill Switch), CCXT Kripto, XM MetaTrader 5 ve ücretsiz Groq/Gemini API anahtarlarını yönetin."
+            : "Configure position sizing, daily drawdown caps, Master Kill Switch, CCXT Crypto, XM MetaTrader 5, and zero-cost Groq/Gemini keys."}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Risk Guardrails Form */}
+        {guard && (
+          <form
+            onSubmit={saveGuardrails}
+            className="p-4 rounded bg-panel border border-hairline space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-ink">
+                {isTr ? "İşlem Risk Kalkanları" : "Execution Risk Guardrails"}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setGuard({ ...guard, kill_switch_active: !guard.kill_switch_active })
+                }
+                className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1.5 border ${
+                  guard.kill_switch_active
+                    ? "bg-short/20 border-short text-short"
+                    : "bg-elevated border-hairline text-muted"
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>
+                  {guard.kill_switch_active
+                    ? isTr ? "ACİL DURDUR AKTİF" : "KILL SWITCH ACTIVE"
+                    : isTr ? "Acil Durdur: Hazır" : "Kill Switch: Disarmed"}
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "Aktif İşlem Borsası" : "Active Execution Broker"}</span>
+                <select
+                  value={guard.active_broker}
+                  onChange={(e) =>
+                    setGuard({ ...guard, active_broker: e.target.value as BrokerType })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                >
+                  <option value="PAPER">{isTr ? "Simülasyon ($100k)" : "PAPER ($100k Sim)"}</option>
+                  <option value="CCXT">CCXT (Binance/Bybit)</option>
+                  <option value="XM_MT5">{isTr ? "XM MetaTrader 5 (Canlı)" : "XM MetaTrader 5"}</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "Min Oto-İşlem Skoru" : "Min Auto-Exec Score"}</span>
+                <input
+                  type="number"
+                  min={60}
+                  max={100}
+                  value={guard.min_confidence_exec}
+                  onChange={(e) =>
+                    setGuard({ ...guard, min_confidence_exec: Number(e.target.value) })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "İşlem Başı Maks. Risk (%)" : "Max Risk / Trade (%)"}</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5"
+                  value={guard.max_risk_per_trade_pct}
+                  onChange={(e) =>
+                    setGuard({ ...guard, max_risk_per_trade_pct: Number(e.target.value) })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "Maks. Günlük Düşüş (%)" : "Max Daily Drawdown (%)"}</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="15"
+                  value={guard.max_daily_drawdown_pct}
+                  onChange={(e) =>
+                    setGuard({ ...guard, max_daily_drawdown_pct: Number(e.target.value) })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted flex items-center justify-between">
+                  <span>{isTr ? "Maks. Açık Pozisyon (Boş = Sınırsız)" : "Max Open Positions (Blank = Unlimited)"}</span>
+                  <span className="font-mono text-[10px] text-long">
+                    {guard.max_open_positions == null || guard.max_open_positions <= 0
+                      ? isTr ? "Sınırsız" : "Unlimited"
+                      : guard.max_open_positions}
+                  </span>
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  placeholder={isTr ? "Sınırsız" : "Unlimited"}
+                  value={guard.max_open_positions ?? ""}
+                  onChange={(e) => {
+                    const rawVal = e.target.value.trim();
+                    const parsed = rawVal === "" ? null : Math.floor(Number(rawVal));
+                    setGuard({
+                      ...guard,
+                      max_open_positions: parsed == null || parsed <= 0 ? null : Math.min(500, parsed),
+                    });
+                  }}
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono placeholder:text-muted/60"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted flex items-center justify-between">
+                  <span>{isTr ? "Maksimum Kaldıraç Limiti (X)" : "Max Leverage Cap (X)"}</span>
+                  <LeverageBadge leverage={guard.max_leverage ?? 20} locale={locale} />
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={guard.max_leverage ?? 20}
+                  onChange={(e) =>
+                    setGuard({
+                      ...guard,
+                      max_leverage: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "Varsayılan Kaldıraç Modu" : "Default Leverage Mode"}</span>
+                <select
+                  value={guard.default_leverage_mode ?? "AUTO"}
+                  onChange={(e) =>
+                    setGuard({
+                      ...guard,
+                      default_leverage_mode: e.target.value as NonNullable<GuardrailsConfig["default_leverage_mode"]>,
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                >
+                  <option value="AUTO">{isTr ? "Oto-Güvenli (SL Tamponlu)" : "Auto-Safe (SL Buffer)"}</option>
+                  <option value="3">3x</option>
+                  <option value="5">5x</option>
+                  <option value="10">10x</option>
+                  <option value="20">20x</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-muted">{isTr ? "XM MT5 Hesap Kaldıracı" : "XM MT5 Account Leverage"}</span>
+                <select
+                  value={guard.mt5_account_leverage ?? 500}
+                  onChange={(e) =>
+                    setGuard({
+                      ...guard,
+                      mt5_account_leverage: Number(e.target.value) as 100 | 200 | 500,
+                    })
+                  }
+                  className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
+                >
+                  <option value={100}>1:100</option>
+                  <option value={200}>1:200</option>
+                  <option value={500}>1:500</option>
+                </select>
+              </label>
+
+              <div className="flex flex-col justify-end gap-1.5">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={guard.auto_execute_enabled}
+                    onChange={(e) =>
+                      setGuard({ ...guard, auto_execute_enabled: e.target.checked })
+                    }
+                  />
+                  <span className="text-ink">
+                    {isTr ? "Onaylı Sinyallerde Oto-İşlem (≥75)" : "Auto-Execute Qualified (≥75)"}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={guard.news_guard_block}
+                    onChange={(e) =>
+                      setGuard({ ...guard, news_guard_block: e.target.checked })
+                    }
+                  />
+                  <span className="text-ink">
+                    {isTr ? "Kırmızı Haberlerde Engelle" : "Block on Red-Folder News"}
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="h-8 px-3 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isTr ? "Kalkanları Kaydet" : "Save Guardrails"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void testBrokers()}
+                className="h-8 px-3 rounded bg-elevated hover:bg-hairline border border-hairline text-ink text-xs font-medium"
+              >
+                {isTr ? "Borsa Bağlantılarını Test Et" : "Test Broker Links"}
+              </button>
+            </div>
+
+            {brokerStatus && (
+              <div className="space-y-1.5 pt-2 border-t border-hairline text-[11px]">
+                {Object.entries(brokerStatus).map(([k, v]) => (
+                  <div key={k} className="flex items-center justify-between gap-2">
+                    <span className="font-mono uppercase text-muted">{k}</span>
+                    <span className={v.connected ? "text-long" : "text-gold"}>{v.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+        )}
+
+        {/* AI & Broker Keys Form */}
+        <form
+          onSubmit={saveApiAndBrokerKeys}
+          className="p-4 rounded bg-panel border border-hairline space-y-3.5"
+        >
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-gold" />
+            <span className="text-sm font-semibold text-ink">
+              {isTr ? "AI İstihbarat & Borsa Anahtarları" : "AI Intelligence & Broker Credentials"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "Groq API Anahtarı (Ücretsiz)" : "Groq API Key (Free Tier)"}</span>
+                {keyStatus.groq_api_key_set && <CheckCircle2 className="w-3.5 h-3.5 text-long" />}
+              </span>
+              <input
+                type="password"
+                value={groqKey}
+                onChange={(e) => setGroqKey(e.target.value)}
+                placeholder={isTr ? "gsk_... (opsiyonel)" : "gsk_... (optional)"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "Google Gemini API Anahtarı" : "Google Gemini API Key"}</span>
+                {keyStatus.gemini_api_key_set && <CheckCircle2 className="w-3.5 h-3.5 text-long" />}
+              </span>
+              <input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder={isTr ? "AIza... (opsiyonel)" : "AIza... (optional)"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">{isTr ? "XM MT5 Giriş No" : "XM MT5 Login ID"}</span>
+              <input
+                value={mt5Login}
+                onChange={(e) => setMt5Login(e.target.value)}
+                placeholder={isTr ? "ör. 80412991" : "e.g. 80412991"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">{isTr ? "XM MT5 Sunucu" : "XM MT5 Server"}</span>
+              <input
+                value={mt5Server}
+                onChange={(e) => setMt5Server(e.target.value)}
+                placeholder="XMGlobal-MT5 2"
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1 sm:col-span-2">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "XM MT5 Şifre" : "XM MT5 Password"}</span>
+                {keyStatus.mt5_password_set && <CheckCircle2 className="w-3.5 h-3.5 text-long" />}
+              </span>
+              <input
+                type="password"
+                value={mt5Password}
+                onChange={(e) => setMt5Password(e.target.value)}
+                placeholder={isTr ? "Mevcut şifreyi korumak için boş bırakın" : "Leave blank to keep existing"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">{isTr ? "CCXT Borsası" : "CCXT Exchange"}</span>
+              <input
+                value={ccxtExchange}
+                onChange={(e) => setCcxtExchange(e.target.value)}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "CCXT API Anahtarı" : "CCXT API Key"}</span>
+                {keyStatus.ccxt_api_key_set && <CheckCircle2 className="w-3.5 h-3.5 text-long" />}
+              </span>
+              <input
+                type="password"
+                value={ccxtKey}
+                onChange={(e) => setCcxtKey(e.target.value)}
+                placeholder={isTr ? "Borsa API Anahtarı" : "Exchange API Key"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1 sm:col-span-2">
+              <span className="text-muted">{isTr ? "CCXT API Gizli Anahtarı" : "CCXT API Secret"}</span>
+              <input
+                type="password"
+                value={ccxtSecret}
+                onChange={(e) => setCcxtSecret(e.target.value)}
+                placeholder={isTr ? "Borsa API Secret" : "Exchange API Secret"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            className="h-8 px-3 rounded bg-elevated hover:bg-hairline border border-hairline text-ink text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Save className="w-3.5 h-3.5 text-gold" />
+            <span>{isTr ? "Anahtarları Uygula" : "Apply Runtime Keys"}</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

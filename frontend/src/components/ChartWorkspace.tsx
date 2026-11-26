@@ -1,0 +1,422 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
+import {
+  ColorType,
+  CrosshairMode,
+  LineStyle,
+  createChart,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type SeriesMarker,
+  type Time,
+} from "lightweight-charts";
+import { Lock, RefreshCw, WifiOff } from "lucide-react";
+import { formatFeedState, formatTrendLock } from "@/lib/i18n";
+import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
+import { ZonePrimitive } from "@/components/ZonePrimitive";
+
+const TIMEFRAMES = [
+  { id: "5m", tr: "5D", en: "5M" },
+  { id: "15m", tr: "15D", en: "15M" },
+  { id: "1h", tr: "1S", en: "1H" },
+  { id: "4h", tr: "4S", en: "4H" },
+];
+
+const OVERLAY_CHIPS: { key: keyof OverlayToggles; labelTr: string; labelEn: string }[] = [
+  { key: "emaRibbon", labelTr: "EMA 20/50/200", labelEn: "EMA 20/50/200" },
+  { key: "vwap", labelTr: "VWAP", labelEn: "VWAP" },
+  { key: "orderBlocks", labelTr: "Emir Blokları", labelEn: "Order Blocks" },
+  { key: "fvg", labelTr: "FVG", labelEn: "FVG" },
+  { key: "liquidity", labelTr: "Likidite / ORB", labelEn: "Liquidity / ORB" },
+  { key: "tradeLevels", labelTr: "Giriş / SL / TP", labelEn: "Entry / SL / TP" },
+];
+
+export function ChartWorkspace() {
+  const {
+    analysis,
+    analysisError,
+    selectedSymbol,
+    activeAnalysisStyle,
+    timeframe,
+    locale,
+    liveTick,
+    setTimeframe,
+    overlays,
+    toggleOverlay,
+    fetchAnalysis,
+    loadingAnalysis,
+  } = useTerminalStore(
+    useShallow((s) => ({
+      analysis: s.analysis,
+      analysisError: s.analysisError,
+      selectedSymbol: s.selectedSymbol,
+      activeAnalysisStyle: s.activeAnalysisStyle,
+      timeframe: s.timeframe,
+      locale: s.locale,
+      liveTick: s.latestTicks[s.selectedSymbol],
+      setTimeframe: s.setTimeframe,
+      overlays: s.overlays,
+      toggleOverlay: s.toggleOverlay,
+      fetchAnalysis: s.fetchAnalysis,
+      loadingAnalysis: s.loadingAnalysis,
+    }))
+  );
+
+  const isTr = locale === "tr";
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const ema20Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema50Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema200Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const lastSymbolTfRef = useRef<string>("");
+  const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const chart = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: "#080B0F" },
+        textColor: "#8B98A9",
+        fontFamily: '"JetBrains Mono", Consolas, monospace',
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: "rgba(30, 39, 51, 0.55)" },
+        horzLines: { color: "rgba(30, 39, 51, 0.55)" },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: "#D4A84B", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#D4A84B", width: 1, style: LineStyle.Dashed },
+      },
+      rightPriceScale: {
+        borderColor: "#1E2733",
+        scaleMargins: { top: 0.08, bottom: 0.08 },
+      },
+      timeScale: {
+        borderColor: "#1E2733",
+        timeVisible: true,
+        secondsVisible: false,
+      },
+      autoSize: true,
+    });
+
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: "#00C896",
+      downColor: "#F2495C",
+      borderVisible: false,
+      wickUpColor: "#00C896",
+      wickDownColor: "#F2495C",
+    });
+
+    const zonePrimitive = new ZonePrimitive();
+    candleSeries.attachPrimitive(zonePrimitive);
+
+    const ema20 = chart.addLineSeries({ color: "#38BDF8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    const ema50 = chart.addLineSeries({ color: "#D4A84B", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    const ema200 = chart.addLineSeries({ color: "#A78BFA", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    const vwap = chart.addLineSeries({
+      color: "#60A5FA",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+
+    chartRef.current = chart;
+    candleSeriesRef.current = candleSeries;
+    ema20Ref.current = ema20;
+    ema50Ref.current = ema50;
+    ema200Ref.current = ema200;
+    vwapRef.current = vwap;
+    zonePrimitiveRef.current = zonePrimitive;
+
+    return () => {
+      chart.remove();
+      chartRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cs = candleSeriesRef.current;
+    const chart = chartRef.current;
+    if (!cs || !chart || !analysis) return;
+
+    const candleData = analysis.candles.map((c) => ({
+      time: c.time as unknown as Time,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    }));
+
+    const key = `${analysis.symbol}:${analysis.timeframe}`;
+    const isNewInstrument = lastSymbolTfRef.current !== key;
+
+    if (isNewInstrument || candleData.length > 0) {
+      cs.setData(candleData);
+      lastCandleRef.current = candleData.length > 0 ? { ...analysis.candles[analysis.candles.length - 1] } : null;
+    }
+
+    ema20Ref.current?.setData(
+      overlays.emaRibbon
+        ? analysis.indicators.ema20.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        : []
+    );
+    ema50Ref.current?.setData(
+      overlays.emaRibbon
+        ? analysis.indicators.ema50.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        : []
+    );
+    ema200Ref.current?.setData(
+      overlays.emaRibbon
+        ? analysis.indicators.ema200.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        : []
+    );
+    vwapRef.current?.setData(
+      overlays.vwap
+        ? analysis.indicators.vwap.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        : []
+    );
+
+    const activeZones = analysis.zones.filter((z) => {
+      if (z.kind.startsWith("OB_")) return overlays.orderBlocks;
+      if (z.kind.startsWith("FVG_")) return overlays.fvg;
+      return true;
+    });
+    zonePrimitiveRef.current?.setZones(activeZones);
+
+    const markers: SeriesMarker<Time>[] = overlays.liquidity
+      ? analysis.markers.map((m) => ({
+          time: m.time as unknown as Time,
+          position: m.position,
+          color: m.color,
+          shape: m.shape,
+          text: m.text,
+        }))
+      : [];
+    cs.setMarkers(markers);
+
+    for (const pl of priceLinesRef.current) {
+      try {
+        cs.removePriceLine(pl);
+      } catch {
+        // ignore
+      }
+    }
+    priceLinesRef.current = [];
+
+    if (overlays.liquidity) {
+      for (const line of analysis.price_lines) {
+        if (line.id === "vwap") continue;
+        priceLinesRef.current.push(
+          cs.createPriceLine({
+            price: line.price,
+            color: line.color,
+            lineWidth: 1,
+            lineStyle:
+              line.style === "solid"
+                ? LineStyle.Solid
+                : line.style === "dotted"
+                  ? LineStyle.Dotted
+                  : LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: line.label,
+          })
+        );
+      }
+    }
+
+    if (overlays.tradeLevels && analysis.signal.direction !== "NEUTRAL") {
+      const sig = analysis.signal;
+      const entryMid = (sig.entry_low + sig.entry_high) / 2;
+      const levelDefs = [
+        { price: entryMid, color: "#E6EDF3", title: isTr ? "GİRİŞ" : "ENTRY", style: LineStyle.Solid },
+        { price: sig.stop_loss, color: "#F2495C", title: "SL", style: LineStyle.Solid },
+        { price: sig.tp1, color: "#00C896", title: "TP1", style: LineStyle.Dashed },
+        { price: sig.tp2, color: "#00C896", title: "TP2", style: LineStyle.Dashed },
+        { price: sig.tp3, color: "#D4A84B", title: "TP3", style: LineStyle.Dotted },
+      ];
+      for (const lv of levelDefs) {
+        priceLinesRef.current.push(
+          cs.createPriceLine({
+            price: lv.price,
+            color: lv.color,
+            lineWidth: 1,
+            lineStyle: lv.style,
+            axisLabelVisible: true,
+            title: lv.title,
+          })
+        );
+      }
+    }
+
+    if (isNewInstrument) {
+      lastSymbolTfRef.current = key;
+      chart.timeScale().fitContent();
+    }
+  }, [analysis, overlays, isTr]);
+
+  // 60fps Zero-Reconcile Imperative Candle Update directly into Lightweight Charts Canvas
+  useEffect(() => {
+    const cs = candleSeriesRef.current;
+    const baseCandle = lastCandleRef.current;
+    if (!cs || !baseCandle || !liveTick || liveTick.status === "DISCONNECTED") return;
+    if (liveTick.symbol !== selectedSymbol) return;
+    const updated = {
+      time: baseCandle.time as unknown as Time,
+      open: baseCandle.open,
+      high: Math.max(baseCandle.high, liveTick.price),
+      low: Math.min(baseCandle.low, liveTick.price),
+      close: liveTick.price,
+    };
+    lastCandleRef.current = { ...baseCandle, high: updated.high, low: updated.low, close: updated.close };
+    try {
+      cs.update(updated);
+    } catch {
+      // ignore if series unmounted or bar time rotated
+    }
+  }, [liveTick, selectedSymbol]);
+
+  const tick = liveTick ?? analysis?.tick;
+  const sig = analysis?.signal;
+
+  return (
+    <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas">
+      {/* Chart Header Toolbar */}
+      <div className="px-3 py-2 bg-panel border-b border-hairline flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          {analysis ? (
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="font-mono text-sm font-bold text-ink">{analysis.symbol}</span>
+              <span className="font-mono text-base font-bold tabular-nums text-ink">
+                {tick?.price}
+              </span>
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  (tick?.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
+                }`}
+              >
+                {(tick?.change_24h_pct ?? 0) >= 0 ? "+" : ""}
+                {tick?.change_24h_pct.toFixed(2)}%
+              </span>
+              <span className="text-[11px] font-mono text-muted tabular-nums">
+                Spread {tick?.spread_pips}p{tick?.spread_estimated ? (isTr ? " (tahmini)" : " (est.)") : ""}
+              </span>
+              {tick?.source && (
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    tick.status === "LIVE"
+                      ? "bg-long/10 border-long/40 text-long"
+                      : tick.status === "DELAYED" || tick.status === "STALE"
+                        ? "bg-gold/10 border-gold/40 text-gold"
+                        : "bg-short/15 border-short/40 text-short"
+                  }`}
+                >
+                  {formatFeedState(tick.status || "LIVE", locale)}: {tick.source}
+                </span>
+              )}
+              {sig && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-gold/40 text-gold inline-flex items-center gap-1">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>{formatTrendLock(sig.direction, sig.htf_bias, locale)}</span>
+                </span>
+              )}
+              {activeAnalysisStyle && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gold/15 border border-gold/40 text-gold">
+                  {activeAnalysisStyle === "SCALP"
+                    ? "SCALP 5D"
+                    : activeAnalysisStyle === "SWING"
+                      ? "SWING 4S"
+                      : "GÜN İÇİ 15D"}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-sm font-bold text-ink">{selectedSymbol}</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
+                {isTr ? "VERİ AKIŞI BAĞLI DEĞİL" : "FEED DISCONNECTED"}
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center bg-canvas rounded border border-hairline p-0.5">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf.id}
+                onClick={() => setTimeframe(tf.id)}
+                className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                  timeframe === tf.id
+                    ? "bg-elevated text-gold font-semibold"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {isTr ? tf.tr : tf.en}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {OVERLAY_CHIPS.map((chip) => {
+            const on = overlays[chip.key];
+            return (
+              <button
+                key={chip.key}
+                onClick={() => toggleOverlay(chip.key)}
+                className={`px-2 py-0.5 rounded text-[11px] border transition-colors ${
+                  on
+                    ? "bg-elevated border-gold/40 text-ink"
+                    : "bg-canvas border-hairline text-muted hover:text-ink"
+                }`}
+              >
+                {isTr ? chip.labelTr : chip.labelEn}
+              </button>
+            );
+          })}
+
+          <button
+            onClick={() => void fetchAnalysis()}
+            className="p-1 rounded bg-elevated border border-hairline text-muted hover:text-ink"
+            title={isTr ? "Grafiği ve katmanları yenile" : "Refresh chart & overlays"}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingAnalysis ? "animate-spin text-gold" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* 60fps Lightweight Charts Canvas */}
+      <div className="relative flex-1 min-h-[300px]">
+        <div ref={containerRef} className="absolute inset-0" />
+        {!analysis && analysisError && (
+          <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-short/15 border border-short/40 flex items-center justify-center">
+              <WifiOff className="w-5 h-5 text-short" />
+            </div>
+            <div className="font-mono text-sm font-bold text-short">
+              {isTr ? `VERİ AKIŞI BAĞLI DEĞİL — ${selectedSymbol}` : `FEED DISCONNECTED — ${selectedSymbol}`}
+            </div>
+            <p className="text-xs text-muted max-w-md">{analysisError}</p>
+            <button
+              onClick={() => void fetchAnalysis()}
+              className="h-8 px-3 rounded bg-elevated hover:bg-hairline border border-hairline text-xs text-ink font-medium flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-gold ${loadingAnalysis ? "animate-spin" : ""}`} />
+              <span>{isTr ? "Canlı Akışı Yenile" : "Retry Real Feed"}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

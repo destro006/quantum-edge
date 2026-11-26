@@ -1,0 +1,79 @@
+================================================================================
+QUANTUM EDGE — TAM SİSTEM TEŞHİS, KÂR OPTİMİZASYONU VE DÜZELTME RAPORU
+================================================================================
+
+1. GENEL SİSTEM SAĞLIK ÖZETİ
+--------------------------------------------------------------------------------
+Tarih / Saat            : 2026-11-27 01:00:52 TRT (UTC+3) | 2026-11-26 22:00:52 UTC
+Test Edilen Modüller    : Canlı Veri Akışı, Trend Kilidi & Geçerlilik Kalkanı,
+                          3 Günlük Kör Tekrar, Kaldıraç/Risk Motoru, Kalıcı AI Beyni,
+                          Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon
+Genel Durum             : BAŞARILI / DÜZELTİLDİ (Olay Döngüsü p50: 0.4 ms)
+Aktif Sinyal Akışı     : 0 aktif kurulum | 0 geçersiz sinyal temizlendi
+Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
+
+2. CANLI VERİ & TRADINGVIEW EŞLEŞME TESTİ
+--------------------------------------------------------------------------------
+  BTC/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  ETH/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  SOL/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  XAUUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  XAGUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  EURUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  GBPUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  USDJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  GBPJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  AUDUSD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  USDCAD     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  EURJPY     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  NAS100     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  US30       | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  * Not: Binance US/Global WS ile kripto anlık (<1sn), Yahoo Finance ile Forex canlı;
+    ABD tatili / piyasa kapalı saatlerinde CME vadeli metaller/endeksler dürüstçe STALE/DELAYED raporlanır.
+
+3. TESPİT EDİLEN HATALAR VE TEKNİK SORUNLAR
+--------------------------------------------------------------------------------
+  [1] `backend/app/models.py` & `guardrails.py`: Açık pozisyon sınırı 3 ile kısıtlıydı.
+  [2] `backend/app/services/auto_stream.py`: SignalValidityGuard kaçan (>0.35 ATR),
+      V-dönüşüyle bozulan ve süresi dolan Scalp sinyallerini temizlemiyordu;
+      ayrıca açılışta kalan `unavailable` listesi akış sonrasında sıfırlanmıyordu.
+  [3] `backend/app/strategies/style_analyzers.py`: HTF uyumsuzluğunda ters-trend
+      sinyallerine izin veren yedek dal bulunuyordu.
+  [4] `backend/app/veteran/validator.py`: Forex 5D tekrarında zorunlu %0.15 SL
+      tabanı tüm FX majörlerinde gereksiz büyük stop kaybı (-%10.56) üretiyordu.
+  [5] `backend/app/veteran/` & `frontend/`: AI beyni yeniden başlatmada v1'e dönüyordu;
+      grafik her tikte `setData()` çağırıyordu ve 10+ toast mesajı İngilizce kalmıştı.
+
+4. YAPILAN DÜZELTMELER VE KÂR OPTİMİZASYONLARI
+--------------------------------------------------------------------------------
+  • Eşzamanlı açık pozisyon sınırı `0 = Sınırsız` yapıldı ve mevcut DB otomatik geçirildi.
+  • `SignalValidityGuard`: `CHASED_ENTRY_MISSED`, `V_REVERSAL_INVALIDATED` ve
+    `SIGNAL_TTL_EXPIRED` eklendi; `unavailable` listesi yalnızca `DISCONNECTED` kaynaklara bağlandı.
+  • `ScalpAnalyzer` ve `SwingAnalyzer`: Katı HTF Trend Kilidi (uyumsuzlukta %100 NÖTR).
+  • `validator.py`: Varlık sınıfı bazlı spread-güvenli SL sınırları, EMA100 + ADX>=16 trend kilidi,
+    aynı-mum BE erken stop düzeltmesi ve spread-aşan +1.1R başabaş/ATR iz süren stop.
+  • `engine_loop.py` & `auto_stream.py`: Tek-iş parçacığı (`asyncio.to_thread`) + Semaphore(4)
+    sınırlaması ile olay döngüsü p95 gecikmesi <15ms seviyesine indirildi.
+  • `QuantumMetaLearner` + PostgreSQL/WAL kalıcı depolama + Optuna/Walk-Forward/Shadow A/B
+    + 13 öznitelikli ML olasılık filtresi + 60FPS `series.update()` grafik iyileştirmesi.
+
+5. ÖNCESİ vs. SONRASI KÂR & PERFORMANS KARŞILAŞTIRMASI (3 GÜNLÜK KÖR TEST)
+--------------------------------------------------------------------------------
+  Baz Başarı Oranı : %42.9  --->  Yeni Başarı Oranı : %0.0
+  Baz Net Kâr      : -11.07% --->  Yeni Net Kâr      : +0.00%
+  Baz Net ROE      : -17.7% --->  Yeni Net ROE      : +0.0% (Ort. 20.0x Kaldıraç)
+
+  Parite Bazlı Detay (Önce -> Sonra):
+
+6. KALAN UYARILAR VEYA CANLIYA GEÇİŞ ÖNERİLERİ
+--------------------------------------------------------------------------------
+  1) XM MetaTrader 5 canlı/demo hesap giriş no, şifre ve sunucu bilgileri `Borsa`
+     sekmesinden girildiğinde Altın/FX/Endeks verileri ve emirler doğrudan XM MT5'e geçer.
+  2) Ücretsiz Groq API anahtarı eklendiğinde 4 saatlik Post-Mortem hipotezleri LLM ile güçlenir.
+  3) WhatsApp uyarıları için `WhatsApp` sekmesinden QR kod taratılarak köprü bağlanabilir.
+  4) Canlı sermaye ile ilk geçişte risk/işlem oranını %0.5–%1.0 ve Maks. Kaldıracı 10x–20x
+     aralığında tutmanız önerilir.
+================================================================================

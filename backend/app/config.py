@@ -1,0 +1,80 @@
+"""Application configuration and runtime settings."""
+
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR.parent / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # AI APIs (optional — local FinLexicon fallback works out-of-the-box)
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
+    # Storage & Service URLs
+    database_url: str = ""
+    data_dir: str = ""
+    database_path: str = str(BASE_DIR / "data" / "quantum_edge.db")
+    whatsapp_bridge_url: str = "http://127.0.0.1:3001"
+    backend_host: str = "127.0.0.1"
+    backend_port: int = 8000
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    allowed_origins: str = ""
+
+    @property
+    def resolved_cors_origins(self) -> tuple[list[str], bool]:
+        """Parse ALLOWED_ORIGINS + CORS_ORIGINS, enabling wildcard regex fallback when `*` or unset."""
+        raw_parts = [
+            o.strip()
+            for o in f"{self.allowed_origins},{self.cors_origins}".split(",")
+            if o.strip()
+        ]
+        allow_all = (not self.allowed_origins.strip()) or ("*" in raw_parts)
+        explicit = [o for o in raw_parts if o != "*"]
+        if not explicit:
+            explicit = ["http://localhost:3000", "http://127.0.0.1:3000"]
+        return explicit, allow_all
+
+    @property
+    def resolved_data_dir(self) -> Path:
+        if self.data_dir.strip():
+            return Path(self.data_dir.strip())
+        return Path(self.database_path).parent
+
+    @property
+    def brain_db_path(self) -> str:
+        return str(self.resolved_data_dir / "quantum_brain.db")
+
+    def model_post_init(self, _context) -> None:
+        if self.data_dir.strip():
+            default_path = str(BASE_DIR / "data" / "quantum_edge.db")
+            if self.database_path in (default_path, "/app/backend/data/quantum_edge.db"):
+                self.database_path = str(Path(self.data_dir.strip()) / "quantum_edge.db")
+
+    # Optional Meta WhatsApp Cloud API
+    meta_wa_token: str = ""
+    meta_wa_phone_id: str = ""
+
+    # Optional CCXT Crypto Execution
+    ccxt_exchange: str = "binance"
+    ccxt_api_key: str = ""
+    ccxt_api_secret: str = ""
+    ccxt_sandbox: bool = True
+
+    # Optional XM / MetaTrader 5 Bridge
+    mt5_login: str = ""
+    mt5_password: str = ""
+    mt5_server: str = "XMGlobal-MT5 2"
+    mt5_path: str = ""
+
+
+settings = Settings()

@@ -1,0 +1,871 @@
+"""QUANTUM EDGE FastAPI Application & WebSocket Server."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import json
+from typing import Any
+import uuid
+
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+import httpx
+
+from app.ai.intelligence import ai_intelligence
+from app.ai.news_feed import calendar_status, get_economic_calendar, refresh_calendar
+from app.ai.news_feed import feed_status as news_feed_status
+from app.alerts.dispatcher import dispatch_signal_to_recipients, list_deliveries, list_recipients
+from app.alerts.formatter import format_whatsapp_signal
+from app.brain.meta_learner import background_brain_loop, brain_service
+from app.config import settings
+from app.database import get_db, init_db
+from app.i18n import (
+    localize_alpha_response,
+    localize_analysis,
+    localize_engines,
+    localize_news_item,
+    localize_signal,
+    localize_sim_state,
+    resolve_locale,
+)
+from app.execution.ccxt_adapter import test_ccxt_connection
+from app.execution.mt5_adapter import test_mt5_connection
+from app.execution.paper_broker import paper_broker
+from app.market.feed import FeedUnavailableError, market_feed
+from app.market.instruments import get_instrument, list_instruments
+from app.models import (
+    AlphaFilterConfig,
+    GuardrailsConfig,
+    ManualOrderRequest,
+    RecipientCreate,
+    RecipientRecord,
+    RuntimeSettingsUpdate,
+)
+from app.services.audit_report import (
+    AUDIT_REPORT_FILENAME,
+    PERF_REPORT_FILENAME,
+    write_audit_report,
+    write_performance_report,
+)
+from app.services.auto_stream import (
+    auto_stream,
+    background_htf_stream_loop,
+    background_scalp_stream_loop,
+)
+from app.services.engine_loop import (
+    analyze_pair,
+    background_news_loop,
+    background_tick_loop,
+    compute_alpha_opportunities,
+    find_signal_by_id,
+    get_alpha_filter_config,
+    get_signals_by_style,
+    list_signals,
+    refresh_style_signals_cache,
+    run_full_scan,
+    save_alpha_filter_config,
+    ws_hub,
+)
+from app.services.perf_monitor import event_loop_monitor
+from app.strategies.registry import strategy_registry
+from app.simulation.models import QuickEnterRequest
+from app.simulation.service import background_sim_loop, sim_service
+from app.veteran.service import background_veteran_loop, veteran_service
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await init_db()
+    # Real feeds only: bootstrap real candle history, then start the live WebSocket / polling loops
+    await market_feed.warm_all()
+    market_feed.start()
+    await market_feed.wait_for_quotes(timeout=8.0)
+    await refresh_calendar(force=True)
+    await ai_intelligence.refresh_news()
+    # Hydrate 24/7 Persistent AI Brain BEFORE seeding signals (zero reset across deploys/restarts)
+    await brain_service.initialize()
+    # Load Veteran Master profiles & run quick startup self-diagnosis before seeding signals
+    await veteran_service.load()
+    if not veteran_service.receipts:
+        await veteran_service.run_portfolio_audit(
+            styles=("SCALP", "INTRADAY", "SWING"),
+            trigger="STARTUP_AUDIT",
+            max_new_fixes=4,
+        )
+    # Seed initial signal scan & alpha ranking immediately so dashboard opens populated
+    await run_full_scan(timeframe="15m", dispatch_alerts=False)
+    await refresh_style_signals_cache()
+    auto_stream.seed_from_cache()
+    await compute_alpha_opportunities(trigger_auto_forward=False)
+    await sim_service.load()
+
+    tasks = [
+        asyncio.create_task(event_loop_monitor.run()),
+        asyncio.create_task(background_tick_loop()),
+        asyncio.create_task(background_scalp_stream_loop()),
+        asyncio.create_task(background_htf_stream_loop()),
+        asyncio.create_task(background_news_loop()),
+        asyncio.create_task(background_sim_loop()),
+        asyncio.create_task(background_veteran_loop()),
+        asyncio.create_task(background_brain_loop()),
+    ]
+    try:
+        yield
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await market_feed.stop()
+        try:
+            await sim_service.save()
+        except Exception:
+            pass
+        try:
+            await brain_service.close()
+        except Exception:
+            pass
+
+
+app = FastAPI(
+    title="QUANTUM EDGE Quantitative Trading & Signal API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+_explicit_origins, _allow_all_origins = settings.resolved_cors_origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_explicit_origins,
+    allow_origin_regex=r"https?://.*" if _allow_all_origins else None,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "quantum-edge-backend",
+        "instruments": len(list_instruments()),
+        "ai_mode": (
+            f"Groq ({settings.groq_model})"
+            if settings.groq_api_key
+            else (f"Gemini ({settings.gemini_model})" if settings.gemini_api_key else "Local-FinLexicon (Zero-Key)")
+        ),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
+    }
+
+
+@app.get("/api/feeds/status")
+async def get_feed_status() -> dict[str, Any]:
+    status = market_feed.feed_status()
+    status["calendar"] = calendar_status()
+    status["news"] = dict(news_feed_status)
+    return status
+
+
+# ---------------------------------------------------------------------------
+# Market Data & Strategy Analysis Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/market/instruments")
+async def get_instruments_with_ticks() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    feed_symbols = market_feed.feed_status()["symbols"]
+    for spec in list_instruments():
+        try:
+            tick = (await market_feed.get_latest_tick(spec.symbol)).model_dump()
+        except FeedUnavailableError:
+            tick = None  # FEED DISCONNECTED — the UI shows no price rather than a fake one
+        out.append({**spec.model_dump(), "tick": tick, "feed": feed_symbols[spec.symbol]})
+    return out
+
+
+@app.get("/api/market/{symbol:path}/candles")
+async def get_pair_candles(symbol: str, timeframe: str = Query("15m")) -> list[dict[str, Any]]:
+    try:
+        bars = await market_feed.get_candles(symbol, timeframe)
+        return [b.model_dump() for b in bars]
+    except FeedUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/market/{symbol:path}/analysis")
+async def get_pair_analysis(
+    request: Request,
+    symbol: str,
+    timeframe: str = Query("15m"),
+    style: str | None = Query(None),
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    try:
+        analysis = await analyze_pair(symbol, timeframe=timeframe, persist_if_qualified=False, style=style)
+        return localize_analysis(analysis, loc).model_dump()
+    except FeedUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/engines")
+async def get_strategy_engines(request: Request, locale: str | None = Query(None)) -> list[dict[str, str]]:
+    loc = resolve_locale(request, locale)
+    return localize_engines(strategy_registry.list_engines(), loc)
+
+
+# ---------------------------------------------------------------------------
+# Alpha Scanner — Top Profit Opportunities & Frequency Filter Engine
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/alpha/config")
+async def api_get_alpha_config() -> dict[str, Any]:
+    cfg = await get_alpha_filter_config()
+    return cfg.model_dump()
+
+
+@app.put("/api/alpha/config")
+async def api_update_alpha_config(
+    request: Request,
+    cfg: AlphaFilterConfig,
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    saved = await save_alpha_filter_config(cfg)
+    snapshot = await compute_alpha_opportunities(cfg_override=saved, trigger_auto_forward=False)
+    return localize_alpha_response(snapshot, loc).model_dump()
+
+
+@app.get("/api/alpha/opportunities")
+async def api_get_alpha_opportunities(
+    request: Request,
+    preset: str | None = Query(None),
+    min_alpha_score: int | None = Query(None, ge=60, le=95),
+    min_rr: float | None = Query(None, ge=1.5, le=4.0),
+    asset_class: str | None = Query(None),
+    timeframe_scope: str | None = Query(None),
+    strong_trend_only: bool | None = Query(None),
+    cooldown_minutes: int | None = Query(None),
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    cfg = await get_alpha_filter_config()
+    updates: dict[str, Any] = {}
+    if preset:
+        updates["preset"] = preset
+    if min_alpha_score is not None:
+        updates["min_alpha_score"] = min_alpha_score
+        if not preset:
+            updates["preset"] = "CUSTOM"
+    if min_rr is not None:
+        updates["min_rr"] = min_rr
+        if not preset:
+            updates["preset"] = "CUSTOM"
+    if asset_class:
+        updates["asset_class"] = asset_class
+    if timeframe_scope:
+        updates["timeframe_scope"] = timeframe_scope
+    if strong_trend_only is not None:
+        updates["strong_trend_only"] = strong_trend_only
+    if cooldown_minutes in (5, 15, 30, 60):
+        updates["cooldown_minutes"] = cooldown_minutes
+
+    effective = cfg.model_copy(update=updates) if updates else cfg
+    snapshot = await compute_alpha_opportunities(cfg_override=effective, trigger_auto_forward=False)
+    return localize_alpha_response(snapshot, loc).model_dump()
+
+
+@app.post("/api/alpha/scan")
+async def api_scan_alpha_now(request: Request, locale: str | None = Query(None)) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    snapshot = await compute_alpha_opportunities(trigger_auto_forward=True)
+    return localize_alpha_response(snapshot, loc).model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Simulation Lab — 72H Autonomous Trial, Quick-Trade & News-Synchronized Exits
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/sim/state")
+async def api_sim_state(request: Request, locale: str | None = Query(None)) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    return localize_sim_state(sim_service.build_state(full=True), loc)
+
+
+@app.post("/api/sim/trial/start")
+async def api_sim_trial_start() -> dict[str, Any]:
+    await sim_service.start_trial()
+    return sim_service.build_state(full=True)
+
+
+@app.post("/api/sim/trial/pause")
+async def api_sim_trial_pause() -> dict[str, Any]:
+    await sim_service.pause_trial()
+    return sim_service.build_state(full=True)
+
+
+@app.post("/api/sim/trial/reset")
+async def api_sim_trial_reset() -> dict[str, Any]:
+    await sim_service.reset_trial()
+    return sim_service.build_state(full=True)
+
+
+@app.post("/api/sim/quick-enter")
+async def api_sim_quick_enter(body: QuickEnterRequest) -> dict[str, Any]:
+    try:
+        pos = await sim_service.quick_enter(body.symbol, leverage=body.leverage)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc).strip("'\""))
+    return {"position": pos.model_dump(), "state": sim_service.build_state(full=True)}
+
+
+@app.post("/api/sim/positions/{position_id}/close")
+async def api_sim_close_position(position_id: str) -> dict[str, Any]:
+    try:
+        pos = sim_service.close_position(position_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    return {"position": pos.model_dump(), "state": sim_service.build_state(full=True)}
+
+
+@app.post("/api/sim/manual/reset")
+async def api_sim_manual_reset() -> dict[str, Any]:
+    sim_service.reset_manual()
+    await sim_service.save()
+    return sim_service.build_state(full=True)
+
+
+# ---------------------------------------------------------------------------
+# Veteran Market Master — Autonomous Profit-First Self-Diagnosis & Rollback
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/veteran/state")
+async def api_veteran_state() -> dict[str, Any]:
+    return veteran_service.build_state().model_dump()
+
+
+@app.post("/api/veteran/audit")
+async def api_veteran_audit(
+    symbol: str | None = Query(None),
+    style: str | None = Query(None),
+) -> dict[str, Any]:
+    symbols = [get_instrument(symbol).symbol] if symbol else None
+    styles = (style.upper(),) if style and style.upper() in ("SCALP", "INTRADAY", "SWING") else ("SCALP", "INTRADAY", "SWING")
+    state = await veteran_service.run_portfolio_audit(
+        symbols=symbols,
+        styles=styles,
+        trigger="MANUAL_AUDIT",
+        max_new_fixes=12,
+    )
+    await refresh_style_signals_cache()
+    return state.model_dump()
+
+
+@app.post("/api/veteran/blind-scalp-replay")
+async def api_veteran_blind_scalp_replay() -> dict[str, Any]:
+    res = await veteran_service.run_blind_3day_scalp_replay()
+    await refresh_style_signals_cache()
+    return res
+
+
+@app.post("/api/veteran/rollback/{snapshot_id}")
+async def api_veteran_rollback(snapshot_id: str) -> dict[str, Any]:
+    try:
+        state = await veteran_service.rollback_snapshot(snapshot_id)
+        await refresh_style_signals_cache()
+        return state.model_dump()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/veteran/reset")
+async def api_veteran_reset() -> dict[str, Any]:
+    state = await veteran_service.reset_all()
+    await refresh_style_signals_cache()
+    return state.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Persistent 24/7 AI Brain, Performance Metrics & Turkish .TXT Report Exports
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/brain/state")
+async def api_brain_state() -> dict[str, Any]:
+    """Pure read-only hydration of persistent 24/7 AI Brain state (never resets on browser reload)."""
+    return brain_service.build_brain_state()
+
+
+@app.post("/api/brain/evolve")
+async def api_brain_evolve() -> dict[str, Any]:
+    res = await brain_service.run_evolution_cycle(max_pairs=4)
+    await ws_hub.broadcast("brain_update", res["state"])
+    return res
+
+
+@app.get("/api/brain/backup")
+async def api_brain_backup() -> dict[str, Any]:
+    return await brain_service.storage.export_backup()
+
+
+@app.post("/api/brain/restore")
+async def api_brain_restore(payload: dict[str, Any]) -> dict[str, Any]:
+    res = await brain_service.storage.import_backup(payload)
+    await brain_service.initialize()
+    state = brain_service.build_brain_state()
+    await ws_hub.broadcast("brain_update", state)
+    return {**res, "state": state}
+
+
+@app.get("/api/perf/metrics")
+async def api_perf_metrics() -> dict[str, Any]:
+    return {
+        "event_loop": event_loop_monitor.metrics(),
+        "storage": brain_service.storage.storage_status(),
+        "ws_clients": len(ws_hub.clients),
+        "stream": auto_stream.status_summary(),
+    }
+
+
+@app.get("/api/audit/performance-report.txt")
+async def api_download_performance_report() -> PlainTextResponse:
+    _, text = write_performance_report()
+    return PlainTextResponse(
+        content=text,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{PERF_REPORT_FILENAME}"'},
+    )
+
+
+@app.get("/api/audit/report.txt")
+async def api_download_audit_report() -> PlainTextResponse:
+    _, text = write_audit_report()
+    return PlainTextResponse(
+        content=text,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{AUDIT_REPORT_FILENAME}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Signals & WhatsApp Dispatch
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/signals")
+async def get_signals(
+    request: Request,
+    limit: int = Query(40, ge=1, le=200),
+    locale: str | None = Query(None),
+) -> list[dict[str, Any]]:
+    loc = resolve_locale(request, locale)
+    sigs = await list_signals(limit=limit)
+    return [localize_signal(s, loc).model_dump() for s in sigs]
+
+
+@app.get("/api/signals/styles")
+async def get_signals_styled(
+    request: Request,
+    style: str = Query("ALL"),
+    refresh: bool = Query(False),
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    res = await get_signals_by_style(style=style, force_refresh=refresh)
+    localized = res.model_copy(update={"signals": [localize_signal(s, loc) for s in res.signals]})
+    return localized.model_dump()
+
+
+@app.post("/api/signals/scan")
+async def trigger_signal_scan(
+    request: Request,
+    timeframe: str = Query("15m"),
+    dispatch_alerts: bool = Query(True),
+    locale: str | None = Query(None),
+) -> list[dict[str, Any]]:
+    loc = resolve_locale(request, locale)
+    sigs = await run_full_scan(timeframe=timeframe, dispatch_alerts=dispatch_alerts)
+    await refresh_style_signals_cache()
+    return [localize_signal(s, loc).model_dump() for s in sigs]
+
+
+@app.post("/api/signals/{signal_id}/dispatch-whatsapp")
+async def dispatch_signal_whatsapp(signal_id: str) -> dict[str, Any]:
+    sig = await find_signal_by_id(signal_id)
+    if not sig:
+        raise HTTPException(status_code=404, detail="Signal not found")
+    deliveries = await dispatch_signal_to_recipients(sig, force_all=True)
+    return {
+        "signal_id": signal_id,
+        "deliveries_count": len(deliveries),
+        "deliveries": [d.model_dump() for d in deliveries],
+        "formatted_message": format_whatsapp_signal(sig),
+    }
+
+
+# ---------------------------------------------------------------------------
+# AI News & Macro Economic Calendar
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/news")
+async def get_news_feed(
+    request: Request,
+    refresh: bool = Query(False),
+    locale: str | None = Query(None),
+) -> list[dict[str, Any]]:
+    loc = resolve_locale(request, locale)
+    items = await (ai_intelligence.refresh_news() if refresh else ai_intelligence.get_news())
+    return [localize_news_item(n, loc).model_dump() for n in items]
+
+
+@app.get("/api/news/calendar")
+async def get_macro_calendar() -> list[dict[str, Any]]:
+    return [ev.model_dump() for ev in get_economic_calendar()]
+
+
+@app.post("/api/ai/brief/{symbol:path}")
+async def generate_ai_brief(
+    request: Request,
+    symbol: str,
+    timeframe: str = Query("15m"),
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    try:
+        analysis = await analyze_pair(symbol, timeframe=timeframe)
+    except FeedUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    loc_sig = localize_signal(analysis.signal, loc)
+    summary = (
+        f"Yön={loc_sig.direction}, Güven={loc_sig.confidence}/100, "
+        f"Formasyon={loc_sig.pattern_name}, R:R=1:{loc_sig.rr_ratio}, {loc_sig.reasoning}"
+        if loc == "tr"
+        else f"Direction={analysis.signal.direction}, Confidence={analysis.signal.confidence}/100, Pattern={analysis.signal.pattern_name}, R:R=1:{analysis.signal.rr_ratio}, {analysis.signal.reasoning}"
+    )
+    return await ai_intelligence.generate_pair_brief(analysis.symbol, summary, locale=loc)
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp Bridge & Multi-Recipient Management
+# ---------------------------------------------------------------------------
+
+
+async def _proxy_bridge(method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            if method == "GET":
+                r = await client.get(f"{settings.whatsapp_bridge_url}{path}")
+            else:
+                r = await client.post(f"{settings.whatsapp_bridge_url}{path}", json=payload or {})
+            return r.json()
+    except Exception as exc:
+        return {
+            "status": "BRIDGE_OFFLINE",
+            "online": False,
+            "error": f"WhatsApp bridge unreachable at {settings.whatsapp_bridge_url} ({type(exc).__name__})",
+        }
+
+
+@app.get("/api/whatsapp/status")
+async def whatsapp_status() -> dict[str, Any]:
+    res = await _proxy_bridge("GET", "/status")
+    res["meta_configured"] = bool(settings.meta_wa_token and settings.meta_wa_phone_id)
+    return res
+
+
+@app.get("/api/whatsapp/qr")
+async def whatsapp_qr() -> dict[str, Any]:
+    return await _proxy_bridge("GET", "/qr")
+
+
+@app.post("/api/whatsapp/connect")
+async def whatsapp_connect() -> dict[str, Any]:
+    return await _proxy_bridge("POST", "/connect")
+
+
+@app.post("/api/whatsapp/disconnect")
+async def whatsapp_disconnect() -> dict[str, Any]:
+    return await _proxy_bridge("POST", "/disconnect")
+
+
+@app.post("/api/whatsapp/test")
+async def whatsapp_test_signal(symbol: str = Query("XAUUSD")) -> dict[str, Any]:
+    try:
+        analysis = await analyze_pair(symbol, timeframe="15m")
+    except FeedUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    deliveries = await dispatch_signal_to_recipients(analysis.signal, force_all=True)
+    return {
+        "ok": True,
+        "deliveries_count": len(deliveries),
+        "deliveries": [d.model_dump() for d in deliveries],
+        "preview": format_whatsapp_signal(analysis.signal),
+    }
+
+
+@app.get("/api/whatsapp/deliveries")
+async def get_whatsapp_deliveries(limit: int = Query(50, ge=1, le=200)) -> list[dict[str, Any]]:
+    rows = await list_deliveries(limit=limit)
+    return [r.model_dump() for r in rows]
+
+
+@app.get("/api/recipients")
+async def api_list_recipients() -> list[dict[str, Any]]:
+    rows = await list_recipients()
+    return [r.model_dump() for r in rows]
+
+
+@app.post("/api/recipients")
+async def api_create_recipient(body: RecipientCreate) -> dict[str, Any]:
+    rec = RecipientRecord(
+        id=str(uuid.uuid4()),
+        name=body.name.strip(),
+        phone=body.phone.strip(),
+        assigned_pairs=body.assigned_pairs or ["ALL"],
+        min_confidence=body.min_confidence,
+        enabled=body.enabled,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    conn = await get_db()
+    try:
+        await conn.execute(
+            """
+            INSERT INTO recipients (id, name, phone, assigned_pairs_json, min_confidence, enabled, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rec.id,
+                rec.name,
+                rec.phone,
+                json.dumps(rec.assigned_pairs),
+                rec.min_confidence,
+                1 if rec.enabled else 0,
+                rec.created_at,
+            ),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    return rec.model_dump()
+
+
+@app.put("/api/recipients/{recipient_id}")
+async def api_update_recipient(recipient_id: str, body: RecipientCreate) -> dict[str, Any]:
+    conn = await get_db()
+    try:
+        cur = await conn.execute("SELECT created_at FROM recipients WHERE id = ?", (recipient_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Recipient not found")
+        await conn.execute(
+            """
+            UPDATE recipients SET name = ?, phone = ?, assigned_pairs_json = ?, min_confidence = ?, enabled = ?
+            WHERE id = ?
+            """,
+            (
+                body.name.strip(),
+                body.phone.strip(),
+                json.dumps(body.assigned_pairs or ["ALL"]),
+                body.min_confidence,
+                1 if body.enabled else 0,
+                recipient_id,
+            ),
+        )
+        await conn.commit()
+        return {
+            "id": recipient_id,
+            **body.model_dump(),
+            "created_at": row["created_at"],
+        }
+    finally:
+        await conn.close()
+
+
+@app.delete("/api/recipients/{recipient_id}")
+async def api_delete_recipient(recipient_id: str) -> dict[str, bool]:
+    conn = await get_db()
+    try:
+        await conn.execute("DELETE FROM recipients WHERE id = ?", (recipient_id,))
+        await conn.commit()
+        return {"deleted": True}
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Execution & Guardrails Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/execution/state")
+async def get_execution_state() -> dict[str, Any]:
+    balance = await paper_broker.get_balance()
+    guardrails = await paper_broker.get_guardrails()
+    positions = await paper_broker.list_positions()
+    open_pos = [p.model_dump() for p in positions if p.status == "OPEN"]
+    closed_pos = [p.model_dump() for p in positions if p.status == "CLOSED"]
+    return {
+        "balance": balance,
+        "guardrails": guardrails.model_dump(),
+        "open_positions": open_pos,
+        "history": closed_pos[:30],
+    }
+
+
+@app.post("/api/execution/order")
+async def place_order(
+    request: Request,
+    req: ManualOrderRequest,
+    locale: str | None = Query(None),
+) -> dict[str, Any]:
+    loc = resolve_locale(request, locale)
+    try:
+        spec = get_instrument(req.symbol)
+        tick = await market_feed.get_latest_tick(spec.symbol)
+        tradeable, reason = market_feed.is_tradeable(spec.symbol)
+        if not tradeable:
+            msg = (
+                f"{spec.symbol} veri akışı {reason} — gerçek canlı fiyat gelene kadar emirler engellendi."
+                if loc == "tr"
+                else f"{spec.symbol} feed is {reason} — orders are blocked until a real live quote arrives."
+            )
+            raise ValueError(msg)
+        cal = get_economic_calendar()
+        news_guard = any(ev.guard_active for ev in cal)
+        pos = await paper_broker.open_order(
+            req=req,
+            live_price=tick.price,
+            news_guard_active=news_guard,
+            is_auto=False,
+            locale=loc,
+        )
+        await ws_hub.broadcast("execution_update", pos.model_dump())
+        return pos.model_dump()
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/execution/positions/close-all")
+async def close_all_trade_positions() -> dict[str, Any]:
+    positions = await paper_broker.list_positions()
+    closed_count = 0
+    for pos in positions:
+        if pos.status == "OPEN":
+            closed = await paper_broker.close_position(pos.id)
+            if closed:
+                closed_count += 1
+    return {"closed_count": closed_count}
+
+
+@app.post("/api/execution/positions/{position_id}/close")
+async def close_trade_position(position_id: str) -> dict[str, Any]:
+    closed = await paper_broker.close_position(position_id)
+    if not closed:
+        raise HTTPException(status_code=404, detail="Open position not found")
+    return closed.model_dump()
+
+
+@app.put("/api/execution/guardrails")
+async def update_guardrails(cfg: GuardrailsConfig) -> dict[str, Any]:
+    saved = await paper_broker.save_guardrails(cfg)
+    await refresh_style_signals_cache()
+    return saved.model_dump()
+
+
+@app.post("/api/execution/brokers/test")
+async def test_broker_connections() -> dict[str, Any]:
+    ccxt_res = await test_ccxt_connection()
+    mt5_res = test_mt5_connection()
+    return {
+        "paper": {"connected": True, "broker": "PAPER", "message": "Paper broker active ($100k simulated margin)."},
+        "ccxt": ccxt_res,
+        "xm_mt5": mt5_res,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Runtime Settings (AI Keys, Brokers, Meta WA)
+# ---------------------------------------------------------------------------
+
+
+def _mask(val: str) -> str:
+    if not val:
+        return ""
+    if len(val) <= 8:
+        return "••••"
+    return f"{val[:4]}••••{val[-4:]}"
+
+
+@app.get("/api/settings")
+async def get_runtime_settings() -> dict[str, Any]:
+    return {
+        "groq_api_key_set": bool(settings.groq_api_key),
+        "groq_api_key_masked": _mask(settings.groq_api_key),
+        "groq_model": settings.groq_model,
+        "gemini_api_key_set": bool(settings.gemini_api_key),
+        "gemini_api_key_masked": _mask(settings.gemini_api_key),
+        "gemini_model": settings.gemini_model,
+        "meta_wa_phone_id": settings.meta_wa_phone_id,
+        "meta_wa_token_set": bool(settings.meta_wa_token),
+        "ccxt_exchange": settings.ccxt_exchange,
+        "ccxt_api_key_set": bool(settings.ccxt_api_key),
+        "ccxt_sandbox": settings.ccxt_sandbox,
+        "mt5_login": settings.mt5_login,
+        "mt5_password_set": bool(settings.mt5_password),
+        "mt5_server": settings.mt5_server,
+        "mt5_path": settings.mt5_path,
+    }
+
+
+@app.put("/api/settings")
+async def update_runtime_settings(body: RuntimeSettingsUpdate) -> dict[str, Any]:
+    changes = body.model_dump(exclude_none=True)
+    for field_name, val in changes.items():
+        if hasattr(settings, field_name):
+            setattr(settings, field_name, val)
+    if any(k.startswith("mt5_") for k in changes):
+        # Re-route gold / FX / indices: XM MT5 first when it connects, Yahoo Finance otherwise
+        await market_feed.reconfigure_mt5()
+    return await get_runtime_settings()
+
+
+# ---------------------------------------------------------------------------
+# Live WebSocket Stream
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/stream/status")
+async def get_auto_stream_status() -> dict[str, Any]:
+    return auto_stream.status_summary()
+
+
+@app.websocket("/ws/stream")
+async def websocket_stream(ws: WebSocket) -> None:
+    await ws_hub.connect(ws)
+    try:
+        # Instant <50ms signal hydration on every connect/reconnect
+        await auto_stream.send_hydration(ws, locale="tr")
+    except Exception:
+        pass
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        ws_hub.disconnect(ws)
+    except Exception:
+        ws_hub.disconnect(ws)

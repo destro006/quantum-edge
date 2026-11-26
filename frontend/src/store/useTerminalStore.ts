@@ -1,0 +1,916 @@
+"use client";
+
+import { create } from "zustand";
+import { api, setApiLocale } from "@/lib/api";
+import { playSignalChime } from "@/lib/audioChime";
+import { DEFAULT_LOCALE, formatDirection, type Locale } from "@/lib/i18n";
+import type { LeverageChoice } from "@/components/LeverageBadge";
+import type {
+  AlphaFilterConfig,
+  AlphaScannerResponse,
+  BrainStateResponse,
+  EconomicEvent,
+  ExecutionStateResponse,
+  FeedStatusResponse,
+  GuardrailsConfig,
+  InstrumentWithTick,
+  NavTab,
+  NewsItem,
+  PairAnalysisResponse,
+  PerfMetricsResponse,
+  RecipientRecord,
+  SignalRecord,
+  SignalStyle,
+  SimLiveUpdate,
+  SimPosition,
+  SimStateResponse,
+  StyleSignalsResponse,
+  TickSnapshot,
+  TradePosition,
+  TradingStyle,
+  VeteranStateResponse,
+  WhatsAppDeliveryRecord,
+} from "@/lib/types";
+
+export interface OverlayToggles {
+  emaRibbon: boolean;
+  vwap: boolean;
+  orderBlocks: boolean;
+  fvg: boolean;
+  liquidity: boolean;
+  tradeLevels: boolean;
+}
+
+function normalizeGuardrails(g: GuardrailsConfig): GuardrailsConfig {
+  const cap = g.max_open_positions;
+  return {
+    ...g,
+    max_open_positions: cap == null || cap === 3 || cap <= 0 ? null : cap,
+  };
+}
+
+function migrateLegacyGuardrailsStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const key of ["quantum-edge-guardrails", "guardrails", "quantum-edge-store"]) {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      if (raw.includes('"max_open_positions":3') || raw.includes('"max_open_positions": 3')) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object") {
+          if ("max_open_positions" in parsed && (parsed.max_open_positions === 3 || parsed.max_open_positions === 0)) {
+            parsed.max_open_positions = null;
+          }
+          const execObj = parsed.execution as Record<string, unknown> | undefined;
+          const gObj = (execObj?.guardrails ?? parsed.guardrails) as Record<string, unknown> | undefined;
+          if (gObj && (gObj.max_open_positions === 3 || gObj.max_open_positions === 0)) {
+            gObj.max_open_positions = null;
+          }
+          window.localStorage.setItem(key, JSON.stringify(parsed));
+        }
+      }
+    }
+  } catch {
+    // ignore storage parse failures
+  }
+}
+
+interface TerminalState {
+  activeTab: NavTab;
+  selectedSymbol: string;
+  timeframe: string;
+  wsConnected: boolean;
+  wsLatencyMs: number;
+  feedStatus: FeedStatusResponse | null;
+  instruments: InstrumentWithTick[];
+  latestTicks: Record<string, TickSnapshot>;
+  analysis: PairAnalysisResponse | null;
+  analysisError: string | null;
+  activeAnalysisStyle: SignalStyle | null;
+  activeSignalStyle: TradingStyle;
+  signals: SignalRecord[];
+  styleSignals: SignalRecord[];
+  signalsByStyle: Partial<Record<TradingStyle, SignalRecord[]>>;
+  styleCounts: Record<string, number>;
+  lastSignalHeartbeatMs: number;
+  autoScanCycles: number;
+  chimeEnabled: boolean;
+  flashingSignals: Record<string, "BUY" | "SELL" | "NEUTRAL">;
+  loadingStyleSignals: boolean;
+  news: NewsItem[];
+  calendar: EconomicEvent[];
+  recipients: RecipientRecord[];
+  deliveries: WhatsAppDeliveryRecord[];
+  execution: ExecutionStateResponse | null;
+  alphaData: AlphaScannerResponse | null;
+  loadingAlpha: boolean;
+  simState: SimStateResponse | null;
+  simReceivedAt: number;
+  simBusy: string | null;
+  veteranState: VeteranStateResponse | null;
+  veteranBusy: boolean;
+  brainState: BrainStateResponse | null;
+  perfMetrics: PerfMetricsResponse | null;
+  brainBusy: boolean;
+  locale: Locale;
+  veteranLocale: Locale;
+  selectedLeverage: LeverageChoice;
+  receiptDrawerOpen: boolean;
+  overlays: OverlayToggles;
+  toast: { message: string; tone: "ok" | "err" | "warn" } | null;
+  loadingAnalysis: boolean;
+
+  setActiveTab: (tab: NavTab) => void;
+  setSelectedSymbol: (symbol: string) => void;
+  setTimeframe: (tf: string) => void;
+  toggleOverlay: (key: keyof OverlayToggles) => void;
+  showToast: (message: string, tone?: "ok" | "err" | "warn") => void;
+
+  bootstrap: () => Promise<void>;
+  fetchAnalysis: (symbol?: string, tf?: string, style?: SignalStyle | null) => Promise<void>;
+  fetchSignals: () => Promise<void>;
+  fetchStyleSignals: (style?: TradingStyle, refresh?: boolean) => Promise<void>;
+  setActiveSignalStyle: (style: TradingStyle) => void;
+  selectSignalCard: (sig: SignalRecord) => Promise<void>;
+  scanAllPairs: () => Promise<void>;
+  fetchAlphaOpportunities: () => Promise<void>;
+  updateAlphaFilter: (cfg: AlphaFilterConfig) => Promise<void>;
+  scanAlphaNow: () => Promise<void>;
+  inspectOpportunity: (symbol: string, timeframe: string) => Promise<void>;
+  setAlphaData: (data: AlphaScannerResponse) => void;
+  fetchSimState: () => Promise<void>;
+  applySimUpdate: (update: SimLiveUpdate) => void;
+  startTrial: () => Promise<void>;
+  pauseTrial: () => Promise<void>;
+  resetTrial: () => Promise<void>;
+  quickEnterSim: (symbol: string, leverageOverride?: LeverageChoice) => Promise<void>;
+  closeSimPosition: (id: string) => Promise<void>;
+  resetManualSim: () => Promise<void>;
+  fetchVeteranState: () => Promise<void>;
+  setVeteranState: (state: VeteranStateResponse) => void;
+  fetchBrainState: () => Promise<void>;
+  setBrainState: (state: BrainStateResponse) => void;
+  fetchPerfMetrics: () => Promise<void>;
+  triggerBrainEvolution: () => Promise<void>;
+  restoreBrainJson: (payload: Record<string, unknown>) => Promise<void>;
+  setVeteranLocale: (loc: "tr" | "en") => void;
+  setSelectedLeverage: (lev: LeverageChoice) => void;
+  setReceiptDrawerOpen: (open: boolean) => void;
+  runVeteranAudit: (symbol?: string, style?: string) => Promise<void>;
+  runBlindScalpReplay: () => Promise<void>;
+  rollbackVeteranSnapshot: (snapshotId: string) => Promise<void>;
+  resetVeteranProfiles: () => Promise<void>;
+  fetchNews: (refresh?: boolean) => Promise<void>;
+  fetchRecipients: () => Promise<void>;
+  fetchDeliveries: () => Promise<void>;
+  fetchExecution: () => Promise<void>;
+  updateGuardrails: (cfg: GuardrailsConfig) => Promise<void>;
+  executeSignalOrder: (sig: SignalRecord, leverageOverride?: LeverageChoice) => Promise<void>;
+  closePosition: (id: string) => Promise<void>;
+  closeAllPositions: () => Promise<void>;
+  dispatchSignalWhatsApp: (signalId: string) => Promise<void>;
+  setLocale: (loc: Locale) => Promise<void>;
+  toggleChime: () => void;
+  applySignalStream: (payload: {
+    heartbeat_ts_ms: number;
+    cycles: number;
+    counts?: Record<string, number>;
+    signals_by_style?: Partial<Record<TradingStyle, SignalRecord[]>>;
+    deltas?: Array<{
+      event: string;
+      key: string;
+      symbol: string;
+      style: string;
+      direction?: "BUY" | "SELL" | "NEUTRAL";
+      confidence?: number;
+      prev_confidence?: number;
+    }>;
+    feeds?: FeedStatusResponse;
+    veteran_state?: VeteranStateResponse;
+  }) => void;
+
+  applyTickBatch: (payload: {
+    ticks: TickSnapshot[];
+    open_positions: TradePosition[];
+    balance: { equity: number; starting_equity: number; daily_pnl: number };
+    feeds?: FeedStatusResponse;
+    latencyMs: number;
+  }) => void;
+  setWsConnected: (connected: boolean) => void;
+}
+
+export const useTerminalStore = create<TerminalState>((set, get) => ({
+  activeTab: "terminal",
+  selectedSymbol: "XAUUSD",
+  timeframe: "15m",
+  wsConnected: false,
+  wsLatencyMs: 0,
+  feedStatus: null,
+  instruments: [],
+  latestTicks: {},
+  analysis: null,
+  analysisError: null,
+  activeAnalysisStyle: null,
+  activeSignalStyle: "ALL",
+  signals: [],
+  styleSignals: [],
+  signalsByStyle: {},
+  styleCounts: { ALL: 0, SCALP: 0, INTRADAY: 0, SWING: 0 },
+  lastSignalHeartbeatMs: Date.now(),
+  autoScanCycles: 0,
+  chimeEnabled: true,
+  flashingSignals: {},
+  loadingStyleSignals: false,
+  news: [],
+  calendar: [],
+  recipients: [],
+  deliveries: [],
+  execution: null,
+  alphaData: null,
+  loadingAlpha: false,
+  simState: null,
+  simReceivedAt: 0,
+  simBusy: null,
+  veteranState: null,
+  veteranBusy: false,
+  brainState: null,
+  perfMetrics: null,
+  brainBusy: false,
+  locale: DEFAULT_LOCALE,
+  veteranLocale: DEFAULT_LOCALE,
+  selectedLeverage: "AUTO",
+  receiptDrawerOpen: false,
+  overlays: {
+    emaRibbon: true,
+    vwap: true,
+    orderBlocks: true,
+    fvg: true,
+    liquidity: true,
+    tradeLevels: true,
+  },
+  toast: null,
+  loadingAnalysis: false,
+
+  setActiveTab: (tab) => set({ activeTab: tab }),
+
+  setSelectedSymbol: (symbol) => {
+    set({ selectedSymbol: symbol, activeAnalysisStyle: null });
+    void get().fetchAnalysis(symbol, get().timeframe, null);
+  },
+
+  setTimeframe: (tf) => {
+    set({ timeframe: tf, activeAnalysisStyle: null });
+    void get().fetchAnalysis(get().selectedSymbol, tf, null);
+  },
+
+  toggleOverlay: (key) =>
+    set((s) => ({ overlays: { ...s.overlays, [key]: !s.overlays[key] } })),
+
+  showToast: (message, tone = "ok") => {
+    set({ toast: { message, tone } });
+    setTimeout(() => {
+      if (get().toast?.message === message) set({ toast: null });
+    }, 3800);
+  },
+
+  bootstrap: async () => {
+    setApiLocale(DEFAULT_LOCALE);
+    migrateLegacyGuardrailsStorage();
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem("i18nextLng");
+        window.localStorage.removeItem("locale");
+        window.localStorage.setItem("quantum-edge-locale", DEFAULT_LOCALE);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    try {
+      const [
+        instruments,
+        signals,
+        styleResp,
+        news,
+        calendar,
+        recipients,
+        deliveries,
+        execution,
+        alphaData,
+        simState,
+        feedStatus,
+        veteranState,
+        brainState,
+        perfMetrics,
+      ] = await Promise.all([
+        api.get<InstrumentWithTick[]>("/api/market/instruments"),
+        api.get<SignalRecord[]>("/api/signals?limit=40"),
+        api.get<StyleSignalsResponse>("/api/signals/styles?style=ALL"),
+        api.get<NewsItem[]>("/api/news"),
+        api.get<EconomicEvent[]>("/api/news/calendar"),
+        api.get<RecipientRecord[]>("/api/recipients"),
+        api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40"),
+        api.get<ExecutionStateResponse>("/api/execution/state"),
+        api.get<AlphaScannerResponse>("/api/alpha/opportunities"),
+        api.get<SimStateResponse>("/api/sim/state"),
+        api.get<FeedStatusResponse>("/api/feeds/status"),
+        api.get<VeteranStateResponse>("/api/veteran/state"),
+        api.get<BrainStateResponse>("/api/brain/state"),
+        api.get<PerfMetricsResponse>("/api/perf/metrics"),
+      ]);
+      const latestTicks: Record<string, TickSnapshot> = {};
+      for (const inst of instruments) {
+        if (inst.tick) latestTicks[inst.symbol] = inst.tick;
+      }
+      const currentSym = get().selectedSymbol;
+      const currentHasData = instruments.some((i) => i.symbol === currentSym && i.tick !== null);
+      const fallbackLive = instruments.find((i) => i.tick !== null)?.symbol ?? currentSym;
+      const initialSymbol = currentHasData ? currentSym : fallbackLive;
+      set({
+        selectedSymbol: initialSymbol,
+        feedStatus,
+        instruments,
+        latestTicks,
+        signals: signals.slice(0, 60),
+        styleSignals: styleResp.signals.slice(0, 60),
+        styleCounts: styleResp.counts,
+        news: news.slice(0, 60),
+        calendar: calendar.slice(0, 40),
+        recipients,
+        deliveries: deliveries.slice(0, 80),
+        execution: { ...execution, guardrails: normalizeGuardrails(execution.guardrails) },
+        alphaData,
+        simState,
+        veteranState,
+        brainState,
+        perfMetrics,
+        simReceivedAt: Date.now(),
+      });
+      await get().fetchAnalysis(initialSymbol, get().timeframe, null);
+    } catch (err) {
+      get().showToast(`Sunucu bağlantı hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  fetchAnalysis: async (symbol, tf, style) => {
+    const sym = symbol || get().selectedSymbol;
+    const timeframe = tf || get().timeframe;
+    const styleParam = style !== undefined ? style : get().activeAnalysisStyle;
+    set({ loadingAnalysis: true, analysisError: null });
+    try {
+      const encoded = encodeURIComponent(sym);
+      const styleQ = styleParam ? `&style=${encodeURIComponent(styleParam)}` : "";
+      const data = await api.get<PairAnalysisResponse>(
+        `/api/market/${encoded}/analysis?timeframe=${timeframe}${styleQ}`
+      );
+      set({ analysis: data, analysisError: null, loadingAnalysis: false });
+    } catch (err) {
+      const msg = (err as Error).message;
+      set({ analysis: null, analysisError: msg, loadingAnalysis: false });
+      get().showToast(`Analiz hatası: ${msg}`, "err");
+    }
+  },
+
+  fetchSignals: async () => {
+    const signals = await api.get<SignalRecord[]>("/api/signals?limit=40");
+    set({ signals });
+  },
+
+  fetchStyleSignals: async (style, refresh = false) => {
+    const target = style ?? get().activeSignalStyle;
+    set({ loadingStyleSignals: true });
+    try {
+      const resp = await api.get<StyleSignalsResponse>(
+        `/api/signals/styles?style=${encodeURIComponent(target)}&refresh=${refresh}`
+      );
+      set({
+        styleSignals: resp.signals,
+        styleCounts: resp.counts,
+        loadingStyleSignals: false,
+      });
+    } catch (err) {
+      set({ loadingStyleSignals: false });
+      get().showToast(`Sinyal stili hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  setActiveSignalStyle: (style) => {
+    const cached = get().signalsByStyle[style];
+    if (cached && cached.length > 0) {
+      set({ activeSignalStyle: style, styleSignals: cached });
+      return;
+    }
+    set({ activeSignalStyle: style });
+    void get().fetchStyleSignals(style, false);
+  },
+
+  toggleChime: () => set((s) => ({ chimeEnabled: !s.chimeEnabled })),
+
+  applySignalStream: (payload) => {
+    const activeStyle = get().activeSignalStyle;
+    const byStyle = payload.signals_by_style ?? {};
+    const nextList = byStyle[activeStyle] ?? byStyle.ALL ?? get().styleSignals;
+    const allList = byStyle.ALL ?? get().signals;
+
+    // Trigger 2-second Emerald/Coral flash & optional chime on new/upgraded >=75 signals
+    const deltas = payload.deltas ?? [];
+    const newFlash: Record<string, "BUY" | "SELL" | "NEUTRAL"> = {};
+    let chimeDir: "BUY" | "SELL" | "NEUTRAL" | null = null;
+    for (const d of deltas) {
+      if (
+        (d.event === "SIGNAL_ADDED" ||
+          (d.event === "SCORE_CHANGED" && (d.confidence ?? 0) > (d.prev_confidence ?? 0))) &&
+        (d.confidence ?? 0) >= 75
+      ) {
+        const dir = d.direction ?? "NEUTRAL";
+        newFlash[d.key] = dir;
+        if (!chimeDir) chimeDir = dir;
+      }
+    }
+
+    if (Object.keys(newFlash).length > 0) {
+      set((s) => ({
+        signalsByStyle: { ...s.signalsByStyle, ...byStyle },
+        styleSignals: nextList.slice(0, 60),
+        signals: allList.slice(0, 60),
+        styleCounts: payload.counts ?? s.styleCounts,
+        lastSignalHeartbeatMs: payload.heartbeat_ts_ms || Date.now(),
+        autoScanCycles: payload.cycles ?? s.autoScanCycles,
+        feedStatus: payload.feeds ?? s.feedStatus,
+        veteranState: payload.veteran_state ?? s.veteranState,
+        flashingSignals: { ...s.flashingSignals, ...newFlash },
+      }));
+      if (chimeDir && get().chimeEnabled) {
+        playSignalChime(chimeDir);
+      }
+      setTimeout(() => {
+        set((s) => {
+          const remaining = { ...s.flashingSignals };
+          for (const k of Object.keys(newFlash)) {
+            delete remaining[k];
+          }
+          return { flashingSignals: remaining };
+        });
+      }, 2000);
+    } else {
+      set((s) => ({
+        signalsByStyle: { ...s.signalsByStyle, ...byStyle },
+        styleSignals: nextList.slice(0, 60),
+        signals: allList.slice(0, 60),
+        styleCounts: payload.counts ?? s.styleCounts,
+        lastSignalHeartbeatMs: payload.heartbeat_ts_ms || Date.now(),
+        autoScanCycles: payload.cycles ?? s.autoScanCycles,
+        feedStatus: payload.feeds ?? s.feedStatus,
+        veteranState: payload.veteran_state ?? s.veteranState,
+      }));
+    }
+  },
+
+  selectSignalCard: async (sig) => {
+    const sigStyle: SignalStyle = sig.style ?? "INTRADAY";
+    const tf = sigStyle === "SCALP" ? "5m" : sigStyle === "SWING" ? "4h" : "15m";
+    set({
+      selectedSymbol: sig.symbol,
+      timeframe: tf,
+      activeAnalysisStyle: sigStyle,
+      activeTab: "terminal",
+    });
+    await get().fetchAnalysis(sig.symbol, tf, sigStyle);
+  },
+
+  scanAllPairs: async () => {
+    try {
+      const scanned = await api.post<SignalRecord[]>(
+        `/api/signals/scan?timeframe=${get().timeframe}&dispatch_alerts=true`
+      );
+      const [signals, deliveries] = await Promise.all([
+        api.get<SignalRecord[]>("/api/signals?limit=40"),
+        api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40"),
+        get().fetchStyleSignals(get().activeSignalStyle, false),
+      ]);
+      set({ signals, deliveries });
+      const qualCount = scanned.filter((s) => s.status === "QUALIFIED").length;
+      get().showToast(`${scanned.length} parite tarandı — ${qualCount} onaylı sinyal (>=75/100)`, "ok");
+    } catch (err) {
+      get().showToast(`Tarama başarısız: ${(err as Error).message}`, "err");
+    }
+  },
+
+  fetchNews: async (refresh = false) => {
+    const [news, calendar] = await Promise.all([
+      api.get<NewsItem[]>(`/api/news?refresh=${refresh}`),
+      api.get<EconomicEvent[]>("/api/news/calendar"),
+    ]);
+    set({ news, calendar });
+  },
+
+  fetchRecipients: async () => {
+    const recipients = await api.get<RecipientRecord[]>("/api/recipients");
+    set({ recipients });
+  },
+
+  fetchDeliveries: async () => {
+    const deliveries = await api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40");
+    set({ deliveries });
+  },
+
+  fetchExecution: async () => {
+    migrateLegacyGuardrailsStorage();
+    const execution = await api.get<ExecutionStateResponse>("/api/execution/state");
+    set({
+      execution: { ...execution, guardrails: normalizeGuardrails(execution.guardrails) },
+    });
+  },
+
+  updateGuardrails: async (cfg) => {
+    try {
+      const normalized = normalizeGuardrails(cfg);
+      const saved = await api.put<GuardrailsConfig>("/api/execution/guardrails", normalized);
+      set((s) => ({
+        execution: s.execution ? { ...s.execution, guardrails: normalizeGuardrails(saved) } : null,
+      }));
+      get().showToast(
+        saved.kill_switch_active ? "ACİL DURDUR AKTİF — Tüm işlemler durduruldu" : "Risk kalkanları kaydedildi",
+        saved.kill_switch_active ? "warn" : "ok"
+      );
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  executeSignalOrder: async (sig, leverageOverride) => {
+    if (sig.direction === "NEUTRAL") {
+      get().showToast("Nötr sinyal ile işleme girilemez", "warn");
+      return;
+    }
+    const chosen = leverageOverride ?? get().selectedLeverage;
+    const levPayload = chosen === "AUTO" ? null : chosen;
+    try {
+      const pos = await api.post<TradePosition>("/api/execution/order", {
+        symbol: sig.symbol,
+        direction: sig.direction,
+        entry_price: (sig.entry_low + sig.entry_high) / 2,
+        stop_loss: sig.stop_loss,
+        tp1: sig.tp1,
+        tp2: sig.tp2,
+        tp3: sig.tp3,
+        signal_id: sig.id,
+        leverage: levPayload,
+      });
+      await get().fetchExecution();
+      const levStr = pos.leverage ? `${Math.round(pos.leverage)}x` : "";
+      get().showToast(
+        `${sig.symbol} ${formatDirection(sig.direction, get().locale)} ${levStr} işleme girildi (%${sig.confidence})`,
+        "ok"
+      );
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  closePosition: async (id) => {
+    try {
+      await api.post(`/api/execution/positions/${id}/close`);
+      await get().fetchExecution();
+      get().showToast("Pozisyon kapatıldı", "ok");
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  closeAllPositions: async () => {
+    try {
+      const res = await api.post<{ closed_count: number }>("/api/execution/positions/close-all");
+      await get().fetchExecution();
+      get().showToast(`${res.closed_count} açık pozisyon kapatıldı`, "ok");
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  dispatchSignalWhatsApp: async (signalId) => {
+    try {
+      const res = await api.post<{ deliveries_count: number }>(
+        `/api/signals/${signalId}/dispatch-whatsapp`
+      );
+      await get().fetchDeliveries();
+      get().showToast(`WhatsApp uyarısı ${res.deliveries_count} alıcıya iletildi`, "ok");
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  setLocale: async (loc) => {
+    setApiLocale(loc);
+    set({ locale: loc, veteranLocale: loc });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("quantum-edge-locale", loc);
+      } catch {
+        // ignore
+      }
+    }
+    await Promise.all([
+      get().fetchAnalysis(get().selectedSymbol, get().timeframe, get().activeAnalysisStyle),
+      get().fetchSignals(),
+      get().fetchStyleSignals(get().activeSignalStyle, false),
+      get().fetchAlphaOpportunities(),
+      get().fetchNews(false),
+    ]);
+  },
+
+  applyTickBatch: ({ ticks, open_positions, balance, feeds, latencyMs }) => {
+    const tickMap = new Map(ticks.map((t) => [t.symbol, t]));
+    set((s) => {
+      const nextFeedStatus = feeds ?? s.feedStatus;
+      const latestTicks: Record<string, TickSnapshot> = { ...s.latestTicks };
+      for (const t of ticks) latestTicks[t.symbol] = t;
+
+      const instruments = s.instruments.map((inst) => {
+        const nextTick = tickMap.get(inst.symbol);
+        const nextFeed = nextFeedStatus?.symbols?.[inst.symbol] ?? inst.feed;
+        return {
+          ...inst,
+          tick: nextTick ?? inst.tick,
+          feed: nextFeed,
+        };
+      });
+
+      const execution = s.execution
+        ? { ...s.execution, open_positions, balance }
+        : s.execution;
+
+      return { instruments, latestTicks, execution, feedStatus: nextFeedStatus, wsLatencyMs: latencyMs };
+    });
+  },
+
+  setWsConnected: (connected) => set({ wsConnected: connected }),
+
+  setAlphaData: (alphaData) => set({ alphaData }),
+
+  fetchAlphaOpportunities: async () => {
+    set({ loadingAlpha: true });
+    try {
+      const alphaData = await api.get<AlphaScannerResponse>("/api/alpha/opportunities");
+      set({ alphaData, loadingAlpha: false });
+    } catch (err) {
+      set({ loadingAlpha: false });
+      get().showToast(`Fırsat tarama hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  updateAlphaFilter: async (cfg) => {
+    set({ loadingAlpha: true });
+    try {
+      const alphaData = await api.put<AlphaScannerResponse>("/api/alpha/config", cfg);
+      set({ alphaData, loadingAlpha: false });
+    } catch (err) {
+      set({ loadingAlpha: false });
+      get().showToast(`Filtre güncelleme hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  scanAlphaNow: async () => {
+    set({ loadingAlpha: true });
+    try {
+      const alphaData = await api.post<AlphaScannerResponse>("/api/alpha/scan");
+      set({ alphaData, loadingAlpha: false });
+      await Promise.all([get().fetchSignals(), get().fetchDeliveries()]);
+      get().showToast(
+        `Fırsat Tarayıcısı güncellendi — ${alphaData.passing_count}/${alphaData.total_monitored} uygun`,
+        "ok"
+      );
+    } catch (err) {
+      set({ loadingAlpha: false });
+      get().showToast(`Fırsat tarama hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  inspectOpportunity: async (symbol, timeframe) => {
+    const tf = timeframe.toLowerCase();
+    set({ selectedSymbol: symbol, timeframe: tf, activeTab: "terminal" });
+    await get().fetchAnalysis(symbol, tf);
+  },
+
+  fetchSimState: async () => {
+    try {
+      const simState = await api.get<SimStateResponse>("/api/sim/state");
+      set({ simState, simReceivedAt: Date.now() });
+    } catch {
+      // transient — the next poll or WebSocket frame will refresh
+    }
+  },
+
+  applySimUpdate: (update) =>
+    set((s) => ({
+      simState: s.simState ? { ...s.simState, ...update } : s.simState,
+      simReceivedAt: Date.now(),
+    })),
+
+  startTrial: async () => {
+    set({ simBusy: "trial" });
+    try {
+      const simState = await api.post<SimStateResponse>("/api/sim/trial/start");
+      set({ simState, simReceivedAt: Date.now(), simBusy: null });
+      get().showToast(
+        `72S deneme başlatıldı — ${simState.trial.elite_count} elit parite kilitli, ${simState.books.TRIAL.open_positions} pozisyon açıldı`,
+        "ok"
+      );
+    } catch (err) {
+      set({ simBusy: null });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  pauseTrial: async () => {
+    set({ simBusy: "trial" });
+    try {
+      const simState = await api.post<SimStateResponse>("/api/sim/trial/pause");
+      set({ simState, simReceivedAt: Date.now(), simBusy: null });
+      get().showToast("Deneme duraklatıldı — açık pozisyonlar korunuyor", "warn");
+    } catch (err) {
+      set({ simBusy: null });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  resetTrial: async () => {
+    set({ simBusy: "trial" });
+    try {
+      const simState = await api.post<SimStateResponse>("/api/sim/trial/reset");
+      set({ simState, simReceivedAt: Date.now(), simBusy: null });
+      get().showToast("72S deneme sıfırlandı", "warn");
+    } catch (err) {
+      set({ simBusy: null });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  quickEnterSim: async (symbol, leverageOverride) => {
+    set({ simBusy: symbol });
+    const chosen = leverageOverride ?? get().selectedLeverage;
+    const levPayload = chosen === "AUTO" ? null : chosen;
+    try {
+      const res = await api.post<{ position: SimPosition; state: SimStateResponse }>("/api/sim/quick-enter", {
+        symbol,
+        leverage: levPayload,
+      });
+      set({ simState: res.state, simReceivedAt: Date.now(), simBusy: null });
+      const p = res.position;
+      const levTag = p.leverage ? ` · ${Math.round(p.leverage)}x` : "";
+      get().showToast(
+        `Simüle ${formatDirection(p.direction, get().locale)} ${p.symbol}${levTag} @ ${p.entry_price.toFixed(p.decimals)} (risk %${p.risk_pct})`,
+        "ok"
+      );
+    } catch (err) {
+      set({ simBusy: null });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  closeSimPosition: async (id) => {
+    try {
+      const res = await api.post<{ position: SimPosition; state: SimStateResponse }>(
+        `/api/sim/positions/${id}/close`
+      );
+      set({ simState: res.state, simReceivedAt: Date.now() });
+      get().showToast(
+        `${res.position.symbol} kapatıldı — ${res.position.realized_pnl >= 0 ? "+" : ""}$${res.position.realized_pnl.toFixed(2)}`,
+        "ok"
+      );
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  resetManualSim: async () => {
+    try {
+      const simState = await api.post<SimStateResponse>("/api/sim/manual/reset");
+      set({ simState, simReceivedAt: Date.now() });
+      get().showToast("Manuel simülasyon cüzdanı $100,000 seviyesine sıfırlandı", "warn");
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  fetchVeteranState: async () => {
+    try {
+      const veteranState = await api.get<VeteranStateResponse>("/api/veteran/state");
+      set({ veteranState });
+    } catch {
+      // ignore transient error
+    }
+  },
+
+  setVeteranState: (veteranState) => set({ veteranState }),
+  fetchBrainState: async () => {
+    try {
+      const brainState = await api.get<BrainStateResponse>("/api/brain/state");
+      set({ brainState });
+    } catch {
+      // ignore transient error
+    }
+  },
+  setBrainState: (brainState) => set({ brainState }),
+  fetchPerfMetrics: async () => {
+    try {
+      const perfMetrics = await api.get<PerfMetricsResponse>("/api/perf/metrics");
+      set({ perfMetrics });
+    } catch {
+      // ignore transient error
+    }
+  },
+  triggerBrainEvolution: async () => {
+    set({ brainBusy: true });
+    try {
+      const res = await api.post<{ created_shadows: number; state: BrainStateResponse }>("/api/brain/evolve");
+      set({ brainState: res.state, brainBusy: false });
+      get().showToast(
+        `Kalıcı Beyin v${res.state.brain_version}: ${res.created_shadows} yeni OOS gölge deneyi başlatıldı`,
+        "ok"
+      );
+    } catch (err) {
+      set({ brainBusy: false });
+      get().showToast(`Beyin evrim hatası: ${(err as Error).message}`, "err");
+    }
+  },
+  restoreBrainJson: async (payload) => {
+    set({ brainBusy: true });
+    try {
+      const res = await api.post<{ restored_version: number; state: BrainStateResponse }>("/api/brain/restore", payload);
+      set({ brainState: res.state, brainBusy: false });
+      get().showToast(`Kalıcı Beyin yedeği geri yüklendi (v${res.restored_version})`, "ok");
+    } catch (err) {
+      set({ brainBusy: false });
+      get().showToast(`Yedek geri yükleme hatası: ${(err as Error).message}`, "err");
+    }
+  },
+  setVeteranLocale: (veteranLocale) => void get().setLocale(veteranLocale),
+  setSelectedLeverage: (selectedLeverage) => set({ selectedLeverage }),
+  setReceiptDrawerOpen: (receiptDrawerOpen) => set({ receiptDrawerOpen }),
+
+  runVeteranAudit: async (symbol, style) => {
+    set({ veteranBusy: true });
+    try {
+      const params = new URLSearchParams();
+      if (symbol) params.set("symbol", symbol);
+      if (style) params.set("style", style);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const veteranState = await api.post<VeteranStateResponse>(`/api/veteran/audit${qs}`);
+      set({ veteranState, veteranBusy: false });
+      await get().fetchStyleSignals(get().activeSignalStyle, false);
+      const latest = veteranState.latest_receipt;
+      get().showToast(
+        latest ? latest.headline_tr : `Veteran denetimi tamamlandı (v${veteranState.version})`,
+        "ok"
+      );
+    } catch (err) {
+      set({ veteranBusy: false });
+      get().showToast(`Veteran denetim hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  runBlindScalpReplay: async () => {
+    set({ veteranBusy: true });
+    try {
+      const res = await api.post<{
+        replay: { fixes_deployed: number; profit_uplift_pct: number; pairs_replayed: number };
+        state: VeteranStateResponse;
+      }>("/api/veteran/blind-scalp-replay");
+      set({ veteranState: res.state, veteranBusy: false });
+      await get().fetchStyleSignals(get().activeSignalStyle, false);
+      get().showToast(
+        `3 Günlük Kör Scalp Tekrarı: ${res.replay.pairs_replayed} parite tarandı, ${res.replay.fixes_deployed} düzeltme canlıya alındı (+%${res.replay.profit_uplift_pct.toFixed(2)})`,
+        "ok"
+      );
+    } catch (err) {
+      set({ veteranBusy: false });
+      get().showToast(`Tekrar testi hatası: ${(err as Error).message}`, "err");
+    }
+  },
+
+  rollbackVeteranSnapshot: async (snapshotId) => {
+    set({ veteranBusy: true });
+    try {
+      const veteranState = await api.post<VeteranStateResponse>(`/api/veteran/rollback/${snapshotId}`);
+      set({ veteranState, veteranBusy: false });
+      await get().fetchStyleSignals(get().activeSignalStyle, false);
+      get().showToast("Veteran ayarı önceki anlık görüntüye başarıyla geri alındı", "warn");
+    } catch (err) {
+      set({ veteranBusy: false });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  resetVeteranProfiles: async () => {
+    set({ veteranBusy: true });
+    try {
+      const veteranState = await api.post<VeteranStateResponse>("/api/veteran/reset");
+      set({ veteranState, veteranBusy: false });
+      await get().fetchStyleSignals(get().activeSignalStyle, false);
+      get().showToast("Tüm Veteran profilleri varsayılan v1'e sıfırlandı", "warn");
+    } catch (err) {
+      set({ veteranBusy: false });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+}));

@@ -1,0 +1,72 @@
+# ==============================================================================
+# QUANTUM EDGE — Production Docker Compose (Hetzner VPS / Coolify)
+# Includes: FastAPI Backend + PostgreSQL 16 (Persistent Brain) + WhatsApp Bridge
+# ==============================================================================
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-quantum}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quantum_secret_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-quantum_edge}
+    volumes:
+      - quantum_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-quantum} -d ${POSTGRES_DB:-quantum_edge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  whatsapp-bridge:
+    build:
+      context: .
+      dockerfile: whatsapp-bridge/Dockerfile
+    restart: unless-stopped
+    environment:
+      WHATSAPP_BRIDGE_PORT: 3001
+    volumes:
+      - quantum_wa_auth:/app/auth_info
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-quantum}:${POSTGRES_PASSWORD:-quantum_secret_change_me}@postgres:5432/${POSTGRES_DB:-quantum_edge}
+      DATA_DIR: /data
+      DATABASE_PATH: /data/quantum_edge.db
+      WHATSAPP_BRIDGE_URL: http://whatsapp-bridge:3001
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      META_WA_TOKEN: ${META_WA_TOKEN:-}
+      META_WA_PHONE_ID: ${META_WA_PHONE_ID:-}
+      CCXT_EXCHANGE: ${CCXT_EXCHANGE:-binance}
+      CCXT_API_KEY: ${CCXT_API_KEY:-}
+      CCXT_API_SECRET: ${CCXT_API_SECRET:-}
+      CCXT_SANDBOX: ${CCXT_SANDBOX:-true}
+      MT5_LOGIN: ${MT5_LOGIN:-}
+      MT5_PASSWORD: ${MT5_PASSWORD:-}
+      MT5_SERVER: ${MT5_SERVER:-XMGlobal-MT5 2}
+    volumes:
+      - quantum_brain_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
+
+volumes:
+  quantum_pg_data:
+  quantum_brain_data:
+  quantum_wa_auth:
