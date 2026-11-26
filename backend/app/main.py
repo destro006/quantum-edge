@@ -11,7 +11,7 @@ import uuid
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse
 import httpx
 
 from app.ai.intelligence import ai_intelligence
@@ -19,7 +19,12 @@ from app.ai.news_feed import calendar_status, get_economic_calendar, refresh_cal
 from app.ai.news_feed import feed_status as news_feed_status
 from app.alerts.dispatcher import dispatch_signal_to_recipients, list_deliveries, list_recipients
 from app.alerts.formatter import format_whatsapp_signal
-from app.brain.meta_learner import background_brain_loop, brain_service
+from app.brain.meta_learner import (
+    background_brain_loop,
+    background_storage_maintenance_loop,
+    brain_service,
+)
+from app.brain.worker_pool import quant_pool
 from app.config import settings
 from app.database import get_db, init_db
 from app.i18n import (
@@ -85,6 +90,8 @@ async def lifespan(_app: FastAPI):
     await market_feed.wait_for_quotes(timeout=8.0)
     await refresh_calendar(force=True)
     await ai_intelligence.refresh_news()
+    # Pre-warm true Zero-GIL ProcessPoolExecutor off-loop before steady-state ticks begin
+    await quant_pool.start()
     # Hydrate 24/7 Persistent AI Brain BEFORE seeding signals (zero reset across deploys/restarts)
     await brain_service.initialize()
     # Load Veteran Master profiles & run quick startup self-diagnosis before seeding signals
@@ -111,6 +118,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(background_sim_loop()),
         asyncio.create_task(background_veteran_loop()),
         asyncio.create_task(background_brain_loop()),
+        asyncio.create_task(background_storage_maintenance_loop()),
     ]
     try:
         yield
@@ -127,6 +135,7 @@ async def lifespan(_app: FastAPI):
             await brain_service.close()
         except Exception:
             pass
+        await quant_pool.shutdown()
 
 
 app = FastAPI(
@@ -459,28 +468,31 @@ async def api_perf_metrics() -> dict[str, Any]:
     return {
         "event_loop": event_loop_monitor.metrics(),
         "storage": brain_service.storage.storage_status(),
+        "worker_pool": quant_pool.status(),
         "ws_clients": len(ws_hub.clients),
         "stream": auto_stream.status_summary(),
     }
 
 
 @app.get("/api/audit/performance-report.txt")
-async def api_download_performance_report() -> PlainTextResponse:
-    _, text = write_performance_report()
-    return PlainTextResponse(
-        content=text,
+async def api_download_performance_report() -> FileResponse:
+    path, _ = await asyncio.to_thread(write_performance_report)
+    return FileResponse(
+        path=str(path),
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{PERF_REPORT_FILENAME}"'},
+        filename=PERF_REPORT_FILENAME,
+        headers={"Cache-Control": "no-store"},
     )
 
 
 @app.get("/api/audit/report.txt")
-async def api_download_audit_report() -> PlainTextResponse:
-    _, text = write_audit_report()
-    return PlainTextResponse(
-        content=text,
+async def api_download_audit_report() -> FileResponse:
+    path, _ = await asyncio.to_thread(write_audit_report)
+    return FileResponse(
+        path=str(path),
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{AUDIT_REPORT_FILENAME}"'},
+        filename=AUDIT_REPORT_FILENAME,
+        headers={"Cache-Control": "no-store"},
     )
 
 

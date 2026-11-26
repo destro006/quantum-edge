@@ -767,6 +767,9 @@ export interface BrainStorageStatus {
   db_target: string;
   last_save_ms: number;
   last_error?: string;
+  last_backup_at?: string | null;
+  backups_retained?: number;
+  multi_instance_warning_tr?: string;
 }
 
 export interface ShadowExperiment {
@@ -780,6 +783,7 @@ export interface ShadowExperiment {
   oos_profit_delta: number;
   oos_pf_delta: number;
   live_samples: number;
+  min_live_samples?: number;
   champion_live_score: number;
   challenger_live_score: number;
   created_at: string;
@@ -874,11 +878,23 @@ export interface BrainStateResponse {
   active_champion_id: string;
   cumulative_profit_gain: number;
   total_lessons: number;
+  replay_lessons_count?: number;
+  shadow_lessons_count?: number;
+  live_forward_lessons_count?: number;
+  lesson_source_breakdown?: Record<string, number>;
   total_promotions: number;
   last_saved_at?: string | null;
   last_evolution_at?: string | null;
   last_post_mortem_tr: string;
   storage: BrainStorageStatus;
+  worker_pool?: {
+    mode: string;
+    max_workers: number;
+    active: boolean;
+    prewarmed?: boolean;
+    tasks_completed: number;
+    last_task_ms?: number;
+  };
   ml_filter: {
     model_kind: string;
     trained_samples: number;
@@ -921,8 +937,18 @@ export interface PerfMetricsResponse {
     max_lag_ms: number;
     last_lag_ms: number;
     samples: number;
+    order_avg_ms?: number;
+    order_p95_ms?: number;
     uptime_sec: number;
   };
   storage: BrainStorageStatus;
+  worker_pool?: {
+    mode: string;
+    max_workers: number;
+    active: boolean;
+    prewarmed?: boolean;
+    tasks_completed: number;
+    last_task_ms?: number;
+  };
   ws_clients: number;
 }

@@ -376,6 +376,7 @@ class SimulationEngine:
                 "htf_alignment": 1.0,
                 "outcome": 1 if pos.realized_pnl > 0 else 0,
                 "source": f"SIM_{book.name}",
+                "trade_source": "PAPER_LIVE_FORWARD",
                 "created_at": pos.closed_at or _iso(),
             }
         )

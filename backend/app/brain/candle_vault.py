@@ -75,6 +75,8 @@ class HistoricalCandleVault:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=10000;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         if not self._initialized:
             conn.executescript(VAULT_DDL)
             conn.commit()
@@ -155,6 +157,20 @@ class HistoricalCandleVault:
             return out
         finally:
             conn.close()
+
+    def get_bars_columnar_sync(self, symbol: str, timeframe: str, limit: int = 8640) -> dict[str, list[Any]]:
+        """Compact columnar representation for fast pickling across ProcessPoolExecutor boundaries."""
+        rows = self.get_bars_sync(symbol, timeframe, limit=limit)
+        if not rows:
+            return {}
+        return {
+            "time": [r["time"] for r in rows],
+            "open": [r["open"] for r in rows],
+            "high": [r["high"] for r in rows],
+            "low": [r["low"] for r in rows],
+            "close": [r["close"] for r in rows],
+            "volume": [r["volume"] for r in rows],
+        }
 
     def _needs_sync_sync(self, symbol: str, timeframe: str, min_bars: int) -> bool:
         conn = self._connect()

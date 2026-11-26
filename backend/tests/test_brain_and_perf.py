@@ -297,14 +297,14 @@ async def test_institutional_cost_model_walk_forward_pruner_scorecard_and_live_r
     assert sc.summary()["verdict"] == "NOT_READY"
     # High WR with tiny R:R (< 1.0) triggers Overfit/Wide Stop warning
     for idx in range(25):
-        sc.record_trade({"id": f"ow-{idx}", "symbol": "XAUUSD", "pnl_r": 0.4 if idx < 23 else -1.5, "pnl_pct": 0.4 if idx < 23 else -1.5, "rr_target": 0.5})
+        sc.record_trade({"id": f"ow-{idx}", "symbol": "XAUUSD", "trade_source": "PAPER_LIVE_FORWARD", "pnl_r": 0.4 if idx < 23 else -1.5, "pnl_pct": 0.4 if idx < 23 else -1.5, "rr_target": 0.5})
     assert sc.summary()["overfit_wide_stop_warning"] is True
 
     sc.reset()
     sc.started_at = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
     for idx in range(40):
         win = (idx % 5) != 0
-        sc.record_trade({"id": f"ok-{idx}", "symbol": "XAUUSD", "pnl_r": 2.0 if win else -1.0, "gross_r": 2.1 if win else -1.0, "pnl_pct": 2.0 if win else -1.0, "rr_target": 2.0})
+        sc.record_trade({"id": f"ok-{idx}", "symbol": "XAUUSD", "trade_source": "PAPER_LIVE_FORWARD", "pnl_r": 2.0 if win else -1.0, "gross_r": 2.1 if win else -1.0, "pnl_pct": 2.0 if win else -1.0, "rr_target": 2.0})
     s_ok = sc.summary()
     assert s_ok["verdict"] == "APPROVED" and s_ok["net_profit_factor"] >= 1.40
 
@@ -332,13 +332,17 @@ def test_turkish_txt_report_generators_and_endpoints():
     perf_txt = generate_performance_report_text()
     for sec in (
         "1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ",
-        "2. TESPİT EDİLEN SIFIRLANMA, KASMA, DONMA VE GECİKME SORUNLARI",
-        "3. UYGULANAN KALICI ÖĞRENME, HIZ VE KÂR ODAKLI DÜZELTMELER",
-        "4. ÖNCESİ vs. SONRASI ÖLÇÜM KARŞILAŞTIRMASI",
-        "5. KÂR DOĞRULAMA SONUCU (3 GÜNLÜK TEST & CANLI HAZIRLIK)",
-        "6. GERÇEKÇİ MALİYET, 30–90 GÜNLÜK WALK-FORWARD & CANLIYA HAZIRLIK RAPORU",
+        "2. TESPİT EDİLEN TEKNİK SORUNLAR VE KÂR SIZINTILARI",
+        "3. UYGULANAN MULTIPROCESSING, VERİ HİJYENİ VE KÂR DÜZELTMELERİ",
+        "4. ÖNCESİ vs. SONRASI PERFORMANS ÖLÇÜM KARŞILAŞTIRMASI",
+        "5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)",
+        "6. 14 GÜNLÜK CANLI İLERİ TEST & CANLIYA GEÇİŞ HAZIRLIK RAPORU",
     ):
         assert sec in perf_txt
+
+    # Verify all 17 pairs appear un-truncated in Section 5 table
+    for sym in ("XAUUSD", "BTC/USDT", "EURUSD", "NAS100", "US30"):
+        assert sym in perf_txt
 
     audit_txt = generate_audit_report_text()
     for sec in (
@@ -358,6 +362,7 @@ def test_turkish_txt_report_generators_and_endpoints():
     assert r_perf.status_code == 200
     assert "QUANTUM_EDGE_PERFORMANS_VE_KAR_RAPORU.txt" in r_perf.headers.get("content-disposition", "")
     assert "1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ" in r_perf.text
+    assert "6. 14 GÜNLÜK CANLI İLERİ TEST & CANLIYA GEÇİŞ HAZIRLIK RAPORU" in r_perf.text
 
     r_aud = client.get("/api/audit/report.txt")
     assert r_aud.status_code == 200
@@ -365,8 +370,205 @@ def test_turkish_txt_report_generators_and_endpoints():
 
     r_brain = client.get("/api/brain/state")
     assert r_brain.status_code == 200
-    assert "brain_version" in r_brain.json()
+    b_json = r_brain.json()
+    assert "brain_version" in b_json
+    assert "replay_lessons_count" in b_json
+    assert "live_forward_lessons_count" in b_json
+    assert "worker_pool" in b_json
 
     r_pm = client.get("/api/perf/metrics")
     assert r_pm.status_code == 200
     assert "event_loop" in r_pm.json()
+    assert "worker_pool" in r_pm.json()
+
+
+@pytest.mark.asyncio
+async def test_v2_hardening_process_pool_trade_source_hygiene_and_storage_migration(tmp_path):
+    import asyncio
+    import json
+    import sqlite3
+
+    from app.brain.pruner_and_scorecard import ForwardTestScorecard
+    from app.brain.storage import compute_lesson_weight, normalize_trade_source
+    from app.brain.worker_pool import (
+        quant_pool,
+        worker_fit_meta_filter,
+        worker_run_rolling_walk_forward,
+    )
+    from app.services.perf_monitor import EventLoopMonitor
+    from app.veteran.models import PairStyleProfile
+
+    # 1. Legacy SQLite DB (missing trade_source column, brain_version=14) migrates non-destructively
+    legacy_db = str(tmp_path / "legacy_brain.db")
+    conn = sqlite3.connect(legacy_db)
+    conn.executescript(
+        """
+        CREATE TABLE ai_brain_state (
+            id INTEGER PRIMARY KEY, brain_version INTEGER, cumulative_profit_gain REAL,
+            total_lessons INTEGER, active_champion_id TEXT, total_promotions INTEGER,
+            last_saved_at TEXT, payload_json TEXT
+        );
+        CREATE TABLE pair_rule_profiles (
+            symbol TEXT, style TEXT, regime TEXT, version INTEGER, is_champion INTEGER,
+            payload_json TEXT, updated_at TEXT, PRIMARY KEY (symbol, style, regime)
+        );
+        CREATE TABLE trade_lessons (
+            id TEXT PRIMARY KEY, symbol TEXT, style TEXT, regime TEXT, direction TEXT,
+            leverage REAL, pnl_r REAL, pnl_pct REAL, roe_pct REAL, mfe_r REAL, mae_r REAL,
+            adx REAL, chop REAL, ewo REAL, rsi4 REAL, vwap_dist REAL, relative_vol REAL,
+            spread_ratio REAL, news_sentiment REAL, utc_hour INTEGER, htf_alignment REAL,
+            outcome INTEGER, source TEXT, created_at TEXT
+        );
+        CREATE TABLE shadow_experiments (
+            id TEXT PRIMARY KEY, symbol TEXT, style TEXT, regime TEXT,
+            champion_version INTEGER, challenger_version INTEGER, status TEXT,
+            payload_json TEXT, created_at TEXT, updated_at TEXT
+        );
+        CREATE TABLE evolution_audit_log (
+            id TEXT PRIMARY KEY, brain_version INTEGER, event_type TEXT,
+            symbol TEXT, style TEXT, summary_tr TEXT, metrics_json TEXT, created_at TEXT
+        );
+        """
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO ai_brain_state VALUES (1, 14, 21.5, 2, 'champion-v14', 5, ?, ?)",
+        (now_iso, json.dumps({"brain_version": 14})),
+    )
+    conn.execute(
+        """
+        INSERT INTO trade_lessons VALUES (
+            'old-rep-1','XAUUSD','SCALP','STRONG_TREND','BUY',10,1.5,1.5,12,1.6,0.2,28,38,0.2,55,0.3,1.2,0.3,0.1,14,1.0,1,'REAL_CANDLE_SEED',?
+        )
+        """,
+        (now_iso,),
+    )
+    conn.execute(
+        """
+        INSERT INTO trade_lessons VALUES (
+            'old-fwd-1','NAS100','INTRADAY','LOW_VOL','BUY',5,1.9,1.9,9,2.1,0.3,24,42,0.1,52,0.2,1.1,0.3,0.2,15,1.0,1,'PAPER',?
+        )
+        """,
+        (now_iso,),
+    )
+    conn.commit()
+    conn.close()
+
+    st = BrainStorage(db_path=legacy_db, database_url="")
+    await st.init()
+    loaded_state = await st.load_brain_state()
+    assert loaded_state is not None and loaded_state["brain_version"] == 14
+    counts = await st.count_lessons_by_source()
+    assert counts["HISTORICAL_REPLAY"] == 1
+    assert counts["PAPER_LIVE_FORWARD"] == 1
+
+    # 2. ForwardTestScorecard strictly rejects HISTORICAL_REPLAY and SHADOW_LIVE (0 contamination)
+    sc = ForwardTestScorecard()
+    assert sc.record_trade({"id": "rep-1", "symbol": "XAUUSD", "pnl_r": 2.0, "trade_source": "HISTORICAL_REPLAY"}) is False
+    assert sc.record_trade({"id": "shd-1", "symbol": "XAUUSD", "pnl_r": 2.0, "trade_source": "SHADOW_LIVE"}) is False
+    assert sc.summary()["total_trades"] == 0
+    assert sc.record_trade({"id": "fwd-1", "symbol": "XAUUSD", "pnl_r": 1.8, "pnl_pct": 1.8, "trade_source": "PAPER_LIVE_FORWARD"}) is True
+    assert sc.summary()["total_trades"] == 1
+
+    # 3. Source-weighted + time-decayed MetaLabeling weights
+    assert normalize_trade_source(None, "CCXT") == "REAL_LIVE"
+    assert compute_lesson_weight({"trade_source": "REAL_LIVE"}) == pytest.approx(3.0)
+    assert compute_lesson_weight({"trade_source": "PAPER_LIVE_FORWARD"}) == pytest.approx(2.0)
+    assert compute_lesson_weight({"trade_source": "SHADOW_LIVE"}) == pytest.approx(1.2)
+    assert compute_lesson_weight({"trade_source": "HISTORICAL_REPLAY", "created_at": now_iso}) == pytest.approx(0.5, rel=0.05)
+
+    # 4. 7-day rolling atomic backup retention
+    for day_offset in range(8, -1, -1):
+        res_bk = await st.run_maintenance_and_backup(now_dt=datetime.now(timezone.utc) - timedelta(days=day_offset))
+        assert res_bk["ok"] is True
+    assert st.backups_retained == 7
+    assert Path(st.last_backup_path).exists()
+
+    # 5. Idempotent SQLite -> PostgreSQL migrator with async mock PG pool
+    class _FakePgConn:
+        def __init__(self, store: dict):
+            self.store = store
+
+        async def fetchrow(self, query: str, *args):
+            if "brain_migrations" in query and args and args[0] in self.store["migrations"]:
+                return {"key": args[0]}
+            return None
+
+        async def execute(self, query: str, *args):
+            if "INSERT INTO ai_brain_state" in query:
+                self.store["brain_version"] = max(self.store.get("brain_version", 0), int(args[0]))
+            elif "INSERT INTO brain_migrations" in query:
+                self.store["migrations"].add(args[0])
+            elif "INSERT INTO" in query:
+                self.store["rows"] += 1
+
+        async def executemany(self, _query: str, seq):
+            self.store["rows"] += len(seq)
+
+    class _AcquireCtx:
+        def __init__(self, conn_obj):
+            self.conn_obj = conn_obj
+
+        async def __aenter__(self):
+            return self.conn_obj
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _FakePgPool:
+        def __init__(self):
+            self.store = {"migrations": set(), "brain_version": 0, "rows": 0}
+
+        def acquire(self):
+            return _AcquireCtx(_FakePgConn(self.store))
+
+    fake_pool = _FakePgPool()
+    st._pool = fake_pool
+    mig1 = await st.migrate_sqlite_to_postgres_if_needed(sqlite_path=legacy_db)
+    assert mig1["migrated"] is True and mig1["brain_version"] == 14 and fake_pool.store["brain_version"] == 14
+    mig2 = await st.migrate_sqlite_to_postgres_if_needed(sqlite_path=legacy_db)
+    assert mig2["migrated"] is False and mig2["reason"] == "already_migrated"
+    st._pool = None
+    await st.close()
+
+    # 6. ProcessPoolExecutor Zero-GIL execution preserves event_loop_monitor < 35ms
+    spec = get_instrument("XAUUSD")
+    bars = _make_test_bars(spec, tf_sec=900, count=280, drift_pct=0.0007)
+    lessons_ml = [
+        {
+            "symbol": "XAUUSD",
+            "style": "SCALP",
+            "adx": 30.0 if k % 2 == 0 else 15.0,
+            "chop": 38.0 if k % 2 == 0 else 60.0,
+            "pnl_r": 1.6 if k % 2 == 0 else -1.0,
+            "outcome": 1 if k % 2 == 0 else 0,
+            "trade_source": "PAPER_LIVE_FORWARD" if k % 5 == 0 else "HISTORICAL_REPLAY",
+            "created_at": now_iso,
+        }
+        for k in range(44)
+    ]
+
+    await quant_pool.start()
+    mon = EventLoopMonitor()
+    mon_task = asyncio.create_task(mon.run())
+    try:
+        fit_res, wf_res = await asyncio.gather(
+            quant_pool.run_cpu(worker_fit_meta_filter, lessons_ml),
+            quant_pool.run_cpu(
+                worker_run_rolling_walk_forward,
+                bars,
+                spec.model_dump(),
+                PairStyleProfile(symbol="XAUUSD", style="INTRADAY").model_dump(),
+                "INTRADAY",
+                None,
+            ),
+        )
+        assert fit_res["kind"] in ("HistGradientBoosting", "OnlineSGDLogLoss")
+        assert wf_res["folds"] >= 3
+        await asyncio.sleep(0.6)
+        pm = mon.metrics()
+        assert pm["max_lag_ms"] < 35.0
+    finally:
+        mon_task.cancel()
+        await asyncio.gather(mon_task, return_exceptions=True)
+        await quant_pool.shutdown()

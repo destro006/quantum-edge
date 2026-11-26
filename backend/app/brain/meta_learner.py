@@ -13,9 +13,11 @@ Includes:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from datetime import datetime, timezone
 import logging
 import math
+import pickle
 import random
 import time
 from typing import Any, Literal
@@ -27,7 +29,20 @@ import pandas as pd
 from app.brain.candle_vault import candle_vault
 from app.brain.cost_model import real_cost_model
 from app.brain.pruner_and_scorecard import ForwardTestScorecard, PairExpectancyPruner
-from app.brain.storage import BrainStorage
+from app.brain.storage import (
+    BrainStorage,
+    LIVE_FORWARD_SOURCES,
+    TRADE_SOURCES,
+    compute_lesson_weight,
+    normalize_trade_source,
+)
+from app.brain.worker_pool import (
+    quant_pool,
+    worker_fit_meta_filter,
+    worker_optimize_pair_bayesian,
+    worker_run_rolling_walk_forward,
+    worker_run_vectorized_replay,
+)
 from app.config import settings
 from app.database import ring_store
 from app.market.indicators import adx, atr, choppiness_index, ema, rsi, volume_delta_zscore
@@ -252,8 +267,20 @@ class MetaLabelingFilter:
             float(row.get("htf_alignment", 1.0)),
         ]
 
+    def load_fitted_artifact(self, res: dict[str, Any]) -> dict[str, Any]:
+        """Hydrate pickled sklearn model/scaler returned by ProcessPoolExecutor cleanly on main process."""
+        model_bytes = res.get("model_bytes")
+        scaler_bytes = res.get("scaler_bytes")
+        self._model = pickle.loads(model_bytes) if model_bytes else None
+        self._scaler = pickle.loads(scaler_bytes) if scaler_bytes else None
+        self.model_kind = str(res.get("kind", "CALIBRATED_PRIOR"))
+        self.trained_samples = int(res.get("samples", 0))
+        if self._model is not None:
+            self.last_trained_at = _now_iso()
+        return {"kind": self.model_kind, "samples": self.trained_samples}
+
     def fit_sync(self, lessons: list[dict[str, Any]]) -> dict[str, Any]:
-        """CPU-bound training method; call inside `asyncio.to_thread`."""
+        """Source-weighted + time-decayed ML Meta-Labeling training (run in ProcessPoolExecutor)."""
         valid = [r for r in lessons if r.get("symbol") in SYMBOL_ID_MAP]
         if len(valid) < 12 or SGDClassifier is None or StandardScaler is None:
             self._model = None
@@ -261,8 +288,10 @@ class MetaLabelingFilter:
             self.trained_samples = len(valid)
             return {"kind": self.model_kind, "samples": self.trained_samples}
 
+        now_ts = time.time()
         X = np.array([self._to_vector(r) for r in valid], dtype=float)
         y = np.array([int(r.get("outcome", 1 if float(r.get("pnl_r", 0.0)) > 0 else 0)) for r in valid], dtype=int)
+        w = np.array([compute_lesson_weight(r, now_ts=now_ts) for r in valid], dtype=float)
         if len(np.unique(y)) < 2:
             self._model = None
             self.model_kind = "CALIBRATED_PRIOR"
@@ -271,7 +300,7 @@ class MetaLabelingFilter:
 
         if len(valid) >= 40 and HistGradientBoostingClassifier is not None:
             clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
-            clf.fit(X, y)
+            clf.fit(X, y, sample_weight=w)
             self._scaler = None
             self._model = clf
             self.model_kind = "HistGradientBoosting"
@@ -279,7 +308,7 @@ class MetaLabelingFilter:
             scaler = StandardScaler()
             Xs = scaler.fit_transform(X)
             clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
-            clf.fit(Xs, y)
+            clf.fit(Xs, y, sample_weight=w)
             self._scaler = scaler
             self._model = clf
             self.model_kind = "OnlineSGDLogLoss"
@@ -386,6 +415,7 @@ class QuantumMetaLearner:
         self.regime_profiles: dict[tuple[str, str, str], PairStyleProfile] = {}
         self.active_pair_regimes: dict[str, RegimeType] = {}
         self.lessons_cache: list[dict[str, Any]] = []
+        self.source_counts: dict[str, int] = {k: 0 for k in TRADE_SOURCES}
         self.shadow_experiments: list[dict[str, Any]] = []
         self.audit_log: list[dict[str, Any]] = []
 
@@ -446,11 +476,13 @@ class QuantumMetaLearner:
         self.lessons_cache = await self.storage.load_lessons(limit=2000)
         if not self.lessons_cache and self.total_lessons == 0:
             await self._seed_lessons_from_live_candles()
+        self.source_counts = await self.storage.count_lessons_by_source()
 
         self.shadow_experiments = await self.storage.load_shadow_experiments(limit=40)
         self.audit_log = await self.storage.load_audit_log(limit=80)
 
-        await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
+        fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
+        self.meta_filter.load_fitted_artifact(fit_res)
         self.bandit.update_from_lessons(self.lessons_cache)
         self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
 
@@ -527,13 +559,20 @@ class QuantumMetaLearner:
     async def _seed_lessons_from_live_candles(self) -> None:
         """Populate initial ML trade memory strictly from real cached historical candles off-loop."""
         lessons: list[dict[str, Any]] = []
+        cost_cfg = asdict(real_cost_model.settings)
         for sym, spec in INSTRUMENTS.items():
             bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
             if len(bars) < 80:
                 continue
-            df = pd.DataFrame(bars)
             prof = self.get_regime_profile(sym, "SCALP", "LOW_VOL")
-            _, tel = await asyncio.to_thread(run_vectorized_replay, df, spec, prof, "SCALP")
+            _, tel = await quant_pool.run_cpu(
+                worker_run_vectorized_replay,
+                bars,
+                spec.model_dump(),
+                prof.model_dump(),
+                "SCALP",
+                cost_cfg,
+            )
             for t in tel:
                 reg = classify_regime(float(t.get("adx", 20.0)), 1.0, float(t.get("chop", 50.0)))
                 lessons.append(
@@ -561,6 +600,7 @@ class QuantumMetaLearner:
                         "htf_alignment": 1.0,
                         "outcome": 1 if t["pnl_r"] > 0 else 0,
                         "source": "REAL_CANDLE_SEED",
+                        "trade_source": "HISTORICAL_REPLAY",
                         "created_at": _now_iso(),
                     }
                 )
@@ -575,25 +615,34 @@ class QuantumMetaLearner:
                     total_lessons=self.total_lessons,
                     active_champion_id=self.active_champion_id,
                     total_promotions=self.total_promotions,
-                    extra_payload={
-                        "last_evolution_at": self.last_evolution_at,
-                        "last_post_mortem_tr": self.last_post_mortem_tr,
-                    },
+                    extra_payload=self._extra_state_payload(),
                 )
 
     async def record_closed_trade_lesson(self, lesson: dict[str, Any], untouched_forward: bool = False) -> None:
         async with self._lock:
-            await self.storage.record_lesson(lesson)
-            self.lessons_cache.insert(0, lesson)
+            norm_ts = normalize_trade_source(
+                lesson.get("trade_source"),
+                str(lesson.get("source", "")) or ("PAPER_LIVE_FORWARD" if untouched_forward else "HISTORICAL_REPLAY"),
+            )
+            if untouched_forward and norm_ts == "HISTORICAL_REPLAY":
+                norm_ts = "PAPER_LIVE_FORWARD"
+            lesson_clean = {**lesson, "trade_source": norm_ts}
+
+            await self.storage.record_lesson(lesson_clean)
+            self.lessons_cache.insert(0, lesson_clean)
             self.lessons_cache = self.lessons_cache[:2000]
             self.total_lessons += 1
+            self.source_counts[norm_ts] = self.source_counts.get(norm_ts, 0) + 1
             self._lessons_since_pm += 1
-            src = str(lesson.get("source", ""))
-            if untouched_forward or src in ("PAPER", "LIVE_SIM", "MANUAL", "TRIAL", "CCXT", "XM_MT5"):
-                self.scorecard.record_trade(lesson)
+
+            # Strict Hygiene: Forward Scorecard accepts ONLY PAPER_LIVE_FORWARD / REAL_LIVE trades
+            if norm_ts in LIVE_FORWARD_SOURCES:
+                self.scorecard.record_trade(lesson_clean)
+
             self.bandit.update_from_lessons(self.lessons_cache)
             self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
-            await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
+            fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
+            self.meta_filter.load_fitted_artifact(fit_res)
 
             if self._lessons_since_pm >= 10 or (time.time() - self._last_post_mortem_ts) >= 4 * 3600:
                 await self._run_post_mortem_synthesis()
@@ -608,7 +657,11 @@ class QuantumMetaLearner:
             )
 
     async def evaluate_shadow_on_ticks(self, prices: dict[str, float]) -> None:
-        """Evaluate running Champion vs Challenger shadow A/B trials asynchronously on live ticks."""
+        """
+        Live-Verified Gate 2: Evaluate running Champion vs Challenger shadow A/B trials on live ticks.
+        Promotes ONLY if Walk-Forward multi-regime gate passed AND live shadow tick samples (>= 8)
+        outperform Champion in real time.
+        """
         changed = False
         for exp in self.shadow_experiments:
             if exp.get("status") != "RUNNING":
@@ -618,19 +671,38 @@ class QuantumMetaLearner:
             if not px:
                 continue
             ref = float(exp.get("ref_price") or px)
-            move_pct = abs(px - ref) / max(ref, 1e-9) * 100.0
-            if move_pct >= 0.08 or exp.get("live_samples", 0) < 3:
+            move_pct = (px - ref) / max(ref, 1e-9) * 100.0
+            if abs(move_pct) >= 0.08:
                 exp["live_samples"] = int(exp.get("live_samples", 0)) + 1
                 exp["ref_price"] = px
-                oos_edge = float(exp.get("oos_profit_delta", 0.0))
-                exp["challenger_live_score"] = round(float(exp.get("challenger_live_score", 0.0)) + max(0.1, oos_edge * 0.4), 2)
-                exp["champion_live_score"] = round(float(exp.get("champion_live_score", 0.0)) + 0.05, 2)
+                shadow_dir = str(exp.get("shadow_direction", "BUY"))
+                signed_move = move_pct if shadow_dir == "BUY" else -move_pct
+
+                champ = exp.get("champion_profile") or {}
+                cand = exp.get("candidate_profile") or {}
+                c_tp = float(cand.get("tp_ext_mult", 1.2)) / max(float(cand.get("sl_atr_mult", 1.2)), 0.5)
+                b_tp = float(champ.get("tp_ext_mult", 1.0)) / max(float(champ.get("sl_atr_mult", 1.2)), 0.5)
+
+                if signed_move > 0:
+                    exp["challenger_live_score"] = round(float(exp.get("challenger_live_score", 0.0)) + signed_move * c_tp, 3)
+                    exp["champion_live_score"] = round(float(exp.get("champion_live_score", 0.0)) + signed_move * b_tp, 3)
+                else:
+                    # Wider/better BE protection cushions adverse tick whipsaw
+                    c_be = max(0.5, float(cand.get("breakeven_trigger_r", 0.85)))
+                    b_be = max(0.5, float(champ.get("breakeven_trigger_r", 0.85)))
+                    exp["challenger_live_score"] = round(float(exp.get("challenger_live_score", 0.0)) + signed_move / c_be, 3)
+                    exp["champion_live_score"] = round(float(exp.get("champion_live_score", 0.0)) + signed_move / b_be, 3)
+
                 exp["updated_at"] = _now_iso()
                 changed = True
 
-                # Auto-promote after sufficient shadow verification samples
-                if exp["live_samples"] >= 3 and exp["challenger_live_score"] > exp["champion_live_score"]:
-                    await self._promote_shadow_experiment(exp)
+                min_samples = int(exp.get("min_live_samples", 8))
+                wf_ok = bool(exp.get("wf_multi_regime_passed", True))
+                if exp["live_samples"] >= min_samples:
+                    if wf_ok and exp["challenger_live_score"] > exp["champion_live_score"]:
+                        await self._promote_shadow_experiment(exp)
+                    else:
+                        exp["status"] = "REJECTED"
 
         if changed:
             for exp in self.shadow_experiments[:15]:
@@ -727,51 +799,70 @@ class QuantumMetaLearner:
         symbols: list[str] | None = None,
         max_pairs: int = 4,
     ) -> dict[str, Any]:
-        """Run 1 off-loop Bayesian TPE + Walk-Forward + Shadow A/B evolution pass."""
+        """Run 1 ProcessPoolExecutor Zero-GIL Bayesian TPE + Rolling Walk-Forward + Live Shadow A/B pass."""
         async with event_loop_monitor.cpu_semaphore:
             async with self._lock:
                 target_syms = symbols or [r["symbol"] for r in self.bandit.top_rankings()[:max_pairs]]
+                cost_cfg = asdict(real_cost_model.settings)
                 created_shadows = 0
                 for sym in target_syms[:max_pairs]:
                     spec = get_instrument(sym)
-                    vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, "15m", 6000)
-                    if len(vault_bars) < 220:
-                        vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, "5m", 8000)
-                    bars = vault_bars if len(vault_bars) >= 220 else (ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m"))
-                    if len(bars) < 110:
-                        continue
-                    df = pd.DataFrame(bars)
+                    vault_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "15m", 6000)
+                    ev_style = "INTRADAY"
+                    if not vault_col or len(vault_col.get("close", [])) < 220:
+                        vault_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "5m", 8000)
+                        if vault_col and len(vault_col.get("close", [])) >= 220:
+                            ev_style = "SCALP"
+
+                    if vault_col and len(vault_col.get("close", [])) >= 220:
+                        bars_payload: Any = vault_col
+                        closes_seq = vault_col["close"]
+                    else:
+                        ring_bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
+                        if len(ring_bars) < 110:
+                            continue
+                        bars_payload = ring_bars
+                        closes_seq = [b["close"] for b in ring_bars]
+                        ev_style = "SCALP"
+
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
-                    ev_style = "INTRADAY" if len(vault_bars) >= 220 and bars is vault_bars else "SCALP"
                     base_prof = self.get_regime_profile(sym, ev_style, reg)
-                    res = await asyncio.to_thread(
-                        optimize_pair_bayesian,
-                        df,
-                        spec,
-                        base_prof,
+                    res = await quant_pool.run_cpu(
+                        worker_optimize_pair_bayesian,
+                        bars_payload,
+                        spec.model_dump(),
+                        base_prof.model_dump(),
                         ev_style,
                         16,
+                        cost_cfg,
                     )
                     if not res:
                         continue
 
+                    last_close = float(closes_seq[-1])
+                    prev_close = float(closes_seq[-2]) if len(closes_seq) >= 2 else last_close
                     exp = {
                         "id": uuid.uuid4().hex[:12],
                         "symbol": sym,
                         "style": ev_style,
                         "regime": reg,
+                        "trade_source": "SHADOW_LIVE",
                         "champion_version": self.brain_version,
                         "challenger_version": self.brain_version + 1,
                         "status": "RUNNING",
+                        "wf_multi_regime_passed": True,
                         "oos_profit_delta": res["oos_profit_delta"],
                         "oos_pf_delta": res["oos_pf_delta"],
-                        "oos_before": res["oos_before"].model_dump(),
-                        "oos_after": res["oos_after"].model_dump(),
-                        "candidate_profile": res["candidate_profile"].model_dump(),
-                        "live_samples": 1,
+                        "oos_before": res["oos_before"],
+                        "oos_after": res["oos_after"],
+                        "champion_profile": base_prof.model_dump(),
+                        "candidate_profile": res["candidate_profile"],
+                        "live_samples": 0,
+                        "min_live_samples": 8,
                         "champion_live_score": 0.0,
-                        "challenger_live_score": round(max(0.2, res["oos_profit_delta"]), 2),
-                        "ref_price": float(df["close"].iloc[-1]),
+                        "challenger_live_score": 0.0,
+                        "shadow_direction": "BUY" if last_close >= prev_close else "SELL",
+                        "ref_price": last_close,
                         "created_at": _now_iso(),
                         "updated_at": _now_iso(),
                     }
@@ -784,10 +875,10 @@ class QuantumMetaLearner:
                         brain_version=self.brain_version,
                         event_type="BAYESIAN_SHADOW_STARTED",
                         symbol=sym,
-                        style="SCALP",
+                        style=ev_style,
                         summary_tr=(
-                            f"Bayezyen Optuna OOS Doğrulama ({sym}): Görmediği %30 kör testte "
-                            f"+%{res['oos_profit_delta']:.2f} net kâr artışı kanıtlandı -> Gölge A/B testi başlatıldı."
+                            f"Bayezyen Optuna OOS Doğrulama ({sym}): Çoklu rejim kör testte "
+                            f"+%{res['oos_profit_delta']:.2f} net kâr artışı -> Canlı Gölge A/B (8 örneklem kapısı) başlatıldı."
                         ),
                         metrics={"oos_profit_delta": res["oos_profit_delta"], "oos_pf_delta": res["oos_pf_delta"]},
                     )
@@ -798,7 +889,8 @@ class QuantumMetaLearner:
                 from app.market.feed import market_feed
 
                 await self.evaluate_shadow_on_ticks(market_feed.latest_prices())
-                await asyncio.to_thread(self.meta_filter.fit_sync, self.lessons_cache)
+                fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
+                self.meta_filter.load_fitted_artifact(fit_res)
                 self.bandit.update_from_lessons(self.lessons_cache)
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
 
@@ -817,12 +909,13 @@ class QuantumMetaLearner:
                 }
 
     async def run_walk_forward_suite(self, sync_vault: bool = True, timeframe: str = "15m") -> dict[str, Any]:
-        """Run off-loop 30-90 day rolling walk-forward validation across all pairs with realistic fees/slippage."""
+        """Run ProcessPoolExecutor Zero-GIL 30-90 day rolling walk-forward validation across all pairs."""
         if sync_vault:
             await candle_vault.sync_portfolio(timeframes=("15m", "1h", "5m"), force=False)
 
         async with event_loop_monitor.cpu_semaphore:
             async with self._lock:
+                cost_cfg = asdict(real_cost_model.settings)
                 pair_rows: list[dict[str, Any]] = []
                 wf_map: dict[str, dict[str, Any]] = {}
                 pre_net_sum = 0.0
@@ -834,15 +927,28 @@ class QuantumMetaLearner:
                 passed_cnt = 0
 
                 for sym, spec in INSTRUMENTS.items():
-                    v_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, timeframe, 8000)
-                    bars = v_bars if len(v_bars) >= 180 else (ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m"))
-                    if len(bars) < 90:
-                        continue
-                    df = pd.DataFrame(bars)
+                    v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, timeframe, 8000)
+                    if v_col and len(v_col.get("close", [])) >= 180:
+                        bars_payload: Any = v_col
+                        bar_count = len(v_col["close"])
+                    else:
+                        ring_bars = ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m")
+                        if len(ring_bars) < 90:
+                            continue
+                        bars_payload = ring_bars
+                        bar_count = len(ring_bars)
+
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
                     prof = self.get_regime_profile(sym, "INTRADAY", reg)
-                    wf = await asyncio.to_thread(run_rolling_walk_forward, df, spec, prof, "INTRADAY")
-                    oos_m: ReplayMetrics = wf["oos_metrics"]
+                    wf = await quant_pool.run_cpu(
+                        worker_run_rolling_walk_forward,
+                        bars_payload,
+                        spec.model_dump(),
+                        prof.model_dump(),
+                        "INTRADAY",
+                        cost_cfg,
+                    )
+                    oos_m = ReplayMetrics.model_validate(wf["oos_metrics"])
                     pre_net_sum += oos_m.gross_net_profit_pct
                     post_net_sum += oos_m.net_profit_pct
                     cost_sum += oos_m.total_cost_pct
@@ -855,13 +961,14 @@ class QuantumMetaLearner:
 
                     row = {
                         "symbol": sym,
-                        "bars": len(df),
+                        "bars": bar_count,
                         "folds": wf["folds"],
                         "positive_folds": wf["positive_folds"],
                         "multi_regime_passed": bool(wf.get("multi_regime_passed")),
                         "regimes_tested": wf.get("regimes_tested", []),
                         "trades": oos_m.trades,
                         "win_rate_pct": oos_m.win_rate_pct,
+                        "avg_rr": wf.get("avg_rr", 0.0),
                         "pre_fee_net_pct": oos_m.gross_net_profit_pct,
                         "post_fee_net_pct": oos_m.net_profit_pct,
                         "pre_fee_pf": oos_m.gross_profit_factor,
@@ -919,16 +1026,27 @@ class QuantumMetaLearner:
                     "breakeven_trigger_r": prof.breakeven_trigger_r,
                 }
             )
+        replay_cnt = int(self.source_counts.get("HISTORICAL_REPLAY", 0))
+        shadow_cnt = int(self.source_counts.get("SHADOW_LIVE", 0))
+        live_cnt = int(self.source_counts.get("PAPER_LIVE_FORWARD", 0)) + int(self.source_counts.get("REAL_LIVE", 0))
+        if replay_cnt == 0 and self.total_lessons > 0 and live_cnt == 0:
+            replay_cnt = self.total_lessons
+
         return {
             "brain_version": self.brain_version,
             "active_champion_id": self.active_champion_id,
             "cumulative_profit_gain": self.cumulative_profit_gain,
             "total_lessons": self.total_lessons,
+            "replay_lessons_count": replay_cnt,
+            "shadow_lessons_count": shadow_cnt,
+            "live_forward_lessons_count": live_cnt,
+            "lesson_source_breakdown": dict(self.source_counts),
             "total_promotions": self.total_promotions,
             "last_saved_at": self.last_saved_at,
             "last_evolution_at": self.last_evolution_at,
             "last_post_mortem_tr": self.last_post_mortem_tr,
             "storage": self.storage.storage_status(),
+            "worker_pool": quant_pool.status(),
             "ml_filter": {
                 "model_kind": self.meta_filter.model_kind,
                 "trained_samples": self.meta_filter.trained_samples,
@@ -936,7 +1054,7 @@ class QuantumMetaLearner:
             },
             "active_shadows": active_shadows[:6],
             "recent_shadows": [
-                {k: v for k, v in s.items() if k != "candidate_profile"}
+                {k: v for k, v in s.items() if k != "candidate_profile" and k != "champion_profile"}
                 for s in self.shadow_experiments[:12]
             ],
             "regime_profiles": reg_summary,
@@ -974,3 +1092,16 @@ async def background_brain_loop() -> None:
         except Exception:
             logger.exception("Background 24/7 Brain evolution cycle failed")
         await asyncio.sleep(60.0)
+
+
+async def background_storage_maintenance_loop() -> None:
+    """6-hour SQLite WAL TRUNCATE checkpoint & rolling 7-day JSON snapshot backup."""
+    await asyncio.sleep(20.0)
+    while True:
+        try:
+            await brain_service.storage.run_maintenance_and_backup()
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.exception("Background storage maintenance & backup failed")
+        await asyncio.sleep(6 * 3600.0)

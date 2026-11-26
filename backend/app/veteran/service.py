@@ -5,21 +5,24 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
+import time
 from typing import Any
 import uuid
 
+from dataclasses import asdict
+
+from app.brain.cost_model import real_cost_model
+from app.brain.worker_pool import quant_pool, worker_audit_pair_style, worker_run_vectorized_replay
 from app.database import get_setting, ring_store, set_setting
-from app.market.indicators import candles_to_df
 from app.market.instruments import INSTRUMENTS, get_instrument
-from app.veteran.auditor import veteran_auditor
 from app.veteran.models import (
     PairStyleProfile,
+    ReplayMetrics,
     StyleType,
     VeteranCommandReceipt,
     VeteranSnapshot,
     VeteranStateResponse,
 )
-from app.veteran.validator import run_vectorized_replay
 
 logger = logging.getLogger("quantum_edge.veteran")
 
@@ -155,6 +158,7 @@ class VeteranMasterService:
         self.total_audits += 1
         self.last_audit_at = datetime.now(timezone.utc).isoformat()
 
+        cost_cfg = asdict(real_cost_model.settings)
         for sym in target_symbols:
             spec = get_instrument(sym)
             for st in styles:
@@ -164,17 +168,20 @@ class VeteranMasterService:
                 bars = ring_store.get_candles(spec.symbol, tf)
                 if len(bars) < 60:
                     continue
-                df = candles_to_df(bars)
                 current = self.get_profile(spec.symbol, st)
-                next_profile, snap, receipt, _ = await asyncio.to_thread(
-                    veteran_auditor.audit_pair_style,
-                    spec=spec,
-                    style=st.upper(),
-                    profile=current,
-                    df=df,
-                    closed_live_trades=closed_live,
-                    trigger=trigger,
+                out = await quant_pool.run_cpu(
+                    worker_audit_pair_style,
+                    bars,
+                    spec.model_dump(),
+                    st.upper(),
+                    current.model_dump(),
+                    closed_live,
+                    trigger,
+                    cost_cfg,
                 )
+                next_profile = PairStyleProfile.model_validate(out["next_profile"])
+                snap = VeteranSnapshot.model_validate(out["snapshot"]) if out.get("snapshot") else None
+                receipt = VeteranCommandReceipt.model_validate(out["receipt"]) if out.get("receipt") else None
                 if receipt is not None:
                     self.receipts.insert(0, receipt)
                     self.receipts = self.receipts[:80]
@@ -192,7 +199,7 @@ class VeteranMasterService:
         try:
             from app.services.audit_report import write_all_reports
 
-            write_all_reports()
+            await asyncio.to_thread(write_all_reports)
         except Exception:
             pass
         await self._broadcast_update()
@@ -206,6 +213,7 @@ class VeteranMasterService:
         closed_live = self._collect_closed_trades()
         self.total_audits += 1
         self.last_audit_at = datetime.now(timezone.utc).isoformat()
+        cost_cfg = asdict(real_cost_model.settings)
 
         replayed_pairs: list[dict[str, Any]] = []
         new_receipts: list[VeteranCommandReceipt] = []
@@ -222,19 +230,31 @@ class VeteranMasterService:
             bars_5m = ring_store.get_candles(sym, "5m")
             if len(bars_5m) < 60:
                 continue
-            df_5m = candles_to_df(bars_5m)
             base_prof = self.get_profile(sym, "SCALP")
-            before_m, _ = await asyncio.to_thread(run_vectorized_replay, df_5m, spec, base_prof, "SCALP")
-
-            next_prof, snap, receipt, after_m = await asyncio.to_thread(
-                veteran_auditor.audit_pair_style,
-                spec=spec,
-                style="SCALP",
-                profile=base_prof,
-                df=df_5m,
-                closed_live_trades=closed_live,
-                trigger="BLIND_3D_SCALP",
+            before_raw, _ = await quant_pool.run_cpu(
+                worker_run_vectorized_replay,
+                bars_5m,
+                spec.model_dump(),
+                base_prof.model_dump(),
+                "SCALP",
+                cost_cfg,
             )
+            before_m = ReplayMetrics.model_validate(before_raw)
+
+            out = await quant_pool.run_cpu(
+                worker_audit_pair_style,
+                bars_5m,
+                spec.model_dump(),
+                "SCALP",
+                base_prof.model_dump(),
+                closed_live,
+                "BLIND_3D_SCALP",
+                cost_cfg,
+            )
+            next_prof = PairStyleProfile.model_validate(out["next_profile"])
+            snap = VeteranSnapshot.model_validate(out["snapshot"]) if out.get("snapshot") else None
+            receipt = VeteranCommandReceipt.model_validate(out["receipt"]) if out.get("receipt") else None
+            after_m = ReplayMetrics.model_validate(out["after_metrics"])
             if receipt is not None:
                 self.receipts.insert(0, receipt)
                 self.receipts = self.receipts[:80]
@@ -259,7 +279,7 @@ class VeteranMasterService:
             replayed_pairs.append(
                 {
                     "symbol": sym,
-                    "bars": len(df_5m),
+                    "bars": len(bars_5m),
                     "before": before_m.model_dump(),
                     "after": after_m.model_dump(),
                     "fixed": bool(snap is not None),
@@ -288,7 +308,7 @@ class VeteranMasterService:
         try:
             from app.services.audit_report import write_all_reports
 
-            write_all_reports()
+            await asyncio.to_thread(write_all_reports)
         except Exception:
             pass
         await self._broadcast_update()

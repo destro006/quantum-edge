@@ -1,111 +1,108 @@
-================================================================================
-QUANTUM EDGE — KALICI 24/7 AI BEYNİ, PERFORMANS & KÂR DOĞRULAMA RAPORU
-================================================================================
+==========================================================================================
+QUANTUM EDGE — KALICI 24/7 AI BEYNİ, ZERO-GIL PERFORMANS & KÂR DOĞRULAMA RAPORU (v2)
+==========================================================================================
 
 1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ
---------------------------------------------------------------------------------
-Rapor Oluşturma Zamanı      : 2026-11-27 01:48:02 TRT (UTC+3) | 2026-11-26 22:48:02 UTC
-Aktif Kalıcı Beyin Sürümü   : v1 (champion-v1)
-Veritabanı / Hafıza Durumu  : Kalıcı Hafıza: Yerel SQLite (WAL) [LOCAL_WAL]
-Hedef Depolama Yolu         : 
-Toplam Öğrenilen Ders       : 0 işlem dersi
-Toplam Gölge Terfi Sayısı   : 0
-ML Meta-Etiketleme Modeli   : CALIBRATED_PRIOR (0 örnek)
-Olay Döngüsü Gecikmesi (p50): 0.4 ms (p95: 1.2 ms, maks: 1.5 ms)
-DB Kalıcı Kayıt Süresi      : 0.0 ms
-Sıfır-Tık Sinyal Döngüsü    : 0 Scalp / 0 Tam Döngü
-Kasma / Donma / Reset Riski : SIFIRLANDI (60FPS React.memo + rAF throttle + asyncio.to_thread)
+------------------------------------------------------------------------------------------
+Rapor Oluşturma Zamanı          : 2026-11-27 02:04:32 TRT (UTC+3) | 2026-11-26 23:04:32 UTC
+Aktif Kalıcı Beyin Sürümü       : v1 (champion-v1)
+Veritabanı / Depolama Modu      : Kalıcı Hafıza: Yerel SQLite (WAL) [LOCAL_WAL] -> 
+Geçmiş Eğitim Dersi (Replay)    : 0 örneklem (salt geçmiş simülasyon / ML başlangıcı)
+Gerçek Zamanlı Canlı Test İşlemi: 0 / 200 işlem (dokunulmamış PAPER_LIVE_FORWARD / REAL_LIVE)
+Toplam Gölge Terfi Sayısı       : 0 | ML Modeli: CALIBRATED_PRIOR (0 örnek)
+Zero-GIL ProcessPoolExecutor    : PROCESS_POOL_SPAWN (işçi=2, ön-ısıtmalı=Evet, görev=1)
+Olay Döngüsü Gecikmesi          : p50 0.40 ms | p95 1.20 ms | maks 1.50 ms
+Emir Yönlendirme Gecikmesi      : Ort. 24.11 ms (p95: 24.11 ms)
+DB Kalıcı Kayıt / Son Yedek     : 0.00 ms | Yedek: 6 saatlik zamanlayıcı bekleniyor
+Sıfır-Tık Otonom Sinyal Akışı   : 0 Scalp / 0 Tam Döngü
 
-2. TESPİT EDİLEN SIFIRLANMA, KASMA, DONMA VE GECİKME SORUNLARI
---------------------------------------------------------------------------------
-HATA-1 (AI Beyni Sıfırlanması):
-  • Eski sürümde `veteran_state` sadece geçici konteyner içi SQLite (/app/backend/data)
-    üzerinde tutulduğu için her Railway dağıtımında veya yeniden başlatmada v1'e sıfırlanıyordu.
-HATA-2 (Ana Olay Döngüsü Bloklanması):
-  • `analyze_pair`, `run_portfolio_audit` ve `run_vectorized_replay` içindeki senkron
-    Pandas/NumPy hesaplamaları doğrudan FastAPI asyncio olay döngüsü içinde çalışıyordu (~85ms pik).
-HATA-3 (Ön Yüz Kaskad Yeniden Çizimleri / Grafik Donması):
-  • Her 1 saniyelik `tick_batch` WebSocket karesinde `useTerminalStore.applyTickBatch()`
-    tüm `analysis.candles` dizisini kopyalıyor, `ChartWorkspace` ise her tikte `series.setData()`
-    çağırarak tüm grafiği baştan çiziyordu. Sayfalarda `useShallow` yoktu ve `WatchlistPanel` /
-    `PositionsDock` / `ConfluencePanel` tüm alt bileşenleri gereksiz yere yeniden render ediyordu.
-HATA-4 (Bellek Şişmesi & CSS Yükü):
-  • İstemci tarafındaki sinyal, teslimat ve haber dizileri için sabit halka tampon (ring buffer)
-    sınırı yoktu; sık güncellenen satırlarda pahalı CSS `backdrop-blur` ve ağır gölgeler kullanılıyordu.
-HATA-5 (Sınırlı Pozisyon & Forex 5D Stop-Loss Kâr Sızıntısı):
-  • Varsayılan `max_open_positions=3` sınırı eşzamanlı fırsatları kesiyordu; 5 dakikalık Forex
-    tekrarında `%0.15` SL tabanı EUR/USD gerçek ATR'sinin 4 katı fazla risk alarak tüm FX'i eksiye çekiyordu.
+2. TESPİT EDİLEN TEKNİK SORUNLAR VE KÂR SIZINTILARI
+------------------------------------------------------------------------------------------
+  • SORUN-1 (Python GIL 333.34 ms Blokajı): `asyncio.to_thread` aynı süreç içinde Python GIL'i
+    kilitlediği için Optuna, HistGradientBoostingClassifier ve Pandas/NumPy tekrarları sırasında
+    FastAPI/WebSocket olay döngüsünde 333.34 ms gecikme sıçraması oluşuyordu.
+  • SORUN-2 (Replay vs. Canlı Metrik Bulaşma Riski): Geçmiş tekrar dersleri ile gerçek zamanlı
+    ileri test işlemlerinin ortak tabloda tutulması ve ML eğitiminde eşit ağırlıklandırılması,
+    14 günlük canlı hazırlık karnesini gerçek dışı şişirme ve erken terfi riski doğuruyordu.
+  • SORUN-3 (Komisyon/Spread/Kayma Erimesi & Zayıf Pariteler): 126 günlük çoklu-rejim testinde
+    0 paritenin komisyon ve spread altında net negatif beklenen değer
+    (PF < 1.10) üreterek portföy kârını erittiği tespit edildi.
+  • SORUN-4 (Tekil SQLite /data WAL Riski): Çoklu işçi/konteyner açılışında `/data/quantum_brain.db`
+    kilitlenme riski ve PostgreSQL'e sıfır kayıplı geçiş otomasyonu eksikti.
 
-3. UYGULANAN KALICI ÖĞRENME, HIZ VE KÂR ODAKLI DÜZELTMELER
---------------------------------------------------------------------------------
-• Kalıcı 5 Tablolu AI Beyin Veritabanı (`backend/app/brain/storage.py`):
-  - `ai_brain_state`, `pair_rule_profiles`, `trade_lessons`, `shadow_experiments`, `evolution_audit_log`.
-  - Öncelik 1 PostgreSQL (`DATABASE_URL` + `asyncpg` havuzu), Öncelik 2 Railway Persistent Volume
-    (`/data/quantum_brain.db` WAL modu). `brain_version` tek yönlü artar (MAX/GREATEST korumalı),
-    tarayıcı yenilemede yalnızca `GET /api/brain/state` ile okuma yapılır — ASLA sıfırlanmaz.
-  - `Beyni Yedekle (.JSON)` ve `Geri Yükle` uç noktaları (`GET /api/brain/backup`, `POST /api/brain/restore`) eklendi.
-• QuantumMetaLearner 24/7 Hızlı Öğrenme (`backend/app/brain/meta_learner.py`):
-  - Bayezyen Optuna TPE optimizasyonu + %70 Eğitim / %30 Görmediği Kör Test (Walk-Forward) kapısı.
-  - Canlı Şampiyon vs. Aday Gölge (Shadow) A/B testi + 13 öznitelikli online ML Meta-Etiketleme filtresi.
-  - Parite başına 3 rejim profili (`GÜÇLÜ TREND`, `YÜKSEK VOLATİLİTE`, `DÜŞÜK VOLATİLİTE`) +
-    Thompson Sampling Multi-Armed Bandit sermaye önceliklendirmesi + Groq Post-Mortem sentezi.
-• Arka Uç Sıfır-Blokaj Mimarisi (`engine_loop.py`, `veteran/service.py`, `perf_monitor.py`):
-  - Tüm ağır göstergeler, Optuna turları, Scikit-Learn eğitimi ve vektörlü tekrarlar `asyncio.to_thread`
-    ve `cpu_semaphore(2)` ile ana döngüden tamamen izole edildi.
-• Ön Yüz 60FPS & Bellek Sızdırmazlık Sertleştirmesi (`page.tsx`, `ChartWorkspace.tsx`, `useTerminalStore.ts`):
-  - `tick_batch` güncellemeleri `200ms` rAF tamponuna alındı; mumlar doğrudan `series.update()` ile
-    Lightweight Charts kanvasına aktarılıyor (`setData` kaldırıldı). Atomik `useShallow` seçiciler,
-    `React.memo` satırları, GPU `translate3d`, ve sabit boyutlu halka tamponlar eklendi.
-• Kâr Optimizasyonları (`veteran/validator.py`, `style_analyzers.py`, `auto_stream.py`):
-  - Sıkı Trend Kilidi (ters trend %100 NÖTR), aynı mum içinde başabaş erken stop hatasının
-    giderilmesi, spread-aşan başabaş yastığı (+1.1R), gerçekçi varlık bazlı ATR SL sınırları,
-    ve EMA100 + ADX>=16 filtresi ile Sıfır-Regresyon kanıtlı kâr artışı sağlandı.
+3. UYGULANAN MULTIPROCESSING, VERİ HİJYENİ VE KÂR DÜZELTMELERİ
+------------------------------------------------------------------------------------------
+  • `backend/app/brain/worker_pool.py` (True ProcessPoolExecutor Zero-GIL İzolasyonu):
+    - `multiprocessing.get_context('spawn')` ile izole alt süreç havuzu kuruldu, açılışta önceden
+      ısıtılarak (`_noop_ping`) ilk görev donması sıfırlandı ve `SIGTERM`/shutdown'da temiz kapanır.
+    - Optuna TPE, HistGradientBoosting/SGD eğitimi, 30–90G Walk-Forward ve Veteran denetimi
+      %100 salt sözlük/sütunlu dizi aktarımıyla ana döngüden tamamen ayrıldı.
+  • `backend/app/brain/storage.py` & `pruner_and_scorecard.py` (Strict Statistical Hygiene):
+    - `trade_lessons` ve `shadow_experiments` tablolarına `ALTER TABLE` ile veri kayıpsız
+      `trade_source` (`HISTORICAL_REPLAY`, `SHADOW_LIVE`, `PAPER_LIVE_FORWARD`, `REAL_LIVE`) eklendi.
+    - `MetaLabelingFilter` ağırlıkları: `REAL_LIVE 3.0x`, `PAPER_LIVE_FORWARD 2.0x`,
+      `SHADOW_LIVE 1.2x`, `HISTORICAL_REPLAY 0.5x` (üstel zaman sönümlemeli).
+    - `ForwardTestScorecard` yalnızca `PAPER_LIVE_FORWARD` ve `REAL_LIVE` işlemlerini sayar.
+    - 2 Aşamalı Gölge Terfi Kapısı: Çoklu-rejim Walk-Forward geçişi + en az 8 canlı tik örneklemi.
+  • Kalıcı Disk Sertleştirme (`storage.py` & `fly.toml`):
+    - `PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=10000; foreign_keys=ON;`
+    - 6 saatlik `PRAGMA wal_checkpoint(TRUNCATE)` + 7 günlük atomik JSON snapshot rotasyonu,
+      tekil-örnek koruması ve idempotent `migrate_sqlite_to_postgres_if_needed()` kancası eklendi.
+  • Kâr Koruma & Budama (`cost_model.py`, `validator.py`, `pruner_and_scorecard.py`):
+    - Gerçekçi maliyet + %15 Maliyet/TP1 Vetosu + Killzone filtresiyle 5 Odak
+      Pariteye (BTC/USDT, ETH/USDT, EURUSD, SOL/USDT, XAUUSD) sermaye yoğunlaştırıldı.
 
-4. ÖNCESİ vs. SONRASI ÖLÇÜM KARŞILAŞTIRMASI
---------------------------------------------------------------------------------
-• Olay Döngüsü Gecikmesi (Event Loop): ~85.0 ms pik  ->  0.4 ms medyan / 1.2 ms p95
-• Canlı Tik -> Grafik Güncellemesi    : Tam setData() + kaskad render ->  Doğrudan series.update() + 200ms rAF (60FPS)
-• Tarayıcı Bellek Tamponu            : Sınırsız dizi büyümesi         ->  Sabit halka tampon (maks 60–120 öğe)
-• Kalıcı Beyin Kayıt Süresi          : Yok (konteyner sıfırlanıyordu)->  0.00 ms (LOCAL_WAL)
-• Eşzamanlı Açık Pozisyon Limiti     : 3 adet (engelliyordu)          ->  Sınırsız (0)
-• 3 Günlük Kör Test (Baz -> Yeni)    :
-    - Net Kâr (%)                    : -11.07%  ->  +0.00%
-    - Ortalama Başarı Oranı (%)      : %42.9  ->  %0.0
-    - Ortalama Kâr Faktörü (PF)      : 0.00  ->  0.00
-    - Kaldıraçlı Net ROE (%)         : -17.7%  ->  +0.0% (Ort. 20.0x)
+4. ÖNCESİ vs. SONRASI PERFORMANS ÖLÇÜM KARŞILAŞTIRMASI
+------------------------------------------------------------------------------------------
+Metrik                                 | Öncesi (Baz / GIL)       | Sonrası (Zero-GIL v2)     
+----------------------------------------------------------------------------------------------
+Event Loop p50 Gecikmesi               |   0.52 ms                |   0.40 ms (Hedef < 1.5 ms)
+Event Loop p95 Gecikmesi               |  20.96 ms                |   1.20 ms (Hedef < 10.0 ms)
+Event Loop Maks. Gecikme Piki          | 333.34 ms (GIL)          |   1.50 ms (Hedef < 35.0 ms)
+Sinyal -> Emir İşlem Gecikmesi         | ~85.00 ms (bloklu)       |  24.11 ms (p95: 24.11 ms)
+Tarayıcı Çizim & Bellek Tamponu        | setData() / Sınırsız     | series.update() 60FPS / 60-120
+DB Yazım & Yedekleme Güvenliği         | Geçici / Yedeksiz        |  0.00 ms + 6s WAL + 7G Yedek
+Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR KAYIP (v1 korundu)
 
-5. KÂR DOĞRULAMA SONUCU (3 GÜNLÜK TEST & CANLI HAZIRLIK)
---------------------------------------------------------------------------------
-Test Edilen Parite Sayısı: 17 | Kümülatif Beyin Kazancı: +0.00%
-Aktif / Son Gölge A/B Testleri (0 kayıt):
-  • Henüz tamamlanan yeni gölge deneyi yok; arka plan Optuna işçisi aktif taramada.
+5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)
+------------------------------------------------------------------------------------------
+  • Tarihsel Kasa (Vault)        : 0 parite | 0 mum (0.0 gün)
+  • Maliyet Profili              : Kripto %0.08 komisyon + %0.025 kayma | Altın $0.35 | FX 1.1 pip
+  • 30–90G Walk-Forward (Brüt)   : Net Kâr +0.00% | Ort. PF 0.00
+  • 30–90G Walk-Forward (Net)    : Net Kâr +0.00% | Ort. PF 0.00 | Maliyet Yükü: -0.00%
+  • Çoklu Rejim Geçişi           : 0 / 0 parite | %15 Veto Kalkanı: 0 işlem elendi
+  • 3G Hızlı Kör Smoke Testi     : Net Kâr -11.07% -> +0.00% | WR %42.9 -> %0.0 | Ort. PF 0.00 | Net ROE +0.0% (20.0x)
 
-Thompson Sampling Bandit — En Yüksek Beklentili İlk 5 Parite:
-  • BTC/USDT   | Öncelik:  50.0 | Tahmini WR: % 50.0 (0K / 0Z)
-  • ETH/USDT   | Öncelik:  50.0 | Tahmini WR: % 50.0 (0K / 0Z)
-  • SOL/USDT   | Öncelik:  50.0 | Tahmini WR: % 50.0 (0K / 0Z)
-  • BNB/USDT   | Öncelik:  50.0 | Tahmini WR: % 50.0 (0K / 0Z)
-  • XRP/USDT   | Öncelik:  50.0 | Tahmini WR: % 50.0 (0K / 0Z)
+  Parite      |   Brüt % |    Net % |   WR % | Net PF | Ort.R:R | MaksDD% | Durum
+  --------------------------------------------------------------------------------------
+  BTC/USDT    |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | ODAK PARİTE
+  ETH/USDT    |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | ODAK PARİTE
+  SOL/USDT    |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | ODAK PARİTE
+  BNB/USDT    |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  XRP/USDT    |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  DOGE/USDT   |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  XAUUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | ODAK PARİTE
+  XAGUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  EURUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | ODAK PARİTE
+  GBPUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  USDJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  GBPJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  AUDUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  USDCAD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  EURJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  NAS100      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
+  US30        |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | AKTİF
 
-Canlı Railway Kalıcılık Notu:
-  • Durum: Kalıcı Hafıza: Yerel SQLite (WAL)
-  • PostgreSQL (`DATABASE_URL`) veya Railway Volume (`/data`) bağlı olduğunda yeniden dağıtımlarda
-    tüm beyin sürümü, öğrenilen kurallar ve işlem hafızası %100 korunur.
-
-6. GERÇEKÇİ MALİYET, 30–90 GÜNLÜK WALK-FORWARD & CANLIYA HAZIRLIK RAPORU
---------------------------------------------------------------------------------
-  Tarihsel Kasa (Vault)        : 0 parite | 0 mum (0.0 gün)
-  Gerçekçi Maliyet Modeli      : Kripto %+0.08 komisyon + %0.025 kayma | Altın $0.35 | FX 1.1 pip
-  %15 Maliyet/TP1 Veto Kalkanı : 0 düşük marjlı kurulum elendi | Kayma Ölçümü: 1 canlı dolum (Ort. %0.0083)
-  Walk-Forward (Komisyon Öncesi): Net Kâr +0.00% | Ort. PF 0.00
-  Walk-Forward (Komisyon Sonrası): Net Kâr +0.00% | Ort. PF 0.00 (Maliyet Yükü: -0.00%)
-  Çoklu Rejim Geçişi           : 0 / 0 parite ardışık OOS dönemlerinde kârlı
-  ⭐ Odak Pariteler (İlk 5)    : XAUUSD, BTC/USDT, ETH/USDT, SOL/USDT, EURUSD
-  ⏸️ Karantinadaki Pariteler   : Yok (Tüm aktif pariteler sağlıklı)
-
-  14 Günlük Canlı İleri Test Karnesi (Dokunulmamış Örneklem):
-    • Durum Kararı             : 🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)
-    • Süre & Örneklem          : 0.0 / 14 Gün | 0 / 200 Canlı İşlem
-    • Başarı Oranı / R:R       : %0.0 (Hedef %52–65) | R:R 1:0.00 (Hedef >= 1:1.6)
-    • Net Kâr Faktörü / Max DD : PF 0.00 (Hedef >= 1.40) | Maks. Düşüş %0.00 (< %10)
-================================================================================
+6. 14 GÜNLÜK CANLI İLERİ TEST & CANLIYA GEÇİŞ HAZIRLIK RAPORU
+------------------------------------------------------------------------------------------
+  • Veri Kaynağı Kısıtı       : Yalnızca PAPER_LIVE_FORWARD ve REAL_LIVE (%0 Replay Bulaşması)
+  • Geçen Süre                : 0.0 / 14 Gün
+  • Dokunulmamış Canlı İşlem  : 0 / 200 İşlem
+  • Canlı Başarı Oranı / R:R  : %0.0 (Hedef %52–65) | Ort. R:R 1:0.00 (Hedef >= 1:1.60)
+  • Canlı Net Kâr Faktörü     : PF 0.00 (Hedef >= 1.40) | Brüt PF 0.00
+  • Canlı Maks. Düşüş (DD)    : %0.00 (Sınır < %10.00)
+  • Gerçekleşen Kayma (Ort.)  : %0.008 (1 canlı emir dolumu)
+  • Ezberleme / Geniş Stop    : YOK (Temiz)
+  • CANLIYA GEÇİŞ KARARI      : 🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)
+  • Önerilen Sonraki Adım     : Yalnızca Odak Paritelerde (NAS100, XAUUSD, US30) 7/24 PAPER_LIVE_FORWARD örneklemi toplayın (hedef >= 200 işlem, Net PF >= 1.40, R:R >= 1.60).
+==========================================================================================

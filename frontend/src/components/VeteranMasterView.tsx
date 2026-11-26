@@ -246,7 +246,14 @@ export function VeteranMasterView() {
         </div>
       </div>
 
-      {/* Persistent Brain Telemetry Strip */}
+      {/* Multi-Instance Warning Banner for VOLUME_WAL without PostgreSQL */}
+      {storage?.multi_instance_warning_tr && (
+        <div className="p-3 rounded bg-short/15 border border-short/40 text-short text-xs font-medium">
+          {storage.multi_instance_warning_tr}
+        </div>
+      )}
+
+      {/* Persistent Brain Telemetry Strip (Strict Statistical Hygiene Split) */}
       <div className="p-3 rounded bg-panel border border-hairline flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums">
         <div className="flex flex-wrap items-center gap-4">
           <span>
@@ -254,12 +261,18 @@ export function VeteranMasterView() {
             <strong className="text-gold">v{brainState?.brain_version ?? 1} (Kalıcı Kayıtlı)</strong>
           </span>
           <span>
-            <span className="text-muted font-sans">{isTr ? "Öğrenilen İşlem:" : "Lessons:"}</span>{" "}
-            <strong className="text-ink">{brainState?.total_lessons ?? 0}</strong>
+            <span className="text-muted font-sans">{isTr ? "Geçmiş Eğitim Dersi (Replay):" : "Replay Lessons:"}</span>{" "}
+            <strong className="text-ink">{brainState?.replay_lessons_count ?? brainState?.total_lessons ?? 0}</strong>
+          </span>
+          <span>
+            <span className="text-muted font-sans">{isTr ? "Gerçek Zamanlı Canlı Test İşlemi:" : "Live Forward Test:"}</span>{" "}
+            <strong className="text-long">
+              {scorecard?.total_trades ?? 0} / {scorecard?.target_trades ?? 200}
+            </strong>
           </span>
           <span>
             <span className="text-muted font-sans">{isTr ? "Aktif Gölge Testi:" : "Active Shadows:"}</span>{" "}
-            <strong className="text-long">{activeShadows.length}</strong>
+            <strong className="text-gold">{activeShadows.length}</strong>
           </span>
           <span>
             <span className="text-muted font-sans">{isTr ? "ML Model:" : "ML Filter:"}</span>{" "}
@@ -268,11 +281,18 @@ export function VeteranMasterView() {
             </strong>
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">
+          <span className="px-1.5 py-0.5 rounded bg-long/10 border border-long/30 text-long font-mono">
+            Zero-GIL ProcessPool
+          </span>
           <span className="inline-flex items-center gap-1">
             <Cpu className="w-3.5 h-3.5 text-long" />
             <span>
-              Event Loop: <strong className="text-long">{perfMetrics?.event_loop.p50_lag_ms ?? 0.5} ms</strong>
+              Event Loop:{" "}
+              <strong className="text-long">
+                {perfMetrics?.event_loop.p50_lag_ms ?? 0.5} / {perfMetrics?.event_loop.p95_lag_ms ?? 1.5} /{" "}
+                {perfMetrics?.event_loop.max_lag_ms ?? 5.0} ms
+              </strong>
             </span>
           </span>
           <span>
@@ -476,7 +496,7 @@ export function VeteranMasterView() {
             ) : (
               <div className="space-y-2">
                 {brainState.recent_shadows.slice(0, 4).map((sh) => {
-                  const pct = Math.min(100, Math.round((sh.live_samples / 3) * 100));
+                  const pct = Math.min(100, Math.round((sh.live_samples / Math.max(1, sh.min_live_samples ?? 8)) * 100));
                   return (
                     <div key={sh.id} className="p-2.5 rounded bg-canvas border border-hairline space-y-1.5 text-xs">
                       <div className="flex items-center justify-between gap-2">

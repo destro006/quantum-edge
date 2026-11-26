@@ -14,6 +14,9 @@ primary_region = "fra"
   DATA_DIR = "/data"
   DATABASE_PATH = "/data/quantum_edge.db"
   ALLOWED_ORIGINS = "*"
+  # Single-instance guardrail for /data SQLite WAL volume (scale >1 only after attaching PostgreSQL DATABASE_URL)
+  WEB_CONCURRENCY = "1"
+  QUANT_WORKERS = "1"
 
 [mounts]
   source = "quantum_brain_data"

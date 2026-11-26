@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
+import math
 import os
 from pathlib import Path
+import sqlite3
 import time
 from typing import Any
 import uuid
@@ -21,6 +23,50 @@ except ImportError:
     asyncpg = None
 
 logger = logging.getLogger("quantum_edge.brain.storage")
+
+TRADE_SOURCES = ("HISTORICAL_REPLAY", "SHADOW_LIVE", "PAPER_LIVE_FORWARD", "REAL_LIVE")
+LIVE_FORWARD_SOURCES = ("PAPER_LIVE_FORWARD", "REAL_LIVE")
+TRADE_SOURCE_WEIGHTS: dict[str, float] = {
+    "REAL_LIVE": 3.0,
+    "PAPER_LIVE_FORWARD": 2.0,
+    "SHADOW_LIVE": 1.2,
+    "HISTORICAL_REPLAY": 0.5,
+}
+
+
+def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str | None = None) -> str:
+    """Map legacy or broker-specific source strings into strict 4-way TradeSource enum."""
+    ts = (raw_trade_source or "").strip().upper()
+    if ts in TRADE_SOURCES:
+        return ts
+    src = (raw_source or "").strip().upper()
+    if src in TRADE_SOURCES:
+        return src
+    if src in ("SHADOW", "SHADOW_LIVE", "SHADOW_AB"):
+        return "SHADOW_LIVE"
+    if src in ("CCXT", "XM_MT5", "MT5", "LIVE", "BINANCE", "REAL", "REAL_LIVE"):
+        return "REAL_LIVE"
+    if src in ("PAPER", "LIVE_SIM", "SIM_MANUAL", "SIM_TRIAL", "MANUAL", "TRIAL", "PAPER_LIVE_FORWARD"):
+        return "PAPER_LIVE_FORWARD"
+    return "HISTORICAL_REPLAY"
+
+
+def compute_lesson_weight(lesson: dict[str, Any], now_ts: float | None = None) -> float:
+    """Compute ML sample weight by source priority + exponential time-decay on older replay lessons."""
+    ts = normalize_trade_source(lesson.get("trade_source"), lesson.get("source"))
+    base_w = TRADE_SOURCE_WEIGHTS.get(ts, 0.5)
+    if ts != "HISTORICAL_REPLAY":
+        return base_w
+    now = now_ts if now_ts is not None else time.time()
+    created_raw = lesson.get("created_at")
+    if isinstance(created_raw, str) and created_raw:
+        try:
+            dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+            age_days = max(0.0, (now - dt.timestamp()) / 86400.0)
+            return max(0.15, round(base_w * math.exp(-age_days / 30.0), 4))
+        except Exception:
+            pass
+    return base_w
 
 
 def _now_iso() -> str:
@@ -74,6 +120,7 @@ CREATE TABLE IF NOT EXISTS trade_lessons (
     htf_alignment DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     outcome INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'REPLAY',
+    trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY',
     created_at TEXT NOT NULL
 );
 
@@ -85,6 +132,7 @@ CREATE TABLE IF NOT EXISTS shadow_experiments (
     champion_version INTEGER NOT NULL DEFAULT 1,
     challenger_version INTEGER NOT NULL DEFAULT 2,
     status TEXT NOT NULL DEFAULT 'RUNNING',
+    trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE',
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -99,6 +147,12 @@ CREATE TABLE IF NOT EXISTS evolution_audit_log (
     summary_tr TEXT NOT NULL,
     metrics_json TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS brain_migrations (
+    key TEXT PRIMARY KEY,
+    completed_at TEXT NOT NULL,
+    details_json TEXT NOT NULL
 );
 """
 
@@ -150,6 +204,7 @@ CREATE TABLE IF NOT EXISTS trade_lessons (
     htf_alignment REAL NOT NULL DEFAULT 1.0,
     outcome INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'REPLAY',
+    trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY',
     created_at TEXT NOT NULL
 );
 
@@ -161,6 +216,7 @@ CREATE TABLE IF NOT EXISTS shadow_experiments (
     champion_version INTEGER NOT NULL DEFAULT 1,
     challenger_version INTEGER NOT NULL DEFAULT 2,
     status TEXT NOT NULL DEFAULT 'RUNNING',
+    trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE',
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -176,6 +232,12 @@ CREATE TABLE IF NOT EXISTS evolution_audit_log (
     metrics_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS brain_migrations (
+    key TEXT PRIMARY KEY,
+    completed_at TEXT NOT NULL,
+    details_json TEXT NOT NULL
+);
 """
 
 
@@ -183,7 +245,7 @@ class BrainStorage:
     """
     Zero-reset persistent storage for AI Brain state, regime profiles, trade lessons,
     Champion vs Challenger shadow experiments, and evolution audit logs.
-    Supports PostgreSQL (via `DATABASE_URL` + `asyncpg`) and SQLite WAL (`quantum_brain.db`).
+    Supports PostgreSQL (via `DATABASE_URL` + `asyncpg`) and hardened SQLite WAL (`quantum_brain.db`).
     """
 
     def __init__(self, db_path: str | None = None, database_url: str | None = None) -> None:
@@ -196,6 +258,10 @@ class BrainStorage:
         self.status_label_tr: str = "Kalıcı Hafıza: Yerel SQLite (WAL)"
         self.last_save_ms: float = 0.0
         self.last_error: str = ""
+        self.last_backup_at: str | None = None
+        self.last_backup_path: str = ""
+        self.backups_retained: int = 0
+        self.multi_instance_warning_tr: str = ""
 
     def _effective_url(self) -> str:
         if self._explicit_db_url is not None:
@@ -207,17 +273,101 @@ class BrainStorage:
             return self._explicit_db_path
         return settings.brain_db_path
 
+    def _backup_dir(self) -> Path:
+        if self._explicit_db_path:
+            return Path(self._explicit_db_path).parent / "backups"
+        if self._sqlite_path:
+            return Path(self._sqlite_path).parent / "backups"
+        return settings.resolved_data_dir / "backups"
+
+    @staticmethod
+    def _detect_multi_instance() -> int:
+        highest = 1
+        for key in (
+            "RAILWAY_REPLICA_COUNT",
+            "FLY_MACHINES_COUNT",
+            "WEB_CONCURRENCY",
+            "UVICORN_WORKERS",
+            "REPLICA_COUNT",
+        ):
+            raw = os.environ.get(key, "").strip()
+            if not raw:
+                continue
+            try:
+                highest = max(highest, int(raw))
+            except ValueError:
+                pass
+        return highest
+
+    async def _run_pg_migrations(self) -> None:
+        if self._pool is None:
+            return
+        async with self._pool.acquire() as conn:
+            await conn.execute(PG_DDL)
+            await conn.execute(
+                "ALTER TABLE trade_lessons ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY';"
+            )
+            await conn.execute(
+                "ALTER TABLE shadow_experiments ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
+            )
+            await conn.execute(
+                """
+                UPDATE trade_lessons
+                SET trade_source = CASE
+                    WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
+                    WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'SIM_MANUAL', 'SIM_TRIAL', 'MANUAL', 'TRIAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                    WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE') THEN 'SHADOW_LIVE'
+                    ELSE 'HISTORICAL_REPLAY'
+                END
+                WHERE trade_source IS NULL OR trade_source = '' OR (
+                    trade_source = 'HISTORICAL_REPLAY'
+                    AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
+                )
+                """
+            )
+
+    async def _run_sqlite_migrations(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute("PRAGMA table_info(trade_lessons);")
+        cols = {str(r[1]) for r in await cur.fetchall()}
+        if "trade_source" not in cols:
+            await conn.execute(
+                "ALTER TABLE trade_lessons ADD COLUMN trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY';"
+            )
+        await conn.execute(
+            """
+            UPDATE trade_lessons
+            SET trade_source = CASE
+                WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
+                WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'SIM_MANUAL', 'SIM_TRIAL', 'MANUAL', 'TRIAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE') THEN 'SHADOW_LIVE'
+                ELSE 'HISTORICAL_REPLAY'
+            END
+            WHERE trade_source IS NULL OR trade_source = '' OR (
+                trade_source = 'HISTORICAL_REPLAY'
+                AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
+            )
+            """
+        )
+
+        cur_s = await conn.execute("PRAGMA table_info(shadow_experiments);")
+        s_cols = {str(r[1]) for r in await cur_s.fetchall()}
+        if "trade_source" not in s_cols:
+            await conn.execute(
+                "ALTER TABLE shadow_experiments ADD COLUMN trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
+            )
+
     async def init(self) -> None:
         db_url = self._effective_url()
+        self.multi_instance_warning_tr = ""
         if db_url.startswith("postgres") and asyncpg is not None:
             try:
                 self._pool = await asyncpg.create_pool(db_url, min_size=1, max_size=6, timeout=8.0)
-                async with self._pool.acquire() as conn:
-                    await conn.execute(PG_DDL)
+                await self._run_pg_migrations()
                 self.backend_type = "POSTGRESQL"
                 self.is_persistent = True
                 self.status_label_tr = "Kalıcı Hafıza: PostgreSQL Bağlı"
                 self.last_error = ""
+                await self.migrate_sqlite_to_postgres_if_needed()
                 return
             except Exception as exc:
                 self.last_error = f"PostgreSQL init fallback: {exc}"
@@ -229,8 +379,10 @@ class BrainStorage:
         async with aiosqlite.connect(self._sqlite_path) as conn:
             await conn.execute("PRAGMA journal_mode=WAL;")
             await conn.execute("PRAGMA synchronous=NORMAL;")
-            await conn.execute("PRAGMA busy_timeout=5000;")
+            await conn.execute("PRAGMA busy_timeout=10000;")
+            await conn.execute("PRAGMA foreign_keys=ON;")
             await conn.executescript(SQLITE_DDL)
+            await self._run_sqlite_migrations(conn)
             await conn.commit()
 
         has_data_dir = bool((settings.data_dir or os.environ.get("DATA_DIR", "")).strip())
@@ -248,6 +400,14 @@ class BrainStorage:
             self.is_persistent = True
             self.status_label_tr = "Kalıcı Hafıza: Yerel SQLite (WAL)"
 
+        replicas = self._detect_multi_instance()
+        if replicas > 1:
+            self.multi_instance_warning_tr = (
+                f"⚠️ Çoklu Örnek Uyarısı ({replicas} işçi/kopya algılandı): Tekil SQLite (/data WAL) üzerinde "
+                "yarış durumunu önlemek için PostgreSQL (DATABASE_URL) ekleyin veya örnek sayısını 1'de tutun."
+            )
+            logger.warning(self.multi_instance_warning_tr)
+
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.close()
@@ -258,7 +418,8 @@ class BrainStorage:
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute("PRAGMA busy_timeout=5000;")
+        await conn.execute("PRAGMA busy_timeout=10000;")
+        await conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
     def storage_status(self) -> dict[str, Any]:
@@ -269,6 +430,9 @@ class BrainStorage:
             "db_target": "PostgreSQL (DATABASE_URL)" if self._pool is not None else self._sqlite_path,
             "last_save_ms": round(self.last_save_ms, 2),
             "last_error": self.last_error,
+            "last_backup_at": self.last_backup_at,
+            "backups_retained": self.backups_retained,
+            "multi_instance_warning_tr": self.multi_instance_warning_tr,
         }
 
     # ------------------------------------------------------------------ Brain State (monotonic version)
@@ -475,13 +639,15 @@ class BrainStorage:
         finally:
             await conn.close()
 
-    # ------------------------------------------------------------------ Trade Lessons (ML Memory)
+    # ------------------------------------------------------------------ Trade Lessons (ML Memory + Source Hygiene)
     async def record_lessons_batch(self, lessons: list[dict[str, Any]]) -> int:
         if not lessons:
             return 0
         t0 = time.perf_counter()
         tuples = []
         for lsn in lessons:
+            src_str = str(lsn.get("source", "REPLAY"))
+            t_source = normalize_trade_source(lsn.get("trade_source"), src_str)
             tuples.append(
                 (
                     str(lsn.get("id") or uuid.uuid4()),
@@ -506,7 +672,8 @@ class BrainStorage:
                     int(lsn.get("utc_hour", 12)),
                     float(lsn.get("htf_alignment", 1.0)),
                     int(lsn.get("outcome", 1 if float(lsn.get("pnl_r", 0.0)) > 0 else 0)),
-                    str(lsn.get("source", "REPLAY")),
+                    src_str,
+                    t_source,
                     str(lsn.get("created_at") or _now_iso()),
                 )
             )
@@ -518,8 +685,8 @@ class BrainStorage:
                     INSERT INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
                         mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
-                        news_sentiment, utc_hour, htf_alignment, outcome, source, created_at
-                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     tuples,
@@ -532,8 +699,8 @@ class BrainStorage:
                     INSERT OR IGNORE INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
                         mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
-                        news_sentiment, utc_hour, htf_alignment, outcome, source, created_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     tuples,
                 )
@@ -553,7 +720,12 @@ class BrainStorage:
                     "SELECT * FROM trade_lessons ORDER BY created_at DESC LIMIT $1",
                     int(limit),
                 )
-                return [dict(r) for r in rows]
+                out = []
+                for r in rows:
+                    d = dict(r)
+                    d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
+                    out.append(d)
+                return out
         conn = await self._sqlite_conn()
         try:
             cur = await conn.execute(
@@ -561,23 +733,55 @@ class BrainStorage:
                 (int(limit),),
             )
             rows = await cur.fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
+                out.append(d)
+            return out
+        finally:
+            await conn.close()
+
+    async def count_lessons_by_source(self) -> dict[str, int]:
+        counts: dict[str, int] = {k: 0 for k in TRADE_SOURCES}
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT trade_source, COUNT(*) AS cnt FROM trade_lessons GROUP BY trade_source"
+                )
+                for r in rows:
+                    key = normalize_trade_source(str(r["trade_source"]))
+                    counts[key] = counts.get(key, 0) + int(r["cnt"])
+                return counts
+
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                "SELECT trade_source, COUNT(*) AS cnt FROM trade_lessons GROUP BY trade_source"
+            )
+            rows = await cur.fetchall()
+            for r in rows:
+                key = normalize_trade_source(str(r["trade_source"]))
+                counts[key] = counts.get(key, 0) + int(r["cnt"])
+            return counts
         finally:
             await conn.close()
 
     # ------------------------------------------------------------------ Shadow A/B Experiments
     async def upsert_shadow_experiment(self, exp: dict[str, Any]) -> None:
         now_iso = _now_iso()
-        p_json = json.dumps(exp)
+        t_source = normalize_trade_source(exp.get("trade_source"), "SHADOW_LIVE")
+        p_json = json.dumps({**exp, "trade_source": t_source})
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
                     """
                     INSERT INTO shadow_experiments
-                        (id, symbol, style, regime, champion_version, challenger_version, status, payload_json, created_at, updated_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                        (id, symbol, style, regime, champion_version, challenger_version, status, trade_source, payload_json, created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                     ON CONFLICT (id) DO UPDATE SET
                         status = EXCLUDED.status,
+                        trade_source = EXCLUDED.trade_source,
                         payload_json = EXCLUDED.payload_json,
                         updated_at = EXCLUDED.updated_at
                     """,
@@ -588,6 +792,7 @@ class BrainStorage:
                     int(exp["champion_version"]),
                     int(exp["challenger_version"]),
                     str(exp["status"]),
+                    t_source,
                     p_json,
                     str(exp.get("created_at") or now_iso),
                     now_iso,
@@ -598,10 +803,11 @@ class BrainStorage:
                 await conn.execute(
                     """
                     INSERT INTO shadow_experiments
-                        (id, symbol, style, regime, champion_version, challenger_version, status, payload_json, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (id, symbol, style, regime, champion_version, challenger_version, status, trade_source, payload_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         status = excluded.status,
+                        trade_source = excluded.trade_source,
                         payload_json = excluded.payload_json,
                         updated_at = excluded.updated_at
                     """,
@@ -613,6 +819,7 @@ class BrainStorage:
                         int(exp["champion_version"]),
                         int(exp["challenger_version"]),
                         str(exp["status"]),
+                        t_source,
                         p_json,
                         str(exp.get("created_at") or now_iso),
                         now_iso,
@@ -745,11 +952,11 @@ class BrainStorage:
         finally:
             await conn.close()
 
-    # ------------------------------------------------------------------ Backup & Restore
+    # ------------------------------------------------------------------ Backup, Restore & Hardening Maintenance
     async def export_backup(self) -> dict[str, Any]:
         return {
             "exported_at": _now_iso(),
-            "schema": "quantum-brain-v1",
+            "schema": "quantum-brain-v2",
             "brain_state": await self.load_brain_state(),
             "pair_rule_profiles": await self.load_pair_profiles(),
             "trade_lessons": await self.load_lessons(limit=2500),
@@ -789,3 +996,225 @@ class BrainStorage:
             "profiles_restored": profiles_count,
             "lessons_restored": imported_lessons,
         }
+
+    async def run_maintenance_and_backup(self, now_dt: datetime | None = None) -> dict[str, Any]:
+        """Run WAL checkpoint (TRUNCATE) + atomic daily rolling JSON snapshot keeping last 7 days."""
+        if self._pool is None and self._sqlite_path:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                await conn.commit()
+            finally:
+                await conn.close()
+
+        snap = await self.export_backup()
+        bdir = self._backup_dir()
+        bdir.mkdir(parents=True, exist_ok=True)
+        day_str = (now_dt or datetime.now(timezone.utc)).strftime("%Y%m%d")
+        target = bdir / f"brain_backup_{day_str}.json"
+        tmp = bdir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:6]}_{day_str}.json"
+        tmp.write_text(json.dumps(snap, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+
+        existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
+        while len(existing) > 7:
+            oldest = existing.pop(0)
+            try:
+                oldest.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        self.last_backup_at = _now_iso()
+        self.last_backup_path = str(target)
+        self.backups_retained = len(existing)
+        return {
+            "ok": True,
+            "backup_path": str(target),
+            "backups_retained": self.backups_retained,
+            "last_backup_at": self.last_backup_at,
+        }
+
+    async def migrate_sqlite_to_postgres_if_needed(self, sqlite_path: str | None = None) -> dict[str, Any]:
+        """Idempotent zero-loss migration hook from local/volume SQLite WAL into PostgreSQL."""
+        if self._pool is None:
+            return {"migrated": False, "reason": "no_postgres_pool"}
+
+        src_path = Path(sqlite_path or self._effective_sqlite_path())
+        if not src_path.exists():
+            return {"migrated": False, "reason": "no_sqlite_file"}
+
+        migration_key = f"sqlite_to_postgres_v1:{src_path.name}"
+        async with self._pool.acquire() as pg:
+            done = await pg.fetchrow("SELECT key FROM brain_migrations WHERE key = $1", migration_key)
+            if done:
+                return {"migrated": False, "reason": "already_migrated"}
+
+        sconn = sqlite3.connect(str(src_path), timeout=10.0)
+        sconn.row_factory = sqlite3.Row
+        try:
+            state_row = sconn.execute("SELECT * FROM ai_brain_state WHERE id = 1").fetchone()
+            prof_rows = sconn.execute("SELECT * FROM pair_rule_profiles").fetchall()
+            lesson_rows = sconn.execute("SELECT * FROM trade_lessons").fetchall()
+            shadow_rows = sconn.execute("SELECT * FROM shadow_experiments").fetchall()
+            audit_rows = sconn.execute("SELECT * FROM evolution_audit_log").fetchall()
+        except Exception as exc:
+            sconn.close()
+            return {"migrated": False, "reason": f"sqlite_read_error:{exc}"}
+        sconn.close()
+
+        async with self._pool.acquire() as pg:
+            if state_row:
+                await pg.execute(
+                    """
+                    INSERT INTO ai_brain_state
+                        (id, brain_version, cumulative_profit_gain, total_lessons, active_champion_id, total_promotions, last_saved_at, payload_json)
+                    VALUES (1, $1, $2, $3, $4, $5, $6, $7)
+                    ON CONFLICT (id) DO UPDATE SET
+                        brain_version = GREATEST(ai_brain_state.brain_version, EXCLUDED.brain_version),
+                        cumulative_profit_gain = GREATEST(ai_brain_state.cumulative_profit_gain, EXCLUDED.cumulative_profit_gain),
+                        total_lessons = GREATEST(ai_brain_state.total_lessons, EXCLUDED.total_lessons),
+                        active_champion_id = CASE
+                            WHEN EXCLUDED.brain_version >= ai_brain_state.brain_version THEN EXCLUDED.active_champion_id
+                            ELSE ai_brain_state.active_champion_id
+                        END,
+                        total_promotions = GREATEST(ai_brain_state.total_promotions, EXCLUDED.total_promotions),
+                        last_saved_at = EXCLUDED.last_saved_at,
+                        payload_json = CASE
+                            WHEN EXCLUDED.brain_version >= ai_brain_state.brain_version THEN EXCLUDED.payload_json
+                            ELSE ai_brain_state.payload_json
+                        END
+                    """,
+                    int(state_row["brain_version"]),
+                    float(state_row["cumulative_profit_gain"]),
+                    int(state_row["total_lessons"]),
+                    str(state_row["active_champion_id"]),
+                    int(state_row["total_promotions"]),
+                    str(state_row["last_saved_at"]),
+                    str(state_row["payload_json"]),
+                )
+
+            for r in prof_rows:
+                await pg.execute(
+                    """
+                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, payload_json, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7)
+                    ON CONFLICT (symbol, style, regime) DO UPDATE SET
+                        version = GREATEST(pair_rule_profiles.version, EXCLUDED.version),
+                        is_champion = EXCLUDED.is_champion,
+                        payload_json = EXCLUDED.payload_json,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    str(r["symbol"]),
+                    str(r["style"]),
+                    str(r["regime"]),
+                    int(r["version"]),
+                    int(r["is_champion"]),
+                    str(r["payload_json"]),
+                    str(r["updated_at"]),
+                )
+
+            if lesson_rows:
+                tuples = []
+                for r in lesson_rows:
+                    keys = set(r.keys())
+                    raw_src = str(r["source"])
+                    raw_ts = str(r["trade_source"]) if "trade_source" in keys else None
+                    tuples.append(
+                        (
+                            str(r["id"]),
+                            str(r["symbol"]),
+                            str(r["style"]),
+                            str(r["regime"]),
+                            str(r["direction"]),
+                            float(r["leverage"]),
+                            float(r["pnl_r"]),
+                            float(r["pnl_pct"]),
+                            float(r["roe_pct"]),
+                            float(r["mfe_r"]),
+                            float(r["mae_r"]),
+                            float(r["adx"]),
+                            float(r["chop"]),
+                            float(r["ewo"]),
+                            float(r["rsi4"]),
+                            float(r["vwap_dist"]),
+                            float(r["relative_vol"]),
+                            float(r["spread_ratio"]),
+                            float(r["news_sentiment"]),
+                            int(r["utc_hour"]),
+                            float(r["htf_alignment"]),
+                            int(r["outcome"]),
+                            raw_src,
+                            normalize_trade_source(raw_ts, raw_src),
+                            str(r["created_at"]),
+                        )
+                    )
+                await pg.executemany(
+                    """
+                    INSERT INTO trade_lessons (
+                        id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
+                        mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
+                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    tuples,
+                )
+
+            for r in shadow_rows:
+                keys = set(r.keys())
+                raw_ts = str(r["trade_source"]) if "trade_source" in keys else "SHADOW_LIVE"
+                await pg.execute(
+                    """
+                    INSERT INTO shadow_experiments
+                        (id, symbol, style, regime, champion_version, challenger_version, status, trade_source, payload_json, created_at, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    str(r["id"]),
+                    str(r["symbol"]),
+                    str(r["style"]),
+                    str(r["regime"]),
+                    int(r["champion_version"]),
+                    int(r["challenger_version"]),
+                    str(r["status"]),
+                    normalize_trade_source(raw_ts, "SHADOW_LIVE"),
+                    str(r["payload_json"]),
+                    str(r["created_at"]),
+                    str(r["updated_at"]),
+                )
+
+            for r in audit_rows:
+                await pg.execute(
+                    """
+                    INSERT INTO evolution_audit_log (id, brain_version, event_type, symbol, style, summary_tr, metrics_json, created_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    str(r["id"]),
+                    int(r["brain_version"]),
+                    str(r["event_type"]),
+                    str(r["symbol"]),
+                    str(r["style"]),
+                    str(r["summary_tr"]),
+                    str(r["metrics_json"]),
+                    str(r["created_at"]),
+                )
+
+            details = {
+                "brain_version": int(state_row["brain_version"]) if state_row else 1,
+                "profiles": len(prof_rows),
+                "lessons": len(lesson_rows),
+                "shadows": len(shadow_rows),
+                "audit_logs": len(audit_rows),
+            }
+            await pg.execute(
+                """
+                INSERT INTO brain_migrations (key, completed_at, details_json)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (key) DO NOTHING
+                """,
+                migration_key,
+                _now_iso(),
+                json.dumps(details),
+            )
+            return {"migrated": True, **details}

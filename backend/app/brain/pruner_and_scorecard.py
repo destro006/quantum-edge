@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from app.brain.storage import LIVE_FORWARD_SOURCES, normalize_trade_source
 from app.market.instruments import INSTRUMENTS
 
 PairTier = Literal["FOCUS", "ACTIVE", "QUARANTINED"]
@@ -75,6 +76,11 @@ class PairExpectancyPruner:
             # Blend walk-forward OOS PF if available for deeper stability
             wf_pf = float(wf.get("profit_factor", post_pf)) if wf else post_pf
             eff_pf = round(0.65 * post_pf + 0.35 * wf_pf, 2) if wf else post_pf
+            if wf and avg_rr == 0.0:
+                avg_rr = float(wf.get("avg_rr", avg_rr))
+            pre_net = float(wf.get("pre_fee_net_pct", 0.0)) if wf else 0.0
+            post_net = float(wf.get("post_fee_net_pct", 0.0)) if wf else 0.0
+            wf_dd = float(wf.get("max_drawdown_pct", 0.0)) if wf else 0.0
 
             quarantined = bool((trades >= 6 and eff_pf < 1.10) or consec_losses >= 4)
             composite_score = round(
@@ -87,6 +93,9 @@ class PairExpectancyPruner:
                 "win_rate_pct": win_rate,
                 "pre_fee_pf": pre_pf,
                 "post_fee_pf": eff_pf,
+                "pre_fee_net_pct": round(pre_net, 2),
+                "post_fee_net_pct": round(post_net, 2),
+                "max_drawdown_pct": round(wf_dd, 2),
                 "avg_rr": avg_rr,
                 "stop_hunt_pct": stop_hunt_pct,
                 "consec_losses": consec_losses,
@@ -159,12 +168,21 @@ class ForwardTestScorecard:
             self.started_at = str(payload["started_at"])
         recs = payload.get("records")
         if isinstance(recs, list):
-            self.records = recs[:500]
+            cleaned = []
+            for r in recs:
+                ts = normalize_trade_source(r.get("trade_source"), r.get("source"))
+                if ts in LIVE_FORWARD_SOURCES:
+                    cleaned.append({**r, "trade_source": ts})
+            self.records = cleaned[:500]
 
-    def record_trade(self, trade: dict[str, Any]) -> None:
+    def record_trade(self, trade: dict[str, Any]) -> bool:
+        """Strictly record ONLY untouched PAPER_LIVE_FORWARD or REAL_LIVE fills (zero replay contamination)."""
+        t_source = normalize_trade_source(trade.get("trade_source"), trade.get("source"))
+        if t_source not in LIVE_FORWARD_SOURCES:
+            return False
         tid = str(trade.get("id", ""))
         if tid and any(r.get("id") == tid for r in self.records):
-            return
+            return False
         if not self.started_at:
             self.started_at = _now_iso()
         self.records.insert(
@@ -172,6 +190,7 @@ class ForwardTestScorecard:
             {
                 "id": tid or f"fwd-{len(self.records)+1}",
                 "symbol": str(trade.get("symbol", "")),
+                "trade_source": t_source,
                 "pnl_r": float(trade.get("pnl_r", 0.0)),
                 "gross_r": float(trade.get("gross_r", trade.get("pnl_r", 0.0))),
                 "pnl_pct": float(trade.get("pnl_pct", 0.0)),
@@ -181,6 +200,7 @@ class ForwardTestScorecard:
             },
         )
         self.records = self.records[:500]
+        return True
 
     def summary(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)

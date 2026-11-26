@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import time
 import uuid
 
 from app.brain.cost_model import real_cost_model
+from app.services.perf_monitor import event_loop_monitor
 from app.database import get_db, get_setting, set_setting
 from app.execution.guardrails import calculate_position_size, check_pretrade_guardrails
 from app.execution.leverage import (
@@ -119,6 +121,7 @@ class PaperBroker:
         is_auto: bool = False,
         locale: str = "tr",
     ) -> TradePosition:
+        t_exec0 = time.perf_counter()
         guardrails = await self.get_guardrails()
         balance = await self.get_balance()
         open_pos = await self.list_positions(status="OPEN")
@@ -269,6 +272,7 @@ class PaperBroker:
             await conn.commit()
         finally:
             await conn.close()
+        event_loop_monitor.record_order_latency((time.perf_counter() - t_exec0) * 1000.0)
         return pos
 
     async def mark_to_market(self, prices: dict[str, float]) -> list[TradePosition]:
@@ -332,6 +336,7 @@ class PaperBroker:
                                 "htf_alignment": 1.0,
                                 "outcome": 1 if pnl > 0 else 0,
                                 "source": pos.broker,
+                                "trade_source": "REAL_LIVE" if pos.broker != "PAPER" else "PAPER_LIVE_FORWARD",
                                 "created_at": now,
                             },
                             untouched_forward=True,
