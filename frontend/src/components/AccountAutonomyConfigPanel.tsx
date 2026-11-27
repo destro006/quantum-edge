@@ -113,7 +113,9 @@ function CompactSwitch({
 
 function AccordionCard({
   groupId,
+  aiTarget,
   title,
+  mobileSubtitle,
   summaryBadge,
   rightExtra,
   open,
@@ -121,7 +123,9 @@ function AccordionCard({
   children,
 }: {
   groupId: GroupKey;
+  aiTarget?: string;
   title: string;
+  mobileSubtitle?: string;
   summaryBadge: React.ReactNode;
   rightExtra?: React.ReactNode;
   open: boolean;
@@ -131,6 +135,7 @@ function AccordionCard({
   return (
     <div
       data-testid={`accordion-group-${groupId}`}
+      data-ai-target={aiTarget}
       className="rounded-xl bg-[#0F141C] border border-[#1E2636] overflow-hidden transition-colors"
     >
       <div
@@ -147,13 +152,23 @@ function AccordionCard({
         }}
         className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-[#141B26] transition-colors"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-start gap-2 min-w-0">
           <ChevronDown
-            className={`w-4 h-4 text-muted shrink-0 transition-transform duration-200 ${
+            className={`w-4 h-4 mt-0.5 text-muted shrink-0 transition-transform duration-200 ${
               open ? "rotate-180 text-gold" : ""
             }`}
           />
-          <span className="text-xs font-semibold text-ink truncate">{title}</span>
+          <div className="min-w-0">
+            <span className="text-xs font-semibold text-ink block truncate">{title}</span>
+            {!open && mobileSubtitle && (
+              <span
+                data-testid={`accordion-mobile-summary-${groupId}`}
+                className="sm:hidden text-[10px] font-mono text-gold/90 block truncate mt-0.5"
+              >
+                {mobileSubtitle}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -271,6 +286,17 @@ export function AccountAutonomyConfigPanel({
   });
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    const onOpenGroup = (ev: Event) => {
+      const grp = (ev as CustomEvent<{ group?: GroupKey }>).detail?.group;
+      if (grp && grp >= 1 && grp <= 5) {
+        setAccordions((prev) => ({ ...prev, [grp]: true }));
+      }
+    };
+    window.addEventListener("qe:open-accordion-group", onOpenGroup);
+    return () => window.removeEventListener("qe:open-accordion-group", onOpenGroup);
+  }, []);
   const [feedback, setFeedback] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const [liveTestStatus, setLiveTestStatus] = useState<{
     connected: boolean;
@@ -488,18 +514,21 @@ export function AccountAutonomyConfigPanel({
   }, [symbols]);
 
   // Live summary badges for each of the 5 accordion headers
-  const badge1 = useMemo(() => {
+  const badge1Text = useMemo(() => {
     const bal = liveTestStatus?.balance_usd ?? draft.wallet_balance_usd ?? 0;
+    const isConn = liveTestStatus?.connected ?? activeAccount?.connection_status === "CONNECTED";
+    return `${isConn ? "Bağlı" : "Hazır"} · $${Number(bal).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  }, [liveTestStatus, draft.wallet_balance_usd, activeAccount]);
+
+  const badge1 = useMemo(() => {
     const isConn = liveTestStatus?.connected ?? activeAccount?.connection_status === "CONNECTED";
     return (
       <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#0B0F17] border border-[#1E2636] text-[10px] font-mono text-ink whitespace-nowrap">
         <span className={`w-1.5 h-1.5 rounded-full ${isConn ? "bg-long" : "bg-gold"}`} />
-        <span>
-          {isConn ? "Bağlı" : "Hazır"} · ${Number(bal).toLocaleString("en-US", { maximumFractionDigits: 0 })}
-        </span>
+        <span>{badge1Text}</span>
       </span>
     );
-  }, [liveTestStatus, draft.wallet_balance_usd, activeAccount]);
+  }, [liveTestStatus, activeAccount, badge1Text]);
 
   const badge2Text = useMemo(() => {
     const pBadge = PRESETS.find((p) => p.id === draft.intensity_preset)?.badgeTr ?? "Dengeli";
@@ -676,7 +705,9 @@ export function AccountAutonomyConfigPanel({
           {/* GROUP 1: Borsa & API Bağlantısı */}
           <AccordionCard
             groupId={1}
+            aiTarget="api-credentials-group-1"
             title="1. Borsa & API Bağlantısı"
+            mobileSubtitle={badge1Text}
             summaryBadge={badge1}
             open={accordions[1]}
             onToggle={() => toggleGroup(1)}
@@ -881,7 +912,9 @@ export function AccountAutonomyConfigPanel({
           {/* GROUP 2: Strateji Yoğunluğu & İşlem Stili */}
           <AccordionCard
             groupId={2}
+            aiTarget="autonomy-preset-group-2"
             title="2. Strateji Yoğunluğu & İşlem Stili"
+            mobileSubtitle={badge2Text}
             open={accordions[2]}
             onToggle={() => toggleGroup(2)}
             summaryBadge={
@@ -939,6 +972,7 @@ export function AccountAutonomyConfigPanel({
           <AccordionCard
             groupId={3}
             title="3. Piyasa & Parite Kapsamı"
+            mobileSubtitle={badge3Text}
             open={accordions[3]}
             onToggle={() => toggleGroup(3)}
             summaryBadge={
@@ -968,7 +1002,10 @@ export function AccountAutonomyConfigPanel({
             </div>
 
             {/* Clean Focus Filter Toggle Row */}
-            <div className="rounded-lg bg-[#0B0F17] border border-[#1E2636] px-3 py-2 flex items-center justify-between gap-3">
+            <div
+              data-ai-target="focus-filter-row"
+              className="rounded-lg bg-[#0B0F17] border border-[#1E2636] px-3 py-2 flex items-center justify-between gap-3"
+            >
               <div className="min-w-0">
                 <div className="text-xs font-medium text-ink">⭐ Sadece Kanıtlı Odak Pariteler</div>
                 <div className="text-[10px] text-muted truncate">
@@ -1018,7 +1055,9 @@ export function AccountAutonomyConfigPanel({
           {/* GROUP 4: Otonom Bütçe, Risk & Kaldıraç */}
           <AccordionCard
             groupId={4}
+            aiTarget="autonomy-budget-group-4"
             title="4. Otonom Bütçe, Risk & Kaldıraç"
+            mobileSubtitle={badge4Text}
             open={accordions[4]}
             onToggle={() => toggleGroup(4)}
             summaryBadge={
@@ -1165,6 +1204,7 @@ export function AccountAutonomyConfigPanel({
           <AccordionCard
             groupId={5}
             title="5. Eşzamanlı İşlem Limiti & Koruma Kalkanları"
+            mobileSubtitle={badge5Text}
             open={accordions[5]}
             onToggle={() => toggleGroup(5)}
             summaryBadge={
@@ -1321,6 +1361,7 @@ export function AccountAutonomyConfigPanel({
                   <div
                     key={field}
                     data-testid={`shield-row-${field}`}
+                    data-ai-target={field === "block_quarantined_pairs" ? "quarantine-shield-row" : undefined}
                     className="rounded-lg bg-[#0B0F17] border border-[#1E2636] px-3 py-2 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
@@ -1362,6 +1403,7 @@ export function AccountAutonomyConfigPanel({
             {selectedId !== "NEW" && accounts.length > 1 && (
               <button
                 type="button"
+                data-ai-target="account-delete-btn"
                 onClick={() => void handleDelete()}
                 className="h-8 px-2.5 rounded-lg bg-short/10 hover:bg-short/20 border border-short/40 text-short text-xs inline-flex items-center gap-1 whitespace-nowrap"
               >

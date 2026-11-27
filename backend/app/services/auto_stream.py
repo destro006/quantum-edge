@@ -135,6 +135,7 @@ class AutoStreamEngine:
         }
 
     def build_hydration_payload(self, locale: str = "tr") -> dict[str, Any]:
+        from app.brain.signal_learner import signal_learner
         from app.veteran.service import veteran_service
 
         if not self.active_signals and engine_loop._style_signal_cache.get("ALL"):
@@ -148,6 +149,7 @@ class AutoStreamEngine:
             "signals_by_style": buckets,
             "feeds": market_feed.feed_status(),
             "veteran_state": veteran_service.build_state().model_dump(),
+            "signal_sim_report": signal_learner.build_report(),
         }
 
     async def evaluate_styles(
@@ -288,8 +290,22 @@ class AutoStreamEngine:
                 if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED")):
                     to_persist.append(self.active_signals[key])
 
-                # Automatic WhatsApp dispatch & guarded auto-exec on LIVE actionable setups (never NEUTRAL/vetoed)
+                # Always-On Approved Signal Simulator (strictly zero-risk simulation, runs even when Broker Auto-Trade is OFF)
                 active_sig = self.active_signals[key]
+                if active_sig.status == "QUALIFIED" and active_sig.can_execute and item.tick.status == "LIVE":
+                    try:
+                        from app.brain.signal_learner import signal_learner
+
+                        await signal_learner.on_qualified_signal(
+                            sig=active_sig,
+                            tick=item.tick,
+                            live_features=(item.engine_metrics or {}).get("live_features"),
+                            now_ts=now,
+                        )
+                    except Exception:
+                        logger.exception("SignalSimulatorService auto-entry failed for %s:%s", sym, st)
+
+                # Automatic WhatsApp dispatch & guarded auto-exec on LIVE actionable setups (never NEUTRAL/vetoed)
                 if is_actionable_for_auto_whatsapp(active_sig) and dispatch_alerts and item.tick.status == "LIVE":
                     last_alert = self._last_alerted.get(key)
                     if not last_alert or last_alert[0] != active_sig.direction or (now - last_alert[1]) > 180.0:
@@ -445,6 +461,14 @@ class AutoStreamEngine:
         }
         if engine_loop.ws_hub.clients:
             await engine_loop.ws_hub.broadcast("signal_delta", payload)
+            try:
+                from app.brain.signal_learner import signal_learner
+
+                if signal_learner.dirty_ws:
+                    signal_learner.dirty_ws = False
+                    await engine_loop.ws_hub.broadcast("signal_sim_update", signal_learner.build_report())
+            except Exception:
+                pass
         return payload
 
     async def send_hydration(self, ws: Any, locale: str = "tr") -> None:

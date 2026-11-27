@@ -93,15 +93,16 @@ export function PersonalParameterModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[1px] flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-3"
     >
       <div
         data-testid="personal-param-modal"
         onClick={(e) => e.stopPropagation()}
-        className="w-[min(640px,96vw)] max-h-[88dvh] rounded-xl bg-[#0F141C] border border-[#253044] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:w-[min(640px,96vw)] max-h-[88dvh] rounded-t-2xl sm:rounded-xl bg-[#0F141C] border-t sm:border border-[#253044] shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
       >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
         {/* Header */}
-        <div className="h-12 px-4 border-b border-[#1E2636] bg-[#0B0F17] flex items-center justify-between shrink-0">
+        <div className="h-11 sm:h-12 px-4 border-b border-[#1E2636] bg-[#0B0F17] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-gold">
             <SlidersHorizontal className="w-4 h-4" />
             <span>Parametre &amp; İndikatör Oluşturucu</span>

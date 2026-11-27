@@ -237,11 +237,21 @@ class PaperBroker:
             )
             pnl_r = gross_r - cost_r
             rr_target = abs(pos.tp2 - pos.entry_price) / risk_px
+            from app.brain.signal_learner import unpack_entry_snapshot
+
+            snap = unpack_entry_snapshot(
+                pos.entry_snapshot_json,
+                fallback_symbol=pos.symbol,
+                fallback_style="INTRADAY",
+                fallback_regime=brain_service.active_pair_regimes.get(pos.symbol, "LOW_VOL"),
+            )
+            tracked_mfe = max(float(pos.mfe_r or 0.0), max(0.0, gross_r))
+            tracked_mae = max(float(pos.mae_r or 0.0), max(0.0, -min(0.0, pnl_r)))
             lesson = {
                 "id": f"paper-{pos.id}",
                 "symbol": pos.symbol,
-                "style": "INTRADAY",
-                "regime": brain_service.active_pair_regimes.get(pos.symbol, "LOW_VOL"),
+                "style": snap["style"],
+                "regime": snap["regime"],
                 "direction": pos.direction,
                 "leverage": pos.leverage,
                 "pnl_r": round(pnl_r, 3),
@@ -249,10 +259,19 @@ class PaperBroker:
                 "pnl_pct": round(pnl_r * 0.5, 3),
                 "rr_target": round(rr_target, 2),
                 "roe_pct": roe,
-                "mfe_r": max(0.0, round(gross_r, 2)),
-                "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
-                "utc_hour": datetime.now(timezone.utc).hour,
-                "htf_alignment": 1.0,
+                "mfe_r": round(tracked_mfe, 3),
+                "mae_r": round(tracked_mae, 3),
+                "atr_ratio": float(snap["atr_ratio"]),
+                "adx": float(snap["adx"]),
+                "chop": float(snap["chop"]),
+                "ewo": float(snap["ewo"]),
+                "rsi4": float(snap["rsi4"]),
+                "vwap_dist": float(snap["vwap_dist"]),
+                "relative_vol": float(snap["relative_vol"]),
+                "spread_ratio": float(snap["spread_ratio"]),
+                "news_sentiment": float(snap["news_sentiment"]),
+                "utc_hour": int(snap["utc_hour"]),
+                "htf_alignment": float(snap["htf_alignment"]),
                 "close_reason": reason,
                 "outcome": 1 if pnl_r > 0 else 0,
                 "source": pos.broker,
@@ -356,6 +375,11 @@ class PaperBroker:
                             float(r["best_price"])
                             if "best_price" in keys and r["best_price"] and float(r["best_price"]) > 0
                             else float(r["entry_price"])
+                        ),
+                        mfe_r=float(r["mfe_r"]) if "mfe_r" in keys and r["mfe_r"] is not None else 0.0,
+                        mae_r=float(r["mae_r"]) if "mae_r" in keys and r["mae_r"] is not None else 0.0,
+                        entry_snapshot_json=(
+                            str(r["entry_snapshot_json"] or "{}") if "entry_snapshot_json" in keys else "{}"
                         ),
                     )
                 )
@@ -573,6 +597,29 @@ class PaperBroker:
             guardrails.live_executions_completed += 1
             await self.save_guardrails(guardrails)
 
+        if req.entry_snapshot_json:
+            snap_json = req.entry_snapshot_json
+        else:
+            from app.brain.signal_learner import capture_entry_snapshot
+
+            matched_sig = None
+            if req.signal_id:
+                try:
+                    from app.services import engine_loop as _el
+
+                    matched_sig = _el._style_signal_by_id.get(req.signal_id)
+                except Exception:
+                    matched_sig = None
+            _, snap_json = capture_entry_snapshot(
+                symbol=spec.symbol,
+                style=matched_sig.style if matched_sig is not None else "INTRADAY",
+                direction=req.direction,
+                signal=matched_sig,
+                confidence=confidence,
+                signal_id=req.signal_id,
+                engine_key=spec.engine_key,
+            )
+
         pos = TradePosition(
             id=str(uuid.uuid4()),
             signal_id=req.signal_id,
@@ -603,6 +650,9 @@ class PaperBroker:
             tp1_hit=False,
             breakeven_armed=False,
             best_price=entry,
+            mfe_r=0.0,
+            mae_r=0.0,
+            entry_snapshot_json=snap_json,
         )
 
         conn = await get_db()
@@ -613,8 +663,9 @@ class PaperBroker:
                     id, signal_id, symbol, direction, broker, quantity, entry_price, current_price,
                     stop_loss, tp1, tp2, tp3, unrealized_pnl, realized_pnl, status, close_reason, opened_at, closed_at,
                     leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct,
-                    account_id, initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    account_id, initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
+                    mfe_r, mae_r, entry_snapshot_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pos.id,
@@ -648,6 +699,9 @@ class PaperBroker:
                     0,
                     0,
                     pos.best_price,
+                    pos.mfe_r,
+                    pos.mae_r,
+                    pos.entry_snapshot_json,
                 ),
             )
             await conn.commit()
@@ -687,6 +741,11 @@ class PaperBroker:
                     pos.initial_stop_loss = pos.stop_loss
                 if pos.best_price <= 0:
                     pos.best_price = pos.entry_price
+
+                risk_px = max(abs(pos.entry_price - pos.initial_stop_loss), spec.pip_size * 2.0, 1e-9)
+                cur_r = ((px - pos.entry_price) / risk_px) if is_buy else ((pos.entry_price - px) / risk_px)
+                pos.mfe_r = round(max(float(pos.mfe_r or 0.0), max(0.0, cur_r)), 4)
+                pos.mae_r = round(max(float(pos.mae_r or 0.0), max(0.0, -cur_r)), 4)
 
                 hit_sl_pre = (is_buy and px <= pos.stop_loss) or (not is_buy and px >= pos.stop_loss)
 
@@ -735,13 +794,14 @@ class PaperBroker:
                         """
                         UPDATE trades SET current_price = ?, unrealized_pnl = 0, realized_pnl = ?, roe_pct = ?,
                         status = 'CLOSED', close_reason = ?, closed_at = ?, quantity = ?, stop_loss = ?,
-                        initial_quantity = ?, initial_stop_loss = ?, tp1_hit = ?, breakeven_armed = ?, best_price = ?
+                        initial_quantity = ?, initial_stop_loss = ?, tp1_hit = ?, breakeven_armed = ?, best_price = ?,
+                        mfe_r = ?, mae_r = ?
                         WHERE id = ?
                         """,
                         (
                             px, total_pnl, roe, reason, now, pos.quantity, pos.stop_loss,
                             pos.initial_quantity, pos.initial_stop_loss, int(pos.tp1_hit), int(pos.breakeven_armed),
-                            pos.best_price, pos.id,
+                            pos.best_price, pos.mfe_r, pos.mae_r, pos.id,
                         ),
                     )
                     closed_events.append((pos, px, total_pnl, roe, reason))
@@ -763,12 +823,12 @@ class PaperBroker:
                     """
                     UPDATE trades SET current_price = ?, unrealized_pnl = ?, roe_pct = ?, quantity = ?,
                     realized_pnl = ?, stop_loss = ?, initial_quantity = ?, initial_stop_loss = ?,
-                    tp1_hit = ?, breakeven_armed = ?, best_price = ? WHERE id = ?
+                    tp1_hit = ?, breakeven_armed = ?, best_price = ?, mfe_r = ?, mae_r = ? WHERE id = ?
                     """,
                     (
                         px, runner_pnl, roe, pos.quantity, pos.realized_pnl, pos.stop_loss,
                         pos.initial_quantity, pos.initial_stop_loss, int(pos.tp1_hit), int(pos.breakeven_armed),
-                        pos.best_price, pos.id,
+                        pos.best_price, pos.mfe_r, pos.mae_r, pos.id,
                     ),
                 )
                 updated.append(pos)

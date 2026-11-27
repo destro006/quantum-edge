@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   BrainCircuit,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Database,
   Download,
@@ -21,6 +22,7 @@ import {
 import { getApiBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
 
 export function VeteranMasterView() {
   const {
@@ -64,6 +66,7 @@ export function VeteranMasterView() {
   );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const apiBase = getApiBase();
 
   useEffect(() => {
@@ -74,6 +77,17 @@ export function VeteranMasterView() {
     }, 15000);
     return () => clearInterval(id);
   }, [fetchBrainState, fetchPerfMetrics]);
+
+  useEffect(() => {
+    const onSpotlightPrepare = (ev: Event) => {
+      const sp = (ev as CustomEvent<{ open_veteran_tools?: boolean }>).detail;
+      if (sp?.open_veteran_tools) {
+        setMobileToolsOpen(true);
+      }
+    };
+    window.addEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    return () => window.removeEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+  }, []);
 
   const isTr = locale === "tr";
   const profiles = veteranState?.profiles ?? [];
@@ -121,13 +135,13 @@ export function VeteranMasterView() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-canvas">
+    <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 sm:space-y-5 bg-canvas">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <BrainCircuit className="w-5 h-5 text-gold" />
-            <h1 className="text-lg font-semibold text-ink">
+            <BrainCircuit className="w-5 h-5 text-gold shrink-0" />
+            <h1 className="text-base sm:text-lg font-semibold text-ink">
               {isTr
                 ? "AI Eğitim & Kalıcı Öz-Evrim — 24/7 Kurumsal Beyin"
                 : "Veteran Market Master — Persistent 24/7 Quant Brain"}
@@ -157,7 +171,104 @@ export function VeteranMasterView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Mobile Compact Action Bar + Tools Drawer */}
+        <div className="md:hidden w-full space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void triggerBrainEvolution()}
+              disabled={brainBusy}
+              className="h-8 px-2.5 rounded-lg bg-elevated hover:bg-hairline border border-gold/40 text-gold text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isTr ? "Bayezyen Evrim" : "Evolve"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void runWalkForwardSuite()}
+              disabled={brainBusy}
+              className="h-8 px-2.5 rounded-lg bg-long/15 hover:bg-long/25 border border-long/40 text-long text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isTr ? "Walk-Forward" : "Walk-Forward"}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="veteran-mobile-tools-btn"
+              onClick={() => setMobileToolsOpen((v) => !v)}
+              className="h-8 px-2.5 rounded-lg bg-panel border border-hairline text-xs font-medium text-ink inline-flex items-center gap-1 ml-auto"
+            >
+              <span>{isTr ? "Araçlar & Raporlar" : "Tools & Reports"}</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-muted transition-transform ${mobileToolsOpen ? "rotate-180" : ""}`} />
+            </button>
+          </div>
+
+          {mobileToolsOpen && (
+            <div className="p-2.5 rounded-xl bg-panel border border-hairline grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  void runBlindScalpReplay();
+                }}
+                disabled={veteranBusy}
+                className="h-8 px-2 rounded-lg bg-gold/20 border border-gold/40 text-gold font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isTr ? "3G Smoke Testi" : "3D Smoke"}</span>
+              </button>
+              <a
+                href={`${apiBase}/api/audit/performance-report.txt`}
+                download="QUANTUM_EDGE_PERFORMANS_VE_KAR_RAPORU.txt"
+                className="h-8 px-2 rounded-lg bg-long/15 border border-long/40 text-long font-semibold flex items-center justify-center gap-1"
+              >
+                <FileDown className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isTr ? "Kâr Raporu (.TXT)" : "Profit (.TXT)"}</span>
+              </a>
+              <a
+                href={`${apiBase}/api/audit/report.txt`}
+                download="QUANTUM_EDGE_TEST_VE_DUZELTME_RAPORU.txt"
+                className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink font-medium flex items-center justify-center gap-1"
+              >
+                <FileDown className="w-3.5 h-3.5 text-gold shrink-0" />
+                <span className="truncate">{isTr ? "Denetim (.TXT)" : "Audit (.TXT)"}</span>
+              </a>
+              <a
+                href={`${apiBase}/api/brain/backup`}
+                download="quantum_brain_backup.json"
+                className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink flex items-center justify-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5 text-gold shrink-0" />
+                <span className="truncate">{isTr ? "Yedekle (.JSON)" : "Backup"}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={brainBusy}
+                className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5 text-long shrink-0" />
+                <span className="truncate">{isTr ? "Geri Yükle" : "Restore"}</span>
+              </button>
+              <button
+                type="button"
+                data-ai-target="brain-reset-btn"
+                onClick={() => {
+                  if (window.confirm(isTr ? "Tüm AI Eğitim profilleri v1'e sıfırlansın mı?" : "Reset all Veteran profiles to baseline v1?")) {
+                    void resetVeteranProfiles();
+                  }
+                }}
+                disabled={veteranBusy}
+                className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-muted hover:text-short flex items-center justify-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isTr ? "Sıfırla" : "Reset"}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:flex flex-wrap items-center gap-2">
           <button
             onClick={() => void setLocale(isTr ? "en" : "tr")}
             className="h-8 px-2.5 rounded bg-panel border border-hairline text-xs font-mono text-muted hover:text-ink"
@@ -232,6 +343,7 @@ export function VeteranMasterView() {
             <span>{isTr ? "7/24 KALICI EĞİTİM AKTİF" : "24/7 PERSISTENT BRAIN"}</span>
           </div>
           <button
+            data-ai-target="brain-reset-btn"
             onClick={() => {
               if (window.confirm(isTr ? "Tüm AI Eğitim profilleri v1'e sıfırlansın mı?" : "Reset all Veteran profiles to baseline v1?")) {
                 void resetVeteranProfiles();
@@ -300,6 +412,9 @@ export function VeteranMasterView() {
           </span>
         </div>
       </div>
+
+      {/* Approved Signal Simulator & AI Self-Learning Summary Card */}
+      <SignalSimulatorReportPanel compact />
 
       {/* 14-Day Untouched Live Forward-Test Scorecard & Readiness Verdict */}
       {scorecard && (
@@ -788,7 +903,51 @@ export function VeteranMasterView() {
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <div className="md:hidden p-3 space-y-2 font-mono tabular-nums">
+            {profiles.slice(0, 30).map((p) => (
+              <div key={`${p.symbol}-${p.style}`} className="p-2.5 rounded-xl bg-canvas border border-hairline space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-ink">{p.symbol}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-elevated text-gold">{p.style}</span>
+                    <span className="text-[10px] text-muted">v{p.version}</span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-long/10 border border-long/30 text-[10px] text-long">
+                    <span className="w-1.5 h-1.5 rounded-full bg-long" />
+                    <span>{isTr ? "OTONOM" : "AUTO"}</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] text-muted">
+                  <div>
+                    <span className="font-sans text-[10px]">SL / TP:</span>{" "}
+                    <span className="text-ink">x{p.sl_atr_mult.toFixed(2)}</span> /{" "}
+                    <span className="text-long">x{p.tp_ext_mult.toFixed(2)}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-sans text-[10px]">{isTr ? "İz Süren:" : "Trail:"}</span>{" "}
+                    <span className={p.trailing_enabled ? "text-long" : "text-muted"}>
+                      {p.trailing_enabled ? `x${p.trailing_atr_mult}` : isTr ? "KAPALI" : "OFF"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-sans text-[10px]">{isTr ? "Hacim / BE:" : "Vol / BE:"}</span>{" "}
+                    <span className="text-ink">{p.min_volume_ratio.toFixed(2)}x</span> ·{" "}
+                    <span className="text-gold">{p.breakeven_trigger_r}R</span>
+                  </div>
+                  <div className="text-right truncate">
+                    <span className="font-sans text-[10px]">UTC:</span>{" "}
+                    <span className="text-ink">
+                      {p.blacklisted_utc_hours.length > 0
+                        ? p.blacklisted_utc_hours.map((h) => `${String(h).padStart(2, "0")}:00`).join(",")
+                        : "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <table className="hidden md:table w-full text-left border-collapse text-xs">
             <thead className="bg-canvas text-muted border-b border-hairline">
               <tr>
                 <th className="py-2 px-3 font-medium">{isTr ? "Parite / Stil" : "Pair / Style"}</th>

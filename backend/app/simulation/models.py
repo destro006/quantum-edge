@@ -115,6 +115,9 @@ class SimPosition(BaseModel):
     notional_size: float = 0.0
     liquidation_price: float = 0.0
     roe_pct: float = 0.0
+    mfe_r: float = 0.0
+    mae_r: float = 0.0
+    entry_snapshot_json: str = "{}"
 
 
 class EquityPoint(BaseModel):

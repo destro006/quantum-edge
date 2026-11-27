@@ -273,6 +273,7 @@ class AutonomousTrialEngine:
                     opp.signal.confidence,
                     opp.alpha_score,
                     news,
+                    signal=opp.signal,
                 )
             except ValueError:
                 continue

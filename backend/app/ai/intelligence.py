@@ -301,5 +301,62 @@ class AIIntelligenceService:
 
         return {"symbol": symbol, "provider": provider, "brief": reply}
 
+    async def generate_signal_learning_review(
+        self,
+        stats: dict[str, Any],
+    ) -> dict[str, str]:
+        """Generate a concise 2-3 sentence 100% Turkish AI Root-Cause & Rule Adjustment Review (Groq -> Gemini -> Quant fallback)."""
+        milestone = int(stats.get("closed_milestone", stats.get("trades_analyzed", 5)))
+        analyzed = int(stats.get("trades_analyzed", 5))
+        wr = float(stats.get("win_rate_pct", 0.0))
+        pf = float(stats.get("profit_factor", 0.0))
+        net_r = float(stats.get("net_r", 0.0))
+        avg_mfe = float(stats.get("avg_mfe_r", 0.0))
+        avg_mae = float(stats.get("avg_mae_r", 0.0))
+        dom_path = str(stats.get("dominant_pathology_tr") or "Standart Risk Dağılımı")
+        top_pair = str(stats.get("best_pair_summary") or "verisi dengeli")
+        weak_pair = str(stats.get("worst_pair_summary") or "zayıf küme görülmedi")
+        calib_summary = str(stats.get("calibration_summary_tr") or "Confluence ağırlıkları nötr izlemede tutuldu")
+
+        prompt = (
+            "Sen kurumsal bir nicel (quant) algoritma denetçisisin. Yalnızca %100 Türkçe (2-3 kısa ve net cümle) yanıt ver.\n"
+            f"Son {analyzed} onaylı sinyal simülasyonu kapandı (Toplam Eşik #{milestone}): "
+            f"Başarı Oranı %{wr:.1f}, Kâr Faktörü (PF) {pf:.2f}, Net {net_r:+.2f}R, Ort. MFE +{avg_mfe:.2f}R, Ort. MAE -{avg_mae:.2f}R.\n"
+            f"Baskın Patoloji: {dom_path}. En Güçlü Küme: {top_pair}. En Zayıf Küme: {weak_pair}.\n"
+            f"Uygulanan Kalibrasyon: {calib_summary}.\n"
+            "Kayıpların veya kazançların kök nedenini ve devreye alınan Confluence puan kalibrasyonu / Bayezyen kural ayarını 2-3 cümlede özetle."
+        )
+
+        reply = await self._call_groq(prompt, max_tokens=220)
+        provider = f"Groq ({settings.groq_model})" if reply else ""
+        if not reply:
+            reply = await self._call_gemini(prompt)
+            provider = f"Gemini ({settings.gemini_model})" if reply else ""
+
+        if not reply:
+            provider = "Local-Quant-PostMortem"
+            if "Kârdan Dönüş" in dom_path:
+                action_tr = (
+                    f"Ort. MFE +{avg_mfe:.2f}R seviyesine ulaşıp geri dönen işlemlerde kâr korumasını güçlendirmek için "
+                    f"+0.25R komisyon-dahil başabaş kilidi ve 2.2x ATR Chandelier iz süren stop ile {calib_summary}."
+                )
+            elif "Sahte Kırılım" in dom_path or "Testere" in dom_path:
+                action_tr = (
+                    f"Düşük hacimli/testere kırılımlarını elemek üzere zayıf kurulumlara dinamik Confluence cezası uygulanarak "
+                    f"{calib_summary} ve Bayezyen evrim döngüsü tetiklendi."
+                )
+            else:
+                action_tr = (
+                    f"Pozitif beklentili kurulumları ödüllendirmek ve zayıf parite/stil kümelerini baskılamak amacıyla "
+                    f"{calib_summary}; aktif paritelerde Bayezyen parametre evrimi güncellendi."
+                )
+            reply = (
+                f"#{milestone}. kapanan onaylı sinyal eşiğinde son {analyzed} işlem %{wr:.1f} başarı oranı, "
+                f"PF {pf:.2f} ve net {net_r:+.2f}R üretti (Baskın doku: {dom_path}; Güçlü: {top_pair}; Zayıf: {weak_pair}). "
+                f"{action_tr}"
+            )
+
+        return {"provider": provider, "review_tr": reply.strip()}
+
 
 ai_intelligence = AIIntelligenceService()

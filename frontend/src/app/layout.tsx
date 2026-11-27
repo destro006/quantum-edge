@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { GlobalSpecialistRoot } from "@/components/assistant/GlobalSpecialistRoot";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,6 +17,7 @@ export default function RootLayout({
     <html lang="tr">
       <body className="font-sans antialiased bg-canvas text-ink selection:bg-gold/25 selection:text-ink">
         {children}
+        <GlobalSpecialistRoot />
       </body>
     </html>
   );

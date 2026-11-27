@@ -988,3 +988,146 @@ export interface PerfMetricsResponse {
   };
   ws_clients: number;
 }
+
+// ---------------------------------------------------------------------------
+// Always-On Approved Signal Simulator & AI Self-Learning Report
+// ---------------------------------------------------------------------------
+
+export interface SignalSimKpis {
+  open_count: number;
+  closed_count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  realized_pnl_usd: number;
+  unrealized_pnl_usd: number;
+  net_pnl_usd: number;
+  net_pnl_pct: number;
+  net_r: number;
+  expectancy_r: number;
+  profit_factor: number;
+  avg_win_r: number;
+  avg_loss_r: number;
+  avg_mfe_r: number;
+  avg_mae_r: number;
+  total_cost_usd: number;
+  evolution_triggers?: number;
+  next_review_in?: number;
+}
+
+export interface SignalSimGroupRow extends SignalSimKpis {
+  symbol?: string;
+  display_name?: string;
+  asset_class?: string;
+  style?: string;
+  style_label_tr?: string;
+  engine_key?: string;
+  pattern_name?: string;
+}
+
+export interface SignalSimCalibration {
+  calib_key: string;
+  scope_type: "ENGINE_STYLE_REGIME" | "SYMBOL_STYLE";
+  engine_key: string;
+  symbol: string;
+  style: string;
+  regime: string;
+  closed_trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_r: number;
+  expectancy_r: number;
+  delta_score: number;
+  reason_tr: string;
+  updated_at: string;
+}
+
+export interface SignalSimTrade {
+  id: string;
+  signal_id: string;
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  style: string;
+  timeframe: string;
+  engine_key: string;
+  pattern_name: string;
+  regime: string;
+  direction: "BUY" | "SELL";
+  confidence: number;
+  entry_price: number;
+  current_price: number;
+  initial_stop_loss: number;
+  stop_loss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  initial_quantity: number;
+  quantity: number;
+  leverage: number;
+  margin_used: number;
+  risk_usd: number;
+  tp1_hit: boolean;
+  tp2_hit: boolean;
+  breakeven_armed: boolean;
+  trailing_active: boolean;
+  best_price: number;
+  mfe_r: number;
+  mae_r: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  total_cost_usd: number;
+  pnl_r: number;
+  pnl_pct: number;
+  roe_pct: number;
+  status: "OPEN" | "CLOSED";
+  exit_reason?: string | null;
+  pathology?: string | null;
+  pathology_label_tr?: string;
+  opened_at: string;
+  closed_at?: string | null;
+}
+
+export interface SignalSimAiReview {
+  id: string;
+  closed_milestone: number;
+  trades_analyzed: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_r: number;
+  dominant_pathology: string;
+  dominant_pathology_tr?: string;
+  provider: string;
+  review_tr: string;
+  adjustments?: string[];
+  created_at: string;
+}
+
+export interface SignalSimPathologyRow {
+  pathology: string;
+  label_tr: string;
+  count: number;
+  share_pct: number;
+  net_r: number;
+}
+
+export interface SignalSimulatorReport {
+  updated_at: string;
+  virtual_equity: {
+    starting_equity: number;
+    current_equity: number;
+    realized_pnl_usd: number;
+    unrealized_pnl_usd: number;
+  };
+  kpis: SignalSimKpis;
+  by_pair: SignalSimGroupRow[];
+  by_style: SignalSimGroupRow[];
+  by_engine: SignalSimGroupRow[];
+  pathology_breakdown: SignalSimPathologyRow[];
+  active_calibrations: SignalSimCalibration[];
+  open_trades: SignalSimTrade[];
+  recent_closed: SignalSimTrade[];
+  ai_reviews: SignalSimAiReview[];
+}

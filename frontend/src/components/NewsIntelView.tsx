@@ -30,7 +30,7 @@ export function NewsIntelView() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-canvas">
+    <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 sm:space-y-5 bg-canvas">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-ink">

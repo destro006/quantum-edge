@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ColorType,
@@ -13,7 +13,7 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { Lock, RefreshCw, WifiOff } from "lucide-react";
+import { Check, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
@@ -343,11 +343,13 @@ export function ChartWorkspace() {
 
   const tick = liveTick ?? analysis?.tick;
   const sig = analysis?.signal;
+  const [layersOpen, setLayersOpen] = useState(false);
+  const activeOverlayCount = OVERLAY_CHIPS.filter((c) => overlays[c.key]).length;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden">
-      {/* Compact Header Strip */}
-      <div className="px-2.5 py-1.5 bg-panel border-b border-hairline flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+      {/* Compact Header Strip (md+ only; mobile shows symbol + price directly in TopBar) */}
+      <div className="hidden md:flex px-2.5 py-1.5 bg-panel border-b border-hairline flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
         {analysis ? (
           <div className="flex flex-nowrap items-center gap-2 shrink-0">
             <span className="font-mono text-sm font-bold text-ink">{analysis.symbol}</span>
@@ -423,14 +425,14 @@ export function ChartWorkspace() {
         )}
       </div>
 
-      {/* Single-Row Horizontal Scrollable Timeframes & Indicators Strip */}
-      <div className="px-2.5 py-1 bg-panel/70 border-b border-hairline flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
-        <div className="flex flex-nowrap items-center bg-canvas rounded border border-hairline p-0.5 shrink-0">
+      {/* Single-Row Timeframes + Desktop Chips / Mobile Katmanlar (N) Popover */}
+      <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-nowrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 shrink-0">
           {TIMEFRAMES.map((tf) => (
             <button
               key={tf.id}
               onClick={() => setTimeframe(tf.id)}
-              className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+              className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono transition-colors ${
                 timeframe === tf.id
                   ? "bg-elevated text-gold font-semibold"
                   : "text-muted hover:text-ink"
@@ -442,26 +444,68 @@ export function ChartWorkspace() {
         </div>
 
         <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
-          {OVERLAY_CHIPS.map((chip) => {
-            const on = overlays[chip.key];
-            return (
-              <button
-                key={chip.key}
-                onClick={() => toggleOverlay(chip.key)}
-                className={`px-2 py-0.5 rounded text-[11px] border transition-colors shrink-0 ${
-                  on
-                    ? "bg-elevated border-gold/40 text-ink"
-                    : "bg-canvas border-hairline text-muted hover:text-ink"
-                }`}
-              >
-                {isTr ? chip.labelTr : chip.labelEn}
-              </button>
-            );
-          })}
+          <div className="hidden md:flex flex-nowrap items-center gap-1.5">
+            {OVERLAY_CHIPS.map((chip) => {
+              const on = overlays[chip.key];
+              return (
+                <button
+                  key={chip.key}
+                  onClick={() => toggleOverlay(chip.key)}
+                  className={`px-2 py-0.5 rounded text-[11px] border transition-colors shrink-0 ${
+                    on
+                      ? "bg-elevated border-gold/40 text-ink"
+                      : "bg-canvas border-hairline text-muted hover:text-ink"
+                  }`}
+                >
+                  {isTr ? chip.labelTr : chip.labelEn}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mobile Katmanlar (N) Popover */}
+          <div className="md:hidden relative">
+            <button
+              type="button"
+              data-testid="mobile-layers-btn"
+              onClick={() => setLayersOpen((v) => !v)}
+              className="h-7 px-2 rounded-lg bg-elevated border border-hairline text-[11px] font-medium text-ink inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5 text-gold" />
+              <span>{isTr ? `Katmanlar (${activeOverlayCount})` : `Layers (${activeOverlayCount})`}</span>
+            </button>
+
+            {layersOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setLayersOpen(false)} />
+                <div className="absolute right-0 top-8 z-40 w-52 rounded-xl bg-[#0F141C] border border-[#253044] shadow-2xl p-2 space-y-1">
+                  <div className="px-1.5 pb-1 border-b border-[#1E2636] text-[10px] font-semibold text-gold">
+                    {isTr ? "Grafik Katmanları" : "Chart Overlays"}
+                  </div>
+                  {OVERLAY_CHIPS.map((chip) => {
+                    const on = overlays[chip.key];
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => toggleOverlay(chip.key)}
+                        className={`w-full px-2 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                          on ? "bg-[#151C26] text-ink font-medium" : "text-muted hover:text-ink"
+                        }`}
+                      >
+                        <span>{isTr ? chip.labelTr : chip.labelEn}</span>
+                        {on && <Check className="w-3.5 h-3.5 text-gold" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
 
           <button
             onClick={() => void fetchAnalysis()}
-            className="p-1 rounded bg-elevated border border-hairline text-muted hover:text-ink shrink-0"
+            className="h-7 w-7 rounded-lg bg-elevated border border-hairline text-muted hover:text-ink flex items-center justify-center shrink-0"
             title={isTr ? "Grafiği ve katmanları yenile" : "Refresh chart & overlays"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingAnalysis ? "animate-spin text-gold" : ""}`} />
@@ -469,8 +513,8 @@ export function ChartWorkspace() {
         </div>
       </div>
 
-      {/* 60fps Lightweight Charts Canvas — guaranteed min-height & strict overflow containment */}
-      <div className="relative flex-1 min-h-[380px] overflow-hidden">
+      {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
+      <div className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden">
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
         {!analysis && analysisError && (
           <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">

@@ -169,7 +169,22 @@ class ConfluenceScorer:
         # Fold bounded non-veto modifiers directly into Tech / Mom pillars so 40/25/20/15 sum == weighted_total
         ml_delta = ((ml_win_prob - 55.0) * 0.25) if ml_win_prob is not None else 0.0
         focus_delta = 3.5 if pair_tier == "FOCUS" else 0.0
-        tech_score = max(0.0, min(100.0, tech_score + killzone.score_boost + ml_delta + focus_delta))
+        calib_delta = 0.0
+        calib_reason = ""
+        try:
+            from app.brain.signal_learner import signal_learner
+
+            calib_delta, calib_reason = signal_learner.get_calibration_adjustment(
+                engine_key=spec.engine_key,
+                symbol=spec.symbol,
+                style=style,
+                regime=active_regime,
+            )
+        except Exception:
+            calib_delta = 0.0
+            calib_reason = ""
+
+        tech_score = max(0.0, min(100.0, tech_score + killzone.score_boost + ml_delta + focus_delta + calib_delta))
         mom_score = max(0.0, min(100.0, mom_score + killzone.score_boost * 0.5))
 
         effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
@@ -333,6 +348,12 @@ class ConfluenceScorer:
             eff_liq = 0.0
             broker_ratio = ""
 
+        eff_reasoning = (
+            f"{strategy.reasoning} | AI Kalibrasyon: {calib_reason}"
+            if (abs(calib_delta) >= 0.1 and calib_reason)
+            else strategy.reasoning
+        )
+
         return SignalRecord(
             id=str(uuid.uuid4()),
             symbol=spec.symbol,
@@ -364,7 +385,7 @@ class ConfluenceScorer:
             pattern_name=strategy.pattern_name,
             ai_news_check=ai_summary,
             ai_provider=ai_provider,
-            reasoning=strategy.reasoning,
+            reasoning=eff_reasoning,
             block_reason=block_reason,
             recommended_leverage=eff_lev_out,
             projected_roe_pct=proj_roe_tp1,

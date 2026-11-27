@@ -200,6 +200,8 @@ class SimulationEngine:
         alpha_score: int,
         news: NewsSyncDecision,
         requested_leverage: int | None = None,
+        signal: object | None = None,
+        entry_snapshot_json: str | None = None,
     ) -> SimPosition:
         book = self.books[book_name]
         if direction not in ("BUY", "SELL"):
@@ -235,6 +237,20 @@ class SimulationEngine:
             enforce_safe_buffer=(requested_leverage is None),
         )
         now = time.time()
+        if entry_snapshot_json:
+            snap_json = entry_snapshot_json
+        else:
+            from app.brain.signal_learner import capture_entry_snapshot
+
+            _, snap_json = capture_entry_snapshot(
+                symbol=spec.symbol,
+                style=getattr(signal, "style", "INTRADAY") if signal is not None else "INTRADAY",
+                direction=direction,
+                signal=signal,  # type: ignore[arg-type]
+                ai_sentiment=news.raw_sentiment,
+                confidence=confidence,
+                engine_key=spec.engine_key,
+            )
         pos = SimPosition(
             id=uuid.uuid4().hex[:12],
             book=book_name,  # type: ignore[arg-type]
@@ -275,6 +291,9 @@ class SimulationEngine:
             notional_size=tel.notional_size,
             liquidation_price=tel.liquidation_price,
             roe_pct=tel.roe_pct,
+            mfe_r=0.0,
+            mae_r=0.0,
+            entry_snapshot_json=snap_json,
         )
         book.positions.append(pos)
         book.total_entries += 1
@@ -353,27 +372,48 @@ class SimulationEngine:
         pos.r_multiple = round(pos.realized_pnl / max(pos.initial_risk_usd, 1e-9), 2)
         pos.roe_pct = compute_roe_pct(pos.realized_pnl, pos.margin_used)
 
+        d_sign = 1.0 if pos.direction == "BUY" else -1.0
+        close_exc_r = d_sign * (price - pos.entry_price) / max(pos.risk_per_unit, 1e-12)
+        pos.mfe_r = round(max(pos.mfe_r, max(0.0, close_exc_r), max(0.0, pos.r_multiple)), 4)
+        pos.mae_r = round(max(pos.mae_r, max(0.0, -close_exc_r), max(0.0, -min(0.0, pos.r_multiple))), 4)
+
         book.positions = [p for p in book.positions if p.id != pos.id]
         book.closed.append(pos)
         if len(book.closed) > MAX_CLOSED:
             book.closed = book.closed[-MAX_CLOSED:]
 
+        from app.brain.signal_learner import unpack_entry_snapshot
+
+        snap = unpack_entry_snapshot(
+            pos.entry_snapshot_json,
+            fallback_symbol=pos.symbol,
+            fallback_style="INTRADAY",
+            fallback_regime="LOW_VOL",
+        )
         self.pending_lessons.append(
             {
                 "id": f"sim-{pos.id}",
                 "symbol": pos.symbol,
-                "style": "INTRADAY",
-                "regime": "LOW_VOL",
+                "style": snap["style"],
+                "regime": snap["regime"],
                 "direction": pos.direction,
                 "leverage": pos.leverage,
                 "pnl_r": pos.r_multiple,
                 "pnl_pct": round(pos.r_multiple * pos.risk_pct, 3),
                 "roe_pct": pos.roe_pct,
-                "mfe_r": max(0.0, pos.r_multiple),
-                "mae_r": max(0.0, -min(0.0, pos.r_multiple)),
-                "news_sentiment": pos.news_weight_entry,
-                "utc_hour": datetime.now(timezone.utc).hour,
-                "htf_alignment": 1.0,
+                "mfe_r": round(pos.mfe_r, 3),
+                "mae_r": round(pos.mae_r, 3),
+                "atr_ratio": float(snap["atr_ratio"]),
+                "adx": float(snap["adx"]),
+                "chop": float(snap["chop"]),
+                "ewo": float(snap["ewo"]),
+                "rsi4": float(snap["rsi4"]),
+                "vwap_dist": float(snap["vwap_dist"]),
+                "relative_vol": float(snap["relative_vol"]),
+                "spread_ratio": float(snap["spread_ratio"]),
+                "news_sentiment": float(snap.get("news_sentiment", pos.news_weight_entry)),
+                "utc_hour": int(snap["utc_hour"]),
+                "htf_alignment": float(snap["htf_alignment"]),
                 "outcome": 1 if pos.realized_pnl > 0 else 0,
                 "source": f"SIM_{book.name}",
                 "trade_source": "SHADOW_LIVE",
@@ -414,6 +454,9 @@ class SimulationEngine:
         atr_v = ctx.atr if ctx else pos.atr
         pos.current_price = price
         pos.best_price = max(pos.best_price, price) if is_buy else min(pos.best_price, price)
+        exc_r = d * (price - pos.entry_price) / max(pos.risk_per_unit, 1e-12)
+        pos.mfe_r = round(max(pos.mfe_r, max(0.0, exc_r)), 4)
+        pos.mae_r = round(max(pos.mae_r, max(0.0, -exc_r)), 4)
         pos.news_weight_current = news.news_weight
         pos.news_label_current = news.impact_label
 

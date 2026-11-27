@@ -34,7 +34,7 @@ export function EnginesView() {
   );
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-canvas">
+    <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 sm:space-y-5 bg-canvas">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-ink">
@@ -105,7 +105,74 @@ export function EnginesView() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Signal Cards (< md) */}
+        <div className="md:hidden p-3 space-y-2">
+          {filtered.map((sig) => (
+            <div key={sig.id} className="p-3 rounded-xl bg-canvas border border-hairline space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  onClick={() => {
+                    setSelectedSymbol(sig.symbol);
+                    setActiveTab("terminal");
+                  }}
+                  className="font-mono font-bold text-ink hover:text-gold"
+                >
+                  {sig.symbol}
+                </button>
+                <div className="flex items-center gap-1.5 font-mono">
+                  <span
+                    className={
+                      sig.direction === "BUY"
+                        ? "text-long font-bold"
+                        : sig.direction === "SELL"
+                          ? "text-short font-bold"
+                          : "text-muted"
+                    }
+                  >
+                    {formatDirection(sig.direction, locale)}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                      sig.status === "QUALIFIED"
+                        ? "bg-long/15 text-long"
+                        : sig.status === "BLOCKED"
+                          ? "bg-short/15 text-short"
+                          : "bg-elevated text-muted"
+                    }`}
+                  >
+                    {formatSignalStatus(sig.status, locale)}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono text-muted">
+                <span>{sig.engine_key} · 1:{sig.rr_ratio} R:R</span>
+                <span className="text-gold font-bold">%{sig.confidence}</span>
+              </div>
+              <div className="text-[11px] text-muted line-clamp-2">
+                {sig.pattern_name} — {sig.block_reason || sig.ai_news_check}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  onClick={() => void executeSignalOrder(sig)}
+                  disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
+                  className="h-8 rounded-lg bg-long/15 hover:bg-long/25 border border-long/40 text-long text-[11px] font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>{isTr ? "İşleme Gir" : "Execute"}</span>
+                </button>
+                <button
+                  onClick={() => void dispatchSignalWhatsApp(sig.id)}
+                  className="h-8 rounded-lg bg-elevated border border-hairline text-gold text-[11px] font-medium inline-flex items-center justify-center gap-1"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>WhatsApp</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-canvas text-muted border-b border-hairline">
               <tr>

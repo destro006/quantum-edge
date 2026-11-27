@@ -44,7 +44,7 @@ export function PersonalBottomDock({
   return (
     <section
       data-testid="personal-bottom-dock"
-      className="shrink-0 bg-[#0B0F17] border-t border-[#1E2636] flex flex-col"
+      className="hidden md:flex shrink-0 bg-[#0B0F17] border-t border-[#1E2636] flex-col"
     >
       {/* Clean 38px Collapsed Header Strip */}
       <div className="h-[38px] px-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">

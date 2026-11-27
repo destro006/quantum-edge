@@ -247,6 +247,7 @@ class SimulationService:
             opp.alpha_score,
             news,
             requested_leverage=leverage,
+            signal=opp.signal,
         )
 
     def close_position(self, position_id: str) -> SimPosition:

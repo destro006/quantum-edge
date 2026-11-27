@@ -183,7 +183,7 @@ async def analyze_pair(
             strat.style = inferred_style
 
         htf_aligned = "COUNTER" not in strat.htf_bias.upper() and strat.direction != "NEUTRAL"
-        ml_prob, active_regime = brain_service.predict_setup_ml(
+        live_feats, active_regime = brain_service.extract_live_features(
             spec=spec,
             style=strat.style,
             df_ltf=df_ltf,
@@ -192,6 +192,7 @@ async def analyze_pair(
             htf_aligned=htf_aligned,
             direction=strat.direction,
         )
+        ml_prob = brain_service.meta_filter.predict_prob(live_feats)
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         has_champ = brain_service.has_regime_champion(spec.symbol, strat.style, active_regime)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
@@ -208,6 +209,7 @@ async def analyze_pair(
             "veteran_blacklisted_hours": eff_profile.blacklisted_utc_hours,
             "ml_win_prob": ml_prob,
             "active_regime": active_regime,
+            "live_features": {**live_feats, "active_regime": active_regime},
         }
 
         signal = confluence_scorer.evaluate(
@@ -533,11 +535,19 @@ async def background_tick_loop() -> None:
     cycle = 0
     while True:
         try:
+            from app.brain.signal_learner import signal_learner
+
             ticks = market_feed.latest_ticks()
             price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED")}
             open_positions = await paper_broker.mark_to_market(price_map)
+            if price_map:
+                await signal_learner.on_ticks(price_map)
             if cycle % 5 == 0 and price_map:
                 await brain_service.evaluate_shadow_on_ticks(price_map)
+            if signal_learner.dirty_ws or (cycle % 5 == 0 and signal_learner._open_by_key):
+                signal_learner.dirty_ws = False
+                if ws_hub.clients:
+                    await ws_hub.broadcast("signal_sim_update", signal_learner.build_report())
             balance = await paper_broker.get_balance()
             await ws_hub.broadcast(
                 "tick_batch",
@@ -616,7 +626,7 @@ async def _score_single_alpha(
             timeframe=timeframe,
             news_guard_active=news_guard_active,
         )
-        ml_prob, active_regime = brain_service.predict_setup_ml(
+        live_feats, active_regime = brain_service.extract_live_features(
             spec=spec,
             style=strat.style,
             df_ltf=df_ltf,
@@ -625,6 +635,7 @@ async def _score_single_alpha(
             htf_aligned=strat.direction != "NEUTRAL",
             direction=strat.direction,
         )
+        ml_prob = brain_service.meta_filter.predict_prob(live_feats)
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         has_champ = brain_service.has_regime_champion(spec.symbol, strat.style, active_regime)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
@@ -641,6 +652,7 @@ async def _score_single_alpha(
             "veteran_blacklisted_hours": eff_profile.blacklisted_utc_hours,
             "ml_win_prob": ml_prob,
             "active_regime": active_regime,
+            "live_features": {**live_feats, "active_regime": active_regime},
         }
 
         signal = confluence_scorer.evaluate(

@@ -131,7 +131,10 @@ async def init_db() -> None:
                 initial_stop_loss REAL NOT NULL DEFAULT 0.0,
                 tp1_hit INTEGER NOT NULL DEFAULT 0,
                 breakeven_armed INTEGER NOT NULL DEFAULT 0,
-                best_price REAL NOT NULL DEFAULT 0.0
+                best_price REAL NOT NULL DEFAULT 0.0,
+                mfe_r REAL NOT NULL DEFAULT 0.0,
+                mae_r REAL NOT NULL DEFAULT 0.0,
+                entry_snapshot_json TEXT NOT NULL DEFAULT '{}'
             );
 
             CREATE TABLE IF NOT EXISTS runtime_settings (
@@ -158,6 +161,9 @@ async def init_db() -> None:
             "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
             "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
             "best_price": "REAL NOT NULL DEFAULT 0.0",
+            "mfe_r": "REAL NOT NULL DEFAULT 0.0",
+            "mae_r": "REAL NOT NULL DEFAULT 0.0",
+            "entry_snapshot_json": "TEXT NOT NULL DEFAULT '{}'",
         }
         for col_name, col_def in trade_migrations.items():
             if col_name not in existing_cols:

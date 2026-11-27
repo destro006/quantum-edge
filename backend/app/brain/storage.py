@@ -40,6 +40,8 @@ def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str 
     src = (raw_source or "").strip().upper()
     if src in ("SHADOW", "SHADOW_LIVE", "SHADOW_AB", "SIM_MANUAL", "SIM_TRIAL", "TRIAL"):
         return "SHADOW_LIVE"
+    if src == "SIGNAL_SIM":
+        return "PAPER_LIVE_FORWARD"
     ts = (raw_trade_source or "").strip().upper()
     if ts in TRADE_SOURCES:
         return ts
@@ -47,7 +49,7 @@ def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str 
         return src
     if src in ("CCXT", "XM_MT5", "MT5", "LIVE", "BINANCE", "REAL", "REAL_LIVE"):
         return "REAL_LIVE"
-    if src in ("PAPER", "LIVE_SIM", "MANUAL", "PAPER_LIVE_FORWARD"):
+    if src in ("PAPER", "LIVE_SIM", "MANUAL", "SIGNAL_SIM", "PAPER_LIVE_FORWARD"):
         return "PAPER_LIVE_FORWARD"
     return "HISTORICAL_REPLAY"
 
@@ -247,6 +249,121 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS simulated_signal_trades (
+    id TEXT PRIMARY KEY,
+    signal_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    asset_class TEXT NOT NULL,
+    style TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    engine_key TEXT NOT NULL,
+    pattern_name TEXT NOT NULL,
+    regime TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    confidence INTEGER NOT NULL DEFAULT 75,
+    entry_price DOUBLE PRECISION NOT NULL,
+    current_price DOUBLE PRECISION NOT NULL,
+    initial_stop_loss DOUBLE PRECISION NOT NULL,
+    stop_loss DOUBLE PRECISION NOT NULL,
+    tp1 DOUBLE PRECISION NOT NULL,
+    tp2 DOUBLE PRECISION NOT NULL,
+    tp3 DOUBLE PRECISION NOT NULL,
+    initial_quantity DOUBLE PRECISION NOT NULL,
+    quantity DOUBLE PRECISION NOT NULL,
+    leverage DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    margin_used DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    risk_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    risk_px DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    atr_val DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    tp2_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    trailing_active INTEGER NOT NULL DEFAULT 0,
+    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mfe_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mae_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unrealized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    total_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    pnl_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    pnl_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    roe_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    exit_reason TEXT,
+    pathology TEXT,
+    entry_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    opened_at TEXT NOT NULL,
+    opened_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    closed_at TEXT,
+    closed_ts DOUBLE PRECISION
+);
+
+CREATE TABLE IF NOT EXISTS signal_calibration_memory (
+    calib_key TEXT PRIMARY KEY,
+    scope_type TEXT NOT NULL,
+    engine_key TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL,
+    regime TEXT NOT NULL DEFAULT '',
+    closed_trades INTEGER NOT NULL DEFAULT 0,
+    wins INTEGER NOT NULL DEFAULT 0,
+    losses INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    net_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    expectancy_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    delta_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    reason_tr TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signal_ai_reviews (
+    id TEXT PRIMARY KEY,
+    closed_milestone INTEGER NOT NULL DEFAULT 0,
+    trades_analyzed INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    net_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    dominant_pathology TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    review_tr TEXT NOT NULL,
+    adjustments_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_learned_rules (
+    id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL,
+    trigger_phrase TEXT NOT NULL,
+    action_payload_json TEXT NOT NULL DEFAULT '{}',
+    scope TEXT NOT NULL DEFAULT 'GLOBAL',
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_undo_snapshots (
+    id TEXT PRIMARY KEY,
+    summary_tr TEXT NOT NULL,
+    restore_type TEXT NOT NULL,
+    prior_state_json TEXT NOT NULL DEFAULT '{}',
+    post_state_json TEXT NOT NULL DEFAULT '{}',
+    undone INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_history (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    spotlight_json TEXT NOT NULL DEFAULT 'null',
+    diagnosis_json TEXT NOT NULL DEFAULT 'null',
+    undo_id TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -423,6 +540,121 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS simulated_signal_trades (
+    id TEXT PRIMARY KEY,
+    signal_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    asset_class TEXT NOT NULL,
+    style TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    engine_key TEXT NOT NULL,
+    pattern_name TEXT NOT NULL,
+    regime TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    confidence INTEGER NOT NULL DEFAULT 75,
+    entry_price DOUBLE PRECISION NOT NULL,
+    current_price DOUBLE PRECISION NOT NULL,
+    initial_stop_loss DOUBLE PRECISION NOT NULL,
+    stop_loss DOUBLE PRECISION NOT NULL,
+    tp1 DOUBLE PRECISION NOT NULL,
+    tp2 DOUBLE PRECISION NOT NULL,
+    tp3 DOUBLE PRECISION NOT NULL,
+    initial_quantity DOUBLE PRECISION NOT NULL,
+    quantity DOUBLE PRECISION NOT NULL,
+    leverage DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    margin_used DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    risk_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    risk_px DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    atr_val DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    tp2_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    trailing_active INTEGER NOT NULL DEFAULT 0,
+    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mfe_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mae_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unrealized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    total_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    pnl_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    pnl_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    roe_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    exit_reason TEXT,
+    pathology TEXT,
+    entry_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    opened_at TEXT NOT NULL,
+    opened_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    closed_at TEXT,
+    closed_ts DOUBLE PRECISION
+);
+
+CREATE TABLE IF NOT EXISTS signal_calibration_memory (
+    calib_key TEXT PRIMARY KEY,
+    scope_type TEXT NOT NULL,
+    engine_key TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL,
+    regime TEXT NOT NULL DEFAULT '',
+    closed_trades INTEGER NOT NULL DEFAULT 0,
+    wins INTEGER NOT NULL DEFAULT 0,
+    losses INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    net_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    expectancy_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    delta_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    reason_tr TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signal_ai_reviews (
+    id TEXT PRIMARY KEY,
+    closed_milestone INTEGER NOT NULL DEFAULT 0,
+    trades_analyzed INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    net_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    dominant_pathology TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    review_tr TEXT NOT NULL,
+    adjustments_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_learned_rules (
+    id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL,
+    trigger_phrase TEXT NOT NULL,
+    action_payload_json TEXT NOT NULL DEFAULT '{}',
+    scope TEXT NOT NULL DEFAULT 'GLOBAL',
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_undo_snapshots (
+    id TEXT PRIMARY KEY,
+    summary_tr TEXT NOT NULL,
+    restore_type TEXT NOT NULL,
+    prior_state_json TEXT NOT NULL DEFAULT '{}',
+    post_state_json TEXT NOT NULL DEFAULT '{}',
+    undone INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_history (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    spotlight_json TEXT NOT NULL DEFAULT 'null',
+    diagnosis_json TEXT NOT NULL DEFAULT 'null',
+    undo_id TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -535,7 +767,7 @@ class BrainStorage:
                 UPDATE trade_lessons
                 SET trade_source = CASE
                     WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
-                    WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                    WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'SIGNAL_SIM', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
                     WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE', 'SIM_MANUAL', 'SIM_TRIAL', 'TRIAL') THEN 'SHADOW_LIVE'
                     ELSE 'HISTORICAL_REPLAY'
                 END
@@ -570,7 +802,7 @@ class BrainStorage:
             UPDATE trade_lessons
             SET trade_source = CASE
                 WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
-                WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'SIGNAL_SIM', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
                 WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE', 'SIM_MANUAL', 'SIM_TRIAL', 'TRIAL') THEN 'SHADOW_LIVE'
                 ELSE 'HISTORICAL_REPLAY'
             END
@@ -2334,3 +2566,732 @@ class BrainStorage:
             finally:
                 await conn.close()
         return await self.get_account_profile(account_id)
+
+    # ------------------------------------------------------------------ Approved Signal Simulator & Self-Learning Persistence
+    async def upsert_simulated_signal_trade(self, row: dict[str, Any]) -> None:
+        await self.upsert_simulated_signal_trades_batch([row])
+
+    async def upsert_simulated_signal_trades_batch(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        tuples = [
+            (
+                str(r["id"]),
+                str(r.get("signal_id") or ""),
+                str(r["symbol"]),
+                str(r.get("display_name") or r["symbol"]),
+                str(r.get("asset_class") or "CRYPTO"),
+                str(r.get("style") or "INTRADAY"),
+                str(r.get("timeframe") or "15m"),
+                str(r.get("engine_key") or "crypto"),
+                str(r.get("pattern_name") or ""),
+                str(r.get("regime") or "LOW_VOL"),
+                str(r["direction"]),
+                int(r.get("confidence", 75)),
+                float(r["entry_price"]),
+                float(r.get("current_price", r["entry_price"])),
+                float(r.get("initial_stop_loss", r["stop_loss"])),
+                float(r["stop_loss"]),
+                float(r["tp1"]),
+                float(r["tp2"]),
+                float(r["tp3"]),
+                float(r.get("initial_quantity", r["quantity"])),
+                float(r["quantity"]),
+                float(r.get("leverage", 1.0)),
+                float(r.get("margin_used", 0.0)),
+                float(r.get("risk_usd", 0.0)),
+                float(r.get("risk_px", 0.0)),
+                float(r.get("atr_val", 0.0)),
+                1 if r.get("tp1_hit") else 0,
+                1 if r.get("tp2_hit") else 0,
+                1 if r.get("breakeven_armed") else 0,
+                1 if r.get("trailing_active") else 0,
+                float(r.get("best_price", r["entry_price"])),
+                float(r.get("mfe_r", 0.0)),
+                float(r.get("mae_r", 0.0)),
+                float(r.get("realized_pnl", 0.0)),
+                float(r.get("unrealized_pnl", 0.0)),
+                float(r.get("total_cost_usd", 0.0)),
+                float(r.get("pnl_r", 0.0)),
+                float(r.get("pnl_pct", 0.0)),
+                float(r.get("roe_pct", 0.0)),
+                str(r.get("status") or "OPEN"),
+                str(r["exit_reason"]) if r.get("exit_reason") is not None else None,
+                str(r["pathology"]) if r.get("pathology") is not None else None,
+                str(r.get("entry_snapshot_json") or "{}"),
+                str(r.get("opened_at") or _now_iso()),
+                float(r.get("opened_ts", time.time())),
+                str(r["closed_at"]) if r.get("closed_at") is not None else None,
+                float(r["closed_ts"]) if r.get("closed_ts") is not None else None,
+            )
+            for r in rows
+        ]
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.executemany(
+                    """
+                    INSERT INTO simulated_signal_trades (
+                        id, signal_id, symbol, display_name, asset_class, style, timeframe,
+                        engine_key, pattern_name, regime, direction, confidence,
+                        entry_price, current_price, initial_stop_loss, stop_loss, tp1, tp2, tp3,
+                        initial_quantity, quantity, leverage, margin_used, risk_usd, risk_px, atr_val,
+                        tp1_hit, tp2_hit, breakeven_armed, trailing_active, best_price,
+                        mfe_r, mae_r, realized_pnl, unrealized_pnl, total_cost_usd,
+                        pnl_r, pnl_pct, roe_pct, status, exit_reason, pathology,
+                        entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts
+                    ) VALUES (
+                        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+                        $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,
+                        $37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47
+                    )
+                    ON CONFLICT (id) DO UPDATE SET
+                        current_price=EXCLUDED.current_price, stop_loss=EXCLUDED.stop_loss,
+                        quantity=EXCLUDED.quantity, tp1_hit=EXCLUDED.tp1_hit, tp2_hit=EXCLUDED.tp2_hit,
+                        breakeven_armed=EXCLUDED.breakeven_armed, trailing_active=EXCLUDED.trailing_active,
+                        best_price=EXCLUDED.best_price, mfe_r=EXCLUDED.mfe_r, mae_r=EXCLUDED.mae_r,
+                        realized_pnl=EXCLUDED.realized_pnl, unrealized_pnl=EXCLUDED.unrealized_pnl,
+                        total_cost_usd=EXCLUDED.total_cost_usd, pnl_r=EXCLUDED.pnl_r,
+                        pnl_pct=EXCLUDED.pnl_pct, roe_pct=EXCLUDED.roe_pct,
+                        status=EXCLUDED.status, exit_reason=EXCLUDED.exit_reason,
+                        pathology=EXCLUDED.pathology, closed_at=EXCLUDED.closed_at,
+                        closed_ts=EXCLUDED.closed_ts
+                    """,
+                    tuples,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.executemany(
+                """
+                INSERT INTO simulated_signal_trades (
+                    id, signal_id, symbol, display_name, asset_class, style, timeframe,
+                    engine_key, pattern_name, regime, direction, confidence,
+                    entry_price, current_price, initial_stop_loss, stop_loss, tp1, tp2, tp3,
+                    initial_quantity, quantity, leverage, margin_used, risk_usd, risk_px, atr_val,
+                    tp1_hit, tp2_hit, breakeven_armed, trailing_active, best_price,
+                    mfe_r, mae_r, realized_pnl, unrealized_pnl, total_cost_usd,
+                    pnl_r, pnl_pct, roe_pct, status, exit_reason, pathology,
+                    entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts
+                ) VALUES (
+                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                    ?,?,?,?,?,?,?,?,?,?,?
+                )
+                ON CONFLICT(id) DO UPDATE SET
+                    current_price=excluded.current_price, stop_loss=excluded.stop_loss,
+                    quantity=excluded.quantity, tp1_hit=excluded.tp1_hit, tp2_hit=excluded.tp2_hit,
+                    breakeven_armed=excluded.breakeven_armed, trailing_active=excluded.trailing_active,
+                    best_price=excluded.best_price, mfe_r=excluded.mfe_r, mae_r=excluded.mae_r,
+                    realized_pnl=excluded.realized_pnl, unrealized_pnl=excluded.unrealized_pnl,
+                    total_cost_usd=excluded.total_cost_usd, pnl_r=excluded.pnl_r,
+                    pnl_pct=excluded.pnl_pct, roe_pct=excluded.roe_pct,
+                    status=excluded.status, exit_reason=excluded.exit_reason,
+                    pathology=excluded.pathology, closed_at=excluded.closed_at,
+                    closed_ts=excluded.closed_ts
+                """,
+                tuples,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_simulated_signal_trades(
+        self,
+        status: str | None = None,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if status:
+                    rows = await conn.fetch(
+                        "SELECT * FROM simulated_signal_trades WHERE status = $1 ORDER BY COALESCE(closed_ts, opened_ts) DESC LIMIT $2",
+                        str(status),
+                        int(limit),
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT * FROM simulated_signal_trades ORDER BY COALESCE(closed_ts, opened_ts) DESC LIMIT $1",
+                        int(limit),
+                    )
+                out = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                if status:
+                    cur = await conn.execute(
+                        "SELECT * FROM simulated_signal_trades WHERE status = ? ORDER BY COALESCE(closed_ts, opened_ts) DESC LIMIT ?",
+                        (str(status), int(limit)),
+                    )
+                else:
+                    cur = await conn.execute(
+                        "SELECT * FROM simulated_signal_trades ORDER BY COALESCE(closed_ts, opened_ts) DESC LIMIT ?",
+                        (int(limit),),
+                    )
+                out = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        for item in out:
+            item["tp1_hit"] = bool(item.get("tp1_hit"))
+            item["tp2_hit"] = bool(item.get("tp2_hit"))
+            item["breakeven_armed"] = bool(item.get("breakeven_armed"))
+            item["trailing_active"] = bool(item.get("trailing_active"))
+        return out
+
+    async def upsert_signal_calibrations(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        now = _now_iso()
+        tuples = [
+            (
+                str(r["calib_key"]),
+                str(r["scope_type"]),
+                str(r.get("engine_key") or ""),
+                str(r.get("symbol") or ""),
+                str(r["style"]),
+                str(r.get("regime") or ""),
+                int(r.get("closed_trades", 0)),
+                int(r.get("wins", 0)),
+                int(r.get("losses", 0)),
+                float(r.get("win_rate_pct", 0.0)),
+                float(r.get("profit_factor", 0.0)),
+                float(r.get("net_r", 0.0)),
+                float(r.get("expectancy_r", 0.0)),
+                float(r.get("delta_score", 0.0)),
+                str(r.get("reason_tr") or ""),
+                str(r.get("updated_at") or now),
+            )
+            for r in rows
+        ]
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.executemany(
+                    """
+                    INSERT INTO signal_calibration_memory (
+                        calib_key, scope_type, engine_key, symbol, style, regime,
+                        closed_trades, wins, losses, win_rate_pct, profit_factor,
+                        net_r, expectancy_r, delta_score, reason_tr, updated_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                    ON CONFLICT (calib_key) DO UPDATE SET
+                        closed_trades=EXCLUDED.closed_trades, wins=EXCLUDED.wins, losses=EXCLUDED.losses,
+                        win_rate_pct=EXCLUDED.win_rate_pct, profit_factor=EXCLUDED.profit_factor,
+                        net_r=EXCLUDED.net_r, expectancy_r=EXCLUDED.expectancy_r,
+                        delta_score=EXCLUDED.delta_score, reason_tr=EXCLUDED.reason_tr,
+                        updated_at=EXCLUDED.updated_at
+                    """,
+                    tuples,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.executemany(
+                """
+                INSERT INTO signal_calibration_memory (
+                    calib_key, scope_type, engine_key, symbol, style, regime,
+                    closed_trades, wins, losses, win_rate_pct, profit_factor,
+                    net_r, expectancy_r, delta_score, reason_tr, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(calib_key) DO UPDATE SET
+                    closed_trades=excluded.closed_trades, wins=excluded.wins, losses=excluded.losses,
+                    win_rate_pct=excluded.win_rate_pct, profit_factor=excluded.profit_factor,
+                    net_r=excluded.net_r, expectancy_r=excluded.expectancy_r,
+                    delta_score=excluded.delta_score, reason_tr=excluded.reason_tr,
+                    updated_at=excluded.updated_at
+                """,
+                tuples,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_signal_calibrations(self) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM signal_calibration_memory ORDER BY ABS(delta_score) DESC, closed_trades DESC"
+                )
+                return [dict(r) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                "SELECT * FROM signal_calibration_memory ORDER BY ABS(delta_score) DESC, closed_trades DESC"
+            )
+            return [dict(r) for r in await cur.fetchall()]
+        finally:
+            await conn.close()
+
+    async def save_signal_ai_review(self, row: dict[str, Any]) -> None:
+        now = _now_iso()
+        vals = (
+            str(row.get("id") or uuid.uuid4().hex[:12]),
+            int(row.get("closed_milestone", 0)),
+            int(row.get("trades_analyzed", 0)),
+            float(row.get("win_rate_pct", 0.0)),
+            float(row.get("profit_factor", 0.0)),
+            float(row.get("net_r", 0.0)),
+            str(row.get("dominant_pathology") or ""),
+            str(row.get("provider") or "Local-Quant-PostMortem"),
+            str(row.get("review_tr") or ""),
+            str(row.get("adjustments_json") or fast_dumps_str(row.get("adjustments", []))),
+            str(row.get("created_at") or now),
+        )
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO signal_ai_reviews (
+                        id, closed_milestone, trades_analyzed, win_rate_pct, profit_factor,
+                        net_r, dominant_pathology, provider, review_tr, adjustments_json, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                    ON CONFLICT (id) DO UPDATE SET
+                        review_tr=EXCLUDED.review_tr, adjustments_json=EXCLUDED.adjustments_json
+                    """,
+                    *vals,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT OR REPLACE INTO signal_ai_reviews (
+                    id, closed_milestone, trades_analyzed, win_rate_pct, profit_factor,
+                    net_r, dominant_pathology, provider, review_tr, adjustments_json, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                vals,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_signal_ai_reviews(self, limit: int = 25) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM signal_ai_reviews ORDER BY closed_milestone DESC, created_at DESC LIMIT $1",
+                    int(limit),
+                )
+                out = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                cur = await conn.execute(
+                    "SELECT * FROM signal_ai_reviews ORDER BY closed_milestone DESC, created_at DESC LIMIT ?",
+                    (int(limit),),
+                )
+                out = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        for item in out:
+            try:
+                item["adjustments"] = json.loads(item.get("adjustments_json") or "[]")
+            except Exception:
+                item["adjustments"] = []
+        return out
+
+    # ------------------------------------------------------------------ Quantum Uzman Specialist Memory & Undo
+    async def upsert_assistant_rule(self, row: dict[str, Any]) -> dict[str, Any]:
+        now = _now_iso()
+        rule_id = str(row.get("id") or f"arule-{uuid.uuid4().hex[:10]}")
+        rule_type = str(row.get("rule_type") or "PREFERENCE").upper()
+        trigger_phrase = str(row.get("trigger_phrase") or "").strip()[:240]
+        payload = row.get("action_payload")
+        if payload is None and isinstance(row.get("action_payload_json"), str):
+            try:
+                payload = json.loads(row["action_payload_json"])
+            except Exception:
+                payload = {}
+        payload_dict = payload if isinstance(payload, dict) else {}
+        payload_json = fast_dumps_str(payload_dict)
+        scope = str(row.get("scope") or "GLOBAL").upper()
+        hit_count = int(row.get("hit_count", 0))
+        active = 1 if bool(row.get("active", True)) else 0
+        updated_at = str(row.get("updated_at") or now)
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO assistant_learned_rules (
+                        id, rule_type, trigger_phrase, action_payload_json, scope, hit_count, active, updated_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    ON CONFLICT (id) DO UPDATE SET
+                        rule_type=EXCLUDED.rule_type,
+                        trigger_phrase=EXCLUDED.trigger_phrase,
+                        action_payload_json=EXCLUDED.action_payload_json,
+                        scope=EXCLUDED.scope,
+                        hit_count=EXCLUDED.hit_count,
+                        active=EXCLUDED.active,
+                        updated_at=EXCLUDED.updated_at
+                    """,
+                    rule_id,
+                    rule_type,
+                    trigger_phrase,
+                    payload_json,
+                    scope,
+                    hit_count,
+                    active,
+                    updated_at,
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    """
+                    INSERT INTO assistant_learned_rules (
+                        id, rule_type, trigger_phrase, action_payload_json, scope, hit_count, active, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        rule_type=excluded.rule_type,
+                        trigger_phrase=excluded.trigger_phrase,
+                        action_payload_json=excluded.action_payload_json,
+                        scope=excluded.scope,
+                        hit_count=excluded.hit_count,
+                        active=excluded.active,
+                        updated_at=excluded.updated_at
+                    """,
+                    (rule_id, rule_type, trigger_phrase, payload_json, scope, hit_count, active, updated_at),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return {
+            "id": rule_id,
+            "rule_type": rule_type,
+            "trigger_phrase": trigger_phrase,
+            "action_payload": payload_dict,
+            "scope": scope,
+            "hit_count": hit_count,
+            "active": bool(active),
+            "updated_at": updated_at,
+        }
+
+    async def list_assistant_rules(self, active_only: bool = True, limit: int = 200) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if active_only:
+                    rows = await conn.fetch(
+                        "SELECT * FROM assistant_learned_rules WHERE active = 1 ORDER BY hit_count DESC, updated_at DESC LIMIT $1",
+                        int(limit),
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT * FROM assistant_learned_rules ORDER BY hit_count DESC, updated_at DESC LIMIT $1",
+                        int(limit),
+                    )
+                raw = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                if active_only:
+                    cur = await conn.execute(
+                        "SELECT * FROM assistant_learned_rules WHERE active = 1 ORDER BY hit_count DESC, updated_at DESC LIMIT ?",
+                        (int(limit),),
+                    )
+                else:
+                    cur = await conn.execute(
+                        "SELECT * FROM assistant_learned_rules ORDER BY hit_count DESC, updated_at DESC LIMIT ?",
+                        (int(limit),),
+                    )
+                raw = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        out: list[dict[str, Any]] = []
+        for r in raw:
+            try:
+                payload = json.loads(r.get("action_payload_json") or "{}")
+            except Exception:
+                payload = {}
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "rule_type": str(r["rule_type"]),
+                    "trigger_phrase": str(r["trigger_phrase"]),
+                    "action_payload": payload if isinstance(payload, dict) else {},
+                    "scope": str(r.get("scope") or "GLOBAL"),
+                    "hit_count": int(r.get("hit_count", 0)),
+                    "active": bool(r.get("active", 1)),
+                    "updated_at": str(r.get("updated_at") or ""),
+                }
+            )
+        return out
+
+    async def increment_assistant_rule_hit(self, rule_id: str) -> None:
+        now = _now_iso()
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE assistant_learned_rules SET hit_count = hit_count + 1, updated_at = $1 WHERE id = $2",
+                    now,
+                    str(rule_id),
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                "UPDATE assistant_learned_rules SET hit_count = hit_count + 1, updated_at = ? WHERE id = ?",
+                (now, str(rule_id)),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def delete_assistant_rule(self, rule_id: str) -> bool:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute("DELETE FROM assistant_learned_rules WHERE id = $1", str(rule_id))
+                return not str(res).endswith(" 0")
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("DELETE FROM assistant_learned_rules WHERE id = ?", (str(rule_id),))
+            await conn.commit()
+            return bool(cur.rowcount and cur.rowcount > 0)
+        finally:
+            await conn.close()
+
+    async def save_assistant_undo_snapshot(self, row: dict[str, Any]) -> dict[str, Any]:
+        now = _now_iso()
+        uid = str(row.get("id") or f"undo-{uuid.uuid4().hex[:10]}")
+        summary_tr = str(row.get("summary_tr") or "Asistan işlemi")
+        restore_type = str(row.get("restore_type") or "MULTI_ACTION")
+        prior_state = row.get("prior_state") if isinstance(row.get("prior_state"), dict) else {}
+        post_state = row.get("post_state") if isinstance(row.get("post_state"), dict) else {}
+        prior_json = str(row.get("prior_state_json") or fast_dumps_str(prior_state))
+        post_json = str(row.get("post_state_json") or fast_dumps_str(post_state))
+        undone = 1 if bool(row.get("undone", False)) else 0
+        created_at = str(row.get("created_at") or now)
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO assistant_undo_snapshots (
+                        id, summary_tr, restore_type, prior_state_json, post_state_json, undone, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+                    ON CONFLICT (id) DO UPDATE SET
+                        summary_tr=EXCLUDED.summary_tr,
+                        prior_state_json=EXCLUDED.prior_state_json,
+                        post_state_json=EXCLUDED.post_state_json,
+                        undone=EXCLUDED.undone
+                    """,
+                    uid,
+                    summary_tr,
+                    restore_type,
+                    prior_json,
+                    post_json,
+                    undone,
+                    created_at,
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO assistant_undo_snapshots (
+                        id, summary_tr, restore_type, prior_state_json, post_state_json, undone, created_at
+                    ) VALUES (?,?,?,?,?,?,?)
+                    """,
+                    (uid, summary_tr, restore_type, prior_json, post_json, undone, created_at),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return {
+            "id": uid,
+            "summary_tr": summary_tr,
+            "restore_type": restore_type,
+            "prior_state": prior_state or json.loads(prior_json),
+            "post_state": post_state or json.loads(post_json),
+            "undone": bool(undone),
+            "created_at": created_at,
+        }
+
+    async def get_assistant_undo_snapshot(self, undo_id: str) -> dict[str, Any] | None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                r = await conn.fetchrow("SELECT * FROM assistant_undo_snapshots WHERE id = $1", str(undo_id))
+                row = dict(r) if r else None
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                cur = await conn.execute("SELECT * FROM assistant_undo_snapshots WHERE id = ?", (str(undo_id),))
+                fetched = await cur.fetchone()
+                row = dict(fetched) if fetched else None
+            finally:
+                await conn.close()
+        if not row:
+            return None
+        return {
+            "id": str(row["id"]),
+            "summary_tr": str(row["summary_tr"]),
+            "restore_type": str(row["restore_type"]),
+            "prior_state": json.loads(row.get("prior_state_json") or "{}"),
+            "post_state": json.loads(row.get("post_state_json") or "{}"),
+            "undone": bool(row.get("undone", 0)),
+            "created_at": str(row.get("created_at") or ""),
+        }
+
+    async def set_assistant_undo_state(self, undo_id: str, undone: bool) -> dict[str, Any] | None:
+        val = 1 if undone else 0
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE assistant_undo_snapshots SET undone = $1 WHERE id = $2",
+                    val,
+                    str(undo_id),
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    "UPDATE assistant_undo_snapshots SET undone = ? WHERE id = ?",
+                    (val, str(undo_id)),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return await self.get_assistant_undo_snapshot(undo_id)
+
+    async def list_assistant_undo_snapshots(self, limit: int = 30) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM assistant_undo_snapshots ORDER BY created_at DESC LIMIT $1",
+                    int(limit),
+                )
+                raw = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                cur = await conn.execute(
+                    "SELECT * FROM assistant_undo_snapshots ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                )
+                raw = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        return [
+            {
+                "id": str(r["id"]),
+                "summary_tr": str(r["summary_tr"]),
+                "restore_type": str(r["restore_type"]),
+                "undone": bool(r.get("undone", 0)),
+                "created_at": str(r.get("created_at") or ""),
+            }
+            for r in raw
+        ]
+
+    async def append_assistant_history(self, row: dict[str, Any]) -> dict[str, Any]:
+        now = _now_iso()
+        hid = str(row.get("id") or f"ahist-{uuid.uuid4().hex[:10]}")
+        role = str(row.get("role") or "assistant")
+        content = str(row.get("content") or "")
+        actions = row.get("actions") if isinstance(row.get("actions"), list) else []
+        spotlight = row.get("spotlight") if isinstance(row.get("spotlight"), dict) else None
+        diagnosis = row.get("diagnosis") if isinstance(row.get("diagnosis"), dict) else None
+        undo_id = str(row["undo_id"]) if row.get("undo_id") else None
+        created_at = str(row.get("created_at") or now)
+
+        actions_json = fast_dumps_str(actions)
+        spotlight_json = fast_dumps_str(spotlight)
+        diagnosis_json = fast_dumps_str(diagnosis)
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO assistant_history (
+                        id, role, content, actions_json, spotlight_json, diagnosis_json, undo_id, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    hid,
+                    role,
+                    content,
+                    actions_json,
+                    spotlight_json,
+                    diagnosis_json,
+                    undo_id,
+                    created_at,
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR IGNORE INTO assistant_history (
+                        id, role, content, actions_json, spotlight_json, diagnosis_json, undo_id, created_at
+                    ) VALUES (?,?,?,?,?,?,?,?)
+                    """,
+                    (hid, role, content, actions_json, spotlight_json, diagnosis_json, undo_id, created_at),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return {
+            "id": hid,
+            "role": role,
+            "content": content,
+            "actions": actions,
+            "spotlight": spotlight,
+            "diagnosis": diagnosis,
+            "undo_id": undo_id,
+            "created_at": created_at,
+        }
+
+    async def list_assistant_history(self, limit: int = 60) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM assistant_history ORDER BY created_at DESC LIMIT $1",
+                    int(limit),
+                )
+                raw = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                cur = await conn.execute(
+                    "SELECT * FROM assistant_history ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                )
+                raw = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        out: list[dict[str, Any]] = []
+        for r in reversed(raw):
+            try:
+                actions = json.loads(r.get("actions_json") or "[]")
+            except Exception:
+                actions = []
+            try:
+                spotlight = json.loads(r.get("spotlight_json") or "null")
+            except Exception:
+                spotlight = None
+            try:
+                diagnosis = json.loads(r.get("diagnosis_json") or "null")
+            except Exception:
+                diagnosis = None
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "role": str(r["role"]),
+                    "content": str(r["content"]),
+                    "actions": actions if isinstance(actions, list) else [],
+                    "spotlight": spotlight if isinstance(spotlight, dict) else None,
+                    "diagnosis": diagnosis if isinstance(diagnosis, dict) else None,
+                    "undo_id": str(r["undo_id"]) if r.get("undo_id") else None,
+                    "created_at": str(r.get("created_at") or ""),
+                }
+            )
+        return out
+
+    async def clear_assistant_history(self) -> None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute("DELETE FROM assistant_history")
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute("DELETE FROM assistant_history")
+            await conn.commit()
+        finally:
+            await conn.close()

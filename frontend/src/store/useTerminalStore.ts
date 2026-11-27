@@ -20,6 +20,7 @@ import type {
   PerfMetricsResponse,
   RecipientRecord,
   SignalRecord,
+  SignalSimulatorReport,
   SignalStyle,
   SimLiveUpdate,
   SimPosition,
@@ -105,6 +106,8 @@ interface TerminalState {
   alphaData: AlphaScannerResponse | null;
   loadingAlpha: boolean;
   simState: SimStateResponse | null;
+  signalSimReport: SignalSimulatorReport | null;
+  compactDrawer: "none" | "watchlist" | "confluence";
   simReceivedAt: number;
   simBusy: string | null;
   veteranState: VeteranStateResponse | null;
@@ -139,6 +142,9 @@ interface TerminalState {
   inspectOpportunity: (symbol: string, timeframe: string) => Promise<void>;
   setAlphaData: (data: AlphaScannerResponse) => void;
   fetchSimState: () => Promise<void>;
+  fetchSignalSimReport: () => Promise<void>;
+  setSignalSimReport: (report: SignalSimulatorReport) => void;
+  setCompactDrawer: (drawer: "none" | "watchlist" | "confluence") => void;
   applySimUpdate: (update: SimLiveUpdate) => void;
   startTrial: () => Promise<void>;
   pauseTrial: () => Promise<void>;
@@ -188,6 +194,7 @@ interface TerminalState {
     }>;
     feeds?: FeedStatusResponse;
     veteran_state?: VeteranStateResponse;
+    signal_sim_report?: SignalSimulatorReport;
   }) => void;
 
   applyTickBatch: (payload: {
@@ -230,6 +237,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   alphaData: null,
   loadingAlpha: false,
   simState: null,
+  signalSimReport: null,
+  compactDrawer: "none",
   simReceivedAt: 0,
   simBusy: null,
   veteranState: null,
@@ -302,6 +311,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         veteranState,
         brainState,
         perfMetrics,
+        signalSimReport,
       ] = await Promise.all([
         api.get<InstrumentWithTick[]>("/api/market/instruments"),
         api.get<SignalRecord[]>("/api/signals?limit=40"),
@@ -317,6 +327,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         api.get<VeteranStateResponse>("/api/veteran/state"),
         api.get<BrainStateResponse>("/api/brain/state"),
         api.get<PerfMetricsResponse>("/api/perf/metrics"),
+        api.get<SignalSimulatorReport>("/api/sim/signal-report").catch(() => null),
       ]);
       const latestTicks: Record<string, TickSnapshot> = {};
       for (const inst of instruments) {
@@ -344,6 +355,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         veteranState,
         brainState,
         perfMetrics,
+        signalSimReport: signalSimReport ?? get().signalSimReport,
         simReceivedAt: Date.now(),
       });
       await get().fetchAnalysis(initialSymbol, get().timeframe, null);
@@ -438,6 +450,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         autoScanCycles: payload.cycles ?? s.autoScanCycles,
         feedStatus: payload.feeds ?? s.feedStatus,
         veteranState: payload.veteran_state ?? s.veteranState,
+        signalSimReport: payload.signal_sim_report ?? s.signalSimReport,
         flashingSignals: { ...s.flashingSignals, ...newFlash },
       }));
       if (chimeDir && get().chimeEnabled) {
@@ -462,6 +475,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         autoScanCycles: payload.cycles ?? s.autoScanCycles,
         feedStatus: payload.feeds ?? s.feedStatus,
         veteranState: payload.veteran_state ?? s.veteranState,
+        signalSimReport: payload.signal_sim_report ?? s.signalSimReport,
       }));
     }
   },
@@ -703,6 +717,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       // transient — the next poll or WebSocket frame will refresh
     }
   },
+
+  fetchSignalSimReport: async () => {
+    try {
+      const signalSimReport = await api.get<SignalSimulatorReport>("/api/sim/signal-report");
+      set({ signalSimReport });
+    } catch {
+      // ignore transient error
+    }
+  },
+
+  setSignalSimReport: (signalSimReport) => set({ signalSimReport }),
+  setCompactDrawer: (compactDrawer) => set({ compactDrawer }),
 
   applySimUpdate: (update) =>
     set((s) => ({

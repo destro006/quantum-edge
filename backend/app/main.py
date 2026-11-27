@@ -24,6 +24,7 @@ from app.brain.meta_learner import (
     background_storage_maintenance_loop,
     brain_service,
 )
+from app.brain.signal_learner import signal_learner
 from app.brain.worker_pool import quant_pool
 from app.config import settings
 from app.database import get_db, init_db
@@ -78,6 +79,8 @@ from app.services.perf_monitor import event_loop_monitor
 from app.personal.service import background_personal_loop
 from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
+from app.assistant.registry import specialist_registry
+from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
 from app.simulation.models import QuickEnterRequest
 from app.simulation.service import background_sim_loop, sim_service
@@ -97,6 +100,7 @@ async def lifespan(_app: FastAPI):
     await quant_pool.start()
     # Hydrate 24/7 Persistent AI Brain BEFORE seeding signals (zero reset across deploys/restarts)
     await brain_service.initialize()
+    await signal_learner.initialize()
     await paper_broker.sync_open_forward_count()
     # Load Veteran Master profiles & run quick startup self-diagnosis before seeding signals
     await veteran_service.load()
@@ -137,6 +141,10 @@ async def lifespan(_app: FastAPI):
         except Exception:
             pass
         try:
+            await signal_learner.wait_pending_tasks()
+        except Exception:
+            pass
+        try:
             await brain_service.close()
         except Exception:
             pass
@@ -150,6 +158,8 @@ app = FastAPI(
 )
 app.include_router(accounts_router)
 app.include_router(personal_router)
+app.include_router(assistant_router)
+specialist_registry.bind_app(app)
 
 _explicit_origins, _allow_all_origins = settings.resolved_cors_origins
 app.add_middleware(
@@ -365,6 +375,12 @@ async def api_sim_manual_reset() -> dict[str, Any]:
     sim_service.reset_manual()
     await sim_service.save()
     return sim_service.build_state(full=True)
+
+
+@app.get("/api/sim/signal-report")
+async def api_sim_signal_report() -> dict[str, Any]:
+    """Always-On Approved Signal Simulator PnL, MFE/MAE, Pathology & AI Self-Learning Calibration Report."""
+    return signal_learner.build_report()
 
 
 # ---------------------------------------------------------------------------

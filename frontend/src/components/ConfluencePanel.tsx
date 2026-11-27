@@ -251,15 +251,18 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
 
-            <LeverageSelector
-              value={selectedLeverage}
-              onChange={setSelectedLeverage}
-              maxLeverage={execution?.guardrails.max_leverage ?? 5}
-              locale={locale}
-            />
+            <div data-ai-target="leverage-selector">
+              <LeverageSelector
+                value={selectedLeverage}
+                onChange={setSelectedLeverage}
+                maxLeverage={execution?.guardrails.max_leverage ?? 5}
+                locale={locale}
+              />
+            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <button
+                data-ai-target="pro-confluence-execute"
                 onClick={() => void executeSignalOrder(sig)}
                 disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
                 className="h-8 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"

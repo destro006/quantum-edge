@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Briefcase, ChevronDown, ChevronUp, GripHorizontal, X } from "lucide-react";
 import { LeverageBadge } from "@/components/LeverageBadge";
-import { formatBroker, formatDirection, type Locale } from "@/lib/i18n";
+import { formatBroker, formatDirection, formatShortDirection, type Locale } from "@/lib/i18n";
 import type { TradePosition } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -91,6 +91,92 @@ const PositionRow = memo(function PositionRow({
   );
 });
 
+const MobilePositionCard = memo(function MobilePositionCard({
+  pos,
+  tab,
+  locale,
+  isTr,
+  onClose,
+}: {
+  pos: TradePosition;
+  tab: "open" | "history";
+  locale: Locale;
+  isTr: boolean;
+  onClose: (id: string) => void;
+}) {
+  const pnl = tab === "open" ? pos.unrealized_pnl : pos.realized_pnl;
+  const roe = pos.roe_pct ?? 0;
+  const lev = pos.leverage ?? 1;
+  const isBuy = pos.direction === "BUY";
+  const isBreakeven =
+    (isBuy && pos.stop_loss >= pos.entry_price) || (!isBuy && pos.stop_loss <= pos.entry_price);
+
+  return (
+    <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1E2636] space-y-2">
+      {/* Row 1: Symbol + AL/SAT + Leverage on left; PnL & ROE on right */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-xs font-bold text-ink">{pos.symbol}</span>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+              isBuy ? "bg-long/15 text-long" : "bg-short/15 text-short"
+            }`}
+          >
+            {formatShortDirection(pos.direction, locale)}
+          </span>
+          <LeverageBadge leverage={lev} brokerRatio={pos.broker_leverage_ratio} size="sm" locale={locale} />
+        </div>
+        <div className={`text-right font-mono tabular-nums ${pnl >= 0 ? "text-long" : "text-short"}`}>
+          <div className="text-xs font-bold">
+            {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}
+          </div>
+          <div className="text-[10px] opacity-90">
+            {roe >= 0 ? "+" : ""}%{roe.toFixed(1)} ROE
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: 2x2 Compact Mono Grid */}
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1 p-2 rounded-lg bg-canvas border border-hairline/70 font-mono text-[11px] tabular-nums">
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-muted text-[10px] font-sans">{isTr ? "Giriş" : "Entry"}</span>
+          <span className="text-ink">{pos.entry_price}</span>
+        </div>
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-muted text-[10px] font-sans">{isTr ? "Güncel" : "Current"}</span>
+          <span className="text-ink">{pos.current_price}</span>
+        </div>
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-muted text-[10px] font-sans">SL</span>
+          <span className="text-short truncate">
+            {pos.stop_loss}
+            {isBreakeven ? ` (${isTr ? "BE" : "BE"})` : ""}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-muted text-[10px] font-sans">TP / Liq</span>
+          <span className="text-long truncate">
+            {pos.tp2}
+            {pos.liquidation_price ? <span className="text-muted"> · {pos.liquidation_price}</span> : null}
+          </span>
+        </div>
+      </div>
+
+      {/* Row 3: Thumb-Friendly Close Action */}
+      {tab === "open" && (
+        <button
+          type="button"
+          onClick={() => onClose(pos.id)}
+          className="w-full h-8 rounded-lg bg-short/15 hover:bg-short/25 border border-short/40 text-short text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>{isTr ? "Pozisyonu Kapat" : "Close Position"}</span>
+        </button>
+      )}
+    </div>
+  );
+});
+
 export function PositionsDock() {
   const { execution, closePosition, closeAllPositions, locale } = useTerminalStore(
     useShallow((s) => ({
@@ -171,7 +257,7 @@ export function PositionsDock() {
     return (
       <section
         data-testid="positions-dock-collapsed"
-        className="h-11 bg-panel border-t border-hairline px-3 flex items-center justify-between gap-2 shrink-0"
+        className="h-10 sm:h-11 bg-panel border-t border-hairline px-2.5 sm:px-3 flex items-center justify-between gap-2 shrink-0"
       >
         <div className="flex items-center gap-2 min-w-0">
           <Briefcase className="w-3.5 h-3.5 text-gold shrink-0" />
@@ -194,10 +280,10 @@ export function PositionsDock() {
           <button
             type="button"
             onClick={() => setCollapsed(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-elevated hover:bg-canvas border border-hairline text-[11px] font-medium text-ink transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-elevated hover:bg-canvas border border-hairline text-[11px] font-medium text-ink transition-colors whitespace-nowrap"
           >
             <ChevronUp className="w-3.5 h-3.5 text-gold" />
-            <span>{isTr ? "Aç" : "Open"}</span>
+            <span>{isTr ? "Yukarı Aç" : "Open"}</span>
           </button>
         </div>
       </section>
@@ -205,147 +291,165 @@ export function PositionsDock() {
   }
 
   return (
-    <section
-      data-testid="positions-dock-expanded"
-      style={compactViewport ? undefined : { height: `${heightPx}px`, transform: "translate3d(0,0,0)" }}
-      className={
-        compactViewport
-          ? "fixed inset-x-0 bottom-14 md:bottom-0 md:left-[56px] z-40 h-[45vh] max-h-[45vh] bg-panel border-t-2 border-gold/40 shadow-2xl flex flex-col"
-          : "bg-panel border-t border-hairline flex flex-col shrink-0 will-change-transform"
-      }
-    >
-      {!compactViewport && (
+    <>
+      {compactViewport && (
         <div
-          onPointerDown={startResize}
-          title={isTr ? "Panel boyutunu sürükleyerek ayarla" : "Drag to resize dock"}
-          className="h-2 w-full flex items-center justify-center cursor-ns-resize hover:bg-gold/15 transition-colors border-b border-hairline/50 shrink-0"
-        >
-          <GripHorizontal className="w-3.5 h-3 text-muted/60" />
-        </div>
+          onClick={() => setCollapsed(true)}
+          className="md:hidden fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px]"
+        />
       )}
-      <div className="px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => setTab("open")}
-            className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
-              tab === "open" ? "bg-elevated text-ink border border-hairline" : "text-muted hover:text-ink"
-            }`}
+      <section
+        data-testid="positions-dock-expanded"
+        style={compactViewport ? undefined : { height: `${heightPx}px`, transform: "translate3d(0,0,0)" }}
+        className={
+          compactViewport
+            ? "fixed inset-x-0 bottom-[calc(58px+env(safe-area-inset-bottom))] md:bottom-0 md:left-[56px] z-40 max-h-[68dvh] md:h-[45vh] md:max-h-[45vh] rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel border-t border-[#253044] md:border-t-2 md:border-gold/40 shadow-2xl flex flex-col"
+            : "bg-panel border-t border-hairline flex flex-col shrink-0 will-change-transform"
+        }
+      >
+        {compactViewport && <div className="md:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />}
+        {!compactViewport && (
+          <div
+            onPointerDown={startResize}
+            title={isTr ? "Panel boyutunu sürükleyerek ayarla" : "Drag to resize dock"}
+            className="h-2 w-full flex items-center justify-center cursor-ns-resize hover:bg-gold/15 transition-colors border-b border-hairline/50 shrink-0"
           >
-            {isTr ? `Açık Pozisyonlar (${openPositions.length})` : `Open Positions (${openPositions.length})`}
-          </button>
-          <button
-            onClick={() => setTab("history")}
-            className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
-              tab === "history"
-                ? "bg-elevated text-ink border border-hairline"
-                : "text-muted hover:text-ink"
-            }`}
-          >
-            {isTr ? `İşlem Geçmişi (${history.length})` : `Trade History (${history.length})`}
-          </button>
-          {tab === "open" && openPositions.length > 0 && (
+            <GripHorizontal className="w-3.5 h-3 text-muted/60" />
+          </div>
+        )}
+        <div className="px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 overflow-x-auto no-scrollbar shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
-              onClick={() => void closeAllPositions()}
-              className="px-2 py-0.5 rounded text-[11px] font-medium bg-short/15 hover:bg-short/25 border border-short/40 text-short transition-colors whitespace-nowrap"
+              onClick={() => setTab("open")}
+              className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                tab === "open" ? "bg-elevated text-ink border border-hairline" : "text-muted hover:text-ink"
+              }`}
             >
-              {isTr ? "Tümünü Kapat" : "Close All"}
+              {isTr ? `Açık (${openPositions.length})` : `Open (${openPositions.length})`}
             </button>
+            <button
+              onClick={() => setTab("history")}
+              className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                tab === "history"
+                  ? "bg-elevated text-ink border border-hairline"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              {isTr ? `Geçmiş (${history.length})` : `History (${history.length})`}
+            </button>
+            {tab === "open" && openPositions.length > 0 && (
+              <button
+                onClick={() => void closeAllPositions()}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-short/15 hover:bg-short/25 border border-short/40 text-short transition-colors whitespace-nowrap"
+              >
+                {isTr ? "Tümünü Kapat" : "Close All"}
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] font-mono text-muted flex items-center gap-3 tabular-nums shrink-0">
+            <div className="hidden lg:flex items-center gap-3">
+              <span>
+                {isTr ? "Borsa:" : "Broker:"}{" "}
+                <strong className="text-ink">
+                  {formatBroker(execution?.guardrails.active_broker ?? "PAPER", locale)}
+                </strong>
+              </span>
+              <span>
+                {isTr ? "Limit:" : "Limit:"}{" "}
+                <strong className="text-long">
+                  {maxPos == null || maxPos <= 0 ? (isTr ? "Sınırsız" : "Unlimited") : maxPos}
+                </strong>
+              </span>
+              <span>
+                {isTr ? "Risk/İşlem:" : "Risk/Trade:"}{" "}
+                <strong className="text-ink">%{execution?.guardrails.max_risk_per_trade_pct ?? 1.0}</strong>
+              </span>
+              <span>
+                {isTr ? "Maks. Kaldıraç:" : "Max Lev:"}{" "}
+                <strong className="text-gold">{execution?.guardrails.max_leverage ?? 20}x</strong>
+              </span>
+              <span>
+                {isTr ? "Oto-İşlem:" : "Auto-Trade:"}{" "}
+                <strong className={execution?.guardrails.auto_execute_enabled ? "text-long" : "text-muted"}>
+                  {execution?.guardrails.auto_execute_enabled ? (isTr ? "AÇIK" : "ON") : isTr ? "KAPALI" : "OFF"}
+                </strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-canvas border border-hairline text-[11px] font-sans font-medium text-ink transition-colors whitespace-nowrap"
+            >
+              <ChevronDown className="w-3.5 h-3.5 text-gold" />
+              <span>{isTr ? "Küçült" : "Minimize"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {rows.length === 0 ? (
+            <div className="py-8 px-4 flex items-center justify-center text-xs text-muted text-center">
+              {tab === "open"
+                ? isTr
+                  ? "Açık pozisyon yok. Risk boyutlu emir göndermek için onaylı bir kurulumda 'İşleme Gir' butonuna tıklayın."
+                  : "No open positions. Click Execute on any qualified setup to route a risk-sized order."
+                : isTr
+                  ? "Henüz kapatılmış işlem kaydı yok."
+                  : "No closed trades recorded yet."}
+            </div>
+          ) : (
+            <>
+              {/* Mobile Trade Cards (< md) */}
+              <div className="md:hidden p-2.5 space-y-2">
+                {rows.map((pos) => (
+                  <MobilePositionCard
+                    key={pos.id}
+                    pos={pos}
+                    tab={tab}
+                    locale={locale}
+                    isTr={isTr}
+                    onClose={(id) => void closePosition(id)}
+                  />
+                ))}
+              </div>
+
+              {/* Desktop 13-Column Table (md+) */}
+              <table className="hidden md:table w-full text-left border-collapse text-xs">
+                <thead className="bg-canvas/70 text-muted border-b border-hairline sticky top-0">
+                  <tr>
+                    <th className="py-1.5 px-3 font-medium">{isTr ? "Parite" : "Pair"}</th>
+                    <th className="py-1.5 px-2 font-medium">{isTr ? "Yön" : "Side"}</th>
+                    <th className="py-1.5 px-2 font-medium">{isTr ? "Kaldıraç" : "Leverage"}</th>
+                    <th className="py-1.5 px-2 font-medium">{isTr ? "Borsa" : "Broker"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Miktar" : "Size"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Teminat ($)" : "Margin ($)"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Giriş" : "Entry"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Güncel" : "Current"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">SL</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Likidasyon" : "Liq."}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">TP1 / TP2</th>
+                    <th className="py-1.5 px-3 font-medium text-right">{isTr ? "Kâr/Zarar ($ | % ROE)" : "PnL ($ | % ROE)"}</th>
+                    {tab === "open" && <th className="py-1.5 px-3 font-medium text-right">{isTr ? "İşlem" : "Action"}</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline/50 font-mono tabular-nums">
+                  {rows.map((pos) => (
+                    <PositionRow
+                      key={pos.id}
+                      pos={pos}
+                      tab={tab}
+                      locale={locale}
+                      isTr={isTr}
+                      onClose={(id) => void closePosition(id)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
-
-        <div className="text-[11px] font-mono text-muted flex items-center gap-3 tabular-nums shrink-0">
-          <div className="hidden lg:flex items-center gap-3">
-            <span>
-              {isTr ? "Borsa:" : "Broker:"}{" "}
-              <strong className="text-ink">
-                {formatBroker(execution?.guardrails.active_broker ?? "PAPER", locale)}
-              </strong>
-            </span>
-            <span>
-              {isTr ? "Limit:" : "Limit:"}{" "}
-              <strong className="text-long">
-                {maxPos == null || maxPos <= 0 ? (isTr ? "Sınırsız" : "Unlimited") : maxPos}
-              </strong>
-            </span>
-            <span>
-              {isTr ? "Risk/İşlem:" : "Risk/Trade:"}{" "}
-              <strong className="text-ink">
-                %{execution?.guardrails.max_risk_per_trade_pct ?? 1.0}
-              </strong>
-            </span>
-            <span>
-              {isTr ? "Maks. Kaldıraç:" : "Max Lev:"}{" "}
-              <strong className="text-gold">{execution?.guardrails.max_leverage ?? 20}x</strong>
-            </span>
-            <span>
-              {isTr ? "Oto-İşlem:" : "Auto-Trade:"}{" "}
-              <strong
-                className={
-                  execution?.guardrails.auto_execute_enabled ? "text-long" : "text-muted"
-                }
-              >
-                {execution?.guardrails.auto_execute_enabled
-                  ? isTr ? "AÇIK" : "ON"
-                  : isTr ? "KAPALI" : "OFF"}
-              </strong>
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCollapsed(true)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-canvas border border-hairline text-[11px] font-sans font-medium text-ink transition-colors whitespace-nowrap"
-          >
-            <ChevronDown className="w-3.5 h-3.5 text-gold" />
-            <span>{isTr ? "Küçült" : "Minimize"}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-auto">
-        {rows.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-muted px-4 text-center">
-            {tab === "open"
-              ? isTr
-                ? "Açık pozisyon yok. Risk boyutlu emir göndermek için onaylı bir kurulumda 'İşleme Gir' butonuna tıklayın."
-                : "No open positions. Click Execute on any qualified setup to route a risk-sized order."
-              : isTr
-                ? "Henüz kapatılmış işlem kaydı yok."
-                : "No closed trades recorded yet."}
-          </div>
-        ) : (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="bg-canvas/70 text-muted border-b border-hairline sticky top-0">
-              <tr>
-                <th className="py-1.5 px-3 font-medium">{isTr ? "Parite" : "Pair"}</th>
-                <th className="py-1.5 px-2 font-medium">{isTr ? "Yön" : "Side"}</th>
-                <th className="py-1.5 px-2 font-medium">{isTr ? "Kaldıraç" : "Leverage"}</th>
-                <th className="py-1.5 px-2 font-medium">{isTr ? "Borsa" : "Broker"}</th>
-                <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Miktar" : "Size"}</th>
-                <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Teminat ($)" : "Margin ($)"}</th>
-                <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Giriş" : "Entry"}</th>
-                <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Güncel" : "Current"}</th>
-                <th className="py-1.5 px-2 font-medium text-right">SL</th>
-                <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Likidasyon" : "Liq."}</th>
-                <th className="py-1.5 px-2 font-medium text-right">TP1 / TP2</th>
-                <th className="py-1.5 px-3 font-medium text-right">{isTr ? "Kâr/Zarar ($ | % ROE)" : "PnL ($ | % ROE)"}</th>
-                {tab === "open" && <th className="py-1.5 px-3 font-medium text-right">{isTr ? "İşlem" : "Action"}</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-hairline/50 font-mono tabular-nums">
-              {rows.map((pos) => (
-                <PositionRow
-                  key={pos.id}
-                  pos={pos}
-                  tab={tab}
-                  locale={locale}
-                  isTr={isTr}
-                  onClose={(id) => void closePosition(id)}
-                />
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

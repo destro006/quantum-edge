@@ -27,7 +27,7 @@ export function VeteranEvolutionBar() {
       : "Veteran Master active — Autonomously auditing and correcting profit leaks in real time.";
 
   return (
-    <div className="h-8 bg-panel/95 border-b border-hairline px-2 sm:px-3 flex flex-nowrap items-center justify-between gap-2 shrink-0 select-none overflow-hidden">
+    <div className="hidden md:flex h-8 bg-panel/95 border-b border-hairline px-2 sm:px-3 flex-nowrap items-center justify-between gap-2 shrink-0 select-none overflow-hidden">
       <div className="flex flex-nowrap items-center gap-2 min-w-0">
         <button
           onClick={() => setActiveTab("veteran")}

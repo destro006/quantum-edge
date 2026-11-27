@@ -67,14 +67,15 @@ export function PersonalDrawers({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[1px] flex justify-end"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end"
     >
       <aside
         data-testid={`personal-drawer-${tab}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-[min(680px,96vw)] h-full bg-[#0F141C] border-l border-[#1E2636] shadow-2xl flex flex-col"
+        className="w-full sm:w-[min(680px,96vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0F141C] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="h-12 px-4 border-b border-[#1E2636] bg-[#0B0F17] flex items-center justify-between shrink-0">
+        <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
+        <div className="h-11 sm:h-12 px-4 border-b border-[#1E2636] bg-[#0B0F17] rounded-t-2xl sm:rounded-none flex items-center justify-between shrink-0">
           <h2 className="text-sm font-semibold text-gold">{titleMap[tab]}</h2>
           <button
             onClick={onClose}

@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PersonalActionDock, type EditableOrderLevels } from "@/components/personal/PersonalActionDock";
+import { BarChart2, Brain } from "lucide-react";
+import {
+  normalizeOrderLevelsForDirection,
+  PersonalActionDock,
+  type EditableOrderLevels,
+} from "@/components/personal/PersonalActionDock";
 import { PersonalBottomDock } from "@/components/personal/PersonalBottomDock";
 import { PersonalChart } from "@/components/personal/PersonalChart";
 import { PersonalDrawers, type PersonalDrawerTab } from "@/components/personal/PersonalDrawers";
@@ -61,6 +66,8 @@ export function PersonalWorkspaceView() {
   const [actionCollapsed, setActionCollapsed] = useState(false);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
   const [mobileActionOpen, setMobileActionOpen] = useState(false);
+  const [mobileActionFocus, setMobileActionFocus] = useState<"trade" | "ai">("trade");
+  const [mobilePreferredSide, setMobilePreferredSide] = useState<"BUY" | "SELL" | null>(null);
 
   const [editableLevels, setEditableLevels] = useState<EditableOrderLevels | null>(null);
   const [testRunning, setTestRunning] = useState(false);
@@ -119,6 +126,57 @@ export function PersonalWorkspaceView() {
     );
     return () => clearInterval(timer);
   }, [selectedSymbol, timeframe, cfg.ai_support_enabled, refreshChart]);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("qe:personal-context", {
+        detail: { symbol: selectedSymbol, timeframe },
+      })
+    );
+  }, [selectedSymbol, timeframe]);
+
+  useEffect(() => {
+    const onEffects = (ev: Event) => {
+      const eff = (ev as CustomEvent<{
+        select_symbol?: string;
+        select_timeframe?: string;
+        open_drawer?: PersonalDrawerTab | null;
+        refresh_personal?: boolean;
+      }>).detail;
+      if (!eff) return;
+      const nextSym = eff.select_symbol || selectedSymbol;
+      const nextTf = eff.select_timeframe || timeframe;
+      if (eff.select_symbol) setSelectedSymbol(eff.select_symbol);
+      if (eff.select_timeframe) setTimeframe(eff.select_timeframe);
+      if (eff.open_drawer) setDrawer(eff.open_drawer);
+      if (eff.refresh_personal) {
+        void refreshState();
+        void refreshChart(nextSym, nextTf, cfg.ai_support_enabled);
+      }
+    };
+
+    const onSpotlightPrepare = (ev: Event) => {
+      const sp = (ev as CustomEvent<{
+        drawer?: PersonalDrawerTab | null;
+        drawer_subtab?: "positions" | "accounts" | null;
+        mobile_sheet?: string | null;
+      }>).detail;
+      if (!sp) return;
+      if (sp.drawer_subtab) setDrawerSubTab(sp.drawer_subtab);
+      if (sp.drawer) setDrawer(sp.drawer);
+      if (sp.mobile_sheet === "personal_action" && window.innerWidth < 1024) {
+        setMobileActionFocus("trade");
+        setMobileActionOpen(true);
+      }
+    };
+
+    window.addEventListener("qe:specialist-effects", onEffects);
+    window.addEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    return () => {
+      window.removeEventListener("qe:specialist-effects", onEffects);
+      window.removeEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    };
+  }, [cfg.ai_support_enabled, refreshChart, refreshState, selectedSymbol, timeframe]);
 
   // Scoped 60fps WebSocket tick listener
   useEffect(() => {
@@ -365,8 +423,30 @@ export function PersonalWorkspaceView() {
 
   const activeTick = liveTicks[selectedSymbol];
   const curPrice = activeTick?.price ?? signalData?.tick?.price;
+  const curAsk = activeTick?.ask ?? signalData?.tick?.ask ?? curPrice;
+  const curBid = activeTick?.bid ?? signalData?.tick?.bid ?? curPrice;
   const curChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
   const dec = signalData?.decimals ?? 2;
+  const openTradesCount = state?.open_trades?.length ?? 0;
+
+  const openThumbTicket = (side: "BUY" | "SELL") => {
+    const refPx = (side === "BUY" ? curAsk : curBid) ?? curPrice ?? 0;
+    if (refPx > 0) {
+      const nextLv = normalizeOrderLevelsForDirection(side, editableLevels, refPx, dec);
+      setEditableLevels(nextLv);
+    }
+    setMobilePreferredSide(side);
+    setMobileActionFocus("trade");
+    setMobileActionOpen(true);
+  };
+
+  const openThumbAi = () => {
+    if (!cfg.ai_support_enabled) {
+      void handleUpdateConfig({ ai_support_enabled: true });
+    }
+    setMobileActionFocus("ai");
+    setMobileActionOpen(true);
+  };
   const testMarks =
     showTestMarkers && state?.latest_test?.test_markers?.[selectedSymbol]
       ? state.latest_test.test_markers[selectedSymbol]
@@ -461,6 +541,8 @@ export function PersonalWorkspaceView() {
           ordering={ordering}
           collapsed={actionCollapsed}
           mobileOpen={mobileActionOpen}
+          mobileInitialFocus={mobileActionFocus}
+          preferredSide={mobilePreferredSide}
           levels={editableLevels}
           liveOrderGuard={state?.live_order_guard ?? null}
           onLevelsChange={setEditableLevels}
@@ -470,6 +552,69 @@ export function PersonalWorkspaceView() {
           onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
         />
       </main>
+
+      {/* Sticky 4-Action Mobile Thumb Bar (< lg) */}
+      <div
+        data-testid="personal-mobile-thumb-bar"
+        className="lg:hidden shrink-0 bg-[#0B0F17] border-t border-[#1E2636] px-2 pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1.5 z-30"
+      >
+        <button
+          type="button"
+          data-testid="personal-thumb-buy-btn"
+          onClick={() => openThumbTicket("BUY")}
+          className="h-11 rounded-xl bg-long/20 hover:bg-long/30 border border-long/60 text-long flex flex-col items-center justify-center leading-tight"
+        >
+          <span className="text-[11px] font-bold">🟢 AL</span>
+          <span className="text-[10px] font-mono tabular-nums text-ink">
+            {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="personal-thumb-sell-btn"
+          onClick={() => openThumbTicket("SELL")}
+          className="h-11 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short flex flex-col items-center justify-center leading-tight"
+        >
+          <span className="text-[11px] font-bold">🔴 SAT</span>
+          <span className="text-[10px] font-mono tabular-nums text-ink">
+            {curBid !== undefined ? curBid.toFixed(dec) : "—"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="personal-thumb-ai-btn"
+          onClick={openThumbAi}
+          className={`h-11 rounded-xl border flex flex-col items-center justify-center leading-tight ${
+            cfg.ai_support_enabled
+              ? "bg-indigo-500/20 border-indigo-400/60 text-indigo-200"
+              : "bg-[#111824] border-[#243044] text-ink"
+          }`}
+        >
+          <span className="text-[11px] font-semibold inline-flex items-center gap-1">
+            <Brain className="w-3.5 h-3.5 text-emerald-400" />
+            <span>AI</span>
+          </span>
+          <span className="text-[9px] text-muted">{cfg.ai_support_enabled ? "Aktif" : "Analiz Aç"}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="personal-thumb-trades-btn"
+          onClick={() => {
+            setDrawerSubTab("positions");
+            setDrawer("trades");
+          }}
+          className="h-11 rounded-xl bg-[#111824] border border-[#243044] text-ink flex flex-col items-center justify-center leading-tight"
+        >
+          <span className="text-[11px] font-semibold inline-flex items-center gap-1">
+            <BarChart2 className="w-3.5 h-3.5 text-gold" />
+            <span>İşlemler</span>
+          </span>
+          <span className="text-[10px] font-mono text-gold">({openTradesCount})</span>
+        </button>
+      </div>
 
       {/* Parameter & Custom Indicator Builder Modal */}
       <PersonalParameterModal
@@ -497,7 +642,7 @@ export function PersonalWorkspaceView() {
 
       {toast && (
         <div
-          className={`fixed top-14 right-3 z-50 px-3 py-2 rounded-lg border text-xs font-medium shadow-xl ${
+          className={`fixed top-14 inset-x-3 md:top-auto md:bottom-5 md:right-5 md:left-auto z-[70] px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl ${
             toast.tone === "err"
               ? "bg-panel border-short text-short"
               : "bg-panel border-long text-long"

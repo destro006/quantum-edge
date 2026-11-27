@@ -661,7 +661,8 @@ async def test_defect6_profile_defaults_cost_veto_and_ml_parity(tmp_path: Path) 
 
     # Tight natural-ATR BTC bars trigger genuine fee_vetoed_trades > 0 in validator.py
     spec = get_instrument("BTC/USDT")
-    bars = _make_bars(160, base=60000.0, step_pct=0.00025)
+    fixed_end_ts = 1795782000
+    bars = _make_bars(160, base=60000.0, step_pct=0.00025, end_ts=fixed_end_ts)
     for b in bars:
         mid = b["close"]
         b["open"] = round(mid * 0.9999, 2)

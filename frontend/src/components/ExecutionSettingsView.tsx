@@ -38,6 +38,17 @@ export function ExecutionSettingsView() {
   }, [execution?.guardrails]);
 
   useEffect(() => {
+    const onSpotlightPrepare = (ev: Event) => {
+      const sp = (ev as CustomEvent<{ expand_advanced_legacy?: boolean }>).detail;
+      if (sp?.expand_advanced_legacy) {
+        setShowAdvancedLegacy(true);
+      }
+    };
+    window.addEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    return () => window.removeEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+  }, []);
+
+  useEffect(() => {
     void api
       .get<{
         groq_api_key_set: boolean;
@@ -141,12 +152,13 @@ export function ExecutionSettingsView() {
             onSubmit={saveGuardrails}
             className="p-4 rounded bg-panel border border-hairline space-y-4"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink">
                 {isTr ? "İşlem Risk Kalkanları" : "Execution Risk Guardrails"}
               </span>
               <button
                 type="button"
+                data-ai-target="kill-switch-control"
                 onClick={() =>
                   setGuard({ ...guard, kill_switch_active: !guard.kill_switch_active })
                 }
@@ -165,7 +177,7 @@ export function ExecutionSettingsView() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "Aktif İşlem Borsası" : "Active Execution Broker"}</span>
                 <select
@@ -429,7 +441,7 @@ export function ExecutionSettingsView() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="submit"
                 className="h-8 px-3 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center gap-1.5"
@@ -461,6 +473,7 @@ export function ExecutionSettingsView() {
 
         {/* AI & Broker Keys Form */}
         <form
+          data-ai-target="runtime-keys-panel"
           onSubmit={saveApiAndBrokerKeys}
           className="p-4 rounded bg-panel border border-hairline space-y-3.5"
         >

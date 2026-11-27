@@ -277,6 +277,9 @@ class TradePosition(BaseModel):
     tp1_hit: bool = False
     breakeven_armed: bool = False
     best_price: float = 0.0
+    mfe_r: float = 0.0
+    mae_r: float = 0.0
+    entry_snapshot_json: str = "{}"
 
 
 class ManualOrderRequest(BaseModel):
@@ -293,6 +296,7 @@ class ManualOrderRequest(BaseModel):
     account_id: Optional[str] = None
     quantity_override: Optional[float] = None
     bypass_legacy_auto_toggle: bool = False
+    entry_snapshot_json: Optional[str] = None
 
 
 class RuntimeSettingsUpdate(BaseModel):

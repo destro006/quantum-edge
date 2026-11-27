@@ -306,9 +306,58 @@ def generate_performance_report_text() -> str:
             "  • İsteğe Bağlı Ücretsiz Spot/Endeks API Anahtarları: Railway / .env ortamına",
             "    `TWELVEDATA_API_KEY` ve/veya `FINNHUB_API_KEY` eklendiğinde NAS100/US30 dahil tüm Spot",
             "    akışları XM MT5 dışı saatlerde bile doğrudan TwelveData/Finnhub OANDA WS'e yükselir.",
-            "==========================================================================================",
         ]
     )
+
+    from app.brain.signal_learner import signal_learner
+
+    sig_rep = signal_learner.build_report()
+    sk = sig_rep["kpis"]
+    ve = sig_rep["virtual_equity"]
+    lines.extend(
+        [
+            "",
+            "8. ONAYLI SİNYAL SİMÜLATÖRÜ KÂR/ZARAR & AI ÖZ-ÖĞRENME RAPORU",
+            "------------------------------------------------------------------------------------------",
+            "  • Çalışma Modu & İzolasyon   : 7/24 Her Zaman Açık Sıfır-Risk Simülasyon (CCXT / XM MT5'ten %100 İzole)",
+            f"  • Sanal Sermaye & Bakiye     : Başlangıç ${ve['starting_equity']:,.2f} -> Güncel ${ve['current_equity']:,.2f} (Net {sk['net_pnl_usd']:+,.2f} USD / {sk['net_pnl_pct']:+.2f}%)",
+            f"  • Açık / Kapanan Sinyal      : Açık: {sk['open_count']} | Kapanan: {sk['closed_count']} ({sk['wins']} Kazanç / {sk['losses']} Kayıp · WR %{sk['win_rate_pct']:.1f})",
+            f"  • Komisyon Sonrası Kârlılık  : Net {sk['net_r']:+.2f}R (Beklenti {sk['expectancy_r']:+.3f}R/işlem) | PF {sk['profit_factor']:.2f} | Toplam Maliyet: -${sk['total_cost_usd']:.2f}",
+            f"  • MFE / MAE & R Ortalamaları : Ort. Kazanç {sk['avg_win_r']:+.2f}R | Ort. Kayıp {sk['avg_loss_r']:+.2f}R | Ort. MFE +{sk['avg_mfe_r']:.2f}R | Ort. MAE -{sk['avg_mae_r']:.2f}R",
+            f"  • Stil Bazlı Performans      : "
+            + " | ".join(
+                f"{row['style']} ({row['closed_count']} işl, WR %{row['win_rate_pct']:.0f}, {row['net_r']:+.2f}R, PF {row['profit_factor']:.2f})"
+                for row in sig_rep.get("by_style", [])
+            ),
+        ]
+    )
+    if sig_rep.get("by_pair"):
+        lines.append("  • Parite Bazlı Kâr/Zarar Özeti:")
+        for pr_row in sig_rep["by_pair"][:10]:
+            lines.append(
+                f"      - {pr_row['symbol']:<10s} | Açık: {pr_row['open_count']:2d} | Kapanan: {pr_row['closed_count']:3d} | "
+                f"WR: %{pr_row['win_rate_pct']:5.1f} | Net: {pr_row['net_pnl_usd']:+8.2f} USD ({pr_row['net_r']:+6.2f}R) | PF: {pr_row['profit_factor']:5.2f}"
+            )
+    active_cals = [c for c in sig_rep.get("active_calibrations", []) if abs(float(c.get("delta_score", 0.0))) >= 0.1]
+    if active_cals:
+        lines.append("  • Aktif Dinamik Confluence Kalibrasyonları (Bonus / Ceza):")
+        for c in active_cals[:8]:
+            target_lbl = f"{c['symbol']} ({c['style']})" if c["scope_type"] == "SYMBOL_STYLE" else f"{c['engine_key']}/{c['style']}/{c['regime']}"
+            lines.append(
+                f"      - {target_lbl:<28s} -> {float(c['delta_score']):+5.2f} puan | {c['closed_trades']} işl | PF {c['profit_factor']:.2f} | {c['reason_tr']}"
+            )
+    else:
+        lines.append("  • Aktif Dinamik Confluence Kalibrasyonları: Henüz >= 5 kapanan işlem eşiğinde aktif ceza/bonus yok.")
+
+    if sig_rep.get("ai_reviews"):
+        latest_rev = sig_rep["ai_reviews"][0]
+        lines.append(
+            f"  • Son Türkçe AI Kök-Neden İncelemesi (#{latest_rev['closed_milestone']} · {latest_rev['provider']}): {latest_rev['review_tr']}"
+        )
+    else:
+        lines.append("  • Son Türkçe AI Kök-Neden İncelemesi: İlk 5 onaylı sinyal kapanışı tamamlandığında otomatik üretilir.")
+
+    lines.append("==========================================================================================")
     return "\n".join(lines) + "\n"
 
 

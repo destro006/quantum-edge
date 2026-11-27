@@ -1,0 +1,600 @@
+"""Atomic Multi-Action Specialist Executor with Full Prior/Post State Undo & Redo."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from app.ai.news_feed import get_economic_calendar
+from app.assistant.registry import build_spotlight_directive
+from app.brain.meta_learner import brain_service
+from app.brain.signal_learner import signal_learner
+from app.execution.account_autonomy import account_autonomy_service
+from app.execution.paper_broker import paper_broker
+from app.market.feed import market_feed
+from app.market.instruments import INSTRUMENTS, get_instrument
+from app.models import AlphaFilterConfig, ManualOrderRequest
+from app.personal.service import (
+    ALLOWED_INDICATOR_TYPES,
+    ALLOWED_TIMEFRAMES,
+    default_indicators_config,
+    personal_service,
+)
+from app.services.engine_loop import (
+    compute_alpha_opportunities,
+    get_alpha_filter_config,
+    save_alpha_filter_config,
+)
+
+
+class SpecialistExecutor:
+    """Executes multi-step specialist plans directly on live backend + UI state with 1-tap Undo/Redo."""
+
+    async def _capture_state_bundle(self, ui_context: dict[str, Any] | None = None) -> dict[str, Any]:
+        ctx = ui_context or {}
+        st = brain_service.storage
+        pers_cfg = copy.deepcopy(await personal_service.get_config())
+        pro_accts = copy.deepcopy(await st.list_account_profiles(scope="PRO"))
+        pers_accts = copy.deepcopy(await st.list_account_profiles(scope="PERSONAL"))
+        alpha_cfg = (await get_alpha_filter_config()).model_dump()
+        return {
+            "ui_view": {
+                "workspace": str(ctx.get("workspace") or ("PERSONAL" if "/ozel" in str(ctx.get("route", "")) else "PRO")),
+                "route": str(ctx.get("route") or "/"),
+                "active_tab": str(ctx.get("active_tab") or "terminal"),
+                "symbol": str(ctx.get("symbol") or pers_cfg.get("default_symbol") or "XAUUSD"),
+                "timeframe": str(ctx.get("timeframe") or pers_cfg.get("default_timeframe") or "15m"),
+            },
+            "personal_config": pers_cfg,
+            "accounts_pro": pro_accts,
+            "accounts_personal": pers_accts,
+            "alpha_filter": alpha_cfg,
+            "opened_trades": [],
+        }
+
+    async def _restore_state_bundle(
+        self,
+        bundle: dict[str, Any],
+        *,
+        trades_to_close: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        st = brain_service.storage
+        if isinstance(bundle.get("personal_config"), dict):
+            await personal_service.update_config(copy.deepcopy(bundle["personal_config"]))
+
+        for row in bundle.get("accounts_pro") or []:
+            await st.upsert_account_profile(copy.deepcopy(row))
+        for row in bundle.get("accounts_personal") or []:
+            await st.upsert_account_profile(copy.deepcopy(row))
+
+        if isinstance(bundle.get("alpha_filter"), dict):
+            await save_alpha_filter_config(AlphaFilterConfig(**bundle["alpha_filter"]))
+
+        for tr in trades_to_close or []:
+            if tr.get("workspace") == "PERSONAL":
+                await personal_service.close_order(tr["id"], reason="ASSISTANT_UNDO")
+            else:
+                await paper_broker.close_position(tr["id"], reason="ASSISTANT_UNDO")
+
+        ui = bundle.get("ui_view") or {}
+        target_route = "/ozel" if ui.get("workspace") == "PERSONAL" else str(ui.get("route") or "/")
+        return {
+            "navigate_route": target_route,
+            "select_tab": ui.get("active_tab") or "terminal",
+            "select_symbol": ui.get("symbol"),
+            "select_timeframe": ui.get("timeframe"),
+            "refresh_personal": True,
+            "refresh_pro": True,
+        }
+
+    async def execute_steps(
+        self,
+        steps: list[dict[str, Any]],
+        *,
+        ui_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run all steps atomically, returning receipts, client UI effects, and saved `undo_id`."""
+        prior_bundle = await self._capture_state_bundle(ui_context)
+        receipts: list[dict[str, Any]] = []
+        opened_trades: list[dict[str, str]] = []
+
+        cur_ws = str(prior_bundle["ui_view"]["workspace"])
+        cur_sym = str(prior_bundle["ui_view"]["symbol"])
+        cur_tf = str(prior_bundle["ui_view"]["timeframe"])
+        target_route = "/ozel" if cur_ws == "PERSONAL" else "/"
+        target_tab = str(prior_bundle["ui_view"]["active_tab"] or "terminal")
+        open_drawer: str | None = None
+
+        for raw_step in steps:
+            act = str(raw_step.get("action") or "")
+
+            if act == "switch_chart_view":
+                ws = str(raw_step.get("workspace") or cur_ws).upper()
+                sym_in = raw_step.get("symbol")
+                tf_in = raw_step.get("timeframe")
+                if sym_in:
+                    try:
+                        cur_sym = get_instrument(str(sym_in)).symbol
+                    except KeyError:
+                        pass
+                if tf_in and str(tf_in) in ALLOWED_TIMEFRAMES:
+                    cur_tf = str(tf_in)
+                cur_ws = "PERSONAL" if ws == "PERSONAL" else "PRO"
+                target_route = "/ozel" if cur_ws == "PERSONAL" else "/"
+
+                if cur_ws == "PERSONAL":
+                    cfg = await personal_service.get_config()
+                    enabled = list(cfg.get("enabled_pairs") or [])
+                    patch: dict[str, Any] = {"default_symbol": cur_sym, "default_timeframe": cur_tf}
+                    if cur_sym not in enabled:
+                        patch["enabled_pairs"] = [cur_sym, *enabled]
+                    await personal_service.update_config(patch)
+
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": f"Grafik Görünümü: {cur_sym} · {cur_tf.upper()} ({'Kişisel Alan' if cur_ws == 'PERSONAL' else 'Pro Terminal'})",
+                        "before": f"{prior_bundle['ui_view']['symbol']} ({prior_bundle['ui_view']['timeframe']})",
+                        "after": f"{cur_sym} ({cur_tf})",
+                    }
+                )
+
+            elif act == "manage_personal_pairs":
+                cur_ws = "PERSONAL"
+                target_route = "/ozel"
+                cfg = await personal_service.get_config()
+                before_pairs = list(cfg.get("enabled_pairs") or [])
+                next_pairs = list(before_pairs)
+
+                for s in raw_step.get("add_symbols") or []:
+                    try:
+                        cs = get_instrument(str(s)).symbol
+                        if cs not in next_pairs:
+                            next_pairs.append(cs)
+                    except KeyError:
+                        pass
+
+                for s in raw_step.get("remove_symbols") or []:
+                    try:
+                        cs = get_instrument(str(s)).symbol
+                        if cs in next_pairs and len(next_pairs) > 1:
+                            next_pairs.remove(cs)
+                    except KeyError:
+                        pass
+
+                move_top = raw_step.get("move_to_top")
+                if move_top:
+                    try:
+                        cs = get_instrument(str(move_top)).symbol
+                        next_pairs = [cs, *[p for p in next_pairs if p != cs]]
+                    except KeyError:
+                        pass
+
+                reorder = raw_step.get("reorder_list") or []
+                if reorder:
+                    clean_order: list[str] = []
+                    for s in reorder:
+                        try:
+                            cs = get_instrument(str(s)).symbol
+                            if cs not in clean_order:
+                                clean_order.append(cs)
+                        except KeyError:
+                            pass
+                    for rem in next_pairs:
+                        if rem not in clean_order:
+                            clean_order.append(rem)
+                    if clean_order:
+                        next_pairs = clean_order
+
+                await personal_service.update_config(
+                    {
+                        "enabled_pairs": next_pairs,
+                        "default_symbol": next_pairs[0] if cur_sym not in next_pairs else cur_sym,
+                    }
+                )
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": "Kişisel Parite Listesi Güncellendi",
+                        "before": ", ".join(before_pairs),
+                        "after": ", ".join(next_pairs),
+                    }
+                )
+
+            elif act == "manage_personal_indicators":
+                cur_ws = "PERSONAL"
+                target_route = "/ozel"
+                cfg = await personal_service.get_config()
+                inds = copy.deepcopy(cfg.get("indicators_config") or default_indicators_config())
+                before_active = [
+                    f"{i['type']}({','.join(str(v) for v in (i.get('params') or {}).values())})"
+                    for i in inds
+                    if i.get("enabled")
+                ]
+
+                if raw_step.get("reset_defaults"):
+                    inds = default_indicators_config()
+                else:
+                    for rem in raw_step.get("remove_types_or_ids") or []:
+                        rem_u = str(rem).upper()
+                        rem_l = str(rem).lower()
+                        new_inds: list[dict[str, Any]] = []
+                        for item in inds:
+                            if item["id"].lower() == rem_l and item["type"] in ("EMA", "SMA"):
+                                continue
+                            if item["type"] == rem_u or item["id"].lower() == rem_l:
+                                item["enabled"] = False
+                            new_inds.append(item)
+                        inds = new_inds
+
+                    for add in raw_step.get("add_list") or []:
+                        itype = str(add.get("type") or "").upper()
+                        if itype not in ALLOWED_INDICATOR_TYPES:
+                            continue
+                        params = dict(add.get("params") or {})
+                        if itype in ("EMA", "SMA"):
+                            per = int(params.get("period", 20))
+                            iid = f"{itype.lower()}-{per}"
+                            existing = next(
+                                (
+                                    x
+                                    for x in inds
+                                    if x["type"] == itype and int((x.get("params") or {}).get("period", -1)) == per
+                                ),
+                                None,
+                            )
+                            if existing:
+                                existing["enabled"] = True
+                            else:
+                                inds.insert(
+                                    0,
+                                    {
+                                        "id": iid,
+                                        "type": itype,
+                                        "enabled": True,
+                                        "params": {"period": per},
+                                        "color": add.get("color") or "#F59E0B",
+                                    },
+                                )
+                        else:
+                            existing = next((x for x in inds if x["type"] == itype), None)
+                            if existing:
+                                existing["enabled"] = True
+                                if params:
+                                    existing["params"] = {**(existing.get("params") or {}), **params}
+                            else:
+                                inds.append(
+                                    {
+                                        "id": f"{itype.lower()}-1",
+                                        "type": itype,
+                                        "enabled": True,
+                                        "params": params,
+                                        "color": add.get("color") or "#38BDF8",
+                                    }
+                                )
+
+                updated_cfg = await personal_service.update_config({"indicators_config": inds})
+                after_active = [
+                    f"{i['type']}({','.join(str(v) for v in (i.get('params') or {}).values())})"
+                    for i in (updated_cfg.get("indicators_config") or [])
+                    if i.get("enabled")
+                ]
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": "Grafik İndikatörleri Güncellendi",
+                        "before": ", ".join(before_active) or "Varsayılan",
+                        "after": ", ".join(after_active) or "Temiz",
+                    }
+                )
+
+            elif act == "update_personal_strategy":
+                cur_ws = "PERSONAL"
+                target_route = "/ozel"
+                cfg = await personal_service.get_config()
+                cur_sp = dict(cfg.get("strategy_params") or {})
+                sp_patch = dict(raw_step.get("params_patch") or {})
+                next_sp = {**cur_sp, **sp_patch} if sp_patch else cur_sp
+
+                cfg_patch: dict[str, Any] = {}
+                if sp_patch:
+                    cfg_patch["strategy_params"] = next_sp
+                for top_field in (
+                    "ai_support_enabled",
+                    "ai_filter_in_autonomous",
+                    "autonomous_mode",
+                    "execution_mode",
+                    "risk_pct",
+                    "max_leverage",
+                    "order_budget_usd",
+                ):
+                    if top_field in raw_step and raw_step[top_field] is not None:
+                        cfg_patch[top_field] = raw_step[top_field]
+
+                updated_cfg = await personal_service.update_config(cfg_patch)
+                changed_parts = [f"{k}={v}" for k, v in {**sp_patch, **{k: v for k, v in cfg_patch.items() if k != "strategy_params"}}.items()]
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": "Kişisel Strateji & Risk Parametreleri Güncellendi",
+                        "before": f"R:R {cur_sp.get('min_rr', 1.65)} · Risk %{cfg.get('risk_pct', 0.5)} · {cfg.get('max_leverage', 3)}x",
+                        "after": ", ".join(changed_parts) or f"R:R {updated_cfg['strategy_params']['min_rr']}",
+                    }
+                )
+
+            elif act == "update_account_autonomy":
+                scope = "PERSONAL" if str(raw_step.get("scope") or cur_ws).upper() == "PERSONAL" else "PRO"
+                accts = await account_autonomy_service.list_accounts(scope=scope, ensure_default=True)
+                if accts:
+                    target_acct = accts[0]
+                    if raw_step.get("account_id"):
+                        found = next((a for a in accts if a["account_id"] == raw_step["account_id"]), None)
+                        if found:
+                            target_acct = found
+                    r_patch = dict(raw_step.get("rules_patch") or {})
+                    updated_acct = await account_autonomy_service.update_account(target_acct["account_id"], r_patch)
+                    if updated_acct:
+                        receipts.append(
+                            {
+                                "action": act,
+                                "status": "APPLIED",
+                                "label_tr": f"Hesap Otonom Kuralları Güncellendi ({updated_acct['label']})",
+                                "before": f"${target_acct['allocated_budget_usd']:,.0f} · {target_acct['intensity_preset']} · {'AÇIK' if target_acct['is_autonomous_enabled'] else 'KAPALI'}",
+                                "after": f"${updated_acct['allocated_budget_usd']:,.0f} · {updated_acct['intensity_preset']} · {'AÇIK' if updated_acct['is_autonomous_enabled'] else 'KAPALI'}",
+                            }
+                        )
+
+            elif act == "run_validation_test":
+                scope = str(raw_step.get("scope") or "PERSONAL").upper()
+                if scope == "ALPHA":
+                    cur_ws = "PRO"
+                    target_route = "/"
+                    target_tab = "alpha"
+                    snap = await compute_alpha_opportunities(trigger_auto_forward=False)
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": "Fırsat Tarayıcısı Yeniden Tarandı",
+                            "before": f"{snap.total_monitored} parite izlemede",
+                            "after": f"{snap.passing_count} uygun fırsat bulundu",
+                        }
+                    )
+                elif scope == "SIGNAL_REPORT":
+                    cur_ws = "PRO"
+                    target_route = "/"
+                    target_tab = "simulation"
+                    rep = signal_learner.build_report()
+                    k = rep["kpis"]
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": "Onaylı Sinyal Simülatörü Raporu Açıldı",
+                            "before": f"Açık: {k['open_count']} · Kapanan: {k['closed_count']}",
+                            "after": f"Net Kâr: ${k['net_pnl_usd']:+.2f} · PF: {k['profit_factor']:.2f}",
+                        }
+                    )
+                else:
+                    cur_ws = "PERSONAL"
+                    target_route = "/ozel"
+                    open_drawer = "strategy"
+                    tf_test = str(raw_step.get("timeframe") or cur_tf)
+                    if tf_test == "1m":
+                        tf_test = "5m"
+                    run_res = await personal_service.run_scoped_test(timeframe=tf_test)
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": f"Kişisel Walk-Forward Strateji Testi Tamamlandı ({tf_test.upper()})",
+                            "before": ", ".join(run_res.get("symbols") or []),
+                            "after": f"{run_res['total_trades']} işlem · Net {run_res['net_profit_pct']:+.2f}%",
+                        }
+                    )
+
+            elif act == "execute_guarded_trade":
+                ws = "PERSONAL" if str(raw_step.get("workspace") or cur_ws).upper() == "PERSONAL" else "PRO"
+                sym_t = get_instrument(str(raw_step.get("symbol") or cur_sym)).symbol
+                direction = "SELL" if str(raw_step.get("direction") or "BUY").upper() == "SELL" else "BUY"
+
+                # Double-check quarantine & live feed inside executor as well
+                if brain_service.pruner.is_quarantined(sym_t):
+                    return {
+                        "mode": "SPOTLIGHT",
+                        "spotlight": build_spotlight_directive(
+                            "dock-quarantine-badge" if ws == "PERSONAL" else "quarantine-shield-row",
+                            f"{sym_t} Walk-Forward testinde negatif beklenti ürettiği için Karantina Korumasında; sermaye güvenliği için emir engellendi.",
+                            workspace=ws,
+                        ),
+                        "receipts": receipts,
+                    }
+                tradeable, reason = market_feed.is_tradeable(sym_t)
+                if not tradeable:
+                    return {
+                        "mode": "SPOTLIGHT",
+                        "spotlight": build_spotlight_directive(
+                            "ozel-autonomous-switch" if ws == "PERSONAL" else "focus-filter-row",
+                            f"{sym_t} canlı fiyat akışı uygun değil ({reason}); gerçek spot fiyat gelmeden emir açılmaz.",
+                            workspace=ws,
+                        ),
+                        "receipts": receipts,
+                    }
+
+                if ws == "PERSONAL":
+                    cur_ws = "PERSONAL"
+                    target_route = "/ozel"
+                    tr = await personal_service.place_order(
+                        symbol=sym_t,
+                        direction=direction,
+                        timeframe=str(raw_step.get("timeframe") or cur_tf),
+                        stop_loss=raw_step.get("sl"),
+                        tp1=raw_step.get("tp1"),
+                        tp2=raw_step.get("tp2"),
+                        budget_usd=raw_step.get("budget_usd"),
+                        risk_pct_override=raw_step.get("risk_pct"),
+                        leverage_override=raw_step.get("leverage"),
+                    )
+                    opened_trades.append({"workspace": "PERSONAL", "id": tr["id"]})
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Emri Açıldı",
+                            "before": "Korumalı Geometri Doğrulandı",
+                            "after": f"Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']} ({int(tr['leverage'])}x)",
+                        }
+                    )
+                else:
+                    cur_ws = "PRO"
+                    target_route = "/"
+                    spec = get_instrument(sym_t)
+                    tick = await market_feed.get_latest_tick(sym_t)
+                    px = float(tick.price)
+                    dist = max(px * 0.003, spec.pip_size * 10.0)
+                    sl = float(raw_step.get("sl") or (px - dist if direction == "BUY" else px + dist))
+                    tp1 = float(raw_step.get("tp1") or (px + dist * 1.7 if direction == "BUY" else px - dist * 1.7))
+                    tp2 = float(raw_step.get("tp2") or (px + dist * 2.6 if direction == "BUY" else px - dist * 2.6))
+                    cal = get_economic_calendar()
+                    pos = await paper_broker.open_order(
+                        req=ManualOrderRequest(
+                            symbol=sym_t,
+                            direction=direction,
+                            stop_loss=round(sl, spec.decimals),
+                            tp1=round(tp1, spec.decimals),
+                            tp2=round(tp2, spec.decimals),
+                            risk_pct=float(raw_step.get("risk_pct") or 1.0),
+                            leverage=int(raw_step.get("leverage") or 3),
+                        ),
+                        live_price=px,
+                        news_guard_active=any(ev.guard_active for ev in cal),
+                        is_auto=False,
+                    )
+                    opened_trades.append({"workspace": "PRO", "id": pos.id})
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": f"Pro {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Pozisyonu Açıldı",
+                            "before": "Risk Kalkanları Doğrulandı",
+                            "after": f"Giriş {pos.entry_price} · SL {pos.stop_loss} · TP2 {pos.tp2}",
+                        }
+                    )
+
+            elif act == "close_positions":
+                ws = "PERSONAL" if str(raw_step.get("workspace") or cur_ws).upper() == "PERSONAL" else "PRO"
+                target = str(raw_step.get("target") or "ALL").upper()
+                closed_n = 0
+                if ws == "PERSONAL":
+                    open_tr = await personal_service._storage().load_personal_trades(status="OPEN", limit=60)
+                    for t in open_tr:
+                        pnl = float(t.get("unrealized_pnl", 0.0))
+                        match = (
+                            target == "ALL"
+                            or (target == "PROFITABLE" and pnl > 0)
+                            or (target == "LOSING" and pnl < 0)
+                            or t["symbol"].upper() == target
+                        )
+                        if match:
+                            await personal_service.close_order(t["id"], reason="ASSISTANT_CLOSE")
+                            closed_n += 1
+                else:
+                    open_pos = await paper_broker.list_positions(status="OPEN")
+                    for p in open_pos:
+                        match = (
+                            target == "ALL"
+                            or (target == "PROFITABLE" and p.unrealized_pnl > 0)
+                            or (target == "LOSING" and p.unrealized_pnl < 0)
+                            or p.symbol.upper() == target
+                        )
+                        if match:
+                            await paper_broker.close_position(p.id, reason="ASSISTANT_CLOSE")
+                            closed_n += 1
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": f"Açık Pozisyonlar Kapatıldı ({target})",
+                        "before": f"Hedef: {target}",
+                        "after": f"{closed_n} pozisyon kapatıldı",
+                    }
+                )
+
+        post_bundle = await self._capture_state_bundle(
+            {
+                "workspace": cur_ws,
+                "route": target_route,
+                "active_tab": target_tab,
+                "symbol": cur_sym,
+                "timeframe": cur_tf,
+            }
+        )
+        post_bundle["opened_trades"] = opened_trades
+
+        undo_id: str | None = None
+        if receipts:
+            summary_tr = " · ".join(r["label_tr"] for r in receipts[:3])
+            snap = await brain_service.storage.save_assistant_undo_snapshot(
+                {
+                    "summary_tr": summary_tr[:200],
+                    "restore_type": "MULTI_ACTION",
+                    "prior_state": prior_bundle,
+                    "post_state": post_bundle,
+                    "undone": False,
+                }
+            )
+            undo_id = snap["id"]
+
+        client_effects = {
+            "navigate_route": target_route,
+            "select_tab": target_tab,
+            "select_symbol": cur_sym,
+            "select_timeframe": cur_tf,
+            "open_drawer": open_drawer,
+            "refresh_personal": cur_ws == "PERSONAL",
+            "refresh_pro": True,
+        }
+        return {
+            "mode": "EXECUTED",
+            "receipts": receipts,
+            "client_effects": client_effects,
+            "undo_id": undo_id,
+        }
+
+    async def undo(self, undo_id: str) -> dict[str, Any] | None:
+        snap = await brain_service.storage.get_assistant_undo_snapshot(undo_id)
+        if not snap:
+            return None
+        opened_trades = (snap.get("post_state") or {}).get("opened_trades") or []
+        effects = await self._restore_state_bundle(snap["prior_state"], trades_to_close=opened_trades)
+        updated = await brain_service.storage.set_assistant_undo_state(undo_id, True)
+        return {
+            "ok": True,
+            "undo_id": undo_id,
+            "undone": True,
+            "summary_tr": f"↩️ Geri alındı: {snap['summary_tr']}",
+            "snapshot": updated,
+            "client_effects": effects,
+        }
+
+    async def redo(self, undo_id: str) -> dict[str, Any] | None:
+        snap = await brain_service.storage.get_assistant_undo_snapshot(undo_id)
+        if not snap:
+            return None
+        effects = await self._restore_state_bundle(snap["post_state"], trades_to_close=[])
+        updated = await brain_service.storage.set_assistant_undo_state(undo_id, False)
+        return {
+            "ok": True,
+            "undo_id": undo_id,
+            "undone": False,
+            "summary_tr": f"↪️ Yeniden uygulandı: {snap['summary_tr']}",
+            "snapshot": updated,
+            "client_effects": effects,
+        }
+
+
+specialist_executor = SpecialistExecutor()

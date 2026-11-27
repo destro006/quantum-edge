@@ -67,6 +67,8 @@ export function PersonalActionDock({
   ordering,
   collapsed,
   mobileOpen,
+  mobileInitialFocus = "trade",
+  preferredSide = null,
   levels,
   liveOrderGuard,
   onLevelsChange,
@@ -82,6 +84,8 @@ export function PersonalActionDock({
   ordering: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
+  mobileInitialFocus?: "trade" | "ai";
+  preferredSide?: "BUY" | "SELL" | null;
   levels: EditableOrderLevels | null;
   liveOrderGuard?: {
     live_orders_enabled: boolean;
@@ -110,6 +114,16 @@ export function PersonalActionDock({
   const [budgetUsd, setBudgetUsd] = useState<number>(config.order_budget_usd || 1000);
   const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 0.5);
   const [leverage, setLeverage] = useState<number>(config.max_leverage || 3);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    if (mobileInitialFocus === "ai") {
+      setAiCardOpen(true);
+      setTradeCardOpen(false);
+    } else {
+      setTradeCardOpen(true);
+    }
+  }, [mobileOpen, mobileInitialFocus]);
 
   useEffect(() => {
     setBudgetUsd(config.order_budget_usd || 1000);
@@ -221,6 +235,7 @@ export function PersonalActionDock({
             {signalData?.is_quarantined && (
               <div
                 data-testid="dock-quarantine-badge"
+                data-ai-target="dock-quarantine-badge"
                 className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/40 text-amber-200 text-[11px] flex items-center justify-between gap-2"
               >
                 <span className="font-semibold">🛡️ Karantina Koruması</span>
@@ -257,7 +272,9 @@ export function PersonalActionDock({
                     tp2: norm.tp2,
                   });
                 }}
-                className="h-10 rounded-lg bg-long/20 hover:bg-long/30 border border-long/60 text-long font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50"
+                className={`h-10 rounded-lg bg-long/20 hover:bg-long/30 border text-long font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
+                  preferredSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/60"
+                }`}
               >
                 <span>AL (Long)</span>
                 <span className="text-[9px] font-mono opacity-80">
@@ -281,7 +298,9 @@ export function PersonalActionDock({
                     tp2: norm.tp2,
                   });
                 }}
-                className="h-10 rounded-lg bg-short/20 hover:bg-short/30 border border-short/60 text-short font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50"
+                className={`h-10 rounded-lg bg-short/20 hover:bg-short/30 border text-short font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
+                  preferredSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/60"
+                }`}
               >
                 <span>SAT (Short)</span>
                 <span className="text-[9px] font-mono opacity-80">
@@ -317,7 +336,7 @@ export function PersonalActionDock({
               </label>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
+            <div data-ai-target="leverage-selector" className="flex items-center justify-between gap-2">
               <span className="text-[10px] text-muted whitespace-nowrap">Kaldıraç</span>
               <div className="grid grid-cols-4 gap-1 flex-1">
                 {[1, 2, 3, 5].map((lv) => (
@@ -579,19 +598,26 @@ export function PersonalActionDock({
         </aside>
       )}
 
-      {/* Mobile / Foldable Slide-Over Sheet */}
+      {/* Mobile Bottom Sheet (< sm) / Foldable Slide-Over (sm..lg) */}
       {mobileOpen && (
-        <div onClick={onCloseMobile} className="fixed inset-0 z-50 lg:hidden bg-black/60 flex justify-end">
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-50 lg:hidden bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end"
+        >
           <aside
+            data-testid="personal-mobile-action-sheet"
             onClick={(e) => e.stopPropagation()}
-            className="w-[min(360px,92vw)] h-full bg-[#0B0F17] border-l border-[#1E2636] flex flex-col shadow-2xl"
+            className="w-full sm:w-[min(360px,92vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0B0F17] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] flex flex-col shadow-2xl pb-[env(safe-area-inset-bottom)]"
           >
-            <div className="h-11 px-3 border-b border-[#1E2636] flex items-center justify-between shrink-0">
-              <span className="text-xs font-semibold text-gold">{symbol} · İşlem &amp; AI</span>
+            <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
+            <div className="h-11 px-3.5 border-b border-[#1E2636] flex items-center justify-between shrink-0">
+              <span className="text-xs font-semibold text-gold">
+                {symbol} · {mobileInitialFocus === "ai" ? "AI Karar & Analiz" : "Hızlı İşlem Bileti"}
+              </span>
               <button
                 type="button"
                 onClick={onCloseMobile}
-                className="p-1 rounded hover:bg-[#151C26] text-muted"
+                className="p-1.5 rounded-lg hover:bg-[#151C26] text-muted hover:text-ink"
               >
                 <X className="w-4 h-4" />
               </button>

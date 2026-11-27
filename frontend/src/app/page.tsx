@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ListFilter, Target, X } from "lucide-react";
 import { AlphaScannerView } from "@/components/AlphaScannerView";
@@ -22,16 +22,21 @@ import { getWsBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 export default function HomePage() {
-  const [compactDrawer, setCompactDrawer] = useState<"none" | "watchlist" | "confluence">("none");
   const {
     activeTab,
     locale,
+    compactDrawer,
+    setCompactDrawer,
+    setActiveTab,
+    setSelectedSymbol,
+    setTimeframe,
     bootstrap,
     applyTickBatch,
     applySignalStream,
     setWsConnected,
     setAlphaData,
     applySimUpdate,
+    setSignalSimReport,
     setVeteranState,
     setBrainState,
     fetchDeliveries,
@@ -40,12 +45,18 @@ export default function HomePage() {
     useShallow((s) => ({
       activeTab: s.activeTab,
       locale: s.locale,
+      compactDrawer: s.compactDrawer,
+      setCompactDrawer: s.setCompactDrawer,
+      setActiveTab: s.setActiveTab,
+      setSelectedSymbol: s.setSelectedSymbol,
+      setTimeframe: s.setTimeframe,
       bootstrap: s.bootstrap,
       applyTickBatch: s.applyTickBatch,
       applySignalStream: s.applySignalStream,
       setWsConnected: s.setWsConnected,
       setAlphaData: s.setAlphaData,
       applySimUpdate: s.applySimUpdate,
+      setSignalSimReport: s.setSignalSimReport,
       setVeteranState: s.setVeteranState,
       setBrainState: s.setBrainState,
       fetchDeliveries: s.fetchDeliveries,
@@ -107,7 +118,6 @@ export default function HomePage() {
           const msg = JSON.parse(evt.data);
           const latencyMs = Math.max(1, Date.now() - Number(msg.server_ts_ms || Date.now()));
           if (msg.type === "tick_batch") {
-            // 180ms throttled rAF batching eliminates React cascade stutter on high-frequency ticks
             pendingTickBatch = { ...msg.data, latencyMs };
             if (!tickFlushTimer) {
               tickFlushTimer = setTimeout(() => {
@@ -121,6 +131,8 @@ export default function HomePage() {
             setAlphaData(msg.data);
           } else if (msg.type === "sim_update") {
             applySimUpdate(msg.data);
+          } else if (msg.type === "signal_sim_update") {
+            setSignalSimReport(msg.data);
           } else if (msg.type === "veteran_update") {
             setVeteranState(msg.data);
           } else if (msg.type === "brain_update") {
@@ -155,10 +167,48 @@ export default function HomePage() {
     setWsConnected,
     setAlphaData,
     applySimUpdate,
+    setSignalSimReport,
     setVeteranState,
     setBrainState,
     fetchDeliveries,
   ]);
+
+  useEffect(() => {
+    const onEffects = (ev: Event) => {
+      const eff = (ev as CustomEvent<{
+        select_tab?: Parameters<typeof setActiveTab>[0];
+        select_symbol?: string;
+        select_timeframe?: string;
+        refresh_pro?: boolean;
+      }>).detail;
+      if (!eff) return;
+      if (eff.select_tab) setActiveTab(eff.select_tab);
+      if (eff.select_symbol) setSelectedSymbol(eff.select_symbol);
+      if (eff.select_timeframe) setTimeframe(eff.select_timeframe);
+      if (eff.refresh_pro) void bootstrap();
+    };
+
+    const onSpotlightPrepare = (ev: Event) => {
+      const sp = (ev as CustomEvent<{
+        tab?: Parameters<typeof setActiveTab>[0];
+        mobile_sheet?: string;
+      }>).detail;
+      if (!sp) return;
+      if (sp.tab) setActiveTab(sp.tab);
+      if (sp.mobile_sheet === "watchlist" || sp.mobile_sheet === "confluence") {
+        if (window.innerWidth < 1280) {
+          setCompactDrawer(sp.mobile_sheet);
+        }
+      }
+    };
+
+    window.addEventListener("qe:specialist-effects", onEffects);
+    window.addEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    return () => {
+      window.removeEventListener("qe:specialist-effects", onEffects);
+      window.removeEventListener("qe:spotlight-prepare", onSpotlightPrepare);
+    };
+  }, [bootstrap, setSelectedSymbol, setActiveTab, setCompactDrawer, setTimeframe]);
 
   const isTr = locale === "tr";
 
@@ -167,16 +217,16 @@ export default function HomePage() {
       <TopBar />
       <VeteranEvolutionBar />
 
-      <div className="flex-1 flex min-h-0 pb-14 md:pb-0">
+      <div className="flex-1 flex min-h-0 pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
         <SideRail />
 
         {activeTab === "terminal" && (
           <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-            {/* Compact Foldable/Tablet Slide-Over Toggle Strip (< xl) */}
-            <div className="xl:hidden px-2.5 py-1 bg-panel border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+            {/* Tablet/Foldable Slide-Over Strip (md..xl only; mobile < md uses TopBar pills directly) */}
+            <div className="hidden md:flex xl:hidden px-2.5 py-1 bg-panel border-b border-hairline items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setCompactDrawer((d) => (d === "watchlist" ? "none" : "watchlist"))}
+                  onClick={() => setCompactDrawer(compactDrawer === "watchlist" ? "none" : "watchlist")}
                   className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
                     compactDrawer === "watchlist"
                       ? "bg-gold/15 border-gold/50 text-gold"
@@ -187,7 +237,7 @@ export default function HomePage() {
                   <span>{isTr ? "Pariteler" : "Pairs"}</span>
                 </button>
                 <button
-                  onClick={() => setCompactDrawer((d) => (d === "confluence" ? "none" : "confluence"))}
+                  onClick={() => setCompactDrawer(compactDrawer === "confluence" ? "none" : "confluence")}
                   className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
                     compactDrawer === "confluence"
                       ? "bg-gold/15 border-gold/50 text-gold"
@@ -215,32 +265,37 @@ export default function HomePage() {
               {compactDrawer !== "none" && (
                 <div
                   onClick={() => setCompactDrawer("none")}
-                  className="xl:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px]"
+                  className="xl:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end md:items-stretch"
                 >
                   <div
+                    data-testid={`mobile-sheet-${compactDrawer}`}
                     onClick={(e) => e.stopPropagation()}
-                    className={`fixed inset-y-0 ${
-                      compactDrawer === "watchlist" ? "left-0 md:left-[56px]" : "right-0"
-                    } z-50 w-[min(340px,88vw)] bg-panel shadow-2xl flex flex-col border-hairline ${
-                      compactDrawer === "watchlist" ? "border-r" : "border-l"
+                    className={`w-full md:w-[min(340px,88vw)] max-h-[82dvh] md:max-h-none md:h-full rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel shadow-2xl flex flex-col border-t border-[#253044] md:border-t-0 md:border-hairline md:fixed md:inset-y-0 ${
+                      compactDrawer === "watchlist"
+                        ? "md:left-[56px] md:border-r"
+                        : "md:right-0 md:border-l"
                     }`}
                   >
-                    <div className="h-10 px-3 border-b border-hairline flex items-center justify-between shrink-0">
+                    <div className="md:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
+                    <div className="h-10 px-3.5 border-b border-hairline flex items-center justify-between shrink-0">
                       <span className="text-xs font-semibold text-gold">
                         {compactDrawer === "watchlist"
-                          ? isTr ? "Pariteler" : "Watchlist"
-                          : isTr ? "4 Ayaklı Sinyal Onayı" : "Signal Confluence"}
+                          ? isTr ? "Pariteler & Sinyal Akışı" : "Watchlist"
+                          : isTr ? "4 Ayaklı Sinyal Onayı & İşlem" : "Signal Confluence"}
                       </span>
                       <button
                         onClick={() => setCompactDrawer("none")}
-                        className="p-1 rounded hover:bg-elevated text-muted hover:text-ink"
+                        className="p-1.5 rounded-lg hover:bg-elevated text-muted hover:text-ink"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    <div className="flex-1 min-h-0 flex">
+                    <div className="flex-1 min-h-0 overflow-y-auto flex">
                       {compactDrawer === "watchlist" ? (
-                        <WatchlistPanel className="w-full h-full border-r-0" onItemSelected={() => setCompactDrawer("none")} />
+                        <WatchlistPanel
+                          className="w-full h-full border-r-0"
+                          onItemSelected={() => setCompactDrawer("none")}
+                        />
                       ) : (
                         <ConfluencePanel className="w-full h-full border-l-0" />
                       )}
@@ -266,7 +321,7 @@ export default function HomePage() {
 
       {toast && (
         <div
-          className={`fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded border text-xs font-medium shadow-lg ${
+          className={`fixed top-14 inset-x-3 md:top-auto md:bottom-5 md:right-5 md:left-auto z-[70] px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl ${
             toast.tone === "err"
               ? "bg-panel border-short text-short"
               : toast.tone === "warn"

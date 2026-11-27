@@ -534,30 +534,37 @@ export const PersonalChart = memo(function PersonalChart({
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
 
-        {/* Subtle Active Indicators Legend (Top-Left) */}
+        {/* Subtle Active Indicators Legend (Top-Left: collapsed micro-badge on < sm, pills on sm+) */}
         {activeLegends.length > 0 && (
-          <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-            {activeLegends.map((lg) => (
-              <span
-                key={lg.label}
-                className="px-1.5 py-0.5 rounded bg-[#0B0F17]/85 border border-[#1E2636]"
-                style={{ color: lg.color }}
-              >
-                {lg.label}
+          <>
+            <div className="sm:hidden pointer-events-none absolute top-2 left-2 z-10 text-[10px] font-mono">
+              <span className="px-1.5 py-0.5 rounded-md bg-[#0B0F17]/90 border border-[#1E2636] text-gold">
+                📈 {activeLegends.length} İndikatör
               </span>
-            ))}
-          </div>
+            </div>
+            <div className="hidden sm:flex pointer-events-none absolute top-2.5 left-3 z-10 flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              {activeLegends.map((lg) => (
+                <span
+                  key={lg.label}
+                  className="px-1.5 py-0.5 rounded bg-[#0B0F17]/85 border border-[#1E2636]"
+                  style={{ color: lg.color }}
+                >
+                  {lg.label}
+                </span>
+              ))}
+            </div>
+          </>
         )}
 
-        {/* Live Bid/Ask Price Pill + Candle Countdown Overlay */}
-        <div className="pointer-events-none absolute top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
+        {/* Live Bid/Ask Price Pill (sm+ only; shown in mobile thumb buttons on < sm) + Candle Countdown */}
+        <div className="pointer-events-none absolute top-2 sm:top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
           {ask !== undefined && (
-            <span className="px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-long">
+            <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-long">
               Al {ask.toFixed(dec)}
             </span>
           )}
           {bid !== undefined && (
-            <span className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
+            <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
               Sat {bid.toFixed(dec)}
             </span>
           )}
