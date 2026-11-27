@@ -197,6 +197,7 @@ export interface SignalRecord {
   is_a_plus?: boolean;
   can_execute?: boolean;
   ai_news_has_data?: boolean;
+  news_guard_active?: boolean;
   created_at: string;
 }
 

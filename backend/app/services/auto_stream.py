@@ -301,7 +301,7 @@ class AutoStreamEngine:
                                 {"signal": localize_signal(active_sig, "tr").model_dump(), "deliveries_count": len(deliveries)},
                             )
                         except Exception:
-                            pass
+                            logger.exception("Auto WhatsApp dispatch failed for %s:%s", sym, st)
                         try:
                             from app.brain.meta_learner import brain_service
                             from app.execution.account_autonomy import (
@@ -353,34 +353,42 @@ class AutoStreamEngine:
                                         )
                                         if not dec.allowed or dec.quantity <= 0:
                                             continue
-                                        pos = await paper_broker.open_order(
-                                            ManualOrderRequest(
-                                                symbol=active_sig.symbol,
-                                                direction=active_sig.direction,
-                                                broker=dec.broker_type,  # type: ignore[arg-type]
-                                                entry_price=entry_mid,
-                                                stop_loss=active_sig.stop_loss,
-                                                tp1=active_sig.tp1,
-                                                tp2=active_sig.tp2,
-                                                tp3=active_sig.tp3,
-                                                signal_id=active_sig.id,
-                                                leverage=max(1, int(round(dec.effective_leverage))),
-                                                account_id=acct_id,
-                                                quantity_override=dec.quantity,
-                                                bypass_legacy_auto_toggle=True,
-                                            ),
-                                            live_price=item.tick.price,
-                                            news_guard_active=active_sig.news_guard_active,
-                                            confidence=active_sig.confidence,
-                                            is_auto=True,
-                                        )
-                                        account_autonomy_service.mark_entry_ts(
-                                            acct_id, active_sig.symbol, now
-                                        )
-                                        open_pos_all.append(pos)
-                                        await engine_loop.ws_hub.broadcast(
-                                            "execution_update", pos.model_dump()
-                                        )
+                                        try:
+                                            pos = await paper_broker.open_order(
+                                                ManualOrderRequest(
+                                                    symbol=active_sig.symbol,
+                                                    direction=active_sig.direction,
+                                                    broker=dec.broker_type,  # type: ignore[arg-type]
+                                                    entry_price=entry_mid,
+                                                    stop_loss=active_sig.stop_loss,
+                                                    tp1=active_sig.tp1,
+                                                    tp2=active_sig.tp2,
+                                                    tp3=active_sig.tp3,
+                                                    signal_id=active_sig.id,
+                                                    leverage=max(1, int(round(dec.effective_leverage))),
+                                                    account_id=acct_id,
+                                                    quantity_override=dec.quantity,
+                                                    bypass_legacy_auto_toggle=True,
+                                                ),
+                                                live_price=item.tick.price,
+                                                news_guard_active=active_sig.news_guard_active,
+                                                confidence=active_sig.confidence,
+                                                is_auto=True,
+                                            )
+                                            account_autonomy_service.mark_entry_ts(
+                                                acct_id, active_sig.symbol, now
+                                            )
+                                            open_pos_all.append(pos)
+                                            await engine_loop.ws_hub.broadcast(
+                                                "execution_update", pos.model_dump()
+                                            )
+                                        except Exception:
+                                            logger.exception(
+                                                "Pro autonomous order failed for account %s on %s:%s",
+                                                acct_id,
+                                                active_sig.symbol,
+                                                st,
+                                            )
                             else:
                                 guardrails = await paper_broker.get_guardrails()
                                 if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
@@ -404,14 +412,14 @@ class AutoStreamEngine:
                                                 signal_id=active_sig.id,
                                             ),
                                             live_price=item.tick.price,
-                                            news_guard_active=False,
+                                            news_guard_active=active_sig.news_guard_active,
                                             confidence=active_sig.confidence,
                                             is_auto=True,
                                         )
                                         self._daily_aplus_execs = (today_utc, self._daily_aplus_execs[1] + 1)
                                         await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
                         except Exception:
-                            pass
+                            logger.exception("Autonomous execution evaluation failed for %s:%s", sym, st)
 
         if to_persist:
             await engine_loop.save_signals_batch(to_persist)

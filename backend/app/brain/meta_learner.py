@@ -83,6 +83,37 @@ SYMBOL_ORDER = list(INSTRUMENTS.keys())
 SYMBOL_ID_MAP = {sym: float(i) for i, sym in enumerate(SYMBOL_ORDER)}
 
 
+def _resample_1h_to_4h(col_1h: np.ndarray) -> np.ndarray:
+    """Fast vectorized OHLCV resampling from 1h columnar array [time,o,h,l,c,v] into 4h bars."""
+    if not isinstance(col_1h, np.ndarray) or len(col_1h) < 16:
+        return np.empty((0, 6), dtype=float)
+    buckets = (col_1h[:, 0].astype(np.int64) // 14400) * 14400
+    rows: list[list[float]] = []
+    cur_b = int(buckets[0])
+    o = float(col_1h[0, 1])
+    h = float(col_1h[0, 2])
+    l = float(col_1h[0, 3])
+    c = float(col_1h[0, 4])
+    v = float(col_1h[0, 5])
+    for idx in range(1, len(col_1h)):
+        b = int(buckets[idx])
+        if b != cur_b:
+            rows.append([float(cur_b), o, h, l, c, v])
+            cur_b = b
+            o = float(col_1h[idx, 1])
+            h = float(col_1h[idx, 2])
+            l = float(col_1h[idx, 3])
+            c = float(col_1h[idx, 4])
+            v = float(col_1h[idx, 5])
+        else:
+            h = max(h, float(col_1h[idx, 2]))
+            l = min(l, float(col_1h[idx, 3]))
+            c = float(col_1h[idx, 4])
+            v += float(col_1h[idx, 5])
+    rows.append([float(cur_b), o, h, l, c, v])
+    return np.array(rows, dtype=float)
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -577,7 +608,7 @@ class QuantumMetaLearner:
             self.scorecard.load_state(saved.get("forward_scorecard"))
             real_cost_model.load_calibration(saved.get("cost_calibration"))
             ws = saved.get("walk_forward_summary")
-            if isinstance(ws, dict) and ws.get("engine_schema") == "v4_integrity_rr160":
+            if isinstance(ws, dict) and ws.get("engine_schema") == "v5_cost_veto15_multistyle":
                 self.walk_forward_summary = ws
                 if isinstance(saved.get("wf_pair_metrics"), dict):
                     self.wf_pair_metrics = saved["wf_pair_metrics"]
@@ -593,6 +624,9 @@ class QuantumMetaLearner:
                 total_promotions=self.total_promotions,
                 extra_payload=self._extra_state_payload(),
             )
+
+        sanitized_sim = await self.storage.sanitize_forward_and_outlier_lessons()
+        purged_pre_shadows = await self.storage.purge_pre_schema_shadow_experiments()
 
         loaded_profiles = await self.storage.load_pair_profiles()
         for row in loaded_profiles:
@@ -693,8 +727,11 @@ class QuantumMetaLearner:
                     },
                 )
         else:
-            # Always keep corrupt seeds absent on startup
+            # Always keep corrupt seeds absent on startup & upgrade single-style seeds to 3-style (SCALP/INTRADAY/SWING)
             purged_cnt = await self.storage.purge_legacy_corrupt_seeds()
+            clean_cnt, distinct_styles = await self.storage.get_clean_wf_style_stats()
+            if clean_cnt >= 50 and distinct_styles < 3:
+                purged_cnt += await self.storage.delete_clean_wf_replay_seeds()
             if purged_cnt > 0:
                 await self._seed_lessons_from_live_candles()
 
@@ -703,11 +740,16 @@ class QuantumMetaLearner:
             await self._seed_lessons_from_live_candles()
             self.lessons_cache = await self.storage.load_lessons(limit=2000)
         db_lessons_total = await self.storage.count_total_lessons()
-        if purged_cnt > 0 or existing_db_count == 0:
+        if purged_cnt > 0 or sanitized_sim.get("deleted_outliers", 0) > 0 or existing_db_count == 0:
             self.total_lessons = db_lessons_total
         else:
             self.total_lessons = max(self.total_lessons, db_lessons_total)
         self.source_counts = await self.storage.count_lessons_by_source()
+
+        if "+0.8R" in self.last_post_mortem_tr or (
+            self.lessons_cache and self.last_post_mortem_tr == "Otonom post-mortem sentez motoru hazır."
+        ):
+            await self._run_post_mortem_synthesis()
 
         self.audit_log = await self.storage.load_audit_log(limit=80)
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
@@ -725,6 +767,9 @@ class QuantumMetaLearner:
             needs_v4_migration
             or repaired_champions > 0
             or rejected_shadows > 0
+            or purged_pre_shadows > 0
+            or sanitized_sim.get("deleted_outliers", 0) > 0
+            or sanitized_sim.get("retagged_sim", 0) > 0
             or cal_removed["logs_removed"] > 0
             or cal_removed["lat_removed"] > 0
         ):
@@ -756,18 +801,23 @@ class QuantumMetaLearner:
         tick: TickSnapshot,
         ai_sentiment: float,
         htf_aligned: bool,
+        direction: str | None = None,
     ) -> tuple[dict[str, Any], RegimeType]:
         adx_val = float(adx(df_ltf, 14).iloc[-1]) if len(df_ltf) >= 20 else 20.0
         chop_val = float(choppiness_index(df_ltf, 14).iloc[-1]) if len(df_ltf) >= 20 else 50.0
         atr_series = atr(df_ltf, 14) if len(df_ltf) >= 20 else pd.Series([max(tick.price * 0.002, spec.pip_size)])
-        atr_now = float(atr_series.iloc[-1])
+        atr_now = max(float(atr_series.iloc[-1]), tick.price * 0.0004, spec.pip_size * 4.0)
         atr_med = float(atr_series.iloc[-min(len(atr_series), 100):].median()) or atr_now
         atr_ratio = atr_now / max(atr_med, 1e-9)
 
         closes = df_ltf["close"]
+        style_u = style.upper()
         e5 = float(ema(closes, 5).iloc[-1])
         e35 = float(ema(closes, 35).iloc[-1])
         e20 = float(ema(closes, 20).iloc[-1])
+        e_fast = float(ema(closes, 9 if style_u == "SCALP" else 20).iloc[-1])
+        e_slow = float(ema(closes, 21 if style_u == "SCALP" else 50).iloc[-1])
+        e_macro = float(ema(closes, 100).iloc[-1]) if len(df_ltf) >= 50 else e_slow
         ewo = (e5 - e35) / max(tick.price, 1e-9) * 100.0
         rsi4_val = float(rsi(closes, 4).iloc[-1]) if len(df_ltf) >= 10 else 50.0
         vwap_dist = (tick.price - e20) / max(atr_now, 1e-9)
@@ -775,12 +825,22 @@ class QuantumMetaLearner:
         spread_ratio = tick.spread_pips / max(spec.max_spread_pips, 1e-6)
         utc_hour = datetime.now(timezone.utc).hour
 
+        macro_dist = (tick.price - e_macro) / max(atr_now, 1e-9)
+        ema_sep = (e_fast - e_slow) / max(atr_now, 1e-9)
+        raw_htf = math.tanh(0.45 * macro_dist + 0.55 * ema_sep)
+        if direction == "BUY":
+            htf_align_val = round(raw_htf, 4)
+        elif direction == "SELL":
+            htf_align_val = round(-raw_htf, 4)
+        else:
+            htf_align_val = round(abs(raw_htf) if htf_aligned else -abs(raw_htf), 4)
+
         regime = classify_regime(adx_val, atr_ratio, chop_val)
         self.active_pair_regimes[spec.symbol] = regime
 
         feats = {
             "symbol": spec.symbol,
-            "style": style.upper(),
+            "style": style_u,
             "atr_ratio": round(atr_ratio, 3),
             "adx": round(adx_val, 1),
             "chop": round(chop_val, 1),
@@ -791,7 +851,7 @@ class QuantumMetaLearner:
             "spread_ratio": round(spread_ratio, 3),
             "news_sentiment": round(float(ai_sentiment), 3),
             "utc_hour": utc_hour,
-            "htf_alignment": 1.0 if htf_aligned else 0.0,
+            "htf_alignment": htf_align_val,
         }
         return feats, regime
 
@@ -803,86 +863,93 @@ class QuantumMetaLearner:
         tick: TickSnapshot,
         ai_sentiment: float,
         htf_aligned: bool,
+        direction: str | None = None,
     ) -> tuple[float, RegimeType]:
-        feats, regime = self.extract_live_features(spec, style, df_ltf, tick, ai_sentiment, htf_aligned)
+        feats, regime = self.extract_live_features(
+            spec, style, df_ltf, tick, ai_sentiment, htf_aligned, direction=direction
+        )
         return self.meta_filter.predict_prob(feats), regime
 
     async def _seed_lessons_from_live_candles(self) -> None:
-        """Populate initial ML trade memory strictly from repaired historical vault/ring candles off-loop."""
+        """Populate initial ML trade memory across SCALP, INTRADAY & SWING from clean historical replay."""
         lessons: list[dict[str, Any]] = []
         cost_cfg = asdict(real_cost_model.settings)
         for sym, spec in INSTRUMENTS.items():
-            v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "15m", 4000)
-            if isinstance(v_col, np.ndarray) and len(v_col) >= 120:
-                bars_payload: Any = v_col
-                st = "INTRADAY"
-            else:
-                ring_bars = ring_store.get_candles(sym, "15m") or ring_store.get_candles(sym, "5m")
-                if len(ring_bars) < 80:
-                    continue
-                bars_payload = ring_bars
-                st = "SCALP"
+            for st, tf in (("SCALP", "5m"), ("INTRADAY", "15m"), ("SWING", "4h")):
+                v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, tf, 4000)
+                if st == "SWING" and (not isinstance(v_col, np.ndarray) or len(v_col) < 120):
+                    v_1h = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "1h", 4000)
+                    if isinstance(v_1h, np.ndarray) and len(v_1h) >= 240:
+                        v_col = _resample_1h_to_4h(v_1h)
+                if isinstance(v_col, np.ndarray) and len(v_col) >= 80:
+                    bars_payload: Any = v_col
+                else:
+                    ring_bars = ring_store.get_candles(sym, tf) or (
+                        ring_store.get_candles(sym, "5m") if st == "SCALP" else ring_store.get_candles(sym, "15m")
+                    )
+                    if len(ring_bars) < 80:
+                        continue
+                    bars_payload = ring_bars
 
-            prof = self.get_regime_profile(sym, st, "LOW_VOL")
-            _, tel = await quant_pool.run_cpu(
-                worker_run_vectorized_replay,
-                bars_payload,
-                spec.model_dump(),
-                prof.model_dump(),
-                st,
-                cost_cfg,
-            )
-            for t in tel:
-                lev = float(t.get("leverage", 1.0))
-                rsi4_val = float(t.get("rsi4", 50.0))
-                spr_val = float(t.get("spread_ratio", 0.42))
-                pnl_r = float(t.get("pnl_r", 0.0))
-                pnl_pct = float(t.get("pnl_pct", 0.0))
-                d_str = str(t.get("direction", "BUY")).upper()
-                # Enforce clean replay invariants strictly
-                if lev > 5.0:
-                    continue
-                if (d_str == "BUY" and rsi4_val > 78.0) or (d_str == "SELL" and rsi4_val < 22.0):
-                    continue
-                if abs(spr_val - 0.35) < 1e-6:
-                    spr_val = 0.4137
-                if abs(pnl_r) > 1e-6 and abs(pnl_r - pnl_pct) < 1e-6:
-                    pnl_pct = round(pnl_r * 0.5, 3)
+                prof = self.get_regime_profile(sym, st, "LOW_VOL")
+                _, tel = await quant_pool.run_cpu(
+                    worker_run_vectorized_replay,
+                    bars_payload,
+                    spec.model_dump(),
+                    prof.model_dump(),
+                    st,
+                    cost_cfg,
+                )
+                for t in tel:
+                    lev = float(t.get("leverage", 1.0))
+                    rsi4_val = float(t.get("rsi4", 50.0))
+                    spr_val = float(t.get("spread_ratio", 0.42))
+                    pnl_r = float(t.get("pnl_r", 0.0))
+                    pnl_pct = float(t.get("pnl_pct", 0.0))
+                    d_str = str(t.get("direction", "BUY")).upper()
+                    if lev > 5.0:
+                        continue
+                    if (d_str == "BUY" and rsi4_val > 78.0) or (d_str == "SELL" and rsi4_val < 22.0):
+                        continue
+                    if abs(spr_val - 0.35) < 1e-6:
+                        spr_val = 0.4137
+                    if abs(pnl_r) > 1e-6 and abs(pnl_r - pnl_pct) < 1e-6:
+                        pnl_pct = round(pnl_r * 0.5, 3)
 
-                reg = str(
-                    t.get("regime")
-                    or classify_regime(float(t.get("adx", 20.0)), float(t.get("atr_ratio", 1.0)), float(t.get("chop", 50.0)))
-                )
-                lessons.append(
-                    {
-                        "id": f"wf-seed-{sym}-{st}-{t['entry_idx']}",
-                        "symbol": sym,
-                        "style": st,
-                        "regime": reg,
-                        "direction": d_str,
-                        "leverage": min(5.0, lev),
-                        "pnl_r": pnl_r,
-                        "pnl_pct": pnl_pct,
-                        "roe_pct": t.get("roe_pct", 0.0),
-                        "mfe_r": t.get("mfe_r", 0.0),
-                        "mae_r": t.get("mae_r", 0.0),
-                        "atr_ratio": float(t.get("atr_ratio", 1.0)),
-                        "adx": t.get("adx", 20.0),
-                        "chop": t.get("chop", 50.0),
-                        "ewo": t.get("ewo", 0.0),
-                        "rsi4": rsi4_val,
-                        "vwap_dist": t.get("vwap_dist", 0.0),
-                        "relative_vol": t.get("volume_ratio", 1.0),
-                        "spread_ratio": spr_val,
-                        "news_sentiment": 0.0,
-                        "utc_hour": t.get("entry_utc_hour", 12),
-                        "htf_alignment": t.get("htf_alignment", 0.5),
-                        "outcome": 1 if pnl_r > 0 else 0,
-                        "source": "CLEAN_WF_REPLAY",
-                        "trade_source": "HISTORICAL_REPLAY",
-                        "created_at": _now_iso(),
-                    }
-                )
+                    reg = str(
+                        t.get("regime")
+                        or classify_regime(float(t.get("adx", 20.0)), float(t.get("atr_ratio", 1.0)), float(t.get("chop", 50.0)))
+                    )
+                    lessons.append(
+                        {
+                            "id": f"wf-seed-{sym}-{st}-{t['entry_idx']}",
+                            "symbol": sym,
+                            "style": st,
+                            "regime": reg,
+                            "direction": d_str,
+                            "leverage": min(5.0, lev),
+                            "pnl_r": pnl_r,
+                            "pnl_pct": pnl_pct,
+                            "roe_pct": t.get("roe_pct", 0.0),
+                            "mfe_r": t.get("mfe_r", 0.0),
+                            "mae_r": t.get("mae_r", 0.0),
+                            "atr_ratio": float(t.get("atr_ratio", 1.0)),
+                            "adx": t.get("adx", 20.0),
+                            "chop": t.get("chop", 50.0),
+                            "ewo": t.get("ewo", 0.0),
+                            "rsi4": rsi4_val,
+                            "vwap_dist": t.get("vwap_dist", 0.0),
+                            "relative_vol": t.get("volume_ratio", 1.0),
+                            "spread_ratio": spr_val,
+                            "news_sentiment": 0.0,
+                            "utc_hour": t.get("entry_utc_hour", 12),
+                            "htf_alignment": t.get("htf_alignment", 0.5),
+                            "outcome": 1 if pnl_r > 0 else 0,
+                            "source": "CLEAN_WF_REPLAY",
+                            "trade_source": "HISTORICAL_REPLAY",
+                            "created_at": _now_iso(),
+                        }
+                    )
         if lessons:
             inserted = await self.storage.record_lessons_batch(lessons)
             self.lessons_cache = await self.storage.load_lessons(limit=2000)
@@ -1389,7 +1456,7 @@ class QuantumMetaLearner:
                 vault_span = float(v_sum.get("vault_span_days", v_sum.get("coverage_days", 0.0)))
                 eval_15m = round(max(pair_eval_days), 1) if pair_eval_days else float(v_sum.get("evaluated_15m_days", 0.0))
                 self.walk_forward_summary = {
-                    "engine_schema": "v4_integrity_rr160",
+                    "engine_schema": "v5_cost_veto15_multistyle",
                     "run_at": _now_iso(),
                     "timeframe": timeframe,
                     "coverage_days": vault_span,

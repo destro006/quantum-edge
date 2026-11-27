@@ -363,8 +363,8 @@ def generate_audit_report_text() -> str:
 
     lines.extend(
         [
-            "  * Not: Binance US/Global WS ile kripto anlık (<1sn), Yahoo Finance ile Forex canlı;",
-            "    ABD tatili / piyasa kapalı saatlerinde CME vadeli metaller/endeksler dürüstçe STALE/DELAYED raporlanır.",
+            "  * Not: Kripto Binance WS ile anlık (<1sn), Forex/Emtia ise Swissquote Spot / Frankfurter / TwelveData Spot",
+            "    akışlarıyla canlıdır; piyasa kapalı saatlerde veya yedek akışta sistem dürüstçe STALE/DELAYED raporlar.",
             "",
             "3. TESPİT EDİLEN HATALAR VE TEKNİK SORUNLAR",
             "--------------------------------------------------------------------------------",
@@ -385,10 +385,10 @@ def generate_audit_report_text() -> str:
             "  • `SignalValidityGuard`: `CHASED_ENTRY_MISSED`, `V_REVERSAL_INVALIDATED` ve",
             "    `SIGNAL_TTL_EXPIRED` eklendi; `unavailable` listesi yalnızca `DISCONNECTED` kaynaklara bağlandı.",
             "  • `ScalpAnalyzer` ve `SwingAnalyzer`: Katı HTF Trend Kilidi (uyumsuzlukta %100 NÖTR).",
-            "  • `validator.py`: Varlık sınıfı bazlı spread-güvenli SL sınırları, EMA100 + ADX>=16 trend kilidi,",
-            "    aynı-mum BE erken stop düzeltmesi ve spread-aşan +1.1R başabaş/ATR iz süren stop.",
-            "  • `engine_loop.py` & `auto_stream.py`: Tek-iş parçacığı (`asyncio.to_thread`) + Semaphore(4)",
-            "    sınırlaması ile olay döngüsü p95 gecikmesi <15ms seviyesine indirildi.",
+            "  • `validator.py`: Doğal ATR geometrisi üzerinde %15 Maliyet/TP1 Vetosu, ADX>=20 filtresi,",
+            "    aynı-mum BE erken stop düzeltmesi ve maliyet-aşan +1.35R başabaş / 2.2x ATR iz süren stop.",
+            "  • `worker_pool.py` & `auto_stream.py`: True `ProcessPoolExecutor (spawn)` Zero-GIL izolasyonu",
+            "    ile olay döngüsü p95 gecikmesi <10ms seviyesine indirildi.",
             "  • `QuantumMetaLearner` + PostgreSQL/WAL kalıcı depolama + Optuna/Walk-Forward/Shadow A/B",
             "    + 13 öznitelikli ML olasılık filtresi + 60FPS `series.update()` grafik iyileştirmesi.",
             "",
@@ -421,8 +421,8 @@ def generate_audit_report_text() -> str:
             "     sekmesinden girildiğinde Altın/FX/Endeks verileri ve emirler doğrudan XM MT5'e geçer.",
             "  2) Ücretsiz Groq API anahtarı eklendiğinde 4 saatlik Post-Mortem hipotezleri LLM ile güçlenir.",
             "  3) WhatsApp uyarıları için `WhatsApp` sekmesinden QR kod taratılarak köprü bağlanabilir.",
-            "  4) Canlı sermaye ile ilk geçişte risk/işlem oranını %0.5–%1.0 ve Maks. Kaldıracı 10x–20x",
-            "     aralığında tutmanız önerilir.",
+            "  4) 14 günlük / 200 işlemlik `PAPER_LIVE_FORWARD` ileri test onaylanana kadar risk/işlem",
+            "     oranını %0.5 ve güvenli kaldıraç üst sınırını <= 5x olarak korumanız zorunludur.",
             "================================================================================",
         ]
     )

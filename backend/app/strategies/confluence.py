@@ -379,6 +379,7 @@ class ConfluenceScorer:
             is_a_plus=is_a_plus,
             can_execute=can_execute,
             ai_news_has_data=has_news_data,
+            news_guard_active=bool(extended_news_guard),
             created_at=datetime.now(timezone.utc).isoformat(),
         )
 

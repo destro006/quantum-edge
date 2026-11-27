@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import json
+import logging
 import time
 from typing import Any
 
@@ -40,6 +41,8 @@ from app.strategies.style_analyzers import (
     swing_analyzer,
 )
 from app.veteran.service import veteran_service
+
+logger = logging.getLogger("quantum_edge.engine_loop")
 
 
 def _apply_veteran_levels(spec: Any, strat: Any, eff_profile: Any) -> None:
@@ -187,6 +190,7 @@ async def analyze_pair(
             tick=tick,
             ai_sentiment=ai_sent,
             htf_aligned=htf_aligned,
+            direction=strat.direction,
         )
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
@@ -412,34 +416,110 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                     "signal_alert",
                     {"signal": sig.model_dump(), "deliveries_count": len(deliveries)},
                 )
-                # Guarded Auto-Execution if enabled by user (focus pairs only / never quarantined)
+                # Guarded Auto-Execution unified with account_autonomy_service & feed parity guard
                 try:
-                    guardrails = await paper_broker.get_guardrails()
-                    if (
-                        guardrails.auto_execute_enabled
-                        and sig.direction in ("BUY", "SELL")
-                        and not brain_service.pruner.is_quarantined(sig.symbol)
-                        and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(sig.symbol))
-                    ):
-                        pos = await paper_broker.open_order(
-                            ManualOrderRequest(
-                                symbol=sig.symbol,
-                                direction=sig.direction,
-                                entry_price=(sig.entry_low + sig.entry_high) / 2.0,
-                                stop_loss=sig.stop_loss,
-                                tp1=sig.tp1,
-                                tp2=sig.tp2,
-                                tp3=sig.tp3,
-                                signal_id=sig.id,
-                            ),
-                            live_price=item.tick.price,
-                            news_guard_active=False,
-                            confidence=sig.confidence,
-                            is_auto=True,
-                        )
-                        await ws_hub.broadcast("execution_update", pos.model_dump())
+                    from app.execution.account_autonomy import (
+                        account_autonomy_service,
+                        evaluate_signal_for_account,
+                    )
+
+                    pro_accounts = await account_autonomy_service.list_accounts(
+                        scope="PRO", ensure_default=False
+                    )
+                    enabled_accounts = [a for a in pro_accounts if a.get("is_autonomous_enabled")]
+                    is_quar = brain_service.pruner.is_quarantined(sig.symbol)
+                    is_focus = brain_service.pruner.is_focus(sig.symbol)
+                    parity_ok, _ = market_feed.can_autonomous_execute(sig.symbol)
+
+                    if enabled_accounts and sig.direction in ("BUY", "SELL"):
+                        if (not is_quar) and parity_ok:
+                            open_pos_all = await paper_broker.list_positions("OPEN")
+                            entry_mid = (sig.entry_low + sig.entry_high) / 2.0
+                            for acct in enabled_accounts:
+                                acct_id = str(acct["account_id"])
+                                acct_open = [
+                                    p for p in open_pos_all if (p.account_id == acct_id or p.account_id is None)
+                                ]
+                                daily_pnl_usd = sum(float(p.unrealized_pnl) for p in acct_open)
+                                dec = evaluate_signal_for_account(
+                                    account=acct,
+                                    symbol=sig.symbol,
+                                    style=sig.style,
+                                    direction=sig.direction,
+                                    confidence=sig.confidence,
+                                    rr_ratio=sig.rr_ratio,
+                                    entry_price=entry_mid,
+                                    stop_loss=sig.stop_loss,
+                                    tp2=sig.tp2,
+                                    open_positions=acct_open,
+                                    daily_pnl_usd=daily_pnl_usd,
+                                    now_ts=now,
+                                    last_entry_ts=account_autonomy_service.get_last_entry_ts(acct_id, sig.symbol),
+                                    is_quarantined=is_quar,
+                                    is_focus=is_focus,
+                                    news_guard_active=sig.news_guard_active,
+                                )
+                                if not dec.allowed or dec.quantity <= 0:
+                                    continue
+                                try:
+                                    pos = await paper_broker.open_order(
+                                        ManualOrderRequest(
+                                            symbol=sig.symbol,
+                                            direction=sig.direction,
+                                            broker=dec.broker_type,  # type: ignore[arg-type]
+                                            entry_price=entry_mid,
+                                            stop_loss=sig.stop_loss,
+                                            tp1=sig.tp1,
+                                            tp2=sig.tp2,
+                                            tp3=sig.tp3,
+                                            signal_id=sig.id,
+                                            leverage=max(1, int(round(dec.effective_leverage))),
+                                            account_id=acct_id,
+                                            quantity_override=dec.quantity,
+                                            bypass_legacy_auto_toggle=True,
+                                        ),
+                                        live_price=item.tick.price,
+                                        news_guard_active=sig.news_guard_active,
+                                        confidence=sig.confidence,
+                                        is_auto=True,
+                                    )
+                                    account_autonomy_service.mark_entry_ts(acct_id, sig.symbol, now)
+                                    open_pos_all.append(pos)
+                                    await ws_hub.broadcast("execution_update", pos.model_dump())
+                                except Exception:
+                                    logger.exception(
+                                        "run_full_scan Pro autonomous order failed for account %s on %s",
+                                        acct_id,
+                                        sig.symbol,
+                                    )
+                    else:
+                        guardrails = await paper_broker.get_guardrails()
+                        if (
+                            guardrails.auto_execute_enabled
+                            and sig.direction in ("BUY", "SELL")
+                            and not is_quar
+                            and parity_ok
+                            and ((not guardrails.focus_pairs_only) or is_focus)
+                        ):
+                            pos = await paper_broker.open_order(
+                                ManualOrderRequest(
+                                    symbol=sig.symbol,
+                                    direction=sig.direction,
+                                    entry_price=(sig.entry_low + sig.entry_high) / 2.0,
+                                    stop_loss=sig.stop_loss,
+                                    tp1=sig.tp1,
+                                    tp2=sig.tp2,
+                                    tp3=sig.tp3,
+                                    signal_id=sig.id,
+                                ),
+                                live_price=item.tick.price,
+                                news_guard_active=sig.news_guard_active,
+                                confidence=sig.confidence,
+                                is_auto=True,
+                            )
+                            await ws_hub.broadcast("execution_update", pos.model_dump())
                 except Exception:
-                    pass
+                    logger.exception("run_full_scan auto-execution failed for %s", sig.symbol)
 
     if results:
         await save_signals_batch(results)
@@ -541,6 +621,7 @@ async def _score_single_alpha(
             tick=tick,
             ai_sentiment=ai_sent,
             htf_aligned=strat.direction != "NEUTRAL",
+            direction=strat.direction,
         )
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)

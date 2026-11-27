@@ -9,8 +9,10 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type LineData,
   type SeriesMarker,
   type Time,
+  type WhitespaceData,
 } from "lightweight-charts";
 import type { EditableOrderLevels } from "@/components/personal/PersonalActionDock";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
@@ -308,17 +310,22 @@ export const PersonalChart = memo(function PersonalChart({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     cs.setMarkers(markers);
 
-    // Supertrend
+    // Supertrend (emit whitespace on non-matching bars so Lightweight Charts never draws diagonal lines across candles)
     if (config.show_supertrend && data.overlays?.supertrend?.length) {
+      const stPts = data.overlays.supertrend;
       stUpRef.current?.setData(
-        data.overlays.supertrend
-          .filter((p) => p.trend === "UP")
-          .map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
+          p.trend === "UP"
+            ? { time: p.time as unknown as Time, value: p.value }
+            : { time: p.time as unknown as Time }
+        )
       );
       stDownRef.current?.setData(
-        data.overlays.supertrend
-          .filter((p) => p.trend === "DOWN")
-          .map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+        stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
+          p.trend === "DOWN"
+            ? { time: p.time as unknown as Time, value: p.value }
+            : { time: p.time as unknown as Time }
+        )
       );
     } else {
       stUpRef.current?.setData([]);

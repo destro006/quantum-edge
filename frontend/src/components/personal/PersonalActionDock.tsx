@@ -22,6 +22,43 @@ export interface EditableOrderLevels {
   tp2: number;
 }
 
+export function normalizeOrderLevelsForDirection(
+  direction: "BUY" | "SELL",
+  lv: EditableOrderLevels | null,
+  fallbackPrice: number,
+  dec: number
+): EditableOrderLevels {
+  const entry = Number(((lv?.entry && lv.entry > 0 ? lv.entry : fallbackPrice) || 1).toFixed(dec));
+  const rawSl = lv?.sl ?? entry * 0.997;
+  const rawTp1 = lv?.tp1 ?? entry * 1.005;
+  const rawTp2 = lv?.tp2 ?? entry * 1.008;
+  const slDist = Math.max(Math.abs(entry - rawSl), entry * 0.0015);
+  const tp1Dist = Math.max(Math.abs(rawTp1 - entry), slDist * 1.65);
+  const tp2Dist = Math.max(Math.abs(rawTp2 - entry), tp1Dist * 1.2, slDist * 2.5);
+
+  if (direction === "BUY") {
+    if (rawSl >= entry || rawTp1 <= entry || rawTp2 <= rawTp1) {
+      return {
+        entry,
+        sl: Number(Math.max(0.00001, entry - slDist).toFixed(dec)),
+        tp1: Number((entry + tp1Dist).toFixed(dec)),
+        tp2: Number((entry + tp2Dist).toFixed(dec)),
+      };
+    }
+    return { entry, sl: rawSl, tp1: rawTp1, tp2: rawTp2 };
+  }
+
+  if (rawSl <= entry || rawTp1 >= entry || rawTp2 >= rawTp1) {
+    return {
+      entry,
+      sl: Number((entry + slDist).toFixed(dec)),
+      tp1: Number(Math.max(0.00001, entry - tp1Dist).toFixed(dec)),
+      tp2: Number(Math.max(0.00001, entry - tp2Dist).toFixed(dec)),
+    };
+  }
+  return { entry, sl: rawSl, tp1: rawTp1, tp2: rawTp2 };
+}
+
 export function PersonalActionDock({
   symbol,
   signalData,
@@ -119,7 +156,7 @@ export function PersonalActionDock({
   }, [symbol, activeSig?.id]);
 
   const metrics = useMemo(() => {
-    const ep = levels?.entry ?? basePrice;
+    const ep = Math.max(levels?.entry ?? basePrice, 1e-6);
     const sl = levels?.sl ?? ep * 0.997;
     const tp2 = levels?.tp2 ?? ep * 1.008;
     const riskUsd = Math.max(1, (budgetUsd * riskPct) / 100);
@@ -127,10 +164,16 @@ export function PersonalActionDock({
     const tpDist = Math.abs(tp2 - ep);
     const rr = slDist > 0 ? tpDist / slDist : 0;
     const expectedProfitUsd = riskUsd * rr;
+    const effLev = Math.max(1, leverage);
     const isShort = tp2 < ep || sl > ep;
-    const liqMovePct = 0.85 / Math.max(1, leverage);
-    const estLiq = isShort ? ep * (1 + liqMovePct) : ep * (1 - liqMovePct);
-    const netRoePct = ((expectedProfitUsd / Math.max(1, budgetUsd / Math.max(1, leverage))) * 100) - 0.16 * leverage;
+    const slPctFrac = Math.max(slDist / ep, 1e-6);
+    const notional = Math.min(riskUsd / slPctFrac, Math.max(budgetUsd, 1) * effLev);
+    const marginUsed = Math.min(Math.max(1, notional / effLev), Math.max(1, budgetUsd));
+    const mmr = 0.005;
+    const roundtripFee = symbol.includes("/") || symbol.endsWith("USDT") ? 0.00105 : 0.0002;
+    const liqMovePct = Math.max(0, 1 / effLev - mmr);
+    const estLiq = ep > 0 ? (isShort ? ep * (1 + liqMovePct) : Math.max(0, ep * (1 - liqMovePct))) : 0;
+    const netRoePct = ((expectedProfitUsd - notional * roundtripFee) / marginUsed) * 100;
     return {
       riskUsd,
       expectedProfitUsd,
@@ -138,7 +181,7 @@ export function PersonalActionDock({
       estLiq,
       netRoePct,
     };
-  }, [levels, basePrice, budgetUsd, riskPct, leverage]);
+  }, [levels, basePrice, budgetUsd, riskPct, leverage, symbol]);
 
   const ai = signalData?.ai_insight;
 
@@ -183,17 +226,19 @@ export function PersonalActionDock({
               <button
                 type="button"
                 disabled={ordering}
-                onClick={() =>
+                onClick={() => {
+                  const norm = normalizeOrderLevelsForDirection("BUY", levels, basePrice, dec);
+                  onLevelsChange(norm);
                   onQuickOrder("BUY", {
                     budget_usd: budgetUsd,
                     risk_pct: riskPct,
                     leverage,
-                    entry_price: levels?.entry,
-                    stop_loss: levels?.sl,
-                    tp1: levels?.tp1,
-                    tp2: levels?.tp2,
-                  })
-                }
+                    entry_price: norm.entry,
+                    stop_loss: norm.sl,
+                    tp1: norm.tp1,
+                    tp2: norm.tp2,
+                  });
+                }}
                 className="h-10 rounded-lg bg-long/20 hover:bg-long/30 border border-long/60 text-long font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50"
               >
                 <span>AL (Long)</span>
@@ -205,17 +250,19 @@ export function PersonalActionDock({
               <button
                 type="button"
                 disabled={ordering}
-                onClick={() =>
+                onClick={() => {
+                  const norm = normalizeOrderLevelsForDirection("SELL", levels, basePrice, dec);
+                  onLevelsChange(norm);
                   onQuickOrder("SELL", {
                     budget_usd: budgetUsd,
                     risk_pct: riskPct,
                     leverage,
-                    entry_price: levels?.entry,
-                    stop_loss: levels?.sl,
-                    tp1: levels?.tp1,
-                    tp2: levels?.tp2,
-                  })
-                }
+                    entry_price: norm.entry,
+                    stop_loss: norm.sl,
+                    tp1: norm.tp1,
+                    tp2: norm.tp2,
+                  });
+                }}
                 className="h-10 rounded-lg bg-short/20 hover:bg-short/30 border border-short/60 text-short font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50"
               >
                 <span>SAT (Short)</span>
@@ -350,7 +397,8 @@ export function PersonalActionDock({
               <div>
                 <span className="text-muted block">R:R / Net ROE</span>
                 <span className="text-gold font-bold">
-                  1:{metrics.rr.toFixed(2)} · +{metrics.netRoePct.toFixed(1)}%
+                  1:{metrics.rr.toFixed(2)} · {metrics.netRoePct >= 0 ? "+" : ""}
+                  {metrics.netRoePct.toFixed(1)}%
                 </span>
               </div>
               <div>

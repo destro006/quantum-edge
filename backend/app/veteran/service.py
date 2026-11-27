@@ -70,7 +70,7 @@ class VeteranMasterService:
             cached_blind = raw.get("last_blind_replay")
             if (
                 isinstance(cached_blind, dict)
-                and cached_blind.get("engine_schema") == "v3_rr160_safe5x"
+                and cached_blind.get("engine_schema") == "v5_cost_veto15_safe5x"
                 and float(cached_blind.get("avg_leverage", 0.0)) <= 5.0
             ):
                 self.last_blind_replay = cached_blind
@@ -78,6 +78,8 @@ class VeteranMasterService:
                 self.last_blind_replay = None
             for p_raw in raw.get("profiles", []):
                 p = PairStyleProfile.model_validate(p_raw)
+                if p.version == 1 and abs(p.sl_atr_mult - 1.40) < 1e-6 and abs(p.tp_ext_mult - 1.30) < 1e-6:
+                    p = PairStyleProfile(symbol=p.symbol, style=p.style)
                 self.profiles[(p.symbol, p.style)] = p
             self.receipts = [VeteranCommandReceipt.model_validate(r) for r in raw.get("receipts", [])][:80]
             self.snapshots = [VeteranSnapshot.model_validate(s) for s in raw.get("snapshots", [])][:60]
@@ -296,7 +298,7 @@ class VeteranMasterService:
 
         count = max(len(replayed_pairs), 1)
         summary = {
-            "engine_schema": "v3_rr160_safe5x",
+            "engine_schema": "v5_cost_veto15_safe5x",
             "run_at": datetime.now(timezone.utc).isoformat(),
             "pairs_replayed": len(replayed_pairs),
             "fixes_deployed": fixes_deployed,

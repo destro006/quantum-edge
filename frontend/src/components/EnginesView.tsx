@@ -171,8 +171,8 @@ export function EnginesView() {
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         onClick={() => void executeSignalOrder(sig)}
-                        disabled={sig.direction === "NEUTRAL"}
-                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40"
+                        disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
+                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40 disabled:cursor-not-allowed"
                         title={isTr ? "İşleme Gir" : "Execute Order"}
                       >
                         <Play className="w-3 h-3" />

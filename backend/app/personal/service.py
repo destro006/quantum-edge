@@ -16,12 +16,14 @@ import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
 import logging
+import time
 from typing import Any
 import uuid
 
 import numpy as np
 import pandas as pd
 
+from app.ai.intelligence import ai_intelligence
 from app.brain.candle_vault import candle_vault
 from app.brain.cost_model import real_cost_model
 from app.brain.storage import BrainStorage
@@ -31,6 +33,11 @@ from app.brain.worker_pool import (
     worker_run_vectorized_replay,
 )
 from app.database import ring_store
+from app.execution.account_autonomy import (
+    AccountAutonomyService,
+    decrypt_credentials,
+    evaluate_signal_for_account,
+)
 from app.execution.ccxt_adapter import test_ccxt_connection
 from app.execution.guardrails import calculate_position_size
 from app.execution.leverage import compute_position_telemetry, compute_roe_pct
@@ -618,8 +625,11 @@ def _build_personal_ai_insight(
     bars: list[dict[str, Any]],
     overlays: dict[str, Any],
     strategy_params: dict[str, Any],
+    ai_sentiment: float = 0.0,
+    ai_provider: str = "—",
+    news_guard_active: bool = False,
 ) -> dict[str, Any]:
-    """Build fast, local 4-Pillar Turkish AI Decision & Level Recommendation when toggled ON."""
+    """Build honest local 4-Pillar (40/25/20/15) Turkish AI Decision & Level Recommendation when toggled ON."""
     latest_setup = overlays.get("latest_setup")
     latest_rsi = float(overlays.get("latest_rsi", 50.0))
     latest_atr = max(float(overlays.get("latest_atr", 0.0)), tick.price * 0.0012)
@@ -629,48 +639,21 @@ def _build_personal_ai_insight(
     st_trend = st_list[-1]["trend"] if st_list else "UP"
     dec = spec.decimals
 
-    # Technical score
-    tech_score = 78 if latest_setup else 52
+    # Pillar 1: Technical score (40%)
+    tech_score = 78.0 if latest_setup else 52.0
     if st_trend == "UP" and latest_setup and latest_setup["direction"] == "BUY":
-        tech_score = 84
+        tech_score = 84.0
     elif st_trend == "DOWN" and latest_setup and latest_setup["direction"] == "SELL":
-        tech_score = 84
+        tech_score = 84.0
 
-    # Momentum / Volume score
-    mom_score = 76 if 38.0 <= latest_rsi <= 68.0 else 58
+    # Pillar 2: Momentum / Volume score (25%)
+    mom_score = 76.0 if 38.0 <= latest_rsi <= 68.0 else 58.0
     if latest_rsi > float(strategy_params["rsi_overbought"]) or latest_rsi < float(strategy_params["rsi_oversold"]):
-        mom_score = 32
+        mom_score = 32.0
 
-    # News / Regime score (neutral baseline without blocking external APIs)
-    news_score = 72
-    if tick.status == "DELAYED":
-        news_score = 35
-
-    # Spread & Cost Erosion score
+    # Candidate geometry BEFORE cost evaluation so real_cost_model evaluates against TP1
     sl_dist = max(latest_atr * float(strategy_params["sl_atr_mult"]), tick.price * 0.0016)
     tp2_dist = sl_dist * max(float(strategy_params["min_rr"]), float(strategy_params["tp2_rr_mult"]))
-    spread_px = float(tick.spread_pips) * spec.pip_size
-    max_fee_pct = float(strategy_params["max_fee_erosion_pct"])
-    cost_erosion_pct = min(99.0, (spread_px / max(tp2_dist, 1e-9)) * 100.0)
-    spread_ok = float(tick.spread_pips) <= spec.max_spread_pips and cost_erosion_pct <= max_fee_pct
-    risk_score = 84 if spread_ok and tick.status == "LIVE" else 18
-
-    confidence = int(round((tech_score * 0.35 + mom_score * 0.25 + news_score * 0.15 + risk_score * 0.25)))
-    bias = "BEKLE"
-    veto_reason_tr = ""
-    if tick.status == "DELAYED":
-        veto_reason_tr = "Gecikmeli yedek akış aktif — canlı yürütme güvenlik nedeniyle kilitli."
-    elif not spread_ok:
-        veto_reason_tr = (
-            f"Spread/Maliyet ({tick.spread_pips:.1f} pip) sınırı aşıyor; maliyet erozyonu yüksek."
-        )
-    elif latest_setup:
-        bias = "AL" if latest_setup["direction"] == "BUY" else "SAT"
-        confidence = max(confidence, 74)
-    else:
-        veto_reason_tr = "Supertrend ve EMA kesişimi henüz net onay vermedi; bekleme daha güvenli."
-
-    can_execute = bias in ("AL", "SAT") and not veto_reason_tr
     entry = round(tick.price, dec)
     if latest_setup:
         sl = float(latest_setup["sl_price"])
@@ -680,9 +663,76 @@ def _build_personal_ai_insight(
     else:
         is_up = st_trend == "UP"
         sl = round(entry - sl_dist if is_up else entry + sl_dist, dec)
-        tp1 = round(entry + sl_dist * float(strategy_params["tp1_rr_mult"]) if is_up else entry - sl_dist * float(strategy_params["tp1_rr_mult"]), dec)
-        tp2 = round(entry + tp2_dist if is_up else entry - tp2_dist, dec)
+        tp1 = round(
+            entry + sl_dist * float(strategy_params["tp1_rr_mult"])
+            if is_up
+            else max(spec.pip_size * 2.0, entry - sl_dist * float(strategy_params["tp1_rr_mult"])),
+            dec,
+        )
+        tp2 = round(entry + tp2_dist if is_up else max(spec.pip_size, entry - tp2_dist), dec)
         rr = round(tp2_dist / max(sl_dist, 1e-9), 2)
+
+    # Pillar 3: Honest AI News & Macro Sentiment (20%) — strict 50.0 when no real news exists
+    has_news_data = bool(ai_provider and ai_provider.strip() not in ("", "—", "-") and abs(ai_sentiment) > 1e-6)
+    if not has_news_data or not latest_setup:
+        news_score = 50.0
+    else:
+        dir_sent = float(ai_sentiment) if latest_setup["direction"] == "BUY" else -float(ai_sentiment)
+        news_score = round(max(0.0, min(100.0, 50.0 + dir_sent * 50.0)), 1)
+    if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
+        news_score = min(news_score, 25.0)
+    if tick.status in ("DELAYED", "DISCONNECTED", "STALE"):
+        news_score = min(news_score, 35.0)
+
+    # Pillar 4: Real Cost, Crypto Fee/Slippage & Spread Erosion Gate against TP1 (15%)
+    utc_hr = datetime.now(timezone.utc).hour
+    cost_bd = real_cost_model.evaluate_trade_cost(
+        spec=spec,
+        entry_price=entry,
+        stop_loss=sl,
+        tp1_price=tp1,
+        utc_hour=utc_hr,
+        atr_val=latest_atr,
+        live_spread_pips=float(tick.spread_pips),
+    )
+    max_fee_pct = float(strategy_params["max_fee_erosion_pct"])
+    cost_erosion_pct = round(min(99.9, cost_bd.cost_to_tp1_ratio * 100.0), 1)
+    spread_ok = (
+        float(tick.spread_pips) <= spec.max_spread_pips
+        and not cost_bd.veto_fee_erosion
+        and cost_erosion_pct <= max_fee_pct
+    )
+    risk_score = 84.0 if (spread_ok and tick.status == "LIVE") else 18.0
+
+    # Exact 0.40 / 0.25 / 0.20 / 0.15 pillar weights with ZERO artificial confidence floor override
+    confidence = int(
+        round(
+            max(
+                0.0,
+                min(
+                    100.0,
+                    tech_score * 0.40 + mom_score * 0.25 + news_score * 0.20 + risk_score * 0.15,
+                ),
+            )
+        )
+    )
+    bias = "BEKLE"
+    veto_reason_tr = ""
+    if tick.status in ("DELAYED", "DISCONNECTED", "STALE"):
+        veto_reason_tr = "Gecikmeli yedek akış aktif — canlı yürütme güvenlik nedeniyle kilitli."
+    elif news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
+        veto_reason_tr = "Yüksek Etkili USD Haber Kalkanı aktif (<15dk)."
+    elif not spread_ok:
+        veto_reason_tr = (
+            f"Komisyon/Spread Reddi: Maliyet TP1'in %{cost_erosion_pct:.1f}'ini eritiyor "
+            f"(Spread {tick.spread_pips:.1f}p, Sınır %{max_fee_pct:.0f})."
+        )
+    elif latest_setup:
+        bias = "AL" if latest_setup["direction"] == "BUY" else "SAT"
+    else:
+        veto_reason_tr = "Supertrend ve EMA kesişimi henüz net onay vermedi; bekleme daha güvenli."
+
+    can_execute = bias in ("AL", "SAT") and not veto_reason_tr
 
     if bias == "AL":
         headline_tr = f"Yükseliş Yapısı Onaylı — Kontrollü AL Fırsatı (%{confidence})"
@@ -711,10 +761,10 @@ def _build_personal_ai_insight(
         "headline_tr": headline_tr,
         "explanation_tr": explanation_tr,
         "pillars": {
-            "technical": tech_score,
-            "momentum": mom_score,
-            "news": news_score,
-            "risk_spread": risk_score,
+            "technical": round(tech_score, 1),
+            "momentum": round(mom_score, 1),
+            "news": round(news_score, 1),
+            "risk_spread": round(risk_score, 1),
         },
         "support_level": support_lvl,
         "resistance_level": resistance_lvl,
@@ -723,7 +773,7 @@ def _build_personal_ai_insight(
         "recommended_tp1": tp1,
         "recommended_tp2": tp2,
         "rr_ratio": rr,
-        "cost_erosion_pct": round(cost_erosion_pct, 1),
+        "cost_erosion_pct": cost_erosion_pct,
     }
 
 
@@ -801,18 +851,70 @@ class PersonalWorkspaceService:
                 _apply_legacy_flag_to_indicators(cur, "show_stoch_rsi", "STOCH_RSI")
 
         clean = self._normalize_config(cur)
-        await self._storage().save_personal_config(clean)
+        st = self._storage()
+        await st.save_personal_config(clean)
         self._config_cache = clean
+
+        # Synchronize TopBar autonomous_mode switch <-> existing scope="PERSONAL" accounts
+        if "autonomous_mode" in patch:
+            acct_rows = await st.list_account_profiles(scope="PERSONAL")
+            if acct_rows:
+                want_auto = bool(clean["autonomous_mode"])
+                if not want_auto:
+                    for r in acct_rows:
+                        if r.get("is_autonomous_enabled"):
+                            await st.set_account_autonomy(str(r["account_id"]), False)
+                elif not any(bool(r.get("is_autonomous_enabled")) for r in acct_rows):
+                    await st.set_account_autonomy(str(acct_rows[0]["account_id"]), True)
         return dict(clean)
 
-    async def broker_status(self) -> dict[str, Any]:
-        mt5_res = await asyncio.to_thread(test_mt5_connection)
-        ccxt_res = await test_ccxt_connection()
+    async def _resolve_personal_broker_status(self) -> dict[str, Any]:
+        """Resolve live broker connectivity checking saved scope='PERSONAL' encrypted credentials first."""
+        rows = await self._storage().list_account_profiles(scope="PERSONAL")
+        crypto_row = next(
+            (r for r in rows if str(r.get("exchange", "")).upper() in ("BINANCE_FUTURES", "BYBIT", "OKX", "CCXT")),
+            None,
+        )
+        mt5_row = next(
+            (r for r in rows if str(r.get("exchange", "")).upper() == "XM_MT5"),
+            None,
+        )
+        if crypto_row:
+            creds = decrypt_credentials(str(crypto_row.get("encrypted_credentials") or ""))
+            if creds.get("api_key") and creds.get("api_secret"):
+                ccxt_res = await test_ccxt_connection(
+                    exchange=str(crypto_row.get("exchange") or "binance").lower(),
+                    api_key=str(creds.get("api_key")),
+                    api_secret=str(creds.get("api_secret")),
+                    sandbox=bool(creds.get("sandbox", False)),
+                )
+            else:
+                ccxt_res = await test_ccxt_connection()
+        else:
+            ccxt_res = await test_ccxt_connection()
+
+        if mt5_row:
+            mcreds = decrypt_credentials(str(mt5_row.get("encrypted_credentials") or ""))
+            if mcreds.get("mt5_login") and mcreds.get("mt5_password"):
+                mt5_res = await asyncio.to_thread(
+                    test_mt5_connection,
+                    str(mcreds.get("mt5_login")),
+                    str(mcreds.get("mt5_password")),
+                    str(mcreds.get("mt5_server") or "XMGlobal-MT5 2"),
+                )
+            else:
+                mt5_res = await asyncio.to_thread(test_mt5_connection)
+        else:
+            mt5_res = await asyncio.to_thread(test_mt5_connection)
+
         return {
             "paper": {"connected": True, "label_tr": "Kâğıt / Test Modu ($100,000)"},
             "xm_mt5": mt5_res,
             "ccxt": ccxt_res,
         }
+
+    async def broker_status(self) -> dict[str, Any]:
+        return await self._resolve_personal_broker_status()
 
     async def get_state(self) -> dict[str, Any]:
         st = self._storage()
@@ -1012,17 +1114,19 @@ class PersonalWorkspaceService:
         active_sig = next((m for m in reversed(markers) if m.get("status") == "ACTIVE"), None) or (markers[-1] if markers else None)
 
         want_ai = cfg.get("ai_support_enabled", False) if include_ai is None else bool(include_ai)
-        ai_insight = (
-            _build_personal_ai_insight(
+        ai_insight = None
+        if want_ai:
+            ai_sent, _, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+            ai_insight = _build_personal_ai_insight(
                 spec=spec,
                 tick=tick,
                 bars=bars,
                 overlays=overlays,
                 strategy_params=cfg.get("strategy_params") or default_strategy_params(),
+                ai_sentiment=ai_sent,
+                ai_provider=ai_provider,
+                news_guard_active=news_guard_active,
             )
-            if want_ai
-            else None
-        )
 
         from app.brain.meta_learner import brain_service
 
@@ -1085,9 +1189,27 @@ class PersonalWorkspaceService:
             sl_dist = max(sl_dist, entry_px * 0.0015)
             tp1_m = float(sp.get("tp1_rr_mult", 1.65))
             tp2_m = max(float(sp.get("min_rr", 1.65)), float(sp.get("tp2_rr_mult", 2.75)))
-            stop_loss = stop_loss or round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
-            tp1 = tp1 or round(entry_px + sl_dist * tp1_m if d == "BUY" else entry_px - sl_dist * tp1_m, spec.decimals)
-            tp2 = tp2 or round(entry_px + sl_dist * tp2_m if d == "BUY" else entry_px - sl_dist * tp2_m, spec.decimals)
+            stop_loss = stop_loss if stop_loss is not None else round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
+            tp1 = tp1 if tp1 is not None else round(entry_px + sl_dist * tp1_m if d == "BUY" else max(spec.pip_size * 2.0, entry_px - sl_dist * tp1_m), spec.decimals)
+            tp2 = tp2 if tp2 is not None else round(entry_px + sl_dist * tp2_m if d == "BUY" else max(spec.pip_size, entry_px - sl_dist * tp2_m), spec.decimals)
+
+        # Enforce strict directional geometry around entry_px (prevents instant SHORT stop-out on BUY levels)
+        sl_val = float(stop_loss)
+        tp1_val = float(tp1)
+        tp2_val = float(tp2)
+        sl_dist_g = max(abs(entry_px - sl_val), entry_px * 0.0015, spec.pip_size * 4.0)
+        tp1_dist_g = max(abs(tp1_val - entry_px), sl_dist_g * float(sp.get("tp1_rr_mult", 1.65)))
+        tp2_dist_g = max(abs(tp2_val - entry_px), tp1_dist_g + spec.pip_size * 2.0, sl_dist_g * float(sp.get("min_rr", 1.65)))
+        if d == "BUY":
+            if sl_val >= entry_px or tp1_val <= entry_px or tp2_val <= tp1_val:
+                stop_loss = round(max(spec.pip_size, entry_px - sl_dist_g), spec.decimals)
+                tp1 = round(entry_px + tp1_dist_g, spec.decimals)
+                tp2 = round(entry_px + tp2_dist_g, spec.decimals)
+        else:
+            if sl_val <= entry_px or tp1_val >= entry_px or tp2_val >= tp1_val:
+                stop_loss = round(entry_px + sl_dist_g, spec.decimals)
+                tp1 = round(max(spec.pip_size * 2.0, entry_px - tp1_dist_g), spec.decimals)
+                tp2 = round(max(spec.pip_size, entry_px - tp2_dist_g), spec.decimals)
 
         eff_lev = (
             max(1, min(20, int(round(leverage_override))))
@@ -1102,7 +1224,7 @@ class PersonalWorkspaceService:
         equity_basis = (
             max(50.0, float(budget_usd))
             if (budget_usd is not None and budget_usd > 0)
-            else 100000.0
+            else max(50.0, float(cfg.get("order_budget_usd", 1000.0)))
         )
         qty = (
             float(quantity_override)
@@ -1125,11 +1247,12 @@ class PersonalWorkspaceService:
         exec_mode = str(cfg.get("execution_mode", "PAPER"))
         broker_label = broker_override or "PAPER"
         if broker_override is None and exec_mode == "BROKER_API":
+            bstat = await self._resolve_personal_broker_status()
             if spec.asset_class == "CRYPTO":
-                ccxt_res = await test_ccxt_connection()
-                broker_label = f"{ccxt_res.get('exchange', 'BINANCE').upper()}_API" if ccxt_res.get("connected") else "PAPER (API Bekliyor)"
+                ccxt_res = bstat["ccxt"]
+                broker_label = f"{str(ccxt_res.get('exchange', 'BINANCE')).upper()}_API" if ccxt_res.get("connected") else "PAPER (API Bekliyor)"
             else:
-                mt5_res = await asyncio.to_thread(test_mt5_connection)
+                mt5_res = bstat["xm_mt5"]
                 broker_label = "XM_MT5" if mt5_res.get("connected") else "PAPER (MT5 Bekliyor)"
 
         trade = {
@@ -1210,105 +1333,132 @@ class PersonalWorkspaceService:
                 pos["unrealized_pnl"] = pnl
             await st.update_personal_trade(pos)
 
-        from app.brain.meta_learner import brain_service
-        from app.execution.account_autonomy import (
-            account_autonomy_service,
-            evaluate_signal_for_account,
-        )
-        import time
-
-        ai_filter = bool(cfg.get("ai_filter_in_autonomous", False))
-        personal_accts = await account_autonomy_service.list_accounts(scope="PERSONAL", ensure_default=False)
-        enabled_personal = [a for a in personal_accts if a.get("is_autonomous_enabled")]
-        if enabled_personal:
-            now_ts = time.time()
-            still_open = [p for p in open_trades if p.get("status") == "OPEN"]
-            for acct in enabled_personal:
-                acct_id = str(acct["account_id"])
-                target_syms = (
-                    acct.get("custom_symbols")
-                    if acct.get("market_scope") == "CUSTOM" and acct.get("custom_symbols")
-                    else cfg["enabled_pairs"]
-                )
-                tf_cur = cfg.get("default_timeframe", "5m")
-                style = "SCALP" if tf_cur in ("1m", "5m") else ("SWING" if tf_cur in ("4h", "1d") else "INTRADAY")
-                for sym in target_syms:
-                    try:
-                        sig_data = await self.get_chart_signals(sym, tf_cur, include_ai=ai_filter)
-                        act = sig_data.get("active_signal")
-                        if not (act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL")):
-                            continue
-                        if ai_filter:
-                            ai_inf = sig_data.get("ai_insight") or {}
-                            if not ai_inf.get("can_execute"):
-                                continue
-                        ep = float(act["entry_price"])
-                        sl = float(act["sl_price"])
-                        tp2 = float(act["tp2_price"])
-                        rr = abs(tp2 - ep) / max(abs(ep - sl), 1e-9)
-                        dec = evaluate_signal_for_account(
-                            account=acct,
-                            symbol=sym,
-                            style=style,
-                            direction=str(act["direction"]),
-                            confidence=85,
-                            rr_ratio=rr,
-                            entry_price=ep,
-                            stop_loss=sl,
-                            tp2=tp2,
-                            open_positions=still_open,
-                            daily_pnl_usd=sum(float(p.get("unrealized_pnl", 0.0)) for p in still_open),
-                            now_ts=now_ts,
-                            last_entry_ts=account_autonomy_service.get_last_entry_ts(acct_id, sym),
-                            is_quarantined=brain_service.pruner.is_quarantined(sym),
-                            is_focus=brain_service.pruner.is_focus(sym),
-                            news_guard_active=False,
-                        )
-                        if dec.allowed and dec.quantity > 0:
-                            tr = await self.place_order(
-                                symbol=sym,
-                                direction=str(act["direction"]),
-                                timeframe=tf_cur,
-                                stop_loss=sl,
-                                tp1=float(act["tp1_price"]),
-                                tp2=tp2,
-                                is_auto=True,
-                                quantity_override=dec.quantity,
-                                leverage_override=dec.effective_leverage,
-                                broker_override=str(acct["exchange"]),
-                            )
-                            account_autonomy_service.mark_entry_ts(acct_id, sym, now_ts)
-                            still_open.append(tr)
-                    except Exception:
-                        continue
-            return
-
+        # Master gate: TopBar Manuel/Otonom switch strictly governs all /ozel autonomous entries
         if not cfg.get("autonomous_mode"):
             return
-        open_syms = {p["symbol"] for p in open_trades if p.get("status") == "OPEN"}
+
+        from app.brain.meta_learner import brain_service
+
+        acct_svc = AccountAutonomyService(storage=st)
+        ai_filter = bool(cfg.get("ai_filter_in_autonomous", False))
+        personal_accts = await acct_svc.list_accounts(scope="PERSONAL", ensure_default=False)
+        enabled_personal = [a for a in personal_accts if a.get("is_autonomous_enabled")]
+        if not enabled_personal:
+            # Synthesize a guarded default PERSONAL policy from cfg (enforces budget, limits & quarantine)
+            enabled_personal = [
+                {
+                    "account_id": "personal-default",
+                    "scope": "PERSONAL",
+                    "exchange": "PAPER",
+                    "is_autonomous_enabled": True,
+                    "intensity_preset": "ACTIVE",
+                    "allowed_styles": ["SCALP", "INTRADAY", "SWING"],
+                    "market_scope": "CUSTOM",
+                    "custom_symbols": list(cfg["enabled_pairs"]),
+                    "focus_pairs_only": False,
+                    "budget_mode": "FIXED_USD",
+                    "budget_value": float(cfg.get("order_budget_usd", 1000.0)),
+                    "wallet_balance_usd": max(10000.0, float(cfg.get("order_budget_usd", 1000.0))),
+                    "risk_mode": "RISK_PCT",
+                    "risk_value": float(cfg.get("risk_pct", 0.5)),
+                    "max_leverage": float(cfg.get("max_leverage", 3)),
+                    "position_limit_mode": "GLOBAL",
+                    "position_limit_count": 3,
+                    "daily_loss_limit_pct": 5.0,
+                    "block_same_direction_duplicate": True,
+                    "block_quarantined_pairs": True,
+                    "news_shield_enabled": True,
+                }
+            ]
+
+        now_ts = time.time()
+        still_open = [p for p in open_trades if p.get("status") == "OPEN"]
         tf_cur = cfg.get("default_timeframe", "5m")
-        for sym in cfg["enabled_pairs"]:
-            if sym in open_syms:
-                continue
-            try:
-                sig_data = await self.get_chart_signals(sym, tf_cur, include_ai=ai_filter)
-                act = sig_data.get("active_signal")
-                if act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL"):
+        tf_sec = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(tf_cur, 300)
+        style = "SCALP" if tf_cur in ("1m", "5m") else ("SWING" if tf_cur in ("4h", "1d") else "INTRADAY")
+
+        for acct in enabled_personal:
+            acct_id = str(acct["account_id"])
+            target_syms = (
+                acct.get("custom_symbols")
+                if acct.get("market_scope") == "CUSTOM" and acct.get("custom_symbols")
+                else cfg["enabled_pairs"]
+            )
+            for sym in target_syms:
+                try:
+                    feed_ok, _ = market_feed.can_autonomous_execute(sym)
+                    if not feed_ok:
+                        continue
+                    sig_data = await self.get_chart_signals(sym, tf_cur, include_ai=ai_filter)
+                    act = sig_data.get("active_signal")
+                    if not (
+                        act
+                        and act.get("status") == "ACTIVE"
+                        and str(act.get("source", "")).upper() != "SEED"
+                        and act.get("direction") in ("BUY", "SELL")
+                    ):
+                        continue
+
+                    # Strict Freshness Gate: trigger_time within 2 bars & live price within 0.35 * ATR of entry
+                    candles = sig_data.get("candles") or []
+                    tick_dict = sig_data.get("tick") or {}
+                    ref_ts = max(int(candles[-1]["time"]) if candles else 0, int(tick_dict.get("timestamp") or 0))
+                    trig_ts = int(act.get("trigger_time") or 0)
+                    if trig_ts <= 0 or (ref_ts > 0 and (ref_ts - trig_ts) > 2 * tf_sec):
+                        continue
+
+                    live_px = float(tick_dict.get("price") or 0.0)
+                    ep = float(act["entry_price"])
+                    sl = float(act["sl_price"])
+                    atr_val = float((sig_data.get("overlays") or {}).get("latest_atr") or 0.0) or max(abs(ep - sl), 1e-9)
+                    if live_px <= 0 or abs(live_px - ep) > 0.35 * atr_val:
+                        continue
+
                     if ai_filter:
                         ai_inf = sig_data.get("ai_insight") or {}
                         if not ai_inf.get("can_execute"):
                             continue
-                    await self.place_order(
+
+                    _, _, _, news_guard_active = await ai_intelligence.get_asset_sentiment(sym)
+                    tp2 = float(act["tp2_price"])
+                    rr = abs(tp2 - ep) / max(abs(ep - sl), 1e-9)
+                    acct_eval = {**acct, "block_quarantined_pairs": True}
+                    dec = evaluate_signal_for_account(
+                        account=acct_eval,
                         symbol=sym,
+                        style=style,
                         direction=str(act["direction"]),
-                        timeframe=tf_cur,
-                        stop_loss=float(act["sl_price"]),
-                        tp1=float(act["tp1_price"]),
-                        tp2=float(act["tp2_price"]),
-                        is_auto=True,
+                        confidence=85,
+                        rr_ratio=rr,
+                        entry_price=ep,
+                        stop_loss=sl,
+                        tp2=tp2,
+                        open_positions=still_open,
+                        daily_pnl_usd=sum(float(p.get("unrealized_pnl", 0.0)) for p in still_open),
+                        now_ts=now_ts,
+                        last_entry_ts=acct_svc.get_last_entry_ts(acct_id, sym),
+                        is_quarantined=brain_service.pruner.is_quarantined(sym),
+                        is_focus=brain_service.pruner.is_focus(sym),
+                        news_guard_active=news_guard_active,
                     )
-            except Exception:
-                continue
+                    if dec.allowed and dec.quantity > 0:
+                        tr = await self.place_order(
+                            symbol=sym,
+                            direction=str(act["direction"]),
+                            timeframe=tf_cur,
+                            stop_loss=sl,
+                            tp1=float(act["tp1_price"]),
+                            tp2=tp2,
+                            is_auto=True,
+                            quantity_override=dec.quantity,
+                            leverage_override=dec.effective_leverage,
+                            broker_override=str(acct.get("exchange", "PAPER")),
+                            budget_usd=dec.allocated_budget_usd,
+                        )
+                        acct_svc.mark_entry_ts(acct_id, sym, now_ts)
+                        still_open.append(tr)
+                except Exception:
+                    logger.exception("Personal tick_autoloop evaluation failed for %s", sym)
 
     async def run_scoped_test(self, timeframe: str = "15m") -> dict[str, Any]:
         """Run isolated Walk-Forward test strictly ONLY across the user's enabled personal pairs."""

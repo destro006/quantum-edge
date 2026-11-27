@@ -261,8 +261,8 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => void executeSignalOrder(sig)}
-                disabled={sig.can_execute === false || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
-                className="h-8 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors"
+                disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
+                className="h-8 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{isTr ? "İşleme Gir" : "Execute"}</span>

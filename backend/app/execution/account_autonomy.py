@@ -542,28 +542,50 @@ class AccountAutonomyService:
             "updated_at": now,
         }
 
+    async def _sync_personal_config_switch(self) -> None:
+        from app.personal.service import default_personal_config, personal_service
+
+        st = self._storage()
+        cfg = await st.load_personal_config()
+        rows = await st.list_account_profiles(scope="PERSONAL")
+        any_enabled = any(bool(r.get("is_autonomous_enabled")) for r in rows)
+        if cfg is None:
+            cfg = default_personal_config()
+            cfg["autonomous_mode"] = any_enabled
+            await st.save_personal_config(cfg)
+        elif bool(cfg.get("autonomous_mode")) != any_enabled:
+            cfg["autonomous_mode"] = any_enabled
+            await st.save_personal_config(cfg)
+        # Invalidate global personal service cache when running on shared storage
+        if self._explicit_storage is None or self._explicit_storage is personal_service._storage():
+            personal_service._config_cache = None
+
     async def list_accounts(self, scope: str = "PRO", ensure_default: bool = True) -> list[dict[str, Any]]:
         st = self._storage()
         rows = await st.list_account_profiles(scope=scope.upper())
         if not rows and ensure_default:
-            default_label = "Kişisel Test Hesabı" if scope.upper() == "PERSONAL" else "Ana Otonom Hesap (Paper)"
+            is_pers = scope.upper() == "PERSONAL"
+            saved_pers = (await st.load_personal_config()) if is_pers else None
+            default_label = "Kişisel Test Hesabı" if is_pers else "Ana Otonom Hesap (Paper)"
             seed = self._normalize_row(
                 {
                     "scope": scope.upper(),
                     "label": default_label,
                     "exchange": "PAPER",
-                    "is_autonomous_enabled": False,
+                    "is_autonomous_enabled": bool((saved_pers or {}).get("autonomous_mode", False)) if is_pers else False,
                     "intensity_preset": "BALANCED",
                     "allowed_styles": ["SCALP", "INTRADAY"],
-                    "market_scope": "CUSTOM" if scope.upper() == "PERSONAL" else "ALL",
-                    "custom_symbols": ["XAUUSD", "ETH/USDT", "BTC/USDT"] if scope.upper() == "PERSONAL" else [],
+                    "market_scope": "CUSTOM" if is_pers else "ALL",
+                    "custom_symbols": ["XAUUSD", "ETH/USDT", "BTC/USDT"] if is_pers else [],
+                    "focus_pairs_only": False if is_pers else True,
+                    "block_quarantined_pairs": True,
                     "budget_mode": "FIXED_USD",
-                    "budget_value": 1500.0 if scope.upper() == "PERSONAL" else 2500.0,
+                    "budget_value": float((saved_pers or {}).get("order_budget_usd", 1500.0)) if is_pers else 2500.0,
                     "risk_mode": "RISK_PCT",
-                    "risk_value": 1.0,
-                    "max_leverage": 5.0 if scope.upper() == "PERSONAL" else None,
+                    "risk_value": float((saved_pers or {}).get("risk_pct", 1.0)) if is_pers else 1.0,
+                    "max_leverage": float((saved_pers or {}).get("max_leverage", 5.0)) if is_pers else None,
                     "position_limit_mode": "GLOBAL",
-                    "position_limit_count": 3 if scope.upper() == "PERSONAL" else 5,
+                    "position_limit_count": 3 if is_pers else 5,
                     "wallet_balance_usd": 100000.0,
                 }
             )
@@ -578,6 +600,8 @@ class AccountAutonomyService:
     async def create_account(self, payload: dict[str, Any]) -> dict[str, Any]:
         row = self._normalize_row(payload)
         await self._storage().upsert_account_profile(row)
+        if row.get("scope") == "PERSONAL":
+            await self._sync_personal_config_switch()
         return self._serialize(row)
 
     async def update_account(self, account_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -587,13 +611,22 @@ class AccountAutonomyService:
             return None
         row = self._normalize_row(payload, existing=existing, account_id=account_id)
         await st.upsert_account_profile(row)
+        if row.get("scope") == "PERSONAL" or existing.get("scope") == "PERSONAL":
+            await self._sync_personal_config_switch()
         return self._serialize(row)
 
     async def delete_account(self, account_id: str) -> bool:
-        return await self._storage().delete_account_profile(account_id)
+        st = self._storage()
+        existing = await st.get_account_profile(account_id)
+        deleted = await st.delete_account_profile(account_id)
+        if deleted and existing and existing.get("scope") == "PERSONAL":
+            await self._sync_personal_config_switch()
+        return deleted
 
     async def toggle_autonomy(self, account_id: str, enabled: bool) -> dict[str, Any] | None:
         row = await self._storage().set_account_autonomy(account_id, enabled)
+        if row and row.get("scope") == "PERSONAL":
+            await self._sync_personal_config_switch()
         return self._serialize(row) if row else None
 
     async def test_credentials_preview(self, exchange: str, creds: dict[str, Any]) -> dict[str, Any]:

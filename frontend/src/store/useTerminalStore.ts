@@ -539,8 +539,11 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   },
 
   executeSignalOrder: async (sig, leverageOverride) => {
-    if (sig.direction === "NEUTRAL") {
-      get().showToast("Nötr sinyal ile işleme girilemez", "warn");
+    if (!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED") {
+      get().showToast(
+        sig.block_reason || "Onaysız veya engellenmiş sinyal ile işleme girilemez",
+        "warn"
+      );
       return;
     }
     const chosen = leverageOverride ?? get().selectedLeverage;

@@ -153,6 +153,7 @@ class SignalRecord(BaseModel):
     is_a_plus: bool = False
     can_execute: bool = False
     ai_news_has_data: bool = False
+    news_guard_active: bool = False
     created_at: str
 
 

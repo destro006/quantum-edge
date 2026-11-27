@@ -67,8 +67,26 @@ class PaperBroker:
             if brain_service.pruner.is_quarantined(pos.symbol):
                 return
 
-            risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
-            pnl_r = (close_px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - close_px) / risk_px
+            spec = get_instrument(pos.symbol)
+            risk_px = max(abs(pos.entry_price - pos.stop_loss), spec.pip_size * 2.0, 1e-9)
+            gross_r = (
+                (close_px - pos.entry_price) / risk_px
+                if pos.direction == "BUY"
+                else (pos.entry_price - close_px) / risk_px
+            )
+            cost_bd = real_cost_model.evaluate_trade_cost(
+                spec=spec,
+                entry_price=pos.entry_price,
+                stop_loss=pos.stop_loss,
+                tp1_price=pos.tp1,
+                utc_hour=datetime.now(timezone.utc).hour,
+            )
+            cost_r = max(
+                0.01,
+                (cost_bd.fee_px + cost_bd.spread_px * 0.5 + cost_bd.slippage_px * 0.5 + cost_bd.funding_px)
+                / risk_px,
+            )
+            pnl_r = gross_r - cost_r
             rr_target = abs(pos.tp2 - pos.entry_price) / risk_px
             lesson = {
                 "id": f"paper-{pos.id}",
@@ -78,16 +96,16 @@ class PaperBroker:
                 "direction": pos.direction,
                 "leverage": pos.leverage,
                 "pnl_r": round(pnl_r, 3),
-                "gross_r": round(pnl_r, 3),
+                "gross_r": round(gross_r, 3),
                 "pnl_pct": round(pnl_r * 0.5, 3),
                 "rr_target": round(rr_target, 2),
                 "roe_pct": roe,
-                "mfe_r": max(0.0, round(pnl_r, 2)),
+                "mfe_r": max(0.0, round(gross_r, 2)),
                 "mae_r": max(0.0, round(-min(0.0, pnl_r), 2)),
                 "utc_hour": datetime.now(timezone.utc).hour,
                 "htf_alignment": 1.0,
                 "close_reason": reason,
-                "outcome": 1 if pnl > 0 else 0,
+                "outcome": 1 if pnl_r > 0 else 0,
                 "source": pos.broker,
                 "trade_source": "REAL_LIVE" if pos.broker != "PAPER" else "PAPER_LIVE_FORWARD",
                 "created_at": closed_iso,

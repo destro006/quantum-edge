@@ -16,6 +16,19 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _is_corrupt_or_sim_record(r: dict[str, Any]) -> bool:
+    tid = str(r.get("id", "")).strip().lower()
+    src = str(r.get("source", "")).strip().upper()
+    if tid.startswith("sim-") or src in ("SIM_MANUAL", "SIM_TRIAL", "TRIAL"):
+        return True
+    try:
+        if abs(float(r.get("pnl_r", 0.0))) > 10.0:
+            return True
+    except (TypeError, ValueError):
+        return True
+    return False
+
+
 class PairExpectancyPruner:
     """
     Scores every tracked pair by post-fee Profit Factor, Win Rate, Avg R:R, and Stop-Hunt Rate.
@@ -222,14 +235,18 @@ class ForwardTestScorecard:
         if isinstance(recs, list):
             cleaned = []
             for r in recs:
+                if not isinstance(r, dict) or _is_corrupt_or_sim_record(r):
+                    continue
                 ts = normalize_trade_source(r.get("trade_source"), r.get("source"))
                 if ts in LIVE_FORWARD_SOURCES:
                     cleaned.append({**r, "trade_source": ts})
             self.records = cleaned[:500]
+            if recs and not cleaned:
+                self.started_at = _now_iso()
 
     def record_trade(self, trade: dict[str, Any]) -> bool:
-        """Strictly record ONLY untouched PAPER_LIVE_FORWARD or REAL_LIVE fills (zero replay or quarantine contamination)."""
-        if trade.get("is_quarantined"):
+        """Strictly record ONLY untouched PAPER_LIVE_FORWARD or REAL_LIVE fills (zero replay, SIM_TRIAL, outlier, or quarantine contamination)."""
+        if trade.get("is_quarantined") or _is_corrupt_or_sim_record(trade):
             return False
         t_source = normalize_trade_source(trade.get("trade_source"), trade.get("source"))
         if t_source not in LIVE_FORWARD_SOURCES:
@@ -244,6 +261,7 @@ class ForwardTestScorecard:
             {
                 "id": tid or f"fwd-{len(self.records)+1}",
                 "symbol": str(trade.get("symbol", "")),
+                "source": str(trade.get("source", "")),
                 "trade_source": t_source,
                 "pnl_r": float(trade.get("pnl_r", 0.0)),
                 "gross_r": float(trade.get("gross_r", trade.get("pnl_r", 0.0))),

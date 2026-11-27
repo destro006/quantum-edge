@@ -37,17 +37,17 @@ TRADE_SOURCE_WEIGHTS: dict[str, float] = {
 
 def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str | None = None) -> str:
     """Map legacy or broker-specific source strings into strict 4-way TradeSource enum."""
+    src = (raw_source or "").strip().upper()
+    if src in ("SHADOW", "SHADOW_LIVE", "SHADOW_AB", "SIM_MANUAL", "SIM_TRIAL", "TRIAL"):
+        return "SHADOW_LIVE"
     ts = (raw_trade_source or "").strip().upper()
     if ts in TRADE_SOURCES:
         return ts
-    src = (raw_source or "").strip().upper()
     if src in TRADE_SOURCES:
         return src
-    if src in ("SHADOW", "SHADOW_LIVE", "SHADOW_AB"):
-        return "SHADOW_LIVE"
     if src in ("CCXT", "XM_MT5", "MT5", "LIVE", "BINANCE", "REAL", "REAL_LIVE"):
         return "REAL_LIVE"
-    if src in ("PAPER", "LIVE_SIM", "SIM_MANUAL", "SIM_TRIAL", "MANUAL", "TRIAL", "PAPER_LIVE_FORWARD"):
+    if src in ("PAPER", "LIVE_SIM", "MANUAL", "PAPER_LIVE_FORWARD"):
         return "PAPER_LIVE_FORWARD"
     return "HISTORICAL_REPLAY"
 
@@ -496,11 +496,13 @@ class BrainStorage:
                 UPDATE trade_lessons
                 SET trade_source = CASE
                     WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
-                    WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'SIM_MANUAL', 'SIM_TRIAL', 'MANUAL', 'TRIAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
-                    WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE') THEN 'SHADOW_LIVE'
+                    WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                    WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE', 'SIM_MANUAL', 'SIM_TRIAL', 'TRIAL') THEN 'SHADOW_LIVE'
                     ELSE 'HISTORICAL_REPLAY'
                 END
-                WHERE trade_source IS NULL OR trade_source = '' OR (
+                WHERE trade_source IS NULL OR trade_source = ''
+                OR UPPER(source) IN ('SIM_MANUAL', 'SIM_TRIAL', 'TRIAL')
+                OR (
                     trade_source = 'HISTORICAL_REPLAY'
                     AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'CLEAN_WF_REPLAY', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
                 )
@@ -529,11 +531,13 @@ class BrainStorage:
             UPDATE trade_lessons
             SET trade_source = CASE
                 WHEN UPPER(source) IN ('CCXT', 'XM_MT5', 'MT5', 'LIVE', 'REAL_LIVE') THEN 'REAL_LIVE'
-                WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'SIM_MANUAL', 'SIM_TRIAL', 'MANUAL', 'TRIAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
-                WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE') THEN 'SHADOW_LIVE'
+                WHEN UPPER(source) IN ('PAPER', 'LIVE_SIM', 'MANUAL', 'PAPER_LIVE_FORWARD') THEN 'PAPER_LIVE_FORWARD'
+                WHEN UPPER(source) IN ('SHADOW', 'SHADOW_LIVE', 'SIM_MANUAL', 'SIM_TRIAL', 'TRIAL') THEN 'SHADOW_LIVE'
                 ELSE 'HISTORICAL_REPLAY'
             END
-            WHERE trade_source IS NULL OR trade_source = '' OR (
+            WHERE trade_source IS NULL OR trade_source = ''
+            OR UPPER(source) IN ('SIM_MANUAL', 'SIM_TRIAL', 'TRIAL')
+            OR (
                 trade_source = 'HISTORICAL_REPLAY'
                 AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'CLEAN_WF_REPLAY', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
             )
@@ -1572,6 +1576,99 @@ class BrainStorage:
         conn = await self._sqlite_conn()
         try:
             cur = await conn.execute(f"DELETE FROM trade_lessons WHERE {cond}")
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
+        finally:
+            await conn.close()
+
+    async def sanitize_forward_and_outlier_lessons(self) -> dict[str, int]:
+        """Retag SIM_* sandbox lessons as SHADOW_LIVE and purge physically impossible pnl_r/roe_pct outliers."""
+        retag_sql = (
+            "UPDATE trade_lessons SET trade_source = 'SHADOW_LIVE' "
+            "WHERE (UPPER(source) IN ('SIM_TRIAL', 'SIM_MANUAL', 'TRIAL') OR id LIKE 'sim-%') "
+            "AND trade_source != 'SHADOW_LIVE'"
+        )
+        outlier_sql = "DELETE FROM trade_lessons WHERE ABS(pnl_r) > 10.0 OR ABS(roe_pct) > 500.0"
+        retagged = 0
+        deleted = 0
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                r1 = await conn.execute(retag_sql)
+                r2 = await conn.execute(outlier_sql)
+                try:
+                    retagged = int(str(r1).split()[-1])
+                except Exception:
+                    retagged = 0
+                try:
+                    deleted = int(str(r2).split()[-1])
+                except Exception:
+                    deleted = 0
+            return {"retagged_sim": max(0, retagged), "deleted_outliers": max(0, deleted)}
+
+        conn = await self._sqlite_conn()
+        try:
+            c1 = await conn.execute(retag_sql)
+            c2 = await conn.execute(outlier_sql)
+            await conn.commit()
+            retagged = max(0, int(c1.rowcount or 0))
+            deleted = max(0, int(c2.rowcount or 0))
+        finally:
+            await conn.close()
+        return {"retagged_sim": retagged, "deleted_outliers": deleted}
+
+    async def purge_pre_schema_shadow_experiments(self) -> int:
+        """Delete stale pre-schema shadow tests (candidate trailing_atr_mult < 2.0)."""
+        rows = await self.load_shadow_experiments(limit=200)
+        stale_ids: list[str] = []
+        for exp in rows:
+            cand = exp.get("candidate_profile") or {}
+            try:
+                t_mult = float(cand.get("trailing_atr_mult", 2.2))
+            except (TypeError, ValueError):
+                t_mult = 2.2
+            if t_mult < 2.0:
+                stale_ids.append(str(exp["id"]))
+        if not stale_ids:
+            return 0
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute("DELETE FROM shadow_experiments WHERE id = ANY($1::text[])", stale_ids)
+            return len(stale_ids)
+        conn = await self._sqlite_conn()
+        try:
+            placeholders = ",".join("?" for _ in stale_ids)
+            await conn.execute(f"DELETE FROM shadow_experiments WHERE id IN ({placeholders})", tuple(stale_ids))
+            await conn.commit()
+        finally:
+            await conn.close()
+        return len(stale_ids)
+
+    async def get_clean_wf_style_stats(self) -> tuple[int, int]:
+        sql = "SELECT COUNT(*) AS cnt, COUNT(DISTINCT style) AS styles FROM trade_lessons WHERE source = 'CLEAN_WF_REPLAY'"
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow(sql)
+                return (int(row["cnt"] or 0), int(row["styles"] or 0)) if row else (0, 0)
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(sql)
+            row = await cur.fetchone()
+            return (int(row["cnt"] or 0), int(row["styles"] or 0)) if row else (0, 0)
+        finally:
+            await conn.close()
+
+    async def delete_clean_wf_replay_seeds(self) -> int:
+        sql = "DELETE FROM trade_lessons WHERE source = 'CLEAN_WF_REPLAY'"
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(sql)
+                try:
+                    return int(str(res).split()[-1])
+                except Exception:
+                    return 0
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(sql)
             await conn.commit()
             return max(0, int(cur.rowcount or 0))
         finally:

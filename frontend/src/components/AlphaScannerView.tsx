@@ -560,7 +560,13 @@ export function AlphaScannerView() {
                     </button>
                     <button
                       onClick={() => void executeSignalOrder(opp.signal)}
-                      className="h-8 px-2 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-[11px] font-semibold flex items-center justify-center gap-1"
+                      disabled={
+                        !opp.signal?.can_execute ||
+                        opp.signal?.direction === "NEUTRAL" ||
+                        opp.signal?.status === "BLOCKED" ||
+                        opp.direction === "NEUTRAL"
+                      }
+                      className="h-8 px-2 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>{isTr ? "İşleme Gir" : "Execute"}</span>
@@ -760,8 +766,13 @@ export function AlphaScannerView() {
                       </button>
                       <button
                         onClick={() => void executeSignalOrder(opp.signal)}
-                        disabled={opp.direction === "NEUTRAL" || opp.signal?.status === "BLOCKED" || opp.signal?.can_execute === false}
-                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40"
+                        disabled={
+                          !opp.signal?.can_execute ||
+                          opp.signal?.direction === "NEUTRAL" ||
+                          opp.signal?.status === "BLOCKED" ||
+                          opp.direction === "NEUTRAL"
+                        }
+                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40 disabled:cursor-not-allowed"
                         title={isTr ? "İşleme Gir" : "Quick Execute"}
                       >
                         <Play className="w-3 h-3" />

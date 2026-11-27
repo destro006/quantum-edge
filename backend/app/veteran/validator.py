@@ -114,7 +114,8 @@ def run_vectorized_replay(
             continue
 
         adx_i = float(adx_arr[i])
-        if adx_i < 16.0:
+        adx_min = 16.0 if style_u == "SCALP" else 20.0
+        if adx_i < adx_min:
             i += 1
             continue
 
@@ -159,32 +160,17 @@ def run_vectorized_replay(
 
         entry_px = c + (spread_cost_px * 0.5 if direction == "BUY" else -spread_cost_px * 0.5)
 
-        raw_risk = local_atr * base_sl_mult * profile.sl_atr_mult
         if style_u == "SCALP":
             kz = real_cost_model.evaluate_killzone(spec, utc_hour, volatility_breakout=(adx_i >= 28.0))
             if kz.pause_micro_scalp:
                 i += 1
                 continue
-            if spec.asset_class == "FOREX":
-                raw_risk = min(max(raw_risk, entry_px * 0.0011, spread_cost_px * 6.0), entry_px * 0.0035 * profile.sl_atr_mult)
-            elif spec.asset_class in ("COMMODITIES", "INDICES"):
-                raw_risk = min(max(raw_risk, entry_px * 0.0014, spread_cost_px * 5.0), entry_px * 0.0048 * profile.sl_atr_mult)
-            else:
-                # Crypto futures need >=0.62% SL so TP1 clears Binance 0.08% fee + slippage below 15% erosion cap
-                raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
-        else:
-            # Stop-distance floor on INTRADAY / SWING so tight noisy stops don't churn fees
-            if spec.asset_class == "FOREX":
-                raw_risk = max(raw_risk, spec.pip_size * 10.0, spread_cost_px * 7.0)
-            elif spec.asset_class in ("COMMODITIES", "INDICES"):
-                raw_risk = max(raw_risk, entry_px * 0.0018, spread_cost_px * 6.0)
-            else:
-                raw_risk = max(raw_risk, entry_px * 0.0062, spread_cost_px * 6.0)
 
-        tp_mult = min(3.20, max(2.80, 2.90 * float(profile.tp_ext_mult)))
+        # Evaluate natural ATR geometry FIRST so tight/choppy setups are genuinely vetoed by 15% cost threshold
+        raw_risk = max(local_atr * base_sl_mult * profile.sl_atr_mult, spec.pip_size * 4.0)
+        tp_mult = min(3.20, max(2.40, 2.55 * float(profile.tp_ext_mult)))
         tp_dist = raw_risk * tp_mult
-        min_tp1_atr = 1.8 if style_u == "INTRADAY" else (1.5 if style_u == "SCALP" else 2.2)
-        tp1_dist = max(raw_risk * 1.65, raw_risk * (1.65 * float(profile.tp_ext_mult)), local_atr * min_tp1_atr)
+        tp1_dist = raw_risk * max(1.60, 1.60 * float(profile.tp_ext_mult))
         planned_blended_rr = 0.30 * (tp1_dist / max(raw_risk, 1e-9)) + 0.70 * (tp_dist / max(raw_risk, 1e-9))
         if planned_blended_rr < 1.60:
             i += 1
@@ -210,7 +196,7 @@ def run_vectorized_replay(
             hold_hours=est_hold_hours,
             atr_ratio=atr_ratio_i,
         )
-        if cost_info.veto_fee_erosion or tp1_dist < cost_info.total_cost_px * 8.0:
+        if cost_info.veto_fee_erosion:
             fee_vetoed_trades += 1
             i += 1
             continue
@@ -277,7 +263,7 @@ def run_vectorized_replay(
                     max_fav_r = fav_r
                     best_px = bh
                 if not be_armed and fav_r >= be_trigger_r:
-                    cur_stop = max(cur_stop, entry_px)
+                    cur_stop = max(cur_stop, entry_px + cost_info.total_cost_px + raw_risk * 0.08)
                     be_armed = True
                 if profile.trailing_enabled and tp1_hit:
                     trail_stop = best_px - bar_atr * trail_atr_mult
@@ -322,7 +308,7 @@ def run_vectorized_replay(
                     max_fav_r = fav_r
                     best_px = bl
                 if not be_armed and fav_r >= be_trigger_r:
-                    cur_stop = min(cur_stop, entry_px)
+                    cur_stop = min(cur_stop, entry_px - cost_info.total_cost_px - raw_risk * 0.08)
                     be_armed = True
                 if profile.trailing_enabled and tp1_hit:
                     trail_stop = best_px + bar_atr * trail_atr_mult
