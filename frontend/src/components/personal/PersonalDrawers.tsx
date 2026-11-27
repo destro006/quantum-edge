@@ -79,7 +79,12 @@ export function PersonalDrawers({
 }) {
   const [sizeMode] = useSizeDisplayMode();
   const [tradesSubTab, setTradesSubTab] = useState<"positions" | "accounts">(initialTradesSubTab);
-  const [paperBalDraft, setPaperBalDraft] = useState<number>(100);
+  const [paperBalText, setPaperBalText] = useState<string>("100");
+  const [paperBalFocused, setPaperBalFocused] = useState<boolean>(false);
+  const [cfgBudgetText, setCfgBudgetText] = useState<string>("100");
+  const [cfgBudgetFocused, setCfgBudgetFocused] = useState<boolean>(false);
+  const [cfgRiskText, setCfgRiskText] = useState<string>("0.5");
+  const [cfgRiskFocused, setCfgRiskFocused] = useState<boolean>(false);
 
   useEffect(() => {
     setTradesSubTab(initialTradesSubTab);
@@ -92,12 +97,24 @@ export function PersonalDrawers({
       state.config.paper_starting_balance_usd ??
       state.config.order_budget_usd ??
       100;
-    setPaperBalDraft(startBal);
+    if (!paperBalFocused) {
+      setPaperBalText(String(startBal));
+    }
+    if (!cfgBudgetFocused) {
+      setCfgBudgetText(String(state.config.order_budget_usd ?? 100));
+    }
+    if (!cfgRiskFocused) {
+      setCfgRiskText(String(state.config.risk_pct ?? 0.5));
+    }
   }, [
     state,
     state?.paper_summary?.starting_balance_usd,
     state?.config.paper_starting_balance_usd,
     state?.config.order_budget_usd,
+    state?.config.risk_pct,
+    paperBalFocused,
+    cfgBudgetFocused,
+    cfgRiskFocused,
   ]);
 
   if (tab === "none") return null;
@@ -345,39 +362,74 @@ export function PersonalDrawers({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <label className="text-[11px] text-muted whitespace-nowrap">Simülasyon Bakiyesi ($):</label>
-                  <input
-                    type="number"
-                    min={10}
-                    step={10}
-                    value={paperBalDraft}
-                    onChange={(e) => setPaperBalDraft(Math.max(10, Number(e.target.value) || 100))}
-                    className="w-28 h-8 px-2.5 rounded-lg bg-[#0F141C] border border-[#243044] font-mono text-xs text-ink"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateConfig({
-                        paper_starting_balance_usd: paperBalDraft,
-                        order_budget_usd: paperBalDraft,
-                      })
-                    }
-                    className="h-8 px-3 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold font-semibold text-[11px]"
-                  >
-                    Bakiyeyi Kaydet
-                  </button>
-                  {onResetPaper && (
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] text-muted">Hızlı Bakiye:</span>
+                    {[10, 25, 50, 100].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          setPaperBalText(String(chip));
+                          onUpdateConfig({
+                            paper_starting_balance_usd: chip,
+                            order_budget_usd: chip,
+                          });
+                        }}
+                        className="h-6 px-2 rounded border border-[#243044] bg-[#0F141C] hover:border-gold/60 font-mono text-[10px] text-ink"
+                      >
+                        ${chip}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-[11px] text-muted whitespace-nowrap">Simülasyon Bakiyesi ($1+):</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={paperBalText}
+                      onFocus={() => setPaperBalFocused(true)}
+                      onChange={(e) => setPaperBalText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        setPaperBalFocused(false);
+                        const p = Number(paperBalText);
+                        const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setPaperBalText(String(clean));
+                      }}
+                      className="w-28 h-8 px-2.5 rounded-lg bg-[#0F141C] border border-[#243044] focus:border-gold font-mono text-xs text-ink outline-none"
+                    />
                     <button
                       type="button"
-                      data-testid="personal-paper-reset-btn"
-                      onClick={() => onResetPaper(paperBalDraft)}
-                      className="h-8 px-3 rounded-lg bg-short/15 hover:bg-short/25 border border-short/45 text-short font-semibold text-[11px] inline-flex items-center gap-1 ml-auto"
+                      onClick={() => {
+                        const p = Number(paperBalText);
+                        const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setPaperBalText(String(clean));
+                        onUpdateConfig({
+                          paper_starting_balance_usd: clean,
+                          order_budget_usd: clean,
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold font-semibold text-[11px]"
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Bakiyeyi &amp; Geçmişi Sıfırla</span>
+                      Bakiyeyi Kaydet
                     </button>
-                  )}
+                    {onResetPaper && (
+                      <button
+                        type="button"
+                        data-testid="personal-paper-reset-btn"
+                        onClick={() => {
+                          const p = Number(paperBalText);
+                          const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                          setPaperBalText(String(clean));
+                          onResetPaper(clean);
+                        }}
+                        className="h-8 px-3 rounded-lg bg-short/15 hover:bg-short/25 border border-short/45 text-short font-semibold text-[11px] inline-flex items-center gap-1 ml-auto"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Bakiyeyi &amp; Geçmişi Sıfırla</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -580,28 +632,69 @@ export function PersonalDrawers({
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] text-muted">Hızlı Bütçe:</span>
+                  {[10, 25, 50, 100].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        setCfgBudgetText(String(chip));
+                        onUpdateConfig({ order_budget_usd: chip });
+                      }}
+                      className={`h-6 px-2 rounded border font-mono text-[10px] ${
+                        Math.abs((cfg.order_budget_usd ?? 100) - chip) < 0.01
+                          ? "bg-gold/20 border-gold text-gold font-bold"
+                          : "bg-[#0F141C] border-[#1E2636] text-ink hover:border-gold/50"
+                      }`}
+                    >
+                      ${chip}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <div>
-                    <label className="block text-[11px] text-muted mb-1">Varsayılan Bütçe ($)</label>
+                    <label className="block text-[11px] text-muted mb-1">Varsayılan Bütçe ($1+)</label>
                     <input
-                      type="number"
-                      step={50}
-                      min={50}
-                      value={cfg.order_budget_usd}
-                      onChange={(e) => onUpdateConfig({ order_budget_usd: Number(e.target.value) || 1000 })}
-                      className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
+                      type="text"
+                      inputMode="decimal"
+                      data-testid="personal-settings-budget-input"
+                      value={cfgBudgetText}
+                      onFocus={() => setCfgBudgetFocused(true)}
+                      onChange={(e) => setCfgBudgetText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        setCfgBudgetFocused(false);
+                        const p = Number(cfgBudgetText);
+                        const clean = Number.isFinite(p) && cfgBudgetText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setCfgBudgetText(String(clean));
+                        onUpdateConfig({ order_budget_usd: clean });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                      }}
+                      className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] focus:border-gold font-mono text-ink outline-none"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] text-muted mb-1">İşlem Başı Risk (%)</label>
                     <input
-                      type="number"
-                      step={0.1}
-                      min={0.1}
-                      max={2.0}
-                      value={cfg.risk_pct}
-                      onChange={(e) => onUpdateConfig({ risk_pct: Number(e.target.value) || 0.5 })}
-                      className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
+                      type="text"
+                      inputMode="decimal"
+                      value={cfgRiskText}
+                      onFocus={() => setCfgRiskFocused(true)}
+                      onChange={(e) => setCfgRiskText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        setCfgRiskFocused(false);
+                        const p = Number(cfgRiskText);
+                        const clean =
+                          Number.isFinite(p) && cfgRiskText.trim() !== ""
+                            ? Math.max(0.1, Math.min(2.0, Number(p.toFixed(2))))
+                            : 0.5;
+                        setCfgRiskText(String(clean));
+                        onUpdateConfig({ risk_pct: clean });
+                      }}
+                      className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] focus:border-gold font-mono text-ink outline-none"
                     />
                   </div>
                   <div>

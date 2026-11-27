@@ -293,14 +293,15 @@ def evaluate_signal_for_account(
     risk_val = max(0.1, float(account.get("risk_value", 1.0) or 1.0))
 
     if risk_mode == "FIXED_MARGIN_USD":
-        target_margin = min(risk_val, remaining)
-        target_notional = target_margin * cap_lev
+        target_margin = max(0.10, min(risk_val, remaining))
+        eff_margin_lev = float(cap_lev) if spec.asset_class == "CRYPTO" else 200.0
+        target_notional = target_margin * eff_margin_lev
         if spec.asset_class == "CRYPTO":
-            qty = round(max(0.001, target_notional / max(entry_price, 1e-6)), 4)
-        elif spec.symbol.endswith("JPY"):
-            qty = round(max(0.01, target_notional / max(spec.contract_size, 1.0)), 2)
+            qty = round(max(0.0001, target_notional / max(entry_price, 1e-6)), 5)
+        elif spec.symbol.startswith("USD"):
+            qty = round(max(0.001, target_notional / max(spec.contract_size, 1.0)), 3)
         else:
-            qty = round(max(0.01, target_notional / max(spec.contract_size * entry_price, 1.0)), 2)
+            qty = round(max(0.001, target_notional / max(spec.contract_size * entry_price, 1.0)), 3)
     else:
         qty = calculate_position_size(
             symbol=spec.symbol,

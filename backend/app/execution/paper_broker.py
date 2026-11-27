@@ -185,7 +185,7 @@ class PaperBroker:
     async def reset_paper_account(self, new_balance_usd: float | None = None) -> dict[str, float]:
         """Purge PAPER demo trades and reset simulated equity cleanly (default $100.00)."""
         default_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
-        clean_bal = round(max(10.0, min(1000000.0, float(new_balance_usd if new_balance_usd is not None else default_bal))), 2)
+        clean_bal = round(max(1.0, min(1000000.0, float(new_balance_usd if new_balance_usd is not None else default_bal))), 2)
         conn = await get_db()
         try:
             await conn.execute("DELETE FROM trades WHERE UPPER(broker) LIKE 'PAPER%'")

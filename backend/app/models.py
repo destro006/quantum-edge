@@ -304,7 +304,7 @@ class ManualOrderRequest(BaseModel):
 
 
 class PaperResetRequest(BaseModel):
-    new_balance_usd: Optional[float] = None
+    new_balance_usd: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
 
 
 class RuntimeSettingsUpdate(BaseModel):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.personal.service import personal_service
 
@@ -18,10 +18,10 @@ class PersonalConfigUpdate(BaseModel):
     default_timeframe: Optional[str] = None
     autonomous_mode: Optional[bool] = None
     execution_mode: Optional[str] = None
-    risk_pct: Optional[float] = None
-    max_leverage: Optional[int] = None
-    order_budget_usd: Optional[float] = None
-    paper_starting_balance_usd: Optional[float] = None
+    risk_pct: Optional[float] = Field(default=None, ge=0.1, le=25.0)
+    max_leverage: Optional[int] = Field(default=None, ge=1, le=20)
+    order_budget_usd: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
+    paper_starting_balance_usd: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
     ai_support_enabled: Optional[bool] = None
     ai_filter_in_autonomous: Optional[bool] = None
     show_tp_sl_lines: Optional[bool] = None
@@ -37,7 +37,7 @@ class PersonalConfigUpdate(BaseModel):
 
 
 class PersonalPaperResetRequest(BaseModel):
-    new_balance_usd: Optional[float] = None
+    new_balance_usd: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
 
 
 class PersonalOrderRequest(BaseModel):
@@ -48,7 +48,7 @@ class PersonalOrderRequest(BaseModel):
     tp1: Optional[float] = None
     tp2: Optional[float] = None
     entry_price: Optional[float] = None
-    budget_usd: Optional[float] = None
+    budget_usd: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
     risk_pct: Optional[float] = None
     leverage: Optional[int] = None
     lot_size: Optional[float] = None

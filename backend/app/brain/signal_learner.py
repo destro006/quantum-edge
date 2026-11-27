@@ -384,7 +384,7 @@ class SignalSelfLearningEngine:
             float(t.get("realized_pnl", 0.0)) for t in self._open_by_key.values()
         )
         unrealized = sum(float(t.get("unrealized_pnl", 0.0)) for t in self._open_by_key.values())
-        return round(max(10.0, VIRTUAL_STARTING_EQUITY + realized + unrealized), 2)
+        return round(max(1.0, VIRTUAL_STARTING_EQUITY + realized + unrealized), 2)
 
     def get_calibration_adjustment(
         self,

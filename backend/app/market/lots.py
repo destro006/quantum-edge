@@ -57,8 +57,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=100.0,
             min_lot=0.01,
             lot_step=0.01,
-            micro_min_lot=0.01,
-            micro_step=0.01,
+            micro_min_lot=0.001,
+            micro_step=0.001,
             max_lot=50.0,
             lot_decimals=2,
             unit_label_tr="100 oz / Lot",
@@ -88,8 +88,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=100000.0,
             min_lot=0.01,
             lot_step=0.01,
-            micro_min_lot=0.01,
-            micro_step=0.01,
+            micro_min_lot=0.001,
+            micro_step=0.001,
             max_lot=100.0,
             lot_decimals=2,
             unit_label_tr=f"100,000 {base_ccy} / Lot",
@@ -103,8 +103,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=1.0,
             min_lot=0.01,
             lot_step=0.01,
-            micro_min_lot=0.01,
-            micro_step=0.01,
+            micro_min_lot=0.001,
+            micro_step=0.001,
             max_lot=100.0,
             lot_decimals=2,
             unit_label_tr="1 Kontrat / Lot",
@@ -120,8 +120,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=1.0,
             min_lot=0.001,
             lot_step=0.001,
-            micro_min_lot=0.0001,
-            micro_step=0.0001,
+            micro_min_lot=0.00001,
+            micro_step=0.00001,
             max_lot=50.0,
             lot_decimals=4,
             unit_label_tr="1 BTC / Lot",
@@ -134,8 +134,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=1.0,
             min_lot=0.01,
             lot_step=0.01,
-            micro_min_lot=0.001,
-            micro_step=0.001,
+            micro_min_lot=0.0001,
+            micro_step=0.0001,
             max_lot=500.0,
             lot_decimals=3,
             unit_label_tr=f"1 {base_coin} / Lot",
@@ -148,8 +148,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
             contract_size=1.0,
             min_lot=0.01,
             lot_step=0.01,
-            micro_min_lot=0.01,
-            micro_step=0.01,
+            micro_min_lot=0.001,
+            micro_step=0.001,
             max_lot=5000.0,
             lot_decimals=2,
             unit_label_tr="1 SOL / Lot",
@@ -161,8 +161,8 @@ def get_lot_meta(symbol: str) -> LotMeta:
         contract_size=1.0,
         min_lot=1.0,
         lot_step=1.0,
-        micro_min_lot=1.0,
-        micro_step=1.0,
+        micro_min_lot=0.1,
+        micro_step=0.1,
         max_lot=500000.0,
         lot_decimals=0,
         unit_label_tr=f"1 {base_coin} / Lot",
@@ -204,7 +204,12 @@ def normalize_lot(symbol: str, raw_lot: float, *, allow_micro_sim: bool = True) 
     clamped = max(min_l, min(meta.max_lot, float(raw_lot)))
     steps = round(clamped / step)
     snapped = max(min_l, steps * step)
-    dec = max(meta.lot_decimals, 4 if step < 0.001 else (3 if step < 0.01 else (2 if step < 1.0 else 0)))
+    dec = max(
+        meta.lot_decimals,
+        5 if step < 0.0001 else (4 if step < 0.001 else (3 if step < 0.01 else (2 if step < 1.0 else (1 if step < 1.0 else 0)))),
+    )
+    if step == 0.1:
+        dec = max(dec, 1)
     return round(snapped, dec)
 
 

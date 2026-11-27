@@ -154,14 +154,14 @@ export function PersonalActionDock({
   const [tradeCardOpen, setTradeCardOpen] = useState(true);
   const [aiCardOpen, setAiCardOpen] = useState(true);
   const [budgetUsd, setBudgetUsd] = useState<number>(
-    paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100
+    config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100
   );
   const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 1.0);
   const [leverage, setLeverage] = useState<number>(config.max_leverage || 3);
   const [activeSide, setActiveSide] = useState<"BUY" | "SELL">(preferredSide ?? "BUY");
   const [editingSimBalance, setEditingSimBalance] = useState(false);
-  const [simBalanceDraft, setSimBalanceDraft] = useState<number>(
-    paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? 100
+  const [simBalanceDraftText, setSimBalanceDraftText] = useState<string>(
+    String(paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? 100)
   );
 
   useEffect(() => {
@@ -179,16 +179,18 @@ export function PersonalActionDock({
   }, [mobileOpen, mobileInitialFocus]);
 
   useEffect(() => {
-    setBudgetUsd(paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100);
+    setBudgetUsd(config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100);
     setRiskPct(config.risk_pct || 1.0);
     setLeverage(config.max_leverage || 3);
-  }, [paperSummary?.current_balance_usd, config.order_budget_usd, config.risk_pct, config.max_leverage]);
+  }, [config.order_budget_usd, config.risk_pct, config.max_leverage, paperSummary?.current_balance_usd]);
 
   useEffect(() => {
-    setSimBalanceDraft(
-      paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
-    );
-  }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd]);
+    if (!editingSimBalance) {
+      setSimBalanceDraftText(
+        String(paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100)
+      );
+    }
+  }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd, editingSimBalance]);
 
   const dec = signalData?.decimals ?? 2;
   const activeSig = signalData?.active_signal;
@@ -282,11 +284,12 @@ export function PersonalActionDock({
     [activeSide, levels, effectiveEntryForCalc, dec, latestAtr]
   );
 
-  const accountBalance =
+  const simAccountEquity =
     paperSummary?.equity_usd ??
     paperSummary?.current_balance_usd ??
-    budgetUsd ??
+    config.paper_starting_balance_usd ??
     100;
+  const accountBalance = Math.max(1, budgetUsd || simAccountEquity || 100);
   const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
 
   const metrics = useMemo(
@@ -439,7 +442,7 @@ export function PersonalActionDock({
                   <span className="inline-flex items-center gap-1 text-muted">
                     <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
                     <span>Simülasyon Bakiyesi:</span>
-                    <strong className="font-mono text-ink">${accountBalance.toFixed(2)}</strong>
+                    <strong className="font-mono text-ink">${simAccountEquity.toFixed(2)}</strong>
                   </span>
                   <div className="flex items-center gap-1">
                     <button
@@ -454,7 +457,10 @@ export function PersonalActionDock({
                       <button
                         type="button"
                         data-testid="sim-balance-quick-reset"
-                        onClick={() => onResetPaper(100)}
+                        onClick={() => {
+                          setBudgetUsd(100);
+                          onResetPaper(100);
+                        }}
                         title="$100.00 seviyesine sıfırla"
                         className="px-1.5 py-0.5 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
                       >
@@ -467,21 +473,31 @@ export function PersonalActionDock({
                 {editingSimBalance && (
                   <div className="flex items-center gap-1.5 pt-1 border-t border-[#1A2230]">
                     <input
-                      type="number"
-                      min={10}
-                      step={10}
-                      value={simBalanceDraft}
-                      onChange={(e) => setSimBalanceDraft(Math.max(10, Number(e.target.value) || 100))}
-                      className="flex-1 h-7 px-2 rounded bg-[#0F141C] border border-gold/45 font-mono text-xs text-ink"
+                      type="text"
+                      inputMode="decimal"
+                      data-testid="sim-balance-inline-input"
+                      aria-label="Simülasyon Bakiyesi ($1+)"
+                      value={simBalanceDraftText}
+                      onChange={(e) => setSimBalanceDraftText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        const p = Number(simBalanceDraftText);
+                        const clean = Number.isFinite(p) && simBalanceDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setSimBalanceDraftText(String(clean));
+                      }}
+                      className="flex-1 h-7 px-2 rounded bg-[#0F141C] border border-gold/45 font-mono text-xs text-ink outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => {
+                        const p = Number(simBalanceDraftText);
+                        const clean = Number.isFinite(p) && simBalanceDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setSimBalanceDraftText(String(clean));
+                        setBudgetUsd(clean);
                         onUpdateConfig({
-                          paper_starting_balance_usd: simBalanceDraft,
-                          order_budget_usd: simBalanceDraft,
+                          paper_starting_balance_usd: clean,
+                          order_budget_usd: clean,
                         });
-                        onResetPaper?.(simBalanceDraft);
+                        onResetPaper?.(clean);
                         setEditingSimBalance(false);
                       }}
                       className="h-7 px-2.5 rounded bg-gold/20 hover:bg-gold/30 border border-gold/60 text-gold text-[10px] font-bold whitespace-nowrap"
@@ -611,12 +627,16 @@ export function PersonalActionDock({
               lotSize={lotSize}
               entryPrice={effectiveEntryForCalc}
               stopLoss={activeNormLevels.sl}
-              budgetUsd={accountBalance}
+              budgetUsd={budgetUsd}
               riskPct={riskPct}
               cryptoLeverage={leverage}
               mt5MarginLeverage={mt5MarginLeverage}
               onLotChange={onLotChange}
               onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
+              onBudgetCommit={(committedBal) => {
+                setBudgetUsd(committedBal);
+                onUpdateConfig({ order_budget_usd: committedBal });
+              }}
               onRiskPctChange={(nextPct) => setRiskPct(nextPct)}
               onCryptoLeverageChange={(nextLev) => setLeverage(nextLev)}
               onMt5MarginLeverageChange={onMt5MarginLeverageChange}

@@ -102,7 +102,8 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
     execution?.guardrails.max_risk_per_trade_pct ?? 1.0
   );
   const [editBalOpen, setEditBalOpen] = useState(false);
-  const [balDraft, setBalDraft] = useState<number>(execution?.balance?.starting_equity ?? 100);
+  const [balDraftText, setBalDraftText] = useState<string>(String(execution?.balance?.starting_equity ?? 100));
+  const [proBudgetUsd, setProBudgetUsd] = useState<number>(execution?.balance?.equity ?? 100);
 
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
@@ -119,6 +120,10 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
   const activeLot = selectedLotBySymbol[activeSym] ?? getLotSpec(activeSym).minLot;
   const liveTk = latestTicks[activeSym] ?? analysis?.tick;
   const simEquity = execution?.balance?.equity ?? 100;
+
+  useEffect(() => {
+    setProBudgetUsd(simEquity);
+  }, [simEquity]);
   const usedMarginTotal = (execution?.open_positions ?? []).reduce((a, p) => a + (p.margin_used ?? 0), 0);
   const mt5Lev = (execution?.guardrails.mt5_account_leverage ?? 200) as Mt5MarginLeverage;
   const numCryptoLev = selectedLeverage === "AUTO" ? (sig?.recommended_leverage ?? 3) : selectedLeverage;
@@ -344,7 +349,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                     <button
                       type="button"
                       onClick={() => {
-                        setBalDraft(execution?.balance?.starting_equity ?? 100);
+                        setBalDraftText(String(execution?.balance?.starting_equity ?? 100));
                         setEditBalOpen((v) => !v);
                       }}
                       className="px-1.5 py-0.5 rounded bg-elevated border border-hairline text-[10px] text-gold font-semibold"
@@ -364,17 +369,25 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                 {editBalOpen && (
                   <div className="flex items-center gap-1.5 pt-1 border-t border-hairline">
                     <input
-                      type="number"
-                      min={10}
-                      step={10}
-                      value={balDraft}
-                      onChange={(e) => setBalDraft(Math.max(10, Number(e.target.value) || 100))}
-                      className="flex-1 h-7 px-2 rounded bg-elevated border border-gold/45 font-mono text-xs text-ink"
+                      type="text"
+                      inputMode="decimal"
+                      value={balDraftText}
+                      onChange={(e) => setBalDraftText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        const p = Number(balDraftText);
+                        const clean = Number.isFinite(p) && balDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setBalDraftText(String(clean));
+                      }}
+                      className="flex-1 h-7 px-2 rounded bg-elevated border border-gold/45 font-mono text-xs text-ink outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        void resetPaperAccount(balDraft);
+                        const p = Number(balDraftText);
+                        const clean = Number.isFinite(p) && balDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setBalDraftText(String(clean));
+                        setProBudgetUsd(clean);
+                        void resetPaperAccount(clean);
                         setEditBalOpen(false);
                       }}
                       className="h-7 px-2 rounded bg-gold/20 border border-gold/60 text-gold text-[10px] font-bold"
@@ -392,12 +405,13 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               lotSize={activeLot}
               entryPrice={liveSigTelemetry?.liveEntry ?? (sig.entry_low + sig.entry_high) / 2}
               stopLoss={sig.stop_loss}
-              budgetUsd={simEquity}
+              budgetUsd={proBudgetUsd}
               riskPct={riskPctDraft}
               cryptoLeverage={numCryptoLev}
               mt5MarginLeverage={mt5Lev}
               compact
               onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
+              onBudgetChange={(nextBal) => setProBudgetUsd(nextBal)}
               onRiskPctChange={(pct) => setRiskPctDraft(pct)}
               onCryptoLeverageChange={(lv) => {
                 if (lv === 3 || lv === 5 || lv === 10) setSelectedLeverage(lv);

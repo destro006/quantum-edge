@@ -73,6 +73,8 @@ export function SizeDisplayToggle({ compact = false }: { compact?: boolean }) {
   );
 }
 
+const MICRO_BUDGET_CHIPS = [10, 25, 50, 100] as const;
+
 export function MT5LotPicker({
   symbol,
   lotSize,
@@ -86,6 +88,7 @@ export function MT5LotPicker({
   defaultGridOpen = false,
   onLotChange,
   onBudgetChange,
+  onBudgetCommit,
   onRiskPctChange,
   onCryptoLeverageChange,
   onMt5MarginLeverageChange,
@@ -102,6 +105,7 @@ export function MT5LotPicker({
   defaultGridOpen?: boolean;
   onLotChange: (nextLot: number) => void;
   onBudgetChange?: (nextBudgetUsd: number) => void;
+  onBudgetCommit?: (committedBudgetUsd: number) => void;
   onRiskPctChange?: (nextRiskPct: number) => void;
   onCryptoLeverageChange?: (nextLev: number) => void;
   onMt5MarginLeverageChange?: (nextMt5Lev: Mt5MarginLeverage) => void;
@@ -110,21 +114,44 @@ export function MT5LotPicker({
   const [inputMode, setInputMode] = useState<"lot" | "risk">("lot");
   const [gridOpen, setGridOpen] = useState<boolean>(defaultGridOpen);
   const [rawLotText, setRawLotText] = useState<string>(String(lotSize));
+  const [lotFocused, setLotFocused] = useState<boolean>(false);
+  const [rawBudgetText, setRawBudgetText] = useState<string>(String(budgetUsd || 100));
+  const [budgetFocused, setBudgetFocused] = useState<boolean>(false);
+  const [rawRiskText, setRawRiskText] = useState<string>(String(riskPct || 1));
+  const [riskFocused, setRiskFocused] = useState<boolean>(false);
 
   useEffect(() => {
-    setRawLotText(String(lotSize));
-  }, [lotSize, symbol]);
+    if (!lotFocused) {
+      setRawLotText(String(lotSize));
+    }
+  }, [lotSize, symbol, lotFocused]);
+
+  useEffect(() => {
+    if (!budgetFocused) {
+      const cleanB = Number.isFinite(budgetUsd) && budgetUsd > 0 ? Number(budgetUsd.toFixed(2)) : 100;
+      setRawBudgetText(String(cleanB));
+    }
+  }, [budgetUsd, budgetFocused]);
+
+  useEffect(() => {
+    if (!riskFocused) {
+      const cleanR = Number.isFinite(riskPct) && riskPct > 0 ? Number(riskPct.toFixed(2)) : 1;
+      setRawRiskText(String(cleanR));
+    }
+  }, [riskPct, riskFocused]);
 
   const ep = Math.max(entryPrice, 1e-6);
   const slDist = Math.max(Math.abs(ep - stopLoss), ep * 0.001);
-  const safeBal = Math.max(10, budgetUsd || 100);
+  const safeBal = Math.max(1, budgetUsd || 100);
   const marginUsd = lotToMarginUsd(symbol, lotSize, ep, cryptoLeverage, mt5MarginLeverage);
   const notionalUsd = lotToNotionalUsd(symbol, lotSize, ep);
 
-  const applyLot = (candidate: number) => {
+  const applyLot = (candidate: number, syncRawText = true) => {
     const clean = normalizeLot(symbol, candidate, true);
     onLotChange(clean);
-    setRawLotText(String(clean));
+    if (syncRawText) {
+      setRawLotText(String(clean));
+    }
     if (onRiskPctChange && safeBal > 0 && ep > 0) {
       const unitVal = usdPerPriceUnitPerLot(symbol, ep);
       const impliedRiskUsd = slDist * unitVal * clean;
@@ -135,8 +162,8 @@ export function MT5LotPicker({
 
   const applyAutoRiskLot = (pctOverride?: number, balOverride?: number) => {
     const effPct = pctOverride ?? riskPct;
-    const effBal = Math.max(10, balOverride ?? safeBal);
-    const targetRiskUsd = Math.max(0.1, (effBal * effPct) / 100);
+    const effBal = Math.max(1, balOverride ?? safeBal);
+    const targetRiskUsd = Math.max(0.02, (effBal * effPct) / 100);
     const autoLot = riskUsdToLot(
       symbol,
       targetRiskUsd,
@@ -148,7 +175,17 @@ export function MT5LotPicker({
       true
     );
     onLotChange(autoLot);
-    setRawLotText(String(autoLot));
+    if (!lotFocused) {
+      setRawLotText(String(autoLot));
+    }
+  };
+
+  const commitBudgetValue = (rawVal: number) => {
+    const clamped = Math.max(1, Math.min(1_000_000, Number((Number.isFinite(rawVal) ? rawVal : 1).toFixed(2))));
+    setRawBudgetText(String(clamped));
+    onBudgetChange?.(clamped);
+    onBudgetCommit?.(clamped);
+    applyAutoRiskLot(riskPct, clamped);
   };
 
   const stepBase = spec.step;
@@ -174,7 +211,7 @@ export function MT5LotPicker({
             }`}
           >
             <Package className="w-3 h-3 shrink-0" />
-            <span>Lot Girişi</span>
+            <span>Lot Miktarı</span>
           </button>
           <button
             type="button"
@@ -186,7 +223,7 @@ export function MT5LotPicker({
                 : "text-muted hover:text-ink"
             }`}
           >
-            <span>💵 Bütçe &amp; % Risk</span>
+            <span>💵 Bütçe ($1+) &amp; % Risk</span>
           </button>
         </div>
 
@@ -202,113 +239,181 @@ export function MT5LotPicker({
         </button>
       </div>
 
-      {/* Primary MT5 Stepper & Direct Lot Input (always accessible) */}
-      {inputMode === "lot" ? (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[10px] font-mono text-muted">
-            <span>{spec.unitLabelTr}</span>
-            <span>
-              Teminat: <strong className="text-ink">${marginUsd.toFixed(2)}</strong> · Hacim: $
-              {notionalUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}
-            </span>
+      {/* Quick Micro-Budget Chips ($10 · $25 · $50 · $100) + Always-Accessible Bütçe ($1+) & Risk (%) */}
+      {(onBudgetChange || inputMode === "risk") && (
+        <div className="space-y-1.5 rounded-lg bg-[#06090E] border border-[#182130] p-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] text-muted whitespace-nowrap">Hızlı Bütçe:</span>
+            <div className="grid grid-cols-4 gap-1 flex-1 max-w-[216px]">
+              {MICRO_BUDGET_CHIPS.map((chipVal) => {
+                const isSelected = Math.abs(safeBal - chipVal) < 0.01;
+                return (
+                  <button
+                    key={chipVal}
+                    type="button"
+                    data-testid={`micro-budget-chip-${chipVal}`}
+                    onClick={() => commitBudgetValue(chipVal)}
+                    className={`h-6 rounded border font-mono text-[10px] transition-colors ${
+                      isSelected
+                        ? "bg-gold/20 border-gold text-gold font-bold"
+                        : "bg-[#0F141C] border-[#222D40] text-ink hover:border-gold/50"
+                    }`}
+                  >
+                    ${chipVal}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-[auto_auto_1fr_auto_auto_auto] gap-1 items-center">
-            <button
-              type="button"
-              onClick={() => applyLot(lotSize - bigStep)}
-              className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-short font-semibold"
-            >
-              -{bigStep}
-            </button>
-            <button
-              type="button"
-              onClick={() => applyLot(lotSize - stepBase)}
-              className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-short font-semibold"
-            >
-              -{stepBase}
-            </button>
-            <input
-              type="number"
-              data-testid="mt5-lot-input"
-              step={spec.microStep}
-              min={spec.microMinLot}
-              max={spec.maxLot}
-              value={rawLotText}
-              onFocus={() => setGridOpen(true)}
-              onChange={(e) => {
-                setRawLotText(e.target.value);
-                const parsed = Number(e.target.value);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  applyLot(parsed);
-                }
-              }}
-              onBlur={() => setRawLotText(String(lotSize))}
-              aria-label="MT5 Lot Miktarı"
-              className="w-full h-8 px-2 rounded-lg bg-[#06090E] border border-gold/50 text-center font-mono text-xs font-bold text-gold outline-none focus:border-gold"
-            />
-            <button
-              type="button"
-              onClick={() => applyLot(lotSize + stepBase)}
-              className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-long font-semibold"
-            >
-              +{stepBase}
-            </button>
-            <button
-              type="button"
-              onClick={() => applyLot(lotSize + bigStep)}
-              className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-long font-semibold"
-            >
-              +{bigStep}
-            </button>
-            {!compact && (
-              <button
-                type="button"
-                onClick={() => applyLot(lotSize + halfBigStep)}
-                className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-gold font-semibold"
-              >
-                +{halfBigStep}
-              </button>
-            )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-muted block">Bütçe ($1+)</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                data-testid="mt5-budget-input"
+                aria-label="Emir Bütçesi ($1+)"
+                value={rawBudgetText}
+                onFocus={() => setBudgetFocused(true)}
+                onChange={(e) => {
+                  const txt = e.target.value.replace(",", ".");
+                  setRawBudgetText(txt);
+                  const parsed = Number(txt);
+                  if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
+                    onBudgetChange?.(parsed);
+                    applyAutoRiskLot(riskPct, parsed);
+                  }
+                }}
+                onBlur={() => {
+                  setBudgetFocused(false);
+                  const parsed = Number(rawBudgetText);
+                  commitBudgetValue(Number.isFinite(parsed) && rawBudgetText.trim() !== "" ? parsed : 1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
+                className="w-full h-7.5 px-2 rounded-md bg-[#0B1018] border border-[#222D40] focus:border-gold font-mono text-xs text-ink outline-none"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-muted block">Risk (%)</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                data-testid="mt5-risk-pct-input"
+                aria-label="İşlem Başı Risk (%)"
+                value={rawRiskText}
+                onFocus={() => setRiskFocused(true)}
+                onChange={(e) => {
+                  const txt = e.target.value.replace(",", ".");
+                  setRawRiskText(txt);
+                  const parsed = Number(txt);
+                  if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 0.1) {
+                    const nextPct = Math.min(25, parsed);
+                    onRiskPctChange?.(nextPct);
+                    applyAutoRiskLot(nextPct, safeBal);
+                  }
+                }}
+                onBlur={() => {
+                  setRiskFocused(false);
+                  const parsed = Number(rawRiskText);
+                  const cleanPct =
+                    Number.isFinite(parsed) && rawRiskText.trim() !== ""
+                      ? Math.max(0.1, Math.min(25, Number(parsed.toFixed(2))))
+                      : 1.0;
+                  setRawRiskText(String(cleanPct));
+                  onRiskPctChange?.(cleanPct);
+                  applyAutoRiskLot(cleanPct, safeBal);
+                }}
+                className="w-full h-7.5 px-2 rounded-md bg-[#0B1018] border border-[#222D40] focus:border-gold font-mono text-xs text-ink outline-none"
+              />
+            </label>
           </div>
         </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-muted block">Simülasyon / Emir Bütçesi ($)</span>
-            <input
-              type="number"
-              data-testid="mt5-budget-input"
-              min={10}
-              step={10}
-              value={budgetUsd}
-              onChange={(e) => {
-                const nextBal = Math.max(10, Number(e.target.value) || 100);
-                onBudgetChange?.(nextBal);
-                applyAutoRiskLot(riskPct, nextBal);
-              }}
-              className="w-full h-8 px-2 rounded-lg bg-[#06090E] border border-[#1E2636] font-mono text-xs text-ink"
-            />
-          </label>
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-muted block">Risk % (Oto: {lotSize} Lot)</span>
-            <input
-              type="number"
-              data-testid="mt5-risk-pct-input"
-              min={0.1}
-              max={15}
-              step={0.25}
-              value={riskPct}
-              onChange={(e) => {
-                const nextPct = Math.max(0.1, Math.min(15, Number(e.target.value) || 1.0));
-                onRiskPctChange?.(nextPct);
-                applyAutoRiskLot(nextPct, safeBal);
-              }}
-              className="w-full h-8 px-2 rounded-lg bg-[#06090E] border border-[#1E2636] font-mono text-xs text-ink"
-            />
-          </label>
-        </div>
       )}
+
+      {/* Primary MT5 Stepper & Direct Lot Input (always accessible alongside Bütçe & Risk!) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+          <span>Lot Miktarı ({spec.unitLabelTr})</span>
+          <span>
+            Teminat: <strong className="text-ink">${marginUsd.toFixed(2)}</strong> · Hacim: $
+            {notionalUsd.toLocaleString("en-US", { maximumFractionDigits: notionalUsd < 10 ? 2 : 0 })}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-[auto_auto_1fr_auto_auto_auto] gap-1 items-center">
+          <button
+            type="button"
+            onClick={() => applyLot(lotSize - bigStep, true)}
+            className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-short font-semibold"
+          >
+            -{bigStep}
+          </button>
+          <button
+            type="button"
+            onClick={() => applyLot(lotSize - stepBase, true)}
+            className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-short font-semibold"
+          >
+            -{stepBase}
+          </button>
+          <input
+            type="text"
+            inputMode="decimal"
+            data-testid="mt5-lot-input"
+            value={rawLotText}
+            onFocus={() => {
+              setLotFocused(true);
+              setGridOpen(true);
+            }}
+            onChange={(e) => {
+              const txt = e.target.value.replace(",", ".");
+              setRawLotText(txt);
+              const parsed = Number(txt);
+              if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
+                applyLot(parsed, false);
+              }
+            }}
+            onBlur={() => {
+              setLotFocused(false);
+              const parsed = Number(rawLotText);
+              if (rawLotText.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
+                applyLot(parsed, true);
+              } else {
+                setRawLotText(String(lotSize));
+              }
+            }}
+            aria-label="MT5 Lot Miktarı"
+            className="w-full h-8 px-2 rounded-lg bg-[#06090E] border border-gold/50 text-center font-mono text-xs font-bold text-gold outline-none focus:border-gold"
+          />
+          <button
+            type="button"
+            onClick={() => applyLot(lotSize + stepBase, true)}
+            className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-long font-semibold"
+          >
+            +{stepBase}
+          </button>
+          <button
+            type="button"
+            onClick={() => applyLot(lotSize + bigStep, true)}
+            className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-long font-semibold"
+          >
+            +{bigStep}
+          </button>
+          {!compact && (
+            <button
+              type="button"
+              onClick={() => applyLot(lotSize + halfBigStep, true)}
+              className="h-8 px-1.5 rounded-lg bg-[#111824] hover:bg-[#182233] border border-[#243044] font-mono text-[10px] text-gold font-semibold"
+            >
+              +{halfBigStep}
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Expandable MT5 Quick-Lot Grid ($100 Micro Row + Classic 2-Column 0.1..1.0 Grid) */}
       {gridOpen && (

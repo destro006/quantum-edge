@@ -136,10 +136,10 @@ def _extract_preference_payload(text: str) -> dict[str, Any]:
     if m_lev:
         raw_l = m_lev.group(1) or m_lev.group(2) or "3"
         payload["leverage"] = max(1, min(20, int(raw_l)))
-    m_bud = re.search(r"(?:bütçe(?:m|yi)?|butce(?:m|yi)?)\s*\$?\s*(\d+(?:[.,]\d+)?)|(\d{3,6})\s*(?:dolar|usd|\$)", low)
+    m_bud = re.search(r"(?:bütçe(?:m|yi)?|butce(?:m|yi)?)\s*\$?\s*(\d+(?:[.,]\d+)?)|(\d{1,6})\s*(?:dolar|usd|\$)", low)
     if m_bud:
-        raw_b = (m_bud.group(1) or m_bud.group(2) or "1000").replace(",", ".")
-        payload["budget_usd"] = max(50.0, float(raw_b))
+        raw_b = (m_bud.group(1) or m_bud.group(2) or "100").replace(",", ".")
+        payload["budget_usd"] = max(1.0, float(raw_b))
     return payload
 
 

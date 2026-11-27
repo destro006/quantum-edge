@@ -246,3 +246,108 @@ async def test_lot_order_breakeven_reset_and_intraday_atr_clamp(
         assert be_trade["breakeven_armed"] is True
     finally:
         await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_micro_budgets_1_to_20_usd_and_spot_feed_not_falsely_delayed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify $1, $5, $10, $20 micro-budgets work end-to-end and live Spot/WS feeds never false-lock."""
+    import time
+    from app.assistant.memory import _extract_preference_payload
+    from app.market.providers.base import Quote
+
+    monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "pro_micro.db"))
+    await init_db()
+    broker = PaperBroker()
+
+    # 1. Pro PaperBroker reset accepts $1.00 and $5.00 micro-budgets
+    for micro_bal in (1.0, 5.0, 10.0, 20.0):
+        res = await broker.reset_paper_account(micro_bal)
+        assert res["starting_equity"] == micro_bal
+        assert res["equity"] == micro_bal
+
+    # 2. Assistant NLU preference extractor never clamps to $50.0
+    assert _extract_preference_payload("bütçem 1 dolar")["budget_usd"] == 1.0
+    assert _extract_preference_payload("bütçeyi $5 yap")["budget_usd"] == 5.0
+    assert _extract_preference_payload("10 usd")["budget_usd"] == 10.0
+
+    # 3. PersonalWorkspaceService & AccountAutonomyService accept $1, $5, $10, $20
+    bars = _make_gapped_intraday_bars(120, base=180.0)
+    sol_tick = _make_tick("SOL/USDT", 180.0, 0.02)
+    monkeypatch.setattr(market_feed, "ensure_candles", lambda sym, tf="5m": _async_val(bars))
+    monkeypatch.setattr(market_feed, "get_latest_tick", lambda sym: _async_val(sol_tick.model_copy(update={"symbol": sym})))
+    monkeypatch.setattr(market_feed, "latest_ticks", lambda: [sol_tick])
+
+    storage = BrainStorage(db_path=str(tmp_path / "micro_brain.db"), database_url="")
+    await storage.init()
+    try:
+        svc = PersonalWorkspaceService(storage=storage)
+        for micro_b in (1.0, 5.0, 10.0, 20.0):
+            cfg = await svc.update_config(
+                {
+                    "enabled_pairs": ["SOL/USDT", "XAUUSD"],
+                    "order_budget_usd": micro_b,
+                    "paper_starting_balance_usd": micro_b,
+                }
+            )
+            assert cfg["order_budget_usd"] == micro_b
+            assert cfg["paper_starting_balance_usd"] == micro_b
+
+            st_reset = await svc.reset_paper_account(micro_b)
+            assert st_reset["paper_summary"]["starting_balance_usd"] == micro_b
+
+            tr = await svc.place_order("SOL/USDT", "BUY", timeframe="5m", budget_usd=micro_b, risk_pct_override=2.0)
+            assert tr["status"] == "OPEN"
+            assert float(tr["lot_size"]) >= 0.001
+
+        auto_svc = AccountAutonomyService(storage=storage)
+        created = await auto_svc.create_account(
+            {
+                "scope": "PERSONAL",
+                "label": "Mikro $5 Test",
+                "exchange": "PAPER",
+                "budget_mode": "FIXED_USD",
+                "budget_value": 5.0,
+                "wallet_balance_usd": 10.0,
+                "risk_mode": "FIXED_MARGIN_USD",
+                "risk_value": 2.0,
+            },
+        )
+        assert created["budget_value"] == 5.0
+        assert created["wallet_balance_usd"] == 10.0
+    finally:
+        await storage.close()
+
+    # 4. Live Swissquote Spot & Binance REST feeds at 6.5s age stay LIVE (not falsely Gecikmeli)
+    now = time.time()
+    market_feed.owner["XAUUSD"] = "spot"
+    market_feed.providers()["spot"].health.connected = True
+    market_feed.providers()["spot"].health.last_ok_ts = now
+    market_feed.quotes["XAUUSD"] = Quote(
+        symbol="XAUUSD",
+        price=3646.0,
+        bid=3645.8,
+        ask=3646.2,
+        change_pct=0.5,
+        volume_24h=0.0,
+        quote_ts=now - 25.0,
+        received_ts=now - 6.5,
+        provider="spot",
+        provider_label="SWISSQUOTE SPOT",
+        provider_symbol="XAUUSD",
+        is_fallback=False,
+        is_spot=True,
+    )
+    parity_xau = market_feed.evaluate_parity("XAUUSD")
+    assert parity_xau["scalp_locked"] is False
+    assert "CANLI SPOT" in parity_xau["feed_badge_tr"]
+
+    # Fallback feed MUST still lock properly
+    market_feed.quotes["XAUUSD"].is_fallback = True
+    parity_fb = market_feed.evaluate_parity("XAUUSD")
+    assert parity_fb["scalp_locked"] is True
+
+
+async def _async_val(v: Any) -> Any:
+    return v

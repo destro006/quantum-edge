@@ -56,13 +56,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
       contractSize: 100,
       minLot: 0.01,
       step: 0.01,
-      microMinLot: 0.01,
-      microStep: 0.01,
+      microMinLot: 0.001,
+      microStep: 0.001,
       maxLot: 50,
       lotDecimals: 2,
       unitLabelTr: "100 oz / Lot",
       defaultMarginLeverage: 200,
-      microPresets: [0.01, 0.02, 0.03, 0.04, 0.05],
+      microPresets: [0.001, 0.005, 0.01, 0.02, 0.05],
       standardGridLeft: [0.1, 0.2, 0.3, 0.4, 0.5],
       standardGridRight: [0.6, 0.7, 0.8, 0.9, 1.0],
     };
@@ -94,13 +94,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
       contractSize: 1,
       minLot: 0.01,
       step: 0.01,
-      microMinLot: 0.01,
-      microStep: 0.01,
+      microMinLot: 0.001,
+      microStep: 0.001,
       maxLot: 100,
       lotDecimals: 2,
       unitLabelTr: "1 Kontrat / Lot",
       defaultMarginLeverage: 200,
-      microPresets: [0.01, 0.02, 0.03, 0.04, 0.05],
+      microPresets: [0.005, 0.01, 0.02, 0.03, 0.05],
       standardGridLeft: [0.1, 0.2, 0.3, 0.4, 0.5],
       standardGridRight: [0.6, 0.7, 0.8, 0.9, 1.0],
     };
@@ -115,13 +115,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
         contractSize: 1,
         minLot: 0.001,
         step: 0.001,
-        microMinLot: 0.0001,
-        microStep: 0.0001,
+        microMinLot: 0.00001,
+        microStep: 0.00001,
         maxLot: 50,
         lotDecimals: 4,
         unitLabelTr: "1 BTC / Lot",
         defaultMarginLeverage: 3,
-        microPresets: [0.0005, 0.001, 0.002, 0.003, 0.005],
+        microPresets: [0.0001, 0.0005, 0.001, 0.002, 0.005],
         standardGridLeft: [0.01, 0.02, 0.03, 0.04, 0.05],
         standardGridRight: [0.1, 0.2, 0.3, 0.5, 1.0],
       };
@@ -133,13 +133,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
         contractSize: 1,
         minLot: 0.01,
         step: 0.01,
-        microMinLot: 0.001,
-        microStep: 0.001,
+        microMinLot: 0.0001,
+        microStep: 0.0001,
         maxLot: 500,
         lotDecimals: 3,
         unitLabelTr: `1 ${base} / Lot`,
         defaultMarginLeverage: 3,
-        microPresets: [0.005, 0.01, 0.02, 0.03, 0.05],
+        microPresets: [0.001, 0.005, 0.01, 0.02, 0.05],
         standardGridLeft: [0.1, 0.2, 0.3, 0.4, 0.5],
         standardGridRight: [0.6, 0.7, 0.8, 0.9, 1.0],
       };
@@ -151,13 +151,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
         contractSize: 1,
         minLot: 0.01,
         step: 0.01,
-        microMinLot: 0.01,
-        microStep: 0.01,
+        microMinLot: 0.001,
+        microStep: 0.001,
         maxLot: 5000,
         lotDecimals: 2,
         unitLabelTr: "1 SOL / Lot",
         defaultMarginLeverage: 3,
-        microPresets: [0.05, 0.1, 0.2, 0.3, 0.5],
+        microPresets: [0.01, 0.05, 0.1, 0.2, 0.5],
         standardGridLeft: [1, 2, 3, 4, 5],
         standardGridRight: [6, 7, 8, 9, 10],
       };
@@ -168,13 +168,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
       contractSize: 1,
       minLot: 1,
       step: 1,
-      microMinLot: 1,
-      microStep: 1,
+      microMinLot: 0.1,
+      microStep: 0.1,
       maxLot: 500000,
       lotDecimals: 0,
       unitLabelTr: `1 ${base} / Lot`,
       defaultMarginLeverage: 3,
-      microPresets: [5, 10, 20, 30, 50],
+      microPresets: [1, 5, 10, 25, 50],
       standardGridLeft: [100, 200, 300, 400, 500],
       standardGridRight: [600, 700, 800, 900, 1000],
     };
@@ -187,13 +187,13 @@ export function getLotSpec(rawSymbol: string): LotSpec {
     contractSize: 100000,
     minLot: 0.01,
     step: 0.01,
-    microMinLot: 0.01,
-    microStep: 0.01,
+    microMinLot: 0.001,
+    microStep: 0.001,
     maxLot: 100,
     lotDecimals: 2,
     unitLabelTr: `100,000 ${baseCcy} / Lot`,
     defaultMarginLeverage: 200,
-    microPresets: [0.01, 0.02, 0.03, 0.04, 0.05],
+    microPresets: [0.001, 0.005, 0.01, 0.02, 0.05],
     standardGridLeft: [0.1, 0.2, 0.3, 0.4, 0.5],
     standardGridRight: [0.6, 0.7, 0.8, 0.9, 1.0],
   };
@@ -207,7 +207,10 @@ export function normalizeLot(rawSymbol: string, rawLot: number, allowMicroSim = 
   const clamped = Math.max(minL, Math.min(spec.maxLot, rawLot));
   const steps = Math.round(clamped / st);
   const snapped = Math.max(minL, steps * st);
-  const dec = Math.max(spec.lotDecimals, st < 0.001 ? 4 : st < 0.01 ? 3 : st < 1 ? 2 : 0);
+  const dec = Math.max(
+    spec.lotDecimals,
+    st < 0.0001 ? 5 : st < 0.001 ? 4 : st < 0.01 ? 3 : st < 0.1 ? 2 : st < 1 ? 1 : 0
+  );
   return Number(snapped.toFixed(dec));
 }
 
@@ -327,7 +330,7 @@ export function computeSafeLotForBalance(
   mt5MarginLeverage = 200
 ): number {
   const spec = getLotSpec(rawSymbol);
-  const safeBal = Math.max(10, balanceUsd || 100);
+  const safeBal = Math.max(1, balanceUsd || 100);
   const ep = Math.max(entryPrice, 1e-9);
   const slDist = Math.max(Math.abs(ep - stopLoss), ep * 0.0012);
   const unitVal = Math.max(usdPerPriceUnitPerLot(spec.symbol, ep), 1e-9);
@@ -405,7 +408,7 @@ export function computeLiveLotOrderMetrics(params: {
   const feeToTp1Pct = grossTp1Usd > 0 ? Number(Math.min(99.9, (estFeeUsd / grossTp1Usd) * 100).toFixed(1)) : 0;
 
   // Liquidation / Stop-out price
-  const safeBal = Math.max(10, params.balanceUsd || 100);
+  const safeBal = Math.max(1, params.balanceUsd || 100);
   const isoLossCap = Math.max(0.05, marginUsedUsd * 0.85);
   const acctLossCap = Math.max(0.05, safeBal - marginUsedUsd * 0.5);
   const maxLossBeforeStopout =
@@ -436,7 +439,7 @@ export function formatLotLabel(rawSymbol: string, quantityOrLot: number | undefi
   const spec = getLotSpec(rawSymbol);
   const val = Number(quantityOrLot ?? 0);
   if (!Number.isFinite(val) || val <= 0) return `${spec.minLot.toFixed(spec.lotDecimals)} Lot`;
-  const dec = val < 0.001 ? 4 : val < 0.01 ? 3 : spec.lotDecimals;
+  const dec = val < 0.0001 ? 5 : val < 0.001 ? 4 : val < 0.01 ? 3 : val < 1 && spec.lotDecimals === 0 ? 1 : spec.lotDecimals;
   return `${Number(val.toFixed(dec))} Lot`;
 }
 
@@ -493,7 +496,7 @@ export function evaluatePreTradeDangers(input: {
   const warnings: PreTradeDangerItem[] = [];
   if (input.entryPrice <= 0) return warnings;
 
-  const safeBal = Math.max(10, input.balanceUsd || 100);
+  const safeBal = Math.max(1, input.balanceUsd || 100);
   const freeMargin = Math.max(0, safeBal - (input.usedMarginUsd ?? 0));
   const tel = computeLiveLotOrderMetrics({
     symbol: input.symbol,
@@ -514,14 +517,14 @@ export function evaluatePreTradeDangers(input: {
     ((input.selectedSide === "BUY" && input.stopLoss <= tel.estLiqPrice) ||
       (input.selectedSide === "SELL" && input.stopLoss >= tel.estLiqPrice));
   const highRiskUsd = tel.riskUsd > safeBal * 0.05;
-  const highMarginUse = tel.marginUsedUsd > Math.max(freeMargin * 0.6, 1) || tel.marginUsedUsd > safeBal * 0.75;
+  const highMarginUse = tel.marginUsedUsd > Math.max(freeMargin * 0.6, 0.5) || tel.marginUsedUsd > safeBal * 0.75;
 
   if (slBeyondLiq || highRiskUsd || highMarginUse) {
     const safeLot = computeSafeLotForBalance(
       input.symbol,
       input.entryPrice,
       input.stopLoss,
-      Math.max(10, freeMargin > 0 ? freeMargin : safeBal),
+      Math.max(1, freeMargin > 0 ? freeMargin : safeBal),
       input.cryptoLeverage ?? 3,
       input.mt5MarginLeverage ?? 200
     );

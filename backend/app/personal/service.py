@@ -1174,7 +1174,11 @@ def _build_personal_ai_insight(
         news_score = round(max(0.0, min(100.0, 50.0 + dir_sent * 50.0)), 1)
     if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
         news_score = min(news_score, 25.0)
-    if tick.status in ("DELAYED", "DISCONNECTED", "STALE"):
+    is_feed_truly_delayed = bool(
+        tick.status in ("DISCONNECTED", "STALE")
+        or (tick.status == "DELAYED" and (tick.is_fallback or int(getattr(tick, "tick_age_ms", 0) or 0) > 45000))
+    )
+    if is_feed_truly_delayed:
         news_score = min(news_score, 35.0)
 
     # Pillar 4: Real Cost, Crypto Fee/Slippage & Spread Erosion Gate against TP1 (15%)
@@ -1355,9 +1359,9 @@ class PersonalWorkspaceService:
             base["default_timeframe"] = "5m"
         base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
         base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
-        base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 10.0, 1000000.0, 100.0), 2)
+        base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 1.0, 1000000.0, 100.0), 2)
         base["paper_starting_balance_usd"] = round(
-            _clamp_float(base.get("paper_starting_balance_usd"), 10.0, 1000000.0, base["order_budget_usd"]), 2
+            _clamp_float(base.get("paper_starting_balance_usd"), 1.0, 1000000.0, base["order_budget_usd"]), 2
         )
         base["ai_support_enabled"] = bool(base.get("ai_support_enabled", False))
         base["ai_filter_in_autonomous"] = bool(base.get("ai_filter_in_autonomous", False))
@@ -1521,7 +1525,7 @@ class PersonalWorkspaceService:
         target_bal = new_balance_usd if new_balance_usd is not None else float(
             (await self.get_config()).get("paper_starting_balance_usd") or 100.0
         )
-        clean_bal = round(_clamp_float(target_bal, 10.0, 1000000.0, 100.0), 2)
+        clean_bal = round(_clamp_float(target_bal, 1.0, 1000000.0, 100.0), 2)
         await self.update_config(
             {
                 "paper_starting_balance_usd": clean_bal,
@@ -1923,9 +1927,9 @@ class PersonalWorkspaceService:
             else max(0.1, min(2.0, float(cfg.get("risk_pct", 0.5))))
         )
         equity_basis = (
-            max(10.0, float(budget_usd))
+            max(1.0, float(budget_usd))
             if (budget_usd is not None and budget_usd > 0)
-            else max(10.0, float(cfg.get("order_budget_usd", 100.0)))
+            else max(1.0, float(cfg.get("order_budget_usd", 100.0)))
         )
         if lot_size is not None and float(lot_size) > 0:
             qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)

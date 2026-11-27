@@ -202,7 +202,7 @@ function emptyDraft(scope: AccountScope): AccountUpsertPayload {
     custom_symbols: scope === "PERSONAL" ? ["XAUUSD", "ETH/USDT", "BTC/USDT"] : [],
     focus_pairs_only: true,
     budget_mode: "FIXED_USD",
-    budget_value: 1500,
+    budget_value: 100,
     risk_mode: "RISK_PCT",
     risk_value: 1.0,
     max_leverage: 5,
@@ -213,7 +213,7 @@ function emptyDraft(scope: AccountScope): AccountUpsertPayload {
     block_same_direction_duplicate: true,
     block_quarantined_pairs: true,
     news_shield_enabled: true,
-    wallet_balance_usd: 10000,
+    wallet_balance_usd: 100,
   };
 }
 
@@ -264,6 +264,30 @@ export function AccountAutonomyConfigPanel({
   const [liveOrderGuard, setLiveOrderGuard] = useState<LiveOrderGuardStatus | null>(null);
   const [selectedId, setSelectedId] = useState<string | "NEW">("NEW");
   const [draft, setDraft] = useState<AccountUpsertPayload>(() => emptyDraft(scope));
+  const [walletBalText, setWalletBalText] = useState<string>("100");
+  const [walletBalFocused, setWalletBalFocused] = useState<boolean>(false);
+  const [budgetValText, setBudgetValText] = useState<string>("100");
+  const [budgetValFocused, setBudgetValFocused] = useState<boolean>(false);
+  const [fixedMarginText, setFixedMarginText] = useState<string>("10");
+  const [fixedMarginFocused, setFixedMarginFocused] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!walletBalFocused) {
+      setWalletBalText(String(draft.wallet_balance_usd ?? 100));
+    }
+  }, [draft.wallet_balance_usd, walletBalFocused]);
+
+  useEffect(() => {
+    if (!budgetValFocused) {
+      setBudgetValText(String(draft.budget_value ?? 100));
+    }
+  }, [draft.budget_value, budgetValFocused]);
+
+  useEffect(() => {
+    if (!fixedMarginFocused && draft.risk_mode === "FIXED_MARGIN_USD") {
+      setFixedMarginText(String(draft.risk_value ?? 10));
+    }
+  }, [draft.risk_mode, draft.risk_value, fixedMarginFocused]);
   const [accordions, setAccordions] = useState<AccordionMap>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -818,22 +842,53 @@ export function AccountAutonomyConfigPanel({
                   </label>
                 </>
               ) : draft.exchange === "PAPER" ? (
-                <label className="space-y-1">
-                  <span className="text-[11px] text-muted block">Sanal Cüzdan Bakiyesi ($)</span>
-                  <input
-                    type="number"
-                    min={100}
-                    step={100}
-                    value={draft.wallet_balance_usd ?? 100000}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        wallet_balance_usd: Math.max(100, Number(e.target.value) || 1000),
-                      }))
-                    }
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#0B0F17] border border-[#1E2636] text-ink font-mono focus:border-gold/60 outline-none"
-                  />
-                </label>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-muted block">Sanal Cüzdan Bakiyesi ($1+)</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={walletBalText}
+                      onFocus={() => setWalletBalFocused(true)}
+                      onChange={(e) => {
+                        const txt = e.target.value.replace(",", ".");
+                        setWalletBalText(txt);
+                        const p = Number(txt);
+                        if (txt.trim() !== "" && Number.isFinite(p) && p >= 1) {
+                          setDraft((d) => ({ ...d, wallet_balance_usd: p }));
+                        }
+                      }}
+                      onBlur={() => {
+                        setWalletBalFocused(false);
+                        const p = Number(walletBalText);
+                        const clean =
+                          Number.isFinite(p) && walletBalText.trim() !== ""
+                            ? Math.max(1, Number(p.toFixed(2)))
+                            : 1;
+                        setWalletBalText(String(clean));
+                        setDraft((d) => ({ ...d, wallet_balance_usd: clean }));
+                      }}
+                      className="w-28 h-9 px-2.5 rounded-lg bg-[#0B0F17] border border-[#1E2636] text-ink font-mono focus:border-gold/60 outline-none"
+                    />
+                    {[10, 25, 50, 100].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => {
+                          setWalletBalText(String(v));
+                          setDraft((d) => ({ ...d, wallet_balance_usd: v }));
+                        }}
+                        className={`h-8 px-2.5 rounded-lg border font-mono text-[11px] transition-colors ${
+                          draft.wallet_balance_usd === v
+                            ? "bg-[#151C26] border-gold text-gold font-bold"
+                            : "bg-panel border-[#1E2636] text-muted hover:text-ink"
+                        }`}
+                      >
+                        ${v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
                 <>
                   <label className="space-y-1">
@@ -1077,12 +1132,18 @@ export function AccountAutonomyConfigPanel({
                   <button
                     type="button"
                     data-testid="budget-mode-fixed"
-                    onClick={() => setDraft((d) => ({ ...d, budget_mode: "FIXED_USD", budget_value: 1500 }))}
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        budget_mode: "FIXED_USD",
+                        budget_value: d.budget_mode === "FIXED_USD" ? d.budget_value : 100,
+                      }))
+                    }
                     className={`h-7 px-2.5 rounded-md whitespace-nowrap shrink-0 transition-colors ${
                       draft.budget_mode === "FIXED_USD" ? "bg-[#151C26] text-gold font-bold" : "text-muted hover:text-ink"
                     }`}
                   >
-                    Sabit ($)
+                    Sabit ($1+)
                   </button>
                   <button
                     type="button"
@@ -1099,24 +1160,38 @@ export function AccountAutonomyConfigPanel({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <input
-                  type="number"
-                  min={1}
-                  max={draft.budget_mode === "BALANCE_PCT" ? 100 : undefined}
-                  step={draft.budget_mode === "BALANCE_PCT" ? 5 : 100}
-                  value={draft.budget_value}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      budget_value: Math.max(1, Number(e.target.value) || 1),
-                    }))
-                  }
+                  type="text"
+                  inputMode="decimal"
+                  data-testid="autonomy-budget-input"
+                  value={budgetValText}
+                  onFocus={() => setBudgetValFocused(true)}
+                  onChange={(e) => {
+                    const txt = e.target.value.replace(",", ".");
+                    setBudgetValText(txt);
+                    const p = Number(txt);
+                    if (txt.trim() !== "" && Number.isFinite(p) && p >= 1) {
+                      const capped = draft.budget_mode === "BALANCE_PCT" ? Math.min(100, p) : p;
+                      setDraft((d) => ({ ...d, budget_value: capped }));
+                    }
+                  }}
+                  onBlur={() => {
+                    setBudgetValFocused(false);
+                    const p = Number(budgetValText);
+                    const rawClean = Number.isFinite(p) && budgetValText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                    const clean = draft.budget_mode === "BALANCE_PCT" ? Math.min(100, rawClean) : rawClean;
+                    setBudgetValText(String(clean));
+                    setDraft((d) => ({ ...d, budget_value: clean }));
+                  }}
                   className="w-28 h-8 px-2.5 rounded-lg bg-panel border border-[#1E2636] font-mono text-xs text-ink outline-none focus:border-gold/60"
                 />
-                {(draft.budget_mode === "FIXED_USD" ? [500, 1000, 2500, 5000] : [25, 50, 100]).map((v) => (
+                {(draft.budget_mode === "FIXED_USD" ? [10, 25, 50, 100, 500, 1000] : [25, 50, 100]).map((v) => (
                   <button
                     key={v}
                     type="button"
-                    onClick={() => setDraft((d) => ({ ...d, budget_value: v }))}
+                    onClick={() => {
+                      setBudgetValText(String(v));
+                      setDraft((d) => ({ ...d, budget_value: v }));
+                    }}
                     className={`h-8 px-2.5 rounded-lg border font-mono text-[11px] whitespace-nowrap transition-colors ${
                       draft.budget_value === v
                         ? "bg-[#151C26] border-gold text-gold font-bold"
@@ -1149,9 +1224,11 @@ export function AccountAutonomyConfigPanel({
                 ))}
                 <button
                   type="button"
-                  onClick={() =>
-                    setDraft((d) => ({ ...d, risk_mode: "FIXED_MARGIN_USD", risk_value: 100 }))
-                  }
+                  onClick={() => {
+                    const nextVal = draft.risk_mode === "FIXED_MARGIN_USD" ? draft.risk_value : 10;
+                    setFixedMarginText(String(nextVal));
+                    setDraft((d) => ({ ...d, risk_mode: "FIXED_MARGIN_USD", risk_value: nextVal }));
+                  }}
                   className={`h-7 px-2.5 rounded-lg border font-mono text-[11px] whitespace-nowrap transition-colors ${
                     draft.risk_mode === "FIXED_MARGIN_USD"
                       ? "bg-[#151C26] border-gold text-gold font-bold"
@@ -1162,17 +1239,29 @@ export function AccountAutonomyConfigPanel({
                 </button>
                 {draft.risk_mode === "FIXED_MARGIN_USD" && (
                   <input
-                    type="number"
-                    min={10}
-                    step={25}
-                    value={draft.risk_value}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        risk_value: Math.max(10, Number(e.target.value) || 10),
-                      }))
-                    }
-                    className="w-20 h-7 px-2 rounded-lg bg-panel border border-[#1E2636] font-mono text-[11px] text-ink"
+                    type="text"
+                    inputMode="decimal"
+                    value={fixedMarginText}
+                    onFocus={() => setFixedMarginFocused(true)}
+                    onChange={(e) => {
+                      const txt = e.target.value.replace(",", ".");
+                      setFixedMarginText(txt);
+                      const p = Number(txt);
+                      if (txt.trim() !== "" && Number.isFinite(p) && p >= 1) {
+                        setDraft((d) => ({ ...d, risk_value: p }));
+                      }
+                    }}
+                    onBlur={() => {
+                      setFixedMarginFocused(false);
+                      const p = Number(fixedMarginText);
+                      const clean =
+                        Number.isFinite(p) && fixedMarginText.trim() !== ""
+                          ? Math.max(1, Number(p.toFixed(2)))
+                          : 1;
+                      setFixedMarginText(String(clean));
+                      setDraft((d) => ({ ...d, risk_value: clean }));
+                    }}
+                    className="w-20 h-7 px-2 rounded-lg bg-panel border border-[#1E2636] font-mono text-[11px] text-ink outline-none focus:border-gold/60"
                   />
                 )}
               </div>

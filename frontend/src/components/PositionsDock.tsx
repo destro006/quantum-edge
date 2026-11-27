@@ -296,7 +296,7 @@ export function PositionsDock() {
   );
   const [sizeMode] = useSizeDisplayMode();
   const [editSimBal, setEditSimBal] = useState(false);
-  const [simBalInput, setSimBalInput] = useState<number>(100);
+  const [simBalText, setSimBalText] = useState<string>("100");
   const distressAlertedRef = useRef<Set<string>>(new Set());
   const [tab, setTab] = useState<"open" | "history">("open");
   const [compactViewport, setCompactViewport] = useState<boolean>(false);
@@ -516,17 +516,24 @@ export function PositionsDock() {
                 {editSimBal ? (
                   <>
                     <input
-                      type="number"
-                      min={10}
-                      step={10}
-                      value={simBalInput}
-                      onChange={(e) => setSimBalInput(Math.max(10, Number(e.target.value) || 100))}
-                      className="w-16 h-5 px-1 rounded bg-elevated border border-gold/50 text-ink text-[10px]"
+                      type="text"
+                      inputMode="decimal"
+                      value={simBalText}
+                      onChange={(e) => setSimBalText(e.target.value.replace(",", "."))}
+                      onBlur={() => {
+                        const p = Number(simBalText);
+                        const clean = Number.isFinite(p) && simBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setSimBalText(String(clean));
+                      }}
+                      className="w-16 h-5 px-1 rounded bg-elevated border border-gold/50 text-ink text-[10px] outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        void resetPaperAccount(simBalInput);
+                        const p = Number(simBalText);
+                        const clean = Number.isFinite(p) && simBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                        setSimBalText(String(clean));
+                        void resetPaperAccount(clean);
                         setEditSimBal(false);
                       }}
                       className="px-1.5 py-0.5 rounded bg-gold/20 text-gold text-[10px] font-sans font-semibold"
@@ -539,7 +546,7 @@ export function PositionsDock() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSimBalInput(execution?.balance?.starting_equity ?? 100);
+                        setSimBalText(String(execution?.balance?.starting_equity ?? 100));
                         setEditSimBal(true);
                       }}
                       className="text-[10px] text-gold hover:underline font-sans"

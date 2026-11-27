@@ -221,9 +221,13 @@ class MarketDataFeed:
         now = time.time()
         age = max(0.0, now - q.quote_ts)
         recv_age = max(0.0, now - q.received_ts) if q.received_ts > 0 else age
-        # For live HTTP-polled Spot/MT5 feeds, interbank quote_ts only changes when mid-price moves;
+        # For live WS/HTTP-polled Spot/MT5 feeds, interbank quote_ts only changes when mid-price moves;
         # treat recently polled quotes (recv_age <= max_age and quote_ts within active 5m window) as LIVE.
-        eff_age = min(age, recv_age) if (not q.is_fallback and q.provider in ("spot", "mt5") and age <= 300.0) else age
+        eff_age = (
+            min(age, recv_age)
+            if (not q.is_fallback and q.provider in ("spot", "mt5", "binance") and age <= 300.0)
+            else age
+        )
         if self.owner.get(symbol) != q.provider:
             return "DISCONNECTED", eff_age
         health = self.providers()[q.provider].health

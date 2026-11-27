@@ -123,29 +123,32 @@ export function PersonalFoldableHub({
   const lotSpec = getLotSpec(symbol);
   const [hubTab, setHubTab] = useState<FoldableHubTab>("trade");
   const [budgetUsd, setBudgetUsd] = useState<number>(
-    paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100
+    config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100
   );
   const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 1.0);
   const [leverage, setLeverage] = useState<number>(config.max_leverage || 3);
   const [activeSide, setActiveSide] = useState<"BUY" | "SELL">("BUY");
-  const [paperBalInput, setPaperBalInput] = useState<number>(
-    paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
+  const [paperBalText, setPaperBalText] = useState<string>(
+    String(paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100)
   );
+  const [paperBalFocused, setPaperBalFocused] = useState<boolean>(false);
   const [pairSearch, setPairSearch] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [cooldownMin, setCooldownMin] = useState<number>(45);
 
   useEffect(() => {
-    setBudgetUsd(paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100);
+    setBudgetUsd(config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100);
     setRiskPct(config.risk_pct || 1.0);
     setLeverage(config.max_leverage || 3);
-  }, [paperSummary?.current_balance_usd, config.order_budget_usd, config.risk_pct, config.max_leverage]);
+  }, [config.order_budget_usd, config.risk_pct, config.max_leverage, paperSummary?.current_balance_usd]);
 
   useEffect(() => {
-    setPaperBalInput(
-      paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
-    );
-  }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd]);
+    if (!paperBalFocused) {
+      setPaperBalText(
+        String(paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100)
+      );
+    }
+  }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd, paperBalFocused]);
 
   useEffect(() => {
     try {
@@ -219,8 +222,9 @@ export function PersonalFoldableHub({
     [activeSide, levels, effectiveEntry, dec, latestAtr]
   );
 
-  const accountBalance =
-    paperSummary?.equity_usd ?? paperSummary?.current_balance_usd ?? budgetUsd ?? 100;
+  const simAccountEquity =
+    paperSummary?.equity_usd ?? paperSummary?.current_balance_usd ?? config.paper_starting_balance_usd ?? 100;
+  const accountBalance = Math.max(1, budgetUsd || simAccountEquity || 100);
   const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
 
   const metrics = useMemo(
@@ -377,7 +381,7 @@ export function PersonalFoldableHub({
                 <span className="inline-flex items-center gap-1 text-muted">
                   <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
                   <span>Simülasyon:</span>
-                  <strong className="font-mono text-ink">${accountBalance.toFixed(2)}</strong>
+                  <strong className="font-mono text-ink">${simAccountEquity.toFixed(2)}</strong>
                 </span>
                 <div className="flex items-center gap-1">
                   <button
@@ -389,7 +393,10 @@ export function PersonalFoldableHub({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onResetPaper(100)}
+                    onClick={() => {
+                      setBudgetUsd(100);
+                      onResetPaper(100);
+                    }}
                     className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
                   >
                     <RotateCcw className="w-2.5 h-2.5" />
@@ -493,13 +500,17 @@ export function PersonalFoldableHub({
               lotSize={lotSize}
               entryPrice={effectiveEntry}
               stopLoss={activeNormLevels.sl}
-              budgetUsd={accountBalance}
+              budgetUsd={budgetUsd}
               riskPct={riskPct}
               cryptoLeverage={leverage}
               mt5MarginLeverage={mt5MarginLeverage}
               compact
               onLotChange={onLotChange}
               onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
+              onBudgetCommit={(committedBal) => {
+                setBudgetUsd(committedBal);
+                onUpdateConfig({ order_budget_usd: committedBal });
+              }}
               onRiskPctChange={(nextPct) => setRiskPct(nextPct)}
               onCryptoLeverageChange={(nextLev) => setLeverage(nextLev)}
               onMt5MarginLeverageChange={onMt5MarginLeverageChange}
@@ -1050,26 +1061,54 @@ export function PersonalFoldableHub({
               </div>
             </div>
 
-            {/* Paper Balance Configurator & Reset ($100 default) */}
+            {/* Paper Balance Configurator & Reset ($100 default, $1+ micro unlock) */}
             <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-gold">Simülasyon Bakiyesi &amp; Sıfırlama</span>
+                <span className="font-semibold text-gold">Simülasyon Bakiyesi ($1+) &amp; Sıfırlama</span>
                 <span className="font-mono font-bold text-ink">
-                  ${(paperSummary?.current_balance_usd ?? paperBalInput).toFixed(2)}
+                  ${(paperSummary?.current_balance_usd ?? simAccountEquity).toFixed(2)}
                 </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {[10, 25, 50, 100].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setPaperBalText(String(chip));
+                      setBudgetUsd(chip);
+                      onResetPaper(chip);
+                    }}
+                    className="h-6 rounded border border-[#222D40] bg-[#080B0F] hover:border-gold/60 font-mono text-[10px] text-ink"
+                  >
+                    ${chip}
+                  </button>
+                ))}
               </div>
               <div className="flex items-center gap-1.5">
                 <input
-                  type="number"
-                  min={10}
-                  step={10}
-                  value={paperBalInput}
-                  onChange={(e) => setPaperBalInput(Math.max(10, Number(e.target.value) || 100))}
-                  className="flex-1 h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
+                  type="text"
+                  inputMode="decimal"
+                  value={paperBalText}
+                  onFocus={() => setPaperBalFocused(true)}
+                  onChange={(e) => setPaperBalText(e.target.value.replace(",", "."))}
+                  onBlur={() => {
+                    setPaperBalFocused(false);
+                    const p = Number(paperBalText);
+                    const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                    setPaperBalText(String(clean));
+                  }}
+                  className="flex-1 h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] focus:border-gold font-mono text-xs text-ink outline-none"
                 />
                 <button
                   type="button"
-                  onClick={() => onResetPaper(paperBalInput)}
+                  onClick={() => {
+                    const p = Number(paperBalText);
+                    const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
+                    setPaperBalText(String(clean));
+                    setBudgetUsd(clean);
+                    onResetPaper(clean);
+                  }}
                   className="h-8 px-2.5 rounded-lg bg-short/15 hover:bg-short/25 border border-short/45 text-short text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />

@@ -414,7 +414,7 @@ class CapabilityIntrospector:
                 "execution_mode": pers_cfg.get("execution_mode", "PAPER"),
                 "risk_pct": pers_cfg.get("risk_pct", 0.5),
                 "max_leverage": pers_cfg.get("max_leverage", 3),
-                "order_budget_usd": pers_cfg.get("order_budget_usd", 1000.0),
+                "order_budget_usd": pers_cfg.get("order_budget_usd", 100.0),
                 "ai_support_enabled": bool(pers_cfg.get("ai_support_enabled", False)),
                 "ai_filter_in_autonomous": bool(pers_cfg.get("ai_filter_in_autonomous", False)),
                 "active_indicators": active_inds,

@@ -25,7 +25,7 @@ class CredentialsInput(BaseModel):
     mt5_password: Optional[str] = None
     mt5_server: Optional[str] = None
     sandbox: Optional[bool] = None
-    wallet_balance_usd: Optional[float] = None
+    wallet_balance_usd: Optional[float] = Field(default=None, ge=1.0)
 
 
 class AccountUpsertPayload(BaseModel):
@@ -42,7 +42,7 @@ class AccountUpsertPayload(BaseModel):
     custom_symbols: list[str] = Field(default_factory=list)
     focus_pairs_only: bool = True
     budget_mode: Literal["FIXED_USD", "BALANCE_PCT"] = "FIXED_USD"
-    budget_value: float = Field(default=1000.0, ge=1.0)
+    budget_value: float = Field(default=100.0, ge=1.0)
     risk_mode: Literal["RISK_PCT", "FIXED_MARGIN_USD"] = "RISK_PCT"
     risk_value: float = Field(default=1.0, ge=0.1)
     max_leverage: Optional[float] = Field(default=None, ge=1.0, le=20.0)
@@ -53,7 +53,7 @@ class AccountUpsertPayload(BaseModel):
     block_same_direction_duplicate: bool = True
     block_quarantined_pairs: bool = True
     news_shield_enabled: bool = True
-    wallet_balance_usd: Optional[float] = None
+    wallet_balance_usd: Optional[float] = Field(default=None, ge=1.0)
 
 
 class ToggleAutonomyPayload(BaseModel):
