@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS pair_rule_profiles (
     regime TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1,
     is_champion INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
     payload_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (symbol, style, regime)
@@ -109,6 +110,7 @@ CREATE TABLE IF NOT EXISTS trade_lessons (
     roe_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     mfe_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     mae_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    atr_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     adx DOUBLE PRECISION NOT NULL DEFAULT 20.0,
     chop DOUBLE PRECISION NOT NULL DEFAULT 50.0,
     ewo DOUBLE PRECISION NOT NULL DEFAULT 0.0,
@@ -261,6 +263,7 @@ CREATE TABLE IF NOT EXISTS pair_rule_profiles (
     regime TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1,
     is_champion INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
     payload_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (symbol, style, regime)
@@ -278,6 +281,7 @@ CREATE TABLE IF NOT EXISTS trade_lessons (
     roe_pct REAL NOT NULL DEFAULT 0.0,
     mfe_r REAL NOT NULL DEFAULT 0.0,
     mae_r REAL NOT NULL DEFAULT 0.0,
+    atr_ratio REAL NOT NULL DEFAULT 1.0,
     adx REAL NOT NULL DEFAULT 20.0,
     chop REAL NOT NULL DEFAULT 50.0,
     ewo REAL NOT NULL DEFAULT 0.0,
@@ -476,6 +480,12 @@ class BrainStorage:
         async with self._pool.acquire() as conn:
             await conn.execute(PG_DDL)
             await conn.execute(
+                "ALTER TABLE pair_rule_profiles ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ACTIVE';"
+            )
+            await conn.execute(
+                "ALTER TABLE trade_lessons ADD COLUMN IF NOT EXISTS atr_ratio DOUBLE PRECISION NOT NULL DEFAULT 1.0;"
+            )
+            await conn.execute(
                 "ALTER TABLE trade_lessons ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY';"
             )
             await conn.execute(
@@ -492,14 +502,24 @@ class BrainStorage:
                 END
                 WHERE trade_source IS NULL OR trade_source = '' OR (
                     trade_source = 'HISTORICAL_REPLAY'
-                    AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
+                    AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'CLEAN_WF_REPLAY', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
                 )
                 """
             )
 
     async def _run_sqlite_migrations(self, conn: aiosqlite.Connection) -> None:
+        cur_p = await conn.execute("PRAGMA table_info(pair_rule_profiles);")
+        p_cols = {str(r[1]) for r in await cur_p.fetchall()}
+        if "status" not in p_cols:
+            await conn.execute(
+                "ALTER TABLE pair_rule_profiles ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE';"
+            )
         cur = await conn.execute("PRAGMA table_info(trade_lessons);")
         cols = {str(r[1]) for r in await cur.fetchall()}
+        if "atr_ratio" not in cols:
+            await conn.execute(
+                "ALTER TABLE trade_lessons ADD COLUMN atr_ratio REAL NOT NULL DEFAULT 1.0;"
+            )
         if "trade_source" not in cols:
             await conn.execute(
                 "ALTER TABLE trade_lessons ADD COLUMN trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY';"
@@ -515,7 +535,7 @@ class BrainStorage:
             END
             WHERE trade_source IS NULL OR trade_source = '' OR (
                 trade_source = 'HISTORICAL_REPLAY'
-                AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
+                AND UPPER(source) NOT IN ('', 'REPLAY', 'REAL_CANDLE_SEED', 'CLEAN_WF_REPLAY', 'HISTORICAL_REPLAY', 'WALK_FORWARD', 'BLIND_3D_SCALP')
             )
             """
         )
@@ -730,20 +750,23 @@ class BrainStorage:
         version: int,
         payload: dict[str, Any],
         is_champion: bool = True,
+        status: str = "ACTIVE",
     ) -> None:
         t0 = time.perf_counter()
         now_iso = _now_iso()
         p_json = fast_dumps_str(payload)
         champ_int = 1 if is_champion else 0
+        eff_status = str(status or ("ACTIVE" if is_champion else "ARCHIVED_INVALID"))
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
                     """
-                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, payload_json, updated_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, status, payload_json, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     ON CONFLICT (symbol, style, regime) DO UPDATE SET
                         version = EXCLUDED.version,
                         is_champion = EXCLUDED.is_champion,
+                        status = EXCLUDED.status,
                         payload_json = EXCLUDED.payload_json,
                         updated_at = EXCLUDED.updated_at
                     """,
@@ -752,6 +775,7 @@ class BrainStorage:
                     regime,
                     int(version),
                     champ_int,
+                    eff_status,
                     p_json,
                     now_iso,
                 )
@@ -760,20 +784,72 @@ class BrainStorage:
             try:
                 await conn.execute(
                     """
-                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, payload_json, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, status, payload_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(symbol, style, regime) DO UPDATE SET
                         version = excluded.version,
                         is_champion = excluded.is_champion,
+                        status = excluded.status,
                         payload_json = excluded.payload_json,
                         updated_at = excluded.updated_at
                     """,
-                    (symbol, style, regime, int(version), champ_int, p_json, now_iso),
+                    (symbol, style, regime, int(version), champ_int, eff_status, p_json, now_iso),
                 )
                 await conn.commit()
             finally:
                 await conn.close()
         self.last_save_ms = (time.perf_counter() - t0) * 1000.0
+
+    async def demote_pair_profile(
+        self,
+        symbol: str,
+        style: str | None = None,
+        regime: str | None = None,
+        status: str = "ARCHIVED_INVALID",
+    ) -> int:
+        now_iso = _now_iso()
+        clauses = ["symbol = ?"]
+        params: list[Any] = [status, now_iso, symbol]
+        if style is not None:
+            clauses.append("style = ?")
+            params.append(style)
+        if regime is not None:
+            clauses.append("regime = ?")
+            params.append(regime)
+        where_sql = " AND ".join(clauses)
+
+        if self._pool is not None:
+            pg_clauses = ["symbol = $3"]
+            pg_params: list[Any] = [status, now_iso, symbol]
+            idx = 4
+            if style is not None:
+                pg_clauses.append(f"style = ${idx}")
+                pg_params.append(style)
+                idx += 1
+            if regime is not None:
+                pg_clauses.append(f"regime = ${idx}")
+                pg_params.append(regime)
+            pg_where = " AND ".join(pg_clauses)
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(
+                    f"UPDATE pair_rule_profiles SET is_champion = 0, status = $1, updated_at = $2 WHERE {pg_where}",
+                    *pg_params,
+                )
+                try:
+                    return int(str(res).split()[-1])
+                except Exception:
+                    return 0
+
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                f"UPDATE pair_rule_profiles SET is_champion = 0, status = ?, updated_at = ? WHERE {where_sql}",
+                tuple(params),
+            )
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
+        finally:
+            await conn.close()
 
     async def load_pair_profiles(self) -> list[dict[str, Any]]:
         if self._pool is not None:
@@ -786,6 +862,7 @@ class BrainStorage:
                         "regime": r["regime"],
                         "version": int(r["version"]),
                         "is_champion": bool(r["is_champion"]),
+                        "status": str(r.get("status") or ("ACTIVE" if r["is_champion"] else "ARCHIVED_INVALID")),
                         "updated_at": str(r["updated_at"]),
                         "profile": json.loads(r["payload_json"]),
                     }
@@ -795,18 +872,23 @@ class BrainStorage:
         try:
             cur = await conn.execute("SELECT * FROM pair_rule_profiles ORDER BY updated_at DESC")
             rows = await cur.fetchall()
-            return [
-                {
-                    "symbol": r["symbol"],
-                    "style": r["style"],
-                    "regime": r["regime"],
-                    "version": int(r["version"]),
-                    "is_champion": bool(r["is_champion"]),
-                    "updated_at": str(r["updated_at"]),
-                    "profile": json.loads(r["payload_json"]),
-                }
-                for r in rows
-            ]
+            out = []
+            for r in rows:
+                keys = set(r.keys())
+                st_val = str(r["status"]) if "status" in keys and r["status"] else ("ACTIVE" if r["is_champion"] else "ARCHIVED_INVALID")
+                out.append(
+                    {
+                        "symbol": r["symbol"],
+                        "style": r["style"],
+                        "regime": r["regime"],
+                        "version": int(r["version"]),
+                        "is_champion": bool(r["is_champion"]),
+                        "status": st_val,
+                        "updated_at": str(r["updated_at"]),
+                        "profile": json.loads(r["payload_json"]),
+                    }
+                )
+            return out
         finally:
             await conn.close()
 
@@ -832,6 +914,7 @@ class BrainStorage:
                     float(lsn.get("roe_pct", 0.0)),
                     float(lsn.get("mfe_r", 0.0)),
                     float(lsn.get("mae_r", 0.0)),
+                    float(lsn.get("atr_ratio", 1.0)),
                     float(lsn.get("adx", 20.0)),
                     float(lsn.get("chop", 50.0)),
                     float(lsn.get("ewo", 0.0)),
@@ -855,9 +938,9 @@ class BrainStorage:
                     """
                     INSERT INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
-                        mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
+                        mfe_r, mae_r, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
                         news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
-                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     tuples,
@@ -869,9 +952,9 @@ class BrainStorage:
                     """
                     INSERT OR IGNORE INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
-                        mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
+                        mfe_r, mae_r, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
                         news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     tuples,
                 )
@@ -910,6 +993,19 @@ class BrainStorage:
                 d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
                 out.append(d)
             return out
+        finally:
+            await conn.close()
+
+    async def count_total_lessons(self) -> int:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                val = await conn.fetchval("SELECT COUNT(*) FROM trade_lessons")
+                return int(val or 0)
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT COUNT(*) FROM trade_lessons")
+            row = await cur.fetchone()
+            return int(row[0] or 0) if row else 0
         finally:
             await conn.close()
 
@@ -1155,6 +1251,7 @@ class BrainStorage:
                 version=int(p.get("version", 1)),
                 payload=p.get("profile") or p,
                 is_champion=bool(p.get("is_champion", True)),
+                status=str(p.get("status", "ACTIVE" if p.get("is_champion", True) else "ARCHIVED_INVALID")),
             )
             profiles_count += 1
         lessons = payload.get("trade_lessons", [])
@@ -1289,13 +1386,16 @@ class BrainStorage:
                 )
 
             for r in prof_rows:
+                keys = set(r.keys())
+                st_val = str(r["status"]) if "status" in keys and r["status"] else ("ACTIVE" if r["is_champion"] else "ARCHIVED_INVALID")
                 await pg.execute(
                     """
-                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, payload_json, updated_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7)
+                    INSERT INTO pair_rule_profiles (symbol, style, regime, version, is_champion, status, payload_json, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
                     ON CONFLICT (symbol, style, regime) DO UPDATE SET
                         version = GREATEST(pair_rule_profiles.version, EXCLUDED.version),
                         is_champion = EXCLUDED.is_champion,
+                        status = EXCLUDED.status,
                         payload_json = EXCLUDED.payload_json,
                         updated_at = EXCLUDED.updated_at
                     """,
@@ -1304,6 +1404,7 @@ class BrainStorage:
                     str(r["regime"]),
                     int(r["version"]),
                     int(r["is_champion"]),
+                    st_val,
                     str(r["payload_json"]),
                     str(r["updated_at"]),
                 )
@@ -1327,6 +1428,7 @@ class BrainStorage:
                             float(r["roe_pct"]),
                             float(r["mfe_r"]),
                             float(r["mae_r"]),
+                            float(r["atr_ratio"]) if "atr_ratio" in keys and r["atr_ratio"] is not None else 1.0,
                             float(r["adx"]),
                             float(r["chop"]),
                             float(r["ewo"]),
@@ -1347,9 +1449,9 @@ class BrainStorage:
                     """
                     INSERT INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
-                        mfe_r, mae_r, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
+                        mfe_r, mae_r, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
                         news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
-                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     tuples,
@@ -1450,11 +1552,15 @@ class BrainStorage:
             await conn.close()
 
     async def purge_legacy_corrupt_seeds(self) -> int:
-        """Delete corrupted legacy REAL_CANDLE_SEED rows without touching brain_version or PAPER_LIVE_FORWARD rows."""
+        """Delete ALL legacy REAL_CANDLE_SEED and corrupt HISTORICAL_REPLAY rows without touching PAPER_LIVE_FORWARD or REAL_LIVE."""
         cond = (
-            "source = 'REAL_CANDLE_SEED' AND trade_source = 'HISTORICAL_REPLAY' AND ("
-            "(ABS(spread_ratio - 0.35) < 1e-6 AND ABS(htf_alignment - 1.0) < 1e-6) "
-            "OR leverage > 5.0 OR ABS(pnl_r - pnl_pct) < 1e-6)"
+            "trade_source = 'HISTORICAL_REPLAY' AND ("
+            "UPPER(source) = 'REAL_CANDLE_SEED' "
+            "OR leverage > 5.0 "
+            "OR ABS(spread_ratio - 0.35) < 1e-6 "
+            "OR (ABS(pnl_r - pnl_pct) < 1e-6 AND ABS(pnl_r) > 1e-6) "
+            "OR (UPPER(direction) = 'BUY' AND rsi4 > 78.0) "
+            "OR (UPPER(direction) = 'SELL' AND rsi4 < 22.0))"
         )
         if self._pool is not None:
             async with self._pool.acquire() as conn:

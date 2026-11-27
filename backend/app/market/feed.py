@@ -64,6 +64,7 @@ class MarketDataFeed:
         self.derivatives: dict[str, tuple[float | None, float | None, float]] = {}
         self.dxy: tuple[float, float, float | None] | None = None
         self.daily_open: dict[str, tuple[int, float, str]] = {}  # symbol -> (session_epoch, open_px, anchor_label)
+        self._quote_repeat_count: dict[str, tuple[float, float, int]] = {}  # symbol -> (price, quote_ts, repeats)
         self.binance = BinanceProvider(self)
         self.spot = SpotFeedProvider(self)
         self.yahoo = YahooProvider(self)
@@ -189,9 +190,28 @@ class MarketDataFeed:
     def update_quote(self, q: Quote) -> None:
         if self.owner.get(q.symbol) != q.provider:
             return
+        prev_fp = self._quote_repeat_count.get(q.symbol)
+        if prev_fp and abs(prev_fp[0] - float(q.price)) <= 1e-9 and abs(prev_fp[1] - float(q.quote_ts)) <= 1e-6:
+            self._quote_repeat_count[q.symbol] = (float(q.price), float(q.quote_ts), prev_fp[2] + 1)
+        else:
+            self._quote_repeat_count[q.symbol] = (float(q.price), float(q.quote_ts), 1)
         self.quotes[q.symbol] = q
         if q.provider != "binance":
             self._apply_price_to_candles(q)
+
+    def is_quote_frozen(self, symbol: str) -> bool:
+        q = self.quotes.get(symbol)
+        if q is None:
+            return True
+        now = time.time()
+        age = max(0.0, now - q.quote_ts)
+        if age > LIVE_MAX_AGE[q.provider]:
+            return True
+        fp = self._quote_repeat_count.get(symbol)
+        is_delayed_or_inactive = bool(q.is_fallback or q.provider == "yahoo" or age > 30.0)
+        if is_delayed_or_inactive and fp and fp[2] >= 2 and abs(fp[0] - float(q.price)) <= 1e-9 and abs(fp[1] - float(q.quote_ts)) <= 1e-6:
+            return True
+        return False
 
     # ------------------------------------------------------------------ FeedParityGuard & Status
     def quote_status(self, symbol: str) -> tuple[str, float | None]:
@@ -277,6 +297,24 @@ class MarketDataFeed:
         ev = self.evaluate_parity(symbol)
         if ev["scalp_locked"]:
             return False, str(ev["lock_reason"] or "SCALP_PARITY_LOCKED")
+        return True, None
+
+    def can_autonomous_execute(self, symbol: str) -> tuple[bool, str | None]:
+        """Unbypassable autonomous fill guard: requires real-time LIVE spot tick, no fallback, and unfrozen price."""
+        spec = get_instrument(symbol)
+        q = self.quotes.get(spec.symbol)
+        if q is None:
+            return False, "FEED_DISCONNECTED"
+        status, _ = self.quote_status(spec.symbol)
+        if status != "LIVE":
+            return False, f"FEED_NOT_LIVE:{status}"
+        parity = self.evaluate_parity(spec.symbol)
+        if parity["is_fallback"]:
+            return False, "FALLBACK_FEED_LOCKED"
+        if self.is_quote_frozen(spec.symbol):
+            return False, "FROZEN_QUOTE_DETECTED"
+        if parity["scalp_locked"]:
+            return False, str(parity["lock_reason"] or "STALE_TICK_LATENCY")
         return True, None
 
     def data_source(self, symbol: str) -> str:

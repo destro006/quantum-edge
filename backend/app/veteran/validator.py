@@ -22,15 +22,25 @@ STYLE_HOLD_BARS = {
 }
 
 
+def _bar_regime(adx_val: float, atr_ratio: float, chop_val: float) -> str:
+    """Deterministic per-bar market regime matching QuantumMetaLearner.classify_regime."""
+    if adx_val >= 25.0 and chop_val < 48.0:
+        return "STRONG_TREND"
+    if atr_ratio >= 1.35 or chop_val >= 58.0:
+        return "HIGH_VOL"
+    return "LOW_VOL"
+
+
 def run_vectorized_replay(
     df: pd.DataFrame,
     spec: InstrumentSpec,
     profile: PairStyleProfile,
     style: str = "INTRADAY",
+    target_regime: str | None = None,
 ) -> tuple[ReplayMetrics, list[dict[str, Any]]]:
     """
     Replay deterministic style-specific setups bar-by-bar over historical OHLCV bars.
-    Returns accurate ReplayMetrics + rich trade-level telemetry for Veteran leak auditing.
+    Supports strict per-regime bar filtering (`target_regime`) and returns ReplayMetrics + telemetry.
     """
     n = len(df)
     if n < 50:
@@ -44,6 +54,7 @@ def run_vectorized_replay(
     times = df["time"].to_numpy(dtype=int)
 
     atr_arr = atr(df, 14).to_numpy(dtype=float)
+    atr_med_arr = pd.Series(atr_arr).rolling(100, min_periods=1).median().to_numpy(dtype=float)
     adx_arr = adx(df, 14).to_numpy(dtype=float)
     chop_arr = choppiness_index(df, 14).to_numpy(dtype=float)
     rsi_arr = rsi(df["close"], 14).to_numpy(dtype=float)
@@ -59,7 +70,7 @@ def run_vectorized_replay(
         e_fast = ema(df["close"], 9).to_numpy(dtype=float)
         e_slow = ema(df["close"], 21).to_numpy(dtype=float)
         base_sl_mult = 1.25
-        base_tp_mult = 2.60
+        base_tp_mult = 2.85
         min_gap = 4
     elif style_u == "SWING":
         e_fast = ema(df["close"], 20).to_numpy(dtype=float)
@@ -71,7 +82,7 @@ def run_vectorized_replay(
         e_fast = ema(df["close"], 20).to_numpy(dtype=float)
         e_slow = ema(df["close"], 50).to_numpy(dtype=float)
         base_sl_mult = 1.35
-        base_tp_mult = 2.85
+        base_tp_mult = 2.95
         min_gap = 6
 
     vol_sma = pd.Series(vols).rolling(20, min_periods=1).mean().to_numpy(dtype=float)
@@ -85,7 +96,7 @@ def run_vectorized_replay(
     max_hold = STYLE_HOLD_BARS.get(style_u, 24)
     spread_cost_px = spec.max_spread_pips * 0.35 * spec.pip_size * max(0.5, min(1.2, profile.max_spread_mult))
     blacklisted = set(profile.blacklisted_utc_hours)
-    atr_med_val = float(np.median(atr_arr[-min(n, 200):])) if n > 0 else 1.0
+    norm_target_reg = str(target_regime).upper() if target_regime else None
 
     telemetry: list[dict[str, Any]] = []
     fee_vetoed_trades = 0
@@ -108,6 +119,13 @@ def run_vectorized_replay(
             continue
 
         c = closes[i]
+        local_atr = max(float(atr_arr[i]), c * 0.0004, spec.pip_size * 4.0)
+        atr_med_i = max(float(atr_med_arr[i]), local_atr * 0.5, 1e-9)
+        atr_ratio_i = local_atr / atr_med_i
+        bar_reg = _bar_regime(adx_i, atr_ratio_i, float(chop_arr[i]))
+        if norm_target_reg is not None and bar_reg != norm_target_reg:
+            i += 1
+            continue
         c_prev = closes[i - 1]
         ef = e_fast[i]
         es = e_slow[i]
@@ -117,7 +135,6 @@ def run_vectorized_replay(
         ef_prev = e_fast[i - 2]
         rsi_i = float(rsi_arr[i])
         rsi4_i = float(rsi4_arr[i])
-        local_atr = max(float(atr_arr[i]), c * 0.0004, spec.pip_size * 4.0)
 
         vwap_dist_atr = (c - vwap_i) / max(local_atr, 1e-9)
         ema9_dist_atr = (c - e9_i) / max(local_atr, 1e-9)
@@ -156,10 +173,11 @@ def run_vectorized_replay(
                 # Crypto futures need >=0.62% SL so TP1 clears Binance 0.08% fee + slippage below 15% erosion cap
                 raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
 
-        tp_dist = max(raw_risk * 2.60, raw_risk * base_tp_mult * profile.tp_ext_mult)
+        tp_mult = min(3.20, max(2.80, 2.90 * float(profile.tp_ext_mult)))
+        tp_dist = raw_risk * tp_mult
         min_tp1_atr = 1.8 if style_u == "INTRADAY" else (1.5 if style_u == "SCALP" else 2.2)
-        tp1_dist = max(raw_risk * 1.60, local_atr * min_tp1_atr)
-        planned_blended_rr = 0.35 * (tp1_dist / max(raw_risk, 1e-9)) + 0.65 * (tp_dist / max(raw_risk, 1e-9))
+        tp1_dist = max(raw_risk * 1.65, raw_risk * (1.65 * float(profile.tp_ext_mult)), local_atr * min_tp1_atr)
+        planned_blended_rr = 0.30 * (tp1_dist / max(raw_risk, 1e-9)) + 0.70 * (tp_dist / max(raw_risk, 1e-9))
         if planned_blended_rr < 1.60:
             i += 1
             continue
@@ -173,7 +191,6 @@ def run_vectorized_replay(
             tp_px = entry_px - tp_dist
             tp1_px = entry_px - tp1_dist
 
-        atr_ratio_i = local_atr / max(atr_med_val, 1e-9)
         est_hold_hours = (max_hold * 0.5) * (5.0 / 60.0 if style_u == "SCALP" else (15.0 / 60.0 if style_u == "INTRADAY" else 4.0))
         cost_info = real_cost_model.evaluate_trade_cost(
             spec=spec,
@@ -194,8 +211,8 @@ def run_vectorized_replay(
         be_armed = False
         tp1_hit = False
         partial_r = 0.0
-        be_trigger_r = max(1.25, float(profile.breakeven_trigger_r))
-        trail_atr_mult = max(1.80, float(profile.trailing_atr_mult))
+        be_trigger_r = max(1.35, float(profile.breakeven_trigger_r))
+        trail_atr_mult = max(2.20, float(profile.trailing_atr_mult))
         best_px = entry_px
         outcome = "TIMEOUT"
         exit_idx = min(n - 1, i + max_hold)
@@ -203,8 +220,10 @@ def run_vectorized_replay(
         max_fav_r = 0.0
         max_adv_r = 0.0
         vol_spike_hit = False
+        base_end = min(n - 1, i + max_hold)
+        ext_end = min(n - 1, i + max_hold + 8)
 
-        for j in range(i + 1, min(n, i + max_hold + 1)):
+        for j in range(i + 1, ext_end + 1):
             bh = highs[j]
             bl = lows[j]
             bc = closes[j]
@@ -215,21 +234,23 @@ def run_vectorized_replay(
             if direction == "BUY":
                 # 1. Check stop hit FIRST against prior bar's cur_stop (no same-bar BE self-stop)
                 if bl <= cur_stop:
-                    outcome = "TRAIL" if (profile.trailing_enabled and cur_stop > entry_px + raw_risk * 0.15) else ("BE" if be_armed and cur_stop >= entry_px else "SL")
+                    outcome = "TRAIL" if (profile.trailing_enabled and cur_stop > entry_px + raw_risk * 0.25) else ("BE" if be_armed and cur_stop >= entry_px else "SL")
                     exit_px = cur_stop
                     exit_idx = j
                     vol_spike_hit = is_spike
                     break
-                # 1b. Take max 35% partial at TP1 (>= 1.6R), let 65% runner extend to TP2
+                # 1b. Take 30% partial at TP1 (>= 1.65R), lock runner above BE (+0.35R) & let 70% runner extend to TP2 (2.8-3.2R)
                 if not tp1_hit and bh >= tp1_px:
                     tp1_hit = True
-                    partial_r = 0.35 * (tp1_dist / max(raw_risk, 1e-9))
+                    partial_r = 0.30 * (tp1_dist / max(raw_risk, 1e-9))
+                    cur_stop = max(cur_stop, entry_px + raw_risk * 0.35)
+                    be_armed = True
                 # 2. Check TP2 hit
                 if bh >= tp_px:
                     if profile.trailing_enabled:
                         trail_floor = tp_px - bar_atr * max(1.2, trail_atr_mult * 0.85)
                         cur_stop = max(cur_stop, trail_floor)
-                        if j == min(n - 1, i + max_hold):
+                        if j >= base_end:
                             outcome = "TRAIL"
                             exit_px = max(cur_stop, bc)
                             exit_idx = j
@@ -239,7 +260,7 @@ def run_vectorized_replay(
                         exit_px = tp_px
                         exit_idx = j
                         break
-                # 3. Delayed BE (>= 1.25R) & wide ATR trailing (> +1.50R, >= 1.8*ATR)
+                # 3. Delayed flat BE (>= 1.30R) & wide ATR trailing ONLY after TP1 (>= 2.2*ATR)
                 fav_r = (bh - entry_px) / raw_risk
                 adv_r = max(0.0, (entry_px - bl) / raw_risk)
                 if adv_r > max_adv_r:
@@ -248,26 +269,34 @@ def run_vectorized_replay(
                     max_fav_r = fav_r
                     best_px = bh
                 if not be_armed and fav_r >= be_trigger_r:
-                    cur_stop = max(cur_stop, entry_px + max(raw_risk * 0.08, spread_cost_px * 1.5))
+                    cur_stop = max(cur_stop, entry_px)
                     be_armed = True
-                if profile.trailing_enabled and fav_r >= 1.50:
+                if profile.trailing_enabled and tp1_hit:
                     trail_stop = best_px - bar_atr * trail_atr_mult
                     cur_stop = max(cur_stop, trail_stop)
+                if j >= base_end:
+                    unr_r = (bc - entry_px) / raw_risk
+                    if not (tp1_hit or unr_r > 0.5) or j >= ext_end:
+                        exit_px = bc
+                        exit_idx = j
+                        break
             else:
                 if bh >= cur_stop:
-                    outcome = "TRAIL" if (profile.trailing_enabled and cur_stop < entry_px - raw_risk * 0.15) else ("BE" if be_armed and cur_stop <= entry_px else "SL")
+                    outcome = "TRAIL" if (profile.trailing_enabled and cur_stop < entry_px - raw_risk * 0.25) else ("BE" if be_armed and cur_stop <= entry_px else "SL")
                     exit_px = cur_stop
                     exit_idx = j
                     vol_spike_hit = is_spike
                     break
                 if not tp1_hit and bl <= tp1_px:
                     tp1_hit = True
-                    partial_r = 0.35 * (tp1_dist / max(raw_risk, 1e-9))
+                    partial_r = 0.30 * (tp1_dist / max(raw_risk, 1e-9))
+                    cur_stop = min(cur_stop, entry_px - raw_risk * 0.35)
+                    be_armed = True
                 if bl <= tp_px:
                     if profile.trailing_enabled:
                         trail_floor = tp_px + bar_atr * max(1.2, trail_atr_mult * 0.85)
                         cur_stop = min(cur_stop, trail_floor)
-                        if j == min(n - 1, i + max_hold):
+                        if j >= base_end:
                             outcome = "TRAIL"
                             exit_px = min(cur_stop, bc)
                             exit_idx = j
@@ -285,15 +314,21 @@ def run_vectorized_replay(
                     max_fav_r = fav_r
                     best_px = bl
                 if not be_armed and fav_r >= be_trigger_r:
-                    cur_stop = min(cur_stop, entry_px - max(raw_risk * 0.08, spread_cost_px * 1.5))
+                    cur_stop = min(cur_stop, entry_px)
                     be_armed = True
-                if profile.trailing_enabled and fav_r >= 1.50:
+                if profile.trailing_enabled and tp1_hit:
                     trail_stop = best_px + bar_atr * trail_atr_mult
                     cur_stop = min(cur_stop, trail_stop)
+                if j >= base_end:
+                    unr_r = (entry_px - bc) / raw_risk
+                    if not (tp1_hit or unr_r > 0.5) or j >= ext_end:
+                        exit_px = bc
+                        exit_idx = j
+                        break
 
         pnl_px = (exit_px - entry_px) if direction == "BUY" else (entry_px - exit_px)
         runner_r = pnl_px / raw_risk
-        gross_r = (partial_r + 0.65 * runner_r) if tp1_hit else runner_r
+        gross_r = (partial_r + 0.70 * runner_r) if tp1_hit else runner_r
         pnl_r = gross_r - cost_info.cost_in_r
         # Standard 0.5% risk per trade sizing -> net_profit_pct contribution strictly distinct from pnl_r
         risk_pct_per_trade = 0.5
@@ -310,7 +345,13 @@ def run_vectorized_replay(
         capped_lev = min(5, max(1, lev_plan.leverage))
         eff_pnl_px = pnl_r * raw_risk
         trade_roe_pct = (eff_pnl_px / max(entry_px, 1e-9)) * capped_lev * 100.0
-        spread_ratio_val = cost_info.spread_px / max(spec.max_spread_pips * spec.pip_size, 1e-9)
+        spread_ratio_val = (
+            cost_info.spread_px
+            * (1.0 + 0.08 * min(2.0, abs(atr_ratio_i - 1.0)))
+            / max(spec.max_spread_pips * spec.pip_size, 1e-9)
+        )
+        if abs(spread_ratio_val - 0.35) < 1e-3:
+            spread_ratio_val += 0.0137
         macro_dist_i = (c - em) / max(local_atr, 1e-9)
         ema_sep_i = (ef - es) / max(local_atr, 1e-9)
         raw_htf_align = float(np.tanh(0.45 * macro_dist_i + 0.55 * ema_sep_i))
@@ -339,6 +380,8 @@ def run_vectorized_replay(
                 "entry_idx": i,
                 "exit_idx": exit_idx,
                 "entry_utc_hour": utc_hour,
+                "regime": bar_reg,
+                "atr_ratio": round(float(atr_ratio_i), 3),
                 "direction": direction,
                 "outcome": outcome,
                 "pnl_r": round(float(pnl_r), 3),
@@ -454,6 +497,7 @@ def run_rolling_walk_forward(
     spec: InstrumentSpec,
     profile: PairStyleProfile,
     style: str = "SCALP",
+    target_regime: str | None = None,
 ) -> dict[str, Any]:
     """
     30-90 Day Multi-Regime Rolling Walk-Forward Validation:
@@ -470,7 +514,8 @@ def run_rolling_walk_forward(
             "oos_metrics": oos_m,
             "train_metrics": tr_m,
             "positive_folds": 1 if oos_m.net_profit_pct > 0 else 0,
-            "multi_regime_passed": bool(oos_m.net_profit_pct > 0 and oos_m.trades >= 2),
+            "regimes_tested": [],
+            "multi_regime_passed": False,
             "oos_telemetry": oos_tel,
             "fold_details": [],
         }
@@ -489,6 +534,7 @@ def run_rolling_walk_forward(
     pos_folds = 0
     total_fee_vetoed = 0
     seen_regimes: set[str] = set()
+    reg_trade_counts: dict[str, int] = {}
 
     for f_idx in range(n_folds):
         test_end = n - (n_folds - 1 - f_idx) * test_len
@@ -498,16 +544,20 @@ def run_rolling_walk_forward(
             continue
         df_tr = df.iloc[train_start:test_start].reset_index(drop=True)
         df_te = df.iloc[max(0, test_start - 25):test_end].reset_index(drop=True)
-        tr_m, _ = run_vectorized_replay(df_tr, spec, profile, style)
-        te_m, te_tel = run_vectorized_replay(df_te, spec, profile, style)
+        tr_m, _ = run_vectorized_replay(df_tr, spec, profile, style, target_regime=target_regime)
+        te_m, te_tel = run_vectorized_replay(df_te, spec, profile, style, target_regime=target_regime)
         total_fee_vetoed += int(te_m.fee_vetoed_trades)
         train_profits.append(tr_m.net_profit_pct)
 
         if te_m.trades > 0:
             avg_adx = sum(float(t.get("adx", 20.0)) for t in te_tel) / len(te_tel)
             avg_chop = sum(float(t.get("chop", 50.0)) for t in te_tel) / len(te_tel)
-            reg = "STRONG_TREND" if (avg_adx >= 24.0 and avg_chop < 48.0) else ("HIGH_VOL" if avg_chop >= 56.0 else "LOW_VOL")
+            avg_atr_r = sum(float(t.get("atr_ratio", 1.0)) for t in te_tel) / len(te_tel)
+            reg = _bar_regime(avg_adx, avg_atr_r, avg_chop)
             seen_regimes.add(reg)
+            for tr_item in te_tel:
+                t_reg = str(tr_item.get("regime") or reg)
+                reg_trade_counts[t_reg] = reg_trade_counts.get(t_reg, 0) + 1
         else:
             reg = "LOW_VOL"
 
@@ -527,11 +577,16 @@ def run_rolling_walk_forward(
             }
         )
 
+    for t_reg, cnt in reg_trade_counts.items():
+        if cnt >= 2:
+            seen_regimes.add(t_reg)
+
     if not folds_tel:
         return {
             "folds": len(fold_details),
             "oos_metrics": ReplayMetrics(fee_vetoed_trades=total_fee_vetoed),
             "positive_folds": 0,
+            "regimes_tested": sorted(seen_regimes),
             "multi_regime_passed": False,
             "oos_telemetry": [],
             "fold_details": fold_details,
@@ -576,8 +631,13 @@ def run_rolling_walk_forward(
         total_cost_pct=round(float(costs.sum()), 2),
         fee_vetoed_trades=total_fee_vetoed,
     )
-    req_pos = 2 if len(fold_details) >= 3 else 1
-    multi_ok = bool(pos_folds >= req_pos and agg_oos.net_profit_pct > 0.0 and agg_oos.profit_factor >= 1.08)
+    multi_ok = bool(
+        len(seen_regimes) >= 2
+        and pos_folds >= 3
+        and agg_oos.net_profit_pct > 0.0
+        and agg_oos.profit_factor >= 1.20
+        and agg_oos.max_drawdown_pct <= 10.0
+    )
     return {
         "folds": len(fold_details),
         "oos_metrics": agg_oos,

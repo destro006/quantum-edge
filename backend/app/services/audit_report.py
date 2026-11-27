@@ -80,8 +80,11 @@ def generate_performance_report_text() -> str:
     wf_pairs_map = {row["symbol"]: row for row in (wf.get("pairs") or [])}
 
     replay_cnt = int(b_state.get("replay_lessons_count", b_state.get("total_lessons", 0)))
-    live_fwd_cnt = int(sc.get("total_trades", 0))
+    live_fwd_cnt = int(sc.get("closed_forward_trades", sc.get("total_trades", 0)))
+    open_fwd_cnt = int(sc.get("open_forward_trades", sc.get("open_trades", 0)))
     target_fwd_cnt = int(sc.get("target_trades", 200))
+    vault_span_days = float(wf.get("vault_span_days", vault.get("vault_span_days", wf.get("coverage_days", vault.get("coverage_days", 0.0)))))
+    eval_15m_days = float(wf.get("evaluated_15m_days", vault.get("evaluated_15m_days", 0.0)))
 
     after_net = float(replay.get("after_net_profit_pct", 0.0))
     before_net = float(replay.get("before_net_profit_pct", PHASE1_BASELINE["before_net_profit_pct"]))
@@ -129,7 +132,7 @@ def generate_performance_report_text() -> str:
         "  • SORUN-2 (Replay vs. Canlı Metrik Bulaşma Riski): Geçmiş tekrar dersleri ile gerçek zamanlı",
         "    ileri test işlemlerinin ortak tabloda tutulması ve ML eğitiminde eşit ağırlıklandırılması,",
         "    14 günlük canlı hazırlık karnesini gerçek dışı şişirme ve erken terfi riski doğuruyordu.",
-        "  • SORUN-3 (Komisyon/Spread/Kayma Erimesi & Zayıf Pariteler): 126 günlük çoklu-rejim testinde",
+        "  • SORUN-3 (Komisyon/Spread/Kayma Erimesi & Zayıf Pariteler): Çoklu-rejim Walk-Forward testinde",
         f"    {len(quarantined_pairs)} paritenin komisyon ve spread altında net negatif beklenen değer",
         "    (PF < 1.10) üreterek portföy kârını erittiği tespit edildi.",
         "  • SORUN-4 (Tekil SQLite /data WAL Riski): Çoklu işçi/konteyner açılışında `/data/quantum_brain.db`",
@@ -172,7 +175,7 @@ def generate_performance_report_text() -> str:
         "",
         "5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)",
         "------------------------------------------------------------------------------------------",
-        f"  • Tarihsel Kasa (Vault)        : {vault.get('symbols_cached', 0)} parite | {vault.get('total_bars', 0)} mum ({wf.get('coverage_days', vault.get('coverage_days', 0))} gün)",
+        f"  • Tarihsel Kasa & WF Kapsamı   : {vault.get('symbols_cached', 0)} parite | {vault.get('total_bars', 0)} mum | Kasa Kapsamı: {vault_span_days:.1f} gün | 15m Walk-Forward: {eval_15m_days:.1f} gün",
         f"  • Maliyet Profili              : Kripto %{cm_set.get('crypto_roundtrip_fee_pct', 0.08)} komisyon + %{cm_set.get('crypto_slippage_pct', 0.025)} kayma | Altın ${cm_set.get('gold_spread_usd', 0.35)} | FX {cm_set.get('fx_spread_pips', 1.1)} pip",
         f"  • 30–90G Walk-Forward (Brüt)   : Net Kâr {wf.get('pre_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_pre_fee_pf', 0.0):.2f}",
         f"  • 30–90G Walk-Forward (Net)    : Net Kâr {wf.get('post_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_post_fee_pf', 0.0):.2f} | Maliyet Yükü: -{wf.get('total_cost_drag_pct', 0.0):.2f}%",
@@ -218,7 +221,7 @@ def generate_performance_report_text() -> str:
             "------------------------------------------------------------------------------------------",
             "  • Veri Kaynağı Kısıtı       : Yalnızca PAPER_LIVE_FORWARD ve REAL_LIVE (%0 Replay Bulaşması)",
             f"  • Geçen Süre                : {sc.get('days_elapsed', 0.0):.2f} / {sc.get('target_days', 14)} Gün",
-            f"  • Açık / Kapanan Canlı İşlem: Açık Canlı Test Pozisyonu: {sc.get('open_trades', 0)} | Kapanan: {sc.get('total_trades', 0)} / {sc.get('target_trades', 200)} İşlem",
+            f"  • Açık / Kapanan Canlı İşlem: Açık Canlı Test Pozisyonu: {open_fwd_cnt} | Kapanan: {live_fwd_cnt} / {target_fwd_cnt} İşlem",
             f"  • Canlı Başarı Oranı / R:R  : %{sc.get('win_rate_pct', 0.0):.1f} (Hedef %52–65) | Ort. R:R 1:{sc.get('avg_rr', 0.0):.2f} (Hedef >= 1:1.60)",
             f"  • Canlı Net Kâr Faktörü     : PF {sc.get('net_profit_factor', 0.0):.2f} (Hedef >= 1.40) | Brüt PF {sc.get('gross_profit_factor', 0.0):.2f}",
             f"  • Canlı Maks. Düşüş (DD)    : %{sc.get('max_drawdown_pct', 0.0):.2f} (Sınır < %10.00)",

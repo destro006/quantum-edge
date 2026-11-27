@@ -320,10 +320,8 @@ class AutoStreamEngine:
                                 open_pos_all = await paper_broker.list_positions("OPEN")
                                 is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
                                 is_focus = brain_service.pruner.is_focus(active_sig.symbol)
-                                parity_ok = True
-                                if st == "SCALP":
-                                    parity_ok, _ = market_feed.can_auto_scalp(active_sig.symbol)
-                                if parity_ok:
+                                parity_ok, _ = market_feed.can_autonomous_execute(active_sig.symbol)
+                                if (not is_quar) and parity_ok:
                                     entry_mid = (active_sig.entry_low + active_sig.entry_high) / 2.0
                                     for acct in enabled_accounts:
                                         acct_id = str(acct["account_id"])
@@ -392,9 +390,7 @@ class AutoStreamEngine:
                                     is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
                                     focus_ok = (not is_quar) and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(active_sig.symbol))
                                     a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
-                                    parity_ok = True
-                                    if st == "SCALP":
-                                        parity_ok, _ = market_feed.can_auto_scalp(active_sig.symbol)
+                                    parity_ok, _ = market_feed.can_autonomous_execute(active_sig.symbol)
                                     if focus_ok and a_plus_ok and parity_ok:
                                         pos = await paper_broker.open_order(
                                             ManualOrderRequest(

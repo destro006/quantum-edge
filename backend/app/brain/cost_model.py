@@ -204,6 +204,39 @@ class RealCostModel:
             veto_fee_erosion=veto,
         )
 
+    def sanitize_calibration(self, blocked_symbols: set[str] | None = None) -> dict[str, int]:
+        """Purge synthetic 42.0ms/85.0ms latency stubs and quarantined/frozen symbol entries."""
+        blocked = {str(s) for s in (blocked_symbols or set())}
+        before_logs = len(self.live_slippage_logs)
+        self.live_slippage_logs = [
+            row
+            for row in self.live_slippage_logs
+            if str(row.get("symbol", "")) not in blocked
+            and round(float(row.get("latency_ms", 0.0)), 1) not in (42.0, 85.0)
+            and float(row.get("latency_ms", 0.0)) > 0.0
+        ]
+        valid_syms = {str(row.get("symbol", "")) for row in self.live_slippage_logs if row.get("symbol")}
+        before_lat = len(self.live_latency_ms)
+        self.live_latency_ms = {
+            sym: val
+            for sym, val in self.live_latency_ms.items()
+            if sym not in blocked
+            and round(float(val), 1) not in (42.0, 85.0)
+            and float(val) > 0.0
+            and sym in valid_syms
+        }
+        before_slip = len(self.live_slippage_pct)
+        self.live_slippage_pct = {
+            sym: val
+            for sym, val in self.live_slippage_pct.items()
+            if sym not in blocked and sym in valid_syms
+        }
+        return {
+            "logs_removed": max(0, before_logs - len(self.live_slippage_logs)),
+            "lat_removed": max(0, before_lat - len(self.live_latency_ms)),
+            "slip_removed": max(0, before_slip - len(self.live_slippage_pct)),
+        }
+
     def record_live_slippage(
         self,
         symbol: str,
@@ -212,6 +245,8 @@ class RealCostModel:
         latency_ms: float,
         spec: InstrumentSpec,
     ) -> dict[str, Any]:
+        if float(latency_ms) <= 0.0 or round(float(latency_ms), 1) in (42.0, 85.0):
+            return {}
         slip_px = abs(float(actual_fill) - float(signal_entry))
         slip_pct = slip_px / max(float(signal_entry), 1e-9) * 100.0
         slip_pips = slip_px / max(spec.pip_size, 1e-9)

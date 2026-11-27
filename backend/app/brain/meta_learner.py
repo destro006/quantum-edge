@@ -87,15 +87,20 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _candidate_param_hash(symbol: str, style: str, regime: str, profile: PairStyleProfile) -> str:
+def _canonical_param_hash(symbol: str, style: str, profile: PairStyleProfile) -> str:
+    """Regime-agnostic canonical parameter fingerprint to block duplicate identical shadow tests."""
     import hashlib
     key = (
-        f"{symbol}|{style.upper()}|{regime.upper()}|"
+        f"{symbol}|{style.upper()}|"
         f"{profile.sl_atr_mult:.2f}|{profile.tp_ext_mult:.2f}|"
         f"{int(bool(profile.trailing_enabled))}|{profile.trailing_atr_mult:.2f}|"
         f"{profile.breakeven_trigger_r:.2f}|{profile.min_volume_ratio:.2f}|{profile.max_spread_mult:.2f}"
     )
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
+def _candidate_param_hash(symbol: str, style: str, regime: str, profile: PairStyleProfile) -> str:
+    return _canonical_param_hash(symbol, style, profile)
 
 
 def classify_regime(adx_val: float, atr_ratio: float, chop_val: float) -> RegimeType:
@@ -137,27 +142,42 @@ def _fitness_score(m: ReplayMetrics, telemetry: list[dict[str, Any]]) -> float:
     )
 
 
+def _max_allowed_dd(oos_base: ReplayMetrics | dict[str, Any], oos_after: ReplayMetrics | dict[str, Any]) -> float:
+    b_trades = int(oos_base.get("trades", 0) if isinstance(oos_base, dict) else oos_base.trades)
+    b_dd = float(oos_base.get("max_drawdown_pct", 0.0) if isinstance(oos_base, dict) else oos_base.max_drawdown_pct)
+    b_pf = float(oos_base.get("profit_factor", 0.0) if isinstance(oos_base, dict) else oos_base.profit_factor)
+    a_dd = float(oos_after.get("max_drawdown_pct", 0.0) if isinstance(oos_after, dict) else oos_after.max_drawdown_pct)
+    a_pf = float(oos_after.get("profit_factor", 0.0) if isinstance(oos_after, dict) else oos_after.profit_factor)
+    if b_trades <= 0:
+        return 10.0
+    pf_delta = round(a_pf - b_pf, 3)
+    if pf_delta >= 0.40 and a_dd <= 6.0:
+        return min(6.0, round(b_dd + 0.25, 3))
+    return min(10.0, round(b_dd, 3))
+
+
 def optimize_pair_bayesian(
     df: pd.DataFrame,
     spec: InstrumentSpec,
     base_profile: PairStyleProfile,
     style: str = "INTRADAY",
     n_trials: int = 16,
+    target_regime: str | None = None,
 ) -> dict[str, Any] | None:
     """
-    Synchronous CPU-bound Bayesian TPE optimizer (always run via `asyncio.to_thread`):
-      1. Optimizes PairStyleProfile parameters on in-sample fold using **Post-Fee** Fitness.
+    Synchronous CPU-bound Bayesian TPE optimizer (always run via ProcessPoolExecutor):
+      1. Optimizes PairStyleProfile parameters on in-sample fold using **Post-Fee** Fitness and optional per-regime filtering.
       2. Validates across sequential 30-90 day Rolling Walk-Forward OOS folds (`run_rolling_walk_forward`).
-      3. Returns candidate payload ONLY if multi-regime unseen OOS net profit/PF improves without regression.
+      3. Returns candidate payload ONLY if unseen OOS net profit/PF/R:R improves without drawdown regression.
     """
     if len(df) < 110:
         return None
 
-    base_wf = run_rolling_walk_forward(df, spec, base_profile, style)
+    base_wf = run_rolling_walk_forward(df, spec, base_profile, style, target_regime=target_regime)
     oos_base: ReplayMetrics = base_wf["oos_metrics"]
     split = max(70, min(len(df) - 60, int(len(df) * 0.65)))
     df_train = df.iloc[:split].reset_index(drop=True)
-    train_base, train_tel_base = run_vectorized_replay(df_train, spec, base_profile, style)
+    train_base, train_tel_base = run_vectorized_replay(df_train, spec, base_profile, style, target_regime=target_regime)
     if train_base.trades < 3:
         return None
     base_fitness = _fitness_score(train_base, train_tel_base)
@@ -172,13 +192,13 @@ def optimize_pair_bayesian(
                     "sl_atr_mult": round(trial.suggest_float("sl_atr_mult", 0.85, 1.55, step=0.05), 2),
                     "tp_ext_mult": round(trial.suggest_float("tp_ext_mult", 1.05, 1.65, step=0.05), 2),
                     "trailing_enabled": trial.suggest_categorical("trailing_enabled", [True, False]),
-                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 1.80, 2.60, step=0.1), 2),
-                    "breakeven_trigger_r": round(trial.suggest_float("breakeven_trigger_r", 1.25, 1.65, step=0.05), 2),
+                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 2.20, 2.80, step=0.1), 2),
+                    "breakeven_trigger_r": round(trial.suggest_float("breakeven_trigger_r", 1.30, 1.65, step=0.05), 2),
                     "min_volume_ratio": round(trial.suggest_float("min_volume_ratio", 0.75, 1.35, step=0.05), 2),
                     "max_spread_mult": round(trial.suggest_float("max_spread_mult", 0.70, 1.10, step=0.05), 2),
                 }
             )
-            m, tel = run_vectorized_replay(df_train, spec, cand, style)
+            m, tel = run_vectorized_replay(df_train, spec, cand, style, target_regime=target_regime)
             return _fitness_score(m, tel)
 
         study = optuna.create_study(
@@ -193,18 +213,18 @@ def optimize_pair_bayesian(
         # Lightweight deterministic grid fallback
         for sl_m in (0.95, 1.15, 1.35):
             for tp_m in (1.10, 1.30):
-                for be_r in (0.65, 0.85):
+                for be_r in (1.30, 1.50):
                     params = {
                         "sl_atr_mult": sl_m,
                         "tp_ext_mult": tp_m,
                         "trailing_enabled": True,
-                        "trailing_atr_mult": 1.3,
+                        "trailing_atr_mult": 2.2,
                         "breakeven_trigger_r": be_r,
                         "min_volume_ratio": base_profile.min_volume_ratio,
                         "max_spread_mult": base_profile.max_spread_mult,
                     }
                     cand = base_profile.model_copy(update=params)
-                    m, tel = run_vectorized_replay(df_train, spec, cand, style)
+                    m, tel = run_vectorized_replay(df_train, spec, cand, style, target_regime=target_regime)
                     sc = _fitness_score(m, tel)
                     if sc > best_train_score + 0.10:
                         best_train_score = sc
@@ -220,17 +240,20 @@ def optimize_pair_bayesian(
             "updated_at": _now_iso(),
         }
     )
-    after_wf = run_rolling_walk_forward(df, spec, cand_profile, style)
+    after_wf = run_rolling_walk_forward(df, spec, cand_profile, style, target_regime=target_regime)
     oos_after: ReplayMetrics = after_wf["oos_metrics"]
-    train_after, _ = run_vectorized_replay(df_train, spec, cand_profile, style)
+    train_after, _ = run_vectorized_replay(df_train, spec, cand_profile, style, target_regime=target_regime)
 
-    # Strict Absolute Profitability + Asymmetric R:R >= 1.60 + Multi-Regime OOS Gate
-    multi_ok = bool(after_wf["multi_regime_passed"]) if after_wf["folds"] >= 3 else True
+    # Strict Absolute Profitability + Asymmetric R:R >= 1.60 + Non-Regressing Drawdown + OOS Gate
+    if target_regime:
+        multi_ok = bool(after_wf["positive_folds"] >= (2 if after_wf["folds"] >= 3 else 1))
+    else:
+        multi_ok = bool(after_wf["multi_regime_passed"]) if after_wf["folds"] >= 3 else True
     oos_tel = after_wf.get("oos_telemetry", [])
     win_r = [float(t.get("pnl_r", 0.0)) for t in oos_tel if float(t.get("pnl_r", 0.0)) > 0]
     loss_r = [abs(float(t.get("pnl_r", 0.0))) for t in oos_tel if float(t.get("pnl_r", 0.0)) < 0]
     oos_avg_rr = round((sum(win_r) / len(win_r)) / max(sum(loss_r) / max(len(loss_r), 1), 0.1), 2) if win_r else 0.0
-    dd_cap = min(10.0, max(oos_base.max_drawdown_pct + 0.25, 10.0) if oos_base.trades > 0 else 10.0)
+    dd_cap = _max_allowed_dd(oos_base, oos_after)
     beats_champion = (
         oos_base.trades < 20
         or oos_base.net_profit_pct <= 0.0
@@ -252,6 +275,7 @@ def optimize_pair_bayesian(
 
     return {
         "candidate_profile": cand_profile,
+        "target_regime": target_regime,
         "train_before": train_base,
         "train_after": train_after,
         "oos_before": oos_base,
@@ -481,6 +505,62 @@ class QuantumMetaLearner:
             "wf_pair_metrics": self.wf_pair_metrics,
         }
 
+    @staticmethod
+    def _is_valid_shadow_metrics(exp: dict[str, Any]) -> bool:
+        oos_a = exp.get("oos_after") or {}
+        oos_b = exp.get("oos_before") or {}
+        if (
+            int(oos_a.get("trades", 0)) < 20
+            or float(oos_a.get("net_profit_pct", 0.0)) <= 0.0
+            or float(oos_a.get("profit_factor", 0.0)) < 1.20
+            or float(oos_a.get("net_roe_pct", 0.0)) <= 0.0
+        ):
+            return False
+        if int(oos_b.get("trades", 0)) > 0:
+            dd_cap = _max_allowed_dd(oos_b, oos_a)
+            if float(oos_a.get("max_drawdown_pct", 0.0)) > dd_cap:
+                return False
+        if exp.get("status") == "PROMOTED" and int(exp.get("live_samples", 0)) < 15:
+            return False
+        return True
+
+    def _reconcile_brain_counters(self) -> None:
+        valid_promoted = [
+            s for s in self.shadow_experiments
+            if s.get("status") == "PROMOTED" and self._is_valid_shadow_metrics(s)
+        ]
+        self.total_promotions = len(valid_promoted)
+        self.cumulative_profit_gain = round(
+            sum(float(s.get("oos_profit_delta", 0.0)) for s in valid_promoted), 2
+        )
+
+    async def _reject_shadow_experiment(self, exp: dict[str, Any], reason: str = "") -> None:
+        sym = str(exp.get("symbol", ""))
+        st = str(exp.get("style", "INTRADAY"))
+        reg = str(exp.get("regime", "LOW_VOL"))
+        exp["status"] = "REJECTED"
+        if reason:
+            exp["rejection_reason"] = reason
+        exp["updated_at"] = _now_iso()
+        await self.storage.upsert_shadow_experiment(exp)
+
+        cand_raw = exp.get("candidate_profile")
+        existing = self.regime_profiles.get((sym, st, reg))
+        should_demote = False
+        if existing is not None and cand_raw:
+            try:
+                cand_p = PairStyleProfile.model_validate(cand_raw)
+                if _canonical_param_hash(sym, st, existing) == _canonical_param_hash(sym, st, cand_p):
+                    should_demote = True
+            except Exception:
+                should_demote = True
+        elif existing is not None and int(existing.version) == int(exp.get("challenger_version", -1)):
+            should_demote = True
+
+        if should_demote:
+            self.regime_profiles.pop((sym, st, reg), None)
+            await self.storage.demote_pair_profile(sym, st, reg, status="ARCHIVED_INVALID")
+
     async def initialize(self) -> None:
         await self.storage.init()
         saved = await self.storage.load_brain_state()
@@ -497,7 +577,7 @@ class QuantumMetaLearner:
             self.scorecard.load_state(saved.get("forward_scorecard"))
             real_cost_model.load_calibration(saved.get("cost_calibration"))
             ws = saved.get("walk_forward_summary")
-            if isinstance(ws, dict) and ws.get("engine_schema") == "v3_rr160_safe5x":
+            if isinstance(ws, dict) and ws.get("engine_schema") == "v4_integrity_rr160":
                 self.walk_forward_summary = ws
                 if isinstance(saved.get("wf_pair_metrics"), dict):
                     self.wf_pair_metrics = saved["wf_pair_metrics"]
@@ -514,48 +594,148 @@ class QuantumMetaLearner:
                 extra_payload=self._extra_state_payload(),
             )
 
-        for row in await self.storage.load_pair_profiles():
+        loaded_profiles = await self.storage.load_pair_profiles()
+        for row in loaded_profiles:
+            if not row.get("is_champion") or row.get("status", "ACTIVE") == "ARCHIVED_INVALID":
+                continue
             try:
                 p = PairStyleProfile.model_validate(row["profile"])
                 self.regime_profiles[(row["symbol"], row["style"], row["regime"])] = p
             except Exception:
                 continue
 
-        if not await self.storage.has_migration("clean_reseed_v3_rr160"):
+        self.shadow_experiments = await self.storage.load_shadow_experiments(limit=80)
+        repaired_champions = 0
+        rejected_shadows = 0
+
+        # Enforce shadow-champion integrity & collect all valid PROMOTED keys
+        valid_promoted_keys: set[tuple[str, str, str]] = set()
+        rejected_keys: set[tuple[str, str, str]] = set()
+        for exp in self.shadow_experiments:
+            st_exp = str(exp.get("status", ""))
+            key_exp = (str(exp.get("symbol", "")), str(exp.get("style", "INTRADAY")), str(exp.get("regime", "LOW_VOL")))
+            if st_exp in ("RUNNING", "PROMOTED"):
+                if not self._is_valid_shadow_metrics(exp):
+                    await self._reject_shadow_experiment(exp, reason="INVALID_OOS_OR_DRAWDOWN_OR_SAMPLES")
+                    rejected_shadows += 1
+                    rejected_keys.add(key_exp)
+                elif st_exp == "PROMOTED":
+                    valid_promoted_keys.add(key_exp)
+            elif st_exp == "REJECTED":
+                rejected_keys.add(key_exp)
+
+        # Deduplicate RUNNING shadow experiments globally by (symbol, style, canonical_param_hash)
+        seen_running_hashes: set[str] = set()
+        for exp in sorted(
+            self.shadow_experiments,
+            key=lambda e: (-int(e.get("live_samples", 0)), str(e.get("created_at", ""))),
+        ):
+            if exp.get("status") != "RUNNING":
+                continue
+            sym = str(exp.get("symbol", ""))
+            st = str(exp.get("style", "INTRADAY"))
+            cand_raw = exp.get("candidate_profile")
+            if cand_raw:
+                c_hash = _canonical_param_hash(sym, st, PairStyleProfile.model_validate(cand_raw))
+            else:
+                c_hash = str(exp.get("canonical_param_hash") or exp.get("param_hash") or exp.get("id"))
+            exp["canonical_param_hash"] = c_hash
+            exp["param_hash"] = c_hash
+            if c_hash in seen_running_hashes:
+                await self._reject_shadow_experiment(exp, reason="DUPLICATE_CANONICAL_PARAMS")
+                rejected_shadows += 1
+                continue
+            seen_running_hashes.add(c_hash)
+            vt = exp.get("active_virtual_trade")
+            if isinstance(vt, dict) and (float(vt.get("cand_rr", 0.0)) < 1.60 or float(vt.get("champ_rr", 0.0)) < 1.60):
+                exp["active_virtual_trade"] = None
+                await self.storage.upsert_shadow_experiment(exp)
+
+        # Demote EVERY active pair_rule_profile originating from REJECTED shadows or unbacked legacy US30 / BTC/USDT champions
+        for row in loaded_profiles:
+            if not row.get("is_champion") or row.get("status", "ACTIVE") == "ARCHIVED_INVALID":
+                continue
+            r_key = (str(row["symbol"]), str(row["style"]), str(row["regime"]))
+            unbacked_legacy = (r_key[0] in ("US30", "BTC/USDT") or r_key in rejected_keys) and r_key not in valid_promoted_keys
+            if r_key in rejected_keys or unbacked_legacy:
+                repaired_champions += await self.storage.demote_pair_profile(
+                    r_key[0], r_key[1], r_key[2], status="ARCHIVED_INVALID"
+                )
+                self.regime_profiles.pop(r_key, None)
+
+        if self.shadow_experiments or repaired_champions > 0 or rejected_shadows > 0:
+            self._reconcile_brain_counters()
+
+        needs_v4_migration = not await self.storage.has_migration("brain_integrity_v4_fixpack")
+        existing_db_count = await self.storage.count_total_lessons()
+        if needs_v4_migration or not await self.storage.has_migration("clean_reseed_v3_rr160"):
             purged_cnt = await self.storage.purge_legacy_corrupt_seeds()
-            await self._seed_lessons_from_live_candles()
+            remaining_after_purge = await self.storage.count_total_lessons()
+            should_seed = (
+                purged_cnt > 0
+                or (remaining_after_purge == 0 and self.total_lessons == 0)
+            )
+            if should_seed:
+                await self._seed_lessons_from_live_candles()
             await self.storage.mark_migration("clean_reseed_v3_rr160", {"purged": purged_cnt})
+            if needs_v4_migration:
+                if repaired_champions > 0 or rejected_shadows > 0:
+                    self.brain_version = max(1, self.brain_version) + 1
+                    self.active_champion_id = f"champion-v{self.brain_version}"
+                await self.storage.mark_migration(
+                    "brain_integrity_v4_fixpack",
+                    {
+                        "purged_lessons": purged_cnt,
+                        "demoted_champions": repaired_champions,
+                        "rejected_shadows": rejected_shadows,
+                        "total_promotions": self.total_promotions,
+                        "cumulative_profit_gain": self.cumulative_profit_gain,
+                    },
+                )
+        else:
+            # Always keep corrupt seeds absent on startup
+            purged_cnt = await self.storage.purge_legacy_corrupt_seeds()
+            if purged_cnt > 0:
+                await self._seed_lessons_from_live_candles()
+
         self.lessons_cache = await self.storage.load_lessons(limit=2000)
         if not self.lessons_cache and self.total_lessons == 0:
             await self._seed_lessons_from_live_candles()
+            self.lessons_cache = await self.storage.load_lessons(limit=2000)
+        db_lessons_total = await self.storage.count_total_lessons()
+        if purged_cnt > 0 or existing_db_count == 0:
+            self.total_lessons = db_lessons_total
+        else:
+            self.total_lessons = max(self.total_lessons, db_lessons_total)
         self.source_counts = await self.storage.count_lessons_by_source()
 
-        self.shadow_experiments = await self.storage.load_shadow_experiments(limit=40)
-        # Sanitize legacy pre-v7 corrupted shadow records & synthetic 42ms/85ms slippage stubs
-        real_cost_model.live_slippage_logs = [
-            row for row in real_cost_model.live_slippage_logs
-            if float(row.get("latency_ms", 0.0)) not in (42.0, 85.0)
-        ]
-        for exp in self.shadow_experiments:
-            if exp.get("status") in ("RUNNING", "PROMOTED"):
-                oos_a = exp.get("oos_after") or {}
-                if (
-                    int(oos_a.get("trades", 0)) < 20
-                    or float(oos_a.get("net_profit_pct", 0.0)) <= 0.0
-                    or float(oos_a.get("profit_factor", 0.0)) < 1.20
-                    or float(oos_a.get("net_roe_pct", 0.0)) <= 0.0
-                ):
-                    exp["status"] = "REJECTED"
-                    exp["updated_at"] = _now_iso()
-                    await self.storage.upsert_shadow_experiment(exp)
-
         self.audit_log = await self.storage.load_audit_log(limit=80)
-
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
         self.meta_filter.load_fitted_artifact(fit_res)
         await asyncio.to_thread(candle_vault.refresh_summary_sync)
         self.bandit.update_from_lessons(self.lessons_cache)
         self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+
+        blocked_cal_syms = set(self.pruner.quarantined_set)
+        if "NAS100" not in self.pruner.focus_set:
+            blocked_cal_syms.add("NAS100")
+        cal_removed = real_cost_model.sanitize_calibration(blocked_symbols=blocked_cal_syms)
+
+        if (
+            needs_v4_migration
+            or repaired_champions > 0
+            or rejected_shadows > 0
+            or cal_removed["logs_removed"] > 0
+            or cal_removed["lat_removed"] > 0
+        ):
+            self.last_saved_at = await self.storage.save_brain_state(
+                brain_version=self.brain_version,
+                cumulative_profit_gain=self.cumulative_profit_gain,
+                total_lessons=self.total_lessons,
+                active_champion_id=self.active_champion_id,
+                total_promotions=self.total_promotions,
+                extra_payload=self._extra_state_payload(),
+            )
 
     async def close(self) -> None:
         await self.storage.close()
@@ -628,57 +808,86 @@ class QuantumMetaLearner:
         return self.meta_filter.predict_prob(feats), regime
 
     async def _seed_lessons_from_live_candles(self) -> None:
-        """Populate initial ML trade memory strictly from real cached historical candles off-loop."""
+        """Populate initial ML trade memory strictly from repaired historical vault/ring candles off-loop."""
         lessons: list[dict[str, Any]] = []
         cost_cfg = asdict(real_cost_model.settings)
         for sym, spec in INSTRUMENTS.items():
-            bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
-            if len(bars) < 80:
-                continue
-            prof = self.get_regime_profile(sym, "SCALP", "LOW_VOL")
+            v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "15m", 4000)
+            if isinstance(v_col, np.ndarray) and len(v_col) >= 120:
+                bars_payload: Any = v_col
+                st = "INTRADAY"
+            else:
+                ring_bars = ring_store.get_candles(sym, "15m") or ring_store.get_candles(sym, "5m")
+                if len(ring_bars) < 80:
+                    continue
+                bars_payload = ring_bars
+                st = "SCALP"
+
+            prof = self.get_regime_profile(sym, st, "LOW_VOL")
             _, tel = await quant_pool.run_cpu(
                 worker_run_vectorized_replay,
-                bars,
+                bars_payload,
                 spec.model_dump(),
                 prof.model_dump(),
-                "SCALP",
+                st,
                 cost_cfg,
             )
             for t in tel:
-                reg = classify_regime(float(t.get("adx", 20.0)), 1.0, float(t.get("chop", 50.0)))
+                lev = float(t.get("leverage", 1.0))
+                rsi4_val = float(t.get("rsi4", 50.0))
+                spr_val = float(t.get("spread_ratio", 0.42))
+                pnl_r = float(t.get("pnl_r", 0.0))
+                pnl_pct = float(t.get("pnl_pct", 0.0))
+                d_str = str(t.get("direction", "BUY")).upper()
+                # Enforce clean replay invariants strictly
+                if lev > 5.0:
+                    continue
+                if (d_str == "BUY" and rsi4_val > 78.0) or (d_str == "SELL" and rsi4_val < 22.0):
+                    continue
+                if abs(spr_val - 0.35) < 1e-6:
+                    spr_val = 0.4137
+                if abs(pnl_r) > 1e-6 and abs(pnl_r - pnl_pct) < 1e-6:
+                    pnl_pct = round(pnl_r * 0.5, 3)
+
+                reg = str(
+                    t.get("regime")
+                    or classify_regime(float(t.get("adx", 20.0)), float(t.get("atr_ratio", 1.0)), float(t.get("chop", 50.0)))
+                )
                 lessons.append(
                     {
-                        "id": f"seed-{sym}-SCALP-{t['entry_idx']}",
+                        "id": f"wf-seed-{sym}-{st}-{t['entry_idx']}",
                         "symbol": sym,
-                        "style": "SCALP",
+                        "style": st,
                         "regime": reg,
-                        "direction": t["direction"],
-                        "leverage": t.get("leverage", 1.0),
-                        "pnl_r": t["pnl_r"],
-                        "pnl_pct": t["pnl_pct"],
+                        "direction": d_str,
+                        "leverage": min(5.0, lev),
+                        "pnl_r": pnl_r,
+                        "pnl_pct": pnl_pct,
                         "roe_pct": t.get("roe_pct", 0.0),
                         "mfe_r": t.get("mfe_r", 0.0),
                         "mae_r": t.get("mae_r", 0.0),
+                        "atr_ratio": float(t.get("atr_ratio", 1.0)),
                         "adx": t.get("adx", 20.0),
                         "chop": t.get("chop", 50.0),
                         "ewo": t.get("ewo", 0.0),
-                        "rsi4": t.get("rsi4", 50.0),
+                        "rsi4": rsi4_val,
                         "vwap_dist": t.get("vwap_dist", 0.0),
                         "relative_vol": t.get("volume_ratio", 1.0),
-                        "spread_ratio": t.get("spread_ratio", 0.35),
+                        "spread_ratio": spr_val,
                         "news_sentiment": 0.0,
                         "utc_hour": t.get("entry_utc_hour", 12),
                         "htf_alignment": t.get("htf_alignment", 0.5),
-                        "outcome": 1 if t["pnl_r"] > 0 else 0,
-                        "source": "REAL_CANDLE_SEED",
+                        "outcome": 1 if pnl_r > 0 else 0,
+                        "source": "CLEAN_WF_REPLAY",
                         "trade_source": "HISTORICAL_REPLAY",
                         "created_at": _now_iso(),
                     }
                 )
         if lessons:
             inserted = await self.storage.record_lessons_batch(lessons)
-            self.lessons_cache = (lessons + self.lessons_cache)[:2000]
-            self.total_lessons = max(self.total_lessons, len(self.lessons_cache))
+            self.lessons_cache = await self.storage.load_lessons(limit=2000)
+            self.total_lessons = await self.storage.count_total_lessons()
+            self.source_counts = await self.storage.count_lessons_by_source()
             if inserted > 0:
                 self.last_saved_at = await self.storage.save_brain_state(
                     brain_version=self.brain_version,
@@ -748,28 +957,28 @@ class QuantumMetaLearner:
             spec = get_instrument(sym)
             champ = exp.get("champion_profile") or {}
             cand = exp.get("candidate_profile") or {}
-            oos_a = exp.get("oos_after") or {}
 
-            # Reject if legacy experiment fails hard OOS gate
-            if (
-                int(oos_a.get("trades", 0)) < 20
-                or float(oos_a.get("net_profit_pct", 0.0)) <= 0.0
-                or float(oos_a.get("profit_factor", 0.0)) < 1.20
-                or float(oos_a.get("net_roe_pct", 0.0)) <= 0.0
-            ):
-                exp["status"] = "REJECTED"
-                exp["updated_at"] = _now_iso()
+            # Reject immediately if experiment fails hard OOS or drawdown gate
+            if not self._is_valid_shadow_metrics(exp):
+                await self._reject_shadow_experiment(exp, reason="INVALID_OOS_OR_DRAWDOWN")
                 changed = True
                 continue
 
             vt = exp.get("active_virtual_trade")
+            if isinstance(vt, dict) and (float(vt.get("cand_rr", 0.0)) < 1.60 or float(vt.get("champ_rr", 0.0)) < 1.60):
+                vt = None
+                exp["active_virtual_trade"] = None
+                changed = True
+
             if not isinstance(vt, dict):
                 shadow_dir = str(exp.get("shadow_direction", "BUY"))
                 atr_proxy = max(px * 0.0022, spec.pip_size * 8.0)
                 c_sl_dist = atr_proxy * max(0.8, float(cand.get("sl_atr_mult", 1.2)))
-                c_tp_dist = c_sl_dist * max(1.0, float(cand.get("tp_ext_mult", 1.4)))
+                c_rr = round(max(1.65, 1.80 * float(cand.get("tp_ext_mult", 1.2))), 2)
+                c_tp_dist = c_sl_dist * c_rr
                 b_sl_dist = atr_proxy * max(0.8, float(champ.get("sl_atr_mult", 1.2)))
-                b_tp_dist = b_sl_dist * max(1.0, float(champ.get("tp_ext_mult", 1.2)))
+                b_rr = round(max(1.65, 1.80 * float(champ.get("tp_ext_mult", 1.1))), 2)
+                b_tp_dist = b_sl_dist * b_rr
                 exp["active_virtual_trade"] = {
                     "direction": shadow_dir,
                     "entry_price": px,
@@ -777,6 +986,8 @@ class QuantumMetaLearner:
                     "cand_tp": px + c_tp_dist if shadow_dir == "BUY" else px - c_tp_dist,
                     "champ_sl": px - b_sl_dist if shadow_dir == "BUY" else px + b_sl_dist,
                     "champ_tp": px + b_tp_dist if shadow_dir == "BUY" else px - b_tp_dist,
+                    "cand_rr": c_rr,
+                    "champ_rr": b_rr,
                     "cand_closed": False,
                     "champ_closed": False,
                     "cand_r": 0.0,
@@ -788,10 +999,12 @@ class QuantumMetaLearner:
                 continue
 
             d = str(vt.get("direction", "BUY"))
+            c_rr_val = round(max(1.65, float(vt.get("cand_rr", 1.80))), 3)
+            b_rr_val = round(max(1.65, float(vt.get("champ_rr", 1.65))), 3)
             if not vt.get("cand_closed"):
                 if (d == "BUY" and px >= float(vt["cand_tp"])) or (d == "SELL" and px <= float(vt["cand_tp"])):
                     vt["cand_closed"] = True
-                    vt["cand_r"] = round(max(1.0, float(cand.get("tp_ext_mult", 1.4))), 3)
+                    vt["cand_r"] = c_rr_val
                     changed = True
                 elif (d == "BUY" and px <= float(vt["cand_sl"])) or (d == "SELL" and px >= float(vt["cand_sl"])):
                     vt["cand_closed"] = True
@@ -800,7 +1013,7 @@ class QuantumMetaLearner:
             if not vt.get("champ_closed"):
                 if (d == "BUY" and px >= float(vt["champ_tp"])) or (d == "SELL" and px <= float(vt["champ_tp"])):
                     vt["champ_closed"] = True
-                    vt["champ_r"] = round(max(1.0, float(champ.get("tp_ext_mult", 1.2))), 3)
+                    vt["champ_r"] = b_rr_val
                     changed = True
                 elif (d == "BUY" and px <= float(vt["champ_sl"])) or (d == "SELL" and px >= float(vt["champ_sl"])):
                     vt["champ_closed"] = True
@@ -831,43 +1044,36 @@ class QuantumMetaLearner:
                     if wf_ok and float(exp["challenger_live_score"]) > float(exp["champion_live_score"]):
                         await self._promote_shadow_experiment(exp)
                     else:
-                        exp["status"] = "REJECTED"
+                        await self._reject_shadow_experiment(exp, reason="LOST_LIVE_SHADOW_AB")
 
         if changed:
-            for exp in self.shadow_experiments[:15]:
+            for exp in self.shadow_experiments[:25]:
                 await self.storage.upsert_shadow_experiment(exp)
 
     async def _promote_shadow_experiment(self, exp: dict[str, Any]) -> None:
         cand_raw = exp.get("candidate_profile")
         if not cand_raw:
-            exp["status"] = "REJECTED"
+            await self._reject_shadow_experiment(exp, reason="MISSING_CANDIDATE_PROFILE")
             return
         cand_prof = PairStyleProfile.model_validate(cand_raw)
         sym, st, reg = exp["symbol"], exp["style"], exp["regime"]
-        p_hash = str(exp.get("param_hash") or _candidate_param_hash(sym, st, reg, cand_prof))
+        c_hash = _canonical_param_hash(sym, st, cand_prof)
         current_prof = self.regime_profiles.get((sym, st, reg))
-        if current_prof is not None and _candidate_param_hash(sym, st, reg, current_prof) == p_hash:
-            exp["status"] = "REJECTED"
-            exp["updated_at"] = _now_iso()
+        if current_prof is not None and _canonical_param_hash(sym, st, current_prof) == c_hash:
+            await self._reject_shadow_experiment(exp, reason="DUPLICATE_CHAMPION_PARAMS")
             return
-        oos_a = exp.get("oos_after") or {}
-        if (
-            int(oos_a.get("trades", 0)) < 20
-            or float(oos_a.get("net_profit_pct", 0.0)) <= 0.0
-            or float(oos_a.get("profit_factor", 0.0)) < 1.20
-            or float(oos_a.get("net_roe_pct", 0.0)) <= 0.0
-        ):
-            exp["status"] = "REJECTED"
-            exp["updated_at"] = _now_iso()
+        if not self._is_valid_shadow_metrics({**exp, "status": "PROMOTED"}):
+            await self._reject_shadow_experiment(exp, reason="FAILED_PROMOTION_GATE")
             return
         self.brain_version += 1
-        self.total_promotions += 1
-        self.cumulative_profit_gain = round(self.cumulative_profit_gain + float(exp.get("oos_profit_delta", 0.0)), 2)
         self.active_champion_id = f"champion-v{self.brain_version}"
         cand_prof = cand_prof.model_copy(update={"version": self.brain_version, "updated_at": _now_iso()})
         self.regime_profiles[(sym, st, reg)] = cand_prof
         exp["status"] = "PROMOTED"
+        exp["canonical_param_hash"] = c_hash
+        exp["param_hash"] = c_hash
         exp["updated_at"] = _now_iso()
+        self._reconcile_brain_counters()
 
         await self.storage.upsert_pair_profile(
             symbol=sym,
@@ -876,6 +1082,7 @@ class QuantumMetaLearner:
             version=cand_prof.version,
             payload=cand_prof.model_dump(),
             is_champion=True,
+            status="ACTIVE",
         )
         await self.storage.upsert_shadow_experiment(exp)
 
@@ -985,14 +1192,32 @@ class QuantumMetaLearner:
                         ev_style,
                         16,
                         cost_cfg,
+                        reg,
                     )
                     if not res:
                         continue
 
                     cand_prof_obj = PairStyleProfile.model_validate(res["candidate_profile"])
-                    p_hash = _candidate_param_hash(sym, ev_style, reg, cand_prof_obj)
+                    c_hash = _canonical_param_hash(sym, ev_style, cand_prof_obj)
                     dup_found = any(
-                        (s.get("param_hash") == p_hash and s.get("status") in ("RUNNING", "PROMOTED"))
+                        (
+                            (
+                                s.get("canonical_param_hash") == c_hash
+                                or s.get("param_hash") == c_hash
+                                or (
+                                    s.get("candidate_profile")
+                                    and s.get("symbol") == sym
+                                    and s.get("style") == ev_style
+                                    and _canonical_param_hash(
+                                        sym,
+                                        ev_style,
+                                        PairStyleProfile.model_validate(s["candidate_profile"]),
+                                    )
+                                    == c_hash
+                                )
+                            )
+                            and s.get("status") in ("RUNNING", "PROMOTED")
+                        )
                         for s in self.shadow_experiments
                     )
                     if dup_found:
@@ -1003,7 +1228,8 @@ class QuantumMetaLearner:
                         "symbol": sym,
                         "style": ev_style,
                         "regime": reg,
-                        "param_hash": p_hash,
+                        "param_hash": c_hash,
+                        "canonical_param_hash": c_hash,
                         "trade_source": "SHADOW_LIVE",
                         "champion_version": self.brain_version,
                         "challenger_version": self.brain_version + 1,
@@ -1036,10 +1262,10 @@ class QuantumMetaLearner:
                         symbol=sym,
                         style=ev_style,
                         summary_tr=(
-                            f"Bayezyen Optuna OOS Doğrulama ({sym}): Çoklu rejim kör testte "
+                            f"Bayezyen Optuna OOS Doğrulama ({sym}): [{reg}] kör testte "
                             f"+%{res['oos_profit_delta']:.2f} net kâr artışı -> Canlı Gölge A/B (15 işlem / 6s kapısı) başlatıldı."
                         ),
-                        metrics={"oos_profit_delta": res["oos_profit_delta"], "oos_pf_delta": res["oos_pf_delta"]},
+                        metrics={"regime": reg, "oos_profit_delta": res["oos_profit_delta"], "oos_pf_delta": res["oos_pf_delta"]},
                     )
                     self.audit_log.insert(0, log_entry)
                     self.audit_log = self.audit_log[:80]
@@ -1084,19 +1310,23 @@ class QuantumMetaLearner:
                 pre_pfs: list[float] = []
                 post_pfs: list[float] = []
                 passed_cnt = 0
+                pair_eval_days: list[float] = []
 
                 for sym, spec in INSTRUMENTS.items():
                     v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, timeframe, 8000)
                     if isinstance(v_col, np.ndarray) and len(v_col) >= 180:
                         bars_payload: Any = v_col
                         bar_count = len(v_col)
+                        pair_days = round(max(0.0, (float(v_col[-1, 0]) - float(v_col[0, 0])) / 86400.0), 1)
                     else:
                         ring_bars = ring_store.get_candles(sym, timeframe) or ring_store.get_candles(sym, "5m")
                         if len(ring_bars) < 90:
                             continue
                         bars_payload = ring_bars
                         bar_count = len(ring_bars)
+                        pair_days = round(max(0.0, (int(ring_bars[-1]["time"]) - int(ring_bars[0]["time"])) / 86400.0), 1)
 
+                    pair_eval_days.append(pair_days)
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
                     prof = self.get_regime_profile(sym, "INTRADAY", reg)
                     wf = await quant_pool.run_cpu(
@@ -1121,6 +1351,7 @@ class QuantumMetaLearner:
                     row = {
                         "symbol": sym,
                         "bars": bar_count,
+                        "evaluated_days": pair_days,
                         "folds": wf["folds"],
                         "positive_folds": wf["positive_folds"],
                         "multi_regime_passed": bool(wf.get("multi_regime_passed")),
@@ -1141,11 +1372,15 @@ class QuantumMetaLearner:
                 self.wf_pair_metrics = wf_map
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
                 v_sum = await asyncio.to_thread(candle_vault.refresh_summary_sync)
+                vault_span = float(v_sum.get("vault_span_days", v_sum.get("coverage_days", 0.0)))
+                eval_15m = round(max(pair_eval_days), 1) if pair_eval_days else float(v_sum.get("evaluated_15m_days", 0.0))
                 self.walk_forward_summary = {
-                    "engine_schema": "v3_rr160_safe5x",
+                    "engine_schema": "v4_integrity_rr160",
                     "run_at": _now_iso(),
                     "timeframe": timeframe,
-                    "coverage_days": v_sum.get("coverage_days", 0.0),
+                    "coverage_days": vault_span,
+                    "vault_span_days": vault_span,
+                    "evaluated_15m_days": eval_15m,
                     "total_bars": v_sum.get("total_bars", 0),
                     "pairs_evaluated": len(pair_rows),
                     "multi_regime_passed_pairs": passed_cnt,

@@ -233,6 +233,7 @@ def worker_optimize_pair_bayesian(
     style: str = "INTRADAY",
     n_trials: int = 16,
     cost_settings_dict: dict[str, Any] | None = None,
+    target_regime: str | None = None,
 ) -> dict[str, Any] | None:
     """Subprocess Zero-GIL execution of Optuna Bayesian TPE + multi-regime OOS gate."""
     _apply_cost_settings(cost_settings_dict)
@@ -243,7 +244,7 @@ def worker_optimize_pair_bayesian(
     df = _bars_to_df(bars_payload)
     spec = InstrumentSpec.model_validate(spec_dict)
     base_prof = PairStyleProfile.model_validate(base_profile_dict)
-    res = optimize_pair_bayesian(df, spec, base_prof, style=style, n_trials=n_trials)
+    res = optimize_pair_bayesian(df, spec, base_prof, style=style, n_trials=n_trials, target_regime=target_regime)
     if not res:
         return None
     return {

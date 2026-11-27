@@ -207,7 +207,9 @@ class ForwardTestScorecard:
             self.records = cleaned[:500]
 
     def record_trade(self, trade: dict[str, Any]) -> bool:
-        """Strictly record ONLY untouched PAPER_LIVE_FORWARD or REAL_LIVE fills (zero replay contamination)."""
+        """Strictly record ONLY untouched PAPER_LIVE_FORWARD or REAL_LIVE fills (zero replay or quarantine contamination)."""
+        if trade.get("is_quarantined"):
+            return False
         t_source = normalize_trade_source(trade.get("trade_source"), trade.get("source"))
         if t_source not in LIVE_FORWARD_SOURCES:
             return False
@@ -248,6 +250,8 @@ class ForwardTestScorecard:
                 "days_elapsed": days_elapsed,
                 "target_days": int(self.TARGET_DAYS),
                 "open_trades": self.open_forward_trades,
+                "open_forward_trades": self.open_forward_trades,
+                "closed_forward_trades": 0,
                 "total_trades": 0,
                 "target_trades": self.TARGET_TRADES,
                 "win_rate_pct": 0.0,
@@ -324,6 +328,8 @@ class ForwardTestScorecard:
             "days_elapsed": days_elapsed,
             "target_days": int(self.TARGET_DAYS),
             "open_trades": self.open_forward_trades,
+            "open_forward_trades": self.open_forward_trades,
+            "closed_forward_trades": total,
             "total_trades": total,
             "target_trades": self.TARGET_TRADES,
             "win_rate_pct": wr,

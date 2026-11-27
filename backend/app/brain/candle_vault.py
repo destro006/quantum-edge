@@ -354,6 +354,8 @@ class HistoricalCandleVault:
             "series_count": 0,
             "total_bars": 0,
             "coverage_days": 0.0,
+            "vault_span_days": 0.0,
+            "evaluated_15m_days": 0.0,
             "last_sync_at": None,
         }
 
@@ -370,15 +372,23 @@ class HistoricalCandleVault:
                 span_row = conn.execute(
                     "SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts FROM vault_candles"
                 ).fetchone()
-                cov_days = 0.0
+                vault_span_days = 0.0
                 if span_row and span_row["min_ts"] and span_row["max_ts"]:
-                    cov_days = round((int(span_row["max_ts"]) - int(span_row["min_ts"])) / 86400.0, 1)
+                    vault_span_days = round((int(span_row["max_ts"]) - int(span_row["min_ts"])) / 86400.0, 1)
+                span_15m = conn.execute(
+                    "SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts FROM vault_candles WHERE timeframe = '15m'"
+                ).fetchone()
+                eval_15m_days = 0.0
+                if span_15m and span_15m["min_ts"] and span_15m["max_ts"]:
+                    eval_15m_days = round((int(span_15m["max_ts"]) - int(span_15m["min_ts"])) / 86400.0, 1)
                 self._cached_summary = {
                     "db_path": self.db_path,
                     "symbols_cached": len(symbols),
                     "series_count": len(rows),
                     "total_bars": total_bars,
-                    "coverage_days": cov_days,
+                    "coverage_days": vault_span_days,
+                    "vault_span_days": vault_span_days,
+                    "evaluated_15m_days": eval_15m_days,
                     "last_sync_at": last_sync,
                 }
                 return dict(self._cached_summary)

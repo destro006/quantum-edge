@@ -64,6 +64,8 @@ class PaperBroker:
     ) -> None:
         try:
             from app.brain.meta_learner import brain_service
+            if brain_service.pruner.is_quarantined(pos.symbol):
+                return
 
             risk_px = max(abs(pos.entry_price - pos.stop_loss), 1e-9)
             pnl_r = (close_px - pos.entry_price) / risk_px if pos.direction == "BUY" else (pos.entry_price - close_px) / risk_px
@@ -229,13 +231,32 @@ class PaperBroker:
 
         spec = get_instrument(req.symbol)
         from app.brain.meta_learner import brain_service
+        from app.market.feed import market_feed
+
         if brain_service.pruner.is_quarantined(spec.symbol):
             q_msg = (
-                f"{spec.symbol} karantinada — negatif 126G Walk-Forward beklentisi nedeniyle işlem engellendi."
+                f"{spec.symbol} karantinada — negatif Walk-Forward beklentisi nedeniyle işlem engellendi."
                 if (locale or "tr").lower().startswith("tr")
                 else f"{spec.symbol} is quarantined — execution blocked."
             )
             raise ValueError(q_msg)
+
+        if is_auto:
+            if brain_service.pruner.focus_set and not brain_service.pruner.is_focus(spec.symbol):
+                f_msg = (
+                    f"{spec.symbol} odak parite değil — otonom ileri test yalnızca odak paritelere kilitli."
+                    if (locale or "tr").lower().startswith("tr")
+                    else f"{spec.symbol} is not a Focus pair — autonomous execution blocked."
+                )
+                raise ValueError(f_msg)
+            feed_ok, feed_reason = market_feed.can_autonomous_execute(spec.symbol)
+            if not feed_ok:
+                s_msg = (
+                    f"{spec.symbol} canlı/donmamış piyasa akışı doğrulaması başarısız ({feed_reason}) — otonom emir engellendi."
+                    if (locale or "tr").lower().startswith("tr")
+                    else f"{spec.symbol} autonomous execution blocked ({feed_reason})."
+                )
+                raise ValueError(s_msg)
 
         # Safe default 5x cap until 14-day untouched forward scorecard reaches APPROVED
         eff_broker = req.broker or guardrails.active_broker
@@ -306,12 +327,21 @@ class PaperBroker:
         )
 
         # Log real measured execution latency and expected-vs-actual slippage into RealCostModel
+        # Strip simulated half-spread from paper fill so live_slippage_pct does not double-count spread
         if req.entry_price:
             measured_latency_ms = max(0.2, round((time.perf_counter() - t_exec0) * 1000.0, 2))
+            if eff_broker == "PAPER":
+                slip_actual = (
+                    max(spec.pip_size, fill_price - cost_info.spread_px * 0.5)
+                    if req.direction == "BUY"
+                    else fill_price + cost_info.spread_px * 0.5
+                )
+            else:
+                slip_actual = fill_price
             real_cost_model.record_live_slippage(
                 symbol=spec.symbol,
                 signal_entry=req.entry_price,
-                actual_fill=fill_price,
+                actual_fill=slip_actual,
                 latency_ms=measured_latency_ms,
                 spec=spec,
             )

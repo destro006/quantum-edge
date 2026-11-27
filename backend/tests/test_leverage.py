@@ -151,7 +151,9 @@ def test_position_telemetry_and_whatsapp_formatter():
 
 @pytest.mark.asyncio
 async def test_paper_broker_leverage_persistence_and_roe_updates(tmp_path):
+    from app.brain.cost_model import real_cost_model
     orig_db = settings.database_path
+    orig_cal = real_cost_model.export_calibration()
     settings.database_path = str(tmp_path / "test_leverage.db")
     try:
         await init_db()
@@ -187,6 +189,7 @@ async def test_paper_broker_leverage_persistence_and_roe_updates(tmp_path):
         assert loaded[0].roe_pct == pytest.approx(updated[0].roe_pct)
     finally:
         settings.database_path = orig_db
+        real_cost_model.load_calibration(orig_cal)
 
 
 def test_vectorized_replay_outputs_leverage_and_roe():
