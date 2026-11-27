@@ -4,9 +4,20 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Briefcase, ChevronDown, ChevronUp, GripHorizontal, X } from "lucide-react";
 import { LeverageBadge } from "@/components/LeverageBadge";
-import { formatBroker, formatDirection, formatShortDirection, type Locale } from "@/lib/i18n";
+import { formatBroker, type Locale } from "@/lib/i18n";
 import type { TradePosition } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
+
+function closeReasonLabel(reason: string | null | undefined, isTr: boolean): string {
+  const r = String(reason || "").toUpperCase();
+  if (r.includes("TAKE_PROFIT_3")) return "TP3";
+  if (r.includes("TAKE_PROFIT_2")) return "TP2";
+  if (r.includes("TAKE_PROFIT_1")) return "TP1";
+  if (r.includes("TRAILING")) return isTr ? "İz Süren" : "Trail";
+  if (r.includes("STOP_LOSS")) return "SL";
+  if (r.includes("MANUAL")) return isTr ? "Manuel" : "Manual";
+  return "";
+}
 
 const PositionRow = memo(function PositionRow({
   pos,
@@ -22,8 +33,10 @@ const PositionRow = memo(function PositionRow({
   onClose: (id: string) => void;
 }) {
   const pnl = tab === "open" ? pos.unrealized_pnl : pos.realized_pnl;
-  const roe = pos.roe_pct ?? 0;
-  const lev = pos.leverage ?? 1;
+  const lev = Math.max(1, pos.leverage ?? 1);
+  const marginVal = pos.margin_used ?? 0;
+  const roe = marginVal > 0 ? (pnl / marginVal) * 100 : (pos.roe_pct ?? 0);
+  const reasonTag = tab === "history" ? closeReasonLabel(pos.close_reason, isTr) : "";
   const isBreakeven =
     (pos.direction === "BUY" && pos.stop_loss >= pos.entry_price) ||
     (pos.direction === "SELL" && pos.stop_loss <= pos.entry_price);
@@ -34,12 +47,17 @@ const PositionRow = memo(function PositionRow({
         <div className="flex items-center gap-1.5">
           <span>{pos.symbol}</span>
           <span className="text-[10px] text-muted">
-            • {formatDirection(pos.direction, locale)} • {Math.round(lev)}x
+            • {pos.direction} • {Math.round(lev)}x
           </span>
+          {reasonTag && (
+            <span className="px-1.5 py-0.2 rounded bg-elevated border border-hairline text-[9px] font-sans text-gold">
+              {reasonTag}
+            </span>
+          )}
         </div>
       </td>
       <td className={`py-1.5 px-2 font-semibold ${pos.direction === "BUY" ? "text-long" : "text-short"}`}>
-        {formatDirection(pos.direction, locale)}
+        {pos.direction}
       </td>
       <td className="py-1.5 px-2">
         <LeverageBadge leverage={lev} brokerRatio={pos.broker_leverage_ratio} locale={locale} />
@@ -105,15 +123,17 @@ const MobilePositionCard = memo(function MobilePositionCard({
   onClose: (id: string) => void;
 }) {
   const pnl = tab === "open" ? pos.unrealized_pnl : pos.realized_pnl;
-  const roe = pos.roe_pct ?? 0;
-  const lev = pos.leverage ?? 1;
+  const lev = Math.max(1, pos.leverage ?? 1);
+  const marginVal = pos.margin_used ?? 0;
+  const roe = marginVal > 0 ? (pnl / marginVal) * 100 : (pos.roe_pct ?? 0);
   const isBuy = pos.direction === "BUY";
+  const reasonTag = tab === "history" ? closeReasonLabel(pos.close_reason, isTr) : "";
   const isBreakeven =
     (isBuy && pos.stop_loss >= pos.entry_price) || (!isBuy && pos.stop_loss <= pos.entry_price);
 
   return (
     <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1E2636] space-y-2">
-      {/* Row 1: Symbol + AL/SAT + Leverage on left; PnL & ROE on right */}
+      {/* Row 1: Symbol + BUY/SELL + Leverage on left; PnL & ROE on right */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="font-mono text-xs font-bold text-ink">{pos.symbol}</span>
@@ -122,42 +142,46 @@ const MobilePositionCard = memo(function MobilePositionCard({
               isBuy ? "bg-long/15 text-long" : "bg-short/15 text-short"
             }`}
           >
-            {formatShortDirection(pos.direction, locale)}
+            {pos.direction}
           </span>
           <LeverageBadge leverage={lev} brokerRatio={pos.broker_leverage_ratio} size="sm" locale={locale} />
+          {reasonTag && (
+            <span className="px-1.5 py-0.5 rounded bg-elevated border border-hairline text-[9px] font-sans font-semibold text-gold">
+              {reasonTag}
+            </span>
+          )}
         </div>
         <div className={`text-right font-mono tabular-nums ${pnl >= 0 ? "text-long" : "text-short"}`}>
           <div className="text-xs font-bold">
             {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}
           </div>
           <div className="text-[10px] opacity-90">
-            {roe >= 0 ? "+" : ""}%{roe.toFixed(1)} ROE
+            {roe >= 0 ? "+" : ""}%{roe.toFixed(2)} ROE
           </div>
         </div>
       </div>
 
-      {/* Row 2: 2x2 Compact Mono Grid */}
+      {/* Row 2: 2x2 Compact Mono Grid with Entry->Exit & Margin Proof */}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 p-2 rounded-lg bg-canvas border border-hairline/70 font-mono text-[11px] tabular-nums">
         <div className="flex items-center justify-between gap-1">
           <span className="text-muted text-[10px] font-sans">{isTr ? "Giriş" : "Entry"}</span>
           <span className="text-ink">{pos.entry_price}</span>
         </div>
         <div className="flex items-center justify-between gap-1">
-          <span className="text-muted text-[10px] font-sans">{isTr ? "Güncel" : "Current"}</span>
+          <span className="text-muted text-[10px] font-sans">
+            {tab === "history" ? (isTr ? "Çıkış" : "Exit") : isTr ? "Güncel" : "Current"}
+          </span>
           <span className="text-ink">{pos.current_price}</span>
         </div>
         <div className="flex items-center justify-between gap-1">
-          <span className="text-muted text-[10px] font-sans">SL</span>
-          <span className="text-short truncate">
-            {pos.stop_loss}
-            {isBreakeven ? ` (${isTr ? "BE" : "BE"})` : ""}
-          </span>
+          <span className="text-muted text-[10px] font-sans">{isTr ? "Teminat" : "Margin"}</span>
+          <span className="text-ink">${marginVal.toFixed(0)}</span>
         </div>
         <div className="flex items-center justify-between gap-1">
-          <span className="text-muted text-[10px] font-sans">TP / Liq</span>
+          <span className="text-muted text-[10px] font-sans">SL / TP</span>
           <span className="text-long truncate">
-            {pos.tp2}
-            {pos.liquidation_price ? <span className="text-muted"> · {pos.liquidation_price}</span> : null}
+            <span className="text-short">{pos.stop_loss}</span>
+            {isBreakeven ? " (BE)" : ""} · {pos.tp2}
           </span>
         </div>
       </div>
@@ -303,7 +327,7 @@ export function PositionsDock() {
         style={compactViewport ? undefined : { height: `${heightPx}px`, transform: "translate3d(0,0,0)" }}
         className={
           compactViewport
-            ? "fixed inset-x-0 bottom-[calc(58px+env(safe-area-inset-bottom))] md:bottom-0 md:left-[56px] z-40 max-h-[68dvh] md:h-[45vh] md:max-h-[45vh] rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel border-t border-[#253044] md:border-t-2 md:border-gold/40 shadow-2xl flex flex-col"
+            ? "fixed inset-x-0 bottom-[calc(58px+var(--qe-safe-bottom))] md:bottom-[var(--qe-safe-bottom)] md:left-[56px] z-40 max-h-[68dvh] md:h-[45vh] md:max-h-[45vh] rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel border-t border-[#253044] md:border-t-2 md:border-gold/40 shadow-2xl flex flex-col"
             : "bg-panel border-t border-hairline flex flex-col shrink-0 will-change-transform"
         }
       >
@@ -425,7 +449,9 @@ export function PositionsDock() {
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Miktar" : "Size"}</th>
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Teminat ($)" : "Margin ($)"}</th>
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Giriş" : "Entry"}</th>
-                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Güncel" : "Current"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">
+                      {tab === "history" ? (isTr ? "Çıkış" : "Exit") : isTr ? "Güncel" : "Current"}
+                    </th>
                     <th className="py-1.5 px-2 font-medium text-right">SL</th>
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Likidasyon" : "Liq."}</th>
                     <th className="py-1.5 px-2 font-medium text-right">TP1 / TP2</th>

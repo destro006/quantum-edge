@@ -21,15 +21,23 @@ class PersonalConfigUpdate(BaseModel):
     risk_pct: Optional[float] = None
     max_leverage: Optional[int] = None
     order_budget_usd: Optional[float] = None
+    paper_starting_balance_usd: Optional[float] = None
     ai_support_enabled: Optional[bool] = None
     ai_filter_in_autonomous: Optional[bool] = None
     show_tp_sl_lines: Optional[bool] = None
     show_past_markers: Optional[bool] = None
+    show_buy_sell_signals: Optional[bool] = None
+    buy_sell_ai_mode: Optional[bool] = None
+    buy_sell_settings: Optional[dict[str, Any]] = None
     show_supertrend: Optional[bool] = None
     show_rsi_bands: Optional[bool] = None
     show_stoch_rsi: Optional[bool] = None
     indicators_config: Optional[list[dict[str, Any]]] = None
     strategy_params: Optional[dict[str, Any]] = None
+
+
+class PersonalPaperResetRequest(BaseModel):
+    new_balance_usd: Optional[float] = None
 
 
 class PersonalOrderRequest(BaseModel):
@@ -106,3 +114,8 @@ async def close_personal_position(trade_id: str) -> dict[str, Any]:
 @router.post("/run-test")
 async def run_personal_scoped_test(body: PersonalTestRequest = PersonalTestRequest()) -> dict[str, Any]:
     return await personal_service.run_scoped_test(timeframe=body.timeframe)
+
+
+@router.post("/paper-reset")
+async def reset_personal_paper(body: PersonalPaperResetRequest = PersonalPaperResetRequest()) -> dict[str, Any]:
+    return await personal_service.reset_paper_account(new_balance_usd=body.new_balance_usd)

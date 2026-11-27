@@ -37,13 +37,15 @@ class QuantumNativeBridge(private val activity: MainActivity) {
         const val DEFAULT_COOLDOWN_MINUTES = 45
         const val DEFAULT_SERVER_URL = "https://quantum-edge-terminal-production.up.railway.app"
         const val DEFAULT_HOST = "quantum-edge-terminal-production.up.railway.app"
-        const val APP_VERSION = "2.1.0-OTA"
+        const val APP_VERSION = "2.2.0-OTA"
         const val CORE_VERSION = 2
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val hostTrusted = AtomicBoolean(true)
+    @Volatile
+    private var insetsJson: String = """{"top":0,"bottom":0,"left":0,"right":0,"nativeApplied":false}"""
     private var activeDownloadId: Long = -1L
     private var downloadReceiver: BroadcastReceiver? = null
 
@@ -207,6 +209,19 @@ class QuantumNativeBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun getCoreVersion(): Int = CORE_VERSION
+
+    @JavascriptInterface
+    fun getSystemInsetsJson(): String = insetsJson
+
+    fun updateSystemInsets(top: Int, bottom: Int, left: Int, right: Int, nativeApplied: Boolean) {
+        insetsJson = """{"top":$top,"bottom":$bottom,"left":$left,"right":$right,"nativeApplied":$nativeApplied}"""
+        activity.bridge?.webView?.post {
+            activity.bridge?.webView?.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('qe:native-insets-updated'));",
+                null
+            )
+        }
+    }
 
     @JavascriptInterface
     fun installCoreUpdate(apkUrl: String?) {

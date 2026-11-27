@@ -296,7 +296,7 @@ async def test_personal_custom_indicators_strategy_params_and_ai_copilot(
         assert sig_ai["overlays"]["oscillators"]["macd"]["enabled"] is True
         ai = sig_ai["ai_insight"]
         assert ai is not None
-        assert ai["bias"] in ("AL", "SAT", "BEKLE")
+        assert ai["bias"] in ("BUY", "SELL", "AL", "SAT", "BEKLE")
         assert set(ai["pillars"].keys()) == {"technical", "momentum", "news", "risk_spread"}
         assert ai["recommended_tp2"] != ai["recommended_sl"]
 

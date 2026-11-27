@@ -258,10 +258,11 @@ export function PersonalActionDock({
                 🛡️ {liveOrderGuard?.badge_tr ?? "Simülasyon Koruması Aktif — Gerçek Emir Kilidi Kapalı"}
               </div>
             )}
-            {/* 1-Click AL / SAT Buttons */}
+            {/* 1-Click BUY / SELL Buttons */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                data-testid="dock-buy-btn"
                 disabled={ordering}
                 onClick={() => {
                   const norm = normalizeOrderLevelsForDirection("BUY", levels, basePrice, dec);
@@ -280,7 +281,7 @@ export function PersonalActionDock({
                   preferredSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/60"
                 }`}
               >
-                <span>AL (Long)</span>
+                <span>🟢 BUY (Long)</span>
                 <span className="text-[9px] font-mono opacity-80">
                   {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
                 </span>
@@ -288,6 +289,7 @@ export function PersonalActionDock({
 
               <button
                 type="button"
+                data-testid="dock-sell-btn"
                 disabled={ordering}
                 onClick={() => {
                   const norm = normalizeOrderLevelsForDirection("SELL", levels, basePrice, dec);
@@ -306,12 +308,37 @@ export function PersonalActionDock({
                   preferredSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/60"
                 }`}
               >
-                <span>SAT (Short)</span>
+                <span>🔴 SELL (Short)</span>
                 <span className="text-[9px] font-mono opacity-80">
                   {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
                 </span>
               </button>
             </div>
+
+            {/* 1-Tap ✨ AI ile Devam Et Signal Mode Toggle */}
+            <button
+              type="button"
+              data-testid="dock-ai-continue-btn"
+              onClick={() =>
+                onUpdateConfig({
+                  show_buy_sell_signals: true,
+                  buy_sell_ai_mode: !config.buy_sell_ai_mode,
+                  ai_support_enabled: !config.buy_sell_ai_mode ? true : config.ai_support_enabled,
+                })
+              }
+              className={`w-full h-8 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
+                config.buy_sell_ai_mode
+                  ? "bg-emerald-500/20 border-emerald-400/65 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.18)]"
+                  : "bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-400/45 text-indigo-200"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-gold shrink-0" />
+              <span>
+                {config.buy_sell_ai_mode
+                  ? "✨ AI BUY/SELL Modu Aktif (Grafikte Otomatik)"
+                  : "✨ AI ile Devam Et (Otomatik BUY/SELL)"}
+              </span>
+            </button>
 
             {/* Budget, Risk %, Leverage */}
             <div className="grid grid-cols-2 gap-2">
@@ -478,18 +505,55 @@ export function PersonalActionDock({
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
-                        ai.bias === "AL"
+                        ai.bias === "BUY" || ai.bias === "AL"
                           ? "bg-long/15 border-long/50 text-long"
-                          : ai.bias === "SAT"
+                          : ai.bias === "SELL" || ai.bias === "SAT"
                             ? "bg-short/15 border-short/50 text-short"
                             : "bg-[#151C26] border-[#2C3A52] text-gold"
                       }`}
                     >
-                      {ai.bias}
+                      {ai.bias === "AL" ? "BUY" : ai.bias === "SAT" ? "SELL" : ai.bias}
                     </span>
                     <span className="font-mono text-xs font-bold text-ink">
-                      Güven %{ai.confidence_pct}
+                      Güven %{ai.confidence_pct} · ML %{ai.ml_win_prob_pct ?? ai.confidence_pct}
                     </span>
+                  </div>
+
+                  {/* Multi-Timeframe (MTF) Alignment Matrix: 1D · 5D · 15D · 1S · 4S */}
+                  {ai.mtf_matrix && ai.mtf_matrix.length > 0 && (
+                    <div data-testid="ai-mtf-matrix" className="grid grid-cols-5 gap-1">
+                      {ai.mtf_matrix.map((m) => (
+                        <div
+                          key={m.tf}
+                          className={`py-1 rounded-md border text-center font-mono text-[10px] leading-tight ${
+                            m.bias === "BUY"
+                              ? "bg-long/15 border-long/45 text-long font-bold"
+                              : m.bias === "SELL"
+                                ? "bg-short/15 border-short/45 text-short font-bold"
+                                : "bg-[#080B0F] border-[#1E2636] text-muted"
+                          }`}
+                        >
+                          <div>{m.label}</div>
+                          <div className="text-[9px]">{m.bias === "NEUTRAL" ? "NÖTR" : m.bias}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Regime, R:R & Cost Erosion Summary */}
+                  <div className="grid grid-cols-3 gap-1.5 p-2 rounded-lg bg-[#080B0F] border border-[#1A2230] font-mono text-[10px] tabular-nums">
+                    <div>
+                      <span className="text-muted block">Rejim</span>
+                      <span className="text-gold font-semibold">{ai.regime_label_tr ?? "Dengeli"}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted block">Tahmini R:R</span>
+                      <span className="text-ink font-semibold">1:{ai.rr_ratio}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted block">Maliyet/TP1</span>
+                      <span className="text-ink">%{ai.cost_erosion_pct}</span>
+                    </div>
                   </div>
 
                   {/* 4-Pillar Confluence Bars */}
@@ -519,7 +583,7 @@ export function PersonalActionDock({
                     ))}
                   </div>
 
-                  {/* Plain-Turkish Explanation */}
+                  {/* Plain-Turkish Explanation + Actionable Local S/R */}
                   <div className="p-2.5 rounded-lg bg-[#080B0F] border border-[#1A2230] space-y-1">
                     <div className="text-[11px] font-semibold text-gold">{ai.headline_tr}</div>
                     <p className="text-[11px] text-muted leading-relaxed">{ai.explanation_tr}</p>
@@ -529,21 +593,52 @@ export function PersonalActionDock({
                     </div>
                   </div>
 
-                  {/* Dynamic TP/SL + Apply CTA */}
+                  {/* Concrete Action Plan Triggers */}
+                  {ai.buy_trigger_tr && (
+                    <div className="p-2 rounded-lg bg-[#090D14] border border-[#1E2636] space-y-1 text-[10px] leading-snug">
+                      <div className="text-long">● {ai.buy_trigger_tr}</div>
+                      {ai.sell_trigger_tr && <div className="text-short">● {ai.sell_trigger_tr}</div>}
+                    </div>
+                  )}
+
+                  {/* Dynamic TP/SL + Apply CTAs */}
                   <div className="flex items-center justify-between text-[10px] font-mono text-muted">
                     <span>
                       SL {ai.recommended_sl} · TP1 {ai.recommended_tp1} · TP2 {ai.recommended_tp2}
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={applyAiLevels}
-                    className="w-full h-8 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>AI Seviyelerini Uygula</span>
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={applyAiLevels}
+                      className="w-full h-8 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>AI Seviyelerini Uygula</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig({
+                          show_buy_sell_signals: true,
+                          buy_sell_ai_mode: !config.buy_sell_ai_mode,
+                        })
+                      }
+                      className={`w-full h-8 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        config.buy_sell_ai_mode
+                          ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300"
+                          : "bg-[#080B0F] border-[#253044] text-gold hover:border-gold/55"
+                      }`}
+                    >
+                      <span>
+                        {config.buy_sell_ai_mode
+                          ? "✓ AI BUY/SELL Grafikte Aktif"
+                          : "🤖 AI BUY/SELL Sinyallerini Grafiğe Yansıt"}
+                      </span>
+                    </button>
+                  </div>
 
                   {/* Autonomous AI Filter Toggle */}
                   <label className="flex items-center justify-between gap-2 pt-1 border-t border-[#1A2230] cursor-pointer">
@@ -629,12 +724,12 @@ export function PersonalActionDock({
       {mobileOpen && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 z-50 lg:hidden bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end"
+          className="fixed inset-0 z-50 lg:hidden bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end pt-[var(--qe-safe-top)]"
         >
           <aside
             data-testid="personal-mobile-action-sheet"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-[min(360px,92vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0B0F17] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] flex flex-col shadow-2xl pb-[env(safe-area-inset-bottom)]"
+            className="w-full sm:w-[min(360px,92vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0B0F17] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] flex flex-col shadow-2xl pb-[var(--qe-safe-bottom)]"
           >
             <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
             <div className="h-11 px-3.5 border-b border-[#1E2636] flex items-center justify-between shrink-0">

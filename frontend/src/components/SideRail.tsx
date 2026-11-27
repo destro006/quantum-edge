@@ -126,7 +126,7 @@ export function SideRail() {
       <nav
         data-testid="mobile-bottom-nav"
         aria-label={isTr ? "Mobil Ana Navigasyon" : "Mobile Navigation"}
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-center bg-[#0B0F17]/95 backdrop-blur-md border-t border-[#1E2636] h-[calc(58px+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] px-1 select-none"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-center bg-[#0B0F17]/95 backdrop-blur-md border-t border-[#1E2636] h-[calc(58px+var(--qe-safe-bottom))] pb-[var(--qe-safe-bottom)] px-1 select-none"
       >
         <button
           type="button"
@@ -207,7 +207,7 @@ export function SideRail() {
           <div
             data-testid="mobile-nav-bottom-sheet"
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl bg-[#0F141C] border-t border-[#253044] p-4 pb-[calc(18px+env(safe-area-inset-bottom))] space-y-3.5 shadow-2xl"
+            className="w-full rounded-t-2xl bg-[#0F141C] border-t border-[#253044] p-4 pb-[calc(18px+var(--qe-safe-bottom))] space-y-3.5 shadow-2xl"
           >
             <div className="w-10 h-1 rounded-full bg-[#2B384E] mx-auto" />
 

@@ -18,6 +18,7 @@ import { VeteranEvolutionBar } from "@/components/VeteranEvolutionBar";
 import { VeteranMasterView } from "@/components/VeteranMasterView";
 import { WatchlistPanel } from "@/components/WatchlistPanel";
 import { WhatsAppAlertsView } from "@/components/WhatsAppAlertsView";
+import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -64,6 +65,7 @@ export default function HomePage() {
     }))
   );
 
+  const { isFoldableUnfolded } = useFoldableCockpit();
   const [foldablePane, setFoldablePane] = useState<"confluence" | "watchlist" | "none">("confluence");
 
   useEffect(() => {
@@ -242,73 +244,82 @@ export default function HomePage() {
   const isTr = locale === "tr";
 
   return (
-    <div className="h-dvh w-screen overflow-hidden flex flex-col bg-canvas text-ink">
-      <TopBar />
-      <VeteranEvolutionBar />
+    <div
+      data-testid="pro-terminal-root"
+      className="h-dvh w-screen overflow-hidden flex flex-col bg-canvas text-ink pt-[var(--qe-safe-top)] md:pb-[var(--qe-safe-bottom)]"
+    >
+      <TopBar
+        isFoldableUnfolded={isFoldableUnfolded}
+        foldablePane={foldablePane}
+        onSelectFoldablePane={setFoldablePane}
+      />
+      {!isFoldableUnfolded && <VeteranEvolutionBar />}
 
-      <div className="flex-1 flex min-h-0 pb-[calc(58px+env(safe-area-inset-bottom))] md:pb-0">
+      <div className="flex-1 flex min-h-0 pb-[calc(58px+var(--qe-safe-bottom))] md:pb-0">
         <SideRail />
 
         {activeTab === "terminal" && (
           <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-            {/* Foldable Unfolded (600px..1279px) & Landscape Split 2-Pane Selector Bar */}
-            <div
-              data-testid="foldable-cockpit-bar"
-              className="hidden min-[600px]:flex xl:hidden px-2.5 py-1 bg-panel border-b border-hairline items-center justify-between gap-2 shrink-0"
-            >
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFoldablePane(foldablePane === "watchlist" ? "none" : "watchlist")}
-                  className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
-                    foldablePane === "watchlist"
-                      ? "bg-gold/15 border-gold/50 text-gold"
-                      : "bg-elevated border-hairline text-ink"
-                  }`}
-                >
-                  <ListFilter className="w-3.5 h-3.5 text-gold" />
-                  <span>{isTr ? "Pariteler" : "Pairs"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFoldablePane(foldablePane === "confluence" ? "none" : "confluence")}
-                  className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
-                    foldablePane === "confluence"
-                      ? "bg-gold/15 border-gold/50 text-gold"
-                      : "bg-elevated border-hairline text-ink"
-                  }`}
-                >
-                  <Target className="w-3.5 h-3.5 text-long" />
-                  <span>{isTr ? "2-Panel Sinyal" : "Split Signal"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFoldablePane("none")}
-                  className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 ${
-                    foldablePane === "none"
-                      ? "bg-elevated border-gold/40 text-gold"
-                      : "bg-canvas border-hairline text-muted hover:text-ink"
-                  }`}
-                >
-                  <Columns2 className="w-3 h-3" />
-                  <span>{isTr ? "Tam Grafik" : "Full Chart"}</span>
-                </button>
+            {/* Tablet Landscape Selector Bar (only when not in Bespoke Foldable Single-Header Mode) */}
+            {!isFoldableUnfolded && (
+              <div
+                data-testid="foldable-cockpit-bar"
+                className="hidden min-[600px]:flex xl:hidden px-2.5 py-1 bg-panel border-b border-hairline items-center justify-between gap-2 shrink-0"
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFoldablePane(foldablePane === "watchlist" ? "none" : "watchlist")}
+                    className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
+                      foldablePane === "watchlist"
+                        ? "bg-gold/15 border-gold/50 text-gold"
+                        : "bg-elevated border-hairline text-ink"
+                    }`}
+                  >
+                    <ListFilter className="w-3.5 h-3.5 text-gold" />
+                    <span>{isTr ? "Pariteler" : "Pairs"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFoldablePane(foldablePane === "confluence" ? "none" : "confluence")}
+                    className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
+                      foldablePane === "confluence"
+                        ? "bg-gold/15 border-gold/50 text-gold"
+                        : "bg-elevated border-hairline text-ink"
+                    }`}
+                  >
+                    <Target className="w-3.5 h-3.5 text-long" />
+                    <span>{isTr ? "2-Panel Sinyal" : "Split Signal"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFoldablePane("none")}
+                    className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 ${
+                      foldablePane === "none"
+                        ? "bg-elevated border-gold/40 text-gold"
+                        : "bg-canvas border-hairline text-muted hover:text-ink"
+                    }`}
+                  >
+                    <Columns2 className="w-3 h-3" />
+                    <span>{isTr ? "Tam Grafik" : "Full Chart"}</span>
+                  </button>
+                </div>
+                <span className="text-[10px] font-mono text-muted truncate">
+                  {isTr ? "Katlanabilir 2-Panel Kokpit" : "Adaptive 2-Pane"}
+                </span>
               </div>
-              <span className="text-[10px] font-mono text-muted truncate">
-                {isTr ? "Katlanabilir 2-Panel Kokpit" : "Adaptive 2-Pane"}
-              </span>
-            </div>
+            )}
 
             <div className="flex-1 flex min-h-0 min-w-0 relative overflow-hidden">
               <div className="hidden xl:flex min-h-0">
                 <WatchlistPanel />
               </div>
               <ChartWorkspace />
-              {/* Unfolded Foldable / Compact Tablet (600px..1279px) Side-by-Side 2nd Pane */}
+              {/* Unfolded Foldable (37% width) / Compact Tablet Side-by-Side 2nd Pane */}
               {foldablePane !== "none" && (
                 <div
                   data-testid={`foldable-split-pane-${foldablePane}`}
-                  className="hidden min-[600px]:flex xl:hidden w-[268px] lg:w-[300px] shrink-0 min-h-0 border-l border-hairline overflow-y-auto"
+                  className="hidden min-[600px]:flex xl:hidden w-[37%] min-w-[268px] max-w-[388px] shrink-0 min-h-0 border-l border-hairline overflow-y-auto"
                 >
                   {foldablePane === "watchlist" ? (
                     <WatchlistPanel className="w-full h-full border-r-0" />
@@ -324,12 +335,12 @@ export default function HomePage() {
               {compactDrawer !== "none" && (
                 <div
                   onClick={() => setCompactDrawer("none")}
-                  className="xl:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end md:items-stretch"
+                  className="xl:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end md:items-stretch pt-[var(--qe-safe-top)] pb-[var(--qe-safe-bottom)]"
                 >
                   <div
                     data-testid={`mobile-sheet-${compactDrawer}`}
                     onClick={(e) => e.stopPropagation()}
-                    className={`w-full md:w-[min(340px,88vw)] max-h-[82dvh] md:max-h-none md:h-full rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel shadow-2xl flex flex-col border-t border-[#253044] md:border-t-0 md:border-hairline md:fixed md:inset-y-0 ${
+                    className={`w-full md:w-[min(340px,88vw)] max-h-[82dvh] md:max-h-none md:h-full rounded-t-2xl md:rounded-none bg-[#0F141C] md:bg-panel shadow-2xl flex flex-col border-t border-[#253044] md:border-t-0 md:border-hairline md:fixed md:top-[var(--qe-safe-top)] md:bottom-[var(--qe-safe-bottom)] ${
                       compactDrawer === "watchlist"
                         ? "md:left-[56px] md:border-r"
                         : "md:right-0 md:border-l"

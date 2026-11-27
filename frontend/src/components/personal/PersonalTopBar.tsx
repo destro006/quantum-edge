@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Target,
   User,
   X,
   Zap,
@@ -34,6 +35,8 @@ const TF_OPTIONS = [
   { id: "4h", label: "4S" },
   { id: "1d", label: "1G" },
 ];
+
+const FOLDABLE_TF_OPTIONS = TF_OPTIONS.slice(0, 5);
 
 const PAIR_GROUPS: { key: string; title: string; match: (ac: string) => boolean }[] = [
   { key: "CRYPTO", title: "Kripto", match: (c) => c === "CRYPTO" },
@@ -53,12 +56,14 @@ export function PersonalTopBar({
   decimals,
   activeIndicatorCount,
   isQuarantined = false,
+  isFoldableUnfolded = false,
   onSelectSymbol,
   onSelectTimeframe,
   onTogglePair,
   onToggleAiSupport,
   onToggleAutonomous,
   onOpenParams,
+  onOpenBuySellModal,
   onOpenDrawer,
   onToggleMobileWatchlist,
   onToggleMobileAction,
@@ -75,12 +80,14 @@ export function PersonalTopBar({
   decimals: number;
   activeIndicatorCount: number;
   isQuarantined?: boolean;
+  isFoldableUnfolded?: boolean;
   onSelectSymbol: (sym: string) => void;
   onSelectTimeframe: (tf: string) => void;
   onTogglePair: (sym: string) => void;
   onToggleAiSupport: () => void;
   onToggleAutonomous: (auto: boolean) => void;
   onOpenParams: () => void;
+  onOpenBuySellModal: () => void;
   onOpenDrawer: (tab: "strategy" | "trades" | "settings", subTab?: "positions" | "accounts") => void;
   onToggleMobileWatchlist: () => void;
   onToggleMobileAction: () => void;
@@ -105,6 +112,256 @@ export function PersonalTopBar({
       .filter((g) => g.items.length > 0);
   }, [allPairs, pairQuery, activeCategory]);
 
+  const showBuySell = config.show_buy_sell_signals ?? config.show_past_markers ?? true;
+  const aiSigMode = Boolean(config.buy_sell_ai_mode);
+
+  const renderPairPopover = () => {
+    if (!pairPopoverOpen) return null;
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-40 bg-black/50 sm:bg-transparent"
+          onClick={() => setPairPopoverOpen(false)}
+        />
+        <div
+          data-testid="pair-popover-menu"
+          className="fixed inset-x-3 top-[calc(var(--qe-safe-top)+52px)] sm:absolute sm:inset-x-auto sm:left-0 sm:top-11 z-50 sm:w-[360px] max-h-[75dvh] rounded-2xl bg-[#0F141C] border border-[#253044] shadow-2xl p-3 flex flex-col gap-2.5 overflow-hidden"
+        >
+          <div className="flex items-center justify-between border-b border-[#1E2636] pb-2 shrink-0">
+            <span className="text-xs font-semibold text-gold">
+              Kişisel Pariteler ({config.enabled_pairs.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setPairPopoverOpen(false)}
+              className="p-1 rounded-lg hover:bg-[#151C26] text-muted hover:text-ink"
+              aria-label="Kapat"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="relative shrink-0">
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={pairQuery}
+              onChange={(e) => setPairQuery(e.target.value)}
+              placeholder="Parite ara (XAU, BTC, EUR...)"
+              className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink placeholder:text-muted outline-none focus:border-gold/60"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+            {[
+              { key: "ALL", title: "Tümü" },
+              ...PAIR_GROUPS.map((g) => ({ key: g.key, title: g.title })),
+            ].map((cat) => (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() => setActiveCategory(cat.key)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-mono whitespace-nowrap border ${
+                  activeCategory === cat.key
+                    ? "bg-gold/15 border-gold/60 text-gold font-semibold"
+                    : "bg-[#080B0F] border-[#1E2636] text-muted hover:text-ink"
+                }`}
+              >
+                {cat.title}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+            {groupedPairs.map((grp) => (
+              <div key={grp.key} className="space-y-1">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-muted">
+                  {grp.title}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {grp.items.map((p) => {
+                    const inList = config.enabled_pairs.includes(p.symbol);
+                    const isCur = p.symbol === selectedSymbol;
+                    return (
+                      <div
+                        key={p.symbol}
+                        className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[11px] font-mono ${
+                          isCur
+                            ? "bg-gold/15 border-gold text-gold font-bold"
+                            : inList
+                              ? "bg-[#151C26] border-[#2C3A52] text-ink"
+                              : "bg-[#080B0F] border-[#1A2230] text-muted"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!inList) onTogglePair(p.symbol);
+                            onSelectSymbol(p.symbol);
+                            setPairPopoverOpen(false);
+                          }}
+                          className="truncate text-left flex-1"
+                        >
+                          {p.symbol}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onTogglePair(p.symbol)}
+                          title={inList ? "Listeden Çıkar" : "Listeye Ekle"}
+                          className={`ml-1 text-xs px-1 rounded ${
+                            inList ? "text-long hover:text-short" : "text-muted hover:text-gold"
+                          }`}
+                        >
+                          {inList ? "✓" : "+"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  // HONOR MAGIC V2 / UNFOLDED FOLDABLE BESPOKE SINGLE-ROW HEADER (700px–1120px)
+  if (isFoldableUnfolded) {
+    return (
+      <header
+        data-testid="foldable-ozel-single-topbar"
+        className="h-12 shrink-0 relative z-30 bg-[#0B0F17] border-b border-[#1E2636] px-2.5 flex items-center justify-between gap-2 select-none"
+      >
+        {/* LEFT: Ergonomic Pro | Kişisel Pill + Pair Selector + Live Price */}
+        <div className="flex items-center gap-2 min-w-0">
+          <nav
+            data-testid="foldable-workspace-switcher"
+            aria-label="Çalışma Alanı Seçimi"
+            className="h-9 p-0.5 rounded-xl bg-[#080B0F] border border-[#243044] flex items-center gap-0.5 shrink-0 text-xs font-semibold"
+          >
+            <Link
+              href="/"
+              data-testid="foldable-switch-pro"
+              className="h-8 px-3 rounded-lg text-muted hover:text-ink hover:bg-[#151C26] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Zap className="w-3.5 h-3.5 text-gold shrink-0" />
+              <span>Pro</span>
+            </Link>
+            <span
+              data-testid="foldable-switch-ozel-active"
+              className="h-8 px-3 rounded-lg bg-[#151C26] border border-long/45 text-long inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Gem className="w-3.5 h-3.5 shrink-0" />
+              <span>Kişisel</span>
+            </span>
+          </nav>
+
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setPairPopoverOpen((v) => !v)}
+              data-testid="pair-popover-btn"
+              data-ai-target="ozel-pair-selector"
+              className="h-9 px-2.5 rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <span>{selectedSymbol}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted" />
+            </button>
+            {renderPairPopover()}
+          </div>
+
+          <div className="flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
+            <span className="text-sm font-bold text-ink">
+              {curPrice !== undefined ? curPrice.toFixed(decimals) : "—"}
+            </span>
+            <span className={`text-[11px] ${curChg >= 0 ? "text-long" : "text-short"}`}>
+              {curChg >= 0 ? "+" : ""}
+              {curChg.toFixed(2)}%
+            </span>
+          </div>
+        </div>
+
+        {/* CENTER: Clean Timeframes + Dedicated BUY/SELL Button */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center bg-[#080B0F] rounded-xl border border-[#1E2636] p-0.5">
+            {FOLDABLE_TF_OPTIONS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onSelectTimeframe(t.id)}
+                className={`h-8 px-2 rounded-lg text-[11px] font-mono whitespace-nowrap transition-colors ${
+                  timeframe === t.id
+                    ? "bg-[#151C26] text-gold font-bold"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-testid="open-buy-sell-modal-btn"
+            onClick={onOpenBuySellModal}
+            className={`h-9 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-all ${
+              aiSigMode
+                ? "bg-emerald-500/20 border-emerald-400/65 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+                : showBuySell
+                  ? "bg-gold/15 border-gold/55 text-gold"
+                  : "bg-[#111824] border-[#243044] text-muted"
+            }`}
+          >
+            <Target className="w-3.5 h-3.5 shrink-0" />
+            <span>BUY/SELL</span>
+            {aiSigMode && <span className="text-[10px] text-gold">✨AI</span>}
+          </button>
+        </div>
+
+        {/* RIGHT: Indicators + Specialist + Full Chart / 2-Pane Switch */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-ai-target="ozel-param-btn"
+            onClick={onOpenParams}
+            title="İndikatör & Parametreler"
+            className="h-9 px-2.5 rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono text-gold inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{activeIndicatorCount}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-specialist-btn"
+            onClick={() => openQuantumSpecialist()}
+            title="Quantum Uzman"
+            className="h-9 px-2.5 rounded-xl bg-gold/15 hover:bg-gold/25 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>Uzman</span>
+          </button>
+
+          {onToggleFoldableSplit && (
+            <button
+              type="button"
+              data-testid="ozel-foldable-split-toggle"
+              onClick={onToggleFoldableSplit}
+              className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                foldableSplitOpen
+                  ? "bg-[#151C28] border-gold/60 text-gold"
+                  : "bg-[#111824] border-[#243044] text-ink"
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span>{foldableSplitOpen ? "Tam Grafik" : "2-Panel"}</span>
+            </button>
+          )}
+        </div>
+      </header>
+    );
+  }
+
   return (
     <div className="shrink-0 relative z-30">
       {/* Main Top Command Bar */}
@@ -113,20 +370,20 @@ export function PersonalTopBar({
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <nav
             aria-label="Çalışma Alanı Seçimi"
-            className="h-7 sm:h-8 p-0.5 rounded-lg bg-[#080B0F] border border-[#1E2636] flex items-center gap-0.5 shrink-0 text-[11px] font-medium"
+            className="h-8 p-0.5 rounded-lg bg-[#080B0F] border border-[#1E2636] flex items-center gap-0.5 shrink-0 text-[11px] font-medium"
           >
             <Link
               href="/"
               title="Pro Terminale Dön"
-              className="h-6 sm:h-7 px-1.5 sm:px-2 rounded-md text-muted hover:text-ink hover:bg-[#151C26] inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-7 px-2 rounded-md text-muted hover:text-ink hover:bg-[#151C26] inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Zap className="w-3 h-3 text-gold shrink-0" />
-              <span className="hidden sm:inline">Pro</span>
+              <span>Pro</span>
             </Link>
-            <span className="h-6 sm:h-7 px-1.5 sm:px-2 rounded-md bg-[#151C26] border border-long/40 text-long inline-flex items-center gap-1 whitespace-nowrap">
+            <span className="h-7 px-2 rounded-md bg-[#151C26] border border-long/40 text-long inline-flex items-center gap-1 whitespace-nowrap">
               <Gem className="w-3 h-3 shrink-0" />
               <span className="hidden md:inline">Kişisel Alan</span>
-              <span className="md:hidden text-[10px]">Özel</span>
+              <span className="md:hidden text-[10px]">Kişisel</span>
             </span>
           </nav>
 
@@ -137,7 +394,7 @@ export function PersonalTopBar({
               onClick={() => setPairPopoverOpen((v) => !v)}
               data-testid="pair-popover-btn"
               data-ai-target="ozel-pair-selector"
-              className="h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-ink inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-8 px-2 sm:px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-ink inline-flex items-center gap-1 whitespace-nowrap"
             >
               <span className="text-gold">{selectedSymbol}</span>
               <ChevronDown className="w-3 h-3 text-muted" />
@@ -147,119 +404,13 @@ export function PersonalTopBar({
               type="button"
               onClick={() => setPairPopoverOpen((v) => !v)}
               title="Parite Ekle / Çıkar"
-              className="hidden sm:inline-flex h-8 px-2 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-[11px] font-medium text-muted hover:text-gold items-center gap-1 whitespace-nowrap"
+              className="hidden xl:inline-flex h-8 px-2 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-[11px] font-medium text-muted hover:text-gold items-center gap-1 whitespace-nowrap"
             >
               <Plus className="w-3 h-3" />
-              <span className="hidden xl:inline">Parite</span>
+              <span>Parite</span>
             </button>
 
-            {pairPopoverOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40 bg-black/50 sm:bg-transparent"
-                  onClick={() => setPairPopoverOpen(false)}
-                />
-                <div
-                  data-testid="pair-popover-menu"
-                  className="fixed inset-x-3 top-14 sm:absolute sm:inset-x-auto sm:left-0 sm:top-10 z-50 sm:w-[360px] max-h-[75dvh] rounded-2xl bg-[#0F141C] border border-[#253044] shadow-2xl p-3 flex flex-col gap-2.5 overflow-hidden"
-                >
-                  <div className="flex items-center justify-between border-b border-[#1E2636] pb-2 shrink-0">
-                    <span className="text-xs font-semibold text-gold">
-                      Kişisel Pariteler ({config.enabled_pairs.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPairPopoverOpen(false)}
-                      className="p-1 rounded-lg hover:bg-[#151C26] text-muted hover:text-ink"
-                      aria-label="Kapat"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Quick Search + Category Pills */}
-                  <div className="relative shrink-0">
-                    <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      value={pairQuery}
-                      onChange={(e) => setPairQuery(e.target.value)}
-                      placeholder="Parite ara (XAU, BTC, EUR...)"
-                      className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink placeholder:text-muted outline-none focus:border-gold/60"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
-                    {[
-                      { key: "ALL", title: "Tümü" },
-                      ...PAIR_GROUPS.map((g) => ({ key: g.key, title: g.title })),
-                    ].map((cat) => (
-                      <button
-                        key={cat.key}
-                        type="button"
-                        onClick={() => setActiveCategory(cat.key)}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-mono whitespace-nowrap border ${
-                          activeCategory === cat.key
-                            ? "bg-gold/15 border-gold/60 text-gold font-semibold"
-                            : "bg-[#080B0F] border-[#1E2636] text-muted hover:text-ink"
-                        }`}
-                      >
-                        {cat.title}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
-                    {groupedPairs.map((grp) => (
-                      <div key={grp.key} className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-muted">
-                          {grp.title}
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                          {grp.items.map((p) => {
-                            const inList = config.enabled_pairs.includes(p.symbol);
-                            const isCur = p.symbol === selectedSymbol;
-                            return (
-                              <div
-                                key={p.symbol}
-                                className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[11px] font-mono ${
-                                  isCur
-                                    ? "bg-gold/15 border-gold text-gold font-bold"
-                                    : inList
-                                      ? "bg-[#151C26] border-[#2C3A52] text-ink"
-                                      : "bg-[#080B0F] border-[#1A2230] text-muted"
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!inList) onTogglePair(p.symbol);
-                                    onSelectSymbol(p.symbol);
-                                    setPairPopoverOpen(false);
-                                  }}
-                                  className="truncate text-left flex-1"
-                                >
-                                  {p.symbol}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onTogglePair(p.symbol)}
-                                  title={inList ? "Listeden Çıkar" : "Listeye Ekle"}
-                                  className={`ml-1 text-xs px-1 rounded ${
-                                    inList ? "text-long hover:text-short" : "text-muted hover:text-gold"
-                                  }`}
-                                >
-                                  {inList ? "✓" : "+"}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
+            {renderPairPopover()}
           </div>
 
           {/* Live Price, Daily % & Spread (visible md+) */}
@@ -272,7 +423,7 @@ export function PersonalTopBar({
               {curChg.toFixed(2)}%
             </span>
             {spreadPips !== undefined && (
-              <span className="hidden xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#080B0F] border border-[#1E2636] text-muted">
+              <span className="hidden 2xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#080B0F] border border-[#1E2636] text-muted">
                 Spread {spreadPips.toFixed(1)}p
               </span>
             )}
@@ -287,7 +438,7 @@ export function PersonalTopBar({
           </div>
         </div>
 
-        {/* CENTER (lg+): 6 Timeframes + Parametre & İndikatör Ekle */}
+        {/* CENTER (lg+): 6 Timeframes + 🎯 BUY/SELL + Parametre & İndikatör */}
         <div className="hidden lg:flex items-center gap-2 shrink-0">
           <div className="flex items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5">
             {TF_OPTIONS.map((t) => (
@@ -308,20 +459,37 @@ export function PersonalTopBar({
 
           <button
             type="button"
+            data-testid="open-buy-sell-modal-btn"
+            onClick={onOpenBuySellModal}
+            className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-all ${
+              aiSigMode
+                ? "bg-emerald-500/20 border-emerald-400/65 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+                : showBuySell
+                  ? "bg-gold/15 border-gold/55 text-gold"
+                  : "bg-[#111824] border-[#243044] text-muted"
+            }`}
+          >
+            <Target className="w-3.5 h-3.5 shrink-0" />
+            <span>BUY/SELL</span>
+            {aiSigMode && <span className="text-[10px] text-gold">✨AI</span>}
+          </button>
+
+          <button
+            type="button"
             data-testid="open-params-btn"
             data-ai-target="ozel-param-btn"
             onClick={onOpenParams}
             className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-[11px] font-medium text-ink inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-gold shrink-0" />
-            <span>Parametre &amp; İndikatör</span>
+            <span>İndikatör</span>
             <span className="px-1.5 py-0.2 rounded-full bg-gold/15 text-gold font-mono text-[10px] font-bold">
               {activeIndicatorCount}
             </span>
           </button>
         </div>
 
-        {/* RIGHT: AI Support Toggle + Manuel/Otonom Switch + Strategy/Broker/Settings Drawers (100% accessible on mobile!) */}
+        {/* RIGHT: AI Support Toggle + Manuel/Otonom Switch + Strategy/Broker/Settings Drawers */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
@@ -446,7 +614,7 @@ export function PersonalTopBar({
         </div>
       </header>
 
-      {/* Slim <lg Sub-Bar for Mobile / Foldable (100% zero-overflow) */}
+      {/* Slim <lg Sub-Bar for Compact Phones (<700px) */}
       <div className="flex lg:hidden h-9 bg-[#090D14] border-b border-[#1E2636] px-2 items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -455,7 +623,6 @@ export function PersonalTopBar({
             className="h-7 px-2 rounded-lg bg-[#111824] border border-[#1E2636] text-[11px] text-ink inline-flex items-center gap-1 whitespace-nowrap"
           >
             <ListTree className="w-3.5 h-3.5 text-gold" />
-            <span className="hidden xs:inline">Pariteler</span>
           </button>
           <span className="md:hidden font-mono text-xs font-bold tabular-nums text-ink whitespace-nowrap">
             {curPrice !== undefined ? curPrice.toFixed(decimals) : "—"}
@@ -480,48 +647,39 @@ export function PersonalTopBar({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            data-testid="open-buy-sell-mobile-btn"
+            onClick={onOpenBuySellModal}
+            className={`h-7 px-2 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${
+              aiSigMode
+                ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300"
+                : showBuySell
+                  ? "bg-gold/15 border-gold/55 text-gold"
+                  : "bg-[#111824] border-[#1E2636] text-muted"
+            }`}
+          >
+            <Target className="w-3 h-3" />
+            <span>{aiSigMode ? "AI BUY/SELL" : "BUY/SELL"}</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="open-specialist-mobile-btn"
             onClick={() => openQuantumSpecialist()}
             aria-label="Quantum Uzman"
             className="sm:hidden h-7 px-2 rounded-lg bg-gold/15 border border-gold/50 text-[11px] font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <Sparkles className="w-3 h-3" />
-            <span>Uzman</span>
-          </button>
-          <button
-            type="button"
-            data-testid="ozel-mobile-settings-subbtn"
-            onClick={() => openMobileAppSettings()}
-            aria-label="Mobil ve Sunucu Ayarları"
-            className="sm:hidden h-7 w-7 rounded-lg bg-[#111824] border border-[#1E2636] text-gold inline-flex items-center justify-center shrink-0"
-          >
-            <Smartphone className="w-3 h-3" />
           </button>
           <button
             type="button"
             data-ai-target="ozel-param-btn"
             onClick={onOpenParams}
             aria-label="Parametre ve İndikatörler"
-            className="h-7 px-2 rounded-lg bg-[#111824] border border-[#1E2636] text-[11px] text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            className="h-7 px-1.5 rounded-lg bg-[#111824] border border-[#1E2636] text-[10px] text-gold inline-flex items-center gap-0.5 whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3 h-3" />
-            <span>({activeIndicatorCount})</span>
+            <span>{activeIndicatorCount}</span>
           </button>
-          {onToggleFoldableSplit && (
-            <button
-              type="button"
-              data-testid="ozel-foldable-split-toggle"
-              onClick={onToggleFoldableSplit}
-              className={`hidden min-[600px]:inline-flex lg:hidden h-7 px-2 rounded-lg border text-[11px] font-semibold items-center gap-1 whitespace-nowrap ${
-                foldableSplitOpen
-                  ? "bg-gold/15 border-gold/55 text-gold"
-                  : "bg-[#111824] border-[#1E2636] text-muted"
-              }`}
-            >
-              <Columns2 className="w-3 h-3" />
-              <span>2-Panel</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onToggleMobileAction}

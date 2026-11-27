@@ -412,7 +412,7 @@ export function QuantumSpecialistDock({
         onClick={(e) => e.stopPropagation()}
         className={`w-full ${
           wideMode ? "sm:w-[min(720px,96vw)]" : "sm:w-[min(520px,94vw)]"
-        } max-h-[86dvh] sm:max-h-none sm:h-[calc(100dvh-24px)] sm:my-3 sm:mr-3 rounded-t-2xl sm:rounded-2xl bg-[#0D121B] border-t sm:border border-[#263349] shadow-[0_24px_64px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] transition-all duration-200`}
+        } max-h-[86dvh] sm:max-h-none sm:h-[calc(100dvh-24px-var(--qe-safe-top)-var(--qe-safe-bottom))] sm:mt-[calc(12px+var(--qe-safe-top))] sm:mb-[calc(12px+var(--qe-safe-bottom))] sm:mr-3 rounded-t-2xl sm:rounded-2xl bg-[#0D121B] border-t sm:border border-[#263349] shadow-[0_24px_64px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden pb-[var(--qe-safe-bottom)] sm:pb-0 transition-all duration-200`}
       >
         {/* Mobile Drag Pill */}
         <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />

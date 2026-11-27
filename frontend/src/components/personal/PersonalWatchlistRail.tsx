@@ -278,11 +278,12 @@ export function PersonalWatchlistRail({
         const tick = liveTicks[inst.symbol];
         const px = tick?.price ?? inst.price;
         const chg = tick?.change_24h_pct ?? inst.daily_change_pct ?? 0;
-        const bias = inst.trend_bias ?? "İZLE";
+        const rawBias = inst.trend_bias ?? "İZLE";
+        const bias = rawBias === "AL" ? "BUY" : rawBias === "SAT" ? "SELL" : rawBias;
         const badgeCls =
-          bias === "AL"
+          bias === "BUY"
             ? "bg-long/15 border-long/40 text-long"
-            : bias === "SAT"
+            : bias === "SELL"
               ? "bg-short/15 border-short/40 text-short"
               : "bg-[#151C26] border-[#253044] text-muted";
 
@@ -489,7 +490,10 @@ export function PersonalWatchlistRail({
 
       {/* Mobile / Foldable Slide-Over Drawer */}
       {mobileOpen && (
-        <div onClick={onCloseMobile} className="fixed inset-0 z-50 lg:hidden bg-black/60 flex">
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-50 lg:hidden bg-black/60 flex pt-[var(--qe-safe-top)] pb-[var(--qe-safe-bottom)]"
+        >
           <aside
             onClick={(e) => e.stopPropagation()}
             className="w-[260px] h-full bg-[#0B0F17] border-r border-[#1E2636] flex flex-col shadow-2xl"

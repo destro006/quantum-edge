@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play, X } from "lucide-react";
+import { Play, RotateCcw, X } from "lucide-react";
 import { AccountAutonomyConfigPanel } from "@/components/AccountAutonomyConfigPanel";
 import type {
   PersonalConfig,
@@ -10,6 +10,38 @@ import type {
 } from "@/lib/personalApi";
 
 export type PersonalDrawerTab = "none" | "strategy" | "trades" | "settings";
+
+function formatCloseReasonTr(reason: string | null | undefined): { label: string; cls: string } {
+  const r = String(reason || "").toUpperCase();
+  if (r.includes("TAKE_PROFIT_2") || r === "TP2") {
+    return { label: "TP2 Kâr Al", cls: "bg-long/15 border-long/45 text-long" };
+  }
+  if (r.includes("TAKE_PROFIT_1") || r === "TP1") {
+    return { label: "TP1 Kâr Al", cls: "bg-long/15 border-long/45 text-long" };
+  }
+  if (r.includes("TRAILING")) {
+    return { label: "İz Süren Stop", cls: "bg-gold/15 border-gold/45 text-gold" };
+  }
+  if (r.includes("STOP_LOSS") || r === "SL") {
+    return { label: "SL Zarar Durdur", cls: "bg-short/15 border-short/45 text-short" };
+  }
+  return { label: "Manuel Kapatıldı", cls: "bg-[#151C28] border-[#28364D] text-ink" };
+}
+
+function formatShortTs(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString("tr-TR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "—";
+  }
+}
 
 export function PersonalDrawers({
   tab,
@@ -23,6 +55,7 @@ export function PersonalDrawers({
   onRunTest,
   onUpdateConfig,
   onCloseTrade,
+  onResetPaper,
   onAccountsChanged,
 }: {
   tab: PersonalDrawerTab;
@@ -36,19 +69,74 @@ export function PersonalDrawers({
   onRunTest: () => void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
   onCloseTrade: (id: string) => void;
+  onResetPaper?: (newBalanceUsd?: number) => void;
   onAccountsChanged?: () => void;
 }) {
   const [tradesSubTab, setTradesSubTab] = useState<"positions" | "accounts">(initialTradesSubTab);
+  const [paperBalDraft, setPaperBalDraft] = useState<number>(1000);
 
   useEffect(() => {
     setTradesSubTab(initialTradesSubTab);
   }, [initialTradesSubTab, tab]);
 
-  if (tab === "none" || !state) return null;
+  useEffect(() => {
+    if (!state) return;
+    const startBal =
+      state.paper_summary?.starting_balance_usd ??
+      state.config.paper_starting_balance_usd ??
+      state.config.order_budget_usd ??
+      1000;
+    setPaperBalDraft(startBal);
+  }, [
+    state,
+    state?.paper_summary?.starting_balance_usd,
+    state?.config.paper_starting_balance_usd,
+    state?.config.order_budget_usd,
+  ]);
 
-  const cfg = state.config;
+  if (tab === "none") return null;
+
+  const cfg: PersonalConfig = state?.config ?? {
+    enabled_pairs: ["XAUUSD", "ETH/USDT", "BTC/USDT"],
+    default_symbol: "XAUUSD",
+    default_timeframe: "5m",
+    autonomous_mode: false,
+    execution_mode: "PAPER",
+    risk_pct: 0.5,
+    max_leverage: 3,
+    order_budget_usd: 1000,
+    paper_starting_balance_usd: 1000,
+    ai_support_enabled: false,
+    ai_filter_in_autonomous: false,
+    show_tp_sl_lines: true,
+    show_past_markers: true,
+    show_buy_sell_signals: true,
+    buy_sell_ai_mode: false,
+    show_supertrend: true,
+    show_rsi_bands: true,
+    show_stoch_rsi: false,
+    indicators_config: [],
+    strategy_params: {
+      min_rr: 1.65,
+      sl_atr_mult: 1.35,
+      tp1_rr_mult: 1.65,
+      tp2_rr_mult: 2.75,
+      sensitivity: "BALANCED",
+      max_fee_erosion_pct: 15,
+      rsi_exhaust_period: 4,
+      rsi_overbought: 78,
+      rsi_oversold: 22,
+    },
+  };
+  const openTrades = state?.open_trades ?? [];
+  const closedTrades = state?.closed_trades ?? [];
+  const allPairs = state?.all_pairs ?? [];
   const hit = signalData?.hit_stats;
-  const latestTest = state.latest_test;
+  const latestTest = state?.latest_test ?? null;
+  const pSum = state?.paper_summary;
+  const startBal = pSum?.starting_balance_usd ?? cfg.paper_starting_balance_usd ?? cfg.order_budget_usd ?? 1000;
+  const curBal = pSum?.current_balance_usd ?? startBal;
+  const realizedSum = pSum?.realized_pnl_usd ?? 0;
 
   const titleMap: Record<Exclude<PersonalDrawerTab, "none">, string> = {
     strategy: "📊 Strateji & Walk-Forward Testi",
@@ -67,12 +155,12 @@ export function PersonalDrawers({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end pt-[var(--qe-safe-top)]"
     >
       <aside
         data-testid={`personal-drawer-${tab}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:w-[min(680px,96vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0F141C] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]"
+        className="w-full sm:w-[min(680px,96vw)] max-h-[88dvh] sm:max-h-none sm:h-full rounded-t-2xl sm:rounded-none bg-[#0F141C] border-t sm:border-t-0 sm:border-l border-[#253044] sm:border-[#1E2636] shadow-2xl flex flex-col pb-[var(--qe-safe-bottom)]"
       >
         <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
         <div className="h-11 sm:h-12 px-4 border-b border-[#1E2636] bg-[#0B0F17] rounded-t-2xl sm:rounded-none flex items-center justify-between shrink-0">
@@ -98,7 +186,7 @@ export function PersonalDrawers({
                   : "bg-transparent border-transparent text-muted hover:text-ink"
               }`}
             >
-              📊 Açık İşlemler &amp; Geçmiş ({state.open_trades.length})
+              📊 Açık İşlemler &amp; Geçmiş ({openTrades.length})
             </button>
             <button
               type="button"
@@ -120,14 +208,14 @@ export function PersonalDrawers({
               <div className="p-3.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1.5">
                 <div className="font-semibold text-ink">Kişisel Strateji Özeti</div>
                 <p className="text-muted leading-relaxed">
-                  Kişisel Alan stratejisi Supertrend trend yönünü, EMA kesişimini, RSI aşırı alım/satım
-                  korumasını ve özel belirlediğiniz minimum Risk/Ödül kapısını kullanır. Geçmiş Buy/Sell
-                  işaretleri grafikten asla silinmez.
+                  Kişisel Alan stratejisi Supertrend trend geçişini, EMA filtre onayını, RSI/ADX gürültü
+                  korumasını ve belirlediğiniz minimum Risk/Ödül kapısını kullanır. Geçmiş BUY / SELL
+                  işaretleri grafikten silinmez ve ardışık mumlarda tekrar etmez.
                 </p>
                 {hit && (
                   <div className="pt-2 grid grid-cols-3 gap-2 font-mono tabular-nums text-center">
                     <div className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636]">
-                      <div className="text-[10px] text-muted">Toplam İşaret</div>
+                      <div className="text-[10px] text-muted">Toplam Sinyal</div>
                       <div className="text-sm font-bold text-ink">{hit.total_signals}</div>
                     </div>
                     <div className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636]">
@@ -173,7 +261,7 @@ export function PersonalDrawers({
                     </div>
 
                     <label className="flex items-center justify-between p-2.5 rounded-lg bg-[#0F141C] border border-[#1E2636] cursor-pointer">
-                      <span className="text-ink">Grafikte test Buy/Sell noktalarını göster</span>
+                      <span className="text-ink">Grafikte test BUY / SELL noktalarını göster</span>
                       <input
                         type="checkbox"
                         checked={showTestMarkers}
@@ -216,69 +304,203 @@ export function PersonalDrawers({
 
           {tab === "trades" && tradesSubTab === "positions" && (
             <>
+              {/* Realistic Configurable Paper Account Summary & Reset */}
+              <div
+                data-testid="personal-paper-summary-card"
+                className="p-3.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-gold">Kişisel Paper Hesap Özeti (İzole Defter)</div>
+                    <div className="text-[11px] text-muted">
+                      Pro $100k havuzundan %100 bağımsız; gerçek komisyon ve kullanılan teminat (% ROE) bazlı.
+                    </div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-sm font-bold text-ink">${curBal.toFixed(2)}</div>
+                    <div className={`text-[11px] ${realizedSum >= 0 ? "text-long" : "text-short"}`}>
+                      Net K/Z: {realizedSum >= 0 ? "+" : ""}${realizedSum.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 font-mono text-[11px] tabular-nums">
+                  <div className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636]">
+                    <span className="text-[10px] text-muted block font-sans">Başlangıç</span>
+                    <span className="font-semibold text-ink">${startBal.toFixed(0)}</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636]">
+                    <span className="text-[10px] text-muted block font-sans">Teminat (Açık)</span>
+                    <span className="font-semibold text-ink">${(pSum?.used_margin_usd ?? 0).toFixed(2)}</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636]">
+                    <span className="text-[10px] text-muted block font-sans">Toplam Komisyon</span>
+                    <span className="font-semibold text-muted">${(pSum?.total_fees_usd ?? 0).toFixed(2)}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <label className="text-[11px] text-muted whitespace-nowrap">Paper Bakiye ($):</label>
+                  <input
+                    type="number"
+                    min={50}
+                    step={100}
+                    value={paperBalDraft}
+                    onChange={(e) => setPaperBalDraft(Math.max(50, Number(e.target.value) || 1000))}
+                    className="w-28 h-8 px-2.5 rounded-lg bg-[#0F141C] border border-[#243044] font-mono text-xs text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig({
+                        paper_starting_balance_usd: paperBalDraft,
+                        order_budget_usd: paperBalDraft,
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold font-semibold text-[11px]"
+                  >
+                    Bakiyeyi Kaydet
+                  </button>
+                  {onResetPaper && (
+                    <button
+                      type="button"
+                      data-testid="personal-paper-reset-btn"
+                      onClick={() => onResetPaper(paperBalDraft)}
+                      className="h-8 px-3 rounded-lg bg-short/15 hover:bg-short/25 border border-short/45 text-short font-semibold text-[11px] inline-flex items-center gap-1 ml-auto"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Bakiyeyi &amp; Geçmişi Sıfırla</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Open Positions */}
               <div className="space-y-2">
-                <div className="font-semibold text-ink">Açık İşlemler ({state.open_trades.length})</div>
-                {state.open_trades.length === 0 ? (
+                <div className="font-semibold text-ink">Açık İşlemler ({openTrades.length})</div>
+                {openTrades.length === 0 ? (
                   <div className="p-4 rounded-xl bg-[#080B0F] border border-[#1E2636] text-muted text-center">
-                    Açık kişisel pozisyon yok. Sağ kokpit panelinden tek tıkla işlem açabilirsiniz.
+                    Açık kişisel pozisyon yok. Kokpit panelinden tek dokunuşla BUY / SELL işlemi açabilirsiniz.
                   </div>
                 ) : (
-                  state.open_trades.map((t) => (
+                  openTrades.map((t) => (
                     <div
                       key={t.id}
-                      className="p-3 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1.5 font-mono"
+                      className="p-3 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-2 font-mono tabular-nums"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-ink">
-                          {t.symbol} •{" "}
-                          <span className={t.direction === "BUY" ? "text-long" : "text-short"}>
-                            {t.direction === "BUY" ? "AL" : "SAT"}
-                          </span>{" "}
-                          • {Math.round(t.leverage)}x
-                        </span>
-                        <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                          {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
-                          %{t.roe_pct.toFixed(1)})
-                        </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-ink">{t.symbol}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"
+                            }`}
+                          >
+                            {t.direction}
+                          </span>
+                          <span className="text-[11px] text-gold">{Math.round(t.leverage)}x</span>
+                          <span className="text-[10px] text-muted font-sans">({t.broker})</span>
+                        </div>
+                        <div
+                          className={`text-right font-bold ${
+                            t.unrealized_pnl >= 0 ? "text-long" : "text-short"
+                          }`}
+                        >
+                          {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)}{" "}
+                          <span className="text-[10px] font-normal">
+                            ({t.roe_pct >= 0 ? "+" : ""}%{t.roe_pct.toFixed(2)} ROE)
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-muted">
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
                         <span>
-                          Giriş {t.entry_price} • SL {t.stop_loss} • TP {t.tp2}
+                          Giriş <strong className="text-ink">{t.entry_price}</strong> → Güncel{" "}
+                          <strong className="text-ink">{t.current_price}</strong> • Teminat{" "}
+                          <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong>
                         </span>
                         <button
                           onClick={() => onCloseTrade(t.id)}
-                          className="px-2.5 py-0.5 rounded-md bg-short/15 border border-short/40 text-short font-sans hover:bg-short/25"
+                          className="px-2.5 py-1 rounded-md bg-short/15 border border-short/40 text-short font-sans font-semibold hover:bg-short/25"
                         >
                           1-Tık Kapat
                         </button>
+                      </div>
+                      <div className="text-[10px] text-muted flex items-center justify-between">
+                        <span>
+                          SL {t.stop_loss} • TP1 {t.tp1} • TP2 {t.tp2}
+                        </span>
+                        <span>Açılış: {formatShortTs(t.opened_at)}</span>
                       </div>
                     </div>
                   ))
                 )}
               </div>
 
+              {/* Closed Trade History with Full Execution Proof */}
               <div className="space-y-2">
-                <div className="font-semibold text-ink">Kapanan İşlem Geçmişi ({state.closed_trades.length})</div>
-                {state.closed_trades.length === 0 ? (
+                <div className="font-semibold text-ink">Kapanan İşlem Geçmişi ({closedTrades.length})</div>
+                {closedTrades.length === 0 ? (
                   <div className="p-3 rounded-xl bg-[#080B0F] border border-[#1E2636] text-muted text-center">
                     Henüz kapanmış işlem bulunmuyor.
                   </div>
                 ) : (
-                  state.closed_trades.slice(0, 20).map((t) => (
-                    <div
-                      key={t.id}
-                      className="p-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] flex items-center justify-between font-mono text-[11px]"
-                    >
-                      <div>
-                        <span className="font-semibold text-ink">{t.symbol}</span>{" "}
-                        <span className={t.direction === "BUY" ? "text-long" : "text-short"}>{t.direction}</span>{" "}
-                        <span className="text-muted">({t.broker})</span>
+                  closedTrades.slice(0, 30).map((t) => {
+                    const reasonBadge = formatCloseReasonTr(t.close_reason);
+                    const exitPx = t.exit_price ?? t.current_price;
+                    return (
+                      <div
+                        key={t.id}
+                        data-testid={`personal-closed-trade-${t.id}`}
+                        className="p-3 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1.5 font-mono text-[11px] tabular-nums"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-ink">{t.symbol}</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"
+                              }`}
+                            >
+                              {t.direction}
+                            </span>
+                            <span className="text-gold">{Math.round(t.leverage)}x</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded border text-[9px] font-sans font-semibold ${reasonBadge.cls}`}
+                            >
+                              {reasonBadge.label}
+                            </span>
+                          </div>
+                          <div
+                            className={`text-right font-bold ${
+                              t.realized_pnl >= 0 ? "text-long" : "text-short"
+                            }`}
+                          >
+                            {t.realized_pnl >= 0 ? "+" : ""}${t.realized_pnl.toFixed(2)}{" "}
+                            <span className="text-[10px] font-normal">
+                              ({t.roe_pct >= 0 ? "+" : ""}%{(t.roe_pct ?? 0).toFixed(2)} ROE)
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[10px] text-muted pt-0.5">
+                          <div>
+                            Fiyat:{" "}
+                            <strong className="text-ink">
+                              {t.entry_price} → {exitPx}
+                            </strong>
+                          </div>
+                          <div>
+                            Teminat: <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong> • Kom:{" "}
+                            <strong className="text-ink">${(t.fee_usd ?? 0).toFixed(2)}</strong>
+                          </div>
+                          <div className="col-span-2 sm:col-span-1 sm:text-right">
+                            {formatShortTs(t.opened_at)} → {formatShortTs(t.closed_at)}
+                          </div>
+                        </div>
                       </div>
-                      <span className={t.realized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                        {t.realized_pnl >= 0 ? "+" : ""}${t.realized_pnl.toFixed(2)}
-                      </span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </>
@@ -353,11 +575,12 @@ export function PersonalDrawers({
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-2">
-                <div className="font-semibold text-gold">2. Grafik Çizgileri &amp; İşaretler</div>
+                <div className="font-semibold text-gold">2. Grafik Çizgileri &amp; BUY / SELL Sinyalleri</div>
                 {(
                   [
                     ["show_tp_sl_lines", "Grafikte Giriş / TP / SL Çizgileri"],
-                    ["show_past_markers", "Geçmiş Buy / Sell İşaretleri (Silinmez)"],
+                    ["show_buy_sell_signals", "BUY / SELL Dönüş Sinyalleri (Tekrarsız)"],
+                    ["buy_sell_ai_mode", "✨ AI ile Devam Et (Otomatik Rejim Kalibrasyonu)"],
                     ["show_supertrend", "Supertrend Trend Çizgisi"],
                     ["show_rsi_bands", "RSI Bantları Kanalı"],
                   ] as [keyof PersonalConfig, string][]
@@ -377,7 +600,7 @@ export function PersonalDrawers({
               <div className="p-3.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-2">
                 <div className="font-semibold text-gold">3. Seçili Paritelerim ({cfg.enabled_pairs.length})</div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {state.all_pairs.map((p) => {
+                  {allPairs.map((p) => {
                     const active = cfg.enabled_pairs.includes(p.symbol);
                     return (
                       <button

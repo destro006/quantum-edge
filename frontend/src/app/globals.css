@@ -4,6 +4,8 @@
 
 :root {
   color-scheme: dark;
+  --qe-safe-top: env(safe-area-inset-top, 0px);
+  --qe-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 html,
@@ -17,11 +19,11 @@ body {
 }
 
 .pt-safe {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--qe-safe-top);
 }
 
 .pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--qe-safe-bottom);
 }
 
 .tabular-nums {

@@ -33,9 +33,9 @@ __all__ = ["FeedUnavailableError", "TIMEFRAME_SECONDS", "MarketDataFeed", "marke
 
 logger = logging.getLogger("quantum_edge.feed")
 
-LIVE_MAX_AGE = {"binance": 20.0, "mt5": 90.0, "spot": 20.0, "yahoo": 120.0}
+LIVE_MAX_AGE = {"binance": 45.0, "mt5": 90.0, "spot": 45.0, "yahoo": 120.0}
 DELAYED_MAX_AGE = 1800.0
-PROVIDER_DOWN_GRACE = {"binance": 20.0, "mt5": 30.0, "spot": 30.0, "yahoo": 90.0}
+PROVIDER_DOWN_GRACE = {"binance": 45.0, "mt5": 45.0, "spot": 45.0, "yahoo": 90.0}
 GROUPS: list[tuple[str, str]] = [("CRYPTO", "Crypto"), ("MARKETS", "Metals · FX · Indices")]
 
 try:
@@ -220,18 +220,22 @@ class MarketDataFeed:
             return "DISCONNECTED", None
         now = time.time()
         age = max(0.0, now - q.quote_ts)
+        recv_age = max(0.0, now - q.received_ts) if q.received_ts > 0 else age
+        # For live HTTP-polled Spot/MT5 feeds, interbank quote_ts only changes when mid-price moves;
+        # treat recently polled quotes (recv_age <= max_age and quote_ts within active 5m window) as LIVE.
+        eff_age = min(age, recv_age) if (not q.is_fallback and q.provider in ("spot", "mt5") and age <= 300.0) else age
         if self.owner.get(symbol) != q.provider:
-            return "DISCONNECTED", age
+            return "DISCONNECTED", eff_age
         health = self.providers()[q.provider].health
         if not health.connected and now - health.last_ok_ts > PROVIDER_DOWN_GRACE[q.provider]:
-            return "DISCONNECTED", age
+            return "DISCONNECTED", eff_age
         if q.is_fallback:
             return "DELAYED", age
-        if age <= LIVE_MAX_AGE[q.provider]:
-            return "LIVE", age
+        if eff_age <= LIVE_MAX_AGE[q.provider]:
+            return "LIVE", eff_age
         if q.provider == "yahoo" and age <= DELAYED_MAX_AGE:
             return "DELAYED", age
-        return "STALE", age
+        return "STALE", eff_age
 
     def evaluate_parity(self, symbol: str) -> dict[str, Any]:
         spec = get_instrument(symbol)
@@ -250,12 +254,12 @@ class MarketDataFeed:
 
         tick_age_ms = max(0, int((now - q.received_ts) * 1000.0))
         is_fallback = bool(q.is_fallback or q.provider == "yahoo")
-        max_ms = 3000 if spec.asset_class == "CRYPTO" else 5000
-        # Active-session latency guard + fallback lock
+        lbl_u = q.provider_label.upper()
+        # Sub-3s guard strictly for streaming Binance WS; HTTP-polled Spot/REST/MT5 allow up to 45,000ms (45s)
+        is_streaming_crypto_ws = bool(spec.asset_class == "CRYPTO" and q.provider == "binance" and "WS" in lbl_u)
+        max_ms = 3000 if is_streaming_crypto_ws else 45000
         stale_ms = tick_age_ms > max_ms
         scalp_locked = bool(status != "LIVE" or is_fallback or stale_ms)
-
-        lbl_u = q.provider_label.upper()
         if is_fallback:
             badge_tr = "⚠ YEDEK VERİ (İŞLEM KİLİTLİ)"
             tv_ref = spec.tv_symbol

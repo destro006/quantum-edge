@@ -13,8 +13,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.view.View
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebViewClient
@@ -32,6 +36,7 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
 
         val obsidian = Color.parseColor("#080B0F")
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = obsidian
         window.navigationBarColor = obsidian
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -41,6 +46,20 @@ class MainActivity : BridgeActivity() {
 
         nativeBridge = QuantumNativeBridge(this)
 
+        val contentRoot: View? = findViewById(android.R.id.content)
+        contentRoot?.setBackgroundColor(obsidian)
+        if (contentRoot != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(contentRoot) { v, windowInsets ->
+                val bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                nativeBridge.updateSystemInsets(bars.top, bars.bottom, bars.left, bars.right, true)
+                WindowInsetsCompat.CONSUMED
+            }
+            ViewCompat.requestApplyInsets(contentRoot)
+        }
+
         bridge?.webView?.let { wv ->
             wv.setBackgroundColor(obsidian)
             wv.settings.apply {
@@ -48,6 +67,9 @@ class MainActivity : BridgeActivity() {
                 domStorageEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
+                if (!userAgentString.contains("QuantumEdgeAndroid")) {
+                    userAgentString = "$userAgentString QuantumEdgeAndroid/2.2"
+                }
             }
             wv.addJavascriptInterface(nativeBridge, "QuantumAndroid")
 

@@ -180,11 +180,11 @@ export function SpotlightOverlay() {
   if (!active) return null;
 
   const cardWidth = Math.min(360, viewport.w - 24);
-  const placeBelow = rect ? rect.top + rect.height + 160 < viewport.h : false;
+  const placeBelow = rect ? rect.top + rect.height + 180 < viewport.h : false;
   const cardTop = rect
     ? placeBelow
-      ? Math.min(viewport.h - 170, rect.top + rect.height + 14)
-      : Math.max(16, rect.top - 148)
+      ? Math.min(viewport.h - 210, rect.top + rect.height + 14)
+      : Math.max(44, rect.top - 148)
     : Math.max(64, viewport.h * 0.2);
   const cardLeft = rect
     ? Math.max(12, Math.min(viewport.w - cardWidth - 12, rect.left + rect.width / 2 - cardWidth / 2))

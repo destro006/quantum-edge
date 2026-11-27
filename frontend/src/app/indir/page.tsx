@@ -112,7 +112,10 @@ export default function MobileInstallPage() {
   };
 
   return (
-    <div data-testid="indir-hub-root" className="min-h-dvh bg-[#080B0F] text-ink flex flex-col">
+    <div
+      data-testid="indir-hub-root"
+      className="min-h-dvh bg-[#080B0F] text-ink flex flex-col pt-[var(--qe-safe-top)] pb-[var(--qe-safe-bottom)]"
+    >
       {/* Top Bar */}
       <header className="h-12 px-3 sm:px-5 border-b border-[#1E2636] bg-[#0B0F17] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -169,7 +172,7 @@ export default function MobileInstallPage() {
             <div className="space-y-3 flex-1 min-w-0">
               <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-full bg-gold/15 border border-gold/40 text-[11px] font-mono text-gold">
                 <Smartphone className="w-3.5 h-3.5" />
-                <span>Universal Signed OTA APK · v2.1 · Live Bulut Senkron (Tek Kurulum, Ömür Boyu Güncel)</span>
+                <span>Universal Signed OTA APK · v2.2 · Live Bulut Senkron (Tek Kurulum, Ömür Boyu Güncel)</span>
               </div>
 
               <h1 className="text-xl sm:text-2xl font-bold text-ink leading-tight">

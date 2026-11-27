@@ -103,7 +103,7 @@ export function PersonalBottomDock({
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-ink">{t.symbol}</span>
                         <span className={t.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                          {t.direction === "BUY" ? "AL" : "SAT"}
+                          {t.direction}
                         </span>
                         <span className="text-muted">{Math.round(t.leverage)}x · {t.broker}</span>
                       </div>
@@ -145,7 +145,8 @@ export function PersonalBottomDock({
                   >
                     <div className="flex items-center gap-2">
                       <span className={m.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                        {m.direction === "BUY" ? "AL" : "SAT"}
+                        {m.direction}
+                        {m.confidence_pct ? ` %${m.confidence_pct}` : ""}
                       </span>
                       <span className="text-ink">{m.entry_price}</span>
                       <span className="text-muted">SL {m.sl_price} / TP {m.tp2_price}</span>

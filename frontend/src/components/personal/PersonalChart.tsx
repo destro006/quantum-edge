@@ -285,16 +285,19 @@ export const PersonalChart = memo(function PersonalChart({
     const tail = data.candles[data.candles.length - 1];
     lastBarRef.current = { time: tail.time, open: tail.open, high: tail.high, low: tail.low, close: tail.close };
 
-    // Permanent non-deleting Buy/Sell markers + optional scoped test markers
+    // Permanent non-deleting BUY/SELL transition markers + optional scoped test markers
     const markers: SeriesMarker<Time>[] = [];
-    if (config.show_past_markers) {
+    const showBuySell = config.show_buy_sell_signals ?? config.show_past_markers;
+    const isAiSigMode = Boolean(config.buy_sell_ai_mode || data.buy_sell_ai_mode);
+    if (showBuySell) {
       for (const m of data.markers) {
+        const showConf = (isAiSigMode || m.source === "AI") && m.confidence_pct && m.confidence_pct > 0;
         markers.push({
           time: m.trigger_time as unknown as Time,
           position: m.direction === "BUY" ? "belowBar" : "aboveBar",
           color: m.direction === "BUY" ? "#00C896" : "#F2495C",
           shape: m.direction === "BUY" ? "arrowUp" : "arrowDown",
-          text: m.direction === "BUY" ? "Al" : "Sat",
+          text: showConf ? `${m.direction} %${m.confidence_pct}` : m.direction,
         });
       }
     }
@@ -304,7 +307,7 @@ export const PersonalChart = memo(function PersonalChart({
         position: tm.direction === "BUY" ? "belowBar" : "aboveBar",
         color: "#D4A84B",
         shape: "circle",
-        text: `Test ${tm.direction === "BUY" ? "Al" : "Sat"}`,
+        text: `Test ${tm.direction}`,
       });
     }
     markers.sort((a, b) => Number(a.time) - Number(b.time));
@@ -534,15 +537,33 @@ export const PersonalChart = memo(function PersonalChart({
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
 
-        {/* Subtle Active Indicators Legend (Top-Left: collapsed micro-badge on < sm, pills on sm+) */}
-        {activeLegends.length > 0 && (
+        {/* Subtle Active Indicators Legend + ✨ AI BUY/SELL Badge */}
+        {(activeLegends.length > 0 || config.buy_sell_ai_mode) && (
           <>
-            <div className="sm:hidden pointer-events-none absolute top-2 left-2 z-10 text-[10px] font-mono">
-              <span className="px-1.5 py-0.5 rounded-md bg-[#0B0F17]/90 border border-[#1E2636] text-gold">
-                📈 {activeLegends.length} İndikatör
-              </span>
+            <div className="sm:hidden pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono">
+              {config.buy_sell_ai_mode && (
+                <span
+                  data-testid="chart-ai-buysell-badge-mobile"
+                  className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 font-semibold"
+                >
+                  ✨ AI BUY/SELL
+                </span>
+              )}
+              {activeLegends.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-[#0B0F17]/90 border border-[#1E2636] text-gold">
+                  📈 {activeLegends.length} İndikatör
+                </span>
+              )}
             </div>
             <div className="hidden sm:flex pointer-events-none absolute top-2.5 left-3 z-10 flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              {config.buy_sell_ai_mode && (
+                <span
+                  data-testid="chart-ai-buysell-badge"
+                  className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/65 text-emerald-300 font-semibold shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+                >
+                  ✨ AI BUY/SELL Aktif
+                </span>
+              )}
               {activeLegends.map((lg) => (
                 <span
                   key={lg.label}
@@ -560,12 +581,12 @@ export const PersonalChart = memo(function PersonalChart({
         <div className="pointer-events-none absolute top-2 sm:top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
           {ask !== undefined && (
             <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-long">
-              Al {ask.toFixed(dec)}
+              BUY {ask.toFixed(dec)}
             </span>
           )}
           {bid !== undefined && (
             <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
-              Sat {bid.toFixed(dec)}
+              SELL {bid.toFixed(dec)}
             </span>
           )}
           <span className="px-1.5 py-0.5 rounded bg-panel/90 border border-hairline text-gold">
@@ -578,7 +599,8 @@ export const PersonalChart = memo(function PersonalChart({
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-2 rounded-lg bg-panel/95 border border-gold/40 shadow-xl text-xs font-mono space-y-0.5">
             <div className="flex items-center gap-2">
               <span className={hoveredMarker.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                {hoveredMarker.direction === "BUY" ? "AL (Buy)" : "SAT (Sell)"}
+                {hoveredMarker.direction}
+                {hoveredMarker.confidence_pct ? ` %${hoveredMarker.confidence_pct}` : ""}
               </span>
               <span className="text-muted">•</span>
               <span className="text-gold">{statusLabelTr(hoveredMarker.status, hoveredMarker.outcome_r)}</span>

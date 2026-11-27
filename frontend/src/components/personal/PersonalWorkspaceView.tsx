@@ -8,11 +8,14 @@ import {
   type EditableOrderLevels,
 } from "@/components/personal/PersonalActionDock";
 import { PersonalBottomDock } from "@/components/personal/PersonalBottomDock";
+import { PersonalBuySellModal } from "@/components/personal/PersonalBuySellModal";
 import { PersonalChart } from "@/components/personal/PersonalChart";
 import { PersonalDrawers, type PersonalDrawerTab } from "@/components/personal/PersonalDrawers";
+import { PersonalFoldableHub } from "@/components/personal/PersonalFoldableHub";
 import { PersonalParameterModal } from "@/components/personal/PersonalParameterModal";
 import { PersonalTopBar } from "@/components/personal/PersonalTopBar";
 import { PersonalWatchlistRail } from "@/components/personal/PersonalWatchlistRail";
+import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import {
   personalApi,
@@ -31,10 +34,13 @@ const FALLBACK_CONFIG: PersonalConfig = {
   risk_pct: 0.5,
   max_leverage: 3,
   order_budget_usd: 1000,
+  paper_starting_balance_usd: 1000,
   ai_support_enabled: false,
   ai_filter_in_autonomous: false,
   show_tp_sl_lines: true,
   show_past_markers: true,
+  show_buy_sell_signals: true,
+  buy_sell_ai_mode: false,
   show_supertrend: true,
   show_rsi_bands: true,
   show_stoch_rsi: false,
@@ -53,6 +59,8 @@ const FALLBACK_CONFIG: PersonalConfig = {
 };
 
 export function PersonalWorkspaceView() {
+  const { isFoldableUnfolded } = useFoldableCockpit();
+
   const [state, setState] = useState<PersonalStateResponse | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("XAUUSD");
   const [timeframe, setTimeframe] = useState<string>("5m");
@@ -61,6 +69,7 @@ export function PersonalWorkspaceView() {
   const [drawer, setDrawer] = useState<PersonalDrawerTab>("none");
   const [drawerSubTab, setDrawerSubTab] = useState<"positions" | "accounts">("accounts");
   const [paramModalOpen, setParamModalOpen] = useState(false);
+  const [buySellModalOpen, setBuySellModalOpen] = useState(false);
 
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
   const [actionCollapsed, setActionCollapsed] = useState(false);
@@ -120,13 +129,14 @@ export function PersonalWorkspaceView() {
   const cfg = state?.config ?? FALLBACK_CONFIG;
 
   useEffect(() => {
-    void refreshChart(selectedSymbol, timeframe, cfg.ai_support_enabled);
+    const wantAi = Boolean(cfg.ai_support_enabled || cfg.buy_sell_ai_mode);
+    void refreshChart(selectedSymbol, timeframe, wantAi);
     const timer = setInterval(
-      () => void refreshChart(selectedSymbol, timeframe, cfg.ai_support_enabled),
+      () => void refreshChart(selectedSymbol, timeframe, wantAi),
       15000
     );
     return () => clearInterval(timer);
-  }, [selectedSymbol, timeframe, cfg.ai_support_enabled, refreshChart]);
+  }, [selectedSymbol, timeframe, cfg.ai_support_enabled, cfg.buy_sell_ai_mode, refreshChart]);
 
   useEffect(() => {
     window.dispatchEvent(
@@ -152,7 +162,7 @@ export function PersonalWorkspaceView() {
       if (eff.open_drawer) setDrawer(eff.open_drawer);
       if (eff.refresh_personal) {
         void refreshState();
-        void refreshChart(nextSym, nextTf, cfg.ai_support_enabled);
+        void refreshChart(nextSym, nextTf, Boolean(cfg.ai_support_enabled || cfg.buy_sell_ai_mode));
       }
     };
 
@@ -165,7 +175,7 @@ export function PersonalWorkspaceView() {
       if (!sp) return;
       if (sp.drawer_subtab) setDrawerSubTab(sp.drawer_subtab);
       if (sp.drawer) setDrawer(sp.drawer);
-      if (sp.mobile_sheet === "personal_action" && window.innerWidth < 1024) {
+      if (sp.mobile_sheet === "personal_action" && window.innerWidth < 700) {
         setMobileActionFocus("trade");
         setMobileActionOpen(true);
       }
@@ -177,7 +187,7 @@ export function PersonalWorkspaceView() {
       window.removeEventListener("qe:specialist-effects", onEffects);
       window.removeEventListener("qe:spotlight-prepare", onSpotlightPrepare);
     };
-  }, [cfg.ai_support_enabled, refreshChart, refreshState, selectedSymbol, timeframe]);
+  }, [cfg.ai_support_enabled, cfg.buy_sell_ai_mode, refreshChart, refreshState, selectedSymbol, timeframe]);
 
   // Scoped 60fps WebSocket tick listener with exponential backoff & instant mobile wake reconnect
   useEffect(() => {
@@ -255,9 +265,25 @@ export function PersonalWorkspaceView() {
       const updated = await personalApi.updateConfig(patch);
       setState((prev) => (prev ? { ...prev, config: updated } : prev));
       void refreshState();
-      void refreshChart(selectedSymbol, timeframe, updated.ai_support_enabled);
+      void refreshChart(
+        selectedSymbol,
+        timeframe,
+        Boolean(updated.ai_support_enabled || updated.buy_sell_ai_mode)
+      );
     } catch {
       flashToast("Ayar kaydedilemedi", "err");
+    }
+  };
+
+  const handleResetPaper = async (newBal?: number) => {
+    try {
+      const freshState = await personalApi.resetPaperAccount(newBal);
+      setState(freshState);
+      flashToast(
+        `Paper hesap ve işlem geçmişi sıfırlandı ($${(freshState.paper_summary?.starting_balance_usd ?? newBal ?? 1000).toFixed(0)})`
+      );
+    } catch {
+      flashToast("Paper hesap sıfırlanamadı", "err");
     }
   };
 
@@ -266,7 +292,6 @@ export function PersonalWorkspaceView() {
     if (cleanOrder.length === 0) return;
     const reqId = ++configReqSeqRef.current;
 
-    // Immediate zero-snap-back optimistic reorder on both config and rendered cards
     setState((prev) => {
       if (!prev) return prev;
       const bySym = new Map(prev.instruments.map((inst) => [inst.symbol, inst]));
@@ -346,7 +371,6 @@ export function PersonalWorkspaceView() {
     const nextOrder = [...cur, sym];
     const reqId = ++configReqSeqRef.current;
 
-    // Optimistically synthesize & append new watchlist card immediately
     setState((prev) => {
       if (!prev) return prev;
       const meta = prev.all_pairs.find((p) => p.symbol === sym);
@@ -414,7 +438,7 @@ export function PersonalWorkspaceView() {
         ...opts,
       });
       flashToast(
-        `${trade.symbol} ${direction === "BUY" ? "AL" : "SAT"} emri iletildi (${trade.broker} · ${Math.round(trade.leverage)}x)`
+        `${trade.symbol} ${direction} emri iletildi (${trade.broker} · ${Math.round(trade.leverage)}x)`
       );
       await refreshState();
     } catch (err) {
@@ -474,6 +498,7 @@ export function PersonalWorkspaceView() {
     setMobileActionFocus("ai");
     setMobileActionOpen(true);
   };
+
   const testMarks =
     showTestMarkers && state?.latest_test?.test_markers?.[selectedSymbol]
       ? state.latest_test.test_markers[selectedSymbol]
@@ -488,12 +513,16 @@ export function PersonalWorkspaceView() {
       state?.instruments?.find((i) => i.symbol === selectedSymbol)?.is_quarantined
   );
 
+  const showMobileThumbBar = !isFoldableUnfolded || !foldableSplitOpen;
+
   return (
     <div
       data-testid="personal-cockpit-root"
-      className="h-dvh w-screen overflow-hidden flex flex-col bg-canvas text-ink select-none"
+      className={`h-dvh w-screen overflow-hidden flex flex-col bg-canvas text-ink select-none pt-[var(--qe-safe-top)] ${
+        showMobileThumbBar ? "lg:pb-[var(--qe-safe-bottom)]" : "pb-[var(--qe-safe-bottom)]"
+      }`}
     >
-      {/* Balanced 48px Top Command Bar */}
+      {/* Balanced Top Command Bar (Single-Row in Foldable Magic V2 Mode) */}
       <PersonalTopBar
         config={cfg}
         allPairs={state?.all_pairs ?? []}
@@ -505,12 +534,14 @@ export function PersonalWorkspaceView() {
         decimals={dec}
         activeIndicatorCount={activeIndicatorCount}
         isQuarantined={activeIsQuarantined}
+        isFoldableUnfolded={isFoldableUnfolded}
         onSelectSymbol={setSelectedSymbol}
         onSelectTimeframe={setTimeframe}
         onTogglePair={handleTogglePair}
         onToggleAiSupport={() => void handleUpdateConfig({ ai_support_enabled: !cfg.ai_support_enabled })}
         onToggleAutonomous={(auto) => void handleUpdateConfig({ autonomous_mode: auto })}
         onOpenParams={() => setParamModalOpen(true)}
+        onOpenBuySellModal={() => setBuySellModalOpen(true)}
         onOpenDrawer={(t, sub) => {
           if (sub) setDrawerSubTab(sub);
           setDrawer(t);
@@ -521,24 +552,26 @@ export function PersonalWorkspaceView() {
         onToggleFoldableSplit={() => setFoldableSplitOpen((v) => !v)}
       />
 
-      {/* 3-Zone Modular Trading Cockpit */}
+      {/* Modular Trading Cockpit (63%/37% 2-Pane Split on Foldable Magic V2; 3-Zone on Desktop; Chart-First on Phone) */}
       <main className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
-        {/* Zone 1: Left Mini Watchlist & Signal Rail (220px collapsible) */}
-        <PersonalWatchlistRail
-          instruments={state?.instruments ?? []}
-          allPairs={state?.all_pairs ?? []}
-          enabledPairs={cfg.enabled_pairs}
-          selectedSymbol={selectedSymbol}
-          liveTicks={liveTicks}
-          collapsed={watchlistCollapsed}
-          mobileOpen={mobileWatchlistOpen}
-          onToggleCollapse={() => setWatchlistCollapsed((v) => !v)}
-          onCloseMobile={() => setMobileWatchlistOpen(false)}
-          onSelectSymbol={setSelectedSymbol}
-          onTogglePair={(sym) => void handleTogglePair(sym)}
-          onRemovePair={(sym) => void handleRemovePair(sym)}
-          onReorderPairs={(next) => void handleReorderPairs(next)}
-        />
+        {/* Zone 1: Left Mini Watchlist & Signal Rail (Desktop lg+ when not in Foldable 2-Pane) */}
+        {!isFoldableUnfolded && (
+          <PersonalWatchlistRail
+            instruments={state?.instruments ?? []}
+            allPairs={state?.all_pairs ?? []}
+            enabledPairs={cfg.enabled_pairs}
+            selectedSymbol={selectedSymbol}
+            liveTicks={liveTicks}
+            collapsed={watchlistCollapsed}
+            mobileOpen={mobileWatchlistOpen}
+            onToggleCollapse={() => setWatchlistCollapsed((v) => !v)}
+            onCloseMobile={() => setMobileWatchlistOpen(false)}
+            onSelectSymbol={setSelectedSymbol}
+            onTogglePair={(sym) => void handleTogglePair(sym)}
+            onRemovePair={(sym) => void handleRemovePair(sym)}
+            onReorderPairs={(next) => void handleReorderPairs(next)}
+          />
+        )}
 
         {/* Zone 2: Center Candlestick Canvas + Collapsible Bottom Mini-Dock */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
@@ -549,103 +582,148 @@ export function PersonalWorkspaceView() {
             extraTestMarkers={testMarks}
             editableLevels={editableLevels}
           />
-          <PersonalBottomDock
-            openTrades={state?.open_trades ?? []}
-            markers={signalData?.markers ?? []}
-            latestTest={state?.latest_test ?? null}
-            testRunning={testRunning}
-            showTestMarkers={showTestMarkers}
-            onToggleTestMarkers={() => setShowTestMarkers((v) => !v)}
-            onRunTest={() => void handleRunTest()}
-            onCloseTrade={(id) => void handleCloseTrade(id)}
-          />
+          {!isFoldableUnfolded && (
+            <PersonalBottomDock
+              openTrades={state?.open_trades ?? []}
+              markers={signalData?.markers ?? []}
+              latestTest={state?.latest_test ?? null}
+              testRunning={testRunning}
+              showTestMarkers={showTestMarkers}
+              onToggleTestMarkers={() => setShowTestMarkers((v) => !v)}
+              onRunTest={() => void handleRunTest()}
+              onCloseTrade={(id) => void handleCloseTrade(id)}
+            />
+          )}
         </div>
 
-        {/* Zone 3: Right Modular Action & Conditional AI Copilot Dock (320px-340px) */}
-        <PersonalActionDock
-          symbol={selectedSymbol}
-          signalData={signalData}
-          config={cfg}
-          curPrice={curPrice}
-          ordering={ordering}
-          collapsed={actionCollapsed}
-          mobileOpen={mobileActionOpen}
-          foldableSplitOpen={foldableSplitOpen}
-          mobileInitialFocus={mobileActionFocus}
-          preferredSide={mobilePreferredSide}
-          levels={editableLevels}
-          liveOrderGuard={state?.live_order_guard ?? null}
-          onLevelsChange={setEditableLevels}
-          onToggleCollapse={() => setActionCollapsed((v) => !v)}
-          onToggleFoldableSplit={() => setFoldableSplitOpen((v) => !v)}
-          onCloseMobile={() => setMobileActionOpen(false)}
-          onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
-          onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
-        />
+        {/* Zone 3: Honor Magic V2 4-Tab All-in-One Control Hub (when Unfolded) OR Standard Right Dock */}
+        {isFoldableUnfolded ? (
+          foldableSplitOpen ? (
+            <PersonalFoldableHub
+              symbol={selectedSymbol}
+              config={cfg}
+              signalData={signalData}
+              instruments={state?.instruments ?? []}
+              allPairs={state?.all_pairs ?? []}
+              liveTicks={liveTicks}
+              curPrice={curPrice}
+              ordering={ordering}
+              levels={editableLevels}
+              paperSummary={state?.paper_summary}
+              openTradesCount={openTradesCount}
+              testRunning={testRunning}
+              onLevelsChange={setEditableLevels}
+              onSelectSymbol={setSelectedSymbol}
+              onTogglePair={(sym) => void handleTogglePair(sym)}
+              onRemovePair={(sym) => void handleRemovePair(sym)}
+              onReorderPairs={(next) => void handleReorderPairs(next)}
+              onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
+              onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
+              onResetPaper={(newBal) => void handleResetPaper(newBal)}
+              onRunTest={() => void handleRunTest()}
+              onOpenDrawer={(t, sub) => {
+                if (sub) setDrawerSubTab(sub);
+                setDrawer(t);
+              }}
+              onOpenBuySellModal={() => setBuySellModalOpen(true)}
+            />
+          ) : null
+        ) : (
+          <PersonalActionDock
+            symbol={selectedSymbol}
+            signalData={signalData}
+            config={cfg}
+            curPrice={curPrice}
+            ordering={ordering}
+            collapsed={actionCollapsed}
+            mobileOpen={mobileActionOpen}
+            foldableSplitOpen={false}
+            mobileInitialFocus={mobileActionFocus}
+            preferredSide={mobilePreferredSide}
+            levels={editableLevels}
+            liveOrderGuard={state?.live_order_guard ?? null}
+            onLevelsChange={setEditableLevels}
+            onToggleCollapse={() => setActionCollapsed((v) => !v)}
+            onCloseMobile={() => setMobileActionOpen(false)}
+            onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
+            onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
+          />
+        )}
       </main>
 
-      {/* Sticky 4-Action Mobile Thumb Bar (< lg) */}
-      <div
-        data-testid="personal-mobile-thumb-bar"
-        className="lg:hidden shrink-0 bg-[#0B0F17] border-t border-[#1E2636] px-2 pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1.5 z-30"
-      >
-        <button
-          type="button"
-          data-testid="personal-thumb-buy-btn"
-          onClick={() => openThumbTicket("BUY")}
-          className="h-11 rounded-xl bg-long/20 hover:bg-long/30 border border-long/60 text-long flex flex-col items-center justify-center leading-tight"
+      {/* Sticky 4-Action Mobile Thumb Bar (< lg when not in Foldable 2-Pane Split) */}
+      {showMobileThumbBar && (
+        <div
+          data-testid="personal-mobile-thumb-bar"
+          className="lg:hidden shrink-0 bg-[#0B0F17] border-t border-[#1E2636] px-2 pt-1.5 pb-[calc(6px+var(--qe-safe-bottom))] grid grid-cols-4 gap-1.5 z-30"
         >
-          <span className="text-[11px] font-bold">🟢 AL</span>
-          <span className="text-[10px] font-mono tabular-nums text-ink">
-            {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
-          </span>
-        </button>
+          <button
+            type="button"
+            data-testid="personal-thumb-buy-btn"
+            onClick={() => openThumbTicket("BUY")}
+            className="h-11 rounded-xl bg-long/20 hover:bg-long/30 border border-long/60 text-long flex flex-col items-center justify-center leading-tight"
+          >
+            <span className="text-[11px] font-bold">🟢 BUY</span>
+            <span className="text-[10px] font-mono tabular-nums text-ink">
+              {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          data-testid="personal-thumb-sell-btn"
-          onClick={() => openThumbTicket("SELL")}
-          className="h-11 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short flex flex-col items-center justify-center leading-tight"
-        >
-          <span className="text-[11px] font-bold">🔴 SAT</span>
-          <span className="text-[10px] font-mono tabular-nums text-ink">
-            {curBid !== undefined ? curBid.toFixed(dec) : "—"}
-          </span>
-        </button>
+          <button
+            type="button"
+            data-testid="personal-thumb-sell-btn"
+            onClick={() => openThumbTicket("SELL")}
+            className="h-11 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short flex flex-col items-center justify-center leading-tight"
+          >
+            <span className="text-[11px] font-bold">🔴 SELL</span>
+            <span className="text-[10px] font-mono tabular-nums text-ink">
+              {curBid !== undefined ? curBid.toFixed(dec) : "—"}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          data-testid="personal-thumb-ai-btn"
-          onClick={openThumbAi}
-          className={`h-11 rounded-xl border flex flex-col items-center justify-center leading-tight ${
-            cfg.ai_support_enabled
-              ? "bg-indigo-500/20 border-indigo-400/60 text-indigo-200"
-              : "bg-[#111824] border-[#243044] text-ink"
-          }`}
-        >
-          <span className="text-[11px] font-semibold inline-flex items-center gap-1">
-            <Brain className="w-3.5 h-3.5 text-emerald-400" />
-            <span>AI</span>
-          </span>
-          <span className="text-[9px] text-muted">{cfg.ai_support_enabled ? "Aktif" : "Analiz Aç"}</span>
-        </button>
+          <button
+            type="button"
+            data-testid="personal-thumb-ai-btn"
+            onClick={openThumbAi}
+            className={`h-11 rounded-xl border flex flex-col items-center justify-center leading-tight ${
+              cfg.ai_support_enabled
+                ? "bg-indigo-500/20 border-indigo-400/60 text-indigo-200"
+                : "bg-[#111824] border-[#243044] text-ink"
+            }`}
+          >
+            <span className="text-[11px] font-semibold inline-flex items-center gap-1">
+              <Brain className="w-3.5 h-3.5 text-emerald-400" />
+              <span>AI</span>
+            </span>
+            <span className="text-[9px] text-muted">{cfg.ai_support_enabled ? "Aktif" : "Analiz Aç"}</span>
+          </button>
 
-        <button
-          type="button"
-          data-testid="personal-thumb-trades-btn"
-          onClick={() => {
-            setDrawerSubTab("positions");
-            setDrawer("trades");
-          }}
-          className="h-11 rounded-xl bg-[#111824] border border-[#243044] text-ink flex flex-col items-center justify-center leading-tight"
-        >
-          <span className="text-[11px] font-semibold inline-flex items-center gap-1">
-            <BarChart2 className="w-3.5 h-3.5 text-gold" />
-            <span>İşlemler</span>
-          </span>
-          <span className="text-[10px] font-mono text-gold">({openTradesCount})</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            data-testid="personal-thumb-trades-btn"
+            onClick={() => {
+              setDrawerSubTab("positions");
+              setDrawer("trades");
+            }}
+            className="h-11 rounded-xl bg-[#111824] border border-[#243044] text-ink flex flex-col items-center justify-center leading-tight"
+          >
+            <span className="text-[11px] font-semibold inline-flex items-center gap-1">
+              <BarChart2 className="w-3.5 h-3.5 text-gold" />
+              <span>İşlemler</span>
+            </span>
+            <span className="text-[10px] font-mono text-gold">({openTradesCount})</span>
+          </button>
+        </div>
+      )}
+
+      {/* Dedicated BUY / SELL Signal & AI Calibration Modal */}
+      <PersonalBuySellModal
+        open={buySellModalOpen}
+        config={cfg}
+        signalData={signalData}
+        onClose={() => setBuySellModalOpen(false)}
+        onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
+      />
 
       {/* Parameter & Custom Indicator Builder Modal */}
       <PersonalParameterModal
@@ -668,12 +746,13 @@ export function PersonalWorkspaceView() {
         onRunTest={() => void handleRunTest()}
         onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
         onCloseTrade={(id) => void handleCloseTrade(id)}
+        onResetPaper={(newBal) => void handleResetPaper(newBal)}
         onAccountsChanged={() => void refreshState()}
       />
 
       {toast && (
         <div
-          className={`fixed top-14 inset-x-3 md:top-auto md:bottom-5 md:right-5 md:left-auto z-[70] px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl ${
+          className={`fixed top-[calc(var(--qe-safe-top)+52px)] inset-x-3 md:top-auto md:bottom-[calc(20px+var(--qe-safe-bottom))] md:right-5 md:left-auto z-[70] px-3.5 py-2 rounded-xl border text-xs font-medium shadow-xl ${
             toast.tone === "err"
               ? "bg-panel border-short text-short"
               : "bg-panel border-long text-long"

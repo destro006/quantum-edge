@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS personal_chart_signals (
     status TEXT NOT NULL DEFAULT 'ACTIVE',
     outcome_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     source TEXT NOT NULL DEFAULT 'LIVE',
+    confidence_pct INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     UNIQUE(symbol, timeframe, trigger_time, direction)
 );
@@ -216,7 +217,9 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     initial_stop_loss DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     tp1_hit INTEGER NOT NULL DEFAULT 0,
     breakeven_armed INTEGER NOT NULL DEFAULT 0,
-    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0
+    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    notional_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    fee_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -470,6 +473,7 @@ CREATE TABLE IF NOT EXISTS personal_chart_signals (
     status TEXT NOT NULL DEFAULT 'ACTIVE',
     outcome_r REAL NOT NULL DEFAULT 0.0,
     source TEXT NOT NULL DEFAULT 'LIVE',
+    confidence_pct INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     UNIQUE(symbol, timeframe, trigger_time, direction)
 );
@@ -507,7 +511,9 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     initial_stop_loss REAL NOT NULL DEFAULT 0.0,
     tp1_hit INTEGER NOT NULL DEFAULT 0,
     breakeven_armed INTEGER NOT NULL DEFAULT 0,
-    best_price REAL NOT NULL DEFAULT 0.0
+    best_price REAL NOT NULL DEFAULT 0.0,
+    notional_size REAL NOT NULL DEFAULT 0.0,
+    fee_usd REAL NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -664,6 +670,8 @@ PERSONAL_TRADE_EXIT_COLUMNS_SQLITE: dict[str, str] = {
     "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
     "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
     "best_price": "REAL NOT NULL DEFAULT 0.0",
+    "notional_size": "REAL NOT NULL DEFAULT 0.0",
+    "fee_usd": "REAL NOT NULL DEFAULT 0.0",
 }
 PERSONAL_TRADE_EXIT_COLUMNS_PG: dict[str, str] = {
     "initial_quantity": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
@@ -671,6 +679,8 @@ PERSONAL_TRADE_EXIT_COLUMNS_PG: dict[str, str] = {
     "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
     "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
     "best_price": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "notional_size": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "fee_usd": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
 }
 # Idempotent backfill: initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry
 PERSONAL_TRADE_EXIT_BACKFILL_SQL: tuple[str, ...] = (
@@ -760,6 +770,9 @@ class BrainStorage:
                 await conn.execute(
                     f"ALTER TABLE personal_trades ADD COLUMN IF NOT EXISTS {col_name} {col_def};"
                 )
+            await conn.execute(
+                "ALTER TABLE personal_chart_signals ADD COLUMN IF NOT EXISTS confidence_pct INTEGER NOT NULL DEFAULT 0;"
+            )
             for stmt in PERSONAL_TRADE_EXIT_BACKFILL_SQL:
                 await conn.execute(stmt)
             await conn.execute(
@@ -829,6 +842,13 @@ class BrainStorage:
                 await conn.execute(f"ALTER TABLE personal_trades ADD COLUMN {col_name} {col_def};")
         for stmt in PERSONAL_TRADE_EXIT_BACKFILL_SQL:
             await conn.execute(stmt)
+
+        cur_pcs = await conn.execute("PRAGMA table_info(personal_chart_signals);")
+        pcs_cols = {str(r[1]) for r in await cur_pcs.fetchall()}
+        if "confidence_pct" not in pcs_cols:
+            await conn.execute(
+                "ALTER TABLE personal_chart_signals ADD COLUMN confidence_pct INTEGER NOT NULL DEFAULT 0;"
+            )
 
     async def init(self) -> None:
         db_url = self._effective_url()
@@ -2059,8 +2079,8 @@ class BrainStorage:
                 await conn.executemany(
                     """
                     INSERT INTO personal_chart_signals
-                        (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, created_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                        (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, confidence_pct, created_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
                     ON CONFLICT (symbol, timeframe, trigger_time, direction) DO NOTHING
                     """,
                     [
@@ -2077,6 +2097,7 @@ class BrainStorage:
                             str(r.get("status", "ACTIVE")),
                             float(r.get("outcome_r", 0.0)),
                             str(r.get("source", "LIVE")),
+                            int(r.get("confidence_pct", 0) or 0),
                             str(r.get("created_at") or now_iso),
                         )
                         for r in rows
@@ -2088,8 +2109,8 @@ class BrainStorage:
             await conn.executemany(
                 """
                 INSERT OR IGNORE INTO personal_chart_signals
-                    (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, confidence_pct, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -2105,12 +2126,32 @@ class BrainStorage:
                         str(r.get("status", "ACTIVE")),
                         float(r.get("outcome_r", 0.0)),
                         str(r.get("source", "LIVE")),
+                        int(r.get("confidence_pct", 0) or 0),
                         str(r.get("created_at") or now_iso),
                     )
                     for r in rows
                 ],
             )
             await conn.commit()
+        finally:
+            await conn.close()
+
+    async def delete_personal_chart_signals_by_ids(self, sig_ids: list[str]) -> int:
+        if not sig_ids:
+            return 0
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute("DELETE FROM personal_chart_signals WHERE id = ANY($1::text[])", sig_ids)
+                return len(sig_ids)
+        conn = await self._sqlite_conn()
+        try:
+            placeholders = ",".join("?" for _ in sig_ids)
+            cur = await conn.execute(
+                f"DELETE FROM personal_chart_signals WHERE id IN ({placeholders})",
+                tuple(sig_ids),
+            )
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
         finally:
             await conn.close()
 
@@ -2237,6 +2278,8 @@ class BrainStorage:
             1 if t.get("tp1_hit") else 0,
             1 if t.get("breakeven_armed") else 0,
             float(t.get("best_price") or t["entry_price"]),
+            float(t.get("notional_size", 0.0) or 0.0),
+            float(t.get("fee_usd", 0.0) or 0.0),
         )
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -2246,8 +2289,9 @@ class BrainStorage:
                         (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
                          stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                          status, close_reason, opened_at, closed_at,
-                         initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                         initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
+                         notional_size, fee_usd)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
                     """,
                     *vals,
                 )
@@ -2260,8 +2304,9 @@ class BrainStorage:
                     (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
                      stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                      status, close_reason, opened_at, closed_at,
-                     initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
+                     notional_size, fee_usd)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 vals,
             )
@@ -2286,6 +2331,9 @@ class BrainStorage:
             1 if t.get("tp1_hit") else 0,
             1 if t.get("breakeven_armed") else 0,
             float(t.get("best_price") or t.get("entry_price") or t["current_price"]),
+            float(t.get("notional_size", 0.0) or 0.0),
+            float(t.get("fee_usd", 0.0) or 0.0),
+            float(t.get("margin_used", 0.0) or 0.0),
             str(t["id"]),
         )
 
@@ -2299,8 +2347,8 @@ class BrainStorage:
                     SET current_price=$1, unrealized_pnl=$2, realized_pnl=$3, roe_pct=$4,
                         status=$5, close_reason=$6, closed_at=$7, quantity=$8, stop_loss=$9,
                         initial_quantity=$10, initial_stop_loss=$11, tp1_hit=$12, breakeven_armed=$13,
-                        best_price=$14
-                    WHERE id=$15
+                        best_price=$14, notional_size=$15, fee_usd=$16, margin_used=$17
+                    WHERE id=$18
                     """,
                     *vals,
                 )
@@ -2313,7 +2361,7 @@ class BrainStorage:
                 SET current_price=?, unrealized_pnl=?, realized_pnl=?, roe_pct=?,
                     status=?, close_reason=?, closed_at=?, quantity=?, stop_loss=?,
                     initial_quantity=?, initial_stop_loss=?, tp1_hit=?, breakeven_armed=?,
-                    best_price=?
+                    best_price=?, notional_size=?, fee_usd=?, margin_used=?
                 WHERE id=?
                 """,
                 vals,
@@ -2322,12 +2370,46 @@ class BrainStorage:
         finally:
             await conn.close()
 
+    async def reset_personal_paper_trades(self) -> int:
+        sql = "DELETE FROM personal_trades WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(execution_mode) = 'PAPER'"
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(sql)
+                try:
+                    return int(str(res).split()[-1])
+                except Exception:
+                    return 0
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(sql)
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
+        finally:
+            await conn.close()
+
     @staticmethod
     def _normalize_personal_trade_row(row: dict[str, Any]) -> dict[str, Any]:
         qty = float(row.get("quantity") or 0.0)
-        row["initial_quantity"] = float(row.get("initial_quantity") or 0.0) or qty
+        init_qty = float(row.get("initial_quantity") or 0.0) or qty
+        entry = float(row.get("entry_price") or 0.0)
+        cur_px = float(row.get("current_price") or entry)
+        lev = max(1.0, float(row.get("leverage") or 1.0))
+        notional = float(row.get("notional_size") or 0.0)
+        margin = float(row.get("margin_used") or 0.0)
+        if notional <= 0.0 and margin > 0.0:
+            notional = round(margin * lev, 2)
+        if margin <= 0.0 and notional > 0.0:
+            margin = round(notional / lev, 2)
+        pnl_ref = float(row.get("realized_pnl") or 0.0) if row.get("status") == "CLOSED" else float(row.get("unrealized_pnl") or 0.0)
+        if margin > 0.0:
+            row["roe_pct"] = round((pnl_ref / margin) * 100.0, 2)
+        row["initial_quantity"] = init_qty
         row["initial_stop_loss"] = float(row.get("initial_stop_loss") or 0.0) or float(row.get("stop_loss") or 0.0)
-        row["best_price"] = float(row.get("best_price") or 0.0) or float(row.get("entry_price") or 0.0)
+        row["best_price"] = float(row.get("best_price") or 0.0) or entry
+        row["notional_size"] = round(notional, 2)
+        row["margin_used"] = round(margin, 2)
+        row["fee_usd"] = round(float(row.get("fee_usd") or 0.0), 2)
+        row["exit_price"] = cur_px if row.get("status") == "CLOSED" else None
         row["tp1_hit"] = bool(row.get("tp1_hit") or False)
         row["breakeven_armed"] = bool(row.get("breakeven_armed") or False)
         return row
