@@ -555,7 +555,7 @@ async def dispatch_signal_whatsapp(signal_id: str) -> dict[str, Any]:
     sig = await find_signal_by_id(signal_id)
     if not sig:
         raise HTTPException(status_code=404, detail="Signal not found")
-    deliveries = await dispatch_signal_to_recipients(sig, force_all=True)
+    deliveries = await dispatch_signal_to_recipients(sig, force_all=True, manual_trigger=True)
     return {
         "signal_id": signal_id,
         "deliveries_count": len(deliveries),
@@ -656,7 +656,7 @@ async def whatsapp_test_signal(symbol: str = Query("XAUUSD")) -> dict[str, Any]:
         analysis = await analyze_pair(symbol, timeframe="15m")
     except FeedUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    deliveries = await dispatch_signal_to_recipients(analysis.signal, force_all=True)
+    deliveries = await dispatch_signal_to_recipients(analysis.signal, force_all=True, manual_trigger=True)
     return {
         "ok": True,
         "deliveries_count": len(deliveries),

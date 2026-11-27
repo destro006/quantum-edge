@@ -243,13 +243,17 @@ class AIIntelligenceService:
         provider = top.provider
 
         if news_guard_active:
-            summary = "HIGH-IMPACT RED-FOLDER NEWS <15m (News Guard Active)"
-        elif symbol in ("XAUUSD", "XAGUSD"):
-            tone = "Bullish" if avg_score >= 0.1 else ("Bearish" if avg_score <= -0.1 else "Neutral")
-            summary = f"{top.ai_summary.rstrip('.')} / No Red-Folder News ({tone})"
+            summary = "Yüksek Etkili Haber Kalkanı Aktif (<15dk)"
         else:
-            tone = "Bullish" if avg_score >= 0.1 else ("Bearish" if avg_score <= -0.1 else "Neutral")
-            summary = f"{top.ai_summary.rstrip('.')} ({tone})"
+            tone_tr = "Yükseliş" if avg_score >= 0.1 else ("Düşüş" if avg_score <= -0.1 else "Nötr")
+            base_sum = top.ai_summary.strip().rstrip(".")
+            low_sum = base_sum.lower()
+            if "neutral macro flow" in low_sum or ("red-folder" in low_sum and avg_score > -0.1 and avg_score < 0.1):
+                summary = "Nötr — Kritik Haber Çakışması Yok (50)"
+            elif symbol in ("XAUUSD", "XAGUSD") and "red-folder" not in low_sum and "haber" not in low_sum:
+                summary = f"{base_sum} — Kritik Haber Çakışması Yok ({tone_tr})"
+            else:
+                summary = f"{base_sum} ({tone_tr})"
 
         return avg_score, summary, provider, news_guard_active
 

@@ -183,9 +183,14 @@ export function WhatsAppAlertsView() {
           className="h-8 px-3 rounded bg-gold/20 hover:bg-gold/30 border border-gold/40 text-gold text-xs font-semibold flex items-center gap-1.5"
         >
           <Send className="w-3.5 h-3.5" />
-          <span>{isTr ? "Test Sinyali Gönder (XAUUSD)" : "Send Test Signal (XAUUSD)"}</span>
+          <span>{isTr ? "Test Mesajı / Anlık Durum Gönder (XAUUSD)" : "Send Test / Status (XAUUSD)"}</span>
         </button>
       </div>
+      {isTr && (
+        <div className="px-3 py-2 rounded bg-panel/70 border border-hairline text-[11px] text-muted">
+          Otomatik WhatsApp bildirimleri yalnızca işlem onayı almış <strong className="text-ink">AL / SAT</strong> sinyalleri ve açık/kapanan işlem olayları için %100 Türkçe gönderilir; <strong className="text-ink">NÖTR (İZLEME)</strong> mesajları yalnızca manuel test butonunda iletilir.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* QR Pairing Card */}

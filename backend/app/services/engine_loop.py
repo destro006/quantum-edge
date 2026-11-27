@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import WebSocket
 
 from app.ai.intelligence import ai_intelligence
-from app.alerts.dispatcher import dispatch_signal_to_recipients
+from app.alerts.dispatcher import dispatch_signal_to_recipients, is_actionable_for_auto_whatsapp
 from app.brain.meta_learner import brain_service
 from app.database import get_db, get_setting, set_setting
 from app.execution.paper_broker import paper_broker
@@ -401,8 +401,8 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
         sig = item.signal
         results.append(sig)
 
-        # Alerts and auto-execution only fire on genuinely live quotes (not delayed / stale / disconnected)
-        if sig.status == "QUALIFIED" and dispatch_alerts and item.tick.status == "LIVE":
+        # Alerts and auto-execution only fire on genuinely live, actionable signals (zero NEUTRAL/veto spam)
+        if is_actionable_for_auto_whatsapp(sig) and dispatch_alerts and item.tick.status == "LIVE":
             prev = _last_alerted.get(sig.symbol)
             # Cooldown 180s per symbol+direction to prevent duplicate spam during periodic scans
             if not prev or prev[0] != sig.direction or (now - prev[1]) > 180:
@@ -633,6 +633,8 @@ async def compute_alpha_opportunities(
     if trigger_auto_forward and cfg.whatsapp_auto_forward_top3 and top3:
         cooldown_sec = cfg.cooldown_minutes * 60
         for opp in top3:
+            if not is_actionable_for_auto_whatsapp(opp.signal):
+                continue
             last_ts = _alpha_cooldowns.get(opp.symbol, 0.0)
             if (now_ts - last_ts) >= cooldown_sec:
                 _alpha_cooldowns[opp.symbol] = now_ts

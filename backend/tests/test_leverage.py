@@ -138,15 +138,15 @@ def test_position_telemetry_and_whatsapp_formatter():
         htf_bias="HTF 4H Bullish",
         reasoning="Test setup",
     )
-    sig = confluence_scorer.evaluate(gold, strat, tick, 0.55, "Bullish", "Local")
+    sig = confluence_scorer.evaluate(gold, strat, tick, 0.55, "Bullish", "Local", current_utc_hour=14)
     assert sig.recommended_leverage >= 1
     assert sig.projected_roe_pct > 0
     assert sig.liquidation_price < sig.stop_loss
     assert sig.broker_leverage_ratio == "1:500"
 
     msg = format_whatsapp_signal(sig)
-    assert f"⚡ Kaldıraç: {sig.recommended_leverage}x (1:500)" in msg
-    assert "Tahmini ROE: +%" in msg
+    assert f"⚡ Önerilen Kaldıraç: {sig.recommended_leverage}x (1:500) | Net ROE: +%" in msg
+    assert "🛡️ Likidasyon (Güvenli):" in msg
 
 
 @pytest.mark.asyncio

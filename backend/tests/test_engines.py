@@ -255,13 +255,15 @@ async def test_whatsapp_formatter_contains_institutional_template():
         ai_provider="Local-FinLexicon",
     )
     msg = format_whatsapp_signal(sig)
-    assert "⚡ QUANTUM EDGE SIGNAL | XAUUSD (GOLD)" in msg
-    assert "🟢 ACTION: BUY (LONG)" in msg
-    assert "📍 Entry Zone: 2642.50 - 2644.00" in msg
-    assert "🛑 Stop Loss: 2635.00" in msg
+    assert "⚡ QUANTUM EDGE SİNYALİ | XAUUSD (ALTIN)" in msg
+    assert "🟢 İŞLEM: AL (LONG) | Güven Skoru: %" in msg
+    assert "📍 Giriş Bölgesi: 2642.50 - 2644.00" in msg
+    assert "🛑 Zarar Kes (SL): 2635.00 (-%" in msg
     assert "🎯 TP1: 2656.45 | TP2: 2669.65 | TP3: 2676.25" in msg
-    assert "⚖️ Risk/Reward: 1 : 3.2" in msg
-    assert "📊 Pattern: NY Session Liquidity Sweep + Bullish FVG" in msg
+    assert "⚖️ Risk / Ödül: 1 : 3.2" in msg
+    assert "📊 Yapı: NY Seansı Likidite Süpürmesi + Yükseliş FVG Boşluğu" in msg
+    assert "📰 AI Haber Kontrolü:" in msg
+    assert "⏱️ Zaman Dilimi: 15D (Üst Trend: 4S Yükseliş Trendi)" in msg
 
 
 def test_local_ai_finlexicon_and_guardrails():

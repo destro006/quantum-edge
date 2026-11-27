@@ -15,7 +15,7 @@ from app.i18n import localize_signal
 from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS
 from app.models import ManualOrderRequest, SignalRecord
-from app.alerts.dispatcher import dispatch_signal_to_recipients
+from app.alerts.dispatcher import dispatch_signal_to_recipients, is_actionable_for_auto_whatsapp
 from app.services import engine_loop
 from app.services.perf_monitor import event_loop_monitor
 from app.strategies.style_analyzers import STYLE_TIMEFRAMES, sort_signals_strict
@@ -288,9 +288,9 @@ class AutoStreamEngine:
                 if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED")):
                     to_persist.append(self.active_signals[key])
 
-                # Automatic WhatsApp dispatch & guarded auto-exec on LIVE qualified setups
+                # Automatic WhatsApp dispatch & guarded auto-exec on LIVE actionable setups (never NEUTRAL/vetoed)
                 active_sig = self.active_signals[key]
-                if active_sig.status == "QUALIFIED" and dispatch_alerts and item.tick.status == "LIVE":
+                if is_actionable_for_auto_whatsapp(active_sig) and dispatch_alerts and item.tick.status == "LIVE":
                     last_alert = self._last_alerted.get(key)
                     if not last_alert or last_alert[0] != active_sig.direction or (now - last_alert[1]) > 180.0:
                         self._last_alerted[key] = (active_sig.direction, now)

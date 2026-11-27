@@ -120,9 +120,25 @@ async def _send_to_recipient(
     )
 
 
+def is_actionable_for_auto_whatsapp(signal: SignalRecord) -> bool:
+    """Automatic live alerts fire ONLY for actionable BUY/SELL signals with zero vetoes/quarantine."""
+    return bool(
+        signal.can_execute
+        and signal.status == "QUALIFIED"
+        and signal.direction in ("BUY", "SELL")
+        and signal.block_reason is None
+        and signal.pair_tier != "QUARANTINED"
+    )
+
+
 async def dispatch_signal_to_recipients(
-    signal: SignalRecord, force_all: bool = False
+    signal: SignalRecord,
+    force_all: bool = False,
+    manual_trigger: bool = False,
 ) -> list[WhatsAppDeliveryRecord]:
+    if not manual_trigger and not force_all and not is_actionable_for_auto_whatsapp(signal):
+        return []
+
     recipients = await list_recipients()
     matching = [
         r
@@ -171,4 +187,93 @@ async def dispatch_signal_to_recipients(
     finally:
         await conn.close()
 
+    return list(deliveries)
+
+
+async def dispatch_lifecycle_message_to_recipients(
+    symbol: str,
+    message: str,
+    event_id: str | None = None,
+) -> list[WhatsAppDeliveryRecord]:
+    """Dispatch Turkish trade lifecycle alerts (Open, TP1/BE/Trailing, Close, Daily PnL)."""
+    recipients = await list_recipients()
+    matching = [
+        r
+        for r in recipients
+        if r.enabled and ("ALL" in r.assigned_pairs or symbol in r.assigned_pairs)
+    ]
+    if not matching:
+        return []
+
+    stub_id = event_id or f"lifecycle-{uuid.uuid4().hex[:12]}"
+
+    async def _send_raw(client: httpx.AsyncClient, recipient: RecipientRecord) -> WhatsAppDeliveryRecord:
+        started = time.perf_counter()
+        status = "DEMO_PREVIEW"
+        mode = "demo_preview"
+        error: str | None = None
+        latency_ms = 12
+        try:
+            resp = await client.post(
+                f"{settings.whatsapp_bridge_url}/send",
+                json={
+                    "phone": recipient.phone,
+                    "message": message,
+                    "metaToken": settings.meta_wa_token or None,
+                    "metaPhoneId": settings.meta_wa_phone_id or None,
+                },
+            )
+            elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+            if resp.status_code == 200:
+                data = resp.json()
+                mode = str(data.get("mode", "demo_preview"))
+                latency_ms = int(data.get("latency_ms", elapsed_ms))
+                status = "DEMO_PREVIEW" if mode == "demo_preview" else "DELIVERED"
+            else:
+                status = "FAILED"
+                latency_ms = elapsed_ms
+                error = resp.text[:160]
+        except Exception as exc:
+            latency_ms = max(4, int((time.perf_counter() - started) * 1000))
+            status = "DEMO_PREVIEW"
+            mode = "local_preview"
+            error = f"Bridge offline ({type(exc).__name__}); logged preview"
+        return WhatsAppDeliveryRecord(
+            id=str(uuid.uuid4()),
+            signal_id=stub_id,
+            symbol=symbol,
+            recipient_id=recipient.id,
+            recipient_name=recipient.name,
+            recipient_phone=recipient.phone,
+            status=status,  # type: ignore[arg-type]
+            mode=mode,
+            latency_ms=latency_ms,
+            message_preview=message,
+            error=error,
+            sent_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    async with httpx.AsyncClient(timeout=2.5) as client:
+        deliveries = await asyncio.gather(*(_send_raw(client, r) for r in matching))
+
+    conn = await get_db()
+    try:
+        await conn.executemany(
+            """
+            INSERT INTO whatsapp_deliveries (
+                id, signal_id, symbol, recipient_id, recipient_name, recipient_phone,
+                status, mode, latency_ms, message_preview, error, sent_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    d.id, d.signal_id, d.symbol, d.recipient_id, d.recipient_name, d.recipient_phone,
+                    d.status, d.mode, d.latency_ms, d.message_preview, d.error, d.sent_at,
+                )
+                for d in deliveries
+            ],
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
     return list(deliveries)
