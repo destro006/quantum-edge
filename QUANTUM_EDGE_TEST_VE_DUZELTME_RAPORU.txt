@@ -4,7 +4,7 @@ QUANTUM EDGE — TAM SİSTEM TEŞHİS, KÂR OPTİMİZASYONU VE DÜZELTME RAPORU
 
 1. GENEL SİSTEM SAĞLIK ÖZETİ
 --------------------------------------------------------------------------------
-Tarih / Saat            : 2026-11-27 02:21:06 TRT (UTC+3) | 2026-11-26 23:21:06 UTC
+Tarih / Saat            : 2026-11-27 03:25:38 TRT (UTC+3) | 2026-11-27 00:25:38 UTC
 Test Edilen Modüller    : Canlı Veri Akışı, Trend Kilidi & Geçerlilik Kalkanı,
                           3 Günlük Kör Tekrar, Kaldıraç/Risk Motoru, Kalıcı AI Beyni,
                           Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon
@@ -64,7 +64,7 @@ Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
 --------------------------------------------------------------------------------
   Baz Başarı Oranı : %42.9  --->  Yeni Başarı Oranı : %0.0
   Baz Net Kâr      : -11.07% --->  Yeni Net Kâr      : +0.00%
-  Baz Net ROE      : -17.7% --->  Yeni Net ROE      : +0.0% (Ort. 20.0x Kaldıraç)
+  Baz Net ROE      : -17.7% --->  Yeni Net ROE      : +0.0% (Ort. 5.0x Kaldıraç)
 
   Parite Bazlı Detay (Önce -> Sonra):
 
