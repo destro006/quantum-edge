@@ -38,10 +38,16 @@ from app.execution.account_autonomy import (
     decrypt_credentials,
     evaluate_signal_for_account,
 )
-from app.execution.ccxt_adapter import test_ccxt_connection
+from app.execution import paper_broker as pb_exits
+from app.execution.ccxt_adapter import (
+    live_order_guard_status,
+    live_orders_enabled,
+    place_ccxt_order,
+    test_ccxt_connection,
+)
 from app.execution.guardrails import calculate_position_size
 from app.execution.leverage import compute_position_telemetry, compute_roe_pct
-from app.execution.mt5_adapter import test_mt5_connection
+from app.execution.mt5_adapter import place_mt5_order, test_mt5_connection
 from app.market.feed import market_feed
 from app.market.indicators import (
     anchored_vwap,
@@ -976,6 +982,7 @@ class PersonalWorkspaceService:
             "closed_trades": closed_trades[:40],
             "latest_test": latest_test,
             "brokers": await self.broker_status(),
+            "live_order_guard": live_order_guard_status(),
         }
 
     async def _ensure_tf_bars(self, symbol: str, timeframe: str) -> list[dict[str, Any]]:
@@ -1166,6 +1173,7 @@ class PersonalWorkspaceService:
         entry_price_override: float | None = None,
         budget_usd: float | None = None,
         risk_pct_override: float | None = None,
+        account_id: str | None = None,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
@@ -1246,15 +1254,40 @@ class PersonalWorkspaceService:
 
         exec_mode = str(cfg.get("execution_mode", "PAPER"))
         broker_label = broker_override or "PAPER"
+        enc_creds: str | None = None
         if broker_override is None and exec_mode == "BROKER_API":
-            bstat = await self._resolve_personal_broker_status()
-            if spec.asset_class == "CRYPTO":
-                ccxt_res = bstat["ccxt"]
-                broker_label = f"{str(ccxt_res.get('exchange', 'BINANCE')).upper()}_API" if ccxt_res.get("connected") else "PAPER (API Bekliyor)"
+            if not live_orders_enabled():
+                # Hard safety lock closed -> track cleanly in Paper/Sim mode (no broker network calls)
+                broker_label = "PAPER (Simülasyon Koruması)"
             else:
-                mt5_res = bstat["xm_mt5"]
-                broker_label = "XM_MT5" if mt5_res.get("connected") else "PAPER (MT5 Bekliyor)"
+                bstat = await self._resolve_personal_broker_status()
+                if spec.asset_class == "CRYPTO":
+                    ccxt_res = bstat["ccxt"]
+                    broker_label = f"{str(ccxt_res.get('exchange', 'BINANCE')).upper()}_API" if ccxt_res.get("connected") else "PAPER (API Bekliyor)"
+                else:
+                    mt5_res = bstat["xm_mt5"]
+                    broker_label = "XM_MT5" if mt5_res.get("connected") else "PAPER (MT5 Bekliyor)"
+                if not broker_label.startswith("PAPER"):
+                    enc_creds = await self._personal_creds_for_broker(broker_label)
+        elif broker_override is not None and not str(broker_override).upper().startswith("PAPER"):
+            if account_id:
+                try:
+                    prof = await self._storage().get_account_profile(account_id)
+                    enc_creds = str((prof or {}).get("encrypted_credentials") or "") or None
+                except Exception:
+                    enc_creds = None
+            if enc_creds is None:
+                enc_creds = await self._personal_creds_for_broker(str(broker_override))
 
+        live_route: dict[str, Any] | None = None
+        if live_orders_enabled() and not str(broker_label).upper().startswith("PAPER"):
+            live_route = await self._route_live_entry(
+                broker_label, spec, d, qty, float(stop_loss), float(tp2), float(tel.leverage), enc_creds
+            )
+            if not live_route.get("ok"):
+                raise ValueError(f"Canlı broker emri reddedildi: {live_route.get('reason') or 'bilinmeyen hata'}")
+
+        stop_r = round(float(stop_loss), spec.decimals)
         trade = {
             "id": f"pt-{uuid.uuid4().hex[:12]}",
             "symbol": spec.symbol,
@@ -1264,7 +1297,7 @@ class PersonalWorkspaceService:
             "quantity": qty,
             "entry_price": entry_px,
             "current_price": tick.price,
-            "stop_loss": round(float(stop_loss), spec.decimals),
+            "stop_loss": stop_r,
             "tp1": round(float(tp1), spec.decimals),
             "tp2": round(float(tp2), spec.decimals),
             "leverage": float(tel.leverage),
@@ -1276,9 +1309,62 @@ class PersonalWorkspaceService:
             "close_reason": None,
             "opened_at": _now_iso(),
             "closed_at": None,
+            "initial_quantity": qty,
+            "initial_stop_loss": stop_r,
+            "tp1_hit": False,
+            "breakeven_armed": False,
+            "best_price": entry_px,
         }
         await self._storage().insert_personal_trade(trade)
+        if live_route is not None:
+            trade["live_order"] = {k: live_route.get(k) for k in ("ok", "order_id", "sl_order_id", "tp_order_id", "ticket")}
         return trade
+
+    async def _personal_creds_for_broker(self, broker_label: str) -> str | None:
+        """Encrypted creds of the saved scope='PERSONAL' account matching a broker label (MT5 vs crypto)."""
+        try:
+            rows = await self._storage().list_account_profiles(scope="PERSONAL")
+        except Exception:
+            return None
+        b = str(broker_label or "").upper()
+        if "MT5" in b:
+            row = next((r for r in rows if str(r.get("exchange", "")).upper() == "XM_MT5"), None)
+        else:
+            want = b.replace("_API", "")
+            row = next((r for r in rows if str(r.get("exchange", "")).upper() == want), None) or next(
+                (r for r in rows if str(r.get("exchange", "")).upper() in ("BINANCE_FUTURES", "BYBIT", "OKX", "CCXT")),
+                None,
+            )
+        return str((row or {}).get("encrypted_credentials") or "") or None
+
+    async def _route_live_entry(
+        self,
+        broker_label: str,
+        spec: InstrumentSpec,
+        direction: str,
+        qty: float,
+        stop_loss: float,
+        take_profit: float,
+        leverage: float,
+        enc_creds: str | None,
+    ) -> dict[str, Any]:
+        """Guarded live entry routing (adapters hard-refuse while ALLOW_LIVE_BROKER_ORDERS is False)."""
+        b = str(broker_label or "").upper()
+        if "MT5" in b:
+            return await asyncio.to_thread(
+                place_mt5_order, spec.symbol, direction, qty, stop_loss, take_profit, enc_creds
+            )
+        exchange = b.replace("_API", "").lower() or None
+        return await place_ccxt_order(
+            spec.symbol,
+            direction,
+            qty,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            leverage=leverage,
+            encrypted_credentials=enc_creds,
+            exchange=exchange,
+        )
 
     async def close_order(self, trade_id: str, reason: str = "MANUAL_CLOSE") -> dict[str, Any] | None:
         st = self._storage()
@@ -1287,11 +1373,17 @@ class PersonalWorkspaceService:
         if not target:
             return None
         target["status"] = "CLOSED"
-        target["realized_pnl"] = float(target["unrealized_pnl"])
+        # Total realized = banked TP1 partial + remaining runner PnL
+        target["realized_pnl"] = round(float(target.get("realized_pnl") or 0.0) + float(target["unrealized_pnl"]), 2)
         target["unrealized_pnl"] = 0.0
         target["close_reason"] = reason
         target["closed_at"] = _now_iso()
         await st.update_personal_trade(target)
+        if live_orders_enabled() and not str(target.get("broker", "PAPER")).upper().startswith("PAPER"):
+            enc = await self._personal_creds_for_broker(str(target.get("broker")))
+            await pb_exits.route_live_close(
+                str(target.get("broker")), str(target["symbol"]), str(target["direction"]), float(target["quantity"]), enc
+            )
         return target
 
     @staticmethod
@@ -1304,6 +1396,101 @@ class PersonalWorkspaceService:
             return round((diff / max(price, 1.0)) * spec.contract_size * qty, 2)
         return round(diff * spec.contract_size * qty, 2)
 
+    async def _advance_personal_exits(self, pos: dict[str, Any], px: float) -> tuple[float, float] | None:
+        """Mutate one OPEN /ozel trade in place for this tick (parity with PaperBroker.mark_to_market).
+
+        TP1 touch -> bank 35% of initial qty, stop -> entry ± 0.25R; post-TP1 runner trails best_price
+        with a monotonic 2.2×ATR Chandelier stop until TP2 / stop. Returns (partial_pnl, close_qty) on TP1.
+        """
+        sym = str(pos["symbol"])
+        spec = get_instrument(sym)
+        d = str(pos["direction"])
+        is_buy = d == "BUY"
+        entry = float(pos["entry_price"])
+        qty = float(pos["quantity"])
+        qty0 = float(pos.get("initial_quantity") or 0.0) or qty
+        stop = float(pos["stop_loss"])
+        init_sl = float(pos.get("initial_stop_loss") or 0.0) or stop
+        best = float(pos.get("best_price") or 0.0) or entry
+        tp1_hit = bool(pos.get("tp1_hit"))
+        be_armed = bool(pos.get("breakeven_armed"))
+        realized = float(pos.get("realized_pnl") or 0.0)
+        margin = float(pos.get("margin_used", 0.0) or 0.0)
+        tp1_event: tuple[float, float] | None = None
+
+        hit_sl_pre = (is_buy and px <= stop) or (not is_buy and px >= stop)
+        if not tp1_hit and not hit_sl_pre and pb_exits.tp1_touched(d, px, float(pos.get("tp1") or 0.0)):
+            close_qty = min(round(qty0 * pb_exits.TP1_PARTIAL_FRACTION, 8), qty)
+            partial_pnl = self._compute_pnl(sym, d, close_qty, entry, px)
+            qty = max(0.0, round(qty - close_qty, 8))
+            realized = round(realized + partial_pnl, 2)
+            be_px = pb_exits.breakeven_lock_price(d, entry, init_sl, spec.decimals)
+            stop = round(pb_exits.ratchet_stop(d, stop, be_px), spec.decimals)
+            tp1_hit = True
+            be_armed = True
+            best = pb_exits.update_best_price(d, best, px)
+            tp1_event = (partial_pnl, close_qty)
+
+        runner_pnl = self._compute_pnl(sym, d, qty, entry, px)
+        hit_sl = (is_buy and px <= stop) or (not is_buy and px >= stop)
+        hit_tp2 = (is_buy and px >= float(pos["tp2"])) or (not is_buy and px <= float(pos["tp2"]))
+        pos["current_price"] = px
+        if hit_sl or hit_tp2 or qty <= 1e-12:
+            total = round(realized + runner_pnl, 2)
+            pos["status"] = "CLOSED"
+            pos["realized_pnl"] = total
+            pos["unrealized_pnl"] = 0.0
+            pos["roe_pct"] = compute_roe_pct(total, margin)
+            if hit_sl:
+                pos["close_reason"] = "TRAILING_STOP" if tp1_hit else "STOP_LOSS"
+            else:
+                pos["close_reason"] = "TAKE_PROFIT_2" if hit_tp2 else "TAKE_PROFIT_1"
+            pos["closed_at"] = _now_iso()
+        else:
+            if tp1_hit:
+                best = pb_exits.update_best_price(d, best, px)
+                stop = pb_exits.chandelier_stop(d, stop, best, pb_exits.resolve_live_atr(sym), spec.decimals)
+            pos["unrealized_pnl"] = runner_pnl
+            pos["realized_pnl"] = realized
+            pos["roe_pct"] = compute_roe_pct(runner_pnl, margin)
+        pos.update(
+            {
+                "quantity": qty,
+                "initial_quantity": qty0,
+                "stop_loss": stop,
+                "initial_stop_loss": init_sl,
+                "best_price": best,
+                "tp1_hit": tp1_hit,
+                "breakeven_armed": be_armed,
+            }
+        )
+        return tp1_event
+
+    async def _on_personal_tp1_partial(self, pos: dict[str, Any], px: float, partial_pnl: float, close_qty: float) -> None:
+        """Guarded live partial close (no-op while locked) + Turkish TP1_PARTIAL WhatsApp push (if enabled)."""
+        broker = str(pos.get("broker") or "PAPER")
+        try:
+            if live_orders_enabled() and not broker.upper().startswith("PAPER"):
+                enc = await self._personal_creds_for_broker(broker)
+                await pb_exits.route_live_close(broker, str(pos["symbol"]), str(pos["direction"]), close_qty, enc)
+        except Exception:
+            logger.debug("Personal live TP1 partial close failed", exc_info=True)
+        try:
+            from app.alerts.formatter import format_whatsapp_tp1_partial
+
+            msg = format_whatsapp_tp1_partial(
+                symbol=str(pos["symbol"]),
+                direction=str(pos["direction"]),
+                current_price=px,
+                new_stop=float(pos["stop_loss"]),
+                partial_pnl=partial_pnl,
+                partial_pct=pb_exits.TP1_PARTIAL_FRACTION * 100.0,
+                workspace="PERSONAL",
+            )
+            pb_exits.schedule_lifecycle_whatsapp(str(pos["symbol"]), msg, event_id=f"tp1-{pos['id']}")
+        except Exception:
+            logger.debug("Personal TP1 lifecycle message failed", exc_info=True)
+
     async def tick_autoloop(self) -> None:
         st = self._storage()
         cfg = await self.get_config()
@@ -1313,25 +1500,10 @@ class PersonalWorkspaceService:
             px = ticks.get(pos["symbol"])
             if px is None:
                 continue
-            pnl = self._compute_pnl(pos["symbol"], pos["direction"], float(pos["quantity"]), float(pos["entry_price"]), px)
-            roe = compute_roe_pct(pnl, float(pos.get("margin_used", 0.0)))
-            hit_sl = (pos["direction"] == "BUY" and px <= float(pos["stop_loss"])) or (
-                pos["direction"] == "SELL" and px >= float(pos["stop_loss"])
-            )
-            hit_tp2 = (pos["direction"] == "BUY" and px >= float(pos["tp2"])) or (
-                pos["direction"] == "SELL" and px <= float(pos["tp2"])
-            )
-            pos["current_price"] = px
-            pos["roe_pct"] = roe
-            if hit_sl or hit_tp2:
-                pos["status"] = "CLOSED"
-                pos["realized_pnl"] = pnl
-                pos["unrealized_pnl"] = 0.0
-                pos["close_reason"] = "STOP_LOSS" if hit_sl else "TAKE_PROFIT_2"
-                pos["closed_at"] = _now_iso()
-            else:
-                pos["unrealized_pnl"] = pnl
+            tp1_event = await self._advance_personal_exits(pos, float(px))
             await st.update_personal_trade(pos)
+            if tp1_event is not None:
+                await self._on_personal_tp1_partial(pos, float(px), tp1_event[0], tp1_event[1])
 
         # Master gate: TopBar Manuel/Otonom switch strictly governs all /ozel autonomous entries
         if not cfg.get("autonomous_mode"):
@@ -1454,6 +1626,7 @@ class PersonalWorkspaceService:
                             leverage_override=dec.effective_leverage,
                             broker_override=str(acct.get("exchange", "PAPER")),
                             budget_usd=dec.allocated_budget_usd,
+                            account_id=acct_id,
                         )
                         acct_svc.mark_entry_ts(acct_id, sym, now_ts)
                         still_open.append(tr)

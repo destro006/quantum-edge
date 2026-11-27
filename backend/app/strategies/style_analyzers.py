@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from app.brain.cost_model import real_cost_model
+from app.indicators.quant_filters import evaluate_live_entry_filters, v5_engine_metrics as _v5_engine_metrics
 from app.market.indicators import (
     adx,
     anchored_vwap,
@@ -229,10 +230,30 @@ class ScalpAnalyzer:
             tech_score = min(tech_score, 45.0)
             mom_score = min(mom_score, 48.0)
 
+        zones = detect_order_blocks(df_5m, dec, max_items=2) + detect_fair_value_gaps(df_5m, dec, max_items=2)
+        v5_metrics: dict[str, object] = {}
+        if direction in ("BUY", "SELL"):
+            v5_gate = evaluate_live_entry_filters(
+                df_5m,
+                direction,
+                style="SCALP",
+                zones=zones,
+                asset_class=spec.asset_class,
+                pip_size=spec.pip_size,
+                price=entry_mid,
+            )
+            v5_metrics = _v5_engine_metrics(v5_gate, raw_direction)
+            if not v5_gate["ok"]:
+                direction = "NEUTRAL"
+                veto_type = veto_type or "REGIME_FILTER"
+                veto_reason_tr = veto_reason_tr or v5_gate["veto_reason_tr"]
+                htf_bias = veto_reason_tr or htf_bias
+                tech_score = min(tech_score, 45.0)
+                mom_score = min(mom_score, 48.0)
+
         tech_score = max(15.0, min(98.0, tech_score))
         mom_score = max(15.0, min(98.0, mom_score))
 
-        zones = detect_order_blocks(df_5m, dec, max_items=2) + detect_fair_value_gaps(df_5m, dec, max_items=2)
         price_lines = [
             ChartPriceLine(id="scalp-ema9", label="EMA 9 (5m)", price=round(e9_now, dec), color="#38BDF8", style="dotted", category="LEVEL"),
             ChartPriceLine(id="scalp-ema21", label="EMA 21 (5m)", price=round(e21_now, dec), color="#D4A84B", style="dashed", category="LEVEL"),
@@ -295,6 +316,7 @@ class ScalpAnalyzer:
                 "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
                 "trend_lock_15m": dir_15m,
                 "trend_lock_1h": dir_1h,
+                **{k: v for k, v in v5_metrics.items() if k not in ("veto_type", "veto_reason_tr", "raw_direction")},
             },
         )
 
@@ -345,9 +367,9 @@ class IntradayAnalyzer:
         tp1_r_15m = abs(res.tp1 - tick.price) / sl_dist_15m
         tp2_r_15m = abs(res.tp2 - tick.price) / sl_dist_15m
         planned_blended_rr = round(0.35 * tp1_r_15m + 0.65 * tp2_r_15m, 2)
-        raw_direction = res.direction
-        veto_type: str | None = None
-        veto_reason_tr: str | None = None
+        raw_direction = res.engine_metrics.get("raw_direction") or res.direction
+        veto_type: str | None = res.engine_metrics.get("veto_type")  # preserve sub-engine v5 veto if set
+        veto_reason_tr: str | None = res.engine_metrics.get("veto_reason_tr")
         if res.direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
             res.direction = "NEUTRAL"
             veto_type = "RSI_EXHAUSTION"
@@ -459,8 +481,9 @@ class SwingAnalyzer:
         entry_low = round(entry_mid - half_zone, dec)
         entry_high = round(entry_mid + half_zone, dec)
         entry_mid = round((entry_low + entry_high) / 2.0, dec)
+        raw_direction: Direction = direction
 
-        if direction == "SELL":
+        if raw_direction == "SELL":
             stop_loss = round(entry_mid + sl_dist, dec)
             tp1 = round(max(spec.pip_size * 3, entry_mid - sl_dist * 2.0), dec)
             tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - sl_dist * 3.2)), dec)
@@ -490,10 +513,28 @@ class SwingAnalyzer:
         if (direction == "BUY" and ai_sentiment > 0.15) or (direction == "SELL" and ai_sentiment < -0.15):
             mom_score += 10.0
 
+        zones = detect_order_blocks(df_4h, dec, max_items=3) + detect_fair_value_gaps(df_4h, dec, max_items=3)
+        v5_swing_metrics: dict[str, object] = {}
+        if direction in ("BUY", "SELL"):
+            v5_gate = evaluate_live_entry_filters(
+                df_4h,
+                direction,
+                style="SWING",
+                zones=zones,
+                asset_class=spec.asset_class,
+                pip_size=spec.pip_size,
+                price=entry_mid,
+            )
+            v5_swing_metrics = _v5_engine_metrics(v5_gate, raw_direction)
+            if not v5_gate["ok"]:
+                direction = "NEUTRAL"
+                htf_bias = v5_gate["veto_reason_tr"] or htf_bias
+                tech_score = min(tech_score, 45.0)
+                mom_score = min(mom_score, 48.0)
+
         tech_score = max(15.0, min(98.0, tech_score))
         mom_score = max(15.0, min(98.0, mom_score))
 
-        zones = detect_order_blocks(df_4h, dec, max_items=3) + detect_fair_value_gaps(df_4h, dec, max_items=3)
         price_lines = [
             ChartPriceLine(id="swing-res", label="Major Daily Res", price=round(macro_high, dec), color="#F2495C", style="dashed", category="LIQUIDITY"),
             ChartPriceLine(id="swing-sup", label="Major Daily Sup", price=round(macro_low, dec), color="#00C896", style="dashed", category="LIQUIDITY"),
@@ -555,6 +596,7 @@ class SwingAnalyzer:
                 "macro_high": round(macro_high, dec),
                 "macro_low": round(macro_low, dec),
                 "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
+                **v5_swing_metrics,
             },
         )
 

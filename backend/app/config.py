@@ -80,5 +80,14 @@ class Settings(BaseSettings):
     mt5_server: str = "XMGlobal-MT5 2"
     mt5_path: str = ""
 
+    # HARD SAFETY LOCK: real broker order routing (CCXT / MT5) stays OFF unless explicitly enabled
+    # via env `ALLOW_LIVE_BROKER_ORDERS=true`. While False every live adapter call hard-refuses and
+    # all BROKER_API flows are tracked in Paper/Sim mode (14-day untouched forward test safety).
+    allow_live_broker_orders: bool = False
+
+    # Optional Turkish WhatsApp trade-lifecycle pushes (TP1 partial / BE / trailing). Off by default
+    # so tests & local runs never hit the bridge; enable with `WHATSAPP_LIFECYCLE_ALERTS=true`.
+    whatsapp_lifecycle_alerts: bool = False
+
 
 settings = Settings()

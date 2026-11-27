@@ -39,6 +39,121 @@ def _noop_ping() -> int:
     return 1
 
 
+# ---------------------------------------------------------------- Purged time-series OOS gate & calibration
+OOS_TEST_FRACTION = 0.20  # newest 20% of chronologically sorted lessons = untouched OOS test window
+OOS_PURGE_TRADES = 5  # purge buffer between train and test (and inside calibration CV folds)
+OOS_AUC_GATE = 0.53  # model may only influence live probability when true OOS AUC >= this
+NEUTRAL_PRIOR_PROB = 0.55  # neutral fallback probability (55.0%) when the OOS gate fails / is inconclusive
+MIN_OOS_TRAIN = 12
+MIN_OOS_TEST = 6
+CALIBRATION_CV_SPLITS = 3
+MIN_CALIBRATION_POINTS = 8
+
+
+def _lesson_epoch(r: dict[str, Any]) -> float | None:
+    raw = r.get("created_at") or r.get("closed_at") or r.get("timestamp")
+    if raw is None or raw == "":
+        return None
+    try:
+        if isinstance(raw, (int, float)):
+            v = float(raw)
+            return v / 1000.0 if v > 1e12 else v
+        s = str(raw).strip()
+        try:
+            v = float(s)
+            return v / 1000.0 if v > 1e12 else v
+        except ValueError:
+            pass
+        from datetime import datetime, timezone
+
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _chronological_order(rows: list[dict[str, Any]]) -> list[int]:
+    """Oldest -> newest. Rows without a parseable timestamp are treated as oldest; ties keep input order."""
+    epochs = [_lesson_epoch(r) for r in rows]
+    return sorted(range(len(rows)), key=lambda i: (epochs[i] if epochs[i] is not None else float("-inf"), i))
+
+
+def _fit_base_model(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[Any, Any]:
+    if kind == "HistGradientBoosting":
+        from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
+
+        clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
+        clf.fit(X, y, sample_weight=w)
+        return clf, None
+    from sklearn.linear_model import SGDClassifier  # type: ignore
+    from sklearn.preprocessing import StandardScaler  # type: ignore
+
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(X)
+    clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
+    clf.fit(Xs, y, sample_weight=w)
+    return clf, scaler
+
+
+def _raw_proba(clf: Any, scaler: Any, X: np.ndarray) -> np.ndarray:
+    Xin = scaler.transform(X) if scaler is not None else X
+    p = np.asarray(clf.predict_proba(Xin), dtype=float)[:, 1]
+    return np.clip(np.nan_to_num(p, nan=NEUTRAL_PRIOR_PROB, posinf=1.0, neginf=0.0), 0.0, 1.0)
+
+
+def _logit(p: np.ndarray) -> np.ndarray:
+    pc = np.clip(np.asarray(p, dtype=float), 1e-4, 1.0 - 1e-4)
+    return np.log(pc / (1.0 - pc)).reshape(-1, 1)
+
+
+def apply_platt_calibration(calibrator: Any, p_raw: np.ndarray) -> np.ndarray:
+    """Map raw model probabilities through a fitted Platt (sigmoid) calibrator; identity when None."""
+    if calibrator is None:
+        return np.asarray(p_raw, dtype=float)
+    return np.asarray(calibrator.predict_proba(_logit(p_raw)), dtype=float)[:, 1]
+
+
+def _fit_platt_calibrator(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Any:
+    """
+    Platt/sigmoid calibration on purged, expanding-window (TimeSeriesSplit, gap=purge) out-of-fold scores.
+    Never sees future rows for any OOF prediction. Returns None (identity) when the sample is too small,
+    single-class, or the OOF ranking is non-positive (a monotone-decreasing map would invert the model).
+    """
+    try:
+        from sklearn.linear_model import LogisticRegression  # type: ignore
+        from sklearn.model_selection import TimeSeriesSplit  # type: ignore
+    except ImportError:
+        return None
+    n = len(y)
+    if n < MIN_CALIBRATION_POINTS * 2:
+        return None
+    try:
+        tss = TimeSeriesSplit(n_splits=CALIBRATION_CV_SPLITS, gap=OOS_PURGE_TRADES)
+        splits = list(tss.split(X))
+    except ValueError:
+        return None
+    oof_p: list[float] = []
+    oof_y: list[int] = []
+    for tr_idx, te_idx in splits:
+        if len(tr_idx) < 6 or len(np.unique(y[tr_idx])) < 2:
+            continue
+        try:
+            clf, scaler = _fit_base_model(kind, X[tr_idx], y[tr_idx], w[tr_idx])
+            oof_p.extend(_raw_proba(clf, scaler, X[te_idx]).tolist())
+            oof_y.extend(int(v) for v in y[te_idx])
+        except Exception:
+            continue
+    if len(oof_y) < MIN_CALIBRATION_POINTS or len(set(oof_y)) < 2:
+        return None
+    cal = LogisticRegression(C=1.0)
+    cal.fit(_logit(np.array(oof_p)), np.array(oof_y, dtype=int))
+    if float(cal.coef_[0][0]) <= 0.0:
+        return None
+    return cal
+
+
 def _bars_to_df(bars_payload: Any) -> pd.DataFrame:
     """Reconstruct a DataFrame inside the worker subprocess from ndarray, columnar dict, or row list."""
     if isinstance(bars_payload, np.ndarray) and bars_payload.ndim == 2 and bars_payload.shape[1] >= 6:
@@ -66,12 +181,21 @@ def _apply_cost_settings(cost_settings_dict: dict[str, Any] | None) -> None:
 
 
 def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
-    """Subprocess Zero-GIL training of source-weighted HistGradientBoosting / OnlineSGDClassifier."""
+    """
+    Subprocess Zero-GIL training of source-weighted HistGradientBoosting / OnlineSGDClassifier with a
+    purged time-series OOS gate + Platt calibration:
+      1. sort lessons chronologically (`created_at`), train on the oldest 80%, purge 5 trades, test on newest 20%
+      2. true OOS `oos_auc` (roc_auc_score; None for single-class test) + `brier_score` of calibrated probs
+      3. only when `oos_auc >= 0.53` refit the final calibrated model on the full clean set and ship it;
+         otherwise ship NO model -> live probability falls back to the neutral 0.55 prior.
+    Returns picklable primitives / bytes only (ProcessPoolExecutor spawn-safe).
+    """
     from app.brain.storage import LIVE_FORWARD_SOURCES, compute_lesson_weight, normalize_trade_source
 
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
         from sklearn.linear_model import SGDClassifier  # type: ignore
+        from sklearn.metrics import brier_score_loss, roc_auc_score  # type: ignore
         from sklearn.preprocessing import StandardScaler  # type: ignore
     except ImportError:
         HistGradientBoostingClassifier = None
@@ -84,12 +208,25 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     symbol_map = {sym: float(i) for i, sym in enumerate(symbol_order)}
     style_map = {"SCALP": 0.0, "INTRADAY": 1.0, "SWING": 2.0}
 
-    valid = [r for r in lessons if r.get("symbol") in symbol_map]
+    valid_raw = [r for r in lessons if r.get("symbol") in symbol_map]
+    valid = [valid_raw[i] for i in _chronological_order(valid_raw)]
     src_counts = {
         "HISTORICAL_REPLAY": 0,
         "SHADOW_LIVE": 0,
         "PAPER_LIVE_FORWARD": 0,
         "REAL_LIVE": 0,
+    }
+    gate_defaults: dict[str, Any] = {
+        "calibrator_bytes": None,
+        "calibration": "NONE",
+        "oos_auc": None,
+        "brier_score": None,
+        "oos_gate_passed": False,
+        "oos_gate_threshold": OOS_AUC_GATE,
+        "neutral_prior_prob": NEUTRAL_PRIOR_PROB,
+        "oos_train_samples": 0,
+        "oos_test_samples": 0,
+        "purge_trades": OOS_PURGE_TRADES,
     }
     now_ts = time.time()
     rows_x: list[list[float]] = []
@@ -126,6 +263,7 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
             "scaler_bytes": None,
             "source_counts": src_counts,
             "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
+            **gate_defaults,
         }
 
     X = np.nan_to_num(np.array(rows_x, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
@@ -144,31 +282,67 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
             "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
             "active_indices": active_indices,
             "dropped_features": dropped_features,
+            **gate_defaults,
         }
 
     X_active = X[:, active_indices]
+    n = len(valid)
+    kind = "HistGradientBoosting" if (n >= 40 and HistGradientBoostingClassifier is not None) else "OnlineSGDLogLoss"
+
+    # ---- 1-2. Purged chronological OOS evaluation (train oldest 80% | purge 5 | test newest 20%)
+    n_test = max(int(round(n * OOS_TEST_FRACTION)), 1)
+    train_end = n - n_test - OOS_PURGE_TRADES
+    oos_auc: float | None = None
+    brier: float | None = None
+    oos_train = 0
+    oos_test = 0
+    if train_end >= MIN_OOS_TRAIN and n_test >= MIN_OOS_TEST:
+        X_tr, y_tr, w_tr = X_active[:train_end], y[:train_end], w[:train_end]
+        X_te, y_te = X_active[n - n_test:], y[n - n_test:]
+        oos_train, oos_test = int(train_end), int(n_test)
+        if len(np.unique(y_tr)) >= 2:
+            try:
+                clf_tr, sc_tr = _fit_base_model(kind, X_tr, y_tr, w_tr)
+                cal_tr = _fit_platt_calibrator(kind, X_tr, y_tr, w_tr)
+                p_te = apply_platt_calibration(cal_tr, _raw_proba(clf_tr, sc_tr, X_te))
+                brier = round(float(brier_score_loss(y_te, p_te)), 4)
+                if len(np.unique(y_te)) >= 2:
+                    oos_auc = round(float(roc_auc_score(y_te, p_te)), 4)
+            except Exception:
+                logger.exception("Purged OOS meta-filter evaluation failed; gate stays closed")
+                oos_auc, brier = None, None
+    gate_passed = bool(oos_auc is not None and oos_auc >= OOS_AUC_GATE)
+
+    # ---- 3. Final calibrated refit on the full clean set ONLY when the OOS gate passed
+    model_bytes: bytes | None = None
     scaler_bytes: bytes | None = None
-    if len(valid) >= 40 and HistGradientBoostingClassifier is not None:
-        clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
-        clf.fit(X_active, y, sample_weight=w)
-        kind = "HistGradientBoosting"
-    else:
-        scaler = StandardScaler()
-        Xs = scaler.fit_transform(X_active)
-        clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
-        clf.fit(Xs, y, sample_weight=w)
-        scaler_bytes = pickle.dumps(scaler)
-        kind = "OnlineSGDLogLoss"
+    calibrator_bytes: bytes | None = None
+    calibration = "NONE"
+    if gate_passed:
+        clf, scaler = _fit_base_model(kind, X_active, y, w)
+        cal = _fit_platt_calibrator(kind, X_active, y, w)
+        model_bytes = pickle.dumps(clf)
+        scaler_bytes = pickle.dumps(scaler) if scaler is not None else None
+        calibrator_bytes = pickle.dumps(cal) if cal is not None else None
+        calibration = "PLATT_SIGMOID_PURGED_TS_OOF" if cal is not None else "NONE"
 
     return {
         "kind": kind,
-        "samples": len(valid),
-        "model_bytes": pickle.dumps(clf),
+        "samples": n,
+        "model_bytes": model_bytes,
         "scaler_bytes": scaler_bytes,
         "source_counts": src_counts,
         "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
         "active_indices": active_indices,
         "dropped_features": dropped_features,
+        **gate_defaults,
+        "calibrator_bytes": calibrator_bytes,
+        "calibration": calibration,
+        "oos_auc": oos_auc,
+        "brier_score": brier,
+        "oos_gate_passed": gate_passed,
+        "oos_train_samples": oos_train,
+        "oos_test_samples": oos_test,
     }
 
 

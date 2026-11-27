@@ -3,21 +3,162 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import asyncio
+import logging
+import math
 import time
+from typing import Any
 import uuid
 
 from app.config import settings
 from app.brain.cost_model import real_cost_model
 from app.services.perf_monitor import event_loop_monitor
-from app.database import get_db, get_setting, set_setting
-from app.execution.guardrails import calculate_position_size, check_pretrade_guardrails
+from app.database import get_db, get_setting, ring_store, set_setting
+from app.execution.ccxt_adapter import (
+    close_ccxt_order,
+    live_order_guard_status,
+    live_orders_enabled,
+    place_ccxt_order,
+)
+from app.execution.guardrails import (
+    calculate_position_size,
+    check_correlation_cluster_guard,
+    check_pretrade_guardrails,
+)
 from app.execution.leverage import (
     compute_position_telemetry,
     compute_roe_pct,
     set_leverage_policy,
 )
+from app.execution.mt5_adapter import close_mt5_order, place_mt5_order
 from app.market.instruments import get_instrument
 from app.models import GuardrailsConfig, ManualOrderRequest, TradePosition
+
+logger = logging.getLogger("quantum_edge.paper_broker")
+
+# ---------------------------------------------------------------------------
+# Live exit management parity with Walk-Forward validator (TP1 scale-out, BE+fees, Chandelier)
+# ---------------------------------------------------------------------------
+TP1_PARTIAL_FRACTION = 0.35  # close 35% of the ORIGINAL quantity at TP1
+BE_LOCK_R = 0.25  # stop -> entry ± 0.25R (covers roundtrip fees + spread)
+CHANDELIER_ATR_MULT = 2.2  # runner trails best_price by 2.2 × ATR (monotonic)
+_ATR_TIMEFRAMES = ("15m", "5m", "1h")
+_bg_tasks: set[asyncio.Task[Any]] = set()
+
+
+def tp1_touched(direction: str, price: float, tp1: float) -> bool:
+    if tp1 <= 0:
+        return False
+    return price >= tp1 if direction == "BUY" else price <= tp1
+
+
+def breakeven_lock_price(direction: str, entry: float, initial_stop: float, decimals: int = 8) -> float:
+    """Fee-plus breakeven: entry + 0.25R (BUY) / entry − 0.25R (SELL), R = |entry − original stop|."""
+    risk = abs(float(entry) - float(initial_stop))
+    px = entry + BE_LOCK_R * risk if direction == "BUY" else entry - BE_LOCK_R * risk
+    return round(px, decimals)
+
+
+def ratchet_stop(direction: str, current_stop: float, candidate: float) -> float:
+    """Monotonic stop ratchet: a stop may only tighten (BUY up / SELL down), never loosen."""
+    if direction == "BUY":
+        return max(float(current_stop), float(candidate))
+    return min(float(current_stop), float(candidate))
+
+
+def chandelier_stop(
+    direction: str,
+    current_stop: float,
+    best_price: float,
+    atr_val: float | None,
+    decimals: int = 8,
+) -> float:
+    """BUY: max(stop, best − 2.2·ATR) · SELL: min(stop, best + 2.2·ATR). No ATR -> keep stop."""
+    if atr_val is None or not math.isfinite(float(atr_val)) or float(atr_val) <= 0:
+        return float(current_stop)
+    if direction == "BUY":
+        cand = float(best_price) - CHANDELIER_ATR_MULT * float(atr_val)
+    else:
+        cand = float(best_price) + CHANDELIER_ATR_MULT * float(atr_val)
+    return round(ratchet_stop(direction, current_stop, cand), decimals)
+
+
+def update_best_price(direction: str, best_price: float, price: float) -> float:
+    if best_price <= 0:
+        return float(price)
+    return max(float(best_price), float(price)) if direction == "BUY" else min(float(best_price), float(price))
+
+
+def resolve_live_atr(symbol: str, period: int = 14) -> float | None:
+    """Latest Pine-parity ATR(14) from the in-memory candle ring store (15m -> 5m -> 1h)."""
+    try:
+        from app.market.indicators import atr, candles_to_df
+
+        for tf in _ATR_TIMEFRAMES:
+            bars = ring_store.get_candles(symbol, tf)
+            if len(bars) < period + 2:
+                continue
+            df = candles_to_df(bars[-(period * 5):])
+            val = float(atr(df, period).iloc[-1])
+            if math.isfinite(val) and val > 0:
+                return val
+    except Exception:
+        return None
+    return None
+
+
+def compute_pnl_raw(symbol: str, direction: str, qty: float, entry: float, price: float) -> float:
+    spec = get_instrument(symbol)
+    diff = (price - entry) if direction == "BUY" else (entry - price)
+    if spec.asset_class == "CRYPTO":
+        return diff * qty
+    if spec.symbol.endswith("JPY"):
+        return (diff / max(price, 1.0)) * spec.contract_size * qty
+    return diff * spec.contract_size * qty
+
+
+def schedule_lifecycle_whatsapp(symbol: str, message: str, event_id: str | None = None) -> None:
+    """Fire-and-forget Turkish lifecycle push. No-op unless WHATSAPP_LIFECYCLE_ALERTS is enabled."""
+    if not bool(getattr(settings, "whatsapp_lifecycle_alerts", False)):
+        return
+
+    async def _send() -> None:
+        try:
+            from app.alerts.dispatcher import dispatch_lifecycle_message_to_recipients
+
+            await dispatch_lifecycle_message_to_recipients(symbol, message, event_id=event_id)
+        except Exception:
+            logger.debug("Lifecycle WhatsApp dispatch failed for %s", symbol, exc_info=True)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_send())
+        _bg_tasks.add(task)
+        task.add_done_callback(_bg_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+async def route_live_close(
+    broker: str,
+    symbol: str,
+    direction: str,
+    quantity: float,
+    encrypted_credentials: str | None = None,
+) -> dict[str, Any] | None:
+    """Guarded partial/full live close. Returns None for PAPER; adapters hard-refuse while locked."""
+    b = str(broker or "PAPER").upper()
+    if b.startswith("PAPER") or not live_orders_enabled():
+        return None
+    try:
+        if "MT5" in b:
+            return await asyncio.to_thread(
+                close_mt5_order, symbol, direction, quantity, None, encrypted_credentials
+            )
+        return await close_ccxt_order(
+            symbol, direction, quantity, encrypted_credentials=encrypted_credentials, cancel_open_orders=False
+        )
+    except Exception as exc:
+        return {"ok": False, "blocked": False, "reason": str(exc)}
 
 
 class PaperBroker:
@@ -68,16 +209,24 @@ class PaperBroker:
                 return
 
             spec = get_instrument(pos.symbol)
-            risk_px = max(abs(pos.entry_price - pos.stop_loss), spec.pip_size * 2.0, 1e-9)
+            # Original (pre-breakeven) stop defines 1R even after the stop was ratcheted post-TP1
+            init_sl = float(pos.initial_stop_loss or 0.0) or float(pos.stop_loss)
+            risk_px = max(abs(pos.entry_price - init_sl), spec.pip_size * 2.0, 1e-9)
             gross_r = (
                 (close_px - pos.entry_price) / risk_px
                 if pos.direction == "BUY"
                 else (pos.entry_price - close_px) / risk_px
             )
+            if pos.tp1_hit:
+                # Combined R = (TP1 35% partial + 65% runner) realized PnL / initial 1R risk in USD
+                qty0 = float(pos.initial_quantity or 0.0) or float(pos.quantity)
+                risk_usd = abs(compute_pnl_raw(pos.symbol, pos.direction, qty0, pos.entry_price, init_sl))
+                if risk_usd > 1e-9:
+                    gross_r = float(pnl) / risk_usd
             cost_bd = real_cost_model.evaluate_trade_cost(
                 spec=spec,
                 entry_price=pos.entry_price,
-                stop_loss=pos.stop_loss,
+                stop_loss=init_sl,
                 tp1_price=pos.tp1,
                 utc_hour=datetime.now(timezone.utc).hour,
             )
@@ -191,6 +340,23 @@ class PaperBroker:
                         liquidation_price=float(r["liquidation_price"]) if "liquidation_price" in keys and r["liquidation_price"] is not None else 0.0,
                         roe_pct=float(r["roe_pct"]) if "roe_pct" in keys and r["roe_pct"] is not None else 0.0,
                         account_id=str(r["account_id"]) if "account_id" in keys and r["account_id"] is not None else None,
+                        initial_quantity=(
+                            float(r["initial_quantity"])
+                            if "initial_quantity" in keys and r["initial_quantity"] and float(r["initial_quantity"]) > 0
+                            else float(r["quantity"])
+                        ),
+                        initial_stop_loss=(
+                            float(r["initial_stop_loss"])
+                            if "initial_stop_loss" in keys and r["initial_stop_loss"] and float(r["initial_stop_loss"]) > 0
+                            else float(r["stop_loss"])
+                        ),
+                        tp1_hit=bool(r["tp1_hit"]) if "tp1_hit" in keys and r["tp1_hit"] is not None else False,
+                        breakeven_armed=bool(r["breakeven_armed"]) if "breakeven_armed" in keys and r["breakeven_armed"] is not None else False,
+                        best_price=(
+                            float(r["best_price"])
+                            if "best_price" in keys and r["best_price"] and float(r["best_price"]) > 0
+                            else float(r["entry_price"])
+                        ),
                     )
                 )
             if status == "OPEN":
@@ -228,6 +394,10 @@ class PaperBroker:
             if req.bypass_legacy_auto_toggle
             else guardrails
         )
+        # Correlation Shield is per account: if open positions span several accounts, filter to req's account
+        acct_key = req.account_id or None
+        acct_pos = [p for p in open_pos if (p.account_id or None) == acct_key]
+        single_account = len(acct_pos) == len(open_pos)
         ok, reason = check_pretrade_guardrails(
             guardrails=eff_guardrails,
             open_positions=open_pos,
@@ -238,7 +408,11 @@ class PaperBroker:
             confidence=confidence,
             is_auto=is_auto,
             locale=locale,
+            symbol=req.symbol if single_account else None,
+            direction=req.direction if single_account else None,
         )
+        if ok and not single_account:
+            ok, reason = check_correlation_cluster_guard(req.symbol, req.direction, acct_pos)
         if not ok:
             fallback_msg = (
                 "İşlem risk kalkanı tarafından engellendi."
@@ -370,6 +544,31 @@ class PaperBroker:
                 latency_ms=measured_latency_ms,
                 spec=spec,
             )
+        # Guarded live routing: only when ALLOW_LIVE_BROKER_ORDERS=true; otherwise tracked in Sim mode
+        if eff_broker != "PAPER" and live_orders_enabled():
+            enc_creds: str | None = None
+            if req.account_id:
+                try:
+                    prof = await brain_service.storage.get_account_profile(req.account_id)
+                    enc_creds = str((prof or {}).get("encrypted_credentials") or "") or None
+                except Exception:
+                    enc_creds = None
+            if eff_broker == "XM_MT5":
+                live_res = await asyncio.to_thread(
+                    place_mt5_order, spec.symbol, req.direction, qty, req.stop_loss, tp2, enc_creds
+                )
+            else:
+                live_res = await place_ccxt_order(
+                    spec.symbol,
+                    req.direction,
+                    qty,
+                    stop_loss=req.stop_loss,
+                    take_profit=tp2,
+                    leverage=tel.leverage,
+                    encrypted_credentials=enc_creds,
+                )
+            if not live_res.get("ok"):
+                raise ValueError(f"Canlı broker emri reddedildi: {live_res.get('reason') or 'bilinmeyen hata'}")
         if eff_broker != "PAPER":
             guardrails.live_executions_completed += 1
             await self.save_guardrails(guardrails)
@@ -399,6 +598,11 @@ class PaperBroker:
             liquidation_price=tel.liquidation_price,
             roe_pct=tel.roe_pct,
             account_id=req.account_id,
+            initial_quantity=qty,
+            initial_stop_loss=round(req.stop_loss, spec.decimals),
+            tp1_hit=False,
+            breakeven_armed=False,
+            best_price=entry,
         )
 
         conn = await get_db()
@@ -409,8 +613,8 @@ class PaperBroker:
                     id, signal_id, symbol, direction, broker, quantity, entry_price, current_price,
                     stop_loss, tp1, tp2, tp3, unrealized_pnl, realized_pnl, status, close_reason, opened_at, closed_at,
                     leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct,
-                    account_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    account_id, initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pos.id,
@@ -439,6 +643,11 @@ class PaperBroker:
                     pos.liquidation_price,
                     pos.roe_pct,
                     pos.account_id,
+                    pos.initial_quantity,
+                    pos.initial_stop_loss,
+                    0,
+                    0,
+                    pos.best_price,
                 ),
             )
             await conn.commit()
@@ -458,9 +667,11 @@ class PaperBroker:
             return []
 
         balance = await self.get_balance()
+        balance_dirty = False
         conn = await get_db()
         updated: list[TradePosition] = []
         closed_events: list[tuple[TradePosition, float, float, float, str]] = []
+        tp1_events: list[tuple[TradePosition, float, float, float]] = []
         now = datetime.now(timezone.utc).isoformat()
         try:
             for pos in open_pos:
@@ -468,59 +679,147 @@ class PaperBroker:
                 if px is None:
                     updated.append(pos)
                     continue
-                pnl = self._compute_pnl(pos.symbol, pos.direction, pos.quantity, pos.entry_price, px)
-                roe = compute_roe_pct(pnl, pos.margin_used)
+                spec = get_instrument(pos.symbol)
+                is_buy = pos.direction == "BUY"
+                if pos.initial_quantity <= 0:
+                    pos.initial_quantity = pos.quantity
+                if pos.initial_stop_loss <= 0:
+                    pos.initial_stop_loss = pos.stop_loss
+                if pos.best_price <= 0:
+                    pos.best_price = pos.entry_price
 
-                hit_sl = (pos.direction == "BUY" and px <= pos.stop_loss) or (
-                    pos.direction == "SELL" and px >= pos.stop_loss
-                )
-                hit_tp2 = (pos.direction == "BUY" and px >= pos.tp2) or (
-                    pos.direction == "SELL" and px <= pos.tp2
-                )
-                hit_tp3 = (pos.direction == "BUY" and px >= pos.tp3) or (
-                    pos.direction == "SELL" and px <= pos.tp3
-                )
+                hit_sl_pre = (is_buy and px <= pos.stop_loss) or (not is_buy and px >= pos.stop_loss)
 
-                if hit_sl or hit_tp2 or hit_tp3:
-                    reason = "STOP_LOSS" if hit_sl else ("TAKE_PROFIT_3" if hit_tp3 else "TAKE_PROFIT_2")
-                    balance["equity"] = round(balance["equity"] + pnl, 2)
-                    balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
+                # 1. TP1 touch -> bank 35% of ORIGINAL qty, lock stop at entry ± 0.25R (fees + spread covered)
+                if not pos.tp1_hit and not hit_sl_pre and tp1_touched(pos.direction, px, pos.tp1):
+                    close_qty = min(round(pos.initial_quantity * TP1_PARTIAL_FRACTION, 8), pos.quantity)
+                    partial_pnl = self._compute_pnl(pos.symbol, pos.direction, close_qty, pos.entry_price, px)
+                    pos.quantity = max(0.0, round(pos.quantity - close_qty, 8))
+                    pos.realized_pnl = round(pos.realized_pnl + partial_pnl, 2)
+                    be_px = breakeven_lock_price(pos.direction, pos.entry_price, pos.initial_stop_loss, spec.decimals)
+                    pos.stop_loss = round(ratchet_stop(pos.direction, pos.stop_loss, be_px), spec.decimals)
+                    pos.tp1_hit = True
+                    pos.breakeven_armed = True
+                    pos.best_price = update_best_price(pos.direction, pos.best_price, px)
+                    balance["equity"] = round(balance["equity"] + partial_pnl, 2)
+                    balance["daily_pnl"] = round(balance["daily_pnl"] + partial_pnl, 2)
+                    balance_dirty = True
+                    tp1_events.append((pos.model_copy(), px, partial_pnl, close_qty))
+
+                runner_pnl = self._compute_pnl(pos.symbol, pos.direction, pos.quantity, pos.entry_price, px)
+                hit_sl = (is_buy and px <= pos.stop_loss) or (not is_buy and px >= pos.stop_loss)
+                hit_tp2 = (is_buy and px >= pos.tp2) or (not is_buy and px <= pos.tp2)
+                hit_tp3 = (is_buy and px >= pos.tp3) or (not is_buy and px <= pos.tp3)
+                fully_scaled = pos.quantity <= 1e-12
+
+                if hit_sl or hit_tp2 or hit_tp3 or fully_scaled:
+                    if hit_sl:
+                        reason = "TRAILING_STOP" if pos.tp1_hit else "STOP_LOSS"
+                    elif hit_tp3:
+                        reason = "TAKE_PROFIT_3"
+                    elif hit_tp2:
+                        reason = "TAKE_PROFIT_2"
+                    else:
+                        reason = "TAKE_PROFIT_1"
+                    # Final close: PnL only on the remaining runner qty; total realized = partial + runner
+                    total_pnl = round(pos.realized_pnl + runner_pnl, 2)
+                    roe = compute_roe_pct(total_pnl, pos.margin_used)
+                    balance["equity"] = round(balance["equity"] + runner_pnl, 2)
+                    balance["daily_pnl"] = round(balance["daily_pnl"] + runner_pnl, 2)
+                    balance_dirty = True
+                    pos.current_price = px
+                    pos.unrealized_pnl = 0.0
+                    pos.realized_pnl = total_pnl
+                    pos.roe_pct = roe
                     await conn.execute(
                         """
                         UPDATE trades SET current_price = ?, unrealized_pnl = 0, realized_pnl = ?, roe_pct = ?,
-                        status = 'CLOSED', close_reason = ?, closed_at = ? WHERE id = ?
+                        status = 'CLOSED', close_reason = ?, closed_at = ?, quantity = ?, stop_loss = ?,
+                        initial_quantity = ?, initial_stop_loss = ?, tp1_hit = ?, breakeven_armed = ?, best_price = ?
+                        WHERE id = ?
                         """,
-                        (px, pnl, roe, reason, now, pos.id),
+                        (
+                            px, total_pnl, roe, reason, now, pos.quantity, pos.stop_loss,
+                            pos.initial_quantity, pos.initial_stop_loss, int(pos.tp1_hit), int(pos.breakeven_armed),
+                            pos.best_price, pos.id,
+                        ),
                     )
-                    closed_events.append((pos, px, pnl, roe, reason))
-                else:
-                    pos.current_price = px
-                    pos.unrealized_pnl = pnl
-                    pos.roe_pct = roe
-                    await conn.execute(
-                        "UPDATE trades SET current_price = ?, unrealized_pnl = ?, roe_pct = ? WHERE id = ?",
-                        (px, pnl, roe, pos.id),
+                    closed_events.append((pos, px, total_pnl, roe, reason))
+                    continue
+
+                # 2. Post-TP1 runner: track best_price and ratchet a monotonic 2.2×ATR Chandelier stop
+                if pos.tp1_hit:
+                    pos.best_price = update_best_price(pos.direction, pos.best_price, px)
+                    atr_val = resolve_live_atr(pos.symbol)
+                    pos.stop_loss = chandelier_stop(
+                        pos.direction, pos.stop_loss, pos.best_price, atr_val, spec.decimals
                     )
-                    updated.append(pos)
+
+                roe = compute_roe_pct(runner_pnl, pos.margin_used)
+                pos.current_price = px
+                pos.unrealized_pnl = runner_pnl
+                pos.roe_pct = roe
+                await conn.execute(
+                    """
+                    UPDATE trades SET current_price = ?, unrealized_pnl = ?, roe_pct = ?, quantity = ?,
+                    realized_pnl = ?, stop_loss = ?, initial_quantity = ?, initial_stop_loss = ?,
+                    tp1_hit = ?, breakeven_armed = ?, best_price = ? WHERE id = ?
+                    """,
+                    (
+                        px, runner_pnl, roe, pos.quantity, pos.realized_pnl, pos.stop_loss,
+                        pos.initial_quantity, pos.initial_stop_loss, int(pos.tp1_hit), int(pos.breakeven_armed),
+                        pos.best_price, pos.id,
+                    ),
+                )
+                updated.append(pos)
             await conn.commit()
         finally:
             await conn.close()
 
         self._open_cache_db = settings.database_path
         self._open_cache = [p.model_copy() for p in updated]
-        if closed_events:
+        if balance_dirty:
             await set_setting("paper_balance", balance)
             self._bal_cache_db = settings.database_path
             self._bal_cache = dict(balance)
-            for c_pos, c_px, c_pnl, c_roe, c_reason in closed_events:
-                await self._record_forward_close(c_pos, c_px, c_pnl, c_roe, c_reason, now, len(updated))
+        for t_pos, t_px, t_pnl, t_qty in tp1_events:
+            await self._on_tp1_partial(t_pos, t_px, t_pnl, t_qty)
+        for c_pos, c_px, c_pnl, c_roe, c_reason in closed_events:
+            await self._record_forward_close(c_pos, c_px, c_pnl, c_roe, c_reason, now, len(updated))
         return updated
+
+    async def _on_tp1_partial(self, pos: TradePosition, px: float, partial_pnl: float, close_qty: float) -> None:
+        """Side effects of a TP1 scale-out: guarded live partial close + Turkish WhatsApp lifecycle push."""
+        try:
+            await route_live_close(pos.broker, pos.symbol, pos.direction, close_qty)
+        except Exception:
+            logger.debug("Live TP1 partial close failed for %s", pos.symbol, exc_info=True)
+        try:
+            from app.alerts.formatter import format_whatsapp_tp1_partial
+
+            msg = format_whatsapp_tp1_partial(
+                symbol=pos.symbol,
+                direction=pos.direction,
+                current_price=px,
+                new_stop=pos.stop_loss,
+                partial_pnl=partial_pnl,
+                partial_pct=TP1_PARTIAL_FRACTION * 100.0,
+                workspace="PRO",
+            )
+            schedule_lifecycle_whatsapp(pos.symbol, msg, event_id=f"tp1-{pos.id}")
+        except Exception:
+            logger.debug("TP1 lifecycle message failed for %s", pos.symbol, exc_info=True)
+
+    def live_order_guard(self) -> dict[str, Any]:
+        return live_order_guard_status()
 
     async def close_position(self, position_id: str, reason: str = "MANUAL_CLOSE") -> TradePosition | None:
         conn = await get_db()
         closed_px = 0.0
-        pnl = 0.0
+        runner_pnl = 0.0
+        total_pnl = 0.0
         roe = 0.0
+        live_close_args: tuple[str, str, str, float] | None = None
         now = datetime.now(timezone.utc).isoformat()
         try:
             cur = await conn.execute("SELECT * FROM trades WHERE id = ?", (position_id,))
@@ -528,24 +827,31 @@ class PaperBroker:
             if not row or row["status"] == "CLOSED":
                 return None
             closed_px = float(row["current_price"])
-            pnl = float(row["unrealized_pnl"])
+            runner_pnl = float(row["unrealized_pnl"])
+            prior_realized = float(row["realized_pnl"] or 0.0)
+            # Total realized = already-banked TP1 partial + remaining runner PnL
+            total_pnl = round(prior_realized + runner_pnl, 2)
             keys = set(row.keys())
             margin = float(row["margin_used"]) if "margin_used" in keys and row["margin_used"] is not None else 0.0
-            roe = compute_roe_pct(pnl, margin)
+            roe = compute_roe_pct(total_pnl, margin)
+            live_close_args = (str(row["broker"]), str(row["symbol"]), str(row["direction"]), float(row["quantity"]))
             await conn.execute(
                 """
                 UPDATE trades SET status = 'CLOSED', realized_pnl = ?, unrealized_pnl = 0, roe_pct = ?,
                 close_reason = ?, closed_at = ? WHERE id = ?
                 """,
-                (pnl, roe, reason, now, position_id),
+                (total_pnl, roe, reason, now, position_id),
             )
             await conn.commit()
         finally:
             await conn.close()
 
+        if live_close_args is not None:
+            await route_live_close(*live_close_args)
+
         balance = await self.get_balance()
-        balance["equity"] = round(balance["equity"] + pnl, 2)
-        balance["daily_pnl"] = round(balance["daily_pnl"] + pnl, 2)
+        balance["equity"] = round(balance["equity"] + runner_pnl, 2)
+        balance["daily_pnl"] = round(balance["daily_pnl"] + runner_pnl, 2)
         await set_setting("paper_balance", balance)
         self._invalidate_caches()
 
@@ -553,7 +859,7 @@ class PaperBroker:
         remaining_open = sum(1 for p in all_pos if p.status == "OPEN")
         closed_pos = next((p for p in all_pos if p.id == position_id), None)
         if closed_pos is not None:
-            await self._record_forward_close(closed_pos, closed_px or closed_pos.current_price, pnl, roe, reason, now, remaining_open)
+            await self._record_forward_close(closed_pos, closed_px or closed_pos.current_price, total_pnl, roe, reason, now, remaining_open)
         return closed_pos
 
 

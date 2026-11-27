@@ -68,6 +68,7 @@ export function PersonalActionDock({
   collapsed,
   mobileOpen,
   levels,
+  liveOrderGuard,
   onLevelsChange,
   onToggleCollapse,
   onCloseMobile,
@@ -82,6 +83,11 @@ export function PersonalActionDock({
   collapsed: boolean;
   mobileOpen: boolean;
   levels: EditableOrderLevels | null;
+  liveOrderGuard?: {
+    live_orders_enabled: boolean;
+    simulation_guard_active: boolean;
+    badge_tr: string;
+  } | null;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
@@ -219,6 +225,18 @@ export function PersonalActionDock({
               >
                 <span className="font-semibold">🛡️ Karantina Koruması</span>
                 <span className="text-[10px] text-amber-300/80">Pro WF negatif</span>
+              </div>
+            )}
+            {config.execution_mode === "BROKER_API" && (
+              <div
+                data-testid="ozel-live-order-guard-badge"
+                className={`px-2.5 py-1.5 rounded-lg border text-[10px] leading-snug font-medium ${
+                  liveOrderGuard?.live_orders_enabled
+                    ? "bg-short/10 border-short/40 text-short"
+                    : "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                }`}
+              >
+                🛡️ {liveOrderGuard?.badge_tr ?? "Simülasyon Koruması Aktif — Gerçek Emir Kilidi Kapalı"}
               </div>
             )}
             {/* 1-Click AL / SAT Buttons */}

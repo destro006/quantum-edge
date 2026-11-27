@@ -126,7 +126,12 @@ async def init_db() -> None:
                 notional_size REAL NOT NULL DEFAULT 0.0,
                 liquidation_price REAL NOT NULL DEFAULT 0.0,
                 roe_pct REAL NOT NULL DEFAULT 0.0,
-                account_id TEXT
+                account_id TEXT,
+                initial_quantity REAL NOT NULL DEFAULT 0.0,
+                initial_stop_loss REAL NOT NULL DEFAULT 0.0,
+                tp1_hit INTEGER NOT NULL DEFAULT 0,
+                breakeven_armed INTEGER NOT NULL DEFAULT 0,
+                best_price REAL NOT NULL DEFAULT 0.0
             );
 
             CREATE TABLE IF NOT EXISTS runtime_settings (
@@ -148,10 +153,27 @@ async def init_db() -> None:
             "liquidation_price": "REAL NOT NULL DEFAULT 0.0",
             "roe_pct": "REAL NOT NULL DEFAULT 0.0",
             "account_id": "TEXT",
+            "initial_quantity": "REAL NOT NULL DEFAULT 0.0",
+            "initial_stop_loss": "REAL NOT NULL DEFAULT 0.0",
+            "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
+            "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
+            "best_price": "REAL NOT NULL DEFAULT 0.0",
         }
         for col_name, col_def in trade_migrations.items():
             if col_name not in existing_cols:
                 await conn.execute(f"ALTER TABLE trades ADD COLUMN {col_name} {col_def}")
+
+        # Idempotent backfill for TP1 scale-out state on legacy rows
+        # (initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry_price)
+        await conn.execute(
+            "UPDATE trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0"
+        )
+        await conn.execute(
+            "UPDATE trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL OR initial_stop_loss <= 0"
+        )
+        await conn.execute(
+            "UPDATE trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0"
+        )
 
         # Seed default recipients if empty so WhatsApp Alerts UI is ready out-of-the-box
         cur = await conn.execute("SELECT COUNT(*) AS cnt FROM recipients")

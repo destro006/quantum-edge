@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from app.indicators.quant_filters import evaluate_live_entry_filters, v5_engine_metrics as _v5_engine_metrics
 from app.market.indicators import (
     atr,
     build_smc_markers_and_lines,
@@ -109,6 +110,20 @@ class GoldSMCEngine(StrategyEngine):
             direction = "SELL" if bear_pts >= 45 else "NEUTRAL"
             tech_score = min(98.0, bear_pts + kz_bonus)
 
+        raw_direction = direction
+        v5_gate = evaluate_live_entry_filters(
+            df_ltf,
+            direction,
+            style="INTRADAY",
+            zones=obs + fvgs,
+            asset_class=spec.asset_class,
+            pip_size=spec.pip_size,
+            price=close,
+        )
+        if not v5_gate["ok"]:
+            direction = "NEUTRAL"
+            tech_score = min(tech_score, 45.0)
+
         # Momentum / Displacement score
         mom_score = 55.0
         if vol_stats["volume_ratio"] >= 1.2:
@@ -129,7 +144,7 @@ class GoldSMCEngine(StrategyEngine):
         entry_high = round(close + half, spec.decimals)
         entry_mid = round((entry_low + entry_high) / 2.0, spec.decimals)
 
-        if direction == "SELL":
+        if raw_direction == "SELL":
             stop_loss = round(entry_mid + risk, spec.decimals)
             tp1 = round(max(spec.pip_size * 3, entry_mid - risk * 1.6), spec.decimals)
             tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - risk * 2.8)), spec.decimals)
@@ -169,6 +184,10 @@ class GoldSMCEngine(StrategyEngine):
             + f"Unmitigated FVGs={len(fvgs)}, OBs={len(obs)}, RSI={rsi_val:.1f}. "
             + f"{'News Guard active: stops widened.' if news_guard_active else 'Clean macro window.'}"
         )
+        v5_veto_tr = v5_gate["veto_reason_tr"]
+        if v5_veto_tr:
+            htf_bias = v5_veto_tr
+            reasoning = f"⛔ {v5_veto_tr}. " + reasoning
 
         return StrategyResult(
             direction=direction,
@@ -199,5 +218,6 @@ class GoldSMCEngine(StrategyEngine):
                 "bull_mss": mss["bull_mss"],
                 "bear_mss": mss["bear_mss"],
                 "news_guard_active": news_guard_active,
+                **_v5_engine_metrics(v5_gate, raw_direction),
             },
         )

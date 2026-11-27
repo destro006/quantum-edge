@@ -2,7 +2,7 @@
 
 import { memo, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { AssetClass, InstrumentWithTick, SignalRecord } from "@/lib/types";
+import type { AssetClass, InstrumentWithTick, PairLeaderboardItem, SignalRecord } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 const FILTERS: { labelTr: string; labelEn: string; value: "ALL" | AssetClass }[] = [
@@ -24,7 +24,7 @@ const WatchlistRow = memo(function WatchlistRow({
   inst: InstrumentWithTick;
   active: boolean;
   sig?: SignalRecord;
-  tier?: "FOCUS" | "ACTIVE" | "QUARANTINED";
+  tier?: PairLeaderboardItem["tier"];
   isTr: boolean;
   onSelect: (sym: string) => void;
 }) {
@@ -57,6 +57,14 @@ const WatchlistRow = memo(function WatchlistRow({
               title={isTr ? "Odak Parite (Yüksek Beklenti)" : "Focus Pair"}
             >
               ⭐ {isTr ? "Odak" : "Focus"}
+            </span>
+          )}
+          {tier === "FOCUS_FEED_LOCKED" && (
+            <span
+              className="text-[9px] px-1 py-0.2 rounded bg-gold/5 border border-dashed border-gold/40 text-gold/80 font-mono shrink-0"
+              title={isTr ? "⭐ Odak Adayı — Veri Kilitli (gecikmeli/yedek veri, odak slotu kullanmaz)" : "Focus Candidate — Feed Locked"}
+            >
+              ⭐ {isTr ? "Odak Adayı — Veri Kilitli" : "Focus (Feed Locked)"}
             </span>
           )}
           {tier === "QUARANTINED" && (
@@ -145,7 +153,7 @@ export function WatchlistPanel({
   const isTr = locale === "tr";
 
   const tierBySymbol = useMemo(() => {
-    const map = new Map<string, "FOCUS" | "ACTIVE" | "QUARANTINED">();
+    const map = new Map<string, PairLeaderboardItem["tier"]>();
     for (const row of brainState?.pair_leaderboard ?? []) {
       map.set(row.symbol, row.tier);
     }

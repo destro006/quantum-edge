@@ -53,6 +53,11 @@ const PositionRow = memo(function PositionRow({
       <td className="py-1.5 px-2 text-right text-ink">{pos.current_price}</td>
       <td className="py-1.5 px-2 text-right text-short">
         {pos.stop_loss}
+        {pos.tp1_hit && (
+          <span className="ml-1 px-1 py-0.5 rounded bg-long/15 border border-long/40 text-[9px] font-sans font-semibold text-long">
+            TP1 ✓
+          </span>
+        )}
         {isBreakeven && (
           <span className="ml-1 text-[9px] font-sans text-long">({isTr ? "Başa Baş" : "BE"})</span>
         )}

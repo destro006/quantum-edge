@@ -209,7 +209,12 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     status TEXT NOT NULL DEFAULT 'OPEN',
     close_reason TEXT,
     opened_at TEXT NOT NULL,
-    closed_at TEXT
+    closed_at TEXT,
+    initial_quantity DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    initial_stop_loss DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -380,7 +385,12 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     status TEXT NOT NULL DEFAULT 'OPEN',
     close_reason TEXT,
     opened_at TEXT NOT NULL,
-    closed_at TEXT
+    closed_at TEXT,
+    initial_quantity REAL NOT NULL DEFAULT 0.0,
+    initial_stop_loss REAL NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    best_price REAL NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -414,6 +424,28 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     updated_at TEXT NOT NULL
 );
 """
+
+
+PERSONAL_TRADE_EXIT_COLUMNS_SQLITE: dict[str, str] = {
+    "initial_quantity": "REAL NOT NULL DEFAULT 0.0",
+    "initial_stop_loss": "REAL NOT NULL DEFAULT 0.0",
+    "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
+    "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
+    "best_price": "REAL NOT NULL DEFAULT 0.0",
+}
+PERSONAL_TRADE_EXIT_COLUMNS_PG: dict[str, str] = {
+    "initial_quantity": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "initial_stop_loss": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
+    "breakeven_armed": "INTEGER NOT NULL DEFAULT 0",
+    "best_price": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+}
+# Idempotent backfill: initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry
+PERSONAL_TRADE_EXIT_BACKFILL_SQL: tuple[str, ...] = (
+    "UPDATE personal_trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0;",
+    "UPDATE personal_trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL OR initial_stop_loss <= 0;",
+    "UPDATE personal_trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0;",
+)
 
 
 class BrainStorage:
@@ -491,6 +523,13 @@ class BrainStorage:
             await conn.execute(
                 "ALTER TABLE shadow_experiments ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
             )
+            # Live TP1 scale-out / fee-plus BE / Chandelier trailing state on /ozel personal trades
+            for col_name, col_def in PERSONAL_TRADE_EXIT_COLUMNS_PG.items():
+                await conn.execute(
+                    f"ALTER TABLE personal_trades ADD COLUMN IF NOT EXISTS {col_name} {col_def};"
+                )
+            for stmt in PERSONAL_TRADE_EXIT_BACKFILL_SQL:
+                await conn.execute(stmt)
             await conn.execute(
                 """
                 UPDATE trade_lessons
@@ -550,6 +589,14 @@ class BrainStorage:
             await conn.execute(
                 "ALTER TABLE shadow_experiments ADD COLUMN trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
             )
+
+        cur_pt = await conn.execute("PRAGMA table_info(personal_trades);")
+        pt_cols = {str(r[1]) for r in await cur_pt.fetchall()}
+        for col_name, col_def in PERSONAL_TRADE_EXIT_COLUMNS_SQLITE.items():
+            if col_name not in pt_cols:
+                await conn.execute(f"ALTER TABLE personal_trades ADD COLUMN {col_name} {col_def};")
+        for stmt in PERSONAL_TRADE_EXIT_BACKFILL_SQL:
+            await conn.execute(stmt)
 
     async def init(self) -> None:
         db_url = self._effective_url()
@@ -1900,6 +1947,11 @@ class BrainStorage:
             t.get("close_reason"),
             str(t.get("opened_at") or _now_iso()),
             t.get("closed_at"),
+            float(t.get("initial_quantity") or t["quantity"]),
+            float(t.get("initial_stop_loss") or t["stop_loss"]),
+            1 if t.get("tp1_hit") else 0,
+            1 if t.get("breakeven_armed") else 0,
+            float(t.get("best_price") or t["entry_price"]),
         )
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -1908,8 +1960,9 @@ class BrainStorage:
                     INSERT INTO personal_trades
                         (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
                          stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
-                         status, close_reason, opened_at, closed_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+                         status, close_reason, opened_at, closed_at,
+                         initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
                     """,
                     *vals,
                 )
@@ -1921,8 +1974,9 @@ class BrainStorage:
                 INSERT INTO personal_trades
                     (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
                      stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
-                     status, close_reason, opened_at, closed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     status, close_reason, opened_at, closed_at,
+                     initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 vals,
             )
@@ -1930,24 +1984,40 @@ class BrainStorage:
         finally:
             await conn.close()
 
+    @staticmethod
+    def _personal_trade_update_vals(t: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            float(t["current_price"]),
+            float(t["unrealized_pnl"]),
+            float(t["realized_pnl"]),
+            float(t["roe_pct"]),
+            str(t["status"]),
+            t.get("close_reason"),
+            t.get("closed_at"),
+            float(t["quantity"]),
+            float(t["stop_loss"]),
+            float(t.get("initial_quantity") or t["quantity"]),
+            float(t.get("initial_stop_loss") or t["stop_loss"]),
+            1 if t.get("tp1_hit") else 0,
+            1 if t.get("breakeven_armed") else 0,
+            float(t.get("best_price") or t.get("entry_price") or t["current_price"]),
+            str(t["id"]),
+        )
+
     async def update_personal_trade(self, t: dict[str, Any]) -> None:
+        vals = self._personal_trade_update_vals(t)
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
                     """
                     UPDATE personal_trades
                     SET current_price=$1, unrealized_pnl=$2, realized_pnl=$3, roe_pct=$4,
-                        status=$5, close_reason=$6, closed_at=$7
-                    WHERE id=$8
+                        status=$5, close_reason=$6, closed_at=$7, quantity=$8, stop_loss=$9,
+                        initial_quantity=$10, initial_stop_loss=$11, tp1_hit=$12, breakeven_armed=$13,
+                        best_price=$14
+                    WHERE id=$15
                     """,
-                    float(t["current_price"]),
-                    float(t["unrealized_pnl"]),
-                    float(t["realized_pnl"]),
-                    float(t["roe_pct"]),
-                    str(t["status"]),
-                    t.get("close_reason"),
-                    t.get("closed_at"),
-                    str(t["id"]),
+                    *vals,
                 )
             return
         conn = await self._sqlite_conn()
@@ -1956,23 +2026,26 @@ class BrainStorage:
                 """
                 UPDATE personal_trades
                 SET current_price=?, unrealized_pnl=?, realized_pnl=?, roe_pct=?,
-                    status=?, close_reason=?, closed_at=?
+                    status=?, close_reason=?, closed_at=?, quantity=?, stop_loss=?,
+                    initial_quantity=?, initial_stop_loss=?, tp1_hit=?, breakeven_armed=?,
+                    best_price=?
                 WHERE id=?
                 """,
-                (
-                    float(t["current_price"]),
-                    float(t["unrealized_pnl"]),
-                    float(t["realized_pnl"]),
-                    float(t["roe_pct"]),
-                    str(t["status"]),
-                    t.get("close_reason"),
-                    t.get("closed_at"),
-                    str(t["id"]),
-                ),
+                vals,
             )
             await conn.commit()
         finally:
             await conn.close()
+
+    @staticmethod
+    def _normalize_personal_trade_row(row: dict[str, Any]) -> dict[str, Any]:
+        qty = float(row.get("quantity") or 0.0)
+        row["initial_quantity"] = float(row.get("initial_quantity") or 0.0) or qty
+        row["initial_stop_loss"] = float(row.get("initial_stop_loss") or 0.0) or float(row.get("stop_loss") or 0.0)
+        row["best_price"] = float(row.get("best_price") or 0.0) or float(row.get("entry_price") or 0.0)
+        row["tp1_hit"] = bool(row.get("tp1_hit") or False)
+        row["breakeven_armed"] = bool(row.get("breakeven_armed") or False)
+        return row
 
     async def load_personal_trades(self, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
         if self._pool is not None:
@@ -1985,7 +2058,7 @@ class BrainStorage:
                     )
                 else:
                     rows = await conn.fetch("SELECT * FROM personal_trades ORDER BY opened_at DESC LIMIT $1", int(limit))
-                return [dict(r) for r in rows]
+                return [self._normalize_personal_trade_row(dict(r)) for r in rows]
         conn = await self._sqlite_conn()
         try:
             if status:
@@ -1996,7 +2069,7 @@ class BrainStorage:
             else:
                 cur = await conn.execute("SELECT * FROM personal_trades ORDER BY opened_at DESC LIMIT ?", (int(limit),))
             rows = await cur.fetchall()
-            return [dict(r) for r in rows]
+            return [self._normalize_personal_trade_row(dict(r)) for r in rows]
         finally:
             await conn.close()
 

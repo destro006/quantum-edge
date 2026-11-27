@@ -1,11 +1,11 @@
 ==========================================================================================
 QUANTUM EDGE — FAZ 1-3 TAM PROJE AI, ML, MANTIK & UI ÖZ-TARAMA RAPORU
 ==========================================================================================
-Tarama Zamanı               : 2026-11-27 05:41:20 Türkiye Standart Saati
+Tarama Zamanı               : 2026-11-27 14:45:46 Türkiye Standart Saati
 Aktif Kalıcı AI Beyni       : v1 | LOCAL_WAL -> C:\Users\PC\.gemini\antigravity\scratch\quantum-edge\backend\data\quantum_brain.db
-ML Sınıflandırıcı           : HistGradientBoosting (1631 örneklem)
-Odak Portföy (Aktif Bot)    : NAS100, BTC/USDT, USDCAD, EURUSD, SOL/USDT | Net +18.81% | Ort. PF 1.57 | MaksDD %3.26
-17 Parite Ham Evren (WF)    : Brüt +22.99% | Net -15.14% | Çoklu Rejim: 4/17
+ML Sınıflandırıcı           : HistGradientBoosting (687 örneklem)
+Odak Portföy (Aktif Bot)    : XAGUSD, XAUUSD | Net +5.26% | Ort. PF 1.71 | MaksDD %3.05
+17 Parite Ham Evren (WF)    : Brüt +10.30% | Net -2.11% | Çoklu Rejim: 2/17
 
 | # | Kategori | Dosya | Tespit Edilen Sorun | Uygulanan Kök Çözüm | Doğrulama Kanıtı |
 |---|---|---|---|---|---|

@@ -373,7 +373,7 @@ class ConfluenceScorer:
             broker_leverage_ratio=broker_ratio,
             ml_win_prob=round(float(ml_win_prob if ml_win_prob is not None else 55.0), 1),
             active_regime=active_regime,
-            pair_tier=pair_tier if pair_tier in ("FOCUS", "ACTIVE", "QUARANTINED", "UNVERIFIED") else "UNVERIFIED",  # type: ignore[arg-type]
+            pair_tier=pair_tier if pair_tier in ("FOCUS", "FOCUS_FEED_LOCKED", "ACTIVE", "QUARANTINED", "UNVERIFIED") else "UNVERIFIED",  # type: ignore[arg-type]
             cost_to_tp1_pct=cost_to_tp1_pct,
             killzone_label=killzone.label_tr,
             is_a_plus=is_a_plus,

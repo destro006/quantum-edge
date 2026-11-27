@@ -57,10 +57,19 @@ export interface AccountSymbolOption {
   asset_class: string;
 }
 
+export interface LiveOrderGuardStatus {
+  live_orders_enabled: boolean;
+  simulation_guard_active: boolean;
+  mode: string;
+  badge_tr: string;
+  env_flag: string;
+}
+
 export interface AccountsListResponse {
   scope: AccountScope;
   accounts: AccountProfile[];
   symbols: AccountSymbolOption[];
+  live_order_guard?: LiveOrderGuardStatus;
 }
 
 export interface AccountUpsertPayload {

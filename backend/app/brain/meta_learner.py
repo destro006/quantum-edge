@@ -37,6 +37,10 @@ from app.brain.storage import (
     normalize_trade_source,
 )
 from app.brain.worker_pool import (
+    NEUTRAL_PRIOR_PROB,
+    OOS_AUC_GATE,
+    OOS_PURGE_TRADES,
+    apply_platt_calibration,
     quant_pool,
     worker_fit_meta_filter,
     worker_optimize_pair_bayesian,
@@ -329,11 +333,23 @@ class MetaLabelingFilter:
     def __init__(self) -> None:
         self._model: Any = None
         self._scaler: Any = None
+        self._calibrator: Any = None
         self.model_kind: str = "CALIBRATED_PRIOR"
         self.trained_samples: int = 0
         self.last_trained_at: str | None = None
         self.active_indices: list[int] = list(range(13))
         self.dropped_features: list[str] = []
+        # Purged time-series OOS gate: the model only influences live probability when oos_gate_passed
+        self.oos_auc: float | None = None
+        self.brier_score: float | None = None
+        self.oos_gate_passed: bool = False
+        self.calibration: str = "NONE"
+        self.oos_train_samples: int = 0
+        self.oos_test_samples: int = 0
+
+    @property
+    def live_influence(self) -> str:
+        return "CALIBRATED_MODEL" if (self._model is not None and self.oos_gate_passed) else "NEUTRAL_PRIOR"
 
     @staticmethod
     def _to_vector(row: dict[str, Any]) -> list[float]:
@@ -356,92 +372,61 @@ class MetaLabelingFilter:
         ]
 
     def load_fitted_artifact(self, res: dict[str, Any]) -> dict[str, Any]:
-        """Hydrate pickled sklearn model/scaler returned by ProcessPoolExecutor cleanly on main process."""
+        """Hydrate pickled sklearn model/scaler/calibrator returned by ProcessPoolExecutor cleanly on main process."""
         model_bytes = res.get("model_bytes")
         scaler_bytes = res.get("scaler_bytes")
+        calibrator_bytes = res.get("calibrator_bytes")
         self._model = pickle.loads(model_bytes) if model_bytes else None
         self._scaler = pickle.loads(scaler_bytes) if scaler_bytes else None
+        self._calibrator = pickle.loads(calibrator_bytes) if calibrator_bytes else None
         self.model_kind = str(res.get("kind", "CALIBRATED_PRIOR"))
         self.trained_samples = int(res.get("samples", 0))
         act = res.get("active_indices")
         self.active_indices = [int(i) for i in act] if isinstance(act, list) and act else list(range(13))
         self.dropped_features = [str(f) for f in (res.get("dropped_features") or [])]
+        auc = res.get("oos_auc")
+        brier = res.get("brier_score")
+        self.oos_auc = float(auc) if isinstance(auc, (int, float)) and math.isfinite(float(auc)) else None
+        self.brier_score = float(brier) if isinstance(brier, (int, float)) and math.isfinite(float(brier)) else None
+        # Legacy artifacts without an explicit OOS verdict never get live influence (fail-closed -> neutral prior)
+        self.oos_gate_passed = bool(res.get("oos_gate_passed", False)) and self._model is not None
+        self.calibration = str(res.get("calibration", "NONE"))
+        self.oos_train_samples = int(res.get("oos_train_samples", 0) or 0)
+        self.oos_test_samples = int(res.get("oos_test_samples", 0) or 0)
         if self._model is not None:
             self.last_trained_at = _now_iso()
-        return {"kind": self.model_kind, "samples": self.trained_samples, "dropped_features": self.dropped_features}
+        return {
+            "kind": self.model_kind,
+            "samples": self.trained_samples,
+            "dropped_features": self.dropped_features,
+            "oos_auc": self.oos_auc,
+            "brier_score": self.brier_score,
+            "oos_gate_passed": self.oos_gate_passed,
+        }
 
     def fit_sync(self, lessons: list[dict[str, Any]]) -> dict[str, Any]:
-        """Source-weighted + time-decayed ML Meta-Labeling training (run in ProcessPoolExecutor)."""
-        valid = [r for r in lessons if r.get("symbol") in SYMBOL_ID_MAP]
-        if len(valid) < 12 or SGDClassifier is None or StandardScaler is None:
-            self._model = None
-            self.model_kind = "CALIBRATED_PRIOR"
-            self.trained_samples = len(valid)
-            return {"kind": self.model_kind, "samples": self.trained_samples}
-
-        now_ts = time.time()
-        X = np.nan_to_num(np.array([self._to_vector(r) for r in valid], dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
-        y = np.array([int(r.get("outcome", 1 if float(r.get("pnl_r", 0.0)) > 0 else 0)) for r in valid], dtype=int)
-        w = np.nan_to_num(np.array([compute_lesson_weight(r, now_ts=now_ts) for r in valid], dtype=float), nan=1.0, posinf=1.0, neginf=1.0)
-        stds = np.std(X, axis=0)
-        from app.brain.worker_pool import FEATURE_NAMES
-        active_indices = [idx for idx, s in enumerate(stds) if float(s) >= 1e-9]
-        dropped_features = [FEATURE_NAMES[idx] for idx, s in enumerate(stds) if float(s) < 1e-9]
-        self.active_indices = active_indices or list(range(13))
-        self.dropped_features = dropped_features
-        if len(np.unique(y)) < 2 or not active_indices:
-            self._model = None
-            self.model_kind = "CALIBRATED_PRIOR"
-            self.trained_samples = len(valid)
-            return {"kind": self.model_kind, "samples": self.trained_samples, "dropped_features": dropped_features}
-
-        X_active = X[:, active_indices]
-        if len(valid) >= 40 and HistGradientBoostingClassifier is not None:
-            clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
-            clf.fit(X_active, y, sample_weight=w)
-            self._scaler = None
-            self._model = clf
-            self.model_kind = "HistGradientBoosting"
-        else:
-            scaler = StandardScaler()
-            Xs = scaler.fit_transform(X_active)
-            clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
-            clf.fit(Xs, y, sample_weight=w)
-            self._scaler = scaler
-            self._model = clf
-            self.model_kind = "OnlineSGDLogLoss"
-
-        self.trained_samples = len(valid)
-        self.last_trained_at = _now_iso()
-        return {"kind": self.model_kind, "samples": self.trained_samples, "dropped_features": dropped_features}
+        """Synchronous in-process fit with exact parity to the ProcessPool worker (purged OOS gate + calibration)."""
+        return self.load_fitted_artifact(worker_fit_meta_filter(lessons))
 
     def predict_prob(self, features: dict[str, Any]) -> float:
-        """Predict 0-100 win probability quickly without blocking."""
-        vec = np.nan_to_num(np.array([self._to_vector(features)], dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
-        if self._model is not None:
-            try:
-                vec_active = vec[:, self.active_indices] if self.active_indices else vec
-                Xin = self._scaler.transform(vec_active) if self._scaler is not None else vec_active
-                prob = float(self._model.predict_proba(Xin)[0][1]) * 100.0
-                return round(max(5.0, min(95.0, prob)), 1)
-            except Exception:
-                pass
-
-        # Calibrated domain prior before ML sample threshold
-        adx_v = float(features.get("adx", 22.0))
-        chop_v = float(features.get("chop", 48.0))
-        htf = float(features.get("htf_alignment", 1.0))
-        news = float(features.get("news_sentiment", 0.0))
-        spread_r = float(features.get("spread_ratio", 0.4))
-        logit = (
-            0.15 * htf
-            + (adx_v - 20.0) * 0.035
-            - max(0.0, chop_v - 50.0) * 0.04
-            + news * 0.35
-            - max(0.0, spread_r - 0.7) * 0.9
-        )
-        prob = 100.0 / (1.0 + math.exp(-max(-4.0, min(4.0, logit))))
-        return round(max(15.0, min(88.0, prob)), 1)
+        """
+        Predict 0-100 win probability quickly without blocking.
+        Only a model that passed the purged OOS gate (oos_auc >= 0.53) may move the probability; otherwise the
+        neutral 55.0% prior is returned so noisy early data never degrades good setups.
+        """
+        if self._model is None or not self.oos_gate_passed:
+            return round(NEUTRAL_PRIOR_PROB * 100.0, 1)
+        try:
+            vec = np.nan_to_num(np.array([self._to_vector(features)], dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+            vec_active = vec[:, self.active_indices] if self.active_indices else vec
+            Xin = self._scaler.transform(vec_active) if self._scaler is not None else vec_active
+            p_raw = np.array([float(self._model.predict_proba(Xin)[0][1])], dtype=float)
+            prob = float(apply_platt_calibration(self._calibrator, p_raw)[0]) * 100.0
+            if not math.isfinite(prob):
+                return round(NEUTRAL_PRIOR_PROB * 100.0, 1)
+            return round(max(5.0, min(95.0, prob)), 1)
+        except Exception:
+            return round(NEUTRAL_PRIOR_PROB * 100.0, 1)
 
 
 class BanditAllocator:
@@ -608,7 +593,7 @@ class QuantumMetaLearner:
             self.scorecard.load_state(saved.get("forward_scorecard"))
             real_cost_model.load_calibration(saved.get("cost_calibration"))
             ws = saved.get("walk_forward_summary")
-            if isinstance(ws, dict) and ws.get("engine_schema") == "v5_cost_veto15_multistyle":
+            if isinstance(ws, dict) and ws.get("engine_schema") == "v5_quant_upgrade_suite":
                 self.walk_forward_summary = ws
                 if isinstance(saved.get("wf_pair_metrics"), dict):
                     self.wf_pair_metrics = saved["wf_pair_metrics"]
@@ -726,14 +711,20 @@ class QuantumMetaLearner:
                         "cumulative_profit_gain": self.cumulative_profit_gain,
                     },
                 )
+            if not await self.storage.has_migration("v5_quant_upgrade_suite_reseed"):
+                await self.storage.mark_migration("v5_quant_upgrade_suite_reseed", {"reseeded": True})
         else:
             # Always keep corrupt seeds absent on startup & upgrade single-style seeds to 3-style (SCALP/INTRADAY/SWING)
             purged_cnt = await self.storage.purge_legacy_corrupt_seeds()
             clean_cnt, distinct_styles = await self.storage.get_clean_wf_style_stats()
             if clean_cnt >= 50 and distinct_styles < 3:
                 purged_cnt += await self.storage.delete_clean_wf_replay_seeds()
+            if not await self.storage.has_migration("v5_quant_upgrade_suite_reseed"):
+                purged_cnt += await self.storage.delete_clean_wf_replay_seeds()
             if purged_cnt > 0:
                 await self._seed_lessons_from_live_candles()
+            if not await self.storage.has_migration("v5_quant_upgrade_suite_reseed"):
+                await self.storage.mark_migration("v5_quant_upgrade_suite_reseed", {"reseeded": True})
 
         self.lessons_cache = await self.storage.load_lessons(limit=2000)
         if len(self.lessons_cache) < 50 and self.total_lessons < 50:
@@ -1374,6 +1365,7 @@ class QuantumMetaLearner:
                 post_net_sum = 0.0
                 cost_sum = 0.0
                 vetoed_sum = 0
+                filter_vetoed_sum = 0
                 pre_pfs: list[float] = []
                 post_pfs: list[float] = []
                 passed_cnt = 0
@@ -1409,6 +1401,7 @@ class QuantumMetaLearner:
                     post_net_sum += oos_m.net_profit_pct
                     cost_sum += oos_m.total_cost_pct
                     vetoed_sum += oos_m.fee_vetoed_trades
+                    filter_vetoed_sum += int(getattr(oos_m, "filter_vetoed_trades", 0))
                     if oos_m.trades > 0:
                         pre_pfs.append(oos_m.gross_profit_factor)
                         post_pfs.append(oos_m.profit_factor)
@@ -1432,6 +1425,7 @@ class QuantumMetaLearner:
                         "profit_factor": oos_m.profit_factor,
                         "total_cost_pct": oos_m.total_cost_pct,
                         "max_drawdown_pct": oos_m.max_drawdown_pct,
+                        "filter_vetoed_trades": int(getattr(oos_m, "filter_vetoed_trades", 0)),
                     }
                     pair_rows.append(row)
                     wf_map[sym] = row
@@ -1450,13 +1444,18 @@ class QuantumMetaLearner:
                     )
                     if focus_rows
                     else 0.0,
+                    "avg_rr": round(
+                        sum(float(r.get("avg_rr", 0.0)) for r in focus_rows) / max(len(focus_rows), 1), 2
+                    )
+                    if focus_rows
+                    else 0.0,
                     "max_drawdown_pct": round(max((float(r.get("max_drawdown_pct", 0.0)) for r in focus_rows), default=0.0), 2),
                 }
                 v_sum = await asyncio.to_thread(candle_vault.refresh_summary_sync)
                 vault_span = float(v_sum.get("vault_span_days", v_sum.get("coverage_days", 0.0)))
                 eval_15m = round(max(pair_eval_days), 1) if pair_eval_days else float(v_sum.get("evaluated_15m_days", 0.0))
                 self.walk_forward_summary = {
-                    "engine_schema": "v5_cost_veto15_multistyle",
+                    "engine_schema": "v5_quant_upgrade_suite",
                     "run_at": _now_iso(),
                     "timeframe": timeframe,
                     "coverage_days": vault_span,
@@ -1471,6 +1470,7 @@ class QuantumMetaLearner:
                     "avg_pre_fee_pf": round(sum(pre_pfs) / max(len(pre_pfs), 1), 2) if pre_pfs else 0.0,
                     "avg_post_fee_pf": round(sum(post_pfs) / max(len(post_pfs), 1), 2) if post_pfs else 0.0,
                     "fee_vetoed_trades": vetoed_sum,
+                    "filter_vetoed_trades": filter_vetoed_sum,
                     "focus_portfolio": focus_portfolio,
                     "pairs": sorted(pair_rows, key=lambda x: x["post_fee_net_pct"], reverse=True),
                 }
@@ -1488,6 +1488,8 @@ class QuantumMetaLearner:
                 }
 
     def build_brain_state(self) -> dict[str, Any]:
+        # Re-allocate focus slots if any focus-eligible pair's live feed turned DELAYED / fallback (throttled)
+        self.pruner.refresh_feed_locks()
         active_shadows = [s for s in self.shadow_experiments if s.get("status") == "RUNNING"]
         reg_summary = []
         for (sym, st, reg), prof in list(self.regime_profiles.items())[:24]:
@@ -1529,6 +1531,16 @@ class QuantumMetaLearner:
                 "trained_samples": self.meta_filter.trained_samples,
                 "last_trained_at": self.meta_filter.last_trained_at,
                 "dropped_features": list(self.meta_filter.dropped_features),
+                "oos_auc": self.meta_filter.oos_auc,
+                "brier_score": self.meta_filter.brier_score,
+                "oos_gate_passed": self.meta_filter.oos_gate_passed,
+                "oos_gate_threshold": OOS_AUC_GATE,
+                "neutral_prior_prob": NEUTRAL_PRIOR_PROB,
+                "calibration": self.meta_filter.calibration,
+                "oos_train_samples": self.meta_filter.oos_train_samples,
+                "oos_test_samples": self.meta_filter.oos_test_samples,
+                "purge_trades": OOS_PURGE_TRADES,
+                "live_influence": self.meta_filter.live_influence,
             },
             "active_shadows": active_shadows[:6],
             "recent_shadows": [
@@ -1541,6 +1553,8 @@ class QuantumMetaLearner:
             "walk_forward_summary": self.walk_forward_summary,
             "pair_leaderboard": self.pruner.leaderboard(),
             "focus_pairs": list(self.pruner.focus_set),
+            "focus_feed_locked_pairs": list(self.pruner.feed_locked_focus),
+            "max_focus_pairs": self.pruner.max_focus_pairs,
             "quarantined_pairs": sorted(self.pruner.quarantined_set),
             "forward_test_scorecard": self.scorecard.summary(),
             "cost_model": real_cost_model.summary(),

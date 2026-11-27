@@ -1,19 +1,68 @@
-"""PairExpectancyPruner (Focus Top 3-5 & Auto-Quarantine) + 14-Day Untouched Forward-Test Scorecard."""
+"""PairExpectancyPruner (Live-Feed-Aware Focus Top 6(+1) & Auto-Quarantine) + 14-Day Untouched Forward-Test Scorecard."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Literal
+import time
+from typing import Any, Callable, Literal
 
 from app.brain.storage import LIVE_FORWARD_SOURCES, normalize_trade_source
 from app.market.instruments import INSTRUMENTS
 
-PairTier = Literal["FOCUS", "ACTIVE", "QUARANTINED", "UNVERIFIED"]
+PairTier = Literal["FOCUS", "FOCUS_FEED_LOCKED", "ACTIVE", "QUARANTINED", "UNVERIFIED"]
+
+# ---------------------------------------------------------------- Focus-slot allocation rule
+# Base cap: at most 6 live-tradeable FOCUS execution slots.
+# Bonus 7th slot: opens ONLY for an "elite" focus-eligible pair that is itself live-spot (not feed-locked):
+#   post-fee PF >= 1.30, >= 4 positive WF folds, max DD <= 8% (all 6 pairs ahead of it are by construction
+#   live-spot FOCUS pairs too). Feed-locked candidates (DELAYED / fallback quotes, e.g. NAS100/US30 without
+#   paid index keys) NEVER consume a slot; they are tagged FOCUS_FEED_LOCKED instead.
+MAX_FOCUS_PAIRS = 6
+MAX_FOCUS_PAIRS_EXTENDED = 7
+ELITE_BONUS_MIN_PF = 1.30
+ELITE_BONUS_MIN_FOLDS = 4
+ELITE_BONUS_MAX_DD = 8.0
+FEED_LOCK_REFRESH_SEC = 15.0
+
+TIER_LABELS_TR: dict[str, str] = {
+    "FOCUS": "⭐ Odak Parite",
+    "FOCUS_FEED_LOCKED": "⭐ Odak Adayı — Veri Kilitli",
+    "ACTIVE": "Aktif",
+    "QUARANTINED": "⏸️ Karantinada — Gölge Takip",
+    "UNVERIFIED": "⏳ Doğrulama Bekliyor (Kilitli)",
+}
+TIER_RANK: dict[str, int] = {"FOCUS": 4, "FOCUS_FEED_LOCKED": 3, "ACTIVE": 2, "UNVERIFIED": 1, "QUARANTINED": 0}
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def is_symbol_feed_locked(symbol: str) -> bool:
+    """
+    Structural live-feed lock check used for focus-slot allocation (monkeypatchable in tests).
+
+    Locked  <=> a quote exists AND it is a delayed/fallback feed: `quote.is_fallback`, Yahoo-delayed provider,
+               or `market_feed.quote_status() == "DELAYED"` (same definition as FeedParityGuard `is_fallback`).
+    No quote yet (cold start / unit tests) => NOT locked (we never lock on missing evidence).
+    Transient STALE / DISCONNECTED / weekend-closed states are deliberately NOT treated as a lock so that
+    live-spot pairs (XAUUSD) never flip out of Focus because the market is temporarily closed.
+    """
+    try:
+        from app.market.feed import market_feed
+    except Exception:
+        return False
+    try:
+        q = market_feed.quotes.get(symbol)
+        if q is None:
+            return False
+        if bool(getattr(q, "is_fallback", False)) or str(getattr(q, "provider", "")) == "yahoo":
+            return True
+        status, _ = market_feed.quote_status(symbol)
+        return status == "DELAYED"
+    except Exception:
+        return False
 
 
 def _is_corrupt_or_sim_record(r: dict[str, Any]) -> bool:
@@ -32,14 +81,82 @@ def _is_corrupt_or_sim_record(r: dict[str, Any]) -> bool:
 class PairExpectancyPruner:
     """
     Scores every tracked pair by post-fee Profit Factor, Win Rate, Avg R:R, and Stop-Hunt Rate.
-    Prioritizes the Top 3-5 cleanest pairs (`FOCUS`) and auto-quarantines pairs whose
-    rolling 20-trade post-fee PF < 1.10 or suffering >= 4 consecutive stop-outs.
+    Prioritizes the Top 6 (+1 elite bonus) cleanest LIVE-TRADEABLE pairs (`FOCUS`), tags focus-eligible
+    pairs whose live feed is delayed/fallback as `FOCUS_FEED_LOCKED` (never consuming a slot), and
+    auto-quarantines pairs whose rolling 20-trade post-fee PF < 1.10 or suffering >= 4 consecutive stop-outs.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, feed_lock_check: Callable[[str], bool] | None = None) -> None:
         self.stats: dict[str, dict[str, Any]] = {}
         self.focus_set: list[str] = ["XAUUSD", "XAGUSD"]
+        self.feed_locked_focus: list[str] = []
         self.quarantined_set: set[str] = set()
+        self.max_focus_pairs: int = MAX_FOCUS_PAIRS
+        self.max_focus_pairs_extended: int = MAX_FOCUS_PAIRS_EXTENDED
+        # None => module-level `is_symbol_feed_locked` resolved at call time (so monkeypatching the module works)
+        self.feed_lock_check: Callable[[str], bool] | None = feed_lock_check
+        self._eligible_ranked: list[str] = []
+        self._allocated_focus: list[str] | None = None
+        self._last_lock_refresh: float = 0.0
+
+    def _is_feed_locked(self, symbol: str) -> bool:
+        fn = self.feed_lock_check or is_symbol_feed_locked
+        try:
+            return bool(fn(symbol))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _is_elite_bonus(item: dict[str, Any]) -> bool:
+        return bool(
+            float(item.get("post_fee_pf", 0.0)) >= ELITE_BONUS_MIN_PF
+            and int(item.get("positive_folds", 0)) >= ELITE_BONUS_MIN_FOLDS
+            and float(item.get("max_drawdown_pct", 99.0)) <= ELITE_BONUS_MAX_DD
+        )
+
+    def _allocate_focus(self) -> None:
+        """Assign FOCUS slots strictly to live-tradeable eligible pairs (score order); tag feed-locked ones."""
+        focus: list[str] = []
+        locked: list[str] = []
+        for sym in self._eligible_ranked:
+            item = self.stats.get(sym)
+            if item is None:
+                continue
+            if self._is_feed_locked(sym):
+                item["tier"] = "FOCUS_FEED_LOCKED"
+                item["tier_label_tr"] = TIER_LABELS_TR["FOCUS_FEED_LOCKED"]
+                item["feed_locked"] = True
+                locked.append(sym)
+                continue
+            item["feed_locked"] = False
+            if len(focus) < self.max_focus_pairs or (
+                len(focus) < self.max_focus_pairs_extended and self._is_elite_bonus(item)
+            ):
+                item["tier"] = "FOCUS"
+                item["tier_label_tr"] = TIER_LABELS_TR["FOCUS"]
+                focus.append(sym)
+            else:
+                item["tier"] = "ACTIVE"
+                item["tier_label_tr"] = TIER_LABELS_TR["ACTIVE"]
+        self.focus_set = focus
+        self.feed_locked_focus = locked
+        self._allocated_focus = list(focus)
+
+    def refresh_feed_locks(self, force: bool = False) -> bool:
+        """
+        Cheap throttled re-allocation when live feed lock states change (e.g. NAS100 quote turns DELAYED).
+        Skipped when `update()` never ran or when `focus_set` was overridden externally (manual pin / tests).
+        Returns True when the allocation changed.
+        """
+        if self._allocated_focus is None or list(self.focus_set) != self._allocated_focus:
+            return False
+        now = time.monotonic()
+        if not force and (now - self._last_lock_refresh) < FEED_LOCK_REFRESH_SEC:
+            return False
+        self._last_lock_refresh = now
+        before = (list(self.focus_set), list(self.feed_locked_focus))
+        self._allocate_focus()
+        return before != (list(self.focus_set), list(self.feed_locked_focus))
 
     def update(self, lessons: list[dict[str, Any]], wf_metrics: dict[str, dict[str, Any]] | None = None) -> None:
         by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -133,11 +250,7 @@ class PairExpectancyPruner:
                 1,
             )
             tier_val: PairTier = "QUARANTINED" if quarantined else ("UNVERIFIED" if unverified else "ACTIVE")
-            tier_lbl_tr = (
-                "⏸️ Karantinada — Gölge Takip"
-                if quarantined
-                else ("⏳ Doğrulama Bekliyor (Kilitli)" if unverified else "Aktif")
-            )
+            tier_lbl_tr = TIER_LABELS_TR[tier_val]
             computed[sym] = {
                 "symbol": sym,
                 "trades": wf_trades if wf_trades > 0 else trades,
@@ -154,32 +267,35 @@ class PairExpectancyPruner:
                 "unverified": unverified,
                 "quarantined": quarantined,
                 "focus_eligible": focus_eligible,
+                "feed_locked": False,
                 "score": composite_score,
                 "tier": tier_val,
                 "tier_label_tr": tier_lbl_tr,
             }
 
         ranked = sorted(computed.values(), key=lambda x: x["score"], reverse=True)
-        focus: list[str] = []
-        for item in ranked:
-            if item["focus_eligible"] and len(focus) < 5:
-                item["tier"] = "FOCUS"
-                item["tier_label_tr"] = "⭐ Odak Parite"
-                focus.append(item["symbol"])
-
         self.stats = computed
-        self.focus_set = focus
         self.quarantined_set = {s for s, v in computed.items() if v["quarantined"]}
+        self._eligible_ranked = [item["symbol"] for item in ranked if item["focus_eligible"]]
+        self._last_lock_refresh = time.monotonic()
+        self._allocate_focus()
 
     def tier_for(self, symbol: str) -> PairTier:
         if symbol in self.quarantined_set:
             return "QUARANTINED"
+        self.refresh_feed_locks()
         if symbol in self.focus_set:
             return "FOCUS"
+        if symbol in self.feed_locked_focus:
+            return "FOCUS_FEED_LOCKED"
         item = self.stats.get(symbol)
         if not item:
             return "UNVERIFIED"
-        return item["tier"]  # type: ignore[return-value]
+        tier = str(item.get("tier", "UNVERIFIED"))
+        return tier if tier in TIER_RANK else "UNVERIFIED"  # type: ignore[return-value]
+
+    def tier_label_tr(self, symbol: str) -> str:
+        return TIER_LABELS_TR.get(str(self.tier_for(symbol)), TIER_LABELS_TR["ACTIVE"])
 
     def is_quarantined(self, symbol: str) -> bool:
         return symbol in self.quarantined_set
@@ -188,13 +304,18 @@ class PairExpectancyPruner:
         return self.tier_for(symbol) == "UNVERIFIED"
 
     def is_focus(self, symbol: str) -> bool:
-        return symbol in self.focus_set
+        """Execution gate: only live-tradeable FOCUS pairs (FOCUS_FEED_LOCKED is never a focus execution slot)."""
+        self.refresh_feed_locks()
+        return symbol in self.focus_set and symbol not in self.feed_locked_focus
+
+    def is_focus_feed_locked(self, symbol: str) -> bool:
+        self.refresh_feed_locks()
+        return symbol in self.feed_locked_focus
 
     def leaderboard(self) -> list[dict[str, Any]]:
-        tier_rank = {"FOCUS": 3, "ACTIVE": 2, "UNVERIFIED": 1, "QUARANTINED": 0}
         return sorted(
             self.stats.values(),
-            key=lambda x: (tier_rank.get(str(x.get("tier", "UNVERIFIED")), 1), x["score"]),
+            key=lambda x: (TIER_RANK.get(str(x.get("tier", "UNVERIFIED")), 1), x["score"]),
             reverse=True,
         )
 

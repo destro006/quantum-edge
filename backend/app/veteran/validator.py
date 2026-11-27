@@ -10,6 +10,7 @@ import pandas as pd
 
 from app.brain.cost_model import real_cost_model
 from app.execution.leverage import compute_safe_leverage
+from app.indicators import quant_filters as qf
 from app.market.indicators import adx, anchored_vwap, atr, choppiness_index, ema, rsi
 from app.models import InstrumentSpec
 from app.veteran.models import PairStyleProfile, ReplayMetrics
@@ -20,6 +21,105 @@ STYLE_HOLD_BARS = {
     "INTRADAY": 24,
     "SWING": 32,
 }
+
+# Quant v5 entry-quality layer (CHOP gate, strict HTF slope, anti-climax/value-zone, asset-class
+# specialization). Shared definitions live in app.indicators.quant_filters so live engines match.
+V5_FILTERS_ENABLED = True
+# ReplayMetrics may (optionally) expose `filter_vetoed_trades`; only pass it when the schema allows.
+_HAS_FILTER_FIELD = "filter_vetoed_trades" in getattr(ReplayMetrics, "model_fields", {})
+# Process-local diagnostic: per-gate veto counts from the most recent run_vectorized_replay call.
+LAST_FILTER_VETO_BREAKDOWN: dict[str, int] = {}
+
+
+def _filter_metric_kwargs(count: int) -> dict[str, int]:
+    return {"filter_vetoed_trades": int(count)} if _HAS_FILTER_FIELD else {}
+
+
+def _build_v5_filter_masks(
+    df: pd.DataFrame,
+    spec: InstrumentSpec,
+    style_u: str,
+    closes: np.ndarray,
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    times: np.ndarray,
+    atr_arr: np.ndarray,
+    adx_arr: np.ndarray,
+    chop_arr: np.ndarray,
+    vwap_arr: np.ndarray,
+    e9_arr: np.ndarray,
+    e_fast: np.ndarray,
+    e_slow: np.ndarray,
+    e_macro: np.ndarray,
+    vr_arr: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Vectorized per-bar pass/fail masks for each v5 gate, split by direction (one pass per replay)."""
+    n = len(closes)
+    local_atr_arr = np.maximum(np.maximum(np.nan_to_num(atr_arr), closes * 0.0004), spec.pip_size * 4.0)
+    e21_arr = ema(df["close"], 21).to_numpy(dtype=float)
+    _, sq_release, sq_ctx = qf.squeeze_arrays(df)
+
+    chop_ok = qf.chop_gate_ok(chop_arr, sq_release, vr_arr)
+    if style_u == "SCALP":
+        chop_ok = np.asarray(chop_ok, dtype=bool) | (adx_arr >= 18.0)
+
+    raw_htf = qf.htf_alignment_raw(closes, e_macro, e_fast, e_slow, local_atr_arr)
+    k = qf.MACRO_SLOPE_BARS
+    macro_prev = np.empty(n)
+    macro_prev[:k] = e_macro[0]
+    macro_prev[k:] = e_macro[:-k] if n > k else e_macro[:0]
+    if style_u == "SCALP":
+        htf_buy = (raw_htf >= qf.HTF_ALIGN_MIN) & (closes > e_macro) & (e_macro >= macro_prev - 0.03 * local_atr_arr)
+        htf_sell = (-raw_htf >= qf.HTF_ALIGN_MIN) & (closes < e_macro) & (e_macro <= macro_prev + 0.03 * local_atr_arr)
+    else:
+        htf_buy = (raw_htf >= qf.HTF_ALIGN_MIN) & (closes > e_macro) & (e_macro > macro_prev)
+        htf_sell = (-raw_htf >= qf.HTF_ALIGN_MIN) & (closes < e_macro) & (e_macro < macro_prev)
+
+    not_climax = ~qf.is_climax_bar(highs, lows, closes, e9_arr, local_atr_arr)
+
+    bull_zd, bear_zd = qf.unmitigated_zone_distance_arrays(opens, highs, lows, closes, local_atr_arr)
+    vz_buy = qf.value_zone_ok(closes, e9_arr, e21_arr, vwap_arr, local_atr_arr, bull_zd)
+    vz_sell = qf.value_zone_ok(closes, e9_arr, e21_arr, vwap_arr, local_atr_arr, bear_zd)
+    if style_u == "SCALP":
+        band_lo = np.minimum(e9_arr, e21_arr)
+        band_hi = np.maximum(e9_arr, e21_arr)
+        band_gap = np.maximum(np.maximum(band_lo - closes, closes - band_hi), 0.0) / np.maximum(local_atr_arr, 1e-9)
+        vz_buy = np.asarray(vz_buy, dtype=bool) | (band_gap <= 1.15)
+        vz_sell = np.asarray(vz_sell, dtype=bool) | (band_gap <= 1.15)
+
+    ones = np.ones(n, dtype=bool)
+    asset_buy, asset_sell = ones, ones
+    ac = str(spec.asset_class).upper()
+    hours = (times.astype(np.int64) // 3600) % 24
+    if ac == "CRYPTO":
+        sd = qf.signed_volume_delta(df)
+        asset_buy = qf.crypto_flow_ok(sq_ctx, sd, vr_arr)
+        asset_sell = qf.crypto_flow_ok(sq_ctx, -sd, vr_arr)
+    elif ac in ("COMMODITIES", "INDICES"):
+        bull_sw, bear_sw = qf.liquidity_sweep_arrays(highs, lows, closes)
+        bull_dp, bear_dp = qf.displacement_arrays(opens, closes, local_atr_arr)
+        kz = qf.in_killzone(hours)
+        asset_buy = qf.smc_confirm_ok(kz, bull_sw | bull_dp, adx_arr)
+        asset_sell = qf.smc_confirm_ok(kz, bear_sw | bear_dp, adx_arr)
+        if style_u == "SCALP":
+            asset_buy = np.asarray(asset_buy, dtype=bool) | (np.asarray(kz, dtype=bool) & (adx_arr >= 16.0))
+            asset_sell = np.asarray(asset_sell, dtype=bool) | (np.asarray(kz, dtype=bool) & (adx_arr >= 16.0))
+    elif ac == "FOREX":
+        up_bo, dn_bo = qf.donchian_breakout_arrays(highs, lows, closes)
+        asset_buy = qf.forex_session_ok(hours, adx_arr, up_bo)
+        asset_sell = qf.forex_session_ok(hours, adx_arr, dn_bo)
+
+    return {
+        "chop_ok": np.asarray(chop_ok, dtype=bool),
+        "htf_buy": htf_buy,
+        "htf_sell": htf_sell,
+        "not_climax": np.asarray(not_climax, dtype=bool),
+        "vz_buy": np.asarray(vz_buy, dtype=bool),
+        "vz_sell": np.asarray(vz_sell, dtype=bool),
+        "asset_buy": np.asarray(asset_buy, dtype=bool),
+        "asset_sell": np.asarray(asset_sell, dtype=bool),
+    }
 
 
 def _bar_regime(adx_val: float, atr_ratio: float, chop_val: float) -> str:
@@ -97,6 +197,17 @@ def run_vectorized_replay(
     spread_cost_px = spec.max_spread_pips * 0.35 * spec.pip_size * max(0.5, min(1.2, profile.max_spread_mult))
     blacklisted = set(profile.blacklisted_utc_hours)
     norm_target_reg = str(target_regime).upper() if target_regime else None
+
+    use_v5 = bool(V5_FILTERS_ENABLED)
+    v5: dict[str, np.ndarray] = {}
+    if use_v5:
+        vr_arr = vol_ratio_arr if has_real_volume else tick_vol_ratio_arr
+        v5 = _build_v5_filter_masks(
+            df, spec, style_u, closes, opens, highs, lows, times, atr_arr, adx_arr, chop_arr,
+            vwap_arr, e9_arr, e_fast, e_slow, e_macro, vr_arr,
+        )
+    veto_breakdown = {"CHOP": 0, "HTF": 0, "CLIMAX": 0, "VALUE_ZONE": 0, "ASSET_CLASS": 0}
+    filter_vetoed_trades = 0
 
     telemetry: list[dict[str, Any]] = []
     fee_vetoed_trades = 0
@@ -200,6 +311,27 @@ def run_vectorized_replay(
             fee_vetoed_trades += 1
             i += 1
             continue
+
+        # Quant v5 entry-quality gates — evaluated AFTER the cost veto so `fee_vetoed_trades`
+        # keeps measuring raw candidate fee erosion independently of the regime layer.
+        if use_v5:
+            is_buy = direction == "BUY"
+            veto_code: str | None = None
+            if not v5["chop_ok"][i]:
+                veto_code = "CHOP"
+            elif not (v5["htf_buy"][i] if is_buy else v5["htf_sell"][i]):
+                veto_code = "HTF"
+            elif not v5["not_climax"][i]:
+                veto_code = "CLIMAX"
+            elif not (v5["vz_buy"][i] if is_buy else v5["vz_sell"][i]):
+                veto_code = "VALUE_ZONE"
+            elif not (v5["asset_buy"][i] if is_buy else v5["asset_sell"][i]):
+                veto_code = "ASSET_CLASS"
+            if veto_code is not None:
+                veto_breakdown[veto_code] += 1
+                filter_vetoed_trades += 1
+                i += 1
+                continue
 
         cur_stop = stop_px
         be_armed = False
@@ -404,8 +536,10 @@ def run_vectorized_replay(
         )
         i = exit_idx + min_gap
 
+    LAST_FILTER_VETO_BREAKDOWN.clear()
+    LAST_FILTER_VETO_BREAKDOWN.update(veto_breakdown)
     if not telemetry:
-        return ReplayMetrics(fee_vetoed_trades=fee_vetoed_trades), []
+        return ReplayMetrics(fee_vetoed_trades=fee_vetoed_trades, **_filter_metric_kwargs(filter_vetoed_trades)), []
 
     pnls = np.array([t["pnl_pct"] for t in telemetry], dtype=float)
     gross_pnls = np.array([t["gross_pct"] for t in telemetry], dtype=float)
@@ -456,6 +590,7 @@ def run_vectorized_replay(
         gross_profit_factor=pre_pf,
         total_cost_pct=round(float(costs_pct.sum()), 2),
         fee_vetoed_trades=fee_vetoed_trades,
+        **_filter_metric_kwargs(filter_vetoed_trades),
     )
     return metrics, telemetry
 
@@ -527,6 +662,7 @@ def run_rolling_walk_forward(
     train_profits: list[float] = []
     pos_folds = 0
     total_fee_vetoed = 0
+    total_filter_vetoed = 0
     seen_regimes: set[str] = set()
     reg_trade_counts: dict[str, int] = {}
 
@@ -541,6 +677,9 @@ def run_rolling_walk_forward(
         tr_m, _ = run_vectorized_replay(df_tr, spec, profile, style, target_regime=target_regime)
         te_m, te_tel = run_vectorized_replay(df_te, spec, profile, style, target_regime=target_regime)
         total_fee_vetoed += int(te_m.fee_vetoed_trades)
+        total_filter_vetoed += int(getattr(te_m, "filter_vetoed_trades", 0) or 0)
+        if not _HAS_FILTER_FIELD:
+            total_filter_vetoed += int(sum(LAST_FILTER_VETO_BREAKDOWN.values()))
         train_profits.append(tr_m.net_profit_pct)
 
         if te_m.trades > 0:
@@ -564,6 +703,9 @@ def run_rolling_walk_forward(
                 "regime": reg,
                 "trades": te_m.trades,
                 "fee_vetoed_trades": te_m.fee_vetoed_trades,
+                "filter_vetoed_trades": int(getattr(te_m, "filter_vetoed_trades", 0) or 0)
+                if _HAS_FILTER_FIELD
+                else int(sum(LAST_FILTER_VETO_BREAKDOWN.values())),
                 "net_profit_pct": te_m.net_profit_pct,
                 "gross_profit_pct": te_m.gross_net_profit_pct,
                 "profit_factor": te_m.profit_factor,
@@ -578,12 +720,13 @@ def run_rolling_walk_forward(
     if not folds_tel:
         return {
             "folds": len(fold_details),
-            "oos_metrics": ReplayMetrics(fee_vetoed_trades=total_fee_vetoed),
+            "oos_metrics": ReplayMetrics(fee_vetoed_trades=total_fee_vetoed, **_filter_metric_kwargs(total_filter_vetoed)),
             "positive_folds": 0,
             "regimes_tested": sorted(seen_regimes),
             "multi_regime_passed": False,
             "oos_telemetry": [],
             "fold_details": fold_details,
+            "filter_vetoed_trades": total_filter_vetoed,
         }
 
     pnls = np.array([t["pnl_pct"] for t in folds_tel], dtype=float)
@@ -624,6 +767,7 @@ def run_rolling_walk_forward(
         gross_profit_factor=pre_pf,
         total_cost_pct=round(float(costs.sum()), 2),
         fee_vetoed_trades=total_fee_vetoed,
+        **_filter_metric_kwargs(total_filter_vetoed),
     )
     multi_ok = bool(
         len(seen_regimes) >= 2
@@ -640,4 +784,5 @@ def run_rolling_walk_forward(
         "multi_regime_passed": multi_ok,
         "oos_telemetry": folds_tel,
         "fold_details": fold_details,
+        "filter_vetoed_trades": total_filter_vetoed,
     }

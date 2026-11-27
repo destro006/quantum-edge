@@ -320,6 +320,32 @@ def format_whatsapp_trade_update(
     )
 
 
+def format_whatsapp_tp1_partial(
+    symbol: str,
+    direction: str,
+    current_price: float,
+    new_stop: float,
+    partial_pnl: float,
+    partial_pct: float = 35.0,
+    workspace: str = "PRO",
+) -> str:
+    """Turkish TP1_PARTIAL lifecycle push: 35% scale-out + stop moved to breakeven+0.25R."""
+    spec = get_instrument(symbol)
+    d = spec.decimals
+    asset_tr = asset_label_tr(spec.symbol, spec.asset_class)
+    ws_tag = "💎 KİŞİSEL ALAN" if workspace.upper() == "PERSONAL" else "⚡ QUANTUM EDGE"
+    dir_tr = "AL (LONG)" if str(direction).upper() == "BUY" else "SAT (SHORT)"
+    runner_pct = max(0.0, 100.0 - float(partial_pct))
+    return (
+        f"{ws_tag} | 🎯 TP1 Kısmi Kâr Alındı (%{partial_pct:.0f}) | {spec.symbol} ({asset_tr})\n"
+        f"Yön: {dir_tr} | Güncel Fiyat: {float(current_price):.{d}f}\n"
+        f"{SEPARATOR_LINE}\n"
+        f"💰 Gerçekleşen Kısmi K/Z: {float(partial_pnl):+.2f} USD\n"
+        f"🛡️ Stop başabaş+0.25R seviyesine taşındı: {float(new_stop):.{d}f}\n"
+        f"📈 Kalan %{runner_pct:.0f} pozisyon 2.2×ATR iz süren stop (Chandelier) ile takipte"
+    )
+
+
 def format_whatsapp_trade_close(pos: TradePosition, workspace: str = "PRO") -> str:
     spec = get_instrument(pos.symbol)
     d = spec.decimals

@@ -12,6 +12,7 @@ from app.execution.account_autonomy import (
     INTENSITY_PRESETS,
     account_autonomy_service,
 )
+from app.execution.ccxt_adapter import live_order_guard_status
 from app.market.instruments import INSTRUMENTS
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
@@ -81,6 +82,7 @@ async def list_accounts(scope: str = Query("PRO")) -> dict[str, Any]:
         "presets": INTENSITY_PRESETS,
         "exchanges": EXCHANGE_OPTIONS,
         "symbols": symbols,
+        "live_order_guard": live_order_guard_status(),
     }
 
 

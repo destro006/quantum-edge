@@ -53,6 +53,7 @@ class ReplayMetrics(BaseModel):
     gross_profit_factor: float = 0.0
     total_cost_pct: float = 0.0
     fee_vetoed_trades: int = 0
+    filter_vetoed_trades: int = 0
 
 
 class LeakDiagnosis(BaseModel):

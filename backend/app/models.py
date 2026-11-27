@@ -147,7 +147,7 @@ class SignalRecord(BaseModel):
     broker_leverage_ratio: str = ""
     ml_win_prob: float = 55.0
     active_regime: str = "LOW_VOL"
-    pair_tier: Literal["FOCUS", "ACTIVE", "QUARANTINED", "UNVERIFIED"] = "ACTIVE"
+    pair_tier: Literal["FOCUS", "FOCUS_FEED_LOCKED", "ACTIVE", "QUARANTINED", "UNVERIFIED"] = "ACTIVE"
     cost_to_tp1_pct: float = 0.0
     killzone_label: str = ""
     is_a_plus: bool = False
@@ -271,6 +271,12 @@ class TradePosition(BaseModel):
     liquidation_price: float = 0.0
     roe_pct: float = 0.0
     account_id: Optional[str] = None
+    # Live TP1 scale-out / fee-plus breakeven / Chandelier trailing state (parity with Walk-Forward)
+    initial_quantity: float = 0.0
+    initial_stop_loss: float = 0.0
+    tp1_hit: bool = False
+    breakeven_armed: bool = False
+    best_price: float = 0.0
 
 
 class ManualOrderRequest(BaseModel):

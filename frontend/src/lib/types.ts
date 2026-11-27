@@ -191,7 +191,7 @@ export interface SignalRecord {
   broker_leverage_ratio?: string;
   ml_win_prob?: number;
   active_regime?: string;
-  pair_tier?: "FOCUS" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
+  pair_tier?: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
   cost_to_tp1_pct?: number;
   killzone_label?: string;
   is_a_plus?: boolean;
@@ -311,6 +311,11 @@ export interface TradePosition {
   notional_size?: number;
   liquidation_price?: number;
   roe_pct?: number;
+  initial_quantity?: number;
+  initial_stop_loss?: number;
+  tp1_hit?: boolean;
+  breakeven_armed?: boolean;
+  best_price?: number;
 }
 
 export interface ExecutionStateResponse {
@@ -871,8 +876,9 @@ export interface PairLeaderboardItem {
   consec_losses: number;
   quarantined: boolean;
   score: number;
-  tier: "FOCUS" | "ACTIVE" | "QUARANTINED";
+  tier: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
   tier_label_tr: string;
+  feed_locked?: boolean;
 }
 
 export interface WalkForwardSummary {
@@ -916,6 +922,17 @@ export interface BrainStateResponse {
     model_kind: string;
     trained_samples: number;
     last_trained_at?: string | null;
+    dropped_features?: string[];
+    oos_auc?: number | null;
+    brier_score?: number | null;
+    oos_gate_passed?: boolean;
+    oos_gate_threshold?: number;
+    neutral_prior_prob?: number;
+    calibration?: string;
+    oos_train_samples?: number;
+    oos_test_samples?: number;
+    purge_trades?: number;
+    live_influence?: "CALIBRATED_MODEL" | "NEUTRAL_PRIOR";
   };
   active_shadows: ShadowExperiment[];
   recent_shadows: ShadowExperiment[];
@@ -925,6 +942,8 @@ export interface BrainStateResponse {
   walk_forward_summary?: WalkForwardSummary;
   pair_leaderboard?: PairLeaderboardItem[];
   focus_pairs?: string[];
+  focus_feed_locked_pairs?: string[];
+  max_focus_pairs?: number;
   quarantined_pairs?: string[];
   forward_test_scorecard?: ForwardTestScorecard;
   cost_model?: {

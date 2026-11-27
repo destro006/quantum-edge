@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from app.indicators.quant_filters import evaluate_live_entry_filters, v5_engine_metrics as _v5_engine_metrics
 from app.market.indicators import (
     adx,
     atr,
@@ -104,6 +105,20 @@ class ForexMajorsEngine(StrategyEngine):
             direction = "SELL" if bear_pts >= 45 else "NEUTRAL"
             tech_score = min(98.0, bear_pts)
 
+        raw_direction = direction
+        v5_gate = evaluate_live_entry_filters(
+            df_ltf,
+            direction,
+            style="INTRADAY",
+            zones=obs + fvgs,
+            asset_class=spec.asset_class,
+            pip_size=spec.pip_size,
+            price=close,
+        )
+        if not v5_gate["ok"]:
+            direction = "NEUTRAL"
+            tech_score = min(tech_score, 45.0)
+
         # ADX > 25 trend strength & overlap momentum
         mom_score = 48.0
         if adx_val >= 25.0:
@@ -128,7 +143,7 @@ class ForexMajorsEngine(StrategyEngine):
         entry_low = round(close - half, spec.decimals)
         entry_high = round(close + half, spec.decimals)
         entry_mid = round((entry_low + entry_high) / 2.0, spec.decimals)
-        if direction == "SELL":
+        if raw_direction == "SELL":
             stop_loss = round(entry_mid + risk, spec.decimals)
             tp1 = round(max(spec.pip_size * 3, entry_mid - risk * 1.5), spec.decimals)
             tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - risk * 2.4)), spec.decimals)
@@ -165,6 +180,10 @@ class ForexMajorsEngine(StrategyEngine):
             f"ADX(14)={adx_val:.1f} ({'Trend Confirmed >25' if adx_val >= 25 else 'Developing'}), "
             f"ORB={orb['breakout']}, Spread={tick.spread_pips}/{spec.max_spread_pips} pips."
         )
+        v5_veto_tr = v5_gate["veto_reason_tr"]
+        if v5_veto_tr:
+            htf_bias = v5_veto_tr
+            reasoning = f"⛔ {v5_veto_tr}. " + reasoning
 
         return StrategyResult(
             direction=direction,
@@ -193,5 +212,6 @@ class ForexMajorsEngine(StrategyEngine):
                 "hidden_bear_div": div["hidden_bearish"],
                 "spread_ok": spread_ok,
                 "rsi": round(rsi_val, 1),
+                **_v5_engine_metrics(v5_gate, raw_direction),
             },
         )

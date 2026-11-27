@@ -92,6 +92,9 @@ export interface PersonalTrade {
   close_reason?: string | null;
   opened_at: string;
   closed_at?: string | null;
+  initial_quantity?: number;
+  tp1_hit?: boolean;
+  breakeven_armed?: boolean;
 }
 
 export interface PersonalChartMarker {
@@ -208,6 +211,13 @@ export interface PersonalStateResponse {
     paper: { connected: boolean; label_tr: string };
     xm_mt5: { connected: boolean; message?: string };
     ccxt: { connected: boolean; message?: string };
+  };
+  live_order_guard?: {
+    live_orders_enabled: boolean;
+    simulation_guard_active: boolean;
+    mode: string;
+    badge_tr: string;
+    env_flag: string;
   };
 }
 

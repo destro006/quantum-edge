@@ -21,6 +21,7 @@ import {
   type AccountUpsertPayload,
   type ExchangeId,
   type IntensityPresetId,
+  type LiveOrderGuardStatus,
   type MarketScopeId,
   type PositionLimitMode,
   type StyleId,
@@ -245,6 +246,7 @@ export function AccountAutonomyConfigPanel({
   const storageKey = `qe_account_accordions_${scope}_v1`;
   const [accounts, setAccounts] = useState<AccountProfile[]>([]);
   const [symbols, setSymbols] = useState<AccountSymbolOption[]>([]);
+  const [liveOrderGuard, setLiveOrderGuard] = useState<LiveOrderGuardStatus | null>(null);
   const [selectedId, setSelectedId] = useState<string | "NEW">("NEW");
   const [draft, setDraft] = useState<AccountUpsertPayload>(() => emptyDraft(scope));
   const [accordions, setAccordions] = useState<AccordionMap>(() => {
@@ -306,6 +308,7 @@ export function AccountAutonomyConfigPanel({
         const res = await accountsApi.list(scope);
         setAccounts(res.accounts);
         setSymbols(res.symbols || []);
+        setLiveOrderGuard(res.live_order_guard ?? null);
         const pick =
           (preferId && res.accounts.find((a) => a.account_id === preferId)) ||
           res.accounts[0];
@@ -573,6 +576,19 @@ export function AccountAutonomyConfigPanel({
           </span>
           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-panel border border-[#1E2636] text-muted shrink-0">
             {accounts.length} Hesap
+          </span>
+          <span
+            data-testid="live-order-guard-badge"
+            className={`hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-medium whitespace-nowrap ${
+              liveOrderGuard?.live_orders_enabled
+                ? "bg-short/10 border-short/40 text-short"
+                : "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+            }`}
+          >
+            <Shield className="w-3 h-3 shrink-0" />
+            <span>
+              {liveOrderGuard?.badge_tr ?? "Simülasyon Koruması Aktif — Gerçek Emir Kilidi Kapalı"}
+            </span>
           </span>
         </div>
 

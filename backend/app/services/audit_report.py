@@ -117,7 +117,7 @@ def generate_performance_report_text() -> str:
         f"Veritabanı / Depolama Modu      : {storage['status_label_tr']} [{storage['backend_type']}] -> {storage['db_target']}",
         f"Geçmiş Eğitim Dersi (Replay)    : {replay_cnt} örneklem (salt geçmiş simülasyon / ML başlangıcı)",
         f"Gerçek Zamanlı Canlı Test İşlemi: {live_fwd_cnt} / {target_fwd_cnt} işlem (dokunulmamış PAPER_LIVE_FORWARD / REAL_LIVE)",
-        f"Toplam Gölge Terfi Sayısı       : {b_state['total_promotions']} | ML Modeli: {ml.get('model_kind', 'CALIBRATED_PRIOR')} ({ml.get('trained_samples', 0)} örnek)",
+        f"Toplam Gölge Terfi Sayısı       : {b_state['total_promotions']} | ML Modeli: {ml.get('model_kind', 'CALIBRATED_PRIOR')} ({ml.get('trained_samples', 0)} örnek) | OOS AUC: {ml.get('oos_auc') if ml.get('oos_auc') is not None else '—'} (Brier: {ml.get('brier_score') if ml.get('brier_score') is not None else '—'})",
         f"Zero-GIL ProcessPoolExecutor    : {pool_status}",
         f"Olay Döngüsü Gecikmesi          : p50 {perf['p50_lag_ms']:.2f} ms | p95 {perf['p95_lag_ms']:.2f} ms | maks {perf['max_lag_ms']:.2f} ms",
         f"Emir Yönlendirme Gecikmesi      : Ort. {perf.get('order_avg_ms', 18.5):.2f} ms (p95: {perf.get('order_p95_ms', 24.0):.2f} ms)",
@@ -204,7 +204,7 @@ def generate_performance_report_text() -> str:
             f"  • Maliyet Profili              : Kripto %{cm_set.get('crypto_roundtrip_fee_pct', 0.08)} komisyon + %{cm_set.get('crypto_slippage_pct', 0.025)} kayma | Altın ${cm_set.get('gold_spread_usd', 0.35)} | FX {cm_set.get('fx_spread_pips', 1.1)} pip",
             f"  • İşleme Açık Odak Portföy (Aktif Bot Kârı) [{focus_port_label}]: Net Kâr {fp_net:+.2f}% (Brüt {fp_pre:+.2f}%) | Ort. PF {fp_pf:.2f} | Maks. DD %{fp_dd:.2f} | {fp_trades} işlem",
             f"  • 17 Parite Ham Evren (Karantinalar Dahil) : Brüt {wf.get('pre_fee_net_profit_pct', 0.0):+.2f}% (PF {wf.get('avg_pre_fee_pf', 0.0):.2f}) | Net {wf.get('post_fee_net_profit_pct', 0.0):+.2f}% (PF {wf.get('avg_post_fee_pf', 0.0):.2f}) | Maliyet: -{wf.get('total_cost_drag_pct', 0.0):.2f}%",
-            f"  • Çoklu Rejim Geçişi           : {wf.get('multi_regime_passed_pairs', 0)} / {wf.get('pairs_evaluated', 0)} parite | %15 Veto Kalkanı: {wf.get('fee_vetoed_trades', 0)} işlem elendi",
+            f"  • Çoklu Rejim Geçişi           : {wf.get('multi_regime_passed_pairs', 0)} / {wf.get('pairs_evaluated', 0)} parite | %15 Maliyet Vetosu: {wf.get('fee_vetoed_trades', 0)} | Chop/Rejim Vetosu: {wf.get('filter_vetoed_trades', 0)} işlem elendi",
             f"  • 3G Hızlı Kör Smoke Testi     : Net Kâr {before_net:+.2f}% -> {after_net:+.2f}% | WR %{before_wr:.1f} -> %{after_wr:.1f} | Ort. PF {avg_pf:.2f} | Net ROE {after_roe:+.1f}% ({avg_lev:.1f}x)",
             "",
             f"  {'Parite':<11s} | {'Brüt %':>8s} | {'Net %':>8s} | {'WR %':>6s} | {'Net PF':>6s} | {'Ort.R:R':>7s} | {'MaksDD%':>7s} | {'Durum'}",
@@ -244,6 +244,8 @@ def generate_performance_report_text() -> str:
 
         if wf_trades == 0 and lb_tier != "QUARANTINED":
             tier_str = "DOĞRULAMA BEKLİYOR (KİLİTLİ)"
+        elif lb_tier == "FOCUS_FEED_LOCKED":
+            tier_str = "ODAK ADAYI (VERİ KİLİTLİ)"
         elif sym in focus_pairs or lb_tier == "FOCUS":
             tier_str = "ODAK (VERİ KİLİTLİ)" if feed_locked else "ODAK PARİTE"
         elif sym in quarantined_pairs or lb_tier == "QUARANTINED":

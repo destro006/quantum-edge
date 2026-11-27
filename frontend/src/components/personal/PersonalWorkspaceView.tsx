@@ -332,6 +332,7 @@ export function PersonalWorkspaceView() {
           collapsed={actionCollapsed}
           mobileOpen={mobileActionOpen}
           levels={editableLevels}
+          liveOrderGuard={state?.live_order_guard ?? null}
           onLevelsChange={setEditableLevels}
           onToggleCollapse={() => setActionCollapsed((v) => !v)}
           onCloseMobile={() => setMobileActionOpen(false)}

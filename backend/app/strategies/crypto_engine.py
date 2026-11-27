@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from app.indicators.quant_filters import evaluate_live_entry_filters, v5_engine_metrics as _v5_engine_metrics
 from app.market.indicators import (
     anchored_vwap,
     atr,
@@ -104,6 +105,18 @@ class CryptoEngine(StrategyEngine):
             direction = "SELL" if bear_pts >= 45 else "NEUTRAL"
             tech_score = min(98.0, bear_pts + (8.0 if squeeze["squeeze_release"] or squeeze["recent_squeeze"] else 0.0))
 
+        # Quant v5 shared entry-quality gates (identical to walk-forward replay): CHOP<=53.5 unless
+        # squeeze release + RV>=1.35, directional HTF alignment >= +0.20 on a sloped EMA100,
+        # anti-climax & value-zone pullback, and crypto squeeze / signed-volume-delta flow confirmation.
+        raw_direction = direction
+        v5_gate = evaluate_live_entry_filters(
+            df_ltf, direction, style="INTRADAY", zones=obs + fvgs,
+            asset_class=spec.asset_class, pip_size=spec.pip_size, price=close,
+        )
+        if not v5_gate["ok"]:
+            direction = "NEUTRAL"
+            tech_score = min(tech_score, 45.0)
+
         # Momentum / Orderflow score (25% pillar)
         mom_score = 52.0
         if squeeze["squeeze_release"] or squeeze["recent_squeeze"]:
@@ -139,7 +152,7 @@ class CryptoEngine(StrategyEngine):
         entry_low = round(close - half, spec.decimals)
         entry_high = round(close + half, spec.decimals)
         entry_mid = round((entry_low + entry_high) / 2.0, spec.decimals)
-        if direction == "SELL":
+        if raw_direction == "SELL":
             stop_loss = round(entry_mid + risk, spec.decimals)
             tp1 = round(max(spec.pip_size * 3, entry_mid - risk * 1.5), spec.decimals)
             tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - risk * 2.5)), spec.decimals)
@@ -184,6 +197,10 @@ class CryptoEngine(StrategyEngine):
             f"{htf_bias} aligned with price {'above' if close > vwap_val else 'below'} Anchored VWAP ({vwap_val:.{spec.decimals}f}). "
             f"RSI(14)={rsi_val:.1f}, Vol Ratio={vol_stats['volume_ratio']}x, {deriv_txt}"
         )
+        v5_veto_tr = v5_gate["veto_reason_tr"]
+        if v5_veto_tr:
+            htf_bias = v5_veto_tr
+            reasoning = f"⛔ {v5_veto_tr}. " + reasoning
 
         return StrategyResult(
             direction=direction,
@@ -213,5 +230,6 @@ class CryptoEngine(StrategyEngine):
                 "funding_rate_pct": round(funding * 100, 4) if tick.funding_rate is not None else None,
                 "oi_delta_pct": oi_delta,
                 "rsi": round(rsi_val, 1),
+                **_v5_engine_metrics(v5_gate, raw_direction),
             },
         )

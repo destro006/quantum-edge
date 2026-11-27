@@ -16,7 +16,7 @@ import uuid
 from app.brain.storage import BrainStorage
 from app.config import settings
 from app.execution.ccxt_adapter import test_ccxt_connection
-from app.execution.guardrails import calculate_position_size
+from app.execution.guardrails import calculate_position_size, check_correlation_cluster_guard
 from app.execution.leverage import compute_position_telemetry
 from app.execution.mt5_adapter import test_mt5_connection
 from app.market.instruments import get_instrument
@@ -236,6 +236,7 @@ def evaluate_signal_for_account(
                     broker_type=broker_type,
                 )
 
+
     limit_mode = str(account.get("position_limit_mode", "GLOBAL")).upper()
     limit_count = account.get("position_limit_count")
     safety_cap = account.get("global_safety_cap")
@@ -265,6 +266,13 @@ def evaluate_signal_for_account(
                 allocated_budget_usd=allocated,
                 broker_type=broker_type,
             )
+
+    # Upgrade 6: Currency-cluster (net USD sign) & crypto-beta correlation exposure shield.
+    # Runs after user-configured duplicate / global / per-pair / safety-cap limits so those
+    # explicit messages keep precedence, but before any budget or sizing math.
+    corr_ok, corr_reason = check_correlation_cluster_guard(spec.symbol, direction, open_positions, max_cluster_exposure=2)
+    if not corr_ok:
+        return AccountExecutionDecision(False, corr_reason, allocated_budget_usd=allocated, broker_type=broker_type)
 
     used_margin = sum(max(0.0, float(_extract_attr(p, "margin_used", 0.0) or 0.0)) for p in open_positions)
     remaining = max(0.0, allocated - used_margin)

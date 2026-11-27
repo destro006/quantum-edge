@@ -458,12 +458,14 @@ export function VeteranMasterView() {
                     className={`px-1.5 py-0.5 rounded text-[10px] font-sans ${
                       item.tier === "FOCUS"
                         ? "bg-gold/15 text-gold"
-                        : item.tier === "QUARANTINED"
-                          ? "bg-short/15 text-short"
-                          : "bg-elevated text-muted"
+                        : item.tier === "FOCUS_FEED_LOCKED"
+                          ? "bg-gold/5 text-gold/80 border border-dashed border-gold/40"
+                          : item.tier === "QUARANTINED"
+                            ? "bg-short/15 text-short"
+                            : "bg-elevated text-muted"
                     }`}
                   >
-                    {item.tier_label_tr}
+                    {item.tier_label_tr || (item.tier === "FOCUS_FEED_LOCKED" ? "⭐ Odak Adayı — Veri Kilitli" : item.tier)}
                   </span>
                 </div>
                 <div className="flex items-center gap-3 text-muted shrink-0">
