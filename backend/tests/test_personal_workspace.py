@@ -316,3 +316,58 @@ async def test_personal_custom_indicators_strategy_params_and_ai_copilot(
         assert tr["status"] == "OPEN"
     finally:
         await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_personal_watchlist_order_preservation_dedup_and_active_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    monkeypatch.setattr(market_feed, "latest_ticks", lambda: [])
+    storage = BrainStorage(db_path=str(tmp_path / "personal_order.db"), database_url="")
+    await storage.init()
+    try:
+        svc = PersonalWorkspaceService(storage=storage)
+        # 1. Custom ordering + duplicate deduplication strictly preserves first-seen order
+        desired = ["SOL/USDT", "XAUUSD", "BTC/USDT", "EURUSD", "SOL/USDT", "XAUUSD"]
+        updated = await svc.update_config({"enabled_pairs": desired, "default_symbol": "SOL/USDT"})
+        assert updated["enabled_pairs"] == ["SOL/USDT", "XAUUSD", "BTC/USDT", "EURUSD"]
+        assert updated["default_symbol"] == "SOL/USDT"
+
+        # 2. Seed a CUSTOM personal account with same symbols in different order & verify order syncs cleanly
+        await storage.upsert_account_profile(
+            {
+                "account_id": "pers-cust-1",
+                "scope": "PERSONAL",
+                "label": "Kişisel Test",
+                "exchange": "PAPER",
+                "market_scope": "CUSTOM",
+                "custom_symbols_json": json.dumps(["EURUSD", "BTC/USDT", "XAUUSD", "SOL/USDT"]),
+                "budget_value": 2500.0,
+                "risk_value": 0.75,
+            }
+        )
+        reordered = ["EURUSD", "BTC/USDT", "SOL/USDT", "XAUUSD"]
+        await svc.update_config({"enabled_pairs": reordered})
+
+        # Reload fresh service instance + check state instruments preserve exact array order
+        svc2 = PersonalWorkspaceService(storage=storage)
+        state = await svc2.get_state()
+        assert state["config"]["enabled_pairs"] == reordered
+        assert [inst["symbol"] for inst in state["instruments"]] == reordered
+
+        # Verify CUSTOM account symbol order synced without touching custom budget/risk
+        acct = await storage.get_account_profile("pers-cust-1")
+        assert acct is not None
+        assert json.loads(acct["custom_symbols_json"]) == reordered
+        assert float(acct["budget_value"]) == 2500.0
+
+        # 3. Removing active/default symbol falls back to first remaining symbol cleanly
+        after_remove = await svc2.update_config(
+            {"enabled_pairs": ["BTC/USDT", "SOL/USDT", "XAUUSD"], "default_symbol": "EURUSD"}
+        )
+        assert after_remove["enabled_pairs"] == ["BTC/USDT", "SOL/USDT", "XAUUSD"]
+        assert after_remove["default_symbol"] == "BTC/USDT"
+    finally:
+        await storage.close()

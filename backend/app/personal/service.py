@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
+import json
 import logging
 import time
 from typing import Any
@@ -800,7 +801,10 @@ class PersonalWorkspaceService:
     def _normalize_config(self, raw: dict[str, Any]) -> dict[str, Any]:
         base = default_personal_config()
         base.update(raw)
-        valid_pairs = [s for s in base.get("enabled_pairs", []) if s in INSTRUMENTS]
+        raw_pairs = base.get("enabled_pairs", [])
+        valid_pairs = list(
+            dict.fromkeys(s for s in raw_pairs if isinstance(s, str) and s in INSTRUMENTS)
+        )
         base["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
         if base["default_symbol"] not in base["enabled_pairs"]:
             base["default_symbol"] = base["enabled_pairs"][0]
@@ -872,6 +876,28 @@ class PersonalWorkspaceService:
                             await st.set_account_autonomy(str(r["account_id"]), False)
                 elif not any(bool(r.get("is_autonomous_enabled")) for r in acct_rows):
                     await st.set_account_autonomy(str(acct_rows[0]["account_id"]), True)
+
+        # Preserve exact user-defined watchlist order for PERSONAL CUSTOM accounts without overwriting custom rules
+        if "enabled_pairs" in patch:
+            acct_rows = await st.list_account_profiles(scope="PERSONAL")
+            target_order = list(clean["enabled_pairs"])
+            for r in acct_rows:
+                if str(r.get("market_scope", "")).upper() != "CUSTOM":
+                    continue
+                try:
+                    cur_syms = json.loads(str(r.get("custom_symbols_json") or "[]"))
+                    if not isinstance(cur_syms, list):
+                        cur_syms = []
+                except Exception:
+                    cur_syms = []
+                if set(cur_syms) == set(target_order) and cur_syms != target_order:
+                    await st.upsert_account_profile(
+                        {
+                            **r,
+                            "custom_symbols": target_order,
+                            "custom_symbols_json": json.dumps(target_order),
+                        }
+                    )
         return dict(clean)
 
     async def _resolve_personal_broker_status(self) -> dict[str, Any]:

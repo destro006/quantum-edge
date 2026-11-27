@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PersonalActionDock, type EditableOrderLevels } from "@/components/personal/PersonalActionDock";
 import { PersonalBottomDock } from "@/components/personal/PersonalBottomDock";
 import { PersonalChart } from "@/components/personal/PersonalChart";
@@ -12,6 +12,7 @@ import { getWsBase } from "@/lib/api";
 import {
   personalApi,
   type PersonalConfig,
+  type PersonalInstrument,
   type PersonalSignalsResponse,
   type PersonalStateResponse,
 } from "@/lib/personalApi";
@@ -66,6 +67,7 @@ export function PersonalWorkspaceView() {
   const [showTestMarkers, setShowTestMarkers] = useState(false);
   const [ordering, setOrdering] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
+  const configReqSeqRef = useRef(0);
   const [liveTicks, setLiveTicks] = useState<
     Record<string, { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }>
   >({});
@@ -76,8 +78,12 @@ export function PersonalWorkspaceView() {
   }, []);
 
   const refreshState = useCallback(async () => {
+    const seqAtStart = configReqSeqRef.current;
     try {
       const s = await personalApi.getState();
+      if (configReqSeqRef.current !== seqAtStart) {
+        return;
+      }
       setState(s);
       setSelectedSymbol((prev) =>
         s.config.enabled_pairs.includes(prev) ? prev : s.config.default_symbol
@@ -170,15 +176,135 @@ export function PersonalWorkspaceView() {
     }
   };
 
-  const handleTogglePair = (sym: string) => {
-    const cur = cfg.enabled_pairs;
-    const exists = cur.includes(sym);
-    if (exists && cur.length <= 1) {
+  const handleReorderPairs = async (nextOrder: string[]) => {
+    const cleanOrder = Array.from(new Set(nextOrder)).filter(Boolean);
+    if (cleanOrder.length === 0) return;
+    const reqId = ++configReqSeqRef.current;
+
+    // Immediate zero-snap-back optimistic reorder on both config and rendered cards
+    setState((prev) => {
+      if (!prev) return prev;
+      const bySym = new Map(prev.instruments.map((inst) => [inst.symbol, inst]));
+      const orderedInsts = cleanOrder
+        .map((sym) => bySym.get(sym))
+        .filter((item): item is PersonalInstrument => Boolean(item));
+      return {
+        ...prev,
+        config: { ...prev.config, enabled_pairs: cleanOrder },
+        instruments: orderedInsts,
+      };
+    });
+
+    try {
+      const updated = await personalApi.updateConfig({ enabled_pairs: cleanOrder });
+      if (configReqSeqRef.current !== reqId) return;
+      setState((prev) => (prev ? { ...prev, config: updated } : prev));
+    } catch {
+      flashToast("Sıralama kaydedilemedi", "err");
+      configReqSeqRef.current += 1;
+      void refreshState();
+    }
+  };
+
+  const handleRemovePair = async (sym: string) => {
+    const cur = state?.config.enabled_pairs ?? cfg.enabled_pairs;
+    if (!cur.includes(sym)) return;
+    if (cur.length <= 1) {
       flashToast("En az 1 parite aktif kalmalı", "err");
       return;
     }
-    const next = exists ? cur.filter((s) => s !== sym) : [...cur, sym];
-    void handleUpdateConfig({ enabled_pairs: next });
+
+    const nextOrder = cur.filter((s) => s !== sym);
+    const curDefault = state?.config.default_symbol ?? cfg.default_symbol;
+    const nextDefault = curDefault === sym ? nextOrder[0] : curDefault;
+    const nextSelected = selectedSymbol === sym ? nextOrder[0] : selectedSymbol;
+
+    if (selectedSymbol === sym) {
+      setSelectedSymbol(nextSelected);
+    }
+
+    const reqId = ++configReqSeqRef.current;
+    setState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        config: {
+          ...prev.config,
+          enabled_pairs: nextOrder,
+          default_symbol: nextDefault,
+        },
+        instruments: prev.instruments.filter((inst) => inst.symbol !== sym),
+      };
+    });
+
+    try {
+      const updated = await personalApi.updateConfig({
+        enabled_pairs: nextOrder,
+        default_symbol: nextDefault,
+      });
+      if (configReqSeqRef.current !== reqId) return;
+      setState((prev) => (prev ? { ...prev, config: updated } : prev));
+    } catch {
+      flashToast("Parite kaldırılamadı", "err");
+      configReqSeqRef.current += 1;
+      void refreshState();
+    }
+  };
+
+  const handleTogglePair = async (sym: string) => {
+    const cur = state?.config.enabled_pairs ?? cfg.enabled_pairs;
+    if (cur.includes(sym)) {
+      await handleRemovePair(sym);
+      return;
+    }
+
+    const nextOrder = [...cur, sym];
+    const reqId = ++configReqSeqRef.current;
+
+    // Optimistically synthesize & append new watchlist card immediately
+    setState((prev) => {
+      if (!prev) return prev;
+      const meta = prev.all_pairs.find((p) => p.symbol === sym);
+      const tk = liveTicks[sym];
+      const decimals =
+        sym === "BTC/USDT" || sym === "XAUUSD" || sym === "NAS100" || sym === "US30" || sym === "XAGUSD"
+          ? 2
+          : sym.includes("JPY")
+            ? 3
+            : sym.includes("DOGE") || sym.includes("XRP")
+              ? 4
+              : sym.includes("/")
+                ? 2
+                : 5;
+      const placeholder: PersonalInstrument = {
+        symbol: sym,
+        display_name: meta?.display_name ?? sym,
+        asset_class: meta?.asset_class ?? "FOREX",
+        decimals,
+        price: tk?.price ?? null,
+        daily_change_pct: tk?.change_24h_pct ?? 0,
+        status: tk ? "LIVE" : "WAIT",
+        trend_bias: "İZLE",
+      };
+      const alreadyHas = prev.instruments.some((i) => i.symbol === sym);
+      return {
+        ...prev,
+        config: { ...prev.config, enabled_pairs: nextOrder },
+        instruments: alreadyHas ? prev.instruments : [...prev.instruments, placeholder],
+      };
+    });
+
+    try {
+      await personalApi.updateConfig({ enabled_pairs: nextOrder });
+      if (configReqSeqRef.current !== reqId) return;
+      const fresh = await personalApi.getState();
+      if (configReqSeqRef.current !== reqId) return;
+      setState(fresh);
+    } catch {
+      flashToast("Parite eklenemedi", "err");
+      configReqSeqRef.current += 1;
+      void refreshState();
+    }
   };
 
   const handleQuickOrder = async (
@@ -291,6 +417,8 @@ export function PersonalWorkspaceView() {
         {/* Zone 1: Left Mini Watchlist & Signal Rail (220px collapsible) */}
         <PersonalWatchlistRail
           instruments={state?.instruments ?? []}
+          allPairs={state?.all_pairs ?? []}
+          enabledPairs={cfg.enabled_pairs}
           selectedSymbol={selectedSymbol}
           liveTicks={liveTicks}
           collapsed={watchlistCollapsed}
@@ -298,7 +426,9 @@ export function PersonalWorkspaceView() {
           onToggleCollapse={() => setWatchlistCollapsed((v) => !v)}
           onCloseMobile={() => setMobileWatchlistOpen(false)}
           onSelectSymbol={setSelectedSymbol}
-          onOpenAddPair={() => setDrawer("settings")}
+          onTogglePair={(sym) => void handleTogglePair(sym)}
+          onRemovePair={(sym) => void handleRemovePair(sym)}
+          onReorderPairs={(next) => void handleReorderPairs(next)}
         />
 
         {/* Zone 2: Center Candlestick Canvas + Collapsible Bottom Mini-Dock */}
