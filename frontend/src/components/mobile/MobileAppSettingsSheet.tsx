@@ -14,6 +14,7 @@ import {
   Save,
   Server,
   Smartphone,
+  Trash2,
   Vibrate,
   X,
 } from "lucide-react";
@@ -32,10 +33,13 @@ import { triggerAndroidHaptic } from "@/lib/assistantApi";
 export const APP_PREFS_STORAGE_KEY = "qe_mobile_app_prefs_v1";
 export const PIN_LOCK_STORAGE_KEY = "qe_security_pin_v1";
 
+export type AlertCooldownMinutes = 15 | 45 | 120 | -1;
+
 export interface MobileAppPreferences {
   notifyQualifiedSignals: boolean;
   notifyTradeEvents: boolean;
   ongoingStatusBar: boolean;
+  alertCooldownMinutes: AlertCooldownMinutes;
   keepScreenAwake: boolean;
   hapticsEnabled: boolean;
   pinLockEnabled: boolean;
@@ -45,6 +49,7 @@ const DEFAULT_PREFS: MobileAppPreferences = {
   notifyQualifiedSignals: true,
   notifyTradeEvents: true,
   ongoingStatusBar: true,
+  alertCooldownMinutes: 45,
   keepScreenAwake: false,
   hapticsEnabled: true,
   pinLockEnabled: false,
@@ -160,7 +165,11 @@ export function MobileAppSettingsSheet() {
       const anyBgMonitor =
         next.notifyQualifiedSignals || next.notifyTradeEvents || next.ongoingStatusBar;
       try {
-        getNativeAndroidBridge()?.setMonitoringEnabled?.(anyBgMonitor);
+        const bridge = getNativeAndroidBridge();
+        bridge?.setMonitoringEnabled?.(anyBgMonitor);
+        bridge?.setSignalAlertsEnabled?.(next.notifyQualifiedSignals);
+        bridge?.setTradeAlertsEnabled?.(next.notifyTradeEvents);
+        bridge?.setAlertCooldownMinutes?.(next.alertCooldownMinutes);
       } catch {
         // ignore
       }
@@ -411,6 +420,75 @@ export function MobileAppSettingsSheet() {
                 </label>
               );
             })}
+
+            {/* Cooldown Selector + Clear Active Notifications */}
+            <div
+              data-testid="alert-cooldown-selector"
+              className="p-2.5 rounded-xl bg-[#111824] border border-[#1E293B] space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">Sinyal Bildirim Sıklığı (Aynı Yön Kilidi)</span>
+                <span className="text-[10px] font-mono text-gold">
+                  {prefs.alertCooldownMinutes === -1
+                    ? "Sadece Dönüşte"
+                    : prefs.alertCooldownMinutes === 120
+                      ? "2 Saat"
+                      : `${prefs.alertCooldownMinutes} dk`}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    [15, "15 dk"],
+                    [45, "45 dk (Önerilen)"],
+                    [120, "2 Saat"],
+                    [-1, "Yalnızca Yön Değişiminde"],
+                  ] as [AlertCooldownMinutes, string][]
+                ).map(([mins, label]) => {
+                  const active = prefs.alertCooldownMinutes === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => updatePrefs({ alertCooldownMinutes: mins })}
+                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-medium leading-tight transition-colors ${
+                        active
+                          ? "bg-gold/15 border-gold text-gold font-semibold"
+                          : "bg-[#090D14] border-[#1E293B] text-muted hover:text-ink"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1E293B]">
+                <span className="text-[10px] text-muted">
+                  Her parite için tek bildirim kartı kullanılır; üst üste yığılma engellenir.
+                </span>
+                <button
+                  type="button"
+                  data-testid="clear-active-notifications-btn"
+                  onClick={() => {
+                    try {
+                      getNativeAndroidBridge()?.clearActiveNotifications?.();
+                    } catch {
+                      // ignore
+                    }
+                    setPingResult({
+                      ok: true,
+                      ms: 0,
+                      message: "Aktif sinyal ve işlem bildirim kartları temizlendi.",
+                    });
+                    if (prefs.hapticsEnabled) triggerAndroidHaptic("execute");
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-[#090D14] hover:bg-[#172132] border border-[#26354D] text-[11px] font-semibold text-ink inline-flex items-center gap-1 shrink-0"
+                >
+                  <Trash2 className="w-3 h-3 text-gold" />
+                  <span>Mevcut Bildirimleri Temizle</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* 3. Desk Stand WakeLock & Haptics */}

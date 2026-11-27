@@ -1,6 +1,7 @@
 package com.quantumedge.terminal
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -19,8 +20,12 @@ class QuantumNativeBridge(private val activity: Activity) {
         const val PREFS_NAME = "quantum_edge_prefs"
         const val KEY_SERVER_URL = "server_url"
         const val KEY_MONITORING_ENABLED = "monitoring_enabled"
+        const val KEY_NOTIFY_SIGNALS = "notify_qualified_signals"
+        const val KEY_NOTIFY_TRADES = "notify_trade_events"
+        const val KEY_ALERT_COOLDOWN_MIN = "alert_cooldown_minutes"
+        const val DEFAULT_COOLDOWN_MINUTES = 45
         const val DEFAULT_SERVER_URL = "https://quantum-edge-terminal-production.up.railway.app"
-        const val APP_VERSION = "2.0.0"
+        const val APP_VERSION = "2.0.1"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -59,6 +64,48 @@ class QuantumNativeBridge(private val activity: Activity) {
     @JavascriptInterface
     fun isMonitoringEnabled(): Boolean {
         return prefs.getBoolean(KEY_MONITORING_ENABLED, true)
+    }
+
+    @JavascriptInterface
+    fun setSignalAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY_SIGNALS, enabled).apply()
+    }
+
+    @JavascriptInterface
+    fun setTradeAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY_TRADES, enabled).apply()
+    }
+
+    @JavascriptInterface
+    fun setAlertCooldownMinutes(minutes: Int) {
+        // Supported: 15, 45 (default), 120, or -1 (direction-change-only)
+        val normalized = when {
+            minutes < 0 -> -1
+            minutes <= 15 -> 15
+            minutes <= 45 -> 45
+            else -> 120
+        }
+        prefs.edit().putInt(KEY_ALERT_COOLDOWN_MIN, normalized).apply()
+    }
+
+    @JavascriptInterface
+    fun getAlertCooldownMinutes(): Int {
+        return prefs.getInt(KEY_ALERT_COOLDOWN_MIN, DEFAULT_COOLDOWN_MINUTES)
+    }
+
+    @JavascriptInterface
+    fun clearActiveNotifications() {
+        mainHandler.post {
+            try {
+                val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.activeNotifications?.forEach { sbn ->
+                    if (sbn.id != QuantumMonitorService.ONGOING_NOTIFICATION_ID) {
+                        nm.cancel(sbn.id)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @JavascriptInterface

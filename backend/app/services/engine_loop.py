@@ -317,7 +317,7 @@ async def _analyze_symbol_style(symbol: str, style: str) -> SignalRecord:
     res = await analyze_pair(
         symbol,
         timeframe=STYLE_TIMEFRAMES[style],
-        persist_if_qualified=True,
+        persist_if_qualified=False,
         style=style,
         include_chart_data=False,
     )
@@ -327,6 +327,11 @@ async def _analyze_symbol_style(symbol: str, style: str) -> SignalRecord:
 async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
     global _style_cache_updated_at, _style_unavailable
     styles = ("SCALP", "INTRADAY", "SWING")
+    prev_by_key: dict[tuple[str, str], SignalRecord] = {
+        (s.symbol, st): s
+        for st in styles
+        for s in _style_signal_cache.get(st, [])
+    }
 
     async def _bounded_style(sym: str, st: str) -> SignalRecord:
         async with event_loop_monitor.cpu_semaphore:
@@ -336,6 +341,7 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
     raw = await asyncio.gather(*tasks, return_exceptions=True)
 
     buckets: dict[str, list[SignalRecord]] = {st: [] for st in styles}
+    to_persist: list[SignalRecord] = []
     unavail: set[str] = set()
     idx = 0
     for st in styles:
@@ -345,8 +351,21 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
             if isinstance(item, BaseException):
                 unavail.add(sym)
             else:
+                prev = prev_by_key.get((sym, st))
+                if prev is not None and prev.direction == item.direction and item.direction in ("BUY", "SELL"):
+                    prev_mid = (prev.entry_low + prev.entry_high) / 2.0
+                    new_mid = (item.entry_low + item.entry_high) / 2.0
+                    ref_atr = max(abs(prev_mid - prev.stop_loss) / 1.35, 1e-6)
+                    newly_upgraded = prev.status in ("NEUTRAL", "BLOCKED") and item.status == "QUALIFIED"
+                    if not newly_upgraded and abs(new_mid - prev_mid) <= (1.5 * ref_atr):
+                        item = item.model_copy(update={"id": prev.id, "created_at": prev.created_at})
                 buckets[st].append(item)
                 _style_signal_by_id[item.id] = item
+                if item.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED" or item.id != prev.id):
+                    to_persist.append(item)
+
+    if to_persist:
+        await save_signals_batch(to_persist)
 
     for st in styles:
         _style_signal_cache[st] = sort_signals_strict(buckets[st])
@@ -412,8 +431,8 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
         # Alerts and auto-execution only fire on genuinely live, actionable signals (zero NEUTRAL/veto spam)
         if is_actionable_for_auto_whatsapp(sig) and dispatch_alerts and item.tick.status == "LIVE":
             prev = _last_alerted.get(sig.symbol)
-            # Cooldown 180s per symbol+direction to prevent duplicate spam during periodic scans
-            if not prev or prev[0] != sig.direction or (now - prev[1]) > 180:
+            # Cooldown 2700s (45m) per symbol+direction to prevent duplicate spam during periodic scans
+            if not prev or prev[0] != sig.direction or (now - prev[1]) > 2700:
                 _last_alerted[sig.symbol] = (sig.direction, now)
                 deliveries = await dispatch_signal_to_recipients(sig)
                 await ws_hub.broadcast(

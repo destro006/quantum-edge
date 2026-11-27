@@ -262,12 +262,29 @@ class AutoStreamEngine:
                         }
                     )
                 else:
-                    # Keep stable id when setup unchanged to prevent UI churn; emit delta on change
+                    # Lock SignalRecord.id & created_at while same directional setup remains active
+                    if prev.direction == sig.direction and sig.direction in ("BUY", "SELL"):
+                        prev_entry_mid = (prev.entry_low + prev.entry_high) / 2.0
+                        new_entry_mid = (sig.entry_low + sig.entry_high) / 2.0
+                        tf_bars = ring_store.get_candles(sym, STYLE_TIMEFRAMES.get(st, "15m"))
+                        if len(tf_bars) >= 14:
+                            ref_atr = max(
+                                sum(abs(float(b["high"]) - float(b["low"])) for b in tf_bars[-14:]) / 14.0,
+                                1e-6,
+                            )
+                        else:
+                            ref_atr = max(abs(prev_entry_mid - prev.stop_loss) / 1.35, 1e-6)
+                        newly_upgraded = prev.status in ("NEUTRAL", "BLOCKED") and sig.status == "QUALIFIED"
+                        zone_shifted = abs(new_entry_mid - prev_entry_mid) > (1.5 * ref_atr)
+                        if not newly_upgraded and not zone_shifted:
+                            sig = sig.model_copy(update={"id": prev.id, "created_at": prev.created_at})
+
                     changed_score = sig.confidence != prev.confidence
                     changed_levels = (
                         sig.direction != prev.direction
                         or sig.stop_loss != prev.stop_loss
                         or sig.tp2 != prev.tp2
+                        or sig.status != prev.status
                     )
                     if changed_score or changed_levels:
                         self.active_signals[key] = sig
@@ -283,11 +300,11 @@ class AutoStreamEngine:
                             }
                         )
                     else:
-                        # Update timestamp silently without resetting ID
-                        self.active_signals[key] = prev.model_copy(update={"created_at": sig.created_at})
+                        # Keep both ID and original setup creation timestamp stable on zero-delta ticks
+                        self.active_signals[key] = sig
 
                 # Batch SQLite writes instead of 34 separate sequential commits
-                if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED")):
+                if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED" or self.active_signals[key].id != prev.id)):
                     to_persist.append(self.active_signals[key])
 
                 # Always-On Approved Signal Simulator (strictly zero-risk simulation, runs even when Broker Auto-Trade is OFF)
@@ -308,7 +325,7 @@ class AutoStreamEngine:
                 # Automatic WhatsApp dispatch & guarded auto-exec on LIVE actionable setups (never NEUTRAL/vetoed)
                 if is_actionable_for_auto_whatsapp(active_sig) and dispatch_alerts and item.tick.status == "LIVE":
                     last_alert = self._last_alerted.get(key)
-                    if not last_alert or last_alert[0] != active_sig.direction or (now - last_alert[1]) > 180.0:
+                    if not last_alert or last_alert[0] != active_sig.direction or (now - last_alert[1]) > 2700.0:
                         self._last_alerted[key] = (active_sig.direction, now)
                         try:
                             deliveries = await dispatch_signal_to_recipients(active_sig)

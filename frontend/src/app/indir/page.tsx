@@ -169,7 +169,7 @@ export default function MobileInstallPage() {
             <div className="space-y-3 flex-1 min-w-0">
               <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-full bg-gold/15 border border-gold/40 text-[11px] font-mono text-gold">
                 <Smartphone className="w-3.5 h-3.5" />
-                <span>Universal Signed APK · v2.0.0 · Android 8.0 – Android 16 (API 26–35)</span>
+                <span>Universal Signed APK · v2.0.1 · Android 8.0 – Android 16 (API 26–35)</span>
               </div>
 
               <h1 className="text-xl sm:text-2xl font-bold text-ink leading-tight">

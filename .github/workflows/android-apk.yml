@@ -94,12 +94,12 @@ jobs:
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk ./QuantumEdge-Android-Universal.apk --clobber
             gh release edit latest-apk \
-              --title "QUANTUM EDGE Universal Android APK (v2.0.0)" \
-              --notes "Otomatik imzalı evrensel Android kurulum paketi (Android 8.0 API 26 – Android 16 API 35 · Telefon, Katlanabilir & Tablet). Commit: ${GITHUB_SHA::7}" \
+              --title "QUANTUM EDGE Universal Android APK (v2.0.1)" \
+              --notes "Otomatik imzalı evrensel Android kurulum paketi (v2.0.1 · Sinyal bildirim tekilleştirme & 45dk kilit · Android 8.0 API 26 – Android 16 API 35). Commit: ${GITHUB_SHA::7}" \
               --latest
           else
             gh release create latest-apk ./QuantumEdge-Android-Universal.apk \
-              --title "QUANTUM EDGE Universal Android APK (v2.0.0)" \
-              --notes "Otomatik imzalı evrensel Android kurulum paketi (Android 8.0 API 26 – Android 16 API 35 · Telefon, Katlanabilir & Tablet). Commit: ${GITHUB_SHA::7}" \
+              --title "QUANTUM EDGE Universal Android APK (v2.0.1)" \
+              --notes "Otomatik imzalı evrensel Android kurulum paketi (v2.0.1 · Sinyal bildirim tekilleştirme & 45dk kilit · Android 8.0 API 26 – Android 16 API 35). Commit: ${GITHUB_SHA::7}" \
               --latest
           fi

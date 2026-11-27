@@ -12,6 +12,11 @@ export interface QuantumAndroidBridge {
   getServerUrl?: () => string;
   setMonitoringEnabled?: (enabled: boolean) => void;
   isMonitoringEnabled?: () => boolean;
+  setSignalAlertsEnabled?: (enabled: boolean) => void;
+  setTradeAlertsEnabled?: (enabled: boolean) => void;
+  setAlertCooldownMinutes?: (minutes: number) => void;
+  getAlertCooldownMinutes?: () => number;
+  clearActiveNotifications?: () => void;
   setKeepScreenOn?: (enabled: boolean) => void;
   triggerHaptic?: (type: string) => void;
   getAppVersion?: () => string;

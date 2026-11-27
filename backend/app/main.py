@@ -918,9 +918,51 @@ async def get_auto_stream_status() -> dict[str, Any]:
     return auto_stream.status_summary()
 
 
+MOBILE_WAVE_LOCK_SEC = 2700.0
+MOBILE_PURGE_RESET_SEC = 600.0
+# symbol -> (stable_alert_id, wave_start_ts, ref_entry_price)
+_mobile_signal_notified: dict[str, tuple[str, float, float]] = {}
+# symbol -> (direction, last_seen_ts)
+_mobile_signal_last_seen: dict[str, tuple[str, float]] = {}
+
+
+def reset_mobile_digest_dedup_state() -> None:
+    _mobile_signal_notified.clear()
+    _mobile_signal_last_seen.clear()
+
+
+def resolve_mobile_wave_alert_id(sig: SignalRecord, now_ts: float) -> str:
+    """Return a deterministic setup-wave alert_id locked for 45m unless direction flips or purged >=10m."""
+    sym = sig.symbol
+    direction = sig.direction
+    entry_mid = round((float(sig.entry_low) + float(sig.entry_high)) / 2.0, 5)
+    prev = _mobile_signal_notified.get(sym)
+    last_seen = _mobile_signal_last_seen.get(sym)
+
+    if prev is not None and last_seen is not None:
+        prev_alert_id, wave_start_ts, _ref_entry = prev
+        last_dir, last_seen_ts = last_seen
+        purged_gap = (now_ts - last_seen_ts) >= MOBILE_PURGE_RESET_SEC
+        wave_expired = (now_ts - wave_start_ts) >= MOBILE_WAVE_LOCK_SEC
+        if last_dir == direction and not purged_gap and not wave_expired:
+            _mobile_signal_last_seen[sym] = (direction, now_ts)
+            return prev_alert_id
+
+    wave_epoch = int(now_ts)
+    alert_id = f"{sym}-{direction}-{wave_epoch}"
+    if prev is not None and prev[0] == alert_id:
+        alert_id = f"{sym}-{direction}-{wave_epoch + 1}"
+    _mobile_signal_notified[sym] = (alert_id, now_ts, entry_mid)
+    _mobile_signal_last_seen[sym] = (direction, now_ts)
+    return alert_id
+
+
 @app.get("/api/mobile/digest")
-async def get_mobile_digest() -> dict[str, Any]:
+async def get_mobile_digest(now_override_ts: float | None = None) -> dict[str, Any]:
     """Ultra-lightweight (<2KB) read-only digest for Android foreground notification polling & APK metadata."""
+    from app.strategies.style_analyzers import sort_signals_strict
+
+    now_ts = float(now_override_ts) if now_override_ts is not None else datetime.now(timezone.utc).timestamp()
     bal = await paper_broker.get_balance()
     pro_open = await paper_broker.list_positions(status="OPEN")
     try:
@@ -928,18 +970,46 @@ async def get_mobile_digest() -> dict[str, Any]:
     except Exception:
         pers_open = []
 
-    sigs = await list_signals(limit=25)
+    sim_rep = signal_learner.build_report()
+    sim_open = sim_rep.get("open_trades") or []
+
+    # Exclude symbols that already have an OPEN position in the same direction across Pro, Personal, or SignalSimulator
+    open_same_dir: set[tuple[str, str]] = set()
+    for p in pro_open:
+        open_same_dir.add((str(p.symbol), str(p.direction).upper()))
+    for t in pers_open:
+        if isinstance(t, dict) and t.get("symbol") and t.get("direction"):
+            open_same_dir.add((str(t["symbol"]), str(t["direction"]).upper()))
+    for st_tr in sim_open:
+        if isinstance(st_tr, dict) and st_tr.get("symbol") and st_tr.get("direction"):
+            open_same_dir.add((str(st_tr["symbol"]), str(st_tr["direction"]).upper()))
+
+    # Merge live AutoStream signals (primary) with persisted DB signals so live stable IDs take precedence
+    merged_by_key: dict[tuple[str, str], SignalRecord] = {}
+    for s in auto_stream.active_signals.values():
+        merged_by_key[(s.symbol, s.style)] = s
+    for s in await list_signals(limit=25):
+        merged_by_key.setdefault((s.symbol, s.style), s)
+
+    ordered_sigs = sort_signals_strict(list(merged_by_key.values()))
     qualified = next(
         (
             s
-            for s in sigs
-            if s.status == "QUALIFIED" and s.can_execute and s.direction in ("BUY", "SELL")
+            for s in ordered_sigs
+            if s.status == "QUALIFIED"
+            and s.can_execute
+            and s.direction in ("BUY", "SELL")
+            and (s.symbol, s.direction.upper()) not in open_same_dir
         ),
         None,
     )
-    latest_sig_payload = (
-        {
-            "id": qualified.id,
+
+    latest_sig_payload: dict[str, Any] | None = None
+    if qualified is not None:
+        stable_alert_id = resolve_mobile_wave_alert_id(qualified, now_ts)
+        latest_sig_payload = {
+            "id": stable_alert_id,
+            "signal_id": qualified.id,
             "symbol": qualified.symbol,
             "style": qualified.style,
             "direction": qualified.direction,
@@ -950,11 +1020,7 @@ async def get_mobile_digest() -> dict[str, Any]:
             "tp2": float(qualified.tp2),
             "created_at": qualified.created_at,
         }
-        if qualified
-        else None
-    )
 
-    sim_rep = signal_learner.build_report()
     recent_closed = (sim_rep.get("recent_closed") or [None])[0]
     latest_trade_event = (
         {
@@ -972,7 +1038,7 @@ async def get_mobile_digest() -> dict[str, Any]:
 
     return {
         "ok": True,
-        "ts": int(datetime.now(timezone.utc).timestamp()),
+        "ts": int(now_ts),
         "equity": round(float(bal.get("equity", 100000.0)), 2),
         "daily_pnl": round(float(bal.get("daily_pnl", 0.0)), 2),
         "open_count": len(pro_open) + len(pers_open),
