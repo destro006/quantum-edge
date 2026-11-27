@@ -37,3 +37,4 @@ Thumbs.db
 # Audit Exports
 QUANTUM_EDGE_AUDIT_EXPORT.zip
 *.zip
+quantum_brain_backup.json
