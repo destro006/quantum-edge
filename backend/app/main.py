@@ -76,6 +76,7 @@ from app.services.engine_loop import (
 )
 from app.services.perf_monitor import event_loop_monitor
 from app.personal.service import background_personal_loop
+from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
 from app.strategies.registry import strategy_registry
 from app.simulation.models import QuickEnterRequest
@@ -147,6 +148,7 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+app.include_router(accounts_router)
 app.include_router(personal_router)
 
 _explicit_origins, _allow_all_origins = settings.resolved_cors_origins

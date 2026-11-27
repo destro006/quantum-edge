@@ -1,6 +1,7 @@
 "use client";
 
 import { Play, X } from "lucide-react";
+import { AccountAutonomyConfigPanel } from "@/components/AccountAutonomyConfigPanel";
 import type {
   PersonalConfig,
   PersonalSignalsResponse,
@@ -59,7 +60,7 @@ export function PersonalDrawers({
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="w-[min(430px,94vw)] h-full bg-panel border-l border-hairline shadow-2xl flex flex-col"
+        className="w-[min(540px,96vw)] h-full bg-panel border-l border-hairline shadow-2xl flex flex-col"
       >
         <div className="h-12 px-4 border-b border-hairline flex items-center justify-between shrink-0">
           <h2 className="text-sm font-semibold text-gold">{titleMap[tab]}</h2>
@@ -170,23 +171,7 @@ export function PersonalDrawers({
 
           {tab === "trades" && (
             <>
-              <div className="p-3 rounded-lg bg-canvas border border-hairline space-y-2">
-                <div className="font-semibold text-ink">Bağlı Borsa / Aracı Kurum API Durumu</div>
-                <div className="grid grid-cols-1 gap-1.5 font-mono text-[11px]">
-                  <div className="flex items-center justify-between p-2 rounded bg-elevated border border-hairline">
-                    <span>XM MT5 (Altın / FX)</span>
-                    <span className={state.brokers.xm_mt5.connected ? "text-long" : "text-gold"}>
-                      {state.brokers.xm_mt5.connected ? "BAĞLI" : "Paper Yedek Hazır"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-2 rounded bg-elevated border border-hairline">
-                    <span>CCXT Kripto (Binance / Bybit)</span>
-                    <span className={state.brokers.ccxt.connected ? "text-long" : "text-gold"}>
-                      {state.brokers.ccxt.connected ? "BAĞLI" : "Paper Yedek Hazır"}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              <AccountAutonomyConfigPanel scope="PERSONAL" compact />
 
               <div className="space-y-2">
                 <div className="font-semibold text-ink">Açık İşlemler ({state.open_trades.length})</div>

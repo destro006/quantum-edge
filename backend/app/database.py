@@ -125,7 +125,8 @@ async def init_db() -> None:
                 margin_used REAL NOT NULL DEFAULT 0.0,
                 notional_size REAL NOT NULL DEFAULT 0.0,
                 liquidation_price REAL NOT NULL DEFAULT 0.0,
-                roe_pct REAL NOT NULL DEFAULT 0.0
+                roe_pct REAL NOT NULL DEFAULT 0.0,
+                account_id TEXT
             );
 
             CREATE TABLE IF NOT EXISTS runtime_settings (
@@ -146,6 +147,7 @@ async def init_db() -> None:
             "notional_size": "REAL NOT NULL DEFAULT 0.0",
             "liquidation_price": "REAL NOT NULL DEFAULT 0.0",
             "roe_pct": "REAL NOT NULL DEFAULT 0.0",
+            "account_id": "TEXT",
         }
         for col_name, col_def in trade_migrations.items():
             if col_name not in existing_cols:

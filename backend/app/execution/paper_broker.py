@@ -170,6 +170,7 @@ class PaperBroker:
                         notional_size=float(r["notional_size"]) if "notional_size" in keys and r["notional_size"] is not None else 0.0,
                         liquidation_price=float(r["liquidation_price"]) if "liquidation_price" in keys and r["liquidation_price"] is not None else 0.0,
                         roe_pct=float(r["roe_pct"]) if "roe_pct" in keys and r["roe_pct"] is not None else 0.0,
+                        account_id=str(r["account_id"]) if "account_id" in keys and r["account_id"] is not None else None,
                     )
                 )
             if status == "OPEN":
@@ -202,8 +203,13 @@ class PaperBroker:
         balance = await self.get_balance()
         open_pos = await self.list_positions(status="OPEN")
 
+        eff_guardrails = (
+            guardrails.model_copy(update={"auto_execute_enabled": True})
+            if req.bypass_legacy_auto_toggle
+            else guardrails
+        )
         ok, reason = check_pretrade_guardrails(
-            guardrails=guardrails,
+            guardrails=eff_guardrails,
             open_positions=open_pos,
             equity=balance["equity"],
             starting_equity=balance["starting_equity"],
@@ -261,12 +267,16 @@ class PaperBroker:
             min(guardrails.max_leverage, 5) if (in_live_ramp or not scorecard_approved) else guardrails.max_leverage
         )
 
-        qty = calculate_position_size(
-            symbol=spec.symbol,
-            equity=balance["equity"],
-            risk_pct=eff_risk_pct,
-            entry_price=entry,
-            stop_loss=req.stop_loss,
+        qty = (
+            float(req.quantity_override)
+            if req.quantity_override is not None and req.quantity_override > 0
+            else calculate_position_size(
+                symbol=spec.symbol,
+                equity=balance["equity"],
+                risk_pct=eff_risk_pct,
+                entry_price=entry,
+                stop_loss=req.stop_loss,
+            )
         )
 
         risk = abs(entry - req.stop_loss)
@@ -333,6 +343,7 @@ class PaperBroker:
             notional_size=tel.notional_size,
             liquidation_price=tel.liquidation_price,
             roe_pct=tel.roe_pct,
+            account_id=req.account_id,
         )
 
         conn = await get_db()
@@ -342,8 +353,9 @@ class PaperBroker:
                 INSERT INTO trades (
                     id, signal_id, symbol, direction, broker, quantity, entry_price, current_price,
                     stop_loss, tp1, tp2, tp3, unrealized_pnl, realized_pnl, status, close_reason, opened_at, closed_at,
-                    leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct,
+                    account_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pos.id,
@@ -371,6 +383,7 @@ class PaperBroker:
                     pos.notional_size,
                     pos.liquidation_price,
                     pos.roe_pct,
+                    pos.account_id,
                 ),
             )
             await conn.commit()

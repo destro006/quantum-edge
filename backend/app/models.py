@@ -266,6 +266,7 @@ class TradePosition(BaseModel):
     notional_size: float = 0.0
     liquidation_price: float = 0.0
     roe_pct: float = 0.0
+    account_id: Optional[str] = None
 
 
 class ManualOrderRequest(BaseModel):
@@ -279,6 +280,9 @@ class ManualOrderRequest(BaseModel):
     tp3: Optional[float] = None
     signal_id: Optional[str] = None
     leverage: Optional[int] = Field(default=None, ge=1, le=50)
+    account_id: Optional[str] = None
+    quantity_override: Optional[float] = None
+    bypass_legacy_auto_toggle: bool = False
 
 
 class RuntimeSettingsUpdate(BaseModel):

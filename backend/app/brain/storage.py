@@ -209,6 +209,37 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     opened_at TEXT NOT NULL,
     closed_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
+    account_id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL DEFAULT 'PRO',
+    label TEXT NOT NULL,
+    exchange TEXT NOT NULL,
+    encrypted_credentials TEXT NOT NULL DEFAULT '',
+    is_autonomous_enabled INTEGER NOT NULL DEFAULT 0,
+    intensity_preset TEXT NOT NULL DEFAULT 'BALANCED',
+    allowed_styles_json TEXT NOT NULL DEFAULT '["SCALP","INTRADAY"]',
+    market_scope TEXT NOT NULL DEFAULT 'ALL',
+    custom_symbols_json TEXT NOT NULL DEFAULT '[]',
+    focus_pairs_only INTEGER NOT NULL DEFAULT 1,
+    budget_mode TEXT NOT NULL DEFAULT 'FIXED_USD',
+    budget_value DOUBLE PRECISION NOT NULL DEFAULT 1000.0,
+    risk_mode TEXT NOT NULL DEFAULT 'RISK_PCT',
+    risk_value DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    max_leverage DOUBLE PRECISION,
+    position_limit_mode TEXT NOT NULL DEFAULT 'GLOBAL',
+    position_limit_count INTEGER,
+    global_safety_cap INTEGER,
+    daily_loss_limit_pct DOUBLE PRECISION DEFAULT 5.0,
+    block_same_direction_duplicate INTEGER NOT NULL DEFAULT 1,
+    block_quarantined_pairs INTEGER NOT NULL DEFAULT 1,
+    news_shield_enabled INTEGER NOT NULL DEFAULT 1,
+    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 10000.0,
+    connection_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
+    connection_message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -346,6 +377,37 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     close_reason TEXT,
     opened_at TEXT NOT NULL,
     closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
+    account_id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL DEFAULT 'PRO',
+    label TEXT NOT NULL,
+    exchange TEXT NOT NULL,
+    encrypted_credentials TEXT NOT NULL DEFAULT '',
+    is_autonomous_enabled INTEGER NOT NULL DEFAULT 0,
+    intensity_preset TEXT NOT NULL DEFAULT 'BALANCED',
+    allowed_styles_json TEXT NOT NULL DEFAULT '["SCALP","INTRADAY"]',
+    market_scope TEXT NOT NULL DEFAULT 'ALL',
+    custom_symbols_json TEXT NOT NULL DEFAULT '[]',
+    focus_pairs_only INTEGER NOT NULL DEFAULT 1,
+    budget_mode TEXT NOT NULL DEFAULT 'FIXED_USD',
+    budget_value DOUBLE PRECISION NOT NULL DEFAULT 1000.0,
+    risk_mode TEXT NOT NULL DEFAULT 'RISK_PCT',
+    risk_value DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    max_leverage DOUBLE PRECISION,
+    position_limit_mode TEXT NOT NULL DEFAULT 'GLOBAL',
+    position_limit_count INTEGER,
+    global_safety_cap INTEGER,
+    daily_loss_limit_pct DOUBLE PRECISION DEFAULT 5.0,
+    block_same_direction_duplicate INTEGER NOT NULL DEFAULT 1,
+    block_quarantined_pairs INTEGER NOT NULL DEFAULT 1,
+    news_shield_enabled INTEGER NOT NULL DEFAULT 1,
+    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 10000.0,
+    connection_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
+    connection_message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -1734,3 +1796,212 @@ class BrainStorage:
             return [dict(r) for r in rows]
         finally:
             await conn.close()
+
+    # ------------------------------------------------------------------
+    # Unified Per-Account Broker API & Autonomous Rules Storage
+    # ------------------------------------------------------------------
+    async def list_account_profiles(self, scope: str | None = None) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if scope:
+                    rows = await conn.fetch(
+                        "SELECT * FROM account_autonomy_profiles WHERE scope=$1 ORDER BY created_at ASC",
+                        str(scope),
+                    )
+                else:
+                    rows = await conn.fetch("SELECT * FROM account_autonomy_profiles ORDER BY created_at ASC")
+                return [dict(r) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            if scope:
+                cur = await conn.execute(
+                    "SELECT * FROM account_autonomy_profiles WHERE scope=? ORDER BY created_at ASC",
+                    (str(scope),),
+                )
+            else:
+                cur = await conn.execute("SELECT * FROM account_autonomy_profiles ORDER BY created_at ASC")
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            await conn.close()
+
+    async def get_account_profile(self, account_id: str) -> dict[str, Any] | None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT * FROM account_autonomy_profiles WHERE account_id=$1",
+                    str(account_id),
+                )
+                return dict(row) if row else None
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                "SELECT * FROM account_autonomy_profiles WHERE account_id=?",
+                (str(account_id),),
+            )
+            row = await cur.fetchone()
+            return dict(row) if row else None
+        finally:
+            await conn.close()
+
+    async def upsert_account_profile(self, row: dict[str, Any]) -> None:
+        now = str(row.get("updated_at") or _now_iso())
+        created = str(row.get("created_at") or now)
+        vals = (
+            str(row["account_id"]),
+            str(row.get("scope", "PRO")),
+            str(row["label"]),
+            str(row["exchange"]),
+            str(row.get("encrypted_credentials", "")),
+            1 if row.get("is_autonomous_enabled") else 0,
+            str(row.get("intensity_preset", "BALANCED")),
+            str(row.get("allowed_styles_json") or json.dumps(row.get("allowed_styles", ["SCALP", "INTRADAY"]))),
+            str(row.get("market_scope", "ALL")),
+            str(row.get("custom_symbols_json") or json.dumps(row.get("custom_symbols", []))),
+            1 if row.get("focus_pairs_only", True) else 0,
+            str(row.get("budget_mode", "FIXED_USD")),
+            float(row.get("budget_value", 1000.0)),
+            str(row.get("risk_mode", "RISK_PCT")),
+            float(row.get("risk_value", 1.0)),
+            float(row["max_leverage"]) if row.get("max_leverage") is not None else None,
+            str(row.get("position_limit_mode", "GLOBAL")),
+            int(row["position_limit_count"]) if row.get("position_limit_count") is not None else None,
+            int(row["global_safety_cap"]) if row.get("global_safety_cap") is not None else None,
+            float(row["daily_loss_limit_pct"]) if row.get("daily_loss_limit_pct") is not None else None,
+            1 if row.get("block_same_direction_duplicate", True) else 0,
+            1 if row.get("block_quarantined_pairs", True) else 0,
+            1 if row.get("news_shield_enabled", True) else 0,
+            float(row.get("wallet_balance_usd", 10000.0)),
+            str(row.get("connection_status", "UNVERIFIED")),
+            str(row.get("connection_message", "")),
+            created,
+            now,
+        )
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO account_autonomy_profiles (
+                        account_id, scope, label, exchange, encrypted_credentials,
+                        is_autonomous_enabled, intensity_preset, allowed_styles_json,
+                        market_scope, custom_symbols_json, focus_pairs_only,
+                        budget_mode, budget_value, risk_mode, risk_value, max_leverage,
+                        position_limit_mode, position_limit_count, global_safety_cap,
+                        daily_loss_limit_pct, block_same_direction_duplicate,
+                        block_quarantined_pairs, news_shield_enabled, wallet_balance_usd,
+                        connection_status, connection_message, created_at, updated_at
+                    ) VALUES (
+                        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28
+                    )
+                    ON CONFLICT (account_id) DO UPDATE SET
+                        scope=EXCLUDED.scope, label=EXCLUDED.label, exchange=EXCLUDED.exchange,
+                        encrypted_credentials=EXCLUDED.encrypted_credentials,
+                        is_autonomous_enabled=EXCLUDED.is_autonomous_enabled,
+                        intensity_preset=EXCLUDED.intensity_preset,
+                        allowed_styles_json=EXCLUDED.allowed_styles_json,
+                        market_scope=EXCLUDED.market_scope,
+                        custom_symbols_json=EXCLUDED.custom_symbols_json,
+                        focus_pairs_only=EXCLUDED.focus_pairs_only,
+                        budget_mode=EXCLUDED.budget_mode, budget_value=EXCLUDED.budget_value,
+                        risk_mode=EXCLUDED.risk_mode, risk_value=EXCLUDED.risk_value,
+                        max_leverage=EXCLUDED.max_leverage,
+                        position_limit_mode=EXCLUDED.position_limit_mode,
+                        position_limit_count=EXCLUDED.position_limit_count,
+                        global_safety_cap=EXCLUDED.global_safety_cap,
+                        daily_loss_limit_pct=EXCLUDED.daily_loss_limit_pct,
+                        block_same_direction_duplicate=EXCLUDED.block_same_direction_duplicate,
+                        block_quarantined_pairs=EXCLUDED.block_quarantined_pairs,
+                        news_shield_enabled=EXCLUDED.news_shield_enabled,
+                        wallet_balance_usd=EXCLUDED.wallet_balance_usd,
+                        connection_status=EXCLUDED.connection_status,
+                        connection_message=EXCLUDED.connection_message,
+                        updated_at=EXCLUDED.updated_at
+                    """,
+                    *vals,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO account_autonomy_profiles (
+                    account_id, scope, label, exchange, encrypted_credentials,
+                    is_autonomous_enabled, intensity_preset, allowed_styles_json,
+                    market_scope, custom_symbols_json, focus_pairs_only,
+                    budget_mode, budget_value, risk_mode, risk_value, max_leverage,
+                    position_limit_mode, position_limit_count, global_safety_cap,
+                    daily_loss_limit_pct, block_same_direction_duplicate,
+                    block_quarantined_pairs, news_shield_enabled, wallet_balance_usd,
+                    connection_status, connection_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    scope=excluded.scope, label=excluded.label, exchange=excluded.exchange,
+                    encrypted_credentials=excluded.encrypted_credentials,
+                    is_autonomous_enabled=excluded.is_autonomous_enabled,
+                    intensity_preset=excluded.intensity_preset,
+                    allowed_styles_json=excluded.allowed_styles_json,
+                    market_scope=excluded.market_scope,
+                    custom_symbols_json=excluded.custom_symbols_json,
+                    focus_pairs_only=excluded.focus_pairs_only,
+                    budget_mode=excluded.budget_mode, budget_value=excluded.budget_value,
+                    risk_mode=excluded.risk_mode, risk_value=excluded.risk_value,
+                    max_leverage=excluded.max_leverage,
+                    position_limit_mode=excluded.position_limit_mode,
+                    position_limit_count=excluded.position_limit_count,
+                    global_safety_cap=excluded.global_safety_cap,
+                    daily_loss_limit_pct=excluded.daily_loss_limit_pct,
+                    block_same_direction_duplicate=excluded.block_same_direction_duplicate,
+                    block_quarantined_pairs=excluded.block_quarantined_pairs,
+                    news_shield_enabled=excluded.news_shield_enabled,
+                    wallet_balance_usd=excluded.wallet_balance_usd,
+                    connection_status=excluded.connection_status,
+                    connection_message=excluded.connection_message,
+                    updated_at=excluded.updated_at
+                """,
+                vals,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def delete_account_profile(self, account_id: str) -> bool:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(
+                    "DELETE FROM account_autonomy_profiles WHERE account_id=$1",
+                    str(account_id),
+                )
+                return str(res).endswith("1")
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                "DELETE FROM account_autonomy_profiles WHERE account_id=?",
+                (str(account_id),),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+        finally:
+            await conn.close()
+
+    async def set_account_autonomy(self, account_id: str, enabled: bool) -> dict[str, Any] | None:
+        now = _now_iso()
+        flag = 1 if enabled else 0
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE account_autonomy_profiles SET is_autonomous_enabled=$1, updated_at=$2 WHERE account_id=$3",
+                    flag,
+                    now,
+                    str(account_id),
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    "UPDATE account_autonomy_profiles SET is_autonomous_enabled=?, updated_at=? WHERE account_id=?",
+                    (flag, now, str(account_id)),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return await self.get_account_profile(account_id)

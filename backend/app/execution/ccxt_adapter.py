@@ -7,14 +7,26 @@ from typing import Any
 from app.config import settings
 
 
-async def test_ccxt_connection() -> dict[str, Any]:
-    if not settings.ccxt_api_key or not settings.ccxt_api_secret:
+async def test_ccxt_connection(
+    exchange: str | None = None,
+    api_key: str | None = None,
+    api_secret: str | None = None,
+    sandbox: bool | None = None,
+) -> dict[str, Any]:
+    raw_ex = (exchange or settings.ccxt_exchange or "binance").lower()
+    is_futures = "futures" in raw_ex or raw_ex == "binance_futures"
+    eff_ex = "binance" if raw_ex in ("binance_futures", "binanceusdm") else raw_ex
+    eff_key = api_key if api_key is not None else settings.ccxt_api_key
+    eff_secret = api_secret if api_secret is not None else settings.ccxt_api_secret
+    eff_sandbox = settings.ccxt_sandbox if sandbox is None else sandbox
+
+    if not eff_key or not eff_secret:
         return {
             "connected": False,
             "broker": "CCXT",
-            "exchange": settings.ccxt_exchange,
-            "sandbox": settings.ccxt_sandbox,
-            "message": "API keys not configured. Running safely in Paper mode (add keys in Settings to arm CCXT).",
+            "exchange": raw_ex,
+            "sandbox": eff_sandbox,
+            "message": "API anahtarları tanımlı değil. Test (Paper) modunda güvenli çalışıyor.",
         }
     try:
         import ccxt.async_support as ccxt  # type: ignore
@@ -22,29 +34,37 @@ async def test_ccxt_connection() -> dict[str, Any]:
         return {
             "connected": False,
             "broker": "CCXT",
-            "exchange": settings.ccxt_exchange,
+            "exchange": raw_ex,
             "message": "Optional package `ccxt` not installed. Run `pip install -r requirements-optional.txt`.",
         }
 
-    exchange_cls = getattr(ccxt, settings.ccxt_exchange.lower(), None)
+    exchange_cls = getattr(ccxt, eff_ex, None)
     if not exchange_cls:
-        return {"connected": False, "broker": "CCXT", "message": f"Unsupported exchange: {settings.ccxt_exchange}"}
+        return {"connected": False, "broker": "CCXT", "message": f"Unsupported exchange: {raw_ex}"}
 
-    ex = exchange_cls({"apiKey": settings.ccxt_api_key, "secret": settings.ccxt_api_secret, "enableRateLimit": True})
-    if settings.ccxt_sandbox:
+    opts: dict[str, Any] = {
+        "apiKey": eff_key,
+        "secret": eff_secret,
+        "enableRateLimit": True,
+    }
+    if is_futures:
+        opts["options"] = {"defaultType": "future"}
+    ex = exchange_cls(opts)
+    if eff_sandbox:
         ex.set_sandbox_mode(True)
     try:
         bal = await ex.fetch_balance()
-        usdt = bal.get("total", {}).get("USDT", 0.0)
+        usdt = float(bal.get("total", {}).get("USDT", 0.0) or 0.0)
         return {
             "connected": True,
             "broker": "CCXT",
-            "exchange": settings.ccxt_exchange,
-            "sandbox": settings.ccxt_sandbox,
+            "exchange": raw_ex,
+            "sandbox": eff_sandbox,
             "usdt_balance": usdt,
-            "message": f"Connected to {settings.ccxt_exchange} ({'Testnet' if settings.ccxt_sandbox else 'Live'}).",
+            "balance_usd": usdt,
+            "message": f"Bağlı ({raw_ex.upper()} {'Testnet' if eff_sandbox else 'Canlı'} · Bakiye: ${usdt:,.2f})",
         }
     except Exception as exc:
-        return {"connected": False, "broker": "CCXT", "message": str(exc)}
+        return {"connected": False, "broker": "CCXT", "exchange": raw_ex, "message": str(exc)}
     finally:
         await ex.close()

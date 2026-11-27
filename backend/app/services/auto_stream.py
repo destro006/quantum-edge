@@ -303,37 +303,117 @@ class AutoStreamEngine:
                         except Exception:
                             pass
                         try:
-                            guardrails = await paper_broker.get_guardrails()
-                            if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
-                                from app.brain.meta_learner import brain_service
-                                today_utc = datetime.utcnow().strftime("%Y-%m-%d")
-                                if self._daily_aplus_execs[0] != today_utc:
-                                    self._daily_aplus_execs = (today_utc, 0)
+                            from app.brain.meta_learner import brain_service
+                            from app.execution.account_autonomy import (
+                                account_autonomy_service,
+                                evaluate_signal_for_account,
+                            )
+
+                            pro_accounts = await account_autonomy_service.list_accounts(
+                                scope="PRO", ensure_default=False
+                            )
+                            enabled_accounts = [
+                                a for a in pro_accounts if a.get("is_autonomous_enabled")
+                            ]
+
+                            if enabled_accounts and active_sig.direction in ("BUY", "SELL"):
+                                open_pos_all = await paper_broker.list_positions("OPEN")
                                 is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
-                                focus_ok = (not is_quar) and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(active_sig.symbol))
-                                a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
+                                is_focus = brain_service.pruner.is_focus(active_sig.symbol)
                                 parity_ok = True
                                 if st == "SCALP":
                                     parity_ok, _ = market_feed.can_auto_scalp(active_sig.symbol)
-                                if focus_ok and a_plus_ok and parity_ok:
-                                    pos = await paper_broker.open_order(
-                                        ManualOrderRequest(
+                                if parity_ok:
+                                    entry_mid = (active_sig.entry_low + active_sig.entry_high) / 2.0
+                                    for acct in enabled_accounts:
+                                        acct_id = str(acct["account_id"])
+                                        acct_open = [
+                                            p
+                                            for p in open_pos_all
+                                            if (p.account_id == acct_id or p.account_id is None)
+                                        ]
+                                        daily_pnl_usd = sum(float(p.unrealized_pnl) for p in acct_open)
+                                        dec = evaluate_signal_for_account(
+                                            account=acct,
                                             symbol=active_sig.symbol,
+                                            style=st,
                                             direction=active_sig.direction,
-                                            entry_price=(active_sig.entry_low + active_sig.entry_high) / 2.0,
+                                            confidence=active_sig.confidence,
+                                            rr_ratio=active_sig.rr_ratio,
+                                            entry_price=entry_mid,
                                             stop_loss=active_sig.stop_loss,
-                                            tp1=active_sig.tp1,
                                             tp2=active_sig.tp2,
-                                            tp3=active_sig.tp3,
-                                            signal_id=active_sig.id,
-                                        ),
-                                        live_price=item.tick.price,
-                                        news_guard_active=False,
-                                        confidence=active_sig.confidence,
-                                        is_auto=True,
-                                    )
-                                    self._daily_aplus_execs = (today_utc, self._daily_aplus_execs[1] + 1)
-                                    await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
+                                            open_positions=acct_open,
+                                            daily_pnl_usd=daily_pnl_usd,
+                                            now_ts=now,
+                                            last_entry_ts=account_autonomy_service.get_last_entry_ts(
+                                                acct_id, active_sig.symbol
+                                            ),
+                                            is_quarantined=is_quar,
+                                            is_focus=is_focus,
+                                            news_guard_active=active_sig.news_guard_active,
+                                        )
+                                        if not dec.allowed or dec.quantity <= 0:
+                                            continue
+                                        pos = await paper_broker.open_order(
+                                            ManualOrderRequest(
+                                                symbol=active_sig.symbol,
+                                                direction=active_sig.direction,
+                                                broker=dec.broker_type,  # type: ignore[arg-type]
+                                                entry_price=entry_mid,
+                                                stop_loss=active_sig.stop_loss,
+                                                tp1=active_sig.tp1,
+                                                tp2=active_sig.tp2,
+                                                tp3=active_sig.tp3,
+                                                signal_id=active_sig.id,
+                                                leverage=max(1, int(round(dec.effective_leverage))),
+                                                account_id=acct_id,
+                                                quantity_override=dec.quantity,
+                                                bypass_legacy_auto_toggle=True,
+                                            ),
+                                            live_price=item.tick.price,
+                                            news_guard_active=active_sig.news_guard_active,
+                                            confidence=active_sig.confidence,
+                                            is_auto=True,
+                                        )
+                                        account_autonomy_service.mark_entry_ts(
+                                            acct_id, active_sig.symbol, now
+                                        )
+                                        open_pos_all.append(pos)
+                                        await engine_loop.ws_hub.broadcast(
+                                            "execution_update", pos.model_dump()
+                                        )
+                            else:
+                                guardrails = await paper_broker.get_guardrails()
+                                if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
+                                    today_utc = datetime.utcnow().strftime("%Y-%m-%d")
+                                    if self._daily_aplus_execs[0] != today_utc:
+                                        self._daily_aplus_execs = (today_utc, 0)
+                                    is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
+                                    focus_ok = (not is_quar) and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(active_sig.symbol))
+                                    a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
+                                    parity_ok = True
+                                    if st == "SCALP":
+                                        parity_ok, _ = market_feed.can_auto_scalp(active_sig.symbol)
+                                    if focus_ok and a_plus_ok and parity_ok:
+                                        pos = await paper_broker.open_order(
+                                            ManualOrderRequest(
+                                                symbol=active_sig.symbol,
+                                                direction=active_sig.direction,
+                                                entry_price=(active_sig.entry_low + active_sig.entry_high) / 2.0,
+                                                stop_loss=active_sig.stop_loss,
+                                                tp1=active_sig.tp1,
+                                                tp2=active_sig.tp2,
+                                                tp3=active_sig.tp3,
+                                                signal_id=active_sig.id,
+                                            ),
+                                            live_price=item.tick.price,
+                                            news_guard_active=False,
+                                            confidence=active_sig.confidence,
+                                            is_auto=True,
+                                        )
+                                        self._daily_aplus_execs = (today_utc, self._daily_aplus_execs[1] + 1)
+                                        await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
                         except Exception:
                             pass
 

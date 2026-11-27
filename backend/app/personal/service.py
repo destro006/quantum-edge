@@ -409,13 +409,16 @@ class PersonalWorkspaceService:
         tp1: float | None = None,
         tp2: float | None = None,
         is_auto: bool = False,
+        quantity_override: float | None = None,
+        leverage_override: float | None = None,
+        broker_override: str | None = None,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
         d = direction.upper()
         if d not in ("BUY", "SELL"):
             raise ValueError("Direction must be BUY or SELL")
-        if is_auto and spec.symbol not in cfg["enabled_pairs"]:
+        if is_auto and broker_override is None and spec.symbol not in cfg["enabled_pairs"]:
             raise ValueError(f"{spec.symbol} is not in enabled personal pairs")
 
         tick = await market_feed.get_latest_tick(spec.symbol)
@@ -430,9 +433,17 @@ class PersonalWorkspaceService:
             tp1 = tp1 or round(entry_px + sl_dist * 1.65 if d == "BUY" else entry_px - sl_dist * 1.65, spec.decimals)
             tp2 = tp2 or round(entry_px + sl_dist * 2.75 if d == "BUY" else entry_px - sl_dist * 2.75, spec.decimals)
 
-        eff_lev = max(1, min(5, int(cfg.get("max_leverage", 3))))
+        eff_lev = (
+            max(1, min(20, int(round(leverage_override))))
+            if leverage_override is not None
+            else max(1, min(5, int(cfg.get("max_leverage", 3))))
+        )
         risk_pct = max(0.1, min(2.0, float(cfg.get("risk_pct", 0.5))))
-        qty = calculate_position_size(spec.symbol, 100000.0, risk_pct, entry_px, float(stop_loss))
+        qty = (
+            float(quantity_override)
+            if quantity_override is not None and quantity_override > 0
+            else calculate_position_size(spec.symbol, 100000.0, risk_pct, entry_px, float(stop_loss))
+        )
         tel = compute_position_telemetry(
             spec=spec,
             direction=d,
@@ -447,8 +458,8 @@ class PersonalWorkspaceService:
         )
 
         exec_mode = str(cfg.get("execution_mode", "PAPER"))
-        broker_label = "PAPER"
-        if exec_mode == "BROKER_API":
+        broker_label = broker_override or "PAPER"
+        if broker_override is None and exec_mode == "BROKER_API":
             if spec.asset_class == "CRYPTO":
                 ccxt_res = await test_ccxt_connection()
                 broker_label = f"{ccxt_res.get('exchange', 'BINANCE').upper()}_API" if ccxt_res.get("connected") else "PAPER (API Bekliyor)"
@@ -532,6 +543,73 @@ class PersonalWorkspaceService:
             else:
                 pos["unrealized_pnl"] = pnl
             await st.update_personal_trade(pos)
+
+        from app.brain.meta_learner import brain_service
+        from app.execution.account_autonomy import (
+            account_autonomy_service,
+            evaluate_signal_for_account,
+        )
+        import time
+
+        personal_accts = await account_autonomy_service.list_accounts(scope="PERSONAL", ensure_default=False)
+        enabled_personal = [a for a in personal_accts if a.get("is_autonomous_enabled")]
+        if enabled_personal:
+            now_ts = time.time()
+            still_open = [p for p in open_trades if p.get("status") == "OPEN"]
+            for acct in enabled_personal:
+                acct_id = str(acct["account_id"])
+                target_syms = (
+                    acct.get("custom_symbols")
+                    if acct.get("market_scope") == "CUSTOM" and acct.get("custom_symbols")
+                    else cfg["enabled_pairs"]
+                )
+                style = "SCALP" if cfg.get("default_timeframe", "5m") == "5m" else "INTRADAY"
+                for sym in target_syms:
+                    try:
+                        sig_data = await self.get_chart_signals(sym, cfg.get("default_timeframe", "5m"))
+                        act = sig_data.get("active_signal")
+                        if not (act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL")):
+                            continue
+                        ep = float(act["entry_price"])
+                        sl = float(act["sl_price"])
+                        tp2 = float(act["tp2_price"])
+                        rr = abs(tp2 - ep) / max(abs(ep - sl), 1e-9)
+                        dec = evaluate_signal_for_account(
+                            account=acct,
+                            symbol=sym,
+                            style=style,
+                            direction=str(act["direction"]),
+                            confidence=85,
+                            rr_ratio=rr,
+                            entry_price=ep,
+                            stop_loss=sl,
+                            tp2=tp2,
+                            open_positions=still_open,
+                            daily_pnl_usd=sum(float(p.get("unrealized_pnl", 0.0)) for p in still_open),
+                            now_ts=now_ts,
+                            last_entry_ts=account_autonomy_service.get_last_entry_ts(acct_id, sym),
+                            is_quarantined=brain_service.pruner.is_quarantined(sym),
+                            is_focus=brain_service.pruner.is_focus(sym),
+                            news_guard_active=False,
+                        )
+                        if dec.allowed and dec.quantity > 0:
+                            tr = await self.place_order(
+                                symbol=sym,
+                                direction=str(act["direction"]),
+                                timeframe=cfg.get("default_timeframe", "5m"),
+                                stop_loss=sl,
+                                tp1=float(act["tp1_price"]),
+                                tp2=tp2,
+                                is_auto=True,
+                                quantity_override=dec.quantity,
+                                leverage_override=dec.effective_leverage,
+                                broker_override=str(acct["exchange"]),
+                            )
+                            account_autonomy_service.mark_entry_ts(acct_id, sym, now_ts)
+                            still_open.append(tr)
+                    except Exception:
+                        continue
+            return
 
         cfg = await self.get_config()
         if not cfg.get("autonomous_mode"):
