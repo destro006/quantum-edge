@@ -51,6 +51,8 @@ class PersonalOrderRequest(BaseModel):
     budget_usd: Optional[float] = None
     risk_pct: Optional[float] = None
     leverage: Optional[int] = None
+    lot_size: Optional[float] = None
+    mt5_margin_leverage: Optional[int] = None
 
 
 class PersonalTestRequest(BaseModel):
@@ -84,6 +86,7 @@ async def get_personal_signals(
 
 
 @router.post("/order")
+@router.post("/orders")
 async def place_personal_order(body: PersonalOrderRequest) -> dict[str, Any]:
     try:
         return await personal_service.place_order(
@@ -98,6 +101,8 @@ async def place_personal_order(body: PersonalOrderRequest) -> dict[str, Any]:
             budget_usd=body.budget_usd,
             risk_pct_override=body.risk_pct,
             leverage_override=body.leverage,
+            lot_size=body.lot_size,
+            mt5_margin_leverage=body.mt5_margin_leverage,
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -109,6 +114,14 @@ async def close_personal_position(trade_id: str) -> dict[str, Any]:
     if not closed:
         raise HTTPException(status_code=404, detail="Open personal trade not found")
     return closed
+
+
+@router.post("/positions/{trade_id}/breakeven")
+async def breakeven_personal_position(trade_id: str) -> dict[str, Any]:
+    updated = await personal_service.move_stop_to_breakeven(trade_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Open personal trade not found")
+    return updated
 
 
 @router.post("/run-test")

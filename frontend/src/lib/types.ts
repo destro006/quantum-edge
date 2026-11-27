@@ -292,6 +292,8 @@ export interface TradePosition {
   direction: "BUY" | "SELL";
   broker: BrokerType;
   quantity: number;
+  lot_size?: number;
+  contract_size?: number;
   entry_price: number;
   current_price: number;
   stop_loss: number;
@@ -316,6 +318,8 @@ export interface TradePosition {
   tp1_hit?: boolean;
   breakeven_armed?: boolean;
   best_price?: number;
+  mfe_r?: number;
+  mae_r?: number;
 }
 
 export interface ExecutionStateResponse {

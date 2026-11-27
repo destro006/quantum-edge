@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     # all BROKER_API flows are tracked in Paper/Sim mode (14-day untouched forward test safety).
     allow_live_broker_orders: bool = False
 
+    # Canonical default simulation / paper starting balance ($100.00 across Pro, /ozel & Sim books)
+    default_sim_balance_usd: float = 100.0
+
     # Optional Turkish WhatsApp trade-lifecycle pushes (TP1 partial / BE / trailing). Off by default
     # so tests & local runs never hit the bridge; enable with `WHATSAPP_LIFECYCLE_ALERTS=true`.
     whatsapp_lifecycle_alerts: bool = False

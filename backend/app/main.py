@@ -50,6 +50,7 @@ from app.models import (
     AlphaFilterConfig,
     GuardrailsConfig,
     ManualOrderRequest,
+    PaperResetRequest,
     RecipientCreate,
     RecipientRecord,
     RuntimeSettingsUpdate,
@@ -880,6 +881,21 @@ async def close_trade_position(position_id: str) -> dict[str, Any]:
     return closed.model_dump()
 
 
+@app.post("/api/execution/positions/{position_id}/breakeven")
+async def breakeven_trade_position(position_id: str) -> dict[str, Any]:
+    updated = await paper_broker.move_stop_to_breakeven(position_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Open position not found")
+    await ws_hub.broadcast("execution_update", updated.model_dump())
+    return updated.model_dump()
+
+
+@app.post("/api/execution/paper-reset")
+async def reset_pro_paper_account(body: PaperResetRequest = PaperResetRequest()) -> dict[str, Any]:
+    await paper_broker.reset_paper_account(new_balance_usd=body.new_balance_usd)
+    return await get_execution_state()
+
+
 @app.put("/api/execution/guardrails")
 async def update_guardrails(cfg: GuardrailsConfig) -> dict[str, Any]:
     saved = await paper_broker.save_guardrails(cfg)
@@ -891,8 +907,13 @@ async def update_guardrails(cfg: GuardrailsConfig) -> dict[str, Any]:
 async def test_broker_connections() -> dict[str, Any]:
     ccxt_res = await test_ccxt_connection()
     mt5_res = test_mt5_connection()
+    bal = await paper_broker.get_balance()
     return {
-        "paper": {"connected": True, "broker": "PAPER", "message": "Paper broker active ($100k simulated margin)."},
+        "paper": {
+            "connected": True,
+            "broker": "PAPER",
+            "message": f"Paper simülasyon aktif (${float(bal.get('equity', 100.0)):,.2f} bakiye).",
+        },
         "ccxt": ccxt_res,
         "xm_mt5": mt5_res,
     }
@@ -1187,7 +1208,7 @@ async def get_mobile_digest(
         "ongoing_bar": ongoing_bar,
         "push_cards": push_cards,
         "cancel_slot_ids": cancel_slot_ids,
-        "equity": round(float(bal.get("equity", 100000.0)), 2),
+        "equity": round(float(bal.get("equity", 100.0)), 2),
         "daily_pnl": daily_pnl_val,
         "open_count": open_total,
         "pro_open_count": len(pro_open),

@@ -18,6 +18,14 @@ import { PersonalWatchlistRail } from "@/components/personal/PersonalWatchlistRa
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import {
+  evaluateOpenPositionDistress,
+  formatLotLabel,
+  getLotSpec,
+  normalizeLot,
+  usdPerPriceUnitPerLot,
+  type Mt5MarginLeverage,
+} from "@/lib/lots";
+import {
   personalApi,
   type PersonalConfig,
   type PersonalInstrument,
@@ -33,8 +41,8 @@ const FALLBACK_CONFIG: PersonalConfig = {
   execution_mode: "PAPER",
   risk_pct: 0.5,
   max_leverage: 3,
-  order_budget_usd: 1000,
-  paper_starting_balance_usd: 1000,
+  order_budget_usd: 100,
+  paper_starting_balance_usd: 100,
   ai_support_enabled: false,
   ai_filter_in_autonomous: false,
   show_tp_sl_lines: true,
@@ -80,11 +88,15 @@ export function PersonalWorkspaceView() {
   const [mobilePreferredSide, setMobilePreferredSide] = useState<"BUY" | "SELL" | null>(null);
 
   const [editableLevels, setEditableLevels] = useState<EditableOrderLevels | null>(null);
+  const [levelSyncMode, setLevelSyncMode] = useState<"live" | "locked">("live");
+  const [lotBySymbol, setLotBySymbol] = useState<Record<string, number>>({});
+  const [mt5MarginLeverage, setMt5MarginLeverage] = useState<Mt5MarginLeverage>(200);
   const [testRunning, setTestRunning] = useState(false);
   const [showTestMarkers, setShowTestMarkers] = useState(false);
   const [ordering, setOrdering] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const configReqSeqRef = useRef(0);
+  const distressAlertedRef = useRef<Set<string>>(new Set());
   const [liveTicks, setLiveTicks] = useState<
     Record<string, { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }>
   >({});
@@ -128,15 +140,23 @@ export function PersonalWorkspaceView() {
 
   const cfg = state?.config ?? FALLBACK_CONFIG;
 
+  // Reset level sync mode to live when symbol changes
+  useEffect(() => {
+    setLevelSyncMode("live");
+  }, [selectedSymbol]);
+
+  const isCardVisible = mobileActionOpen || !actionCollapsed || (isFoldableUnfolded && foldableSplitOpen);
+
   useEffect(() => {
     const wantAi = Boolean(cfg.ai_support_enabled || cfg.buy_sell_ai_mode);
     void refreshChart(selectedSymbol, timeframe, wantAi);
+    const pollMs = isCardVisible ? 2500 : 8000;
     const timer = setInterval(
       () => void refreshChart(selectedSymbol, timeframe, wantAi),
-      15000
+      pollMs
     );
     return () => clearInterval(timer);
-  }, [selectedSymbol, timeframe, cfg.ai_support_enabled, cfg.buy_sell_ai_mode, refreshChart]);
+  }, [selectedSymbol, timeframe, cfg.ai_support_enabled, cfg.buy_sell_ai_mode, isCardVisible, refreshChart]);
 
   useEffect(() => {
     window.dispatchEvent(
@@ -280,10 +300,10 @@ export function PersonalWorkspaceView() {
       const freshState = await personalApi.resetPaperAccount(newBal);
       setState(freshState);
       flashToast(
-        `Paper hesap ve işlem geçmişi sıfırlandı ($${(freshState.paper_summary?.starting_balance_usd ?? newBal ?? 1000).toFixed(0)})`
+        `Simülasyon hesabı ve geçmiş sıfırlandı ($${(freshState.paper_summary?.starting_balance_usd ?? newBal ?? 100).toFixed(2)})`
       );
     } catch {
-      flashToast("Paper hesap sıfırlanamadı", "err");
+      flashToast("Simülasyon hesabı sıfırlanamadı", "err");
     }
   };
 
@@ -419,9 +439,11 @@ export function PersonalWorkspaceView() {
   const handleQuickOrder = async (
     direction: "BUY" | "SELL",
     opts: {
+      lot_size?: number;
       budget_usd: number;
       risk_pct: number;
       leverage: number;
+      mt5_margin_leverage?: number;
       entry_price?: number;
       stop_loss?: number;
       tp1?: number;
@@ -437,14 +459,26 @@ export function PersonalWorkspaceView() {
         timeframe,
         ...opts,
       });
+      const lotStr = formatLotLabel(trade.symbol, trade.lot_size ?? trade.quantity);
+      const levStr = trade.broker_leverage_ratio || `${Math.round(trade.leverage)}x`;
       flashToast(
-        `${trade.symbol} ${direction} emri iletildi (${trade.broker} · ${Math.round(trade.leverage)}x)`
+        `${trade.symbol} ${direction} ${lotStr} emri iletildi (${trade.broker} · ${levStr})`
       );
       await refreshState();
     } catch (err) {
       flashToast(err instanceof Error ? err.message : "Emir iletilemedi", "err");
     } finally {
       setOrdering(false);
+    }
+  };
+
+  const handleBreakevenTrade = async (id: string) => {
+    try {
+      await personalApi.breakevenPosition(id);
+      await refreshState();
+      flashToast("Stop seviyesi başabaşa (Giriş) çekildi 🛡️");
+    } catch {
+      flashToast("Başabaş güncellenemedi", "err");
     }
   };
 
@@ -478,7 +512,68 @@ export function PersonalWorkspaceView() {
   const curBid = activeTick?.bid ?? signalData?.tick?.bid ?? curPrice;
   const curChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
   const dec = signalData?.decimals ?? 2;
-  const openTradesCount = state?.open_trades?.length ?? 0;
+  const activeLot = lotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot;
+  const setActiveLot = useCallback(
+    (nextLot: number) => {
+      const clean = normalizeLot(selectedSymbol, nextLot, true);
+      setLotBySymbol((prev) => ({ ...prev, [selectedSymbol]: clean }));
+    },
+    [selectedSymbol]
+  );
+
+  // Live mark-to-market open trades on every incoming WebSocket tick + non-spam distress notification
+  const liveOpenTrades = useMemo(() => {
+    const base = state?.open_trades ?? [];
+    return base.map((t) => {
+      const tk = liveTicks[t.symbol];
+      if (!tk || tk.price <= 0) return t;
+      const lots = t.lot_size ?? t.quantity;
+      const unitVal = usdPerPriceUnitPerLot(t.symbol, tk.price);
+      const diff = t.direction === "BUY" ? tk.price - t.entry_price : t.entry_price - tk.price;
+      const gross = diff * unitVal * lots;
+      const netUnrealized = Number((gross - (t.fee_usd ?? 0)).toFixed(2));
+      const roe = Number(((netUnrealized / Math.max(t.margin_used || 1, 0.05)) * 100).toFixed(2));
+      const nextBest =
+        t.direction === "BUY"
+          ? Math.max(t.best_price ?? t.entry_price, tk.price)
+          : Math.min(t.best_price ?? t.entry_price, tk.price);
+      return {
+        ...t,
+        current_price: tk.price,
+        unrealized_pnl: netUnrealized,
+        roe_pct: roe,
+        best_price: nextBest,
+      };
+    });
+  }, [state?.open_trades, liveTicks]);
+
+  useEffect(() => {
+    for (const t of liveOpenTrades) {
+      const liveDir =
+        t.symbol === selectedSymbol
+          ? signalData?.ai_insight?.bias ?? signalData?.overlays?.latest_trend ?? null
+          : state?.instruments?.find((i) => i.symbol === t.symbol)?.trend_bias ?? null;
+      const d = evaluateOpenPositionDistress({
+        direction: t.direction,
+        entryPrice: t.entry_price,
+        currentPrice: t.current_price,
+        stopLoss: t.stop_loss,
+        initialStopLoss: t.initial_stop_loss,
+        bestPrice: t.best_price,
+        breakevenArmed: t.breakeven_armed,
+        liveTrendOrSignalDir: liveDir,
+      });
+      if (d.primaryBadgeTr) {
+        const alertKey = `${t.id}:${d.primaryBadgeTr}`;
+        if (!distressAlertedRef.current.has(alertKey)) {
+          distressAlertedRef.current.add(alertKey);
+          flashToast(`${t.symbol}: ${d.primaryBadgeTr}`, "err");
+        }
+      }
+    }
+  }, [liveOpenTrades, selectedSymbol, signalData?.ai_insight?.bias, signalData?.overlays?.latest_trend, state?.instruments, flashToast]);
+
+  const openTradesCount = liveOpenTrades.length;
 
   const openThumbTicket = (side: "BUY" | "SELL") => {
     const refPx = (side === "BUY" ? curAsk : curBid) ?? curPrice ?? 0;
@@ -581,17 +676,49 @@ export function PersonalWorkspaceView() {
             liveTick={activeTick ?? null}
             extraTestMarkers={testMarks}
             editableLevels={editableLevels}
+            lotSize={activeLot}
+            balanceUsd={state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100}
+            usedMarginUsd={state?.paper_summary?.used_margin_usd ?? 0}
+            mt5MarginLeverage={mt5MarginLeverage}
+            ordering={ordering}
+            onLotChange={setActiveLot}
+            onExecuteSide={(side, lotVal) => {
+              const refPx = (side === "BUY" ? curAsk : curBid) ?? curPrice ?? 0;
+              const norm = normalizeOrderLevelsForDirection(
+                side,
+                editableLevels,
+                refPx,
+                dec,
+                signalData?.overlays?.latest_atr
+              );
+              setEditableLevels(norm);
+              void handleQuickOrder(side, {
+                lot_size: lotVal,
+                budget_usd: state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100,
+                risk_pct: cfg.risk_pct || 1.0,
+                leverage: cfg.max_leverage || 3,
+                mt5_margin_leverage: mt5MarginLeverage,
+                entry_price: norm.entry,
+                stop_loss: norm.sl,
+                tp1: norm.tp1,
+                tp2: norm.tp2,
+              });
+            }}
           />
           {!isFoldableUnfolded && (
             <PersonalBottomDock
-              openTrades={state?.open_trades ?? []}
+              openTrades={liveOpenTrades}
               markers={signalData?.markers ?? []}
               latestTest={state?.latest_test ?? null}
               testRunning={testRunning}
               showTestMarkers={showTestMarkers}
+              liveTrendBySymbol={Object.fromEntries(
+                (state?.instruments ?? []).map((i) => [i.symbol, i.trend_bias ?? null])
+              )}
               onToggleTestMarkers={() => setShowTestMarkers((v) => !v)}
               onRunTest={() => void handleRunTest()}
               onCloseTrade={(id) => void handleCloseTrade(id)}
+              onBreakevenTrade={(id) => void handleBreakevenTrade(id)}
             />
           )}
         </div>
@@ -607,12 +734,20 @@ export function PersonalWorkspaceView() {
               allPairs={state?.all_pairs ?? []}
               liveTicks={liveTicks}
               curPrice={curPrice}
+              bid={curBid}
+              ask={curAsk}
+              lotSize={activeLot}
+              mt5MarginLeverage={mt5MarginLeverage}
               ordering={ordering}
               levels={editableLevels}
+              levelSyncMode={levelSyncMode}
               paperSummary={state?.paper_summary}
               openTradesCount={openTradesCount}
               testRunning={testRunning}
+              onLotChange={setActiveLot}
+              onMt5MarginLeverageChange={setMt5MarginLeverage}
               onLevelsChange={setEditableLevels}
+              onLevelSyncModeChange={setLevelSyncMode}
               onSelectSymbol={setSelectedSymbol}
               onTogglePair={(sym) => void handleTogglePair(sym)}
               onRemovePair={(sym) => void handleRemovePair(sym)}
@@ -634,6 +769,11 @@ export function PersonalWorkspaceView() {
             signalData={signalData}
             config={cfg}
             curPrice={curPrice}
+            bid={curBid}
+            ask={curAsk}
+            lotSize={activeLot}
+            mt5MarginLeverage={mt5MarginLeverage}
+            paperSummary={state?.paper_summary}
             ordering={ordering}
             collapsed={actionCollapsed}
             mobileOpen={mobileActionOpen}
@@ -641,8 +781,13 @@ export function PersonalWorkspaceView() {
             mobileInitialFocus={mobileActionFocus}
             preferredSide={mobilePreferredSide}
             levels={editableLevels}
+            levelSyncMode={levelSyncMode}
             liveOrderGuard={state?.live_order_guard ?? null}
+            onLotChange={setActiveLot}
+            onMt5MarginLeverageChange={setMt5MarginLeverage}
+            onResetPaper={(newBal) => void handleResetPaper(newBal)}
             onLevelsChange={setEditableLevels}
+            onLevelSyncModeChange={setLevelSyncMode}
             onToggleCollapse={() => setActionCollapsed((v) => !v)}
             onCloseMobile={() => setMobileActionOpen(false)}
             onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
@@ -663,7 +808,7 @@ export function PersonalWorkspaceView() {
             onClick={() => openThumbTicket("BUY")}
             className="h-11 rounded-xl bg-long/20 hover:bg-long/30 border border-long/60 text-long flex flex-col items-center justify-center leading-tight"
           >
-            <span className="text-[11px] font-bold">🟢 BUY</span>
+            <span className="text-[11px] font-bold">🟢 BUY · {formatLotLabel(selectedSymbol, activeLot)}</span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
               {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
             </span>
@@ -675,7 +820,7 @@ export function PersonalWorkspaceView() {
             onClick={() => openThumbTicket("SELL")}
             className="h-11 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short flex flex-col items-center justify-center leading-tight"
           >
-            <span className="text-[11px] font-bold">🔴 SELL</span>
+            <span className="text-[11px] font-bold">🔴 SELL · {formatLotLabel(selectedSymbol, activeLot)}</span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
               {curBid !== undefined ? curBid.toFixed(dec) : "—"}
             </span>
@@ -738,7 +883,7 @@ export function PersonalWorkspaceView() {
         tab={drawer}
         initialTradesSubTab={drawerSubTab}
         onClose={() => setDrawer("none")}
-        state={state}
+        state={state ? { ...state, open_trades: liveOpenTrades } : null}
         signalData={signalData}
         testRunning={testRunning}
         showTestMarkers={showTestMarkers}
@@ -746,6 +891,7 @@ export function PersonalWorkspaceView() {
         onRunTest={() => void handleRunTest()}
         onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
         onCloseTrade={(id) => void handleCloseTrade(id)}
+        onBreakevenTrade={(id) => void handleBreakevenTrade(id)}
         onResetPaper={(newBal) => void handleResetPaper(newBal)}
         onAccountsChanged={() => void refreshState()}
       />

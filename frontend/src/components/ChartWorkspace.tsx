@@ -14,7 +14,9 @@ import {
   type Time,
 } from "lightweight-charts";
 import { Check, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
+import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
+import { getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 
@@ -55,6 +57,10 @@ export function ChartWorkspace() {
     timeframe,
     locale,
     liveTick,
+    execution,
+    selectedLotBySymbol,
+    setSelectedLot,
+    executeManualLotOrder,
     setTimeframe,
     overlays,
     toggleOverlay,
@@ -70,6 +76,10 @@ export function ChartWorkspace() {
       timeframe: s.timeframe,
       locale: s.locale,
       liveTick: s.latestTicks[s.selectedSymbol],
+      execution: s.execution,
+      selectedLotBySymbol: s.selectedLotBySymbol,
+      setSelectedLot: s.setSelectedLot,
+      executeManualLotOrder: s.executeManualLotOrder,
       setTimeframe: s.setTimeframe,
       overlays: s.overlays,
       toggleOverlay: s.toggleOverlay,
@@ -516,6 +526,28 @@ export function ChartWorkspace() {
       {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
       <div className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden">
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+        {/* Classic MT5 One-Click Chart Lot Bar */}
+        <div className="hidden sm:block">
+          <MT5LotQuickBar
+            symbol={selectedSymbol}
+            bid={tick?.bid}
+            ask={tick?.ask}
+            price={tick?.price}
+            decimals={dec}
+            lotSize={selectedLotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot}
+            balanceUsd={execution?.balance?.equity ?? 100}
+            usedMarginUsd={(execution?.open_positions ?? []).reduce((a, p) => a + (p.margin_used ?? 0), 0)}
+            cryptoLeverage={execution?.guardrails.max_leverage ?? 3}
+            mt5MarginLeverage={(execution?.guardrails.mt5_account_leverage ?? 200) as Mt5MarginLeverage}
+            stopLoss={sig?.stop_loss}
+            tp2Price={sig?.tp2}
+            aiBias={sig?.direction ?? null}
+            aiConfidencePct={sig?.confidence ?? null}
+            onLotChange={(nextLot) => setSelectedLot(selectedSymbol, nextLot)}
+            onExecuteSide={(side, lotVal) => void executeManualLotOrder(selectedSymbol, side, lotVal)}
+          />
+        </div>
         {!analysis && analysisError && (
           <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="w-10 h-10 rounded-full bg-short/15 border border-short/40 flex items-center justify-center">

@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { ChevronUp, Play } from "lucide-react";
+import { useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
+import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
 import type {
   PersonalChartMarker,
   PersonalTestRun,
@@ -16,19 +19,24 @@ export function PersonalBottomDock({
   latestTest,
   testRunning,
   showTestMarkers,
+  liveTrendBySymbol = {},
   onToggleTestMarkers,
   onRunTest,
   onCloseTrade,
+  onBreakevenTrade,
 }: {
   openTrades: PersonalTrade[];
   markers: PersonalChartMarker[];
   latestTest: PersonalTestRun | null;
   testRunning: boolean;
   showTestMarkers: boolean;
+  liveTrendBySymbol?: Record<string, string | null>;
   onToggleTestMarkers: () => void;
   onRunTest: () => void;
   onCloseTrade: (id: string) => void;
+  onBreakevenTrade?: (id: string) => void;
 }) {
+  const [sizeMode] = useSizeDisplayMode();
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<BottomTab>("open");
 
@@ -95,38 +103,70 @@ export function PersonalBottomDock({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {openTrades.map((t) => (
+                  {openTrades.map((t) => {
+                    const distress = evaluateOpenPositionDistress({
+                      direction: t.direction,
+                      entryPrice: t.entry_price,
+                      currentPrice: t.current_price,
+                      stopLoss: t.stop_loss,
+                      initialStopLoss: t.initial_stop_loss,
+                      bestPrice: t.best_price,
+                      breakevenArmed: t.breakeven_armed,
+                      liveTrendOrSignalDir: liveTrendBySymbol[t.symbol] ?? null,
+                    });
+                    const sizeText = formatSizeByDisplayMode(
+                      t.symbol,
+                      t.lot_size ?? t.quantity,
+                      t.notional_size ?? t.entry_price,
+                      sizeMode,
+                      Boolean(t.notional_size)
+                    );
+                    return (
                     <div
                       key={t.id}
-                      className="px-3 py-2 rounded-lg bg-[#0F141C] border border-[#1E2636] flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"
+                      className="px-3 py-2 rounded-lg bg-[#0F141C] border border-[#1E2636] space-y-1 font-mono text-[11px]"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-ink">{t.symbol}</span>
-                        <span className={t.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                          {t.direction}
-                        </span>
-                        <span className="text-muted">{Math.round(t.leverage)}x · {t.broker}</span>
-                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-ink">{t.symbol}</span>
+                          <span className={t.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                            {t.direction}
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded bg-[#141C28] border border-gold/40 text-[10px] text-gold font-bold">
+                            {sizeText}
+                          </span>
+                          <span className="text-muted">
+                            {t.broker_leverage_ratio || `${Math.round(t.leverage)}x`} · {t.broker}
+                          </span>
+                        </div>
 
-                      <div className="text-muted">
-                        Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}
-                      </div>
+                        <div className="text-muted">
+                          Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}
+                        </div>
 
-                      <div className="flex items-center gap-2.5 ml-auto">
-                        <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                          {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
-                          %{t.roe_pct.toFixed(1)})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onCloseTrade(t.id)}
-                          className="h-6 px-2 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-short font-sans text-[10px]"
-                        >
-                          1-Tık Kapat
-                        </button>
+                        <div className="flex items-center gap-2.5 ml-auto">
+                          <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
+                            {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
+                            %{t.roe_pct.toFixed(1)})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onCloseTrade(t.id)}
+                            className="h-6 px-2 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-short font-sans text-[10px]"
+                          >
+                            1-Tık Kapat
+                          </button>
+                        </div>
                       </div>
+                      <OpenPositionDistressBadge
+                        distress={distress}
+                        onMoveBreakeven={
+                          onBreakevenTrade ? () => onBreakevenTrade(t.id) : undefined
+                        }
+                      />
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </>

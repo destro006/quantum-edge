@@ -108,13 +108,10 @@ def resolve_live_atr(symbol: str, period: int = 14) -> float | None:
 
 
 def compute_pnl_raw(symbol: str, direction: str, qty: float, entry: float, price: float) -> float:
-    spec = get_instrument(symbol)
+    from app.market.lots import usd_per_price_unit_per_lot
+
     diff = (price - entry) if direction == "BUY" else (entry - price)
-    if spec.asset_class == "CRYPTO":
-        return diff * qty
-    if spec.symbol.endswith("JPY"):
-        return (diff / max(price, 1.0)) * spec.contract_size * qty
-    return diff * spec.contract_size * qty
+    return diff * usd_per_price_unit_per_lot(symbol, price) * qty
 
 
 def schedule_lifecycle_whatsapp(symbol: str, message: str, event_id: str | None = None) -> None:
@@ -176,13 +173,70 @@ class PaperBroker:
         db_key = settings.database_path
         if self._bal_cache is not None and self._bal_cache_db == db_key:
             return dict(self._bal_cache)
+        default_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
         bal = await get_setting(
             "paper_balance",
-            {"equity": 100000.0, "starting_equity": 100000.0, "daily_pnl": 0.0},
+            {"equity": default_bal, "starting_equity": default_bal, "daily_pnl": 0.0},
         )
         self._bal_cache_db = db_key
         self._bal_cache = dict(bal)
         return dict(bal)
+
+    async def reset_paper_account(self, new_balance_usd: float | None = None) -> dict[str, float]:
+        """Purge PAPER demo trades and reset simulated equity cleanly (default $100.00)."""
+        default_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
+        clean_bal = round(max(10.0, min(1000000.0, float(new_balance_usd if new_balance_usd is not None else default_bal))), 2)
+        conn = await get_db()
+        try:
+            await conn.execute("DELETE FROM trades WHERE UPPER(broker) LIKE 'PAPER%'")
+            await conn.commit()
+        finally:
+            await conn.close()
+        bal = {"equity": clean_bal, "starting_equity": clean_bal, "daily_pnl": 0.0}
+        await set_setting("paper_balance", bal)
+        self._invalidate_caches()
+        await self.sync_open_forward_count()
+        return dict(bal)
+
+    async def move_stop_to_breakeven(self, position_id: str) -> TradePosition | None:
+        """1-tap distress protection: move open position stop-loss to fee-plus breakeven (or entry)."""
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT * FROM trades WHERE id = ? AND status = 'OPEN'", (position_id,))
+            row = await cur.fetchone()
+            if not row:
+                return None
+            spec = get_instrument(str(row["symbol"]))
+            d = str(row["direction"]).upper()
+            entry = float(row["entry_price"])
+            cur_px = float(row["current_price"])
+            try:
+                from app.market.feed import market_feed
+
+                live_tk = await market_feed.get_latest_tick(spec.symbol)
+                if live_tk and live_tk.price > 0:
+                    cur_px = float(live_tk.price)
+            except Exception:
+                pass
+            cur_sl = float(row["stop_loss"])
+            init_sl = float(row["initial_stop_loss"] or cur_sl)
+            be_lock = breakeven_lock_price(d, entry, init_sl, spec.decimals)
+            if d == "BUY":
+                target_sl = be_lock if cur_px > be_lock + spec.pip_size else round(entry, spec.decimals)
+                new_sl = round(max(cur_sl, min(target_sl, cur_px - spec.pip_size)), spec.decimals)
+            else:
+                target_sl = be_lock if cur_px < be_lock - spec.pip_size else round(entry, spec.decimals)
+                new_sl = round(min(cur_sl, max(target_sl, cur_px + spec.pip_size)), spec.decimals)
+            await conn.execute(
+                "UPDATE trades SET stop_loss = ?, breakeven_armed = 1 WHERE id = ?",
+                (new_sl, position_id),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+        self._invalidate_caches()
+        open_pos = await self.list_positions(status="OPEN")
+        return next((p for p in open_pos if p.id == position_id), None)
 
     async def sync_open_forward_count(self) -> int:
         open_pos = await self.list_positions(status="OPEN")
@@ -321,7 +375,7 @@ class PaperBroker:
             return [p.model_copy() for p in self._open_cache]
         conn = await get_db()
         try:
-            if status:
+            if status and status.upper() != "ALL":
                 cur = await conn.execute(
                     "SELECT * FROM trades WHERE status = ? ORDER BY opened_at DESC", (status,)
                 )
@@ -381,6 +435,16 @@ class PaperBroker:
                         entry_snapshot_json=(
                             str(r["entry_snapshot_json"] or "{}") if "entry_snapshot_json" in keys else "{}"
                         ),
+                        lot_size=(
+                            float(r["lot_size"])
+                            if "lot_size" in keys and r["lot_size"] and float(r["lot_size"]) > 0
+                            else float(r["quantity"])
+                        ),
+                        contract_size=(
+                            float(r["contract_size"])
+                            if "contract_size" in keys and r["contract_size"] and float(r["contract_size"]) > 0
+                            else get_instrument(r["symbol"]).contract_size
+                        ),
                     )
                 )
             if status == "OPEN":
@@ -391,13 +455,9 @@ class PaperBroker:
             await conn.close()
 
     def _compute_pnl(self, symbol: str, direction: str, qty: float, entry: float, price: float) -> float:
-        spec = get_instrument(symbol)
-        diff = (price - entry) if direction == "BUY" else (entry - price)
-        if spec.asset_class == "CRYPTO":
-            return round(diff * qty, 2)
-        if spec.symbol.endswith("JPY"):
-            return round((diff / max(price, 1.0)) * spec.contract_size * qty, 2)
-        return round(diff * spec.contract_size * qty, 2)
+        from app.market.lots import compute_lot_pnl_usd
+
+        return compute_lot_pnl_usd(symbol, direction, qty, entry, price)
 
     async def open_order(
         self,
@@ -506,30 +566,39 @@ class PaperBroker:
         entry = round(req.entry_price or fill_price, spec.decimals) if eff_broker != "PAPER" else fill_price
 
         is_manual_override = req.leverage is not None and not is_auto and not in_live_ramp
-        eff_risk_pct = min(guardrails.max_risk_per_trade_pct, 0.50) if (in_live_ramp or not scorecard_approved) else guardrails.max_risk_per_trade_pct
+        base_risk = float(req.risk_pct) if (req.risk_pct is not None and not is_auto) else guardrails.max_risk_per_trade_pct
+        eff_risk_pct = min(base_risk, 0.50) if (in_live_ramp or (is_auto and not scorecard_approved)) else base_risk
         eff_max_lev = guardrails.max_leverage if is_manual_override else (
             min(guardrails.max_leverage, 5) if (in_live_ramp or not scorecard_approved) else guardrails.max_leverage
         )
 
-        qty = (
-            float(req.quantity_override)
-            if req.quantity_override is not None and req.quantity_override > 0
-            else calculate_position_size(
+        from app.market.lots import get_lot_meta, normalize_lot
+
+        lot_meta = get_lot_meta(spec.symbol)
+        if req.lot_size is not None and req.lot_size > 0:
+            qty = normalize_lot(spec.symbol, float(req.lot_size), allow_micro_sim=(eff_broker == "PAPER"))
+        elif req.quantity_override is not None and req.quantity_override > 0:
+            qty = float(req.quantity_override)
+        else:
+            qty = calculate_position_size(
                 symbol=spec.symbol,
                 equity=balance["equity"],
                 risk_pct=eff_risk_pct,
                 entry_price=entry,
                 stop_loss=req.stop_loss,
             )
-        )
 
         risk = abs(entry - req.stop_loss)
         tp2 = req.tp2 or (round(entry + risk * 2.5, spec.decimals) if req.direction == "BUY" else round(entry - risk * 2.5, spec.decimals))
         tp3 = req.tp3 or (round(entry + risk * 4.0, spec.decimals) if req.direction == "BUY" else round(entry - risk * 4.0, spec.decimals))
         initial_pnl = self._compute_pnl(spec.symbol, req.direction, qty, entry, live_price)
 
-        if req.leverage is not None:
-            chosen_lev: int | None = min(int(req.leverage), eff_max_lev)
+        eff_mt5_lev = guardrails.mt5_account_leverage
+        if req.leverage is not None and spec.asset_class != "CRYPTO" and int(req.leverage) in (100, 200, 500):
+            eff_mt5_lev = int(req.leverage)  # type: ignore[assignment]
+            chosen_lev: int | None = None
+        elif req.leverage is not None:
+            chosen_lev = min(int(req.leverage), eff_max_lev)
         elif not is_auto and guardrails.default_leverage_mode != "AUTO":
             chosen_lev = min(int(guardrails.default_leverage_mode), eff_max_lev)
         else:
@@ -545,8 +614,10 @@ class PaperBroker:
             pnl=initial_pnl,
             max_leverage=eff_max_lev,
             requested_leverage=chosen_lev,
-            broker_account_leverage=guardrails.mt5_account_leverage,
+            broker_account_leverage=eff_mt5_lev,
             enforce_safe_buffer=(chosen_lev is None or is_auto),
+            use_mt5_margin_leverage=True,
+            account_equity_usd=balance["equity"],
         )
 
         # Log real measured execution latency and expected-vs-actual slippage into RealCostModel
@@ -653,6 +724,8 @@ class PaperBroker:
             mfe_r=0.0,
             mae_r=0.0,
             entry_snapshot_json=snap_json,
+            lot_size=qty,
+            contract_size=lot_meta.contract_size,
         )
 
         conn = await get_db()
@@ -664,8 +737,8 @@ class PaperBroker:
                     stop_loss, tp1, tp2, tp3, unrealized_pnl, realized_pnl, status, close_reason, opened_at, closed_at,
                     leverage, effective_leverage, broker_leverage_ratio, margin_used, notional_size, liquidation_price, roe_pct,
                     account_id, initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
-                    mfe_r, mae_r, entry_snapshot_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    mfe_r, mae_r, entry_snapshot_json, lot_size, contract_size
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pos.id,
@@ -702,6 +775,8 @@ class PaperBroker:
                     pos.mfe_r,
                     pos.mae_r,
                     pos.entry_snapshot_json,
+                    pos.lot_size,
+                    pos.contract_size,
                 ),
             )
             await conn.commit()

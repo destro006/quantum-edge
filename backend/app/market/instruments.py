@@ -174,7 +174,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {
         contract_size=100000.0,
         max_spread_pips=2.4,
     ),
-    # --- Indices ---
+    # --- Indices (Canonical MT5 CFD 1.00 Lot = 1 contract, min_lot = 0.01, step = 0.01) ---
     "NAS100": InstrumentSpec(
         symbol="NAS100",
         display_name="Nasdaq 100 E-Mini",
@@ -183,7 +183,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {
         engine_label="Institutional SMC / ICT + Macro",
         decimals=2,
         pip_size=1.0,
-        contract_size=20.0,
+        contract_size=1.0,
         max_spread_pips=3.5,
     ),
     "US30": InstrumentSpec(
@@ -194,7 +194,7 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {
         engine_label="Institutional SMC / ICT + Macro",
         decimals=2,
         pip_size=1.0,
-        contract_size=5.0,
+        contract_size=1.0,
         max_spread_pips=4.5,
     ),
 }

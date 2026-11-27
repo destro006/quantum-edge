@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { api, setApiLocale } from "@/lib/api";
 import { playSignalChime } from "@/lib/audioChime";
 import { DEFAULT_LOCALE, formatDirection, type Locale } from "@/lib/i18n";
+import { formatLotLabel, getLotSpec, normalizeLot } from "@/lib/lots";
 import type { LeverageChoice } from "@/components/LeverageBadge";
 import type {
   AlphaFilterConfig,
@@ -118,6 +119,7 @@ interface TerminalState {
   locale: Locale;
   veteranLocale: Locale;
   selectedLeverage: LeverageChoice;
+  selectedLotBySymbol: Record<string, number>;
   receiptDrawerOpen: boolean;
   overlays: OverlayToggles;
   toast: { message: string; tone: "ok" | "err" | "warn" } | null;
@@ -162,6 +164,8 @@ interface TerminalState {
   restoreBrainJson: (payload: Record<string, unknown>) => Promise<void>;
   setVeteranLocale: (loc: "tr" | "en") => void;
   setSelectedLeverage: (lev: LeverageChoice) => void;
+  setSelectedLot: (symbol: string, lot: number) => void;
+  getSelectedLot: (symbol: string) => number;
   setReceiptDrawerOpen: (open: boolean) => void;
   runVeteranAudit: (symbol?: string, style?: string) => Promise<void>;
   runBlindScalpReplay: () => Promise<void>;
@@ -172,7 +176,10 @@ interface TerminalState {
   fetchDeliveries: () => Promise<void>;
   fetchExecution: () => Promise<void>;
   updateGuardrails: (cfg: GuardrailsConfig) => Promise<void>;
-  executeSignalOrder: (sig: SignalRecord, leverageOverride?: LeverageChoice) => Promise<void>;
+  executeSignalOrder: (sig: SignalRecord, leverageOverride?: LeverageChoice, lotSizeOverride?: number) => Promise<void>;
+  executeManualLotOrder: (symbol: string, direction: "BUY" | "SELL", lotSize: number) => Promise<void>;
+  movePositionBreakeven: (id: string) => Promise<void>;
+  resetPaperAccount: (newBalanceUsd?: number) => Promise<void>;
   closePosition: (id: string) => Promise<void>;
   closeAllPositions: () => Promise<void>;
   dispatchSignalWhatsApp: (signalId: string) => Promise<void>;
@@ -249,6 +256,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   locale: DEFAULT_LOCALE,
   veteranLocale: DEFAULT_LOCALE,
   selectedLeverage: "AUTO",
+  selectedLotBySymbol: {},
   receiptDrawerOpen: false,
   overlays: {
     emaRibbon: true,
@@ -552,7 +560,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 
-  executeSignalOrder: async (sig, leverageOverride) => {
+  executeSignalOrder: async (sig, leverageOverride, lotSizeOverride) => {
     if (!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED") {
       get().showToast(
         sig.block_reason || "Onaysız veya engellenmiş sinyal ile işleme girilemez",
@@ -562,6 +570,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
     const chosen = leverageOverride ?? get().selectedLeverage;
     const levPayload = chosen === "AUTO" ? null : chosen;
+    const lotVal = lotSizeOverride ?? get().selectedLotBySymbol[sig.symbol];
     try {
       const pos = await api.post<TradePosition>("/api/execution/order", {
         symbol: sig.symbol,
@@ -573,11 +582,88 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         tp3: sig.tp3,
         signal_id: sig.id,
         leverage: levPayload,
+        ...(lotVal && lotVal > 0 ? { lot_size: lotVal } : {}),
       });
       await get().fetchExecution();
-      const levStr = pos.leverage ? `${Math.round(pos.leverage)}x` : "";
+      const lotStr = formatLotLabel(sig.symbol, pos.lot_size ?? pos.quantity);
+      const levStr = pos.broker_leverage_ratio || (pos.leverage ? `${Math.round(pos.leverage)}x` : "");
       get().showToast(
-        `${sig.symbol} ${formatDirection(sig.direction, get().locale)} ${levStr} işleme girildi (%${sig.confidence})`,
+        `${sig.symbol} ${formatDirection(sig.direction, get().locale)} ${lotStr} (${levStr}) işleme girildi (%${sig.confidence})`,
+        "ok"
+      );
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  executeManualLotOrder: async (symbol, direction, lotSize) => {
+    const cleanLot = normalizeLot(symbol, lotSize, true);
+    const liveTk = get().latestTicks[symbol];
+    const sig = get().analysis?.symbol === symbol ? get().analysis?.signal : null;
+    const rawPx =
+      (direction === "BUY" ? liveTk?.ask : liveTk?.bid) ??
+      liveTk?.price ??
+      (sig ? (sig.entry_low + sig.entry_high) / 2 : 0);
+    if (!rawPx || rawPx <= 0) {
+      get().showToast("Canlı fiyat bekleniyor, lütfen birkaç saniye sonra tekrar deneyin", "warn");
+      return;
+    }
+    const inst = get().instruments.find((i) => i.symbol === symbol);
+    const dec = inst?.decimals ?? 2;
+    const dist =
+      sig && sig.stop_loss > 0
+        ? Math.max(Math.abs(((sig.entry_low + sig.entry_high) / 2) - sig.stop_loss), rawPx * 0.0018)
+        : rawPx * 0.0025;
+    const entry = Number(rawPx.toFixed(dec));
+    const sl = Number((direction === "BUY" ? entry - dist : entry + dist).toFixed(dec));
+    const tp1 = Number((direction === "BUY" ? entry + dist * 1.65 : entry - dist * 1.65).toFixed(dec));
+    const tp2 = Number((direction === "BUY" ? entry + dist * 2.6 : entry - dist * 2.6).toFixed(dec));
+    const tp3 = Number((direction === "BUY" ? entry + dist * 3.5 : entry - dist * 3.5).toFixed(dec));
+    const chosen = get().selectedLeverage;
+    const levPayload = chosen === "AUTO" ? null : chosen;
+    try {
+      const pos = await api.post<TradePosition>("/api/execution/order", {
+        symbol,
+        direction,
+        entry_price: entry,
+        stop_loss: sl,
+        tp1,
+        tp2,
+        tp3,
+        lot_size: cleanLot,
+        leverage: levPayload,
+      });
+      await get().fetchExecution();
+      get().showToast(
+        `${symbol} ${formatDirection(direction, get().locale)} ${formatLotLabel(symbol, pos.lot_size ?? cleanLot)} @ ${pos.entry_price} açıldı`,
+        "ok"
+      );
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  movePositionBreakeven: async (id) => {
+    try {
+      await api.post(`/api/execution/positions/${id}/breakeven`);
+      await get().fetchExecution();
+      get().showToast("Stop seviyesi başabaşa (Giriş) çekildi 🛡️", "ok");
+    } catch (err) {
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  resetPaperAccount: async (newBalanceUsd) => {
+    try {
+      const nextExec = await api.post<ExecutionStateResponse>(
+        "/api/execution/paper-reset",
+        newBalanceUsd !== undefined ? { new_balance_usd: newBalanceUsd } : {}
+      );
+      set({
+        execution: { ...nextExec, guardrails: normalizeGuardrails(nextExec.guardrails) },
+      });
+      get().showToast(
+        `Simülasyon bakiyesi $${(nextExec.balance.starting_equity ?? newBalanceUsd ?? 100).toFixed(2)} seviyesine sıfırlandı`,
         "ok"
       );
     } catch (err) {
@@ -816,7 +902,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     try {
       const simState = await api.post<SimStateResponse>("/api/sim/manual/reset");
       set({ simState, simReceivedAt: Date.now() });
-      get().showToast("Manuel simülasyon cüzdanı $100,000 seviyesine sıfırlandı", "warn");
+      get().showToast("Manuel simülasyon cüzdanı $100.00 seviyesine sıfırlandı", "warn");
     } catch (err) {
       get().showToast((err as Error).message, "err");
     }
@@ -898,6 +984,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   },
   setVeteranLocale: (veteranLocale) => void get().setLocale(veteranLocale),
   setSelectedLeverage: (selectedLeverage) => set({ selectedLeverage }),
+  setSelectedLot: (symbol, lot) =>
+    set((s) => ({
+      selectedLotBySymbol: {
+        ...s.selectedLotBySymbol,
+        [symbol]: normalizeLot(symbol, lot, true),
+      },
+    })),
+  getSelectedLot: (symbol) => {
+    const saved = get().selectedLotBySymbol[symbol];
+    if (saved && saved > 0) return saved;
+    return getLotSpec(symbol).minLot;
+  },
   setReceiptDrawerOpen: (receiptDrawerOpen) => set({ receiptDrawerOpen }),
 
   runVeteranAudit: async (symbol, style) => {

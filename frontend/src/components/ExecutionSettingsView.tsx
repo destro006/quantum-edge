@@ -177,7 +177,7 @@ export function ExecutionSettingsView() {
                   }
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                 >
-                  <option value="PAPER">{isTr ? "Simülasyon ($100k)" : "PAPER ($100k Sim)"}</option>
+                  <option value="PAPER">{isTr ? "Simülasyon ($100 Standart)" : "PAPER ($100 Sim)"}</option>
                   <option value="CCXT">CCXT (Binance/Bybit)</option>
                   <option value="XM_MT5">{isTr ? "XM MetaTrader 5 (Canlı)" : "XM MetaTrader 5"}</option>
                 </select>
@@ -297,7 +297,7 @@ export function ExecutionSettingsView() {
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "XM MT5 Hesap Kaldıracı" : "XM MT5 Account Leverage"}</span>
                 <select
-                  value={guard.mt5_account_leverage ?? 500}
+                  value={guard.mt5_account_leverage ?? 200}
                   onChange={(e) =>
                     setGuard({
                       ...guard,

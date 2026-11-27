@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { formatAssetClass, formatDirection, formatTrendRegime } from "@/lib/i18n";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { formatLotLabel, getLotSpec } from "@/lib/lots";
 import type {
   AlphaFilterConfig,
   AlphaOpportunity,
@@ -126,6 +127,8 @@ export function AlphaScannerView() {
     alphaData,
     loadingAlpha,
     locale,
+    selectedLotBySymbol,
+    setSelectedLot,
     updateAlphaFilter,
     scanAlphaNow,
     inspectOpportunity,
@@ -542,8 +545,42 @@ export function AlphaScannerView() {
                     </div>
                   </div>
 
-                  {/* Instant Action Buttons */}
-                  <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  {/* Inline MT5 Lot Selector + Instant Action Buttons */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-canvas border border-hairline font-mono text-[11px]">
+                      <span className="text-muted text-[10px]">MT5 Lot:</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot;
+                            setSelectedLot(opp.symbol, cur - getLotSpec(opp.symbol).step);
+                          }}
+                          className="w-5 h-5 rounded bg-elevated border border-hairline text-short font-bold"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          step={getLotSpec(opp.symbol).microStep}
+                          min={getLotSpec(opp.symbol).microMinLot}
+                          value={selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot}
+                          onChange={(e) => setSelectedLot(opp.symbol, Number(e.target.value) || getLotSpec(opp.symbol).minLot)}
+                          className="w-16 h-5 px-1 rounded bg-panel border border-gold/45 text-gold font-bold text-center text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot;
+                            setSelectedLot(opp.symbol, cur + getLotSpec(opp.symbol).step);
+                          }}
+                          className="w-5 h-5 rounded bg-elevated border border-hairline text-long font-bold"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
                     <button
                       onClick={() => void inspectOpportunity(opp.symbol, opp.timeframe)}
                       className="h-8 px-2 rounded bg-elevated hover:bg-hairline border border-hairline text-ink text-[11px] font-medium flex items-center justify-center gap-1"
@@ -559,7 +596,13 @@ export function AlphaScannerView() {
                       <span>WhatsApp</span>
                     </button>
                     <button
-                      onClick={() => void executeSignalOrder(opp.signal)}
+                      onClick={() =>
+                        void executeSignalOrder(
+                          opp.signal,
+                          undefined,
+                          selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot
+                        )
+                      }
                       disabled={
                         !opp.signal?.can_execute ||
                         opp.signal?.direction === "NEUTRAL" ||
@@ -569,8 +612,9 @@ export function AlphaScannerView() {
                       className="h-8 px-2 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>{isTr ? "İşleme Gir" : "Execute"}</span>
+                      <span>{formatLotLabel(opp.symbol, selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot)}</span>
                     </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -884,17 +928,24 @@ export function AlphaScannerView() {
                         <Send className="w-3 h-3" />
                       </button>
                       <button
-                        onClick={() => void executeSignalOrder(opp.signal)}
+                        onClick={() =>
+                          void executeSignalOrder(
+                            opp.signal,
+                            undefined,
+                            selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot
+                          )
+                        }
                         disabled={
                           !opp.signal?.can_execute ||
                           opp.signal?.direction === "NEUTRAL" ||
                           opp.signal?.status === "BLOCKED" ||
                           opp.direction === "NEUTRAL"
                         }
-                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="px-2 py-1 rounded bg-elevated hover:bg-long/20 border border-hairline text-long font-mono text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                         title={isTr ? "İşleme Gir" : "Quick Execute"}
                       >
                         <Play className="w-3 h-3" />
+                        <span>{formatLotLabel(opp.symbol, selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot)}</span>
                       </button>
                     </div>
                   </td>

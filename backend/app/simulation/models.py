@@ -127,13 +127,13 @@ class EquityPoint(BaseModel):
 
 class SimBook(BaseModel):
     name: BookName
-    starting_equity: float = 100000.0
-    balance: float = 100000.0
+    starting_equity: float = 100.0
+    balance: float = 100.0
     positions: list[SimPosition] = Field(default_factory=list)
     closed: list[SimPosition] = Field(default_factory=list)
     events: list[SimEvent] = Field(default_factory=list)
     equity_curve: list[EquityPoint] = Field(default_factory=list)
-    peak_equity: float = 100000.0
+    peak_equity: float = 100.0
     max_drawdown_pct: float = 0.0
     last_curve_ts: float = 0.0
     total_entries: int = 0

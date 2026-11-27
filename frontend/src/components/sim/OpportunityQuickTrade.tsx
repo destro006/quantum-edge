@@ -6,6 +6,7 @@ import { ArrowDownRight, ArrowUpRight, Zap } from "lucide-react";
 import type { SimOpportunity } from "@/lib/types";
 import { fmtPx, newsLabelText, newsToneClass, sideLabel } from "@/lib/format";
 import { formatDirection, type Locale } from "@/lib/i18n";
+import { formatLotLabel, getLotSpec } from "@/lib/lots";
 import { LeverageBadge, LeverageSelector, type LeverageChoice } from "@/components/LeverageBadge";
 import { useCanHover } from "@/components/sim/useCanHover";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -254,7 +255,7 @@ function FloatingTradePopover({
 }
 
 export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, onQuickEnter }: QuickTradeProps) {
-  const { locale, selectedLeverage, setSelectedLeverage, execution } = useTerminalStore();
+  const { locale, selectedLeverage, setSelectedLeverage, selectedLotBySymbol, execution } = useTerminalStore();
   const isTr = locale === "tr";
   const maxLev = execution?.guardrails.max_leverage ?? 20;
   const canHover = useCanHover();
@@ -335,6 +336,9 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-mono text-xs font-bold text-ink">{opp.symbol}</span>
                     <DirectionBadge direction={opp.direction} locale={locale} />
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#141C28] border border-gold/40 text-gold font-semibold">
+                      {formatLotLabel(opp.symbol, selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot)}
+                    </span>
                     {opp.passes_filter && (
                       <span className="hidden sm:inline text-[10px] px-1 rounded bg-gold/15 text-gold">
                         {isTr ? "Onaylı" : "Alpha pass"}

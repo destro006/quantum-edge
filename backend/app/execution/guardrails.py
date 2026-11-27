@@ -224,21 +224,15 @@ def calculate_position_size(
     entry_price: float,
     stop_loss: float,
 ) -> float:
-    """Compute risk-calibrated units/lots from account equity and SL distance."""
-    spec = get_instrument(symbol)
-    risk_usd = equity * (risk_pct / 100.0)
-    sl_dist = max(abs(entry_price - stop_loss), spec.pip_size)
+    """Compute risk-calibrated MT5 lots / coin units from account equity and SL distance."""
+    from app.market.lots import risk_usd_to_lot
 
-    if spec.asset_class == "CRYPTO":
-        qty = risk_usd / sl_dist
-        return round(max(0.001, qty), 4)
-
-    # Forex / Metals: convert to standard lots cleanly
-    if spec.symbol.endswith("JPY"):
-        pip_value_per_lot = (spec.pip_size / max(entry_price, 1.0)) * spec.contract_size
-    else:
-        pip_value_per_lot = spec.pip_size * spec.contract_size
-
-    sl_pips = max(1.0, sl_dist / spec.pip_size)
-    lots = risk_usd / max(sl_pips * pip_value_per_lot, 1e-6)
-    return round(max(0.01, min(10.0, lots)), 2)
+    risk_usd = max(0.05, float(equity) * (float(risk_pct) / 100.0))
+    return risk_usd_to_lot(
+        symbol=symbol,
+        risk_usd=risk_usd,
+        entry_price=entry_price,
+        stop_loss=stop_loss,
+        equity_usd=equity,
+        allow_micro_sim=True,
+    )

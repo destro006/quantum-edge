@@ -52,22 +52,14 @@ class PositionLeverageTelemetry(BaseModel):
 
 def compute_roe_pct(pnl: float, margin_used: float) -> float:
     """Compute Return on Margin / Equity (%) cleanly."""
-    return round((float(pnl) / max(float(margin_used), 1.0)) * 100.0, 2)
+    return round((float(pnl) / max(float(margin_used), 0.05)) * 100.0, 2)
 
 
 def compute_notional_usd(spec: InstrumentSpec, qty: float, entry_price: float) -> float:
     """Estimate USD notional position size across Crypto Futures, Forex, Gold, and Indices."""
-    q = max(float(qty), 0.0)
-    px = max(float(entry_price), 1e-9)
-    if spec.asset_class == "CRYPTO":
-        return q * px
-    if spec.asset_class == "FOREX":
-        if spec.symbol.startswith("USD"):
-            return q * spec.contract_size
-        if spec.symbol.endswith("JPY"):
-            return q * spec.contract_size * (px / 150.0)
-        return q * spec.contract_size * px
-    return q * spec.contract_size * px
+    from app.market.lots import lot_to_notional_usd
+
+    return lot_to_notional_usd(spec.symbol, max(float(qty), 0.0), max(float(entry_price), 1e-9))
 
 
 def _risk_tier(leverage: float) -> Literal["LOW", "MEDIUM", "HIGH"]:
@@ -177,8 +169,16 @@ def compute_position_telemetry(
     requested_leverage: int | None = None,
     broker_account_leverage: int | None = None,
     enforce_safe_buffer: bool = False,
+    use_mt5_margin_leverage: bool = False,
+    account_equity_usd: float | None = None,
 ) -> PositionLeverageTelemetry:
     """Compute full notional size, margin used, liquidation price, effective leverage & ROE %."""
+    req_safe_lev = requested_leverage if (requested_leverage is None or requested_leverage <= 50) else None
+    eff_mt5_acct = (
+        int(requested_leverage)
+        if (requested_leverage is not None and requested_leverage >= 50 and spec.asset_class != "CRYPTO")
+        else broker_account_leverage
+    )
     plan = compute_safe_leverage(
         spec=spec,
         direction=direction,
@@ -186,12 +186,55 @@ def compute_position_telemetry(
         stop_loss=stop_loss,
         tp2=tp2,
         max_leverage=max_leverage,
-        requested_leverage=requested_leverage,
-        broker_account_leverage=broker_account_leverage,
+        requested_leverage=req_safe_lev,
+        broker_account_leverage=eff_mt5_acct,
         enforce_safe_buffer=enforce_safe_buffer,
     )
     notional = round(compute_notional_usd(spec, qty, entry_price), 2)
-    margin_used = round(max(1.0, notional / max(plan.leverage, 1)), 2)
+
+    if use_mt5_margin_leverage and spec.asset_class != "CRYPTO":
+        from app.market.lots import (
+            DEFAULT_MT5_MARGIN_LEVERAGE,
+            compute_margin_liquidation_price,
+            margin_required_usd,
+        )
+
+        mt5_lev = int(eff_mt5_acct if eff_mt5_acct in (100, 200, 500) else DEFAULT_MT5_MARGIN_LEVERAGE)
+        margin_used = margin_required_usd(
+            spec.symbol,
+            qty,
+            entry_price,
+            mt5_account_leverage=mt5_lev,
+        )
+        effective_lev = round(notional / max(margin_used, 0.05), 1) if margin_used > 0 else float(mt5_lev)
+        liq_px = compute_margin_liquidation_price(
+            spec.symbol,
+            direction,
+            entry_price,
+            qty,
+            margin_used,
+            account_equity_usd=account_equity_usd,
+        )
+        sl_dist = max(abs(float(entry_price) - float(stop_loss)), spec.pip_size)
+        buf_ratio = round(abs(float(entry_price) - liq_px) / max(sl_dist, 1e-9), 2)
+        sl_wrong = (direction == "BUY" and liq_px >= float(stop_loss)) or (
+            direction == "SELL" and liq_px <= float(stop_loss)
+        )
+        roe_pct = compute_roe_pct(pnl, margin_used)
+        return PositionLeverageTelemetry(
+            leverage=float(plan.leverage),
+            effective_leverage=effective_lev,
+            broker_leverage_ratio=f"1:{mt5_lev}",
+            notional_size=notional,
+            margin_used=margin_used,
+            liquidation_price=liq_px,
+            roe_pct=roe_pct,
+            safety_buffer_ratio=buf_ratio,
+            liquidation_safe=(not sl_wrong) and buf_ratio >= 1.2,
+        )
+
+    min_margin_floor = 0.05 if use_mt5_margin_leverage else 1.0
+    margin_used = round(max(min_margin_floor, notional / max(plan.leverage, 1)), 2)
     effective_lev = round(notional / margin_used, 1) if margin_used > 0 else float(plan.leverage)
     roe_pct = compute_roe_pct(pnl, margin_used)
 

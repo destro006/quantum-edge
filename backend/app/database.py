@@ -134,7 +134,9 @@ async def init_db() -> None:
                 best_price REAL NOT NULL DEFAULT 0.0,
                 mfe_r REAL NOT NULL DEFAULT 0.0,
                 mae_r REAL NOT NULL DEFAULT 0.0,
-                entry_snapshot_json TEXT NOT NULL DEFAULT '{}'
+                entry_snapshot_json TEXT NOT NULL DEFAULT '{}',
+                lot_size REAL NOT NULL DEFAULT 0.0,
+                contract_size REAL NOT NULL DEFAULT 1.0
             );
 
             CREATE TABLE IF NOT EXISTS runtime_settings (
@@ -164,13 +166,15 @@ async def init_db() -> None:
             "mfe_r": "REAL NOT NULL DEFAULT 0.0",
             "mae_r": "REAL NOT NULL DEFAULT 0.0",
             "entry_snapshot_json": "TEXT NOT NULL DEFAULT '{}'",
+            "lot_size": "REAL NOT NULL DEFAULT 0.0",
+            "contract_size": "REAL NOT NULL DEFAULT 1.0",
         }
         for col_name, col_def in trade_migrations.items():
             if col_name not in existing_cols:
                 await conn.execute(f"ALTER TABLE trades ADD COLUMN {col_name} {col_def}")
 
-        # Idempotent backfill for TP1 scale-out state on legacy rows
-        # (initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry_price)
+        # Idempotent backfill for TP1 scale-out & lot_size state on legacy rows
+        # (initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry_price, lot_size <- quantity)
         await conn.execute(
             "UPDATE trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0"
         )
@@ -179,6 +183,9 @@ async def init_db() -> None:
         )
         await conn.execute(
             "UPDATE trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0"
+        )
+        await conn.execute(
+            "UPDATE trades SET lot_size = quantity WHERE lot_size IS NULL OR lot_size <= 0"
         )
 
         # Seed default recipients if empty so WhatsApp Alerts UI is ready out-of-the-box
@@ -214,12 +221,47 @@ async def init_db() -> None:
                 seeds,
             )
 
-        # Seed default paper account equity & guardrails if missing
+        # Seed default paper account equity ($100.00) & guardrails if missing
+        default_sim_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
         cur = await conn.execute("SELECT key FROM runtime_settings WHERE key = 'paper_balance'")
         if not await cur.fetchone():
             await conn.execute(
                 "INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)",
-                ("paper_balance", json.dumps({"equity": 100000.0, "starting_equity": 100000.0, "daily_pnl": 0.0})),
+                ("paper_balance", json.dumps({"equity": default_sim_bal, "starting_equity": default_sim_bal, "daily_pnl": 0.0})),
+            )
+
+        # Idempotent one-time $100.00 simulation capital cleanup (`sim_balance_100_migrated_v1`):
+        # Purges legacy $100k/$1k PAPER/SIM demo rows & resets paper_balance + sim_state cleanly to $100.00
+        # without touching real CCXT/XM_MT5 broker trades!
+        cur_mig = await conn.execute(
+            "SELECT value_json FROM runtime_settings WHERE key = 'sim_balance_100_migrated_v1'"
+        )
+        if not await cur_mig.fetchone():
+            del_cur = await conn.execute("DELETE FROM trades WHERE UPPER(broker) LIKE 'PAPER%'")
+            purged_paper_trades = max(0, int(del_cur.rowcount or 0))
+            await conn.execute("DELETE FROM runtime_settings WHERE key = 'sim_state'")
+            await conn.execute(
+                """
+                INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
+                """,
+                (
+                    "paper_balance",
+                    json.dumps({"equity": default_sim_bal, "starting_equity": default_sim_bal, "daily_pnl": 0.0}),
+                ),
+            )
+            await conn.execute(
+                "INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)",
+                (
+                    "sim_balance_100_migrated_v1",
+                    json.dumps(
+                        {
+                            "migrated_at": datetime.now(timezone.utc).isoformat(),
+                            "starting_equity": default_sim_bal,
+                            "purged_paper_trades": purged_paper_trades,
+                        }
+                    ),
+                ),
             )
 
         cur = await conn.execute("SELECT key FROM runtime_settings WHERE key = 'guardrails'")
@@ -240,7 +282,7 @@ async def init_db() -> None:
                             "min_confidence_exec": 75,
                             "max_leverage": 20,
                             "default_leverage_mode": "AUTO",
-                            "mt5_account_leverage": 500,
+                            "mt5_account_leverage": 200,
                         }
                     ),
                 ),

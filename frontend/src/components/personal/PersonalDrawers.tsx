@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { Play, RotateCcw, X } from "lucide-react";
 import { AccountAutonomyConfigPanel } from "@/components/AccountAutonomyConfigPanel";
+import { useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
+import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
 import type {
   PersonalConfig,
   PersonalSignalsResponse,
@@ -55,6 +58,7 @@ export function PersonalDrawers({
   onRunTest,
   onUpdateConfig,
   onCloseTrade,
+  onBreakevenTrade,
   onResetPaper,
   onAccountsChanged,
 }: {
@@ -69,11 +73,13 @@ export function PersonalDrawers({
   onRunTest: () => void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
   onCloseTrade: (id: string) => void;
+  onBreakevenTrade?: (id: string) => void;
   onResetPaper?: (newBalanceUsd?: number) => void;
   onAccountsChanged?: () => void;
 }) {
+  const [sizeMode] = useSizeDisplayMode();
   const [tradesSubTab, setTradesSubTab] = useState<"positions" | "accounts">(initialTradesSubTab);
-  const [paperBalDraft, setPaperBalDraft] = useState<number>(1000);
+  const [paperBalDraft, setPaperBalDraft] = useState<number>(100);
 
   useEffect(() => {
     setTradesSubTab(initialTradesSubTab);
@@ -85,7 +91,7 @@ export function PersonalDrawers({
       state.paper_summary?.starting_balance_usd ??
       state.config.paper_starting_balance_usd ??
       state.config.order_budget_usd ??
-      1000;
+      100;
     setPaperBalDraft(startBal);
   }, [
     state,
@@ -104,8 +110,8 @@ export function PersonalDrawers({
     execution_mode: "PAPER",
     risk_pct: 0.5,
     max_leverage: 3,
-    order_budget_usd: 1000,
-    paper_starting_balance_usd: 1000,
+    order_budget_usd: 100,
+    paper_starting_balance_usd: 100,
     ai_support_enabled: false,
     ai_filter_in_autonomous: false,
     show_tp_sl_lines: true,
@@ -134,7 +140,7 @@ export function PersonalDrawers({
   const hit = signalData?.hit_stats;
   const latestTest = state?.latest_test ?? null;
   const pSum = state?.paper_summary;
-  const startBal = pSum?.starting_balance_usd ?? cfg.paper_starting_balance_usd ?? cfg.order_budget_usd ?? 1000;
+  const startBal = pSum?.starting_balance_usd ?? cfg.paper_starting_balance_usd ?? cfg.order_budget_usd ?? 100;
   const curBal = pSum?.current_balance_usd ?? startBal;
   const realizedSum = pSum?.realized_pnl_usd ?? 0;
 
@@ -311,9 +317,9 @@ export function PersonalDrawers({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-gold">Kişisel Paper Hesap Özeti (İzole Defter)</div>
+                    <div className="font-semibold text-gold">Kişisel Simülasyon Hesap Özeti ($100 Bazlı)</div>
                     <div className="text-[11px] text-muted">
-                      Pro $100k havuzundan %100 bağımsız; gerçek komisyon ve kullanılan teminat (% ROE) bazlı.
+                      İzole defter; gerçek MT5 lot büyüklüğü, komisyon ve kullanılan teminat (% ROE) bazlı.
                     </div>
                   </div>
                   <div className="text-right font-mono tabular-nums">
@@ -340,13 +346,13 @@ export function PersonalDrawers({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <label className="text-[11px] text-muted whitespace-nowrap">Paper Bakiye ($):</label>
+                  <label className="text-[11px] text-muted whitespace-nowrap">Simülasyon Bakiyesi ($):</label>
                   <input
                     type="number"
-                    min={50}
-                    step={100}
+                    min={10}
+                    step={10}
                     value={paperBalDraft}
-                    onChange={(e) => setPaperBalDraft(Math.max(50, Number(e.target.value) || 1000))}
+                    onChange={(e) => setPaperBalDraft(Math.max(10, Number(e.target.value) || 100))}
                     className="w-28 h-8 px-2.5 rounded-lg bg-[#0F141C] border border-[#243044] font-mono text-xs text-ink"
                   />
                   <button
@@ -383,13 +389,34 @@ export function PersonalDrawers({
                     Açık kişisel pozisyon yok. Kokpit panelinden tek dokunuşla BUY / SELL işlemi açabilirsiniz.
                   </div>
                 ) : (
-                  openTrades.map((t) => (
+                  openTrades.map((t) => {
+                    const liveDir =
+                      state?.instruments?.find((i) => i.symbol === t.symbol)?.trend_bias ?? null;
+                    const distress = evaluateOpenPositionDistress({
+                      direction: t.direction,
+                      entryPrice: t.entry_price,
+                      currentPrice: t.current_price,
+                      stopLoss: t.stop_loss,
+                      initialStopLoss: t.initial_stop_loss,
+                      bestPrice: t.best_price,
+                      breakevenArmed: t.breakeven_armed,
+                      liveTrendOrSignalDir: liveDir,
+                    });
+                    const sizeText = formatSizeByDisplayMode(
+                      t.symbol,
+                      t.lot_size ?? t.quantity,
+                      t.notional_size ?? t.entry_price,
+                      sizeMode,
+                      Boolean(t.notional_size)
+                    );
+                    const levLabel = t.broker_leverage_ratio || `${Math.round(t.leverage)}x`;
+                    return (
                     <div
                       key={t.id}
                       className="p-3 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-2 font-mono tabular-nums"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bold text-ink">{t.symbol}</span>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
@@ -398,7 +425,10 @@ export function PersonalDrawers({
                           >
                             {t.direction}
                           </span>
-                          <span className="text-[11px] text-gold">{Math.round(t.leverage)}x</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#141C28] border border-gold/40 text-[10px] text-gold font-bold">
+                            {sizeText}
+                          </span>
+                          <span className="text-[11px] text-gold">{levLabel}</span>
                           <span className="text-[10px] text-muted font-sans">({t.broker})</span>
                         </div>
                         <div
@@ -412,6 +442,13 @@ export function PersonalDrawers({
                           </span>
                         </div>
                       </div>
+
+                      <OpenPositionDistressBadge
+                        distress={distress}
+                        onMoveBreakeven={
+                          onBreakevenTrade ? () => onBreakevenTrade(t.id) : undefined
+                        }
+                      />
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
                         <span>
@@ -433,7 +470,8 @@ export function PersonalDrawers({
                         <span>Açılış: {formatShortTs(t.opened_at)}</span>
                       </div>
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
 
@@ -464,7 +502,16 @@ export function PersonalDrawers({
                             >
                               {t.direction}
                             </span>
-                            <span className="text-gold">{Math.round(t.leverage)}x</span>
+                            <span className="px-1.5 py-0.2 rounded bg-[#141C28] border border-gold/40 text-[10px] text-gold font-bold">
+                              {formatSizeByDisplayMode(
+                                t.symbol,
+                                t.lot_size ?? t.quantity,
+                                t.notional_size ?? t.entry_price,
+                                sizeMode,
+                                Boolean(t.notional_size)
+                              )}
+                            </span>
+                            <span className="text-gold">{t.broker_leverage_ratio || `${Math.round(t.leverage)}x`}</span>
                             <span
                               className={`px-1.5 py-0.2 rounded border text-[9px] font-sans font-semibold ${reasonBadge.cls}`}
                             >

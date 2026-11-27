@@ -156,8 +156,8 @@ def default_personal_config() -> dict[str, Any]:
         "execution_mode": "PAPER",  # "PAPER" | "BROKER_API"
         "risk_pct": 0.5,
         "max_leverage": 3,
-        "order_budget_usd": 1000.0,
-        "paper_starting_balance_usd": 1000.0,
+        "order_budget_usd": 100.0,
+        "paper_starting_balance_usd": 100.0,
         "ai_support_enabled": False,
         "ai_filter_in_autonomous": False,
         "show_tp_sl_lines": True,
@@ -428,6 +428,35 @@ def _compute_supertrend(
     return st_val, trend
 
 
+_TF_ATR_PCT_BANDS: dict[str, tuple[float, float]] = {
+    "1m": (0.0003, 0.0018),
+    "5m": (0.0006, 0.0032),
+    "15m": (0.0008, 0.0045),
+    "1h": (0.0015, 0.0085),
+    "4h": (0.0030, 0.0160),
+    "1d": (0.0050, 0.0300),
+}
+
+
+def _clamp_timeframe_atr(symbol: str, timeframe: str, price: float, raw_atr: float) -> float:
+    """Bound ATR to realistic per-timeframe volatility so coarse/gapped candles never produce daily-scale stops."""
+    px = max(float(price), 1e-9)
+    try:
+        spec = get_instrument(symbol)
+        is_crypto = spec.asset_class == "CRYPTO"
+        pip_floor = spec.pip_size * 4.0
+    except Exception:
+        is_crypto = "/" in str(symbol) or str(symbol).upper().endswith("USDT")
+        pip_floor = px * 0.0003
+
+    lo_pct, hi_pct = _TF_ATR_PCT_BANDS.get(str(timeframe or "5m").lower(), (0.0006, 0.0035))
+    scale = 1.9 if is_crypto else 1.0
+    min_atr = max(pip_floor, px * lo_pct * scale)
+    max_atr = max(min_atr * 1.5, px * hi_pct * scale)
+    val = float(raw_atr) if (np.isfinite(raw_atr) and raw_atr > 0) else (min_atr * 1.5)
+    return float(max(min_atr, min(max_atr, val)))
+
+
 def _compute_actionable_sr_levels(
     df: pd.DataFrame,
     highs: np.ndarray,
@@ -436,22 +465,23 @@ def _compute_actionable_sr_levels(
     a_last: float,
     decimals: int,
 ) -> tuple[float, float]:
-    """Resolve nearest actionable structural Support/Resistance within [0.85x, 4.5x] ATR of live price."""
-    atr_safe = max(a_last, c_last * 0.0012, 1e-6)
-    min_dist = 0.85 * atr_safe
-    max_dist = 4.50 * atr_safe
+    """Resolve nearest actionable local 60-bar Support/Resistance within [0.80x, 3.80x] clamped ATR of live price."""
+    atr_safe = max(a_last, c_last * 0.0005, 1e-6)
+    min_dist = 0.80 * atr_safe
+    max_dist = 3.80 * atr_safe
 
     sup_candidates: list[float] = []
     res_candidates: list[float] = []
 
     try:
-        for ob in detect_order_blocks(df, decimals, max_items=6):
+        local_df = df.iloc[-min(len(df), 60) :]
+        for ob in detect_order_blocks(local_df, decimals, max_items=6):
             mid = 0.5 * (float(ob.high) + float(ob.low))
             if mid < c_last:
                 sup_candidates.append(float(ob.high if ob.high < c_last else mid))
             elif mid > c_last:
                 res_candidates.append(float(ob.low if ob.low > c_last else mid))
-        for fvg in detect_fair_value_gaps(df, decimals, max_items=6):
+        for fvg in detect_fair_value_gaps(local_df, decimals, max_items=6):
             mid = 0.5 * (float(fvg.high) + float(fvg.low))
             if mid < c_last:
                 sup_candidates.append(mid)
@@ -461,7 +491,7 @@ def _compute_actionable_sr_levels(
         pass
 
     n = len(highs)
-    start_k = max(1, n - 96)
+    start_k = max(1, n - 60)
     for k in range(start_k, n - 1):
         if lows[k] <= lows[k - 1] and lows[k] <= lows[k + 1] and lows[k] < c_last:
             sup_candidates.append(float(lows[k]))
@@ -557,7 +587,7 @@ def _generate_transition_signals_sync(
 
     for i in range(start_i, n):
         c_i = float(closes[i])
-        a_i = max(float(atr14[i]), c_i * 0.0012, pip_size * 4.0)
+        a_i = _clamp_timeframe_atr(symbol, timeframe, c_i, float(atr14[i]))
         r_i = float(rsi14[i])
         adx_i = float(adx14[i]) if np.isfinite(adx14[i]) else 20.0
         is_st_flip = i > 0 and st_trend[i] != st_trend[i - 1]
@@ -621,7 +651,7 @@ def _generate_transition_signals_sync(
         if ai_mode and conf_pct < 64 and not is_st_flip:
             continue
 
-        sl_dist = max(a_i * sl_mult, c_i * 0.0016, pip_size * 5.0)
+        sl_dist = max(a_i * sl_mult, pip_size * 5.0)
         tp1_dist = sl_dist * tp1_mult
         tp2_dist = sl_dist * tp2_mult
         sl_px = round(max(pip_size, c_i - sl_dist) if emit_dir == "BUY" else c_i + sl_dist, decimals)
@@ -684,8 +714,8 @@ def _generate_transition_signals_sync(
         idx_fb = max(15, n - 18)
         d_fb = "BUY" if closes[idx_fb] >= ema_filt[idx_fb] else "SELL"
         c_fb = float(closes[idx_fb])
-        a_fb = max(float(atr14[idx_fb]), c_fb * 0.0015, pip_size * 5.0)
-        sl_d = a_fb * sl_mult
+        a_fb = _clamp_timeframe_atr(symbol, timeframe, c_fb, float(atr14[idx_fb]))
+        sl_d = max(a_fb * sl_mult, pip_size * 5.0)
         emitted.append(
             {
                 "id": f"pseed-{symbol}-{timeframe}-{int(times[idx_fb])}-0",
@@ -723,6 +753,8 @@ def _compute_personal_overlays_sync(
     strategy_params: dict[str, Any] | None = None,
     buy_sell_settings: dict[str, Any] | None = None,
     buy_sell_ai_mode: bool = False,
+    symbol: str = "XAUUSD",
+    timeframe: str = "5m",
 ) -> dict[str, Any]:
     """Compute customizable chart overlays, sub-pane oscillators, SMC zones, and setup geometry."""
     if len(bars) < 20:
@@ -903,7 +935,7 @@ def _compute_personal_overlays_sync(
     e21 = ema(df["close"], 21).to_numpy(dtype=float)
     rsi_ex = rsi(df["close"], int(sp["rsi_exhaust_period"])).to_numpy(dtype=float)
     c_last = float(closes[-1])
-    a_last = float(atr14[-1])
+    a_last = _clamp_timeframe_atr(symbol, timeframe, c_last, float(atr14[-1]))
 
     sens = sp["sensitivity"]
     rsi_ob = float(sp["rsi_overbought"])
@@ -929,7 +961,7 @@ def _compute_personal_overlays_sync(
 
     latest_setup = None
     if dir_last:
-        sl_dist = max(a_last * float(sp["sl_atr_mult"]), c_last * 0.0016)
+        sl_dist = max(a_last * float(sp["sl_atr_mult"]), c_last * 0.0005)
         tp1_dist = sl_dist * float(sp["tp1_rr_mult"])
         tp2_dist = sl_dist * max(float(sp["min_rr"]), float(sp["tp2_rr_mult"]))
         latest_setup = {
@@ -1077,7 +1109,7 @@ def _build_personal_ai_insight(
     """Build honest local 4-Pillar (40/25/20/15) Turkish AI Decision & Level Recommendation when toggled ON."""
     latest_setup = overlays.get("latest_setup")
     latest_rsi = float(overlays.get("latest_rsi", 50.0))
-    latest_atr = max(float(overlays.get("latest_atr", 0.0)), tick.price * 0.0012)
+    latest_atr = max(float(overlays.get("latest_atr", 0.0)), tick.price * 0.0005)
     support_lvl = float(overlays.get("support_level", round(tick.price - latest_atr * 1.6, spec.decimals)))
     resistance_lvl = float(overlays.get("resistance_level", round(tick.price + latest_atr * 1.6, spec.decimals)))
     st_list = overlays.get("supertrend") or []
@@ -1097,14 +1129,30 @@ def _build_personal_ai_insight(
         mom_score = 32.0
 
     # Candidate geometry BEFORE cost evaluation so real_cost_model evaluates against TP1
-    sl_dist = max(latest_atr * float(strategy_params["sl_atr_mult"]), tick.price * 0.0016)
+    sl_dist = max(latest_atr * float(strategy_params["sl_atr_mult"]), spec.pip_size * 5.0)
     tp2_dist = sl_dist * max(float(strategy_params["min_rr"]), float(strategy_params["tp2_rr_mult"]))
     entry = round(tick.price, dec)
     if latest_setup:
-        sl = float(latest_setup["sl_price"])
-        tp1 = float(latest_setup["tp1_price"])
-        tp2 = float(latest_setup["tp2_price"])
-        rr = float(latest_setup["rr_ratio"])
+        # Re-anchor setup distances cleanly onto live tick.price so AI Insight levels stay 100% live-synced
+        raw_setup_sl_dist = abs(float(latest_setup["entry_price"]) - float(latest_setup["sl_price"]))
+        eff_sl_dist = min(max(raw_setup_sl_dist, spec.pip_size * 5.0), latest_atr * 3.0)
+        is_setup_buy = str(latest_setup["direction"]) == "BUY"
+        sl = round(entry - eff_sl_dist if is_setup_buy else entry + eff_sl_dist, dec)
+        tp1 = round(
+            entry + eff_sl_dist * float(strategy_params["tp1_rr_mult"])
+            if is_setup_buy
+            else max(spec.pip_size * 2.0, entry - eff_sl_dist * float(strategy_params["tp1_rr_mult"])),
+            dec,
+        )
+        tp2 = round(
+            entry + eff_sl_dist * max(float(strategy_params["min_rr"]), float(strategy_params["tp2_rr_mult"]))
+            if is_setup_buy
+            else max(spec.pip_size, entry - eff_sl_dist * max(float(strategy_params["min_rr"]), float(strategy_params["tp2_rr_mult"]))),
+            dec,
+        )
+        rr = round(abs(tp2 - entry) / max(eff_sl_dist, 1e-9), 2)
+        sl_dist = eff_sl_dist
+        tp2_dist = abs(tp2 - entry)
     else:
         is_up = st_trend == "UP"
         sl = round(entry - sl_dist if is_up else entry + sl_dist, dec)
@@ -1307,9 +1355,9 @@ class PersonalWorkspaceService:
             base["default_timeframe"] = "5m"
         base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
         base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
-        base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 50.0, 1000000.0, 1000.0), 2)
+        base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 10.0, 1000000.0, 100.0), 2)
         base["paper_starting_balance_usd"] = round(
-            _clamp_float(base.get("paper_starting_balance_usd"), 50.0, 1000000.0, base["order_budget_usd"]), 2
+            _clamp_float(base.get("paper_starting_balance_usd"), 10.0, 1000000.0, base["order_budget_usd"]), 2
         )
         base["ai_support_enabled"] = bool(base.get("ai_support_enabled", False))
         base["ai_filter_in_autonomous"] = bool(base.get("ai_filter_in_autonomous", False))
@@ -1456,7 +1504,7 @@ class PersonalWorkspaceService:
             mt5_res = await asyncio.to_thread(test_mt5_connection)
 
         cfg_cur = self._config_cache or default_personal_config()
-        paper_bal_lbl = int(round(float(cfg_cur.get("paper_starting_balance_usd") or cfg_cur.get("order_budget_usd") or 1000.0)))
+        paper_bal_lbl = int(round(float(cfg_cur.get("paper_starting_balance_usd") or cfg_cur.get("order_budget_usd") or 100.0)))
         return {
             "paper": {"connected": True, "label_tr": f"Kâğıt / Simülasyon (${paper_bal_lbl:,})"},
             "xm_mt5": mt5_res,
@@ -1467,23 +1515,25 @@ class PersonalWorkspaceService:
         return await self._resolve_personal_broker_status()
 
     async def reset_paper_account(self, new_balance_usd: float | None = None) -> dict[str, Any]:
-        """Clear `/ozel` paper open & closed trades and reset configurable paper starting balance."""
+        """Clear `/ozel` paper open & closed trades and reset configurable paper starting balance (default $100)."""
         st = self._storage()
         await st.reset_personal_paper_trades()
-        if new_balance_usd is not None:
-            clean_bal = round(_clamp_float(new_balance_usd, 50.0, 1000000.0, 1000.0), 2)
-            await self.update_config(
-                {
-                    "paper_starting_balance_usd": clean_bal,
-                    "order_budget_usd": clean_bal,
-                }
-            )
+        target_bal = new_balance_usd if new_balance_usd is not None else float(
+            (await self.get_config()).get("paper_starting_balance_usd") or 100.0
+        )
+        clean_bal = round(_clamp_float(target_bal, 10.0, 1000000.0, 100.0), 2)
+        await self.update_config(
+            {
+                "paper_starting_balance_usd": clean_bal,
+                "order_budget_usd": clean_bal,
+            }
+        )
         return await self.get_state()
 
     async def get_state(self) -> dict[str, Any]:
         st = self._storage()
         cfg = await self.get_config()
-        starting_bal = float(cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd") or 1000.0)
+        starting_bal = float(cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd") or 100.0)
         raw_trades = await st.load_personal_trades(limit=120)
         # Filter out any legacy $100k-pool synthetic outliers while keeping 100% of real user/autonomous trades
         trades = [
@@ -1627,6 +1677,8 @@ class PersonalWorkspaceService:
                 cfg.get("strategy_params"),
                 bs_settings,
                 ai_sig_mode,
+                spec.symbol,
+                tf,
             ),
             asyncio.to_thread(
                 _generate_transition_signals_sync,
@@ -1795,7 +1847,9 @@ class PersonalWorkspaceService:
         tp2: float | None = None,
         is_auto: bool = False,
         quantity_override: float | None = None,
+        lot_size: float | None = None,
         leverage_override: float | None = None,
+        mt5_margin_leverage: int | None = None,
         broker_override: str | None = None,
         entry_price_override: float | None = None,
         budget_usd: float | None = None,
@@ -1820,8 +1874,15 @@ class PersonalWorkspaceService:
         if stop_loss is None or tp1 is None or tp2 is None:
             chart_data = await self.get_chart_signals(spec.symbol, timeframe)
             active_sig = chart_data.get("active_signal") or {}
-            sl_dist = abs(entry_px - float(active_sig["sl_price"])) if active_sig.get("sl_price") else max(entry_px * 0.0028, spec.pip_size * 8.0)
-            sl_dist = max(sl_dist, entry_px * 0.0015)
+            atr_clamped = float((chart_data.get("overlays") or {}).get("latest_atr") or 0.0) or _clamp_timeframe_atr(
+                spec.symbol, timeframe, entry_px, entry_px * 0.0018
+            )
+            sl_dist = (
+                min(abs(float(active_sig["entry_price"]) - float(active_sig["sl_price"])), atr_clamped * 3.0)
+                if active_sig.get("sl_price") and active_sig.get("entry_price")
+                else max(atr_clamped * float(sp.get("sl_atr_mult", 1.35)), spec.pip_size * 6.0)
+            )
+            sl_dist = max(sl_dist, spec.pip_size * 5.0)
             tp1_m = float(sp.get("tp1_rr_mult", 1.65))
             tp2_m = max(float(sp.get("min_rr", 1.65)), float(sp.get("tp2_rr_mult", 2.75)))
             stop_loss = stop_loss if stop_loss is not None else round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
@@ -1832,7 +1893,7 @@ class PersonalWorkspaceService:
         sl_val = float(stop_loss)
         tp1_val = float(tp1)
         tp2_val = float(tp2)
-        sl_dist_g = max(abs(entry_px - sl_val), entry_px * 0.0015, spec.pip_size * 4.0)
+        sl_dist_g = max(abs(entry_px - sl_val), spec.pip_size * 4.0)
         tp1_dist_g = max(abs(tp1_val - entry_px), sl_dist_g * float(sp.get("tp1_rr_mult", 1.65)))
         tp2_dist_g = max(abs(tp2_val - entry_px), tp1_dist_g + spec.pip_size * 2.0, sl_dist_g * float(sp.get("min_rr", 1.65)))
         if d == "BUY":
@@ -1846,25 +1907,47 @@ class PersonalWorkspaceService:
                 tp1 = round(max(spec.pip_size * 2.0, entry_px - tp1_dist_g), spec.decimals)
                 tp2 = round(max(spec.pip_size, entry_px - tp2_dist_g), spec.decimals)
 
-        eff_lev = (
-            max(1, min(20, int(round(leverage_override))))
-            if leverage_override is not None
-            else max(1, min(5, int(cfg.get("max_leverage", 3))))
+        from app.market.lots import DEFAULT_MT5_MARGIN_LEVERAGE, get_lot_meta, normalize_lot, risk_usd_to_lot
+
+        lot_meta = get_lot_meta(spec.symbol)
+        raw_lev = int(round(leverage_override)) if leverage_override is not None else int(cfg.get("max_leverage", 3))
+        eff_mt5_lev = (
+            int(mt5_margin_leverage)
+            if mt5_margin_leverage in (100, 200, 500)
+            else (raw_lev if (spec.asset_class != "CRYPTO" and raw_lev in (100, 200, 500)) else DEFAULT_MT5_MARGIN_LEVERAGE)
         )
+        eff_lev = max(1, min(10 if spec.asset_class == "CRYPTO" else 20, raw_lev if raw_lev <= 20 else int(cfg.get("max_leverage", 3))))
         risk_pct = (
-            max(0.1, min(5.0, float(risk_pct_override)))
+            max(0.1, min(25.0, float(risk_pct_override)))
             if risk_pct_override is not None
             else max(0.1, min(2.0, float(cfg.get("risk_pct", 0.5))))
         )
         equity_basis = (
-            max(50.0, float(budget_usd))
+            max(10.0, float(budget_usd))
             if (budget_usd is not None and budget_usd > 0)
-            else max(50.0, float(cfg.get("order_budget_usd", 1000.0)))
+            else max(10.0, float(cfg.get("order_budget_usd", 100.0)))
         )
-        qty = (
-            float(quantity_override)
-            if quantity_override is not None and quantity_override > 0
-            else calculate_position_size(spec.symbol, equity_basis, risk_pct, entry_px, float(stop_loss))
+        if lot_size is not None and float(lot_size) > 0:
+            qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+        elif quantity_override is not None and quantity_override > 0:
+            qty = float(quantity_override)
+        else:
+            qty = risk_usd_to_lot(
+                spec.symbol,
+                max(0.10, equity_basis * (risk_pct / 100.0)),
+                entry_px,
+                float(stop_loss),
+                equity_usd=equity_basis,
+                margin_leverage=eff_lev if spec.asset_class == "CRYPTO" else eff_mt5_lev,
+                mt5_account_leverage=eff_mt5_lev,
+                allow_micro_sim=True,
+            )
+
+        use_mt5_margin = spec.asset_class != "CRYPTO" and (
+            mt5_margin_leverage is not None
+            or (leverage_override is not None and int(round(leverage_override)) >= 50)
+            or lot_size is not None
+            or equity_basis <= 500.0
         )
         tel = compute_position_telemetry(
             spec=spec,
@@ -1876,7 +1959,10 @@ class PersonalWorkspaceService:
             pnl=0.0,
             max_leverage=eff_lev,
             requested_leverage=eff_lev,
+            broker_account_leverage=eff_mt5_lev,
             enforce_safe_buffer=True,
+            use_mt5_margin_leverage=use_mt5_margin,
+            account_equity_usd=equity_basis,
         )
 
         exec_mode = str(cfg.get("execution_mode", "PAPER"))
@@ -1916,7 +2002,7 @@ class PersonalWorkspaceService:
 
         stop_r = round(float(stop_loss), spec.decimals)
         notional_val = round(float(tel.notional_size), 2)
-        margin_val = round(max(1.0, notional_val / max(1.0, float(tel.leverage))), 2)
+        margin_val = round(max(0.05, float(tel.margin_used)), 2)
         init_gross_pnl = self._compute_pnl(spec.symbol, d, qty, entry_px, tick.price)
         est_open_fee = _estimate_roundtrip_fee_usd(spec, notional_val, 1.0, qty=qty)
         init_net_unrealized = round(init_gross_pnl - est_open_fee, 2)
@@ -1927,6 +2013,8 @@ class PersonalWorkspaceService:
             "broker": broker_label,
             "execution_mode": exec_mode,
             "quantity": qty,
+            "lot_size": qty,
+            "contract_size": lot_meta.contract_size,
             "entry_price": entry_px,
             "current_price": tick.price,
             "exit_price": None,
@@ -1934,12 +2022,14 @@ class PersonalWorkspaceService:
             "tp1": round(float(tp1), spec.decimals),
             "tp2": round(float(tp2), spec.decimals),
             "leverage": float(tel.leverage),
+            "broker_leverage_ratio": str(tel.broker_leverage_ratio or ""),
+            "liquidation_price": float(tel.liquidation_price or 0.0),
             "notional_size": notional_val,
             "margin_used": margin_val,
             "fee_usd": 0.0,
             "unrealized_pnl": init_net_unrealized,
             "realized_pnl": 0.0,
-            "roe_pct": round((init_net_unrealized / margin_val) * 100.0, 2),
+            "roe_pct": round((init_net_unrealized / max(margin_val, 0.05)) * 100.0, 2),
             "status": "OPEN",
             "close_reason": None,
             "opened_at": _now_iso(),
@@ -2053,15 +2143,43 @@ class PersonalWorkspaceService:
             )
         return target
 
+    async def move_stop_to_breakeven(self, trade_id: str) -> dict[str, Any] | None:
+        """1-tap distress protection: move an OPEN `/ozel` position's stop-loss to fee-plus breakeven (or entry)."""
+        st = self._storage()
+        trades = await st.load_personal_trades(status="OPEN", limit=80)
+        target = next((t for t in trades if t["id"] == trade_id), None)
+        if not target:
+            return None
+        spec = get_instrument(str(target["symbol"]))
+        d = str(target["direction"]).upper()
+        entry = float(target["entry_price"])
+        cur_px = float(target["current_price"])
+        try:
+            live_tk = await market_feed.get_latest_tick(spec.symbol)
+            if live_tk and live_tk.price > 0:
+                cur_px = float(live_tk.price)
+                target["current_price"] = cur_px
+        except Exception:
+            pass
+        cur_sl = float(target["stop_loss"])
+        init_sl = float(target.get("initial_stop_loss") or cur_sl)
+        be_lock = pb_exits.breakeven_lock_price(d, entry, init_sl, spec.decimals)
+        if d == "BUY":
+            cand = be_lock if cur_px > be_lock + spec.pip_size else round(entry, spec.decimals)
+            new_sl = round(max(cur_sl, min(cand, cur_px - spec.pip_size)), spec.decimals)
+        else:
+            cand = be_lock if cur_px < be_lock - spec.pip_size else round(entry, spec.decimals)
+            new_sl = round(min(cur_sl, max(cand, cur_px + spec.pip_size)), spec.decimals)
+        target["stop_loss"] = new_sl
+        target["breakeven_armed"] = True
+        await st.update_personal_trade(target)
+        return target
+
     @staticmethod
     def _compute_pnl(symbol: str, direction: str, qty: float, entry: float, price: float) -> float:
-        spec = get_instrument(symbol)
-        diff = (price - entry) if direction == "BUY" else (entry - price)
-        if spec.asset_class == "CRYPTO":
-            return round(diff * qty, 2)
-        if spec.symbol.endswith("JPY"):
-            return round((diff / max(price, 1.0)) * spec.contract_size * qty, 2)
-        return round(diff * spec.contract_size * qty, 2)
+        from app.market.lots import compute_lot_pnl_usd
+
+        return compute_lot_pnl_usd(symbol, direction, qty, entry, price)
 
     async def _advance_personal_exits(self, pos: dict[str, Any], px: float) -> tuple[float, float] | None:
         """Mutate one OPEN /ozel trade in place for this tick (parity with PaperBroker.mark_to_market).
@@ -2083,7 +2201,7 @@ class PersonalWorkspaceService:
         be_armed = bool(pos.get("breakeven_armed"))
         realized = float(pos.get("realized_pnl") or 0.0)
         lev = max(1.0, float(pos.get("leverage") or 1.0))
-        margin = max(1.0, float(pos.get("margin_used", 0.0) or 0.0))
+        margin = max(0.05, float(pos.get("margin_used", 0.0) or 0.0))
         notional = float(pos.get("notional_size") or 0.0) or round(margin * lev, 2)
         accrued_fee = float(pos.get("fee_usd") or 0.0)
         tp1_event: tuple[float, float] | None = None
@@ -2211,9 +2329,9 @@ class PersonalWorkspaceService:
                     "custom_symbols": list(cfg["enabled_pairs"]),
                     "focus_pairs_only": False,
                     "budget_mode": "FIXED_USD",
-                    "budget_value": float(cfg.get("order_budget_usd", 1000.0)),
+                    "budget_value": float(cfg.get("order_budget_usd", 100.0)),
                     "wallet_balance_usd": float(
-                        cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd", 1000.0)
+                        cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd", 100.0)
                     ),
                     "risk_mode": "RISK_PCT",
                     "risk_value": float(cfg.get("risk_pct", 0.5)),

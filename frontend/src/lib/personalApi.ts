@@ -214,6 +214,8 @@ export interface PersonalTrade {
   broker: string;
   execution_mode: string;
   quantity: number;
+  lot_size?: number;
+  contract_size?: number;
   entry_price: number;
   current_price: number;
   exit_price?: number | null;
@@ -221,6 +223,8 @@ export interface PersonalTrade {
   tp1: number;
   tp2: number;
   leverage: number;
+  broker_leverage_ratio?: string;
+  liquidation_price?: number;
   notional_size?: number;
   margin_used: number;
   fee_usd?: number;
@@ -231,6 +235,8 @@ export interface PersonalTrade {
   close_reason: string | null;
   opened_at: string;
   closed_at: string | null;
+  initial_stop_loss?: number;
+  best_price?: number;
   tp1_hit?: boolean;
   breakeven_armed?: boolean;
 }
@@ -366,9 +372,11 @@ export const personalApi = {
     stop_loss?: number;
     tp1?: number;
     tp2?: number;
+    lot_size?: number;
     budget_usd?: number;
     risk_pct?: number;
     leverage?: number;
+    mt5_margin_leverage?: number;
   }) =>
     reqJson<PersonalTrade>("/api/personal/order", {
       method: "POST",
@@ -376,6 +384,10 @@ export const personalApi = {
     }),
   closePosition: (tradeId: string) =>
     reqJson<PersonalTrade>(`/api/personal/positions/${tradeId}/close`, {
+      method: "POST",
+    }),
+  breakevenPosition: (tradeId: string) =>
+    reqJson<PersonalTrade>(`/api/personal/positions/${tradeId}/breakeven`, {
       method: "POST",
     }),
   runTest: (timeframe: string) =>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Cpu, Play, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDirection, formatSignalStatus } from "@/lib/i18n";
+import { formatLotLabel, getLotSpec } from "@/lib/lots";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 interface EngineSpec {
@@ -16,6 +17,8 @@ export function EnginesView() {
   const {
     signals,
     locale,
+    selectedLotBySymbol,
+    setSelectedLot,
     setSelectedSymbol,
     setActiveTab,
     executeSignalOrder,
@@ -236,13 +239,31 @@ export function EnginesView() {
                   </td>
                   <td className="py-2 px-3 text-right">
                     <div className="inline-flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        step={getLotSpec(sig.symbol).microStep}
+                        min={getLotSpec(sig.symbol).microMinLot}
+                        value={selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot}
+                        onChange={(e) =>
+                          setSelectedLot(sig.symbol, Number(e.target.value) || getLotSpec(sig.symbol).minLot)
+                        }
+                        aria-label={`${sig.symbol} MT5 Lot`}
+                        className="w-16 h-7 px-1 rounded bg-canvas border border-gold/45 font-mono text-[11px] text-gold font-bold text-center"
+                      />
                       <button
-                        onClick={() => void executeSignalOrder(sig)}
+                        onClick={() =>
+                          void executeSignalOrder(
+                            sig,
+                            undefined,
+                            selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot
+                          )
+                        }
                         disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
-                        className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="px-2 py-1 rounded bg-elevated hover:bg-long/20 border border-hairline text-long font-mono text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                         title={isTr ? "İşleme Gir" : "Execute Order"}
                       >
                         <Play className="w-3 h-3" />
+                        <span>{formatLotLabel(sig.symbol, selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot)}</span>
                       </button>
                       <button
                         onClick={() => void dispatchSignalWhatsApp(sig.id)}

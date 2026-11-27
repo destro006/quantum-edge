@@ -220,7 +220,10 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     breakeven_armed INTEGER NOT NULL DEFAULT 0,
     best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     notional_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-    fee_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0
+    fee_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    lot_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    contract_size DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    liquidation_price DOUBLE PRECISION NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -236,7 +239,7 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     custom_symbols_json TEXT NOT NULL DEFAULT '[]',
     focus_pairs_only INTEGER NOT NULL DEFAULT 1,
     budget_mode TEXT NOT NULL DEFAULT 'FIXED_USD',
-    budget_value DOUBLE PRECISION NOT NULL DEFAULT 1000.0,
+    budget_value DOUBLE PRECISION NOT NULL DEFAULT 100.0,
     risk_mode TEXT NOT NULL DEFAULT 'RISK_PCT',
     risk_value DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     max_leverage DOUBLE PRECISION,
@@ -247,7 +250,7 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     block_same_direction_duplicate INTEGER NOT NULL DEFAULT 1,
     block_quarantined_pairs INTEGER NOT NULL DEFAULT 1,
     news_shield_enabled INTEGER NOT NULL DEFAULT 1,
-    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 10000.0,
+    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 100.0,
     connection_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
     connection_message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
@@ -514,7 +517,10 @@ CREATE TABLE IF NOT EXISTS personal_trades (
     breakeven_armed INTEGER NOT NULL DEFAULT 0,
     best_price REAL NOT NULL DEFAULT 0.0,
     notional_size REAL NOT NULL DEFAULT 0.0,
-    fee_usd REAL NOT NULL DEFAULT 0.0
+    fee_usd REAL NOT NULL DEFAULT 0.0,
+    lot_size REAL NOT NULL DEFAULT 0.0,
+    contract_size REAL NOT NULL DEFAULT 1.0,
+    liquidation_price REAL NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
@@ -530,7 +536,7 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     custom_symbols_json TEXT NOT NULL DEFAULT '[]',
     focus_pairs_only INTEGER NOT NULL DEFAULT 1,
     budget_mode TEXT NOT NULL DEFAULT 'FIXED_USD',
-    budget_value DOUBLE PRECISION NOT NULL DEFAULT 1000.0,
+    budget_value DOUBLE PRECISION NOT NULL DEFAULT 100.0,
     risk_mode TEXT NOT NULL DEFAULT 'RISK_PCT',
     risk_value DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     max_leverage DOUBLE PRECISION,
@@ -541,7 +547,7 @@ CREATE TABLE IF NOT EXISTS account_autonomy_profiles (
     block_same_direction_duplicate INTEGER NOT NULL DEFAULT 1,
     block_quarantined_pairs INTEGER NOT NULL DEFAULT 1,
     news_shield_enabled INTEGER NOT NULL DEFAULT 1,
-    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 10000.0,
+    wallet_balance_usd DOUBLE PRECISION NOT NULL DEFAULT 100.0,
     connection_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
     connection_message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
@@ -673,6 +679,9 @@ PERSONAL_TRADE_EXIT_COLUMNS_SQLITE: dict[str, str] = {
     "best_price": "REAL NOT NULL DEFAULT 0.0",
     "notional_size": "REAL NOT NULL DEFAULT 0.0",
     "fee_usd": "REAL NOT NULL DEFAULT 0.0",
+    "lot_size": "REAL NOT NULL DEFAULT 0.0",
+    "contract_size": "REAL NOT NULL DEFAULT 1.0",
+    "liquidation_price": "REAL NOT NULL DEFAULT 0.0",
 }
 PERSONAL_TRADE_EXIT_COLUMNS_PG: dict[str, str] = {
     "initial_quantity": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
@@ -682,12 +691,16 @@ PERSONAL_TRADE_EXIT_COLUMNS_PG: dict[str, str] = {
     "best_price": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
     "notional_size": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
     "fee_usd": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "lot_size": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "contract_size": "DOUBLE PRECISION NOT NULL DEFAULT 1.0",
+    "liquidation_price": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
 }
-# Idempotent backfill: initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry
+# Idempotent backfill: initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry, lot_size <- quantity
 PERSONAL_TRADE_EXIT_BACKFILL_SQL: tuple[str, ...] = (
     "UPDATE personal_trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0;",
     "UPDATE personal_trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL OR initial_stop_loss <= 0;",
     "UPDATE personal_trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0;",
+    "UPDATE personal_trades SET lot_size = quantity WHERE lot_size IS NULL OR lot_size <= 0;",
 )
 
 
@@ -863,6 +876,7 @@ class BrainStorage:
                 self.status_label_tr = "Kalıcı Hafıza: PostgreSQL Bağlı"
                 self.last_error = ""
                 await self.migrate_sqlite_to_postgres_if_needed()
+                await self.ensure_sim_balance_100_migration()
                 self._refresh_backup_metadata_sync()
                 return
             except Exception as exc:
@@ -881,6 +895,8 @@ class BrainStorage:
             await conn.executescript(SQLITE_DDL)
             await self._run_sqlite_migrations(conn)
             await conn.commit()
+
+        await self.ensure_sim_balance_100_migration()
 
         has_data_dir = bool((settings.data_dir or os.environ.get("DATA_DIR", "")).strip())
         on_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
@@ -1968,6 +1984,92 @@ class BrainStorage:
         finally:
             await conn.close()
 
+    async def ensure_sim_balance_100_migration(self) -> dict[str, Any]:
+        """Idempotent one-time $100.00 simulation capital migration (`sim_balance_100_migrated_v1`).
+
+        Purges legacy $100k/$1k PAPER/SIM demo rows and resets default paper balances to $100.00
+        without touching real CCXT/XM_MT5 trades or Walk-Forward ML `trade_lessons`.
+        """
+        mig_key = "sim_balance_100_migrated_v1"
+        if await self.has_migration(mig_key):
+            return {"migrated": False, "reason": "already_migrated"}
+
+        target_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
+        purged_personal = 0
+        purged_sim_signals = 0
+        updated_accounts = 0
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                r_pt = await conn.execute("DELETE FROM personal_trades WHERE UPPER(broker) LIKE 'PAPER%'")
+                r_ss = await conn.execute("DELETE FROM simulated_signal_trades")
+                r_ac = await conn.execute(
+                    """
+                    UPDATE account_autonomy_profiles
+                    SET budget_value = $1,
+                        wallet_balance_usd = $1,
+                        connection_message = 'Bağlı · Test Bakiye: $100.00'
+                    WHERE UPPER(exchange) = 'PAPER'
+                      AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
+                    """,
+                    target_bal,
+                )
+                try:
+                    purged_personal = int(str(r_pt).split()[-1])
+                except Exception:
+                    purged_personal = 0
+                try:
+                    purged_sim_signals = int(str(r_ss).split()[-1])
+                except Exception:
+                    purged_sim_signals = 0
+                try:
+                    updated_accounts = int(str(r_ac).split()[-1])
+                except Exception:
+                    updated_accounts = 0
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                c_pt = await conn.execute("DELETE FROM personal_trades WHERE UPPER(broker) LIKE 'PAPER%'")
+                c_ss = await conn.execute("DELETE FROM simulated_signal_trades")
+                c_ac = await conn.execute(
+                    """
+                    UPDATE account_autonomy_profiles
+                    SET budget_value = ?,
+                        wallet_balance_usd = ?,
+                        connection_message = 'Bağlı · Test Bakiye: $100.00'
+                    WHERE UPPER(exchange) = 'PAPER'
+                      AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
+                    """,
+                    (target_bal, target_bal),
+                )
+                await conn.commit()
+                purged_personal = max(0, int(c_pt.rowcount or 0))
+                purged_sim_signals = max(0, int(c_ss.rowcount or 0))
+                updated_accounts = max(0, int(c_ac.rowcount or 0))
+            finally:
+                await conn.close()
+
+        saved_cfg = await self.load_personal_config()
+        updated_personal_cfg = False
+        if isinstance(saved_cfg, dict):
+            old_b = float(saved_cfg.get("order_budget_usd") or 0.0)
+            old_p = float(saved_cfg.get("paper_starting_balance_usd") or 0.0)
+            if old_b in (0.0, 1000.0, 1500.0, 10000.0, 100000.0) or old_p in (0.0, 1000.0, 1500.0, 10000.0, 100000.0):
+                saved_cfg["order_budget_usd"] = target_bal
+                saved_cfg["paper_starting_balance_usd"] = target_bal
+                await self.save_personal_config(saved_cfg)
+                updated_personal_cfg = True
+
+        details = {
+            "target_balance_usd": target_bal,
+            "purged_personal_paper_trades": purged_personal,
+            "purged_simulated_signal_trades": purged_sim_signals,
+            "updated_paper_accounts": updated_accounts,
+            "updated_personal_config": updated_personal_cfg,
+        }
+        await self.mark_migration(mig_key, details)
+        return {"migrated": True, **details}
+
     async def purge_legacy_corrupt_seeds(self) -> int:
         """Delete ALL legacy REAL_CANDLE_SEED and corrupt HISTORICAL_REPLAY rows without touching PAPER_LIVE_FORWARD or REAL_LIVE."""
         cond = (
@@ -2341,6 +2443,9 @@ class BrainStorage:
             float(t.get("best_price") or t["entry_price"]),
             float(t.get("notional_size", 0.0) or 0.0),
             float(t.get("fee_usd", 0.0) or 0.0),
+            float(t.get("lot_size") or t["quantity"]),
+            float(t.get("contract_size") or 1.0),
+            float(t.get("liquidation_price") or 0.0),
         )
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -2351,8 +2456,8 @@ class BrainStorage:
                          stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                          status, close_reason, opened_at, closed_at,
                          initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
-                         notional_size, fee_usd)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+                         notional_size, fee_usd, lot_size, contract_size, liquidation_price)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
                     """,
                     *vals,
                 )
@@ -2366,8 +2471,8 @@ class BrainStorage:
                      stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                      status, close_reason, opened_at, closed_at,
                      initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
-                     notional_size, fee_usd)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     notional_size, fee_usd, lot_size, contract_size, liquidation_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 vals,
             )

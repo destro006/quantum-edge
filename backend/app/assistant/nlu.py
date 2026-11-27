@@ -427,7 +427,7 @@ def parse_deterministic_turkish_steps(
 
         # 4. Execute guarded trade
         if re.search(
-            r"\b(?:işlem(?:i)?\s+aç|emir\s+gir|pozisyon\s+aç|long\s+aç|short\s+aç|alım\s+emri|satış\s+emri|hemen\s+al|hemen\s+sat)\b",
+            r"\b(?:işlem(?:i)?\s+aç|emir\s+gir|pozisyon\s+aç|long\s+aç|short\s+aç|alım\s+emri|satış\s+emri|hemen\s+al|hemen\s+sat|lot\s+.*(?:al|sat|aç|ac))\b",
             cl,
         ):
             direction = "SELL" if any(k in cl for k in ("sat", "short", "kısa", "kisa", "satış", "satis")) else "BUY"
@@ -438,6 +438,8 @@ def parse_deterministic_turkish_steps(
             rsk_v = float((m_rsk.group(1) or m_rsk.group(2)).replace(",", ".")) if m_rsk else prefs.get("risk_pct")
             m_lv = re.search(r"(\d+)\s*x\b|kaldıra[cç]\s*(\d+)", cl)
             lv_v = int(m_lv.group(1) or m_lv.group(2)) if m_lv else prefs.get("leverage")
+            m_lot = re.search(r"(\d+(?:[.,]\d+)?)\s*lot\b|\blot\s*(\d+(?:[.,]\d+)?)", cl)
+            lot_v = float((m_lot.group(1) or m_lot.group(2)).replace(",", ".")) if m_lot else prefs.get("lot_size")
             steps.append(
                 {
                     "action": "execute_guarded_trade",
@@ -448,6 +450,7 @@ def parse_deterministic_turkish_steps(
                     "budget_usd": bud_v,
                     "risk_pct": rsk_v,
                     "leverage": lv_v,
+                    "lot_size": lot_v,
                 }
             )
             continue

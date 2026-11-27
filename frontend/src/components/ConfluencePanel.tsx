@@ -3,9 +3,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { motion } from "framer-motion";
-import { Crown, Play, Send, ShieldAlert, Volume2, VolumeX } from "lucide-react";
+import { Crown, Play, RotateCcw, Send, ShieldAlert, Volume2, VolumeX, Wallet } from "lucide-react";
 import { LeverageBadge, LeverageSelector } from "@/components/LeverageBadge";
+import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import { formatDirection } from "@/lib/i18n";
+import {
+  computeLiveLotOrderMetrics,
+  evaluatePreTradeDangers,
+  formatLotLabel,
+  formatSizeByDisplayMode,
+  getLotSpec,
+  type Mt5MarginLeverage,
+} from "@/lib/lots";
 import type { SignalRecord, SignalStyle, TradingStyle } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -47,10 +57,15 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
     chimeEnabled,
     flashingSignals,
     execution,
+    latestTicks,
     selectedLeverage,
+    selectedLotBySymbol,
     locale,
     setActiveSignalStyle,
     setSelectedLeverage,
+    setSelectedLot,
+    resetPaperAccount,
+    updateGuardrails,
     toggleChime,
     selectSignalCard,
     executeSignalOrder,
@@ -66,16 +81,28 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
       chimeEnabled: s.chimeEnabled,
       flashingSignals: s.flashingSignals,
       execution: s.execution,
+      latestTicks: s.latestTicks,
       selectedLeverage: s.selectedLeverage,
+      selectedLotBySymbol: s.selectedLotBySymbol,
       locale: s.locale,
       setActiveSignalStyle: s.setActiveSignalStyle,
       setSelectedLeverage: s.setSelectedLeverage,
+      setSelectedLot: s.setSelectedLot,
+      resetPaperAccount: s.resetPaperAccount,
+      updateGuardrails: s.updateGuardrails,
       toggleChime: s.toggleChime,
       selectSignalCard: s.selectSignalCard,
       executeSignalOrder: s.executeSignalOrder,
       dispatchSignalWhatsApp: s.dispatchSignalWhatsApp,
     }))
   );
+
+  const [sizeMode] = useSizeDisplayMode();
+  const [riskPctDraft, setRiskPctDraft] = useState<number>(
+    execution?.guardrails.max_risk_per_trade_pct ?? 1.0
+  );
+  const [editBalOpen, setEditBalOpen] = useState(false);
+  const [balDraft, setBalDraft] = useState<number>(execution?.balance?.starting_equity ?? 100);
 
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
@@ -88,6 +115,60 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
 
   const isTr = locale === "tr";
   const sig = analysis?.signal;
+  const activeSym = sig?.symbol ?? analysis?.symbol ?? "XAUUSD";
+  const activeLot = selectedLotBySymbol[activeSym] ?? getLotSpec(activeSym).minLot;
+  const liveTk = latestTicks[activeSym] ?? analysis?.tick;
+  const simEquity = execution?.balance?.equity ?? 100;
+  const usedMarginTotal = (execution?.open_positions ?? []).reduce((a, p) => a + (p.margin_used ?? 0), 0);
+  const mt5Lev = (execution?.guardrails.mt5_account_leverage ?? 200) as Mt5MarginLeverage;
+  const numCryptoLev = selectedLeverage === "AUTO" ? (sig?.recommended_leverage ?? 3) : selectedLeverage;
+
+  const liveSigTelemetry = useMemo(() => {
+    if (!sig) return null;
+    const dir = sig.direction === "SELL" ? "SELL" : "BUY";
+    const mid = (sig.entry_low + sig.entry_high) / 2;
+    const liveEntry =
+      (dir === "BUY" ? liveTk?.ask : liveTk?.bid) ?? liveTk?.price ?? mid;
+    const origSlDist = Math.abs(mid - sig.stop_loss);
+    const origTp1Dist = Math.abs(sig.tp1 - mid);
+    const origTp2Dist = Math.abs(sig.tp2 - mid);
+    const liveSl = dir === "BUY" ? liveEntry - origSlDist : liveEntry + origSlDist;
+    const liveTp1 = dir === "BUY" ? liveEntry + origTp1Dist : liveEntry - origTp1Dist;
+    const liveTp2 = dir === "BUY" ? liveEntry + origTp2Dist : liveEntry - origTp2Dist;
+    const metrics = computeLiveLotOrderMetrics({
+      symbol: sig.symbol,
+      direction: dir,
+      lotSize: activeLot,
+      entryPrice: liveEntry,
+      stopLoss: liveSl,
+      tp1Price: liveTp1,
+      tp2Price: liveTp2,
+      balanceUsd: simEquity,
+      cryptoLeverage: numCryptoLev,
+      mt5MarginLeverage: mt5Lev,
+    });
+    const warnings =
+      sig.direction === "NEUTRAL"
+        ? []
+        : evaluatePreTradeDangers({
+            symbol: sig.symbol,
+            selectedSide: dir,
+            lotSize: activeLot,
+            entryPrice: liveEntry,
+            stopLoss: liveSl,
+            tp1Price: liveTp1,
+            tp2Price: liveTp2,
+            balanceUsd: simEquity,
+            usedMarginUsd: usedMarginTotal,
+            cryptoLeverage: numCryptoLev,
+            mt5MarginLeverage: mt5Lev,
+            aiBias: sig.direction,
+            aiConfidencePct: sig.confidence,
+            riskSpreadScore: sig.pillars?.rr_spread_score ?? null,
+            costErosionPct: sig.cost_to_tp1_pct ?? null,
+          });
+    return { liveEntry, liveSl, liveTp1, liveTp2, metrics, warnings };
+  }, [sig, liveTk, activeLot, simEquity, usedMarginTotal, numCryptoLev, mt5Lev]);
   const pillars = sig?.pillars;
   const sigStyle: SignalStyle = sig?.style ?? "INTRADAY";
   const styleLabels = isTr ? STYLE_LABELS_TR : STYLE_LABELS_EN;
@@ -193,26 +274,28 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
 
             <div className="p-2 rounded bg-elevated border border-hairline text-[11px] space-y-1 font-mono tabular-nums">
               <div className="flex justify-between">
-                <span className="text-muted font-sans">{isTr ? "Giriş Bölgesi" : "Entry Zone"}</span>
-                <span className="text-ink">
-                  {sig.entry_low} – {sig.entry_high}
+                <span className="text-muted font-sans">{isTr ? "Canlı Piyasa Girişi" : "Live Entry"}</span>
+                <span className="text-ink font-semibold">
+                  {liveSigTelemetry ? liveSigTelemetry.liveEntry.toFixed(sig.symbol.includes("JPY") ? 3 : sig.symbol.length === 6 && sig.asset_class === "FOREX" ? 5 : 2) : `${sig.entry_low} – ${sig.entry_high}`}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted font-sans">{isTr ? "Zarar Kes (SL)" : "Stop Loss"}</span>
                 <span className="text-short">
-                  {sig.stop_loss} (-%{sig.sl_pct})
+                  {sig.stop_loss} (-${liveSigTelemetry?.metrics.riskUsd.toFixed(2) ?? "0.00"})
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted font-sans">{isTr ? "Hedefler (TP)" : "Targets"}</span>
+                <span className="text-muted font-sans">{isTr ? "Hedef Kâr (TP2)" : "Target Profit"}</span>
                 <span className="text-long">
-                  {sig.tp1} / {sig.tp2} / {sig.tp3}
+                  {sig.tp1} / {sig.tp2} (+${liveSigTelemetry?.metrics.expectedProfitUsd.toFixed(2) ?? "0.00"})
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted font-sans">{isTr ? "Risk / Ödül" : "Risk / Reward"}</span>
-                <span className="text-gold">1 : {sig.rr_ratio}</span>
+                <span className="text-muted font-sans">{isTr ? "Teminat & R:R" : "Margin & R:R"}</span>
+                <span className="text-gold">
+                  ${liveSigTelemetry?.metrics.marginUsedUsd.toFixed(2) ?? "0.00"} · 1:{liveSigTelemetry?.metrics.rr ?? sig.rr_ratio}
+                </span>
               </div>
               <div className="flex justify-between items-center gap-2">
                 <span className="text-muted font-sans">{isTr ? "Kaldıraç & ROE" : "Leverage & ROE"}</span>
@@ -229,21 +312,18 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                       locale={locale}
                     />
                     <span className="text-long font-semibold">
-                      +{(sig.projected_roe_pct ?? 0).toFixed(1)}%
-                      {(sig.projected_roe_tp2_pct ?? 0) > (sig.projected_roe_pct ?? 0)
-                        ? `–${(sig.projected_roe_tp2_pct ?? 0).toFixed(0)}%`
-                        : ""}
+                      +{liveSigTelemetry ? liveSigTelemetry.metrics.netRoePct.toFixed(1) : (sig.projected_roe_pct ?? 0).toFixed(1)}%
                     </span>
                   </div>
                 )}
               </div>
               <div className="flex justify-between">
-                <span className="text-muted font-sans">{isTr ? "Likidasyon (Güvenli)" : "Liquidation (Safe)"}</span>
-                {sig.direction === "NEUTRAL" || sig.status === "BLOCKED" || !sig.liquidation_price ? (
-                  <span className="text-muted font-sans">— ({isTr ? "İşlem Onaysız" : "Not Approved"})</span>
-                ) : (
-                  <span className="text-ink/80">{sig.liquidation_price}</span>
-                )}
+                <span className="text-muted font-sans">{isTr ? "Tahmini Likidasyon" : "Est. Liquidation"}</span>
+                <span className="text-ink/80">
+                  {liveSigTelemetry && liveSigTelemetry.metrics.estLiqPrice > 0
+                    ? liveSigTelemetry.metrics.estLiqPrice
+                    : sig.liquidation_price || "—"}
+                </span>
               </div>
             </div>
 
@@ -251,7 +331,85 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
 
-            <div data-ai-target="leverage-selector">
+            {/* Inline $100 Sim Balance Strip */}
+            {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER" && (
+              <div className="p-2 rounded-lg bg-canvas border border-hairline space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1 text-muted">
+                    <Wallet className="w-3.5 h-3.5 text-gold" />
+                    <span>Simülasyon:</span>
+                    <strong className="font-mono text-ink">${simEquity.toFixed(2)}</strong>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBalDraft(execution?.balance?.starting_equity ?? 100);
+                        setEditBalOpen((v) => !v);
+                      }}
+                      className="px-1.5 py-0.5 rounded bg-elevated border border-hairline text-[10px] text-gold font-semibold"
+                    >
+                      {editBalOpen ? "Kapat" : "Düzenle"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void resetPaperAccount(100)}
+                      className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Sıfırla</span>
+                    </button>
+                  </div>
+                </div>
+                {editBalOpen && (
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-hairline">
+                    <input
+                      type="number"
+                      min={10}
+                      step={10}
+                      value={balDraft}
+                      onChange={(e) => setBalDraft(Math.max(10, Number(e.target.value) || 100))}
+                      className="flex-1 h-7 px-2 rounded bg-elevated border border-gold/45 font-mono text-xs text-ink"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void resetPaperAccount(balDraft);
+                        setEditBalOpen(false);
+                      }}
+                      className="h-7 px-2 rounded bg-gold/20 border border-gold/60 text-gold text-[10px] font-bold"
+                    >
+                      Uygula
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Universal MT5 Lot Picker in Pro Confluence */}
+            <MT5LotPicker
+              symbol={sig.symbol}
+              lotSize={activeLot}
+              entryPrice={liveSigTelemetry?.liveEntry ?? (sig.entry_low + sig.entry_high) / 2}
+              stopLoss={sig.stop_loss}
+              budgetUsd={simEquity}
+              riskPct={riskPctDraft}
+              cryptoLeverage={numCryptoLev}
+              mt5MarginLeverage={mt5Lev}
+              compact
+              onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
+              onRiskPctChange={(pct) => setRiskPctDraft(pct)}
+              onCryptoLeverageChange={(lv) => {
+                if (lv === 3 || lv === 5 || lv === 10) setSelectedLeverage(lv);
+              }}
+              onMt5MarginLeverageChange={(mlv) => {
+                if (execution?.guardrails) {
+                  void updateGuardrails({ ...execution.guardrails, mt5_account_leverage: mlv });
+                }
+              }}
+            />
+
+            <div data-ai-target="leverage-selector" className="hidden">
               <LeverageSelector
                 value={selectedLeverage}
                 onChange={setSelectedLeverage}
@@ -260,19 +418,30 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               />
             </div>
 
+            {liveSigTelemetry && (
+              <TradeRiskWarningBanner
+                symbol={sig.symbol}
+                warnings={liveSigTelemetry.warnings}
+                onApplySafeLot={(safe) => setSelectedLot(sig.symbol, safe)}
+              />
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 data-ai-target="pro-confluence-execute"
-                onClick={() => void executeSignalOrder(sig)}
+                onClick={() => void executeSignalOrder(sig, undefined, activeLot)}
                 disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
-                className="h-8 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="h-9 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex flex-col items-center justify-center leading-tight disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
-                <Play className="w-3.5 h-3.5" />
-                <span>{isTr ? "İşleme Gir" : "Execute"}</span>
+                <span className="inline-flex items-center gap-1">
+                  <Play className="w-3 h-3" />
+                  <span>{isTr ? "İşleme Gir" : "Execute"}</span>
+                </span>
+                <span className="text-[9.5px] font-mono text-ink/90">{formatLotLabel(sig.symbol, activeLot)}</span>
               </button>
               <button
                 onClick={() => void dispatchSignalWhatsApp(sig.id)}
-                className="h-8 rounded bg-elevated hover:bg-hairline border border-hairline text-ink text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                className="h-9 rounded bg-elevated hover:bg-hairline border border-hairline text-ink text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Send className="w-3.5 h-3.5 text-gold" />
                 <span>{isTr ? "WhatsApp Gönder" : "Send WhatsApp"}</span>
@@ -446,7 +615,15 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
-                  <span className="truncate">{item.pattern_name}</span>
+                  <span className="truncate">
+                    {formatSizeByDisplayMode(
+                      item.symbol,
+                      selectedLotBySymbol[item.symbol] ?? getLotSpec(item.symbol).minLot,
+                      (item.entry_low + item.entry_high) / 2,
+                      sizeMode
+                    )}{" "}
+                    · {item.pattern_name}
+                  </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {item.ml_win_prob !== undefined && (
                       <span className="font-mono tabular-nums text-[9px] px-1 rounded bg-elevated text-gold">

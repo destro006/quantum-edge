@@ -235,6 +235,8 @@ class SimulationEngine:
             pnl=0.0,
             requested_leverage=requested_leverage,
             enforce_safe_buffer=(requested_leverage is None),
+            use_mt5_margin_leverage=True,
+            account_equity_usd=self.book_equity(book),
         )
         now = time.time()
         if entry_snapshot_json:

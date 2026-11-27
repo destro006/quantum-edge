@@ -11,14 +11,16 @@ export interface FoldableCockpitState {
   viewportHeight: number;
 }
 
+const SSR_DEFAULT_STATE: FoldableCockpitState = {
+  isFoldableUnfolded: false,
+  isCompactPhone: false,
+  viewportWidth: 1280,
+  viewportHeight: 800,
+};
+
 function measureViewport(): FoldableCockpitState {
   if (typeof window === "undefined") {
-    return {
-      isFoldableUnfolded: false,
-      isCompactPhone: false,
-      viewportWidth: 1280,
-      viewportHeight: 800,
-    };
+    return SSR_DEFAULT_STATE;
   }
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -33,7 +35,7 @@ function measureViewport(): FoldableCockpitState {
 }
 
 export function useFoldableCockpit(): FoldableCockpitState {
-  const [state, setState] = useState<FoldableCockpitState>(() => measureViewport());
+  const [state, setState] = useState<FoldableCockpitState>(SSR_DEFAULT_STATE);
 
   useEffect(() => {
     const onResize = () => {

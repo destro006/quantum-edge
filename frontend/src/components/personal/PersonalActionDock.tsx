@@ -6,12 +6,25 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  RefreshCw,
   RotateCcw,
   Sparkles,
+  Wallet,
   X,
 } from "lucide-react";
+import { MT5LotPicker } from "@/components/MT5LotPicker";
+import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
+import {
+  computeLiveLotOrderMetrics,
+  evaluatePreTradeDangers,
+  formatLotLabel,
+  getLotSpec,
+  type Mt5MarginLeverage,
+} from "@/lib/lots";
 import type {
   PersonalConfig,
+  PersonalPaperSummary,
   PersonalSignalsResponse,
 } from "@/lib/personalApi";
 
@@ -26,15 +39,17 @@ export function normalizeOrderLevelsForDirection(
   direction: "BUY" | "SELL",
   lv: EditableOrderLevels | null,
   fallbackPrice: number,
-  dec: number
+  dec: number,
+  atrHint?: number
 ): EditableOrderLevels {
   const entry = Number(((lv?.entry && lv.entry > 0 ? lv.entry : fallbackPrice) || 1).toFixed(dec));
-  const rawSl = lv?.sl ?? entry * 0.997;
-  const rawTp1 = lv?.tp1 ?? entry * 1.005;
-  const rawTp2 = lv?.tp2 ?? entry * 1.008;
-  const slDist = Math.max(Math.abs(entry - rawSl), entry * 0.0015);
-  const tp1Dist = Math.max(Math.abs(rawTp1 - entry), slDist * 1.65);
-  const tp2Dist = Math.max(Math.abs(rawTp2 - entry), tp1Dist * 1.2, slDist * 2.5);
+  const defaultDist = atrHint && atrHint > 0 ? atrHint * 1.35 : entry * 0.0022;
+  const rawSl = lv?.sl ?? (direction === "BUY" ? entry - defaultDist : entry + defaultDist);
+  const rawTp1 = lv?.tp1 ?? (direction === "BUY" ? entry + defaultDist * 1.65 : entry - defaultDist * 1.65);
+  const rawTp2 = lv?.tp2 ?? (direction === "BUY" ? entry + defaultDist * 2.75 : entry - defaultDist * 2.75);
+  const slDist = Math.max(Math.abs(entry - rawSl), entry * 0.0008);
+  const tp1Dist = Math.max(Math.abs(rawTp1 - entry), slDist * 1.55);
+  const tp2Dist = Math.max(Math.abs(rawTp2 - entry), tp1Dist * 1.18, slDist * 2.35);
 
   if (direction === "BUY") {
     if (rawSl >= entry || rawTp1 <= entry || rawTp2 <= rawTp1) {
@@ -64,6 +79,11 @@ export function PersonalActionDock({
   signalData,
   config,
   curPrice,
+  bid,
+  ask,
+  lotSize,
+  mt5MarginLeverage = 200,
+  paperSummary,
   ordering,
   collapsed,
   mobileOpen,
@@ -71,8 +91,13 @@ export function PersonalActionDock({
   mobileInitialFocus = "trade",
   preferredSide = null,
   levels,
+  levelSyncMode = "live",
   liveOrderGuard,
+  onLotChange,
+  onMt5MarginLeverageChange,
+  onResetPaper,
   onLevelsChange,
+  onLevelSyncModeChange,
   onToggleCollapse,
   onToggleFoldableSplit,
   onCloseMobile,
@@ -83,6 +108,11 @@ export function PersonalActionDock({
   signalData: PersonalSignalsResponse | null;
   config: PersonalConfig;
   curPrice?: number;
+  bid?: number;
+  ask?: number;
+  lotSize: number;
+  mt5MarginLeverage?: Mt5MarginLeverage;
+  paperSummary?: PersonalPaperSummary;
   ordering: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
@@ -90,21 +120,28 @@ export function PersonalActionDock({
   mobileInitialFocus?: "trade" | "ai";
   preferredSide?: "BUY" | "SELL" | null;
   levels: EditableOrderLevels | null;
+  levelSyncMode?: "live" | "locked";
   liveOrderGuard?: {
     live_orders_enabled: boolean;
     simulation_guard_active: boolean;
     badge_tr: string;
   } | null;
+  onLotChange: (nextLot: number) => void;
+  onMt5MarginLeverageChange?: (nextLev: Mt5MarginLeverage) => void;
+  onResetPaper?: (newBal?: number) => void;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
+  onLevelSyncModeChange?: (mode: "live" | "locked") => void;
   onToggleCollapse: () => void;
   onToggleFoldableSplit?: () => void;
   onCloseMobile: () => void;
   onQuickOrder: (
     direction: "BUY" | "SELL",
     opts: {
+      lot_size: number;
       budget_usd: number;
       risk_pct: number;
       leverage: number;
+      mt5_margin_leverage?: number;
       entry_price?: number;
       stop_loss?: number;
       tp1?: number;
@@ -113,11 +150,23 @@ export function PersonalActionDock({
   ) => void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
 }) {
+  const lotSpec = getLotSpec(symbol);
   const [tradeCardOpen, setTradeCardOpen] = useState(true);
   const [aiCardOpen, setAiCardOpen] = useState(true);
-  const [budgetUsd, setBudgetUsd] = useState<number>(config.order_budget_usd || 1000);
-  const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 0.5);
+  const [budgetUsd, setBudgetUsd] = useState<number>(
+    paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100
+  );
+  const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 1.0);
   const [leverage, setLeverage] = useState<number>(config.max_leverage || 3);
+  const [activeSide, setActiveSide] = useState<"BUY" | "SELL">(preferredSide ?? "BUY");
+  const [editingSimBalance, setEditingSimBalance] = useState(false);
+  const [simBalanceDraft, setSimBalanceDraft] = useState<number>(
+    paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? 100
+  );
+
+  useEffect(() => {
+    if (preferredSide) setActiveSide(preferredSide);
+  }, [preferredSide]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -130,87 +179,229 @@ export function PersonalActionDock({
   }, [mobileOpen, mobileInitialFocus]);
 
   useEffect(() => {
-    setBudgetUsd(config.order_budget_usd || 1000);
-    setRiskPct(config.risk_pct || 0.5);
+    setBudgetUsd(paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100);
+    setRiskPct(config.risk_pct || 1.0);
     setLeverage(config.max_leverage || 3);
-  }, [config.order_budget_usd, config.risk_pct, config.max_leverage]);
+  }, [paperSummary?.current_balance_usd, config.order_budget_usd, config.risk_pct, config.max_leverage]);
+
+  useEffect(() => {
+    setSimBalanceDraft(
+      paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
+    );
+  }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd]);
 
   const dec = signalData?.decimals ?? 2;
   const activeSig = signalData?.active_signal;
+  const ai = signalData?.ai_insight;
+  const latestAtr = signalData?.overlays?.latest_atr ?? 0;
   const basePrice = curPrice ?? signalData?.tick?.price ?? 0;
+  const liveMarketEntry =
+    activeSide === "BUY"
+      ? ask ?? basePrice
+      : bid ?? basePrice;
 
-  const resetLevelsFromSignal = () => {
-    if (activeSig) {
-      onLevelsChange({
-        entry: Number(activeSig.entry_price.toFixed(dec)),
-        sl: Number(activeSig.sl_price.toFixed(dec)),
-        tp1: Number(activeSig.tp1_price.toFixed(dec)),
-        tp2: Number(activeSig.tp2_price.toFixed(dec)),
-      });
-    } else if (basePrice > 0) {
-      const dist = basePrice * 0.003;
-      onLevelsChange({
-        entry: Number(basePrice.toFixed(dec)),
-        sl: Number((basePrice - dist).toFixed(dec)),
-        tp1: Number((basePrice + dist * 1.65).toFixed(dec)),
-        tp2: Number((basePrice + dist * 2.75).toFixed(dec)),
-      });
+  // Compute dynamic live SL/TP offsets anchored to clamped ATR or active signal geometry
+  const computeSyncedLevels = (side: "BUY" | "SELL", refPrice: number): EditableOrderLevels | null => {
+    if (refPrice <= 0) return null;
+    const sp = config.strategy_params;
+    const slMult = sp?.sl_atr_mult ?? 1.35;
+    const tp1Mult = sp?.tp1_rr_mult ?? 1.65;
+    const tp2Mult = Math.max(sp?.min_rr ?? 1.65, sp?.tp2_rr_mult ?? 2.75);
+
+    let slDist = latestAtr > 0 ? latestAtr * slMult : refPrice * 0.0022;
+    if (activeSig && activeSig.entry_price > 0 && activeSig.sl_price > 0) {
+      const sigDist = Math.abs(activeSig.entry_price - activeSig.sl_price);
+      const maxCap = latestAtr > 0 ? latestAtr * 3.0 : refPrice * 0.012;
+      slDist = Math.min(Math.max(sigDist, refPrice * 0.0006), maxCap);
     }
+    const tp1Dist = slDist * tp1Mult;
+    const tp2Dist = slDist * tp2Mult;
+    const ep = Number(refPrice.toFixed(dec));
+    if (side === "BUY") {
+      return {
+        entry: ep,
+        sl: Number(Math.max(0.00001, ep - slDist).toFixed(dec)),
+        tp1: Number((ep + tp1Dist).toFixed(dec)),
+        tp2: Number((ep + tp2Dist).toFixed(dec)),
+      };
+    }
+    return {
+      entry: ep,
+      sl: Number((ep + slDist).toFixed(dec)),
+      tp1: Number(Math.max(0.00001, ep - tp1Dist).toFixed(dec)),
+      tp2: Number(Math.max(0.00001, ep - tp2Dist).toFixed(dec)),
+    };
   };
 
-  // Sync defaults when symbol switches and levels aren't manually overridden
+  // Real-time tick-by-tick synchronization whenever `levelSyncMode === "live"`
   useEffect(() => {
-    if (activeSig) {
-      onLevelsChange({
-        entry: Number(activeSig.entry_price.toFixed(dec)),
-        sl: Number(activeSig.sl_price.toFixed(dec)),
-        tp1: Number(activeSig.tp1_price.toFixed(dec)),
-        tp2: Number(activeSig.tp2_price.toFixed(dec)),
-      });
-    } else if (basePrice > 0) {
-      const dist = basePrice * 0.003;
-      onLevelsChange({
-        entry: Number(basePrice.toFixed(dec)),
-        sl: Number((basePrice - dist).toFixed(dec)),
-        tp1: Number((basePrice + dist * 1.65).toFixed(dec)),
-        tp2: Number((basePrice + dist * 2.75).toFixed(dec)),
-      });
+    if (levelSyncMode !== "live") return;
+    if (liveMarketEntry <= 0) return;
+    const next = computeSyncedLevels(activeSide, liveMarketEntry);
+    if (!next) return;
+    if (
+      !levels ||
+      levels.entry !== next.entry ||
+      levels.sl !== next.sl ||
+      levels.tp1 !== next.tp1 ||
+      levels.tp2 !== next.tp2
+    ) {
+      onLevelsChange(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, activeSig?.id]);
+  }, [symbol, activeSig?.id, liveMarketEntry, activeSide, levelSyncMode, latestAtr]);
 
-  const metrics = useMemo(() => {
-    const ep = Math.max(levels?.entry ?? basePrice, 1e-6);
-    const sl = levels?.sl ?? ep * 0.997;
-    const tp2 = levels?.tp2 ?? ep * 1.008;
-    const riskUsd = Math.max(1, (budgetUsd * riskPct) / 100);
-    const slDist = Math.abs(ep - sl);
-    const tpDist = Math.abs(tp2 - ep);
-    const rr = slDist > 0 ? tpDist / slDist : 0;
-    const expectedProfitUsd = riskUsd * rr;
-    const effLev = Math.max(1, leverage);
-    const isShort = tp2 < ep || sl > ep;
-    const slPctFrac = Math.max(slDist / ep, 1e-6);
-    const notional = Math.min(riskUsd / slPctFrac, Math.max(budgetUsd, 1) * effLev);
-    const marginUsed = Math.min(Math.max(1, notional / effLev), Math.max(1, budgetUsd));
-    const mmr = 0.005;
-    const roundtripFee = symbol.includes("/") || symbol.endsWith("USDT") ? 0.00105 : 0.0002;
-    const liqMovePct = Math.max(0, 1 / effLev - mmr);
-    const estLiq = ep > 0 ? (isShort ? ep * (1 + liqMovePct) : Math.max(0, ep * (1 - liqMovePct))) : 0;
-    const netRoePct = ((expectedProfitUsd - notional * roundtripFee) / marginUsed) * 100;
+  const resetLevelsToLiveSync = () => {
+    onLevelSyncModeChange?.("live");
+    const next = computeSyncedLevels(activeSide, liveMarketEntry || basePrice);
+    if (next) onLevelsChange(next);
+  };
+
+  const lockManualLevel = (patch: Partial<EditableOrderLevels>) => {
+    onLevelSyncModeChange?.("locked");
+    const cur = levels ?? computeSyncedLevels(activeSide, liveMarketEntry || basePrice);
+    if (!cur) return;
+    onLevelsChange({ ...cur, ...patch });
+  };
+
+  // Live tick-by-tick order telemetry (updates on EVERY WebSocket tick even when SL/TP are manually locked!)
+  const effectiveEntryForCalc =
+    levelSyncMode === "live"
+      ? Math.max(liveMarketEntry || levels?.entry || basePrice, 1e-6)
+      : Math.max(liveMarketEntry || levels?.entry || basePrice, 1e-6);
+
+  const activeNormLevels = useMemo(
+    () =>
+      normalizeOrderLevelsForDirection(
+        activeSide,
+        levels,
+        effectiveEntryForCalc,
+        dec,
+        latestAtr
+      ),
+    [activeSide, levels, effectiveEntryForCalc, dec, latestAtr]
+  );
+
+  const accountBalance =
+    paperSummary?.equity_usd ??
+    paperSummary?.current_balance_usd ??
+    budgetUsd ??
+    100;
+  const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
+
+  const metrics = useMemo(
+    () =>
+      computeLiveLotOrderMetrics({
+        symbol,
+        direction: activeSide,
+        lotSize,
+        entryPrice: effectiveEntryForCalc,
+        stopLoss: activeNormLevels.sl,
+        tp1Price: activeNormLevels.tp1,
+        tp2Price: activeNormLevels.tp2,
+        balanceUsd: accountBalance,
+        cryptoLeverage: leverage,
+        mt5MarginLeverage,
+        decimals: dec,
+      }),
+    [
+      symbol,
+      activeSide,
+      lotSize,
+      effectiveEntryForCalc,
+      activeNormLevels.sl,
+      activeNormLevels.tp1,
+      activeNormLevels.tp2,
+      accountBalance,
+      leverage,
+      mt5MarginLeverage,
+      dec,
+    ]
+  );
+
+  // Live-interpolated RSI & AI telemetry between 2.5s server polls so AI Card updates on every tick!
+  const liveAiView = useMemo(() => {
+    if (!ai) return null;
+    const snapEntry = ai.recommended_entry || basePrice || 1;
+    const tickRef = basePrice > 0 ? basePrice : snapEntry;
+    const atrUnit = Math.max(latestAtr, snapEntry * 0.0018, 1e-6);
+    const signedMoveAtr = (tickRef - snapEntry) / atrUnit;
+
+    const baseRsi = signalData?.overlays?.latest_rsi ?? 50;
+    const liveRsi = Number(Math.max(4, Math.min(96, baseRsi + signedMoveAtr * 3.2)).toFixed(1));
+
+    const aiDir = ai.bias === "BUY" || ai.bias === "AL" ? "BUY" : ai.bias === "SELL" || ai.bias === "SAT" ? "SELL" : null;
+    const alignedDelta = aiDir === "BUY" ? signedMoveAtr * 2.4 : aiDir === "SELL" ? -signedMoveAtr * 2.4 : 0;
+    const liveMomentum = Number(Math.max(5, Math.min(99, ai.pillars.momentum + alignedDelta)).toFixed(1));
+    const liveTech = Number(Math.max(5, Math.min(99, ai.pillars.technical + alignedDelta * 0.6)).toFixed(1));
+    const liveConf = Math.round(
+      Math.max(
+        1,
+        Math.min(
+          99,
+          liveTech * 0.4 + liveMomentum * 0.25 + ai.pillars.news * 0.2 + ai.pillars.risk_spread * 0.15
+        )
+      )
+    );
+    const slSpan = Math.max(Math.abs(tickRef - ai.recommended_sl), snapEntry * 0.0005);
+    const tp2Span = Math.abs(ai.recommended_tp2 - tickRef);
+    const liveRr = Number((tp2Span / slSpan).toFixed(2));
+
     return {
-      riskUsd,
-      expectedProfitUsd,
-      rr,
-      estLiq,
-      netRoePct,
+      ...ai,
+      liveRsi,
+      liveConf,
+      liveMomentum,
+      liveTech,
+      liveRr,
+      distToSupportPct: Number((((tickRef - ai.support_level) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
+      distToResistancePct: Number((((ai.resistance_level - tickRef) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
     };
-  }, [levels, basePrice, budgetUsd, riskPct, leverage, symbol]);
+  }, [ai, basePrice, latestAtr, signalData?.overlays?.latest_rsi]);
 
-  const ai = signalData?.ai_insight;
+  const preTradeWarnings = useMemo(
+    () =>
+      evaluatePreTradeDangers({
+        symbol,
+        selectedSide: activeSide,
+        lotSize,
+        entryPrice: effectiveEntryForCalc,
+        stopLoss: activeNormLevels.sl,
+        tp1Price: activeNormLevels.tp1,
+        tp2Price: activeNormLevels.tp2,
+        balanceUsd: accountBalance,
+        usedMarginUsd,
+        cryptoLeverage: leverage,
+        mt5MarginLeverage,
+        aiBias: liveAiView?.bias ?? ai?.bias ?? null,
+        aiConfidencePct: liveAiView?.liveConf ?? ai?.confidence_pct ?? null,
+        riskSpreadScore: ai?.pillars?.risk_spread ?? null,
+        costErosionPct: ai?.cost_erosion_pct ?? null,
+        liveRsi: liveAiView?.liveRsi ?? signalData?.overlays?.latest_rsi ?? null,
+        trendBias: signalData?.overlays?.latest_trend ?? null,
+      }),
+    [
+      symbol,
+      activeSide,
+      lotSize,
+      effectiveEntryForCalc,
+      activeNormLevels.sl,
+      activeNormLevels.tp1,
+      activeNormLevels.tp2,
+      accountBalance,
+      usedMarginUsd,
+      leverage,
+      mt5MarginLeverage,
+      liveAiView,
+      ai,
+      signalData?.overlays?.latest_rsi,
+      signalData?.overlays?.latest_trend,
+    ]
+  );
 
   const applyAiLevels = () => {
     if (!ai) return;
+    onLevelSyncModeChange?.("locked");
     onLevelsChange({
       entry: Number(ai.recommended_entry.toFixed(dec)),
       sl: Number(ai.recommended_sl.toFixed(dec)),
@@ -218,6 +409,8 @@ export function PersonalActionDock({
       tp2: Number(ai.recommended_tp2.toFixed(dec)),
     });
   };
+
+  const levBadgeStr = lotSpec.assetClass === "CRYPTO" ? `${leverage}x` : `1:${mt5MarginLeverage}`;
 
   const renderDockContent = () => (
     <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
@@ -228,7 +421,7 @@ export function PersonalActionDock({
           onClick={() => setTradeCardOpen((v) => !v)}
           className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-ink hover:bg-[#141B26]"
         >
-          <span>Hızlı İşlem &amp; Seviye Kartı</span>
+          <span>Hızlı İşlem &amp; MT5 Lot Kartı</span>
           <ChevronDown
             className={`w-4 h-4 text-muted transition-transform ${tradeCardOpen ? "rotate-180 text-gold" : ""}`}
           />
@@ -236,6 +429,70 @@ export function PersonalActionDock({
 
         {tradeCardOpen && (
           <div className="p-3 pt-2 border-t border-[#1A2230] space-y-2.5 text-xs">
+            {/* Inline $100 Simulation Balance Strip + [Düzenle / Sıfırla] */}
+            {config.execution_mode === "PAPER" && (
+              <div
+                data-testid="sim-balance-inline-bar"
+                className="p-2 rounded-lg bg-[#080B0F] border border-[#1E2636] space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 text-muted">
+                    <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
+                    <span>Simülasyon Bakiyesi:</span>
+                    <strong className="font-mono text-ink">${accountBalance.toFixed(2)}</strong>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid="sim-balance-edit-toggle"
+                      onClick={() => setEditingSimBalance((v) => !v)}
+                      className="px-1.5 py-0.5 rounded bg-[#141C28] hover:bg-[#1B2638] border border-[#26344B] text-[10px] text-gold font-semibold"
+                    >
+                      {editingSimBalance ? "Kapat" : "Düzenle"}
+                    </button>
+                    {onResetPaper && (
+                      <button
+                        type="button"
+                        data-testid="sim-balance-quick-reset"
+                        onClick={() => onResetPaper(100)}
+                        title="$100.00 seviyesine sıfırla"
+                        className="px-1.5 py-0.5 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        <span>Sıfırla</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {editingSimBalance && (
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#1A2230]">
+                    <input
+                      type="number"
+                      min={10}
+                      step={10}
+                      value={simBalanceDraft}
+                      onChange={(e) => setSimBalanceDraft(Math.max(10, Number(e.target.value) || 100))}
+                      className="flex-1 h-7 px-2 rounded bg-[#0F141C] border border-gold/45 font-mono text-xs text-ink"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateConfig({
+                          paper_starting_balance_usd: simBalanceDraft,
+                          order_budget_usd: simBalanceDraft,
+                        });
+                        onResetPaper?.(simBalanceDraft);
+                        setEditingSimBalance(false);
+                      }}
+                      className="h-7 px-2.5 rounded bg-gold/20 hover:bg-gold/30 border border-gold/60 text-gold text-[10px] font-bold whitespace-nowrap"
+                    >
+                      Uygula &amp; Sıfırla
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {signalData?.is_quarantined && (
               <div
                 data-testid="dock-quarantine-badge"
@@ -246,6 +503,7 @@ export function PersonalActionDock({
                 <span className="text-[10px] text-amber-300/80">Pro WF negatif</span>
               </div>
             )}
+
             {config.execution_mode === "BROKER_API" && (
               <div
                 data-testid="ozel-live-order-guard-badge"
@@ -258,32 +516,52 @@ export function PersonalActionDock({
                 🛡️ {liveOrderGuard?.badge_tr ?? "Simülasyon Koruması Aktif — Gerçek Emir Kilidi Kapalı"}
               </div>
             )}
-            {/* 1-Click BUY / SELL Buttons */}
+
+            {/* STEP 5: Proactive Pre-Trade Danger Shield directly above BUY / SELL */}
+            <TradeRiskWarningBanner
+              symbol={symbol}
+              warnings={preTradeWarnings}
+              onApplySafeLot={(safeLot) => onLotChange(safeLot)}
+            />
+
+            {/* 1-Click BUY / SELL Buttons with Live Lot & Bid/Ask */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="dock-buy-btn"
                 disabled={ordering}
+                onMouseEnter={() => setActiveSide("BUY")}
+                onFocus={() => setActiveSide("BUY")}
                 onClick={() => {
-                  const norm = normalizeOrderLevelsForDirection("BUY", levels, basePrice, dec);
+                  setActiveSide("BUY");
+                  const refEntry = ask ?? basePrice;
+                  const norm = normalizeOrderLevelsForDirection(
+                    "BUY",
+                    levelSyncMode === "live" ? computeSyncedLevels("BUY", refEntry) : levels,
+                    refEntry,
+                    dec,
+                    latestAtr
+                  );
                   onLevelsChange(norm);
                   onQuickOrder("BUY", {
-                    budget_usd: budgetUsd,
+                    lot_size: lotSize,
+                    budget_usd: accountBalance,
                     risk_pct: riskPct,
                     leverage,
+                    mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
                     stop_loss: norm.sl,
                     tp1: norm.tp1,
                     tp2: norm.tp2,
                   });
                 }}
-                className={`h-10 rounded-lg bg-long/20 hover:bg-long/30 border text-long font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
-                  preferredSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/60"
+                className={`h-11 rounded-lg bg-long/20 hover:bg-long/30 border text-long font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
+                  activeSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/60"
                 }`}
               >
-                <span>🟢 BUY (Long)</span>
-                <span className="text-[9px] font-mono opacity-80">
-                  {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
+                <span>🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
+                <span className="text-[9.5px] font-mono text-ink/90">
+                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
                 </span>
               </button>
 
@@ -291,29 +569,58 @@ export function PersonalActionDock({
                 type="button"
                 data-testid="dock-sell-btn"
                 disabled={ordering}
+                onMouseEnter={() => setActiveSide("SELL")}
+                onFocus={() => setActiveSide("SELL")}
                 onClick={() => {
-                  const norm = normalizeOrderLevelsForDirection("SELL", levels, basePrice, dec);
+                  setActiveSide("SELL");
+                  const refEntry = bid ?? basePrice;
+                  const norm = normalizeOrderLevelsForDirection(
+                    "SELL",
+                    levelSyncMode === "live" ? computeSyncedLevels("SELL", refEntry) : levels,
+                    refEntry,
+                    dec,
+                    latestAtr
+                  );
                   onLevelsChange(norm);
                   onQuickOrder("SELL", {
-                    budget_usd: budgetUsd,
+                    lot_size: lotSize,
+                    budget_usd: accountBalance,
                     risk_pct: riskPct,
                     leverage,
+                    mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
                     stop_loss: norm.sl,
                     tp1: norm.tp1,
                     tp2: norm.tp2,
                   });
                 }}
-                className={`h-10 rounded-lg bg-short/20 hover:bg-short/30 border text-short font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
-                  preferredSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/60"
+                className={`h-11 rounded-lg bg-short/20 hover:bg-short/30 border text-short font-bold text-xs flex flex-col items-center justify-center transition-colors disabled:opacity-50 ${
+                  activeSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/60"
                 }`}
               >
-                <span>🔴 SELL (Short)</span>
-                <span className="text-[9px] font-mono opacity-80">
-                  {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
+                <span>🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
+                <span className="text-[9.5px] font-mono text-ink/90">
+                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
                 </span>
               </button>
             </div>
+
+            {/* Universal MT5 Lot & Dual Risk Picker */}
+            <MT5LotPicker
+              symbol={symbol}
+              lotSize={lotSize}
+              entryPrice={effectiveEntryForCalc}
+              stopLoss={activeNormLevels.sl}
+              budgetUsd={accountBalance}
+              riskPct={riskPct}
+              cryptoLeverage={leverage}
+              mt5MarginLeverage={mt5MarginLeverage}
+              onLotChange={onLotChange}
+              onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
+              onRiskPctChange={(nextPct) => setRiskPct(nextPct)}
+              onCryptoLeverageChange={(nextLev) => setLeverage(nextLev)}
+              onMt5MarginLeverageChange={onMt5MarginLeverageChange}
+            />
 
             {/* 1-Tap ✨ AI ile Devam Et Signal Mode Toggle */}
             <button
@@ -340,77 +647,61 @@ export function PersonalActionDock({
               </span>
             </button>
 
-            {/* Budget, Risk %, Leverage */}
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="text-[10px] text-muted block">Bütçe ($)</span>
-                <input
-                  type="number"
-                  min={50}
-                  step={50}
-                  value={budgetUsd}
-                  onChange={(e) => setBudgetUsd(Math.max(50, Number(e.target.value) || 100))}
-                  className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[10px] text-muted block">Risk %</span>
-                <input
-                  type="number"
-                  min={0.1}
-                  max={5.0}
-                  step={0.1}
-                  value={riskPct}
-                  onChange={(e) => setRiskPct(Math.max(0.1, Math.min(5, Number(e.target.value) || 0.5)))}
-                  className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
-                />
-              </label>
-            </div>
-
-            <div data-ai-target="leverage-selector" className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-muted whitespace-nowrap">Kaldıraç</span>
-              <div className="grid grid-cols-4 gap-1 flex-1">
-                {[1, 2, 3, 5].map((lv) => (
-                  <button
-                    key={lv}
-                    type="button"
-                    onClick={() => setLeverage(lv)}
-                    className={`h-7 rounded-md border text-[11px] font-mono whitespace-nowrap ${
-                      leverage === lv
-                        ? "bg-[#151C26] border-gold text-gold font-bold"
-                        : "bg-[#080B0F] border-[#1E2636] text-muted hover:text-ink"
-                    }`}
-                  >
-                    {lv}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Editable Giriş / SL / TP1 / TP2 synced with chart lines */}
+            {/* Editable Giriş / SL / TP1 / TP2 with 🔄 Canlı Senkron / 🔒 Manuel Kilit */}
             <div className="space-y-1.5 pt-0.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] text-muted">Grafik Seviyeleri (Canlı Senkron)</span>
+              <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
-                  onClick={resetLevelsFromSignal}
+                  data-testid="level-sync-mode-pill"
+                  onClick={() =>
+                    levelSyncMode === "live"
+                      ? onLevelSyncModeChange?.("locked")
+                      : resetLevelsToLiveSync()
+                  }
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                    levelSyncMode === "live"
+                      ? "bg-emerald-500/15 border-emerald-400/55 text-emerald-300"
+                      : "bg-amber-500/15 border-amber-400/55 text-amber-200"
+                  }`}
+                >
+                  {levelSyncMode === "live" ? (
+                    <>
+                      <RefreshCw className="w-2.5 h-2.5 animate-spin [animation-duration:4s] motion-reduce:animate-none" />
+                      <span>🔄 Canlı Senkron</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>🔒 Manuel Kilit</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="reset-live-levels-btn"
+                  onClick={resetLevelsToLiveSync}
                   className="text-[10px] text-gold hover:underline inline-flex items-center gap-0.5"
                 >
                   <RotateCcw className="w-2.5 h-2.5" />
-                  <span>Sıfırla</span>
+                  <span>{levelSyncMode === "locked" ? "Canlıya Dön" : "Sıfırla"}</span>
                 </button>
               </div>
+
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="space-y-0.5">
-                  <span className="text-[10px] text-muted block">Giriş</span>
+                  <span className="text-[10px] text-muted block">
+                    Giriş ({activeSide === "BUY" ? "Ask" : "Bid"})
+                  </span>
                   <input
                     type="number"
                     step="any"
-                    value={levels?.entry ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, entry: Number(e.target.value) || levels.entry })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink"
+                    value={activeNormLevels.entry}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) lockManualLevel({ entry: v });
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -418,11 +709,12 @@ export function PersonalActionDock({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.sl ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, sl: Number(e.target.value) || levels.sl })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short"
+                    value={activeNormLevels.sl}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) lockManualLevel({ sl: v });
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -430,11 +722,12 @@ export function PersonalActionDock({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.tp1 ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, tp1: Number(e.target.value) || levels.tp1 })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long"
+                    value={activeNormLevels.tp1}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) lockManualLevel({ tp1: v });
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -442,43 +735,57 @@ export function PersonalActionDock({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.tp2 ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, tp2: Number(e.target.value) || levels.tp2 })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long"
+                    value={activeNormLevels.tp2}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) lockManualLevel({ tp2: v });
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
                   />
                 </label>
               </div>
             </div>
 
-            {/* Live Risk / Reward / Net ROE / Est Liq Telemetry */}
-            <div className="rounded-lg bg-[#080B0F] border border-[#1A2230] p-2 grid grid-cols-2 gap-1.5 font-mono text-[10px] tabular-nums">
+            {/* Live Tick-by-Tick Risk / Reward / Margin / Net ROE / Est Liq Telemetry */}
+            <div
+              data-testid="live-order-telemetry-grid"
+              className="rounded-lg bg-[#080B0F] border border-[#1A2230] p-2 grid grid-cols-2 gap-1.5 font-mono text-[10px] tabular-nums"
+            >
               <div>
-                <span className="text-muted block">Beklenen Kâr</span>
-                <span className="text-long font-bold">+${metrics.expectedProfitUsd.toFixed(2)}</span>
+                <span className="text-muted block">Beklenen Kâr (TP2)</span>
+                <span className="text-long font-bold">
+                  {metrics.expectedProfitUsd >= 0 ? "+" : ""}${metrics.expectedProfitUsd.toFixed(2)}
+                </span>
               </div>
               <div>
-                <span className="text-muted block">Maks. Zarar</span>
+                <span className="text-muted block">Maks. Zarar (SL)</span>
                 <span className="text-short font-bold">-${metrics.riskUsd.toFixed(2)}</span>
               </div>
               <div>
-                <span className="text-muted block">R:R / Net ROE</span>
-                <span className="text-gold font-bold">
-                  1:{metrics.rr.toFixed(2)} · {metrics.netRoePct >= 0 ? "+" : ""}
-                  {metrics.netRoePct.toFixed(1)}%
+                <span className="text-muted block">Gerekli Teminat</span>
+                <span className="text-ink font-semibold">
+                  ${metrics.marginUsedUsd.toFixed(2)} ({levBadgeStr})
                 </span>
               </div>
               <div>
                 <span className="text-muted block">Tahmini Likidasyon</span>
-                <span className="text-ink">{metrics.estLiq > 0 ? metrics.estLiq.toFixed(dec) : "—"}</span>
+                <span className="text-ink">
+                  {metrics.estLiqPrice > 0 ? metrics.estLiqPrice.toFixed(dec) : "—"}
+                </span>
+              </div>
+              <div className="col-span-2 pt-1 border-t border-[#141C28] flex items-center justify-between">
+                <span className="text-muted">R:R · Net ROE</span>
+                <span className="text-gold font-bold">
+                  1:{metrics.rr.toFixed(2)} · {metrics.netRoePct >= 0 ? "+" : ""}
+                  {metrics.netRoePct.toFixed(1)}% ROE
+                </span>
               </div>
             </div>
           </div>
         )}
       </section>
 
-      {/* CARD 2: 🧠 AI Karar & Analiz Kartı (ONLY rendered when AI Desteği is ON) */}
+      {/* CARD 2: 🧠 AI Karar & Analiz Kartı (Live Streaming Telemetry) */}
       {config.ai_support_enabled && (
         <section
           data-testid="personal-ai-card"
@@ -492,6 +799,7 @@ export function PersonalActionDock({
             <span className="inline-flex items-center gap-1.5">
               <Brain className="w-3.5 h-3.5 text-emerald-400" />
               <span>AI Karar &amp; Analiz Kartı</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none" />
             </span>
             <ChevronDown
               className={`w-4 h-4 text-muted transition-transform ${aiCardOpen ? "rotate-180 text-indigo-300" : ""}`}
@@ -500,29 +808,33 @@ export function PersonalActionDock({
 
           {aiCardOpen && (
             <div className="p-3 pt-2 border-t border-[#1A2230] space-y-2.5 text-xs">
-              {ai ? (
+              {liveAiView ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
-                        ai.bias === "BUY" || ai.bias === "AL"
+                        liveAiView.bias === "BUY" || liveAiView.bias === "AL"
                           ? "bg-long/15 border-long/50 text-long"
-                          : ai.bias === "SELL" || ai.bias === "SAT"
+                          : liveAiView.bias === "SELL" || liveAiView.bias === "SAT"
                             ? "bg-short/15 border-short/50 text-short"
                             : "bg-[#151C26] border-[#2C3A52] text-gold"
                       }`}
                     >
-                      {ai.bias === "AL" ? "BUY" : ai.bias === "SAT" ? "SELL" : ai.bias}
+                      {liveAiView.bias === "AL"
+                        ? "BUY"
+                        : liveAiView.bias === "SAT"
+                          ? "SELL"
+                          : liveAiView.bias}
                     </span>
-                    <span className="font-mono text-xs font-bold text-ink">
-                      Güven %{ai.confidence_pct} · ML %{ai.ml_win_prob_pct ?? ai.confidence_pct}
+                    <span className="font-mono text-xs font-bold text-ink tabular-nums">
+                      Güven %{liveAiView.liveConf} · RSI {liveAiView.liveRsi}
                     </span>
                   </div>
 
                   {/* Multi-Timeframe (MTF) Alignment Matrix: 1D · 5D · 15D · 1S · 4S */}
-                  {ai.mtf_matrix && ai.mtf_matrix.length > 0 && (
+                  {liveAiView.mtf_matrix && liveAiView.mtf_matrix.length > 0 && (
                     <div data-testid="ai-mtf-matrix" className="grid grid-cols-5 gap-1">
-                      {ai.mtf_matrix.map((m) => (
+                      {liveAiView.mtf_matrix.map((m) => (
                         <div
                           key={m.tf}
                           className={`py-1 rounded-md border text-center font-mono text-[10px] leading-tight ${
@@ -540,40 +852,40 @@ export function PersonalActionDock({
                     </div>
                   )}
 
-                  {/* Regime, R:R & Cost Erosion Summary */}
+                  {/* Regime, Live R:R & Cost Erosion Summary */}
                   <div className="grid grid-cols-3 gap-1.5 p-2 rounded-lg bg-[#080B0F] border border-[#1A2230] font-mono text-[10px] tabular-nums">
                     <div>
                       <span className="text-muted block">Rejim</span>
-                      <span className="text-gold font-semibold">{ai.regime_label_tr ?? "Dengeli"}</span>
+                      <span className="text-gold font-semibold">{liveAiView.regime_label_tr ?? "Dengeli"}</span>
                     </div>
                     <div>
-                      <span className="text-muted block">Tahmini R:R</span>
-                      <span className="text-ink font-semibold">1:{ai.rr_ratio}</span>
+                      <span className="text-muted block">Canlı R:R</span>
+                      <span className="text-ink font-semibold">1:{liveAiView.liveRr}</span>
                     </div>
                     <div>
                       <span className="text-muted block">Maliyet/TP1</span>
-                      <span className="text-ink">%{ai.cost_erosion_pct}</span>
+                      <span className="text-ink">%{liveAiView.cost_erosion_pct}</span>
                     </div>
                   </div>
 
-                  {/* 4-Pillar Confluence Bars */}
+                  {/* 4-Pillar Live Confluence Bars */}
                   <div className="space-y-1.5">
                     {(
                       [
-                        ["Teknik", ai.pillars.technical],
-                        ["Hacim / Momentum", ai.pillars.momentum],
-                        ["AI Haber", ai.pillars.news],
-                        ["Risk / Spread", ai.pillars.risk_spread],
+                        ["Teknik", liveAiView.liveTech],
+                        ["Hacim / Momentum", liveAiView.liveMomentum],
+                        ["AI Haber", liveAiView.pillars.news],
+                        ["Risk / Spread", liveAiView.pillars.risk_spread],
                       ] as [string, number][]
                     ).map(([lbl, val]) => (
                       <div key={lbl} className="space-y-0.5">
                         <div className="flex justify-between text-[10px]">
                           <span className="text-muted">{lbl}</span>
-                          <span className="font-mono text-ink">%{val}</span>
+                          <span className="font-mono text-ink tabular-nums">%{val}</span>
                         </div>
                         <div className="h-1.5 rounded-full bg-[#080B0F] overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${
+                            className={`h-full rounded-full transition-all duration-300 ${
                               val >= 65 ? "bg-long" : val <= 35 ? "bg-short" : "bg-gold"
                             }`}
                             style={{ width: `${Math.max(4, Math.min(100, val))}%` }}
@@ -583,28 +895,35 @@ export function PersonalActionDock({
                     ))}
                   </div>
 
-                  {/* Plain-Turkish Explanation + Actionable Local S/R */}
+                  {/* Plain-Turkish Explanation + Actionable Local S/R with Live Distance */}
                   <div className="p-2.5 rounded-lg bg-[#080B0F] border border-[#1A2230] space-y-1">
-                    <div className="text-[11px] font-semibold text-gold">{ai.headline_tr}</div>
-                    <p className="text-[11px] text-muted leading-relaxed">{ai.explanation_tr}</p>
-                    <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-ink">
-                      <span>Destek: {ai.support_level}</span>
-                      <span>Direnç: {ai.resistance_level}</span>
+                    <div className="text-[11px] font-semibold text-gold">{liveAiView.headline_tr}</div>
+                    <p className="text-[11px] text-muted leading-relaxed">{liveAiView.explanation_tr}</p>
+                    <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-ink tabular-nums">
+                      <span>
+                        Destek: {liveAiView.support_level} (-%{Math.abs(liveAiView.distToSupportPct)})
+                      </span>
+                      <span>
+                        Direnç: {liveAiView.resistance_level} (+%{Math.abs(liveAiView.distToResistancePct)})
+                      </span>
                     </div>
                   </div>
 
                   {/* Concrete Action Plan Triggers */}
-                  {ai.buy_trigger_tr && (
+                  {liveAiView.buy_trigger_tr && (
                     <div className="p-2 rounded-lg bg-[#090D14] border border-[#1E2636] space-y-1 text-[10px] leading-snug">
-                      <div className="text-long">● {ai.buy_trigger_tr}</div>
-                      {ai.sell_trigger_tr && <div className="text-short">● {ai.sell_trigger_tr}</div>}
+                      <div className="text-long">● {liveAiView.buy_trigger_tr}</div>
+                      {liveAiView.sell_trigger_tr && (
+                        <div className="text-short">● {liveAiView.sell_trigger_tr}</div>
+                      )}
                     </div>
                   )}
 
                   {/* Dynamic TP/SL + Apply CTAs */}
-                  <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-muted tabular-nums">
                     <span>
-                      SL {ai.recommended_sl} · TP1 {ai.recommended_tp1} · TP2 {ai.recommended_tp2}
+                      SL {liveAiView.recommended_sl} · TP1 {liveAiView.recommended_tp1} · TP2{" "}
+                      {liveAiView.recommended_tp2}
                     </span>
                   </div>
 

@@ -233,7 +233,7 @@ class GuardrailsConfig(BaseModel):
     min_confidence_exec: int = Field(default=75, ge=60, le=100)
     max_leverage: int = Field(default=5, ge=1, le=50)
     default_leverage_mode: Literal["AUTO", "3", "5", "10", "20"] = "AUTO"
-    mt5_account_leverage: Literal[100, 200, 500] = 500
+    mt5_account_leverage: Literal[100, 200, 500] = 200
     a_plus_only_mode: bool = False
     focus_pairs_only: bool = True
     graduated_live_ramp: bool = True
@@ -280,6 +280,8 @@ class TradePosition(BaseModel):
     mfe_r: float = 0.0
     mae_r: float = 0.0
     entry_snapshot_json: str = "{}"
+    lot_size: float = 0.0
+    contract_size: float = 1.0
 
 
 class ManualOrderRequest(BaseModel):
@@ -292,11 +294,17 @@ class ManualOrderRequest(BaseModel):
     tp2: Optional[float] = None
     tp3: Optional[float] = None
     signal_id: Optional[str] = None
-    leverage: Optional[int] = Field(default=None, ge=1, le=50)
+    leverage: Optional[int] = Field(default=None, ge=1, le=500)
     account_id: Optional[str] = None
     quantity_override: Optional[float] = None
+    lot_size: Optional[float] = Field(default=None, gt=0.0)
+    risk_pct: Optional[float] = Field(default=None, ge=0.1, le=25.0)
     bypass_legacy_auto_toggle: bool = False
     entry_snapshot_json: Optional[str] = None
+
+
+class PaperResetRequest(BaseModel):
+    new_balance_usd: Optional[float] = None
 
 
 class RuntimeSettingsUpdate(BaseModel):

@@ -45,7 +45,7 @@ from app.utils.fast_json import dumps_str as fast_dumps_str
 
 logger = logging.getLogger("quantum_edge.brain.signal_learner")
 
-VIRTUAL_STARTING_EQUITY = 100000.0
+VIRTUAL_STARTING_EQUITY = 100.0
 SIM_RISK_PCT = 0.50
 SIM_MAX_LEVERAGE = 5
 REENTRY_COOLDOWN_SEC = 900.0
@@ -384,7 +384,7 @@ class SignalSelfLearningEngine:
             float(t.get("realized_pnl", 0.0)) for t in self._open_by_key.values()
         )
         unrealized = sum(float(t.get("unrealized_pnl", 0.0)) for t in self._open_by_key.values())
-        return round(max(10000.0, VIRTUAL_STARTING_EQUITY + realized + unrealized), 2)
+        return round(max(10.0, VIRTUAL_STARTING_EQUITY + realized + unrealized), 2)
 
     def get_calibration_adjustment(
         self,
@@ -500,8 +500,10 @@ class SignalSelfLearningEngine:
                 max_leverage=SIM_MAX_LEVERAGE,
                 requested_leverage=min(SIM_MAX_LEVERAGE, max(1, int(sig.recommended_leverage or 1))),
                 enforce_safe_buffer=True,
+                use_mt5_margin_leverage=True,
+                account_equity_usd=equity,
             )
-            risk_usd = max(abs(compute_pnl_raw(spec.symbol, sig.direction, qty, fill_entry, sl_px)), 1.0)
+            risk_usd = max(abs(compute_pnl_raw(spec.symbol, sig.direction, qty, fill_entry, sl_px)), 0.10)
             entry_cost_usd = abs(compute_pnl_raw(spec.symbol, sig.direction, qty, live_px, fill_entry))
 
             snap_dict, snap_json = capture_entry_snapshot(

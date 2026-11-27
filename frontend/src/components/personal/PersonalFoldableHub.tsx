@@ -9,18 +9,30 @@ import {
   Brain,
   Briefcase,
   ListTree,
+  Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
   Sparkles,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
+import { MT5LotPicker } from "@/components/MT5LotPicker";
 import {
   normalizeOrderLevelsForDirection,
   type EditableOrderLevels,
 } from "@/components/personal/PersonalActionDock";
+import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
+import {
+  computeLiveLotOrderMetrics,
+  evaluatePreTradeDangers,
+  formatLotLabel,
+  getLotSpec,
+  type Mt5MarginLeverage,
+} from "@/lib/lots";
 import type {
   PersonalConfig,
   PersonalInstrument,
@@ -38,12 +50,20 @@ export function PersonalFoldableHub({
   allPairs,
   liveTicks,
   curPrice,
+  bid,
+  ask,
+  lotSize,
+  mt5MarginLeverage = 200,
   ordering,
   levels,
+  levelSyncMode = "live",
   paperSummary,
   openTradesCount,
   testRunning,
+  onLotChange,
+  onMt5MarginLeverageChange,
   onLevelsChange,
+  onLevelSyncModeChange,
   onSelectSymbol,
   onTogglePair,
   onRemovePair,
@@ -60,14 +80,22 @@ export function PersonalFoldableHub({
   signalData: PersonalSignalsResponse | null;
   instruments: PersonalInstrument[];
   allPairs: { symbol: string; display_name: string; asset_class: string }[];
-  liveTicks: Record<string, { price: number; change_24h_pct?: number }>;
+  liveTicks: Record<string, { price: number; bid?: number; ask?: number; change_24h_pct?: number }>;
   curPrice?: number;
+  bid?: number;
+  ask?: number;
+  lotSize: number;
+  mt5MarginLeverage?: Mt5MarginLeverage;
   ordering: boolean;
   levels: EditableOrderLevels | null;
+  levelSyncMode?: "live" | "locked";
   paperSummary?: PersonalPaperSummary;
   openTradesCount: number;
   testRunning: boolean;
+  onLotChange: (nextLot: number) => void;
+  onMt5MarginLeverageChange?: (nextLev: Mt5MarginLeverage) => void;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
+  onLevelSyncModeChange?: (mode: "live" | "locked") => void;
   onSelectSymbol: (sym: string) => void;
   onTogglePair: (sym: string) => void;
   onRemovePair: (sym: string) => void;
@@ -75,9 +103,11 @@ export function PersonalFoldableHub({
   onQuickOrder: (
     dir: "BUY" | "SELL",
     opts: {
+      lot_size: number;
       budget_usd: number;
       risk_pct: number;
       leverage: number;
+      mt5_margin_leverage?: number;
       entry_price?: number;
       stop_loss?: number;
       tp1?: number;
@@ -90,26 +120,30 @@ export function PersonalFoldableHub({
   onOpenDrawer: (tab: "strategy" | "trades" | "settings", subTab?: "positions" | "accounts") => void;
   onOpenBuySellModal: () => void;
 }) {
+  const lotSpec = getLotSpec(symbol);
   const [hubTab, setHubTab] = useState<FoldableHubTab>("trade");
-  const [budgetUsd, setBudgetUsd] = useState<number>(config.order_budget_usd || 1000);
-  const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 0.5);
+  const [budgetUsd, setBudgetUsd] = useState<number>(
+    paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100
+  );
+  const [riskPct, setRiskPct] = useState<number>(config.risk_pct || 1.0);
   const [leverage, setLeverage] = useState<number>(config.max_leverage || 3);
+  const [activeSide, setActiveSide] = useState<"BUY" | "SELL">("BUY");
   const [paperBalInput, setPaperBalInput] = useState<number>(
-    paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 1000
+    paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
   );
   const [pairSearch, setPairSearch] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [cooldownMin, setCooldownMin] = useState<number>(45);
 
   useEffect(() => {
-    setBudgetUsd(config.order_budget_usd || 1000);
-    setRiskPct(config.risk_pct || 0.5);
+    setBudgetUsd(paperSummary?.current_balance_usd ?? config.order_budget_usd ?? 100);
+    setRiskPct(config.risk_pct || 1.0);
     setLeverage(config.max_leverage || 3);
-  }, [config.order_budget_usd, config.risk_pct, config.max_leverage]);
+  }, [paperSummary?.current_balance_usd, config.order_budget_usd, config.risk_pct, config.max_leverage]);
 
   useEffect(() => {
     setPaperBalInput(
-      paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 1000
+      paperSummary?.starting_balance_usd ?? config.paper_starting_balance_usd ?? config.order_budget_usd ?? 100
     );
   }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd]);
 
@@ -129,27 +163,142 @@ export function PersonalFoldableHub({
   }, []);
 
   const dec = signalData?.decimals ?? 2;
+  const latestAtr = signalData?.overlays?.latest_atr ?? 0;
+  const activeSig = signalData?.active_signal;
   const basePrice = curPrice ?? signalData?.tick?.price ?? 0;
+  const liveMarketEntry = activeSide === "BUY" ? ask ?? basePrice : bid ?? basePrice;
   const ai = signalData?.ai_insight;
   const aiMode = Boolean(config.buy_sell_ai_mode);
 
-  const metrics = useMemo(() => {
-    const ep = Math.max(levels?.entry ?? basePrice, 1e-6);
-    const sl = levels?.sl ?? ep * 0.997;
-    const tp2 = levels?.tp2 ?? ep * 1.008;
-    const riskUsd = Math.max(1, (budgetUsd * riskPct) / 100);
-    const slDist = Math.abs(ep - sl);
-    const tpDist = Math.abs(tp2 - ep);
-    const rr = slDist > 0 ? tpDist / slDist : 0;
-    const expectedProfitUsd = riskUsd * rr;
-    const effLev = Math.max(1, leverage);
-    const slPctFrac = Math.max(slDist / ep, 1e-6);
-    const notional = Math.min(riskUsd / slPctFrac, Math.max(budgetUsd, 1) * effLev);
-    const marginUsed = Math.min(Math.max(1, notional / effLev), Math.max(1, budgetUsd));
-    const roundtripFee = symbol.includes("/") || symbol.endsWith("USDT") ? 0.001 : 0.00018;
-    const netRoePct = ((expectedProfitUsd - notional * roundtripFee) / marginUsed) * 100;
-    return { riskUsd, expectedProfitUsd, rr, netRoePct, marginUsed };
-  }, [levels, basePrice, budgetUsd, riskPct, leverage, symbol]);
+  const computeSyncedLevels = (side: "BUY" | "SELL", refPrice: number): EditableOrderLevels | null => {
+    if (refPrice <= 0) return null;
+    const sp = config.strategy_params;
+    let slDist = latestAtr > 0 ? latestAtr * (sp?.sl_atr_mult ?? 1.35) : refPrice * 0.0022;
+    if (activeSig && activeSig.entry_price > 0 && activeSig.sl_price > 0) {
+      const sigDist = Math.abs(activeSig.entry_price - activeSig.sl_price);
+      const maxCap = latestAtr > 0 ? latestAtr * 3.0 : refPrice * 0.012;
+      slDist = Math.min(Math.max(sigDist, refPrice * 0.0006), maxCap);
+    }
+    const tp1Dist = slDist * (sp?.tp1_rr_mult ?? 1.65);
+    const tp2Dist = slDist * Math.max(sp?.min_rr ?? 1.65, sp?.tp2_rr_mult ?? 2.75);
+    const ep = Number(refPrice.toFixed(dec));
+    return side === "BUY"
+      ? {
+          entry: ep,
+          sl: Number(Math.max(0.00001, ep - slDist).toFixed(dec)),
+          tp1: Number((ep + tp1Dist).toFixed(dec)),
+          tp2: Number((ep + tp2Dist).toFixed(dec)),
+        }
+      : {
+          entry: ep,
+          sl: Number((ep + slDist).toFixed(dec)),
+          tp1: Number(Math.max(0.00001, ep - tp1Dist).toFixed(dec)),
+          tp2: Number(Math.max(0.00001, ep - tp2Dist).toFixed(dec)),
+        };
+  };
+
+  useEffect(() => {
+    if (levelSyncMode !== "live" || liveMarketEntry <= 0) return;
+    const next = computeSyncedLevels(activeSide, liveMarketEntry);
+    if (
+      next &&
+      (!levels ||
+        levels.entry !== next.entry ||
+        levels.sl !== next.sl ||
+        levels.tp1 !== next.tp1 ||
+        levels.tp2 !== next.tp2)
+    ) {
+      onLevelsChange(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, activeSig?.id, liveMarketEntry, activeSide, levelSyncMode, latestAtr]);
+
+  const effectiveEntry = Math.max(liveMarketEntry || levels?.entry || basePrice, 1e-6);
+  const activeNormLevels = useMemo(
+    () => normalizeOrderLevelsForDirection(activeSide, levels, effectiveEntry, dec, latestAtr),
+    [activeSide, levels, effectiveEntry, dec, latestAtr]
+  );
+
+  const accountBalance =
+    paperSummary?.equity_usd ?? paperSummary?.current_balance_usd ?? budgetUsd ?? 100;
+  const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
+
+  const metrics = useMemo(
+    () =>
+      computeLiveLotOrderMetrics({
+        symbol,
+        direction: activeSide,
+        lotSize,
+        entryPrice: effectiveEntry,
+        stopLoss: activeNormLevels.sl,
+        tp1Price: activeNormLevels.tp1,
+        tp2Price: activeNormLevels.tp2,
+        balanceUsd: accountBalance,
+        cryptoLeverage: leverage,
+        mt5MarginLeverage,
+        decimals: dec,
+      }),
+    [
+      symbol,
+      activeSide,
+      lotSize,
+      effectiveEntry,
+      activeNormLevels.sl,
+      activeNormLevels.tp1,
+      activeNormLevels.tp2,
+      accountBalance,
+      leverage,
+      mt5MarginLeverage,
+      dec,
+    ]
+  );
+
+  const liveRsi = useMemo(() => {
+    const baseRsi = signalData?.overlays?.latest_rsi ?? 50;
+    const snapEntry = ai?.recommended_entry || basePrice || 1;
+    const atrUnit = Math.max(latestAtr, snapEntry * 0.0018, 1e-6);
+    const move = basePrice > 0 ? (basePrice - snapEntry) / atrUnit : 0;
+    return Number(Math.max(4, Math.min(96, baseRsi + move * 3.2)).toFixed(1));
+  }, [signalData?.overlays?.latest_rsi, ai?.recommended_entry, basePrice, latestAtr]);
+
+  const warnings = useMemo(
+    () =>
+      evaluatePreTradeDangers({
+        symbol,
+        selectedSide: activeSide,
+        lotSize,
+        entryPrice: effectiveEntry,
+        stopLoss: activeNormLevels.sl,
+        tp1Price: activeNormLevels.tp1,
+        tp2Price: activeNormLevels.tp2,
+        balanceUsd: accountBalance,
+        usedMarginUsd,
+        cryptoLeverage: leverage,
+        mt5MarginLeverage,
+        aiBias: ai?.bias ?? null,
+        aiConfidencePct: ai?.confidence_pct ?? null,
+        riskSpreadScore: ai?.pillars?.risk_spread ?? null,
+        costErosionPct: ai?.cost_erosion_pct ?? null,
+        liveRsi,
+        trendBias: signalData?.overlays?.latest_trend ?? null,
+      }),
+    [
+      symbol,
+      activeSide,
+      lotSize,
+      effectiveEntry,
+      activeNormLevels.sl,
+      activeNormLevels.tp1,
+      activeNormLevels.tp2,
+      accountBalance,
+      usedMarginUsd,
+      leverage,
+      mt5MarginLeverage,
+      ai,
+      liveRsi,
+      signalData?.overlays?.latest_trend,
+    ]
+  );
 
   const movePair = (sym: string, delta: -1 | 1) => {
     const order = instruments.map((i) => i.symbol);
@@ -174,6 +323,8 @@ export function PersonalFoldableHub({
       // ignore
     }
   };
+
+  const levBadgeStr = lotSpec.assetClass === "CRYPTO" ? `${leverage}x` : `1:${mt5MarginLeverage}`;
 
   return (
     <aside
@@ -217,33 +368,82 @@ export function PersonalFoldableHub({
       </div>
 
       {/* TAB CONTENT */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
         {hubTab === "trade" && (
           <>
+            {/* Inline $100 Sim Balance Strip */}
+            {config.execution_mode === "PAPER" && (
+              <div className="px-2.5 py-1.5 rounded-xl bg-[#090D14] border border-[#1E2636] flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 text-muted">
+                  <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
+                  <span>Simülasyon:</span>
+                  <strong className="font-mono text-ink">${accountBalance.toFixed(2)}</strong>
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setHubTab("quick")}
+                    className="px-1.5 py-0.5 rounded bg-[#141C28] border border-[#26344B] text-[10px] text-gold font-semibold"
+                  >
+                    Düzenle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onResetPaper(100)}
+                    className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Sıfırla</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Pre-Trade Danger Shield directly above BUY / SELL */}
+            <TradeRiskWarningBanner
+              symbol={symbol}
+              warnings={warnings}
+              onApplySafeLot={(safeLot) => onLotChange(safeLot)}
+            />
+
             {/* 1-Tap BUY / SELL Execution Buttons */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="foldable-buy-btn"
                 disabled={ordering}
+                onMouseEnter={() => setActiveSide("BUY")}
+                onFocus={() => setActiveSide("BUY")}
                 onClick={() => {
-                  const norm = normalizeOrderLevelsForDirection("BUY", levels, basePrice, dec);
+                  setActiveSide("BUY");
+                  const refPx = ask ?? basePrice;
+                  const norm = normalizeOrderLevelsForDirection(
+                    "BUY",
+                    levelSyncMode === "live" ? computeSyncedLevels("BUY", refPx) : levels,
+                    refPx,
+                    dec,
+                    latestAtr
+                  );
                   onLevelsChange(norm);
                   onQuickOrder("BUY", {
-                    budget_usd: budgetUsd,
+                    lot_size: lotSize,
+                    budget_usd: accountBalance,
                     risk_pct: riskPct,
                     leverage,
+                    mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
                     stop_loss: norm.sl,
                     tp1: norm.tp1,
                     tp2: norm.tp2,
                   });
                 }}
-                className="h-12 rounded-xl bg-long/20 hover:bg-long/30 border border-long/65 text-long font-bold flex flex-col items-center justify-center leading-tight disabled:opacity-50"
+                className={`h-12 rounded-xl bg-long/20 hover:bg-long/30 border text-long font-bold flex flex-col items-center justify-center leading-tight disabled:opacity-50 ${
+                  activeSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/65"
+                }`}
               >
-                <span className="text-xs">🟢 BUY</span>
+                <span className="text-xs">🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
-                  {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
+                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
                 </span>
               </button>
 
@@ -251,27 +451,59 @@ export function PersonalFoldableHub({
                 type="button"
                 data-testid="foldable-sell-btn"
                 disabled={ordering}
+                onMouseEnter={() => setActiveSide("SELL")}
+                onFocus={() => setActiveSide("SELL")}
                 onClick={() => {
-                  const norm = normalizeOrderLevelsForDirection("SELL", levels, basePrice, dec);
+                  setActiveSide("SELL");
+                  const refPx = bid ?? basePrice;
+                  const norm = normalizeOrderLevelsForDirection(
+                    "SELL",
+                    levelSyncMode === "live" ? computeSyncedLevels("SELL", refPx) : levels,
+                    refPx,
+                    dec,
+                    latestAtr
+                  );
                   onLevelsChange(norm);
                   onQuickOrder("SELL", {
-                    budget_usd: budgetUsd,
+                    lot_size: lotSize,
+                    budget_usd: accountBalance,
                     risk_pct: riskPct,
                     leverage,
+                    mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
                     stop_loss: norm.sl,
                     tp1: norm.tp1,
                     tp2: norm.tp2,
                   });
                 }}
-                className="h-12 rounded-xl bg-short/20 hover:bg-short/30 border border-short/65 text-short font-bold flex flex-col items-center justify-center leading-tight disabled:opacity-50"
+                className={`h-12 rounded-xl bg-short/20 hover:bg-short/30 border text-short font-bold flex flex-col items-center justify-center leading-tight disabled:opacity-50 ${
+                  activeSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/65"
+                }`}
               >
-                <span className="text-xs">🔴 SELL</span>
+                <span className="text-xs">🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
-                  {config.execution_mode === "BROKER_API" ? "API" : "Paper"} · {leverage}x
+                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
                 </span>
               </button>
             </div>
+
+            {/* Universal MT5 Lot Picker */}
+            <MT5LotPicker
+              symbol={symbol}
+              lotSize={lotSize}
+              entryPrice={effectiveEntry}
+              stopLoss={activeNormLevels.sl}
+              budgetUsd={accountBalance}
+              riskPct={riskPct}
+              cryptoLeverage={leverage}
+              mt5MarginLeverage={mt5MarginLeverage}
+              compact
+              onLotChange={onLotChange}
+              onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
+              onRiskPctChange={(nextPct) => setRiskPct(nextPct)}
+              onCryptoLeverageChange={(nextLev) => setLeverage(nextLev)}
+              onMt5MarginLeverageChange={onMt5MarginLeverageChange}
+            />
 
             {/* ✨ AI ile Devam Et + BUY/SELL Presets */}
             <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
@@ -286,7 +518,7 @@ export function PersonalFoldableHub({
                       ai_support_enabled: !aiMode ? true : config.ai_support_enabled,
                     })
                   }
-                  className={`flex-1 h-9 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                  className={`flex-1 h-8.5 py-1 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
                     aiMode
                       ? "bg-emerald-500/20 border-emerald-400/70 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.2)]"
                       : "bg-indigo-500/15 border-indigo-400/45 text-indigo-200 hover:bg-indigo-500/25"
@@ -298,7 +530,7 @@ export function PersonalFoldableHub({
                 <button
                   type="button"
                   onClick={onOpenBuySellModal}
-                  className="h-9 px-2.5 rounded-lg bg-[#080B0F] border border-[#243044] text-[11px] font-semibold text-gold whitespace-nowrap"
+                  className="h-8.5 py-1 px-2.5 rounded-lg bg-[#080B0F] border border-[#243044] text-[11px] font-semibold text-gold whitespace-nowrap"
                 >
                   Ayar
                 </button>
@@ -352,62 +584,68 @@ export function PersonalFoldableHub({
               </div>
             </div>
 
-            {/* Budget, Risk, Leverage & Levels */}
+            {/* Live Levels + Tick-by-Tick Telemetry */}
             <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-0.5">
-                  <span className="text-[10px] text-muted block">Bütçe ($)</span>
-                  <input
-                    type="number"
-                    min={50}
-                    step={50}
-                    value={budgetUsd}
-                    onChange={(e) => setBudgetUsd(Math.max(50, Number(e.target.value) || 1000))}
-                    className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10px] text-muted block">Risk (%)</span>
-                  <input
-                    type="number"
-                    min={0.1}
-                    max={5}
-                    step={0.1}
-                    value={riskPct}
-                    onChange={(e) => setRiskPct(Math.max(0.1, Math.min(5, Number(e.target.value) || 0.5)))}
-                    className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-4 gap-1">
-                {[1, 2, 3, 5].map((lv) => (
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    levelSyncMode === "live"
+                      ? onLevelSyncModeChange?.("locked")
+                      : (() => {
+                          onLevelSyncModeChange?.("live");
+                          const n = computeSyncedLevels(activeSide, liveMarketEntry || basePrice);
+                          if (n) onLevelsChange(n);
+                        })()
+                  }
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 ${
+                    levelSyncMode === "live"
+                      ? "bg-emerald-500/15 border-emerald-400/55 text-emerald-300"
+                      : "bg-amber-500/15 border-amber-400/55 text-amber-200"
+                  }`}
+                >
+                  {levelSyncMode === "live" ? (
+                    <>
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      <span>🔄 Canlı Senkron</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>🔒 Manuel Kilit</span>
+                    </>
+                  )}
+                </button>
+                {levelSyncMode === "locked" && (
                   <button
-                    key={lv}
                     type="button"
-                    onClick={() => setLeverage(lv)}
-                    className={`h-7 rounded-md border font-mono text-[11px] ${
-                      leverage === lv
-                        ? "bg-[#151C26] border-gold text-gold font-bold"
-                        : "bg-[#080B0F] border-[#1E2636] text-muted"
-                    }`}
+                    onClick={() => {
+                      onLevelSyncModeChange?.("live");
+                      const n = computeSyncedLevels(activeSide, liveMarketEntry || basePrice);
+                      if (n) onLevelsChange(n);
+                    }}
+                    className="text-[10px] text-gold hover:underline"
                   >
-                    {lv}x
+                    ↺ Canlıya Dön
                   </button>
-                ))}
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-muted block">Giriş</span>
                   <input
                     type="number"
                     step="any"
-                    value={levels?.entry ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, entry: Number(e.target.value) || levels.entry })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink"
+                    value={activeNormLevels.entry}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        onLevelSyncModeChange?.("locked");
+                        onLevelsChange({ ...activeNormLevels, entry: v });
+                      }
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -415,11 +653,15 @@ export function PersonalFoldableHub({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.sl ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, sl: Number(e.target.value) || levels.sl })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/35 font-mono text-[11px] text-short"
+                    value={activeNormLevels.sl}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        onLevelSyncModeChange?.("locked");
+                        onLevelsChange({ ...activeNormLevels, sl: v });
+                      }
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/35 font-mono text-[11px] text-short tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -427,11 +669,15 @@ export function PersonalFoldableHub({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.tp1 ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, tp1: Number(e.target.value) || levels.tp1 })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/35 font-mono text-[11px] text-long"
+                    value={activeNormLevels.tp1}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        onLevelSyncModeChange?.("locked");
+                        onLevelsChange({ ...activeNormLevels, tp1: v });
+                      }
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/35 font-mono text-[11px] text-long tabular-nums"
                   />
                 </label>
                 <label className="space-y-0.5">
@@ -439,11 +685,15 @@ export function PersonalFoldableHub({
                   <input
                     type="number"
                     step="any"
-                    value={levels?.tp2 ?? ""}
-                    onChange={(e) =>
-                      levels && onLevelsChange({ ...levels, tp2: Number(e.target.value) || levels.tp2 })
-                    }
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/35 font-mono text-[11px] text-long"
+                    value={activeNormLevels.tp2}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        onLevelSyncModeChange?.("locked");
+                        onLevelsChange({ ...activeNormLevels, tp2: v });
+                      }
+                    }}
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/35 font-mono text-[11px] text-long tabular-nums"
                   />
                 </label>
               </div>
@@ -451,17 +701,23 @@ export function PersonalFoldableHub({
               <div className="p-2 rounded-lg bg-[#080B0F] border border-[#1A2230] grid grid-cols-3 gap-1 font-mono text-[10px] tabular-nums">
                 <div>
                   <span className="text-muted block">Hedef / Risk</span>
-                  <span className="text-long font-bold">+${metrics.expectedProfitUsd.toFixed(1)}</span>
-                  <span className="text-short"> / -${metrics.riskUsd.toFixed(1)}</span>
+                  <span className="text-long font-bold">
+                    {metrics.expectedProfitUsd >= 0 ? "+" : ""}${metrics.expectedProfitUsd.toFixed(2)}
+                  </span>
+                  <span className="text-short block">-${metrics.riskUsd.toFixed(2)}</span>
                 </div>
                 <div>
                   <span className="text-muted block">Teminat</span>
-                  <span className="text-ink font-semibold">${metrics.marginUsed.toFixed(0)}</span>
+                  <span className="text-ink font-semibold">${metrics.marginUsedUsd.toFixed(2)}</span>
+                  <span className="text-muted block text-[9px]">Lik: {metrics.estLiqPrice}</span>
                 </div>
                 <div>
                   <span className="text-muted block">R:R · ROE</span>
                   <span className="text-gold font-bold">
-                    1:{metrics.rr.toFixed(1)} · {metrics.netRoePct >= 0 ? "+" : ""}
+                    1:{metrics.rr.toFixed(2)}
+                  </span>
+                  <span className="text-long block">
+                    {metrics.netRoePct >= 0 ? "+" : ""}
                     {metrics.netRoePct.toFixed(1)}%
                   </span>
                 </div>
@@ -499,8 +755,8 @@ export function PersonalFoldableHub({
                     >
                       {ai.bias === "AL" ? "BUY" : ai.bias === "SAT" ? "SELL" : ai.bias}
                     </span>
-                    <span className="font-mono text-xs font-bold text-ink">
-                      Güven %{ai.confidence_pct} · ML %{ai.ml_win_prob_pct ?? ai.confidence_pct}
+                    <span className="font-mono text-xs font-bold text-ink tabular-nums">
+                      Güven %{ai.confidence_pct} · RSI {liveRsi}
                     </span>
                   </div>
 
@@ -526,7 +782,7 @@ export function PersonalFoldableHub({
                   )}
 
                   {/* Regime & Cost Summary */}
-                  <div className="grid grid-cols-3 gap-1.5 p-2 rounded-lg bg-[#080B0F] border border-[#1A2230] font-mono text-[10px]">
+                  <div className="grid grid-cols-3 gap-1.5 p-2 rounded-lg bg-[#080B0F] border border-[#1A2230] font-mono text-[10px] tabular-nums">
                     <div>
                       <span className="text-muted block">Rejim</span>
                       <span className="text-gold font-semibold">{ai.regime_label_tr ?? "Dengeli"}</span>
@@ -544,7 +800,7 @@ export function PersonalFoldableHub({
                   <div className="space-y-1 text-[11px]">
                     <div className="font-semibold text-gold">{ai.headline_tr}</div>
                     <p className="text-muted leading-relaxed">{ai.explanation_tr}</p>
-                    <div className="pt-1 flex items-center justify-between font-mono text-[10px] text-ink">
+                    <div className="pt-1 flex items-center justify-between font-mono text-[10px] text-ink tabular-nums">
                       <span>Destek: {ai.support_level}</span>
                       <span>Direnç: {ai.resistance_level}</span>
                     </div>
@@ -561,6 +817,7 @@ export function PersonalFoldableHub({
                     <button
                       type="button"
                       onClick={() => {
+                        onLevelSyncModeChange?.("locked");
                         onLevelsChange({
                           entry: Number(ai.recommended_entry.toFixed(dec)),
                           sl: Number(ai.recommended_sl.toFixed(dec)),
@@ -793,10 +1050,10 @@ export function PersonalFoldableHub({
               </div>
             </div>
 
-            {/* Paper Balance Configurator & Reset */}
+            {/* Paper Balance Configurator & Reset ($100 default) */}
             <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-gold">Paper Bakiye &amp; Sıfırlama</span>
+                <span className="font-semibold text-gold">Simülasyon Bakiyesi &amp; Sıfırlama</span>
                 <span className="font-mono font-bold text-ink">
                   ${(paperSummary?.current_balance_usd ?? paperBalInput).toFixed(2)}
                 </span>
@@ -804,10 +1061,10 @@ export function PersonalFoldableHub({
               <div className="flex items-center gap-1.5">
                 <input
                   type="number"
-                  min={50}
-                  step={100}
+                  min={10}
+                  step={10}
                   value={paperBalInput}
-                  onChange={(e) => setPaperBalInput(Math.max(50, Number(e.target.value) || 1000))}
+                  onChange={(e) => setPaperBalInput(Math.max(10, Number(e.target.value) || 100))}
                   className="flex-1 h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] font-mono text-xs text-ink"
                 />
                 <button

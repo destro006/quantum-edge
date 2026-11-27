@@ -15,7 +15,9 @@ import {
   type WhitespaceData,
 } from "lightweight-charts";
 import type { EditableOrderLevels } from "@/components/personal/PersonalActionDock";
+import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
+import type { Mt5MarginLeverage } from "@/lib/lots";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
 import type { ChartZoneOverlay } from "@/lib/types";
 
@@ -43,12 +45,26 @@ export const PersonalChart = memo(function PersonalChart({
   liveTick,
   extraTestMarkers = [],
   editableLevels = null,
+  lotSize = 0.01,
+  balanceUsd = 100,
+  usedMarginUsd = 0,
+  mt5MarginLeverage = 200,
+  ordering = false,
+  onLotChange,
+  onExecuteSide,
 }: {
   data: PersonalSignalsResponse | null;
   config: PersonalConfig;
   liveTick?: { price: number; bid: number; ask: number; timestamp: number } | null;
   extraTestMarkers?: { time: number; direction: "BUY" | "SELL"; pnl_r: number; outcome: string }[];
   editableLevels?: EditableOrderLevels | null;
+  lotSize?: number;
+  balanceUsd?: number;
+  usedMarginUsd?: number;
+  mt5MarginLeverage?: Mt5MarginLeverage;
+  ordering?: boolean;
+  onLotChange?: (nextLot: number) => void;
+  onExecuteSide?: (side: "BUY" | "SELL", lotSize: number) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -536,6 +552,32 @@ export const PersonalChart = memo(function PersonalChart({
         className="relative flex-1 min-h-[260px] overflow-hidden"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
+
+        {/* Classic MT5 One-Click Chart Lot Bar (sm+ so compact phone keeps full chart canvas) */}
+        {data?.symbol && onLotChange && onExecuteSide && (
+          <div className="hidden sm:block">
+            <MT5LotQuickBar
+              symbol={data.symbol}
+              bid={bid}
+              ask={ask}
+              price={liveTick?.price ?? data.tick?.price}
+              decimals={dec}
+              lotSize={lotSize}
+              balanceUsd={balanceUsd}
+              usedMarginUsd={usedMarginUsd}
+              cryptoLeverage={config.max_leverage || 3}
+              mt5MarginLeverage={mt5MarginLeverage}
+              stopLoss={editableLevels?.sl ?? data.active_signal?.sl_price}
+              tp2Price={editableLevels?.tp2 ?? data.active_signal?.tp2_price}
+              aiBias={data.ai_insight?.bias ?? null}
+              aiConfidencePct={data.ai_insight?.confidence_pct ?? null}
+              liveRsi={data.overlays?.latest_rsi ?? null}
+              ordering={ordering}
+              onLotChange={onLotChange}
+              onExecuteSide={onExecuteSide}
+            />
+          </div>
+        )}
 
         {/* Subtle Active Indicators Legend + ✨ AI BUY/SELL Badge */}
         {(activeLegends.length > 0 || config.buy_sell_ai_mode) && (

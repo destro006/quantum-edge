@@ -438,6 +438,7 @@ class SpecialistExecutor:
                         budget_usd=raw_step.get("budget_usd"),
                         risk_pct_override=raw_step.get("risk_pct"),
                         leverage_override=raw_step.get("leverage"),
+                        lot_size=raw_step.get("lot_size"),
                     )
                     opened_trades.append({"workspace": "PERSONAL", "id": tr["id"]})
                     receipts.append(
@@ -446,7 +447,7 @@ class SpecialistExecutor:
                             "status": "APPLIED",
                             "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Emri Açıldı",
                             "before": "Korumalı Geometri Doğrulandı",
-                            "after": f"Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']} ({int(tr['leverage'])}x)",
+                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']}",
                         }
                     )
                 else:
@@ -455,7 +456,7 @@ class SpecialistExecutor:
                     spec = get_instrument(sym_t)
                     tick = await market_feed.get_latest_tick(sym_t)
                     px = float(tick.price)
-                    dist = max(px * 0.003, spec.pip_size * 10.0)
+                    dist = max(px * 0.0022, spec.pip_size * 10.0)
                     sl = float(raw_step.get("sl") or (px - dist if direction == "BUY" else px + dist))
                     tp1 = float(raw_step.get("tp1") or (px + dist * 1.7 if direction == "BUY" else px - dist * 1.7))
                     tp2 = float(raw_step.get("tp2") or (px + dist * 2.6 if direction == "BUY" else px - dist * 2.6))
@@ -469,6 +470,7 @@ class SpecialistExecutor:
                             tp2=round(tp2, spec.decimals),
                             risk_pct=float(raw_step.get("risk_pct") or 1.0),
                             leverage=int(raw_step.get("leverage") or 3),
+                            lot_size=raw_step.get("lot_size"),
                         ),
                         live_price=px,
                         news_guard_active=any(ev.guard_active for ev in cal),
@@ -481,7 +483,7 @@ class SpecialistExecutor:
                             "status": "APPLIED",
                             "label_tr": f"Pro {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Pozisyonu Açıldı",
                             "before": "Risk Kalkanları Doğrulandı",
-                            "after": f"Giriş {pos.entry_price} · SL {pos.stop_loss} · TP2 {pos.tp2}",
+                            "after": f"{pos.lot_size} Lot · Giriş {pos.entry_price} · SL {pos.stop_loss} · TP2 {pos.tp2}",
                         }
                     )
 

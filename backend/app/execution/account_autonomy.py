@@ -321,17 +321,18 @@ def evaluate_signal_for_account(
         max_leverage=cap_lev,
         requested_leverage=None if req_max_lev is None else cap_lev,
         enforce_safe_buffer=(req_max_lev is None),
+        use_mt5_margin_leverage=True,
+        account_equity_usd=allocated,
     )
 
     if tel.margin_used > remaining:
+        from app.market.lots import get_lot_meta, normalize_lot
+
+        meta = get_lot_meta(spec.symbol)
         scale = (remaining * 0.97) / max(tel.margin_used, 1e-9)
-        if spec.asset_class == "CRYPTO":
-            qty = math.floor(qty * scale * 10000.0) / 10000.0
-            min_qty = 0.001
-        else:
-            qty = math.floor(qty * scale * 100.0) / 100.0
-            min_qty = 0.01
-        if qty < min_qty:
+        min_qty = meta.micro_min_lot
+        scaled_raw = qty * scale
+        if scaled_raw < min_qty:
             return AccountExecutionDecision(
                 False,
                 f"Kalan bütçe (${remaining:.2f}) minimum pozisyon teminatı için yetersiz.",
@@ -339,6 +340,7 @@ def evaluate_signal_for_account(
                 remaining_budget_usd=round(remaining, 2),
                 broker_type=broker_type,
             )
+        qty = normalize_lot(spec.symbol, scaled_raw, allow_micro_sim=True)
         tel = compute_position_telemetry(
             spec=spec,
             direction=direction,
@@ -350,6 +352,8 @@ def evaluate_signal_for_account(
             max_leverage=cap_lev,
             requested_leverage=None if req_max_lev is None else cap_lev,
             enforce_safe_buffer=(req_max_lev is None),
+            use_mt5_margin_leverage=True,
+            account_equity_usd=allocated,
         )
         if tel.margin_used > remaining + 0.05:
             return AccountExecutionDecision(
@@ -402,7 +406,7 @@ class AccountAutonomyService:
             "custom_symbols": custom_symbols if isinstance(custom_symbols, list) else [],
             "focus_pairs_only": bool(row.get("focus_pairs_only", 1)),
             "budget_mode": str(row.get("budget_mode", "FIXED_USD")),
-            "budget_value": float(row.get("budget_value", 1000.0)),
+            "budget_value": float(row.get("budget_value", 100.0)),
             "risk_mode": str(row.get("risk_mode", "RISK_PCT")),
             "risk_value": float(row.get("risk_value", 1.0)),
             "max_leverage": float(row["max_leverage"]) if row.get("max_leverage") is not None else None,
@@ -413,7 +417,7 @@ class AccountAutonomyService:
             "block_same_direction_duplicate": bool(row.get("block_same_direction_duplicate", 1)),
             "block_quarantined_pairs": bool(row.get("block_quarantined_pairs", 1)),
             "news_shield_enabled": bool(row.get("news_shield_enabled", 1)),
-            "wallet_balance_usd": float(row.get("wallet_balance_usd", 10000.0)),
+            "wallet_balance_usd": float(row.get("wallet_balance_usd", 100.0)),
             "allocated_budget_usd": compute_allocated_budget(row),
             "connection_status": str(row.get("connection_status", "UNVERIFIED")),
             "connection_message": str(row.get("connection_message", "")),
@@ -493,7 +497,7 @@ class AccountAutonomyService:
 
         wallet_bal = payload.get("wallet_balance_usd")
         if wallet_bal is None:
-            wallet_bal = existing["wallet_balance_usd"] if existing else (100000.0 if exchange == "PAPER" else 10000.0)
+            wallet_bal = existing["wallet_balance_usd"] if existing else 100.0
 
         return {
             "account_id": account_id or (existing["account_id"] if existing else f"acct-{uuid.uuid4().hex[:10]}"),
@@ -514,7 +518,7 @@ class AccountAutonomyService:
                 payload["focus_pairs_only"] if "focus_pairs_only" in payload else (existing.get("focus_pairs_only", 1) if existing else True)
             ),
             "budget_mode": budget_mode,
-            "budget_value": max(1.0, float(payload.get("budget_value", existing["budget_value"] if existing else 1000.0))),
+            "budget_value": max(1.0, float(payload.get("budget_value", existing["budget_value"] if existing else 100.0))),
             "risk_mode": risk_mode,
             "risk_value": max(0.1, float(payload.get("risk_value", existing["risk_value"] if existing else 1.0))),
             "max_leverage": max_lev_val,
@@ -544,7 +548,7 @@ class AccountAutonomyService:
             ),
             "connection_message": str(
                 payload.get("connection_message")
-                or (existing.get("connection_message") if existing else ("Bağlı · Test Bakiye: $100,000.00" if exchange == "PAPER" else "Bağlantı henüz test edilmedi."))
+                or (existing.get("connection_message") if existing else ("Bağlı · Test Bakiye: $100.00" if exchange == "PAPER" else "Bağlantı henüz test edilmedi."))
             ),
             "created_at": str(existing["created_at"]) if existing else now,
             "updated_at": now,
@@ -588,13 +592,13 @@ class AccountAutonomyService:
                     "focus_pairs_only": False if is_pers else True,
                     "block_quarantined_pairs": True,
                     "budget_mode": "FIXED_USD",
-                    "budget_value": float((saved_pers or {}).get("order_budget_usd", 1500.0)) if is_pers else 2500.0,
+                    "budget_value": float((saved_pers or {}).get("order_budget_usd", 100.0)) if is_pers else 100.0,
                     "risk_mode": "RISK_PCT",
                     "risk_value": float((saved_pers or {}).get("risk_pct", 1.0)) if is_pers else 1.0,
                     "max_leverage": float((saved_pers or {}).get("max_leverage", 5.0)) if is_pers else None,
                     "position_limit_mode": "GLOBAL",
                     "position_limit_count": 3 if is_pers else 5,
-                    "wallet_balance_usd": 100000.0,
+                    "wallet_balance_usd": float((saved_pers or {}).get("paper_starting_balance_usd", 100.0)) if is_pers else 100.0,
                 }
             )
             await st.upsert_account_profile(seed)
@@ -640,7 +644,7 @@ class AccountAutonomyService:
     async def test_credentials_preview(self, exchange: str, creds: dict[str, Any]) -> dict[str, Any]:
         ex = str(exchange or "PAPER").upper()
         if ex == "PAPER":
-            bal = float(creds.get("wallet_balance_usd") or 100000.0)
+            bal = float(creds.get("wallet_balance_usd") or 100.0)
             return {
                 "connected": True,
                 "exchange": "PAPER",
@@ -681,7 +685,7 @@ class AccountAutonomyService:
         if not row:
             return None
         creds = decrypt_credentials(str(row.get("encrypted_credentials") or ""))
-        creds["wallet_balance_usd"] = row.get("wallet_balance_usd", 100000.0)
+        creds["wallet_balance_usd"] = row.get("wallet_balance_usd", 100.0)
         res = await self.test_credentials_preview(str(row["exchange"]), creds)
         row["connection_status"] = "CONNECTED" if res["connected"] else "FAILED"
         row["connection_message"] = res["message"]

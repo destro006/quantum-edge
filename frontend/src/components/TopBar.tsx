@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { openMobileAppSettings, verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
+import { SizeDisplayToggle } from "@/components/MT5LotPicker";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -65,7 +66,7 @@ export function TopBar({
   const dec = activeInst?.decimals ?? 2;
   const sigConf = analysis?.signal?.confidence ?? 0;
   const groups = feedStatus?.groups ?? [];
-  const equity = execution?.balance?.equity ?? 100000;
+  const equity = execution?.balance?.equity ?? 100;
   const dailyPnl = execution?.balance?.daily_pnl ?? 0;
   const guardrails = execution?.guardrails;
   const killSwitch = guardrails?.kill_switch_active ?? false;
@@ -175,8 +176,11 @@ export function TopBar({
           </div>
         )}
 
-        {/* RIGHT: Specialist + App Settings + Kill Switch */}
+        {/* RIGHT: Size Toggle + Specialist + App Settings + Kill Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <div className="hidden min-[820px]:block">
+            <SizeDisplayToggle compact />
+          </div>
           <button
             type="button"
             data-testid="open-specialist-desktop-btn"
@@ -382,17 +386,24 @@ export function TopBar({
             <span className="xl:hidden text-muted tabular-nums">• {wsLatencyMs}ms</span>
           </div>
 
+          <div className="hidden xl:block">
+            <SizeDisplayToggle compact />
+          </div>
+
           <button
             onClick={() => setActiveTab("execution")}
             className="flex h-7 px-2 rounded bg-elevated border border-hairline items-center gap-1.5 text-xs hover:border-muted/50 transition-colors shrink-0 whitespace-nowrap"
           >
-            <span className="hidden xl:inline text-muted">{isTr ? "Pro Demo" : "Demo"}</span>
+            <span className="hidden xl:inline text-muted">{isTr ? "Simülasyon" : "Sim"}</span>
             <span className="font-mono font-semibold tabular-nums text-ink">
-              ${equity.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+              ${equity.toLocaleString("en-US", {
+                minimumFractionDigits: equity < 1000 ? 2 : 0,
+                maximumFractionDigits: equity < 1000 ? 2 : 0,
+              })}
             </span>
             <span className={`hidden lg:inline font-mono tabular-nums ${dailyPnl >= 0 ? "text-long" : "text-short"}`}>
               {dailyPnl >= 0 ? "+" : ""}
-              {dailyPnl.toFixed(0)}
+              {dailyPnl.toFixed(equity < 1000 ? 2 : 0)}
             </span>
           </button>
 

@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
+import { SizeDisplayToggle } from "@/components/MT5LotPicker";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import type { PersonalConfig } from "@/lib/personalApi";
 
@@ -318,8 +319,11 @@ export function PersonalTopBar({
           </button>
         </div>
 
-        {/* RIGHT: Indicators + Specialist + Full Chart / 2-Pane Switch */}
+        {/* RIGHT: Size Toggle + Indicators + Specialist + Full Chart / 2-Pane Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <div className="hidden min-[840px]:block">
+            <SizeDisplayToggle compact />
+          </div>
           <button
             type="button"
             data-ai-target="ozel-param-btn"
@@ -489,8 +493,11 @@ export function PersonalTopBar({
           </button>
         </div>
 
-        {/* RIGHT: AI Support Toggle + Manuel/Otonom Switch + Strategy/Broker/Settings Drawers */}
+        {/* RIGHT: Size Toggle + AI Support Toggle + Manuel/Otonom Switch + Strategy/Broker/Settings Drawers */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="hidden xl:block">
+            <SizeDisplayToggle compact />
+          </div>
           <button
             type="button"
             data-testid="open-specialist-btn"

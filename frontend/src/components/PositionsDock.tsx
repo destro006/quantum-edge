@@ -2,9 +2,17 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Briefcase, ChevronDown, ChevronUp, GripHorizontal, X } from "lucide-react";
+import { Briefcase, ChevronDown, ChevronUp, GripHorizontal, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
 import { formatBroker, type Locale } from "@/lib/i18n";
+import {
+  evaluateOpenPositionDistress,
+  formatSizeByDisplayMode,
+  type OpenPositionDistress,
+  type SizeDisplayMode,
+} from "@/lib/lots";
 import type { TradePosition } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -24,13 +32,19 @@ const PositionRow = memo(function PositionRow({
   tab,
   locale,
   isTr,
+  sizeMode,
+  distress,
   onClose,
+  onBreakeven,
 }: {
   pos: TradePosition;
   tab: "open" | "history";
   locale: Locale;
   isTr: boolean;
+  sizeMode: SizeDisplayMode;
+  distress: OpenPositionDistress;
   onClose: (id: string) => void;
+  onBreakeven: (id: string) => void;
 }) {
   const pnl = tab === "open" ? pos.unrealized_pnl : pos.realized_pnl;
   const lev = Math.max(1, pos.leverage ?? 1);
@@ -38,20 +52,39 @@ const PositionRow = memo(function PositionRow({
   const roe = marginVal > 0 ? (pnl / marginVal) * 100 : (pos.roe_pct ?? 0);
   const reasonTag = tab === "history" ? closeReasonLabel(pos.close_reason, isTr) : "";
   const isBreakeven =
+    Boolean(pos.breakeven_armed) ||
     (pos.direction === "BUY" && pos.stop_loss >= pos.entry_price) ||
     (pos.direction === "SELL" && pos.stop_loss <= pos.entry_price);
+  const sizeText = formatSizeByDisplayMode(
+    pos.symbol,
+    pos.lot_size ?? pos.quantity,
+    pos.notional_size ?? pos.entry_price,
+    sizeMode,
+    Boolean(pos.notional_size)
+  );
 
   return (
     <tr className="hover:bg-elevated/40">
       <td className="py-1.5 px-3 font-semibold text-ink">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span>{pos.symbol}</span>
           <span className="text-[10px] text-muted">
-            • {pos.direction} • {Math.round(lev)}x
+            • {pos.direction} • {pos.broker_leverage_ratio || `${Math.round(lev)}x`}
           </span>
           {reasonTag && (
             <span className="px-1.5 py-0.2 rounded bg-elevated border border-hairline text-[9px] font-sans text-gold">
               {reasonTag}
+            </span>
+          )}
+          {tab === "open" && distress.primaryBadgeTr && (
+            <span
+              className={`px-1.5 py-0.2 rounded border text-[9px] font-sans font-semibold ${
+                distress.severity === "critical"
+                  ? "bg-short/15 border-short/50 text-short"
+                  : "bg-amber-500/15 border-amber-400/50 text-amber-200"
+              }`}
+            >
+              {distress.primaryBadgeTr}
             </span>
           )}
         </div>
@@ -63,9 +96,9 @@ const PositionRow = memo(function PositionRow({
         <LeverageBadge leverage={lev} brokerRatio={pos.broker_leverage_ratio} locale={locale} />
       </td>
       <td className="py-1.5 px-2 text-muted font-sans">{formatBroker(pos.broker, locale)}</td>
-      <td className="py-1.5 px-2 text-right text-ink">{pos.quantity}</td>
+      <td className="py-1.5 px-2 text-right text-gold font-semibold">{sizeText}</td>
       <td className="py-1.5 px-2 text-right text-ink">
-        ${(pos.margin_used ?? 0).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+        ${(pos.margin_used ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </td>
       <td className="py-1.5 px-2 text-right text-ink">{pos.entry_price}</td>
       <td className="py-1.5 px-2 text-right text-ink">{pos.current_price}</td>
@@ -96,13 +129,26 @@ const PositionRow = memo(function PositionRow({
       </td>
       {tab === "open" && (
         <td className="py-1.5 px-3 text-right">
-          <button
-            onClick={() => onClose(pos.id)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-short/20 border border-hairline hover:border-short/40 text-ink hover:text-short font-sans text-[11px]"
-          >
-            <X className="w-3 h-3" />
-            <span>{isTr ? "Kapat" : "Close"}</span>
-          </button>
+          <div className="inline-flex items-center justify-end gap-1">
+            {distress.canMoveBreakeven && (
+              <button
+                type="button"
+                data-testid="move-sl-breakeven-btn"
+                onClick={() => onBreakeven(pos.id)}
+                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-sans text-[10px] font-semibold"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>SL→BE</span>
+              </button>
+            )}
+            <button
+              onClick={() => onClose(pos.id)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-short/20 border border-hairline hover:border-short/40 text-ink hover:text-short font-sans text-[11px]"
+            >
+              <X className="w-3 h-3" />
+              <span>{isTr ? "Kapat" : "Close"}</span>
+            </button>
+          </div>
         </td>
       )}
     </tr>
@@ -114,13 +160,19 @@ const MobilePositionCard = memo(function MobilePositionCard({
   tab,
   locale,
   isTr,
+  sizeMode,
+  distress,
   onClose,
+  onBreakeven,
 }: {
   pos: TradePosition;
   tab: "open" | "history";
   locale: Locale;
   isTr: boolean;
+  sizeMode: SizeDisplayMode;
+  distress: OpenPositionDistress;
   onClose: (id: string) => void;
+  onBreakeven: (id: string) => void;
 }) {
   const pnl = tab === "open" ? pos.unrealized_pnl : pos.realized_pnl;
   const lev = Math.max(1, pos.leverage ?? 1);
@@ -129,13 +181,22 @@ const MobilePositionCard = memo(function MobilePositionCard({
   const isBuy = pos.direction === "BUY";
   const reasonTag = tab === "history" ? closeReasonLabel(pos.close_reason, isTr) : "";
   const isBreakeven =
-    (isBuy && pos.stop_loss >= pos.entry_price) || (!isBuy && pos.stop_loss <= pos.entry_price);
+    Boolean(pos.breakeven_armed) ||
+    (isBuy && pos.stop_loss >= pos.entry_price) ||
+    (!isBuy && pos.stop_loss <= pos.entry_price);
+  const sizeText = formatSizeByDisplayMode(
+    pos.symbol,
+    pos.lot_size ?? pos.quantity,
+    pos.notional_size ?? pos.entry_price,
+    sizeMode,
+    Boolean(pos.notional_size)
+  );
 
   return (
     <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1E2636] space-y-2">
-      {/* Row 1: Symbol + BUY/SELL + Leverage on left; PnL & ROE on right */}
+      {/* Row 1: Symbol + BUY/SELL + Lot + Leverage on left; PnL & ROE on right */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="font-mono text-xs font-bold text-ink">{pos.symbol}</span>
           <span
             className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
@@ -143,6 +204,9 @@ const MobilePositionCard = memo(function MobilePositionCard({
             }`}
           >
             {pos.direction}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-[#141C28] border border-gold/40 font-mono text-[10px] text-gold font-bold">
+            {sizeText}
           </span>
           <LeverageBadge leverage={lev} brokerRatio={pos.broker_leverage_ratio} size="sm" locale={locale} />
           {reasonTag && (
@@ -161,6 +225,13 @@ const MobilePositionCard = memo(function MobilePositionCard({
         </div>
       </div>
 
+      {tab === "open" && (
+        <OpenPositionDistressBadge
+          distress={distress}
+          onMoveBreakeven={() => onBreakeven(pos.id)}
+        />
+      )}
+
       {/* Row 2: 2x2 Compact Mono Grid with Entry->Exit & Margin Proof */}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 p-2 rounded-lg bg-canvas border border-hairline/70 font-mono text-[11px] tabular-nums">
         <div className="flex items-center justify-between gap-1">
@@ -175,7 +246,7 @@ const MobilePositionCard = memo(function MobilePositionCard({
         </div>
         <div className="flex items-center justify-between gap-1">
           <span className="text-muted text-[10px] font-sans">{isTr ? "Teminat" : "Margin"}</span>
-          <span className="text-ink">${marginVal.toFixed(0)}</span>
+          <span className="text-ink">${marginVal.toFixed(2)}</span>
         </div>
         <div className="flex items-center justify-between gap-1">
           <span className="text-muted text-[10px] font-sans">SL / TP</span>
@@ -202,22 +273,46 @@ const MobilePositionCard = memo(function MobilePositionCard({
 });
 
 export function PositionsDock() {
-  const { execution, closePosition, closeAllPositions, locale } = useTerminalStore(
+  const {
+    execution,
+    signals,
+    closePosition,
+    closeAllPositions,
+    movePositionBreakeven,
+    resetPaperAccount,
+    showToast,
+    locale,
+  } = useTerminalStore(
     useShallow((s) => ({
       execution: s.execution,
+      signals: s.signals,
       closePosition: s.closePosition,
       closeAllPositions: s.closeAllPositions,
+      movePositionBreakeven: s.movePositionBreakeven,
+      resetPaperAccount: s.resetPaperAccount,
+      showToast: s.showToast,
       locale: s.locale,
     }))
   );
+  const [sizeMode] = useSizeDisplayMode();
+  const [editSimBal, setEditSimBal] = useState(false);
+  const [simBalInput, setSimBalInput] = useState<number>(100);
+  const distressAlertedRef = useRef<Set<string>>(new Set());
   const [tab, setTab] = useState<"open" | "history">("open");
   const [compactViewport, setCompactViewport] = useState<boolean>(false);
   const [collapsed, setCollapsed] = useState<boolean>(false);
-  const [heightPx, setHeightPx] = useState<number>(() => {
-    if (typeof window === "undefined") return 176;
-    const saved = Number(window.localStorage.getItem("quantum-dock-height") || 176);
-    return Number.isFinite(saved) && saved >= 120 && saved <= 440 ? saved : 176;
-  });
+  const [heightPx, setHeightPx] = useState<number>(176);
+
+  useEffect(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("quantum-dock-height") || 176);
+      if (Number.isFinite(saved) && saved >= 120 && saved <= 440) {
+        setHeightPx(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
   const startHRef = useRef(176);
@@ -276,6 +371,48 @@ export function PositionsDock() {
   const rows = tab === "open" ? openPositions : history;
   const maxPos = execution?.guardrails.max_open_positions ?? null;
   const totalUnrealizedPnl = openPositions.reduce((acc, p) => acc + (p.unrealized_pnl ?? 0), 0);
+  const simEquity = execution?.balance?.equity ?? 100;
+
+  const getDistress = useCallback(
+    (pos: TradePosition): OpenPositionDistress => {
+      if (pos.status !== "OPEN") {
+        return {
+          nearStop: false,
+          profitEroding: false,
+          trendFlipped: false,
+          canMoveBreakeven: false,
+          primaryBadgeTr: null,
+          severity: null,
+        };
+      }
+      const sigMatch = signals.find((s) => s.symbol === pos.symbol && s.direction !== "NEUTRAL");
+      return evaluateOpenPositionDistress({
+        direction: pos.direction,
+        entryPrice: pos.entry_price,
+        currentPrice: pos.current_price,
+        stopLoss: pos.stop_loss,
+        initialStopLoss: pos.initial_stop_loss,
+        bestPrice: pos.best_price,
+        mfeR: pos.mfe_r,
+        breakevenArmed: pos.breakeven_armed,
+        liveTrendOrSignalDir: sigMatch?.direction ?? null,
+      });
+    },
+    [signals]
+  );
+
+  useEffect(() => {
+    for (const p of openPositions) {
+      const d = getDistress(p);
+      if (d.primaryBadgeTr) {
+        const key = `${p.id}:${d.primaryBadgeTr}`;
+        if (!distressAlertedRef.current.has(key)) {
+          distressAlertedRef.current.add(key);
+          showToast(`${p.symbol}: ${d.primaryBadgeTr}`, "warn");
+        }
+      }
+    }
+  }, [openPositions, getDistress, showToast]);
 
   if (collapsed) {
     return (
@@ -372,6 +509,55 @@ export function PositionsDock() {
           </div>
 
           <div className="text-[11px] font-mono text-muted flex items-center gap-3 tabular-nums shrink-0">
+            {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER" && (
+              <div className="flex items-center gap-1.5 bg-canvas px-2 py-0.5 rounded border border-hairline">
+                <Wallet className="w-3 h-3 text-gold shrink-0" />
+                <span>Sim: <strong className="text-ink">${simEquity.toFixed(2)}</strong></span>
+                {editSimBal ? (
+                  <>
+                    <input
+                      type="number"
+                      min={10}
+                      step={10}
+                      value={simBalInput}
+                      onChange={(e) => setSimBalInput(Math.max(10, Number(e.target.value) || 100))}
+                      className="w-16 h-5 px-1 rounded bg-elevated border border-gold/50 text-ink text-[10px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void resetPaperAccount(simBalInput);
+                        setEditSimBal(false);
+                      }}
+                      className="px-1.5 py-0.5 rounded bg-gold/20 text-gold text-[10px] font-sans font-semibold"
+                    >
+                      Uygula
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSimBalInput(execution?.balance?.starting_equity ?? 100);
+                        setEditSimBal(true);
+                      }}
+                      className="text-[10px] text-gold hover:underline font-sans"
+                    >
+                      Düzenle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void resetPaperAccount(100)}
+                      className="text-[10px] text-short hover:underline font-sans inline-flex items-center gap-0.5"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Sıfırla</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
             <div className="hidden lg:flex items-center gap-3">
               <span>
                 {isTr ? "Borsa:" : "Broker:"}{" "}
@@ -433,7 +619,10 @@ export function PositionsDock() {
                     tab={tab}
                     locale={locale}
                     isTr={isTr}
+                    sizeMode={sizeMode}
+                    distress={getDistress(pos)}
                     onClose={(id) => void closePosition(id)}
+                    onBreakeven={(id) => void movePositionBreakeven(id)}
                   />
                 ))}
               </div>
@@ -446,7 +635,7 @@ export function PositionsDock() {
                     <th className="py-1.5 px-2 font-medium">{isTr ? "Yön" : "Side"}</th>
                     <th className="py-1.5 px-2 font-medium">{isTr ? "Kaldıraç" : "Leverage"}</th>
                     <th className="py-1.5 px-2 font-medium">{isTr ? "Borsa" : "Broker"}</th>
-                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Miktar" : "Size"}</th>
+                    <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Lot / Miktar" : "Lot / Size"}</th>
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Teminat ($)" : "Margin ($)"}</th>
                     <th className="py-1.5 px-2 font-medium text-right">{isTr ? "Giriş" : "Entry"}</th>
                     <th className="py-1.5 px-2 font-medium text-right">
@@ -467,7 +656,10 @@ export function PositionsDock() {
                       tab={tab}
                       locale={locale}
                       isTr={isTr}
+                      sizeMode={sizeMode}
+                      distress={getDistress(pos)}
                       onClose={(id) => void closePosition(id)}
+                      onBreakeven={(id) => void movePositionBreakeven(id)}
                     />
                   ))}
                 </tbody>
