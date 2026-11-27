@@ -124,22 +124,22 @@ class ForexMajorsEngine(StrategyEngine):
         mom_score = max(20.0, min(98.0, mom_score))
 
         risk = max(atr_val * 1.35, spec.pip_size * 12)
+        half = min(risk * 0.15, atr_val * 0.15)
+        entry_low = round(close - half, spec.decimals)
+        entry_high = round(close + half, spec.decimals)
+        entry_mid = round((entry_low + entry_high) / 2.0, spec.decimals)
         if direction == "SELL":
-            entry_low = round(close - atr_val * 0.12, spec.decimals)
-            entry_high = round(close + atr_val * 0.18, spec.decimals)
-            stop_loss = round(close + risk, spec.decimals)
-            tp1 = round(close - risk * 1.5, spec.decimals)
-            tp2 = round(close - risk * 2.4, spec.decimals)
-            tp3 = round(close - risk * 3.6, spec.decimals)
+            stop_loss = round(entry_mid + risk, spec.decimals)
+            tp1 = round(max(spec.pip_size * 3, entry_mid - risk * 1.5), spec.decimals)
+            tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - risk * 2.4)), spec.decimals)
+            tp3 = round(max(spec.pip_size, min(tp2 - spec.pip_size, entry_mid - risk * 3.6)), spec.decimals)
         else:
-            entry_low = round(close - atr_val * 0.18, spec.decimals)
-            entry_high = round(close + atr_val * 0.12, spec.decimals)
-            stop_loss = round(close - risk, spec.decimals)
-            tp1 = round(close + risk * 1.5, spec.decimals)
-            tp2 = round(close + risk * 2.4, spec.decimals)
-            tp3 = round(close + risk * 3.6, spec.decimals)
+            stop_loss = round(max(spec.pip_size, entry_mid - risk), spec.decimals)
+            tp1 = round(entry_mid + risk * 1.5, spec.decimals)
+            tp2 = round(entry_mid + risk * 2.4, spec.decimals)
+            tp3 = round(entry_mid + risk * 3.6, spec.decimals)
 
-        rr_ratio = round(abs(tp2 - close) / max(abs(close - stop_loss), 1e-9), 2)
+        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
 
         parts = []
         if orb["breakout"] != "NONE":

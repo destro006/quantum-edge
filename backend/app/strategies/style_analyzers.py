@@ -135,20 +135,29 @@ class ScalpAnalyzer:
         tp1_dist = max(sl_dist * 1.60, atr_val * 1.5)
         tp2_dist = max(sl_dist * 2.80, tp1_dist * 1.65)
         tp3_dist = max(sl_dist * 3.80, tp2_dist * 1.35)
-        if direction == "SELL":
+        raw_direction: Direction = direction
+        veto_type: str | None = None
+        veto_reason_tr: str | None = None
+        if bull_lock is False and bear_lock is False:
+            veto_type = "TREND_LOCK"
+            veto_reason_tr = f"Trend Kilidi Bekleniyor (15D:{dir_15m} / 1S:{dir_1h})"
+
+        entry_mid = round((entry_low + entry_high) / 2.0, dec)
+        if raw_direction == "SELL":
             stop_loss = round(entry_mid + sl_dist, dec)
-            tp1 = round(entry_mid - tp1_dist, dec)
-            tp2 = round(entry_mid - tp2_dist, dec)
-            tp3 = round(entry_mid - tp3_dist, dec)
+            tp1 = round(max(spec.pip_size * 3, entry_mid - tp1_dist), dec)
+            tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - tp2_dist)), dec)
+            tp3 = round(max(spec.pip_size, min(tp2 - spec.pip_size, entry_mid - tp3_dist)), dec)
         else:
-            stop_loss = round(entry_mid - sl_dist, dec)
+            stop_loss = round(max(spec.pip_size, entry_mid - sl_dist), dec)
             tp1 = round(entry_mid + tp1_dist, dec)
             tp2 = round(entry_mid + tp2_dist, dec)
             tp3 = round(entry_mid + tp3_dist, dec)
 
         rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
         planned_blended_rr = round(
-            0.35 * (abs(tp1 - entry_mid) / max(sl_dist, 1e-9)) + 0.65 * (abs(tp2 - entry_mid) / max(sl_dist, 1e-9)),
+            0.35 * (abs(tp1 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9))
+            + 0.65 * (abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9)),
             2,
         )
 
@@ -167,17 +176,26 @@ class ScalpAnalyzer:
         if direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
             exhausted = True
             direction = "NEUTRAL"
+            veto_type = "RSI_EXHAUSTION"
             htf_bias = f"RSI(4) / Aşırı Alım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            veto_reason_tr = htf_bias
         elif direction == "SELL" and (rsi4_val < 22.0 or vwap_dist_atr < -1.35 or ema9_dist_atr < -1.25):
             exhausted = True
             direction = "NEUTRAL"
+            veto_type = "RSI_EXHAUSTION"
             htf_bias = f"RSI(4) / Aşırı Satım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            veto_reason_tr = htf_bias
         elif direction in ("BUY", "SELL") and (cost_info.veto_fee_erosion or tp1_dist < cost_info.total_cost_px * 8.0):
             direction = "NEUTRAL"
-            htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
+            veto_type = "FEE_EROSION"
+            pct_er = round(cost_info.cost_to_tp1_ratio * 100.0, 1)
+            htf_bias = f"Komisyon/Spread Reddi: Maliyet TP1'in %{pct_er:.1f}'ini eritiyor (Sınır %15)"
+            veto_reason_tr = htf_bias
         elif direction in ("BUY", "SELL") and (planned_blended_rr < 1.60 or rr_ratio < 1.60):
             direction = "NEUTRAL"
+            veto_type = "RR_GEOMETRY"
             htf_bias = f"R:R Geometri Reddi (Planlanan 1:{planned_blended_rr:.2f} < 1:1.60)"
+            veto_reason_tr = htf_bias
 
         # Score calculation
         tech_score = 54.0
@@ -269,6 +287,9 @@ class ScalpAnalyzer:
                 "planned_blended_rr": planned_blended_rr,
                 "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
                 "cost_vetoed": bool(cost_info.veto_fee_erosion),
+                "veto_type": veto_type,
+                "veto_reason_tr": veto_reason_tr,
+                "raw_direction": raw_direction,
                 "volume_ratio": vol["volume_ratio"],
                 "delta_zscore": vol["delta_zscore"],
                 "sl_pct": round(sl_dist / max(entry_mid, 1e-9) * 100.0, 2),
@@ -324,21 +345,33 @@ class IntradayAnalyzer:
         tp1_r_15m = abs(res.tp1 - tick.price) / sl_dist_15m
         tp2_r_15m = abs(res.tp2 - tick.price) / sl_dist_15m
         planned_blended_rr = round(0.35 * tp1_r_15m + 0.65 * tp2_r_15m, 2)
+        raw_direction = res.direction
+        veto_type: str | None = None
+        veto_reason_tr: str | None = None
         if res.direction == "BUY" and (rsi4_val > 78.0 or vwap_dist_atr > 1.35 or ema9_dist_atr > 1.25):
             res.direction = "NEUTRAL"
+            veto_type = "RSI_EXHAUSTION"
             res.htf_bias = f"RSI(4) / Aşırı Alım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            veto_reason_tr = res.htf_bias
             res.technical_score = min(res.technical_score, 45.0)
         elif res.direction == "SELL" and (rsi4_val < 22.0 or vwap_dist_atr < -1.35 or ema9_dist_atr < -1.25):
             res.direction = "NEUTRAL"
+            veto_type = "RSI_EXHAUSTION"
             res.htf_bias = f"RSI(4) / Aşırı Satım Koruması (RSI4={rsi4_val:.1f}, VWAP={vwap_dist_atr:+.2f} ATR)"
+            veto_reason_tr = res.htf_bias
             res.technical_score = min(res.technical_score, 45.0)
         elif res.direction in ("BUY", "SELL") and (cost_info.veto_fee_erosion or abs(res.tp1 - tick.price) < cost_info.total_cost_px * 8.0):
             res.direction = "NEUTRAL"
-            res.htf_bias = f"Komisyon/Spread Eşik Reddi (Erozyon %{cost_info.cost_to_tp1_ratio * 100:.1f} > %15)"
+            veto_type = "FEE_EROSION"
+            pct_er = round(cost_info.cost_to_tp1_ratio * 100.0, 1)
+            res.htf_bias = f"Komisyon/Spread Reddi: Maliyet TP1'in %{pct_er:.1f}'ini eritiyor (Sınır %15)"
+            veto_reason_tr = res.htf_bias
             res.technical_score = min(res.technical_score, 45.0)
         elif res.direction in ("BUY", "SELL") and (planned_blended_rr < 1.60 or tp2_r_15m < 1.60):
             res.direction = "NEUTRAL"
+            veto_type = "RR_GEOMETRY"
             res.htf_bias = f"R:R Geometri Reddi (Planlanan 1:{planned_blended_rr:.2f} < 1:1.60)"
+            veto_reason_tr = res.htf_bias
             res.technical_score = min(res.technical_score, 46.0)
 
         res.style = "INTRADAY"
@@ -350,6 +383,9 @@ class IntradayAnalyzer:
             "planned_blended_rr": planned_blended_rr,
             "cost_to_tp1_pct": round(cost_info.cost_to_tp1_ratio * 100.0, 2),
             "cost_vetoed": bool(cost_info.veto_fee_erosion),
+            "veto_type": veto_type,
+            "veto_reason_tr": veto_reason_tr,
+            "raw_direction": raw_direction,
         }
         return res
 
@@ -414,22 +450,23 @@ class SwingAnalyzer:
             direction = "NEUTRAL"
             htf_bias = "Macro Consolidation"
 
-        entry_mid = tick.price
+        entry_mid = round(tick.price, dec)
         min_sl_pct = 0.0070 if spec.asset_class in ("CRYPTO", "INDICES") else 0.0035
         max_sl_pct = 0.0350 if spec.asset_class == "CRYPTO" else 0.0200
         sl_dist = min(max(atr_4h * 1.75, entry_mid * min_sl_pct), entry_mid * max_sl_pct)
 
-        half_zone = min(sl_dist * 0.16, atr_4h * 0.35)
+        half_zone = min(sl_dist * 0.16, atr_4h * 0.25)
         entry_low = round(entry_mid - half_zone, dec)
         entry_high = round(entry_mid + half_zone, dec)
+        entry_mid = round((entry_low + entry_high) / 2.0, dec)
 
         if direction == "SELL":
             stop_loss = round(entry_mid + sl_dist, dec)
-            tp1 = round(entry_mid - sl_dist * 2.0, dec)
-            tp2 = round(entry_mid - sl_dist * 3.2, dec)
-            tp3 = round(entry_mid - sl_dist * 5.0, dec)
+            tp1 = round(max(spec.pip_size * 3, entry_mid - sl_dist * 2.0), dec)
+            tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - sl_dist * 3.2)), dec)
+            tp3 = round(max(spec.pip_size, min(tp2 - spec.pip_size, entry_mid - sl_dist * 5.0)), dec)
         else:
-            stop_loss = round(entry_mid - sl_dist, dec)
+            stop_loss = round(max(spec.pip_size, entry_mid - sl_dist), dec)
             tp1 = round(entry_mid + sl_dist * 2.0, dec)
             tp2 = round(entry_mid + sl_dist * 3.2, dec)
             tp3 = round(entry_mid + sl_dist * 5.0, dec)

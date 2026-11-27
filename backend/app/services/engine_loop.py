@@ -30,7 +30,7 @@ from app.models import (
 )
 from app.services.perf_monitor import event_loop_monitor
 from app.strategies.alpha_scorer import alpha_scorer, apply_preset_defaults
-from app.strategies.confluence import confluence_scorer
+from app.strategies.confluence import _enforce_monotonic_levels, confluence_scorer
 from app.strategies.registry import strategy_registry
 from app.strategies.style_analyzers import (
     STYLE_TIMEFRAMES,
@@ -40,6 +40,35 @@ from app.strategies.style_analyzers import (
     swing_analyzer,
 )
 from app.veteran.service import veteran_service
+
+
+def _apply_veteran_levels(spec: Any, strat: Any, eff_profile: Any) -> None:
+    """Scale SL/TP by Veteran profile while preserving strict positive monotonic geometry."""
+    if strat.direction in ("BUY", "SELL") and (eff_profile.sl_atr_mult != 1.0 or eff_profile.tp_ext_mult != 1.0):
+        entry_mid = round((strat.entry_low + strat.entry_high) / 2.0, spec.decimals)
+        base_risk = max(abs(entry_mid - strat.stop_loss), spec.pip_size)
+        adj_risk = base_risk * eff_profile.sl_atr_mult
+        tp1_dist = max(abs(strat.tp1 - entry_mid), adj_risk * 1.1)
+        tp2_dist = max(abs(strat.tp2 - entry_mid) * eff_profile.tp_ext_mult, tp1_dist + spec.pip_size * 2)
+        tp3_dist = max(abs(strat.tp3 - entry_mid) * eff_profile.tp_ext_mult, tp2_dist + spec.pip_size * 2)
+        if strat.direction == "BUY":
+            raw_sl = entry_mid - adj_risk
+            raw_tp1 = entry_mid + tp1_dist
+            raw_tp2 = entry_mid + tp2_dist
+            raw_tp3 = entry_mid + tp3_dist
+        else:
+            raw_sl = entry_mid + adj_risk
+            raw_tp1 = entry_mid - tp1_dist
+            raw_tp2 = entry_mid - tp2_dist
+            raw_tp3 = entry_mid - tp3_dist
+        sl, tp1, tp2, tp3 = _enforce_monotonic_levels(
+            spec, strat.direction, entry_mid, raw_sl, raw_tp1, raw_tp2, raw_tp3
+        )
+        strat.stop_loss = sl
+        strat.tp1 = tp1
+        strat.tp2 = tp2
+        strat.tp3 = tp3
+        strat.rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - sl), 1e-9), 2)
 
 
 class WebSocketHub:
@@ -162,24 +191,7 @@ async def analyze_pair(
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
         eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
-        if strat.direction in ("BUY", "SELL") and (eff_profile.sl_atr_mult != 1.0 or eff_profile.tp_ext_mult != 1.0):
-            entry_mid = (strat.entry_low + strat.entry_high) / 2.0
-            base_risk = max(abs(entry_mid - strat.stop_loss), spec.pip_size)
-            adj_risk = base_risk * eff_profile.sl_atr_mult
-            tp1_dist = abs(strat.tp1 - entry_mid)
-            tp2_dist = abs(strat.tp2 - entry_mid) * eff_profile.tp_ext_mult
-            tp3_dist = abs(strat.tp3 - entry_mid) * eff_profile.tp_ext_mult
-            if strat.direction == "BUY":
-                strat.stop_loss = round(entry_mid - adj_risk, spec.decimals)
-                strat.tp1 = round(entry_mid + tp1_dist, spec.decimals)
-                strat.tp2 = round(entry_mid + tp2_dist, spec.decimals)
-                strat.tp3 = round(entry_mid + tp3_dist, spec.decimals)
-            else:
-                strat.stop_loss = round(entry_mid + adj_risk, spec.decimals)
-                strat.tp1 = round(entry_mid - tp1_dist, spec.decimals)
-                strat.tp2 = round(entry_mid - tp2_dist, spec.decimals)
-                strat.tp3 = round(entry_mid - tp3_dist, spec.decimals)
-            strat.rr_ratio = round(abs(strat.tp2 - entry_mid) / max(abs(entry_mid - strat.stop_loss), 1e-9), 2)
+        _apply_veteran_levels(spec, strat, eff_profile)
 
         strat.engine_metrics = {
             **strat.engine_metrics,
@@ -533,24 +545,7 @@ async def _score_single_alpha(
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
         eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
-        if strat.direction in ("BUY", "SELL") and (eff_profile.sl_atr_mult != 1.0 or eff_profile.tp_ext_mult != 1.0):
-            entry_mid = (strat.entry_low + strat.entry_high) / 2.0
-            base_risk = max(abs(entry_mid - strat.stop_loss), spec.pip_size)
-            adj_risk = base_risk * eff_profile.sl_atr_mult
-            tp1_dist = abs(strat.tp1 - entry_mid)
-            tp2_dist = abs(strat.tp2 - entry_mid) * eff_profile.tp_ext_mult
-            tp3_dist = abs(strat.tp3 - entry_mid) * eff_profile.tp_ext_mult
-            if strat.direction == "BUY":
-                strat.stop_loss = round(entry_mid - adj_risk, spec.decimals)
-                strat.tp1 = round(entry_mid + tp1_dist, spec.decimals)
-                strat.tp2 = round(entry_mid + tp2_dist, spec.decimals)
-                strat.tp3 = round(entry_mid + tp3_dist, spec.decimals)
-            else:
-                strat.stop_loss = round(entry_mid + adj_risk, spec.decimals)
-                strat.tp1 = round(entry_mid - tp1_dist, spec.decimals)
-                strat.tp2 = round(entry_mid - tp2_dist, spec.decimals)
-                strat.tp3 = round(entry_mid - tp3_dist, spec.decimals)
-            strat.rr_ratio = round(abs(strat.tp2 - entry_mid) / max(abs(entry_mid - strat.stop_loss), 1e-9), 2)
+        _apply_veteran_levels(spec, strat, eff_profile)
 
         strat.engine_metrics = {
             **strat.engine_metrics,

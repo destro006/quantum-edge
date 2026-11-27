@@ -95,10 +95,14 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
 
   const pillarRows = pillars
     ? [
-        { label: isTr ? "Teknik Yapı (%40)" : "Technical Structure (40%)", score: pillars.technical_score },
-        { label: isTr ? "Hacim / Momentum (%25)" : "Volume / Momentum (25%)", score: pillars.momentum_score },
-        { label: isTr ? "AI Haber Duygusu (%20)" : "AI News Sentiment (20%)", score: pillars.ai_sentiment_score },
-        { label: isTr ? "Risk & Spread Onayı (%15)" : "Risk & Spread Gate (15%)", score: pillars.rr_spread_score },
+        { label: isTr ? "Teknik Yapı (%40)" : "Technical Structure (40%)", score: pillars.technical_score, note: "" },
+        { label: isTr ? "Hacim / Momentum (%25)" : "Volume / Momentum (25%)", score: pillars.momentum_score, note: "" },
+        {
+          label: isTr ? "AI Haber Duygusu (%20)" : "AI News Sentiment (20%)",
+          score: pillars.ai_sentiment_score,
+          note: sig?.ai_news_has_data === false ? (isTr ? "Nötr · Veri Yok" : "Neutral · No Data") : "",
+        },
+        { label: isTr ? "Risk & Spread Onayı (%15)" : "Risk & Spread Gate (15%)", score: pillars.rr_spread_score, note: "" },
       ]
     : [];
 
@@ -123,7 +127,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-muted truncate">
+            <div className="text-[11px] text-muted break-words leading-snug">
               {sig?.htf_bias ?? (isTr ? "Değerlendiriliyor..." : "Evaluating...")}
             </div>
           </div>
@@ -159,8 +163,11 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
         <div className="space-y-2">
           {pillarRows.map((p) => (
             <div key={p.label} className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-muted">{p.label}</span>
+              <div className="flex justify-between gap-2 text-[11px]">
+                <span className="text-muted">
+                  {p.label}
+                  {p.note && <span className="ml-1 text-[10px] font-mono text-muted/80">({p.note})</span>}
+                </span>
                 <span className="font-mono tabular-nums text-ink">{p.score.toFixed(0)}</span>
               </div>
               <div className="h-1.5 w-full rounded bg-canvas overflow-hidden">
@@ -207,26 +214,37 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                 <span className="text-muted font-sans">{isTr ? "Risk / Ödül" : "Risk / Reward"}</span>
                 <span className="text-gold">1 : {sig.rr_ratio}</span>
               </div>
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-muted font-sans">{isTr ? "Kaldıraç & ROE" : "Leverage & ROE"}</span>
-                <div className="flex items-center gap-1.5">
-                  <LeverageBadge
-                    leverage={sig.recommended_leverage}
-                    brokerRatio={sig.broker_leverage_ratio}
-                    prefix={isTr ? "Önerilen:" : "Rec:"}
-                    locale={locale}
-                  />
-                  <span className="text-long font-semibold">
-                    +{(sig.projected_roe_pct ?? 0).toFixed(1)}%
+                {sig.direction === "NEUTRAL" || sig.status === "BLOCKED" ? (
+                  <span className="text-muted text-[11px] font-sans">
+                    — ({isTr ? "İşlem Onaysız" : "Not Approved"})
                   </span>
-                </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <LeverageBadge
+                      leverage={sig.recommended_leverage}
+                      brokerRatio={sig.broker_leverage_ratio}
+                      prefix={isTr ? "Önerilen:" : "Rec:"}
+                      locale={locale}
+                    />
+                    <span className="text-long font-semibold">
+                      +{(sig.projected_roe_pct ?? 0).toFixed(1)}%
+                      {(sig.projected_roe_tp2_pct ?? 0) > (sig.projected_roe_pct ?? 0)
+                        ? `–${(sig.projected_roe_tp2_pct ?? 0).toFixed(0)}%`
+                        : ""}
+                    </span>
+                  </div>
+                )}
               </div>
-              {sig.liquidation_price ? (
-                <div className="flex justify-between">
-                  <span className="text-muted font-sans">{isTr ? "Likidasyon (Güvenli)" : "Liquidation (Safe)"}</span>
+              <div className="flex justify-between">
+                <span className="text-muted font-sans">{isTr ? "Likidasyon (Güvenli)" : "Liquidation (Safe)"}</span>
+                {sig.direction === "NEUTRAL" || sig.status === "BLOCKED" || !sig.liquidation_price ? (
+                  <span className="text-muted font-sans">— ({isTr ? "İşlem Onaysız" : "Not Approved"})</span>
+                ) : (
                   <span className="text-ink/80">{sig.liquidation_price}</span>
-                </div>
-              ) : null}
+                )}
+              </div>
             </div>
 
             <div className="text-[11px] text-muted leading-relaxed">
@@ -236,14 +254,14 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             <LeverageSelector
               value={selectedLeverage}
               onChange={setSelectedLeverage}
-              maxLeverage={execution?.guardrails.max_leverage ?? 20}
+              maxLeverage={execution?.guardrails.max_leverage ?? 5}
               locale={locale}
             />
 
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => void executeSignalOrder(sig)}
-                disabled={sig.direction === "NEUTRAL"}
+                disabled={sig.can_execute === false || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
                 className="h-8 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
@@ -432,13 +450,19 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                         ML %{Math.round(item.ml_win_prob)}
                       </span>
                     )}
-                    <LeverageBadge
-                      leverage={item.recommended_leverage}
-                      locale={locale}
-                    />
-                    <span className="font-mono tabular-nums text-long">
-                      +{(item.projected_roe_pct ?? 0).toFixed(0)}% ROE
-                    </span>
+                    {item.direction === "NEUTRAL" || item.status === "BLOCKED" ? (
+                      <span className="font-mono text-muted">—</span>
+                    ) : (
+                      <>
+                        <LeverageBadge
+                          leverage={item.recommended_leverage}
+                          locale={locale}
+                        />
+                        <span className="font-mono tabular-nums text-long">
+                          +{(item.projected_roe_pct ?? 0).toFixed(0)}% ROE
+                        </span>
+                      </>
+                    )}
                     {!isTop && (
                       <span className="font-mono tabular-nums text-ink/70">
                         1:{item.rr_ratio}

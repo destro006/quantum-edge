@@ -186,6 +186,7 @@ export interface SignalRecord {
   block_reason?: string | null;
   recommended_leverage?: number;
   projected_roe_pct?: number;
+  projected_roe_tp2_pct?: number;
   liquidation_price?: number;
   broker_leverage_ratio?: string;
   ml_win_prob?: number;
@@ -194,6 +195,8 @@ export interface SignalRecord {
   cost_to_tp1_pct?: number;
   killzone_label?: string;
   is_a_plus?: boolean;
+  can_execute?: boolean;
+  ai_news_has_data?: boolean;
   created_at: string;
 }
 

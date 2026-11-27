@@ -142,6 +142,7 @@ class SignalRecord(BaseModel):
     block_reason: Optional[str] = None
     recommended_leverage: int = 1
     projected_roe_pct: float = 0.0
+    projected_roe_tp2_pct: float = 0.0
     liquidation_price: float = 0.0
     broker_leverage_ratio: str = ""
     ml_win_prob: float = 55.0
@@ -150,6 +151,8 @@ class SignalRecord(BaseModel):
     cost_to_tp1_pct: float = 0.0
     killzone_label: str = ""
     is_a_plus: bool = False
+    can_execute: bool = False
+    ai_news_has_data: bool = False
     created_at: str
 
 

@@ -179,9 +179,9 @@ async def test_confluence_4_pillar_gate_and_rr_enforcement():
         entry_low=2642.5,
         entry_high=2644.0,
         stop_loss=2635.0,
-        tp1=2652.0,
-        tp2=2660.0,
-        tp3=2672.0,
+        tp1=2656.45,
+        tp2=2669.65,
+        tp3=2676.25,
         rr_ratio=3.2,
         pattern_name="NY Session Liquidity Sweep + Bullish FVG",
         timeframe="15M",
@@ -237,9 +237,9 @@ async def test_whatsapp_formatter_contains_institutional_template():
         entry_low=2642.50,
         entry_high=2644.00,
         stop_loss=2635.00,
-        tp1=2652.00,
-        tp2=2660.00,
-        tp3=2672.00,
+        tp1=2656.45,
+        tp2=2669.65,
+        tp3=2676.25,
         rr_ratio=3.2,
         pattern_name="NY Session Liquidity Sweep + Bullish FVG",
         timeframe="15M",
@@ -259,7 +259,7 @@ async def test_whatsapp_formatter_contains_institutional_template():
     assert "🟢 ACTION: BUY (LONG)" in msg
     assert "📍 Entry Zone: 2642.50 - 2644.00" in msg
     assert "🛑 Stop Loss: 2635.00" in msg
-    assert "🎯 TP1: 2652.00 | TP2: 2660.00 | TP3: 2672.00" in msg
+    assert "🎯 TP1: 2656.45 | TP2: 2669.65 | TP3: 2676.25" in msg
     assert "⚖️ Risk/Reward: 1 : 3.2" in msg
     assert "📊 Pattern: NY Session Liquidity Sweep + Bullish FVG" in msg
 

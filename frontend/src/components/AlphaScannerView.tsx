@@ -471,15 +471,21 @@ export function AlphaScannerView() {
                           +%{opp.projected_profit_pct.toFixed(2)} · 1:{opp.rr_ratio} R:R
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
-                          <LeverageBadge
-                            leverage={opp.recommended_leverage}
-                            brokerRatio={opp.broker_leverage_ratio}
-                            prefix={isTr ? "Önerilen:" : "Rec:"}
-                            locale={locale}
-                          />
-                          <span className="text-[11px] text-long font-semibold">
-                            ROE +{(opp.projected_roe_pct ?? 0).toFixed(1)}%
-                          </span>
+                          {opp.direction === "NEUTRAL" || !opp.liquidation_price ? (
+                            <span className="text-[11px] text-muted">—</span>
+                          ) : (
+                            <>
+                              <LeverageBadge
+                                leverage={opp.recommended_leverage}
+                                brokerRatio={opp.broker_leverage_ratio}
+                                prefix={isTr ? "Önerilen:" : "Rec:"}
+                                locale={locale}
+                              />
+                              <span className="text-[11px] text-long font-semibold">
+                                ROE +{(opp.projected_roe_pct ?? 0).toFixed(1)}%
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                       <div className="text-right">
@@ -694,14 +700,20 @@ export function AlphaScannerView() {
                   </td>
                   <td className="py-2 px-2 font-mono tabular-nums">
                     <div className="flex items-center gap-1.5">
-                      <LeverageBadge
-                        leverage={opp.recommended_leverage}
-                        brokerRatio={opp.broker_leverage_ratio}
-                        locale={locale}
-                      />
-                      <span className="text-[11px] text-long font-semibold">
-                        +{(opp.projected_roe_pct ?? 0).toFixed(1)}%
-                      </span>
+                      {opp.direction === "NEUTRAL" || !opp.liquidation_price ? (
+                        <span className="text-[11px] text-muted">—</span>
+                      ) : (
+                        <>
+                          <LeverageBadge
+                            leverage={opp.recommended_leverage}
+                            brokerRatio={opp.broker_leverage_ratio}
+                            locale={locale}
+                          />
+                          <span className="text-[11px] text-long font-semibold">
+                            +{(opp.projected_roe_pct ?? 0).toFixed(1)}%
+                          </span>
+                        </>
+                      )}
                     </div>
                   </td>
                   <td className="py-2 px-2">
@@ -748,7 +760,7 @@ export function AlphaScannerView() {
                       </button>
                       <button
                         onClick={() => void executeSignalOrder(opp.signal)}
-                        disabled={opp.direction === "NEUTRAL"}
+                        disabled={opp.direction === "NEUTRAL" || opp.signal?.status === "BLOCKED" || opp.signal?.can_execute === false}
                         className="p-1.5 rounded bg-elevated hover:bg-long/20 border border-hairline text-long disabled:opacity-40"
                         title={isTr ? "İşleme Gir" : "Quick Execute"}
                       >

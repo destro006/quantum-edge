@@ -124,23 +124,23 @@ class GoldSMCEngine(StrategyEngine):
         # Widen stop loss if USD Red-Folder News Guard is active
         sl_mult = 2.0 if news_guard_active else 1.45
         risk = max(atr_val * sl_mult, spec.pip_size * 18)
+        half = min(risk * 0.16, atr_val * 0.18)
+        entry_low = round(close - half, spec.decimals)
+        entry_high = round(close + half, spec.decimals)
+        entry_mid = round((entry_low + entry_high) / 2.0, spec.decimals)
 
         if direction == "SELL":
-            entry_low = round(close - atr_val * 0.15, spec.decimals)
-            entry_high = round(close + atr_val * 0.25, spec.decimals)
-            stop_loss = round(close + risk, spec.decimals)
-            tp1 = round(close - risk * 1.6, spec.decimals)
-            tp2 = round(close - risk * 2.8, spec.decimals)
-            tp3 = round(close - risk * 4.2, spec.decimals)
+            stop_loss = round(entry_mid + risk, spec.decimals)
+            tp1 = round(max(spec.pip_size * 3, entry_mid - risk * 1.6), spec.decimals)
+            tp2 = round(max(spec.pip_size * 2, min(tp1 - spec.pip_size, entry_mid - risk * 2.8)), spec.decimals)
+            tp3 = round(max(spec.pip_size, min(tp2 - spec.pip_size, entry_mid - risk * 4.2)), spec.decimals)
         else:
-            entry_low = round(close - atr_val * 0.25, spec.decimals)
-            entry_high = round(close + atr_val * 0.15, spec.decimals)
-            stop_loss = round(close - risk, spec.decimals)
-            tp1 = round(close + risk * 1.6, spec.decimals)
-            tp2 = round(close + risk * 2.8, spec.decimals)
-            tp3 = round(close + risk * 4.2, spec.decimals)
+            stop_loss = round(max(spec.pip_size, entry_mid - risk), spec.decimals)
+            tp1 = round(entry_mid + risk * 1.6, spec.decimals)
+            tp2 = round(entry_mid + risk * 2.8, spec.decimals)
+            tp3 = round(entry_mid + risk * 4.2, spec.decimals)
 
-        rr_ratio = round(abs(tp2 - close) / max(abs(close - stop_loss), 1e-9), 2)
+        rr_ratio = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
 
         kz_label = "NY Session" if session["in_ny_kz"] else ("London Session" if session["in_london_kz"] else "Institutional")
         parts = []

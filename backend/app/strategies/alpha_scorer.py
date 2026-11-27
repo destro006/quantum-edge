@@ -223,14 +223,13 @@ class AlphaOpportunityScorer:
             vol_exp_score += min(18.0, (vol_stats["volume_ratio"] - 1.0) * 20.0)
         vol_exp_score = round(max(20.0, min(99.0, vol_exp_score)), 1)
 
-        # 4. AI News & Catalyst Alignment (15%)
-        if signal.direction == "BUY":
-            dir_sent = ai_sentiment
-        elif signal.direction == "SELL":
-            dir_sent = -ai_sentiment
+        # 4. AI News & Catalyst Alignment (15%) — strict 50.0 neutral baseline (no inflation)
+        has_news = bool(signal.ai_news_has_data and signal.direction in ("BUY", "SELL"))
+        if not has_news:
+            ai_cat_score = 50.0
         else:
-            dir_sent = 0.0
-        ai_cat_score = round(max(10.0, min(99.0, 68.0 + dir_sent * 34.0)), 1)
+            dir_sent = ai_sentiment if signal.direction == "BUY" else -ai_sentiment
+            ai_cat_score = round(max(0.0, min(100.0, 50.0 + dir_sent * 50.0)), 1)
 
         # 5. Pair Historical Expectancy (10%)
         win_rate_pct, profit_factor, exp_score = self._compute_expectancy(spec, df_ltf, signal.direction)

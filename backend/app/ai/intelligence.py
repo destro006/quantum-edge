@@ -234,7 +234,7 @@ class AIIntelligenceService:
             summary = (
                 "HIGH-IMPACT RED-FOLDER NEWS <15m (News Guard Active)"
                 if news_guard_active
-                else ("No live news feed reachable (Neutral)" if not news else "No asset-specific headline on the live wire (Neutral)")
+                else "Nötr (Veri Yok · 50)"
             )
             return 0.0, summary, "—", news_guard_active
 

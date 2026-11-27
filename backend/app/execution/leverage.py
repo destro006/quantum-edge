@@ -99,6 +99,19 @@ def compute_safe_leverage(
     broker_lev = int(broker_account_leverage if broker_account_leverage is not None else policy_mt5)
 
     entry = max(float(entry_price), spec.pip_size)
+    if direction not in ("BUY", "SELL"):
+        broker_ratio = "" if spec.asset_class == "CRYPTO" else f"1:{broker_lev}"
+        return LeveragePlan(
+            leverage=1,
+            effective_leverage=1.0,
+            broker_leverage_ratio=broker_ratio,
+            liquidation_price=0.0,
+            safety_buffer_ratio=0.0,
+            liquidation_safe=False,
+            projected_roe_pct=0.0,
+            risk_tier="LOW",
+        )
+
     sl_dist = max(abs(entry - float(stop_loss)), spec.pip_size)
     sl_pct = sl_dist / max(entry, 1e-9)
 
@@ -113,30 +126,31 @@ def compute_safe_leverage(
         if enforce_safe_buffer:
             lev = min(lev, max_safe)
 
-    liq_move_pct = max(0.002, (1.0 / max(lev, 1)) - mmr)
-    if direction == "SELL":
-        liq_px = round(entry * (1.0 + liq_move_pct), spec.decimals)
-    else:
-        liq_px = round(max(0.0, entry * (1.0 - liq_move_pct)), spec.decimals)
+    def _calc_liq(cur_lev: int) -> float:
+        # Strict directional liquidation formulas:
+        # LONG:  entry * (1 - 1/lev + mmr) -> strictly < SL < entry
+        # SHORT: entry * (1 + 1/lev - mmr) -> strictly entry < SL < liq
+        if direction == "SELL":
+            raw = entry * (1.0 + (1.0 / max(cur_lev, 1)) - mmr)
+            return round(max(raw, float(stop_loss) + spec.pip_size), spec.decimals) if not enforce_safe_buffer else round(raw, spec.decimals)
+        raw = entry * (1.0 - (1.0 / max(cur_lev, 1)) + mmr)
+        return round(max(spec.pip_size, raw), spec.decimals)
 
+    liq_px = _calc_liq(lev)
     actual_buffer = round(abs(entry - liq_px) / max(sl_dist, 1e-9), 2)
-    # Guard rounding edge at tight decimals
-    if enforce_safe_buffer and lev > 1 and actual_buffer < safety_buffer:
-        while lev > 1 and actual_buffer < safety_buffer:
+    sl_wrong_side = (direction == "BUY" and liq_px >= float(stop_loss)) or (
+        direction == "SELL" and liq_px <= float(stop_loss)
+    )
+    if enforce_safe_buffer and lev > 1 and (actual_buffer < safety_buffer or sl_wrong_side):
+        while lev > 1 and (actual_buffer < safety_buffer or sl_wrong_side):
             lev -= 1
-            liq_move_pct = max(0.002, (1.0 / max(lev, 1)) - mmr)
-            liq_px = (
-                round(entry * (1.0 + liq_move_pct), spec.decimals)
-                if direction == "SELL"
-                else round(max(0.0, entry * (1.0 - liq_move_pct)), spec.decimals)
-            )
+            liq_px = _calc_liq(lev)
             actual_buffer = round(abs(entry - liq_px) / max(sl_dist, 1e-9), 2)
+            sl_wrong_side = (direction == "BUY" and liq_px >= float(stop_loss)) or (
+                direction == "SELL" and liq_px <= float(stop_loss)
+            )
 
-    if direction in ("BUY", "SELL"):
-        projected_roe = round((abs(float(tp2) - entry) / max(entry, 1e-9)) * lev * 100.0, 1)
-    else:
-        projected_roe = 0.0
-
+    projected_roe = round(max(0.1, (abs(float(tp2) - entry) / max(entry, 1e-9)) * lev * 100.0), 1)
     broker_ratio = "" if spec.asset_class == "CRYPTO" else f"1:{broker_lev}"
 
     return LeveragePlan(
@@ -145,7 +159,7 @@ def compute_safe_leverage(
         broker_leverage_ratio=broker_ratio,
         liquidation_price=liq_px,
         safety_buffer_ratio=actual_buffer,
-        liquidation_safe=actual_buffer >= safety_buffer,
+        liquidation_safe=(not sl_wrong_side) and actual_buffer >= safety_buffer,
         projected_roe_pct=projected_roe,
         risk_tier=_risk_tier(lev),
     )

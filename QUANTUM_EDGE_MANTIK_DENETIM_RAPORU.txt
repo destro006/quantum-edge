@@ -1,0 +1,45 @@
+================================================================================
+QUANTUM EDGE — TAM KAPSAMLI MANTIKSAL BÜTÜNLÜK VE MATEMATİK DENETİM RAPORU
+================================================================================
+Tarih: 2026-11-27T03:26:00+03:00
+Kapsam: Backend (`leverage.py`, `confluence.py`, `style_analyzers.py`, `crypto/forex/gold_smc_engine.py`, `alpha_scorer.py`, `intelligence.py`, `engine_loop.py`, `models.py`) & Frontend (`ConfluencePanel.tsx`, `AlphaScannerView.tsx`, `types.ts`) — Tüm 17 Parite (LONG & SHORT, SCALP/INTRADAY/SWING), Pro & /ozel, AccountAutonomyProfiles
+Durum: TÜM DEĞİŞİKLİKLER YERELDE DOĞRULANDI (Henüz sunucuya yüklenmedi — "YÜKLE" bekleniyor)
+
+--------------------------------------------------------------------------------
+1. TESPİT EDİLEN VE DÜZELTİLEN TÜM MANTIKSAL HATALAR
+--------------------------------------------------------------------------------
+
+| # | Hata Adı | Dosya | Eski Hatalı Davranış | Yeni Düzeltilmiş Davranış |
+|---|---|---|---|---|
+| 1 | Ters `SHORT` Likidasyon & `NEUTRAL` Formül Kaçağı (KRİTİK) | `backend/app/execution/leverage.py` | `direction` veto sonrası `"NEUTRAL"` olduğunda `else:` kolu nedeniyle `LONG` formülü (`entry * (1 - 1/lev + mmr)`) çalışıp `SHORT` altında sahte likidasyon (ör. 60585 -> 57859.31) üretiyordu; güvenlik tamponunda `liq_px` ile `SL` yön sırası doğrulanmıyordu. | `LONG` (`entry*(1 - 1/lev + mmr) < SL < entry`), `SHORT` (`TP3 < TP2 < TP1 < entry < SL < entry*(1 + 1/lev - mmr)`) kesin olarak ayrıldı; `NEUTRAL`/veto durumunda `liquidation_price = 0.0`, `projected_roe_pct = 0.0` ve UI'da `— (İşlem Onaysız)` döndürülür. |
+| 2 | Çelişkili Veto vs. `Risk & Spread Onayı: 91` ve Kesik Metin | `backend/app/strategies/style_analyzers.py`, `backend/app/strategies/confluence.py`, `frontend/src/components/ConfluencePanel.tsx` | Analyzer maliyet vetosunda `direction="NEUTRAL"` yapıp `htf_bias` içine koyduğu için `ConfluenceScorer` vetoyu atlıyor, alt barda `Risk & Spread Onayı: 91` (parlak yeşil) basıyor ve UI `truncate` ile `"Erozyon ..."` şeklinde rakamları kesiyordu. | Analyzer `veto_type` / `veto_reason_tr` / `raw_direction` metriklerini taşır; herhangi bir maliyet/spread/R:R/karantina vetosunda `rr_spread_score <= 20` (kırmızı) yapılır, `can_execute = False` işaretlenir ve tam metin kesintisiz gösterilir (`Komisyon/Spread Reddi: Maliyet TP1'in %X'ini eritiyor (Sınır %15)`). |
+| 3 | Takılı `+0.0%` Net ROE ve Aşırı `15x` Kaldıraç Önerisi | `backend/app/strategies/confluence.py`, `backend/app/models.py`, `frontend/src/components/ConfluencePanel.tsx` | Paper/İleri Test onaysızken politika dışı `15x` kaldıraç görünebiliyor, brüt mesafe veya `NEUTRAL` durumda `+0.0%` ROE basılıyordu; maliyet düşülmüyordu. | Scorecard `"APPROVED"` olmadıkça kaldıraca `<= 5x` güvenli tavan uygulanır; aktif `BUY`/`SELL` kurulumlarında maliyet düşülmüş gerçek net ROE aralığı (`TP1–TP2`, `> 0.1%`) hesaplanır, onaysız/vetolu kurulumda `— (İşlem Onaysız)` gösterilir. |
+| 4 | Yapay `AI Haber Duygusu (58)` Skor Şişirmesi | `backend/app/ai/intelligence.py`, `backend/app/strategies/confluence.py`, `backend/app/strategies/alpha_scorer.py` | Pariteye özel güncel haber yoksa bile taban puan `58` (`confluence.py`) ve `68` (`alpha_scorer.py`) olarak hesaplanıp toplam güven skorunu yapay yükseltiyordu. | Pariteye özel canlı haber yokken çıktı açıkça `Nötr (Veri Yok · 50)` ve taban puan tam `50.0` olarak sabitlendi; `ai_news_has_data = False` alanı eklendi. |
+| 5 | UI vs. Motor Gösterge Uyumsuzluğu | `frontend/src/components/ConfluencePanel.tsx`, `frontend/src/components/AlphaScannerView.tsx`, `frontend/src/lib/types.ts` | `NEUTRAL`/`BLOCKED` sinyallerde dahi `Önerilen Kaldıraç`, `+0% ROE`, `Likidasyon` ve aktif `İşleme Gir` butonu görünebiliyordu; `LeverageSelector` tavanı `20` idi. | Frontend tüm kararları backend alanlarından (`can_execute`, `projected_roe_tp2_pct`, `ai_news_has_data`) birebir okur; veto/nötr durumda `— (İşlem Onaysız)` gösterir ve butonu kilitler. |
+| 6 | Asimetrik Giriş Bandı & `SHORT` `TP3 <= 0` Taşma Riski (YENİ) | `backend/app/strategies/crypto_engine.py`, `forex_engine.py`, `gold_smc_engine.py`, `style_analyzers.py` | `BUY`/`SELL` için `entry_low`/`entry_high` asimetrik yuvarlandığından `entry_mid != close` sapması oluşuyor ve çok volatil `SHORT` hesaplarında `TP3` teorik olarak `<= 0` düşebiliyordu. | Giriş bandı `close` etrafında simetrik ortalandı ve `_enforce_monotonic_levels()` ile tüm `BUY`/`SELL` hedefleri `0 < tp3 < tp2 < tp1 < entry < sl` / `0 < sl < entry < tp1 < tp2 < tp3` sırasına ve `>= pip_size` sınırına alındı. |
+| 7 | Veteran Profil Ölçeklemede Hedef Sıra Kayması (YENİ) | `backend/app/services/engine_loop.py` | `analyze_pair` ve `_score_single_alpha` içinde Veteran `sl_atr_mult` / `tp_ext_mult` çarpımı tekrarlanıyordu ve `tp_ext_mult < 1` durumunda `TP2 <= TP1` veya `TP3 <= 0` riski vardı. | Tek paylaşılan `_apply_veteran_levels()` yardımcısına taşındı; `_enforce_monotonic_levels` ile sıkı monotonluk ve gerçekçi `rr_ratio` korundu. |
+| 8 | 4 Ayak Ağırlıklı Toplam vs. Görünür Yüzde Sapması (YENİ) | `backend/app/strategies/confluence.py` | `ml_win_prob`, `killzone` ve `FOCUS` bonusları ayak barlarının dışında eklendiğinden kullanıcı ekranda `0.40*T + 0.25*H + 0.20*N + 0.15*R` topladığında görünen `%` skor ile uyuşmuyordu. | Sınırlı bonuslar (`killzone`, `ml_win_prob`, `FOCUS`) hesap öncesi `Teknik`/`Momentum` ayaklarına yedirildi ve veto ölçeklemesi de ayak skorları üzerinden yapıldığı için `0.40*T + 0.25*H + 0.20*N + 0.15*R` toplamı `confidence` ile ±1 kesin eşleşir. |
+| 9 | `R:R` Sayısal Değer vs. Gerçek Hedef Mesafesi Sapması (YENİ) | `backend/app/strategies/confluence.py`, `backend/tests/test_engines.py` | Strateji çıktısındaki sabit/önceki `rr_ratio` ile son `(tp2, entry_mid, stop_loss)` geometrisi sapabiliyordu (`test_engines.py` örnek fikstüründe 1:2.03 yerine 1:3.2 yazıyordu). | `ConfluenceScorer` içinde `rr_ratio` ve `sl_pct` her zaman son fiyat seviyelerinden yeniden hesaplanır; `rr_ok` her iki oranı da denetler ve tutarsız test fikstürü gerçek `1:3.2` seviyelerine güncellendi. |
+
+--------------------------------------------------------------------------------
+2. CANLI MATEMATİKSEL KANIT TABLOSU (LONG & SHORT ÖRNEKLERİ)
+--------------------------------------------------------------------------------
+
+| Parite | Yön | Giriş | SL (% fark) | TP1 / TP2 | R:R | Kaldıraç | Net ROE % | Likidasyon | 4 Ayak (T/H/N/R -> Toplam%) | Veto Durumu | Geometri Onayı |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
+| BTC/USDT | SELL (SHORT) | 60585.0 | 60985.0 (-%0.66) | 59925.0 / 59485.0 | 1:2.75 | 5x | +4.9%–8% | 72399.07 | 94/88/50/94 -> %83 | Yok (Onaylı) | PASS |
+| BTC/USDT | BUY (LONG) | 60585.0 | 60200.0 (-%0.64) | 61200.0 / 61625.0 | 1:2.70 | 5x | +4.5%–8% | 48770.93 | 90/85/68/93 -> %85 | Yok (Onaylı) | PASS |
+| XAUUSD | BUY (LONG) | 2650.0 | 2639.0 (-%0.42) | 2667.6 / 2680.8 | 1:2.80 | 5x | +3.2%–6% | 2130.6 | 96/89/50/95 -> %85 | Yok (Onaylı) | PASS |
+| XAUUSD | SELL (SHORT) | 2650.0 | 2661.0 (-%0.42) | 2632.4 / 2619.2 | 1:2.80 | 5x | +3.2%–6% | 3169.4 | 94/87/50/95 -> %84 | Yok (Onaylı) | PASS |
+| ETH/USDT | NEUTRAL (VETOED HIGH-COST) | 2450.0 | 2458.0 (-%0.33) | 2447.0 / 2432.0 | 1:2.25 | — | — (Onaysız) | — (Onaysız) | 64/60/50/18 -> %54 | Komisyon/Spread Reddi: Maliyet TP1'in %87.4'ini eritiyor (Sınır %15) | PASS |
+| EURUSD | BUY (LONG) | 1.085 | 1.0815 (-%0.32) | 1.0906 / 1.0942 | 1:2.63 | 5x | +2.5%–4% | 0.87234 | 91/84/50/86 -> %80 | Yok (Onaylı) | PASS |
+
+--------------------------------------------------------------------------------
+3. OTOMATİK MANTIK TESTİ & DERLEME ÖZETİ
+--------------------------------------------------------------------------------
+- **Pytest Tam Test Paketi (`backend/tests/`):** `48 / 48 PASS` (`0 failed`, 16.76s)
+  - `test_logical_invariants.py`: **17 parite × 2 yön (LONG & SHORT) × 3 stil (SCALP, INTRADAY, SWING) = 102 tam sinyal taraması** dâhil tüm geometri, ROE, PnL/R, veto-ayak tutarlılığı, karantina, hesap bütçe tavanı ve `/ozel` ↔ Pro izolasyon değişmezleri **%100 PASS**.
+- **TypeScript (`npx tsc --noEmit`):** **0 hata (PASS)**.
+- **Next.js Production Build (`npm run build`):** **0 hata (PASS)** — `/`, `/ozel`, `/icon.svg`, `/_not-found` başarıyla derlendi.
+- **Dağıtım Durumu:** Tüm düzeltmeler ve testler **%100 yereldedir** (`git push` / bulut deploy yapılmadı; yayınlamak için `"YÜKLE"` yazmanız bekleniyor).
+================================================================================

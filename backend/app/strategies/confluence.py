@@ -8,7 +8,7 @@ import uuid
 
 from app.ai.news_feed import get_economic_calendar
 from app.brain.cost_model import real_cost_model
-from app.execution.leverage import compute_safe_leverage
+from app.execution.leverage import compute_safe_leverage, get_leverage_policy
 from app.models import InstrumentSpec, PillarBreakdown, SignalRecord, SignalStatus, TickSnapshot
 from app.strategies.base import StrategyResult
 
@@ -16,14 +16,48 @@ if TYPE_CHECKING:
     from app.veteran.models import PairStyleProfile
 
 
+def _enforce_monotonic_levels(
+    spec: InstrumentSpec,
+    direction: str,
+    entry_mid: float,
+    stop_loss: float,
+    tp1: float,
+    tp2: float,
+    tp3: float,
+) -> tuple[float, float, float, float]:
+    """Guarantee strict positive monotonic geometry:
+    LONG:  0 < SL < entry < tp1 < tp2 < tp3
+    SHORT: 0 < tp3 < tp2 < tp1 < entry < SL
+    """
+    dec = spec.decimals
+    step = spec.pip_size
+    if direction == "SELL":
+        sl = round(max(stop_loss, entry_mid + step), dec)
+        sl_dist = max(sl - entry_mid, step)
+        t1 = round(max(step * 3, min(tp1, entry_mid - step)), dec)
+        if t1 >= entry_mid:
+            t1 = round(max(step * 3, entry_mid - sl_dist * 1.6), dec)
+        t2 = round(max(step * 2, min(tp2, t1 - step)), dec)
+        t3 = round(max(step, min(tp3, t2 - step)), dec)
+        return sl, t1, t2, t3
+
+    sl = round(max(step, min(stop_loss, entry_mid - step)), dec)
+    sl_dist = max(entry_mid - sl, step)
+    t1 = round(max(tp1, entry_mid + step), dec)
+    if t1 <= entry_mid:
+        t1 = round(entry_mid + sl_dist * 1.6, dec)
+    t2 = round(max(tp2, t1 + step), dec)
+    t3 = round(max(tp3, t2 + step), dec)
+    return sl, t1, t2, t3
+
+
 class ConfluenceScorer:
     """
     4-Pillar Weighted Scoring Gate:
       1. Technical Structure Score (40%)
       2. Volume / Momentum / Volatility Score (25%)
-      3. AI News & Macro Sentiment Score (20%)
-      4. Risk-to-Reward & Spread Gate (15%) — Minimum R:R >= 2.0 required.
-    Only signals scoring >= 75/100 qualify for instant alerts and auto-execution.
+      3. AI News & Macro Sentiment Score (20%) — strict 50.0 neutral baseline (no inflation)
+      4. Risk-to-Reward & Spread Gate (15%) — Minimum R:R >= 2.0 required (1.6 SCALP, 2.5 SWING).
     """
 
     QUALIFICATION_THRESHOLD = 75
@@ -44,18 +78,42 @@ class ConfluenceScorer:
         active_regime: str = "LOW_VOL",
         pair_tier: str = "ACTIVE",
     ) -> SignalRecord:
-        tech_score = max(0.0, min(100.0, strategy.technical_score))
-        mom_score = max(0.0, min(100.0, strategy.momentum_score))
+        tech_score = max(0.0, min(100.0, float(strategy.technical_score)))
+        mom_score = max(0.0, min(100.0, float(strategy.momentum_score)))
 
-        # Convert [-1.0, +1.0] sentiment to directional alignment score [0, 100]
-        if strategy.direction == "BUY":
+        entry_mid = round((strategy.entry_low + strategy.entry_high) / 2.0, spec.decimals)
+        metrics = strategy.engine_metrics or {}
+        analyzer_veto_type = metrics.get("veto_type")
+        analyzer_veto_reason = metrics.get("veto_reason_tr")
+        raw_dir = str(metrics.get("raw_direction") or strategy.direction)
+        geom_dir = strategy.direction if strategy.direction in ("BUY", "SELL") else (
+            raw_dir if raw_dir in ("BUY", "SELL") else "BUY"
+        )
+
+        stop_loss, tp1, tp2, tp3 = _enforce_monotonic_levels(
+            spec, geom_dir, entry_mid, strategy.stop_loss, strategy.tp1, strategy.tp2, strategy.tp3
+        )
+        geom_rr = round(abs(tp2 - entry_mid) / max(abs(entry_mid - stop_loss), 1e-9), 2)
+        rr_ratio = geom_rr
+        sl_pct = round(abs(stop_loss - entry_mid) / max(entry_mid, 1e-9) * 100.0, 2)
+
+        eff_direction = strategy.direction
+
+        # Honest AI News Pillar (20%): 50.0 baseline when no relevant news exists (zero inflation)
+        has_news_data = bool(ai_provider and ai_provider.strip() not in ("", "—", "-") and abs(ai_sentiment) > 1e-6)
+        if eff_direction == "BUY":
             directional_sent = ai_sentiment
-        elif strategy.direction == "SELL":
+        elif eff_direction == "SELL":
             directional_sent = -ai_sentiment
         else:
             directional_sent = 0.0
 
-        ai_score = max(0.0, min(100.0, 58.0 + directional_sent * 42.0))
+        if not has_news_data or eff_direction == "NEUTRAL":
+            ai_score = 50.0
+            if not has_news_data and not news_guard_active:
+                ai_summary = "Nötr (Veri Yok · 50)"
+        else:
+            ai_score = max(0.0, min(100.0, 50.0 + directional_sent * 50.0))
 
         # Pillar 4: R:R + Spread gate (style-aware)
         style = getattr(strategy, "style", "INTRADAY")
@@ -66,13 +124,13 @@ class ConfluenceScorer:
         if veteran_profile is not None:
             max_spread *= veteran_profile.max_spread_mult
 
-        rr_ok = strategy.rr_ratio >= min_rr
+        rr_ok = min(rr_ratio, float(strategy.rr_ratio)) >= min_rr
         spread_ratio = tick.spread_pips / max(max_spread, 1e-6)
         spread_ok = spread_ratio <= 1.0
 
         utc_hour = current_utc_hour if current_utc_hour is not None else datetime.now(timezone.utc).hour
         blacklisted_hour = bool(veteran_profile and utc_hour in veteran_profile.blacklisted_utc_hours)
-        vol_ratio_metric = strategy.engine_metrics.get("volume_ratio") if strategy.engine_metrics else None
+        vol_ratio_metric = metrics.get("volume_ratio")
         low_volume_blocked = bool(
             veteran_profile
             and isinstance(vol_ratio_metric, (int, float))
@@ -88,23 +146,12 @@ class ConfluenceScorer:
             )
 
         if rr_ok and spread_ok:
-            rr_component = min(100.0, 68.0 + (strategy.rr_ratio - min_rr) * 18.0 + (1.0 - spread_ratio) * 14.0)
+            rr_component = min(100.0, 68.0 + (rr_ratio - min_rr) * 18.0 + (1.0 - spread_ratio) * 14.0)
         elif not rr_ok:
-            rr_component = max(10.0, strategy.rr_ratio * 22.0)
+            rr_component = max(10.0, rr_ratio * 22.0)
         else:
-            rr_component = 25.0
+            rr_component = 18.0
 
-        weighted = (
-            tech_score * 0.40
-            + mom_score * 0.25
-            + ai_score * 0.20
-            + rr_component * 0.15
-        )
-        if ml_win_prob is not None:
-            # Blend Meta-Labeling ML win probability smoothly (+/- 7.5 pts)
-            weighted += (ml_win_prob - 55.0) * 0.18
-
-        entry_mid = (strategy.entry_low + strategy.entry_high) / 2.0
         vol_breakout = "breakout" in strategy.pattern_name.lower() or "squeeze" in strategy.pattern_name.lower() or (
             isinstance(vol_ratio_metric, (int, float)) and vol_ratio_metric >= 1.65
         )
@@ -112,81 +159,164 @@ class ConfluenceScorer:
         cost_bd = real_cost_model.evaluate_trade_cost(
             spec=spec,
             entry_price=entry_mid,
-            stop_loss=strategy.stop_loss,
-            tp1_price=strategy.tp1,
+            stop_loss=stop_loss,
+            tp1_price=tp1,
             utc_hour=utc_hour,
             live_spread_pips=tick.spread_pips,
         )
-        weighted += killzone.score_boost
-        if pair_tier == "FOCUS":
-            weighted += 2.5
-
-        effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
         cost_to_tp1_pct = round(cost_bd.cost_to_tp1_ratio * 100.0, 1)
 
+        # Fold bounded non-veto modifiers directly into Tech / Mom pillars so 40/25/20/15 sum == weighted_total
+        ml_delta = ((ml_win_prob - 55.0) * 0.25) if ml_win_prob is not None else 0.0
+        focus_delta = 3.5 if pair_tier == "FOCUS" else 0.0
+        tech_score = max(0.0, min(100.0, tech_score + killzone.score_boost + ml_delta + focus_delta))
+        mom_score = max(0.0, min(100.0, mom_score + killzone.score_boost * 0.5))
+
+        effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
         block_reason: str | None = None
-        # Contradictory breaking news, Fee-Erosion Veto, Killzone Chop, ML Meta-Filter & Veteran guards
-        if strategy.direction != "NEUTRAL" and cost_bd.veto_fee_erosion:
-            weighted = min(weighted, 60.0)
+
+        # Unified Veto Propagation & Pillar Penalty Sync (NO Green 91 Risk bar under Fee/Spread/Quarantine veto)
+        if cost_bd.veto_fee_erosion or cost_to_tp1_pct > 15.0 or analyzer_veto_type == "FEE_EROSION":
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 18.0)
             block_reason = (
-                f"Maliyet/Komisyon Kalkanı: Toplam maliyet TP1 hedefinin %{cost_to_tp1_pct:.1f}'ini eritiyor (>%15 veto)"
+                f"Komisyon/Spread Reddi: Maliyet TP1'in %{cost_to_tp1_pct:.1f}'ini eritiyor (Sınır %15)"
             )
-        elif ml_win_prob is not None and ml_win_prob < 38.0 and strategy.direction != "NEUTRAL":
-            weighted = min(weighted, 63.0)
+        elif not spread_ok:
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 18.0)
+            block_reason = f"Spread Reddi: Güncel spread {tick.spread_pips} pip > maks {round(max_spread, 2)} pip"
+        elif pair_tier == "QUARANTINED":
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 18.0)
+            block_reason = f"{spec.symbol} KARANTİNA altında — düşük 126G Walk-Forward beklentisi nedeniyle engellendi"
+        elif analyzer_veto_type == "RSI_EXHAUSTION":
+            eff_direction = "NEUTRAL"
+            tech_score = min(tech_score, 42.0)
+            mom_score = min(mom_score, 45.0)
+            block_reason = str(analyzer_veto_reason or strategy.htf_bias)
+        elif analyzer_veto_type == "RR_GEOMETRY" or not rr_ok:
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 20.0)
+            block_reason = str(
+                analyzer_veto_reason or f"R:R Geometri Reddi: Oran 1:{rr_ratio:.2f} < min 1:{min_rr:.2f}"
+            )
+        elif analyzer_veto_type == "TREND_LOCK":
+            eff_direction = "NEUTRAL"
+            tech_score = min(tech_score, 45.0)
+            block_reason = str(analyzer_veto_reason or strategy.htf_bias)
+        elif ml_win_prob is not None and ml_win_prob < 38.0 and eff_direction != "NEUTRAL":
+            eff_direction = "NEUTRAL"
+            tech_score = min(tech_score, 48.0)
             block_reason = f"Meta-Labeling ML Filtresi: Düşük kazanma olasılığı (%{ml_win_prob:.0f})"
-        elif strategy.direction != "NEUTRAL" and directional_sent <= -0.45:
-            weighted = min(weighted, 62.0)
+        elif has_news_data and eff_direction != "NEUTRAL" and directional_sent <= -0.45:
+            eff_direction = "NEUTRAL"
+            ai_score = min(ai_score, 20.0)
             block_reason = f"AI News Contradiction (sentiment {ai_sentiment:+.2f} opposes {strategy.direction})"
         elif blacklisted_hour:
-            weighted = min(weighted, 64.0)
+            eff_direction = "NEUTRAL"
+            tech_score = min(tech_score, 48.0)
             block_reason = f"Veteran Blacklist: {utc_hour:02d}:00 UTC düşük performans saati engellendi"
-        elif style == "SCALP" and killzone.pause_micro_scalp and strategy.direction != "NEUTRAL":
-            weighted = min(weighted, 66.0)
+        elif style == "SCALP" and killzone.pause_micro_scalp and eff_direction != "NEUTRAL":
+            eff_direction = "NEUTRAL"
+            mom_score = min(mom_score, 42.0)
             block_reason = f"Düşük Likidite Seansı: {killzone.label_tr} içinde mikro scalp beklemeye alındı"
         elif low_volume_blocked:
-            weighted = min(weighted, 66.0)
-            block_reason = f"Veteran Volume Gate: Hacim {vol_ratio_metric:.2f}x < min {veteran_profile.min_volume_ratio:.2f}x"
-        elif not rr_ok:
-            weighted = min(weighted, 68.0)
-            block_reason = f"R:R {strategy.rr_ratio} below 1:{min_rr} minimum gate"
-        elif not spread_ok:
-            weighted = min(weighted, 68.0)
-            block_reason = f"Spread {tick.spread_pips} exceeds {round(max_spread, 2)} pips max"
+            eff_direction = "NEUTRAL"
+            mom_score = min(mom_score, 40.0)
+            block_reason = f"Veteran Hacim Kapısı: Hacim {vol_ratio_metric:.2f}x < min {veteran_profile.min_volume_ratio:.2f}x"
         elif extended_news_guard and spec.asset_class in ("COMMODITIES", "FOREX"):
-            weighted = min(weighted, 72.0)
+            eff_direction = "NEUTRAL"
+            ai_score = min(ai_score, 25.0)
             blackout_m = veteran_profile.news_blackout_min if veteran_profile else 15
-            block_reason = f"Red-Folder High-Impact USD News Guard window (<{blackout_m}m)"
+            block_reason = f"Yüksek Etkili USD Haber Kalkanı aktif (<{blackout_m}dk)"
+
+        if eff_direction == "NEUTRAL" and not has_news_data:
+            ai_score = 50.0
+
+        tech_r = round(tech_score, 1)
+        mom_r = round(mom_score, 1)
+        ai_r = round(ai_score, 1)
+        rr_r = round(rr_component, 1)
+
+        weighted = round(tech_r * 0.40 + mom_r * 0.25 + ai_r * 0.20 + rr_r * 0.15, 1)
+        if block_reason is not None and weighted >= 64.0:
+            # Scale Tech/Mom down consistently BEFORE recomputing weighted so 4-pillar math stays exact
+            scale = 0.72
+            tech_r = round(max(10.0, tech_r * scale), 1)
+            mom_r = round(max(10.0, mom_r * scale), 1)
+            weighted = round(tech_r * 0.40 + mom_r * 0.25 + ai_r * 0.20 + rr_r * 0.15, 1)
 
         confidence = int(round(max(0.0, min(100.0, weighted))))
 
         status: SignalStatus
         if block_reason:
             status = "BLOCKED"
-        elif strategy.direction != "NEUTRAL" and confidence >= effective_threshold:
+        elif eff_direction in ("BUY", "SELL") and confidence >= effective_threshold:
             status = "QUALIFIED"
         else:
             status = "MONITORING"
 
-        is_a_plus = bool(
+        can_execute = bool(
             status == "QUALIFIED"
-            and confidence >= 84
-            and (ml_win_prob is None or ml_win_prob >= 58.0)
-            and strategy.rr_ratio >= 1.6
+            and eff_direction in ("BUY", "SELL")
+            and block_reason is None
             and pair_tier != "QUARANTINED"
         )
-        sl_pct = round(abs(entry_mid - strategy.stop_loss) / max(entry_mid, 1e-9) * 100.0, 2)
-        lev_plan = compute_safe_leverage(
-            spec=spec,
-            direction=strategy.direction,
-            entry_price=entry_mid,
-            stop_loss=strategy.stop_loss,
-            tp2=strategy.tp2,
-            enforce_safe_buffer=True,
+        is_a_plus = bool(
+            can_execute
+            and confidence >= 84
+            and (ml_win_prob is None or ml_win_prob >= 58.0)
+            and rr_ratio >= 1.6
         )
-        # Scale down slightly if ML prob is mediocre (<50%), never exceeding 1.5x safe liquidation buffer
-        eff_lev = lev_plan.leverage
-        if ml_win_prob is not None and ml_win_prob < 50.0 and eff_lev > 3:
-            eff_lev = max(3, int(round(eff_lev * 0.75)))
+
+        # Safe Leverage Cap: strictly <= 5x until 14-Day Forward Test Scorecard reaches APPROVED
+        policy_max, _ = get_leverage_policy()
+        scorecard_approved = False
+        try:
+            from app.brain.meta_learner import brain_service
+            scorecard_approved = brain_service.scorecard.summary().get("verdict") == "APPROVED"
+        except Exception:
+            scorecard_approved = False
+        eff_lev_cap = policy_max if scorecard_approved else min(policy_max, 5)
+
+        if eff_direction in ("BUY", "SELL"):
+            lev_plan = compute_safe_leverage(
+                spec=spec,
+                direction=eff_direction,
+                entry_price=entry_mid,
+                stop_loss=stop_loss,
+                tp2=tp2,
+                max_leverage=eff_lev_cap,
+                enforce_safe_buffer=True,
+            )
+            eff_lev = lev_plan.leverage
+            if ml_win_prob is not None and ml_win_prob < 50.0 and eff_lev > 3:
+                eff_lev = max(3, int(round(eff_lev * 0.75)))
+                lev_plan = compute_safe_leverage(
+                    spec=spec,
+                    direction=eff_direction,
+                    entry_price=entry_mid,
+                    stop_loss=stop_loss,
+                    tp2=tp2,
+                    max_leverage=eff_lev_cap,
+                    requested_leverage=eff_lev,
+                    enforce_safe_buffer=True,
+                )
+            roundtrip_cost_pct = (cost_bd.total_cost_px / max(entry_mid, 1e-9)) * 100.0
+            tp1_move_pct = (abs(tp1 - entry_mid) / max(entry_mid, 1e-9)) * 100.0
+            tp2_move_pct = (abs(tp2 - entry_mid) / max(entry_mid, 1e-9)) * 100.0
+            proj_roe_tp1 = round(max(0.1, (tp1_move_pct - roundtrip_cost_pct) * lev_plan.leverage), 1)
+            proj_roe_tp2 = round(max(proj_roe_tp1, (tp2_move_pct - roundtrip_cost_pct) * lev_plan.leverage), 1)
+            eff_liq = lev_plan.liquidation_price
+            eff_lev_out = lev_plan.leverage
+            broker_ratio = lev_plan.broker_leverage_ratio
+        else:
+            eff_lev_out = 1
+            proj_roe_tp1 = 0.0
+            proj_roe_tp2 = 0.0
+            eff_liq = 0.0
+            broker_ratio = ""
 
         return SignalRecord(
             id=str(uuid.uuid4()),
@@ -197,40 +327,43 @@ class ConfluenceScorer:
             timeframe=strategy.timeframe,
             style=style,  # type: ignore[arg-type]
             htf_bias=strategy.htf_bias,
-            direction=strategy.direction,
+            direction=eff_direction,
             status=status,
             confidence=confidence,
             pillars=PillarBreakdown(
-                technical_score=round(tech_score, 1),
-                momentum_score=round(mom_score, 1),
-                ai_sentiment_score=round(ai_score, 1),
-                rr_spread_score=round(rr_component, 1),
-                weighted_total=round(weighted, 1),
+                technical_score=tech_r,
+                momentum_score=mom_r,
+                ai_sentiment_score=ai_r,
+                rr_spread_score=rr_r,
+                weighted_total=weighted,
             ),
             entry_low=strategy.entry_low,
             entry_high=strategy.entry_high,
-            stop_loss=strategy.stop_loss,
+            stop_loss=stop_loss,
             sl_pct=sl_pct,
-            tp1=strategy.tp1,
-            tp2=strategy.tp2,
-            tp3=strategy.tp3,
-            rr_ratio=strategy.rr_ratio,
+            tp1=tp1,
+            tp2=tp2,
+            tp3=tp3,
+            rr_ratio=rr_ratio,
             spread_pips=tick.spread_pips,
             pattern_name=strategy.pattern_name,
             ai_news_check=ai_summary,
             ai_provider=ai_provider,
             reasoning=strategy.reasoning,
             block_reason=block_reason,
-            recommended_leverage=eff_lev,
-            projected_roe_pct=lev_plan.projected_roe_pct,
-            liquidation_price=lev_plan.liquidation_price,
-            broker_leverage_ratio=lev_plan.broker_leverage_ratio,
+            recommended_leverage=eff_lev_out,
+            projected_roe_pct=proj_roe_tp1,
+            projected_roe_tp2_pct=proj_roe_tp2,
+            liquidation_price=eff_liq,
+            broker_leverage_ratio=broker_ratio,
             ml_win_prob=round(float(ml_win_prob if ml_win_prob is not None else 55.0), 1),
             active_regime=active_regime,
             pair_tier=pair_tier if pair_tier in ("FOCUS", "ACTIVE", "QUARANTINED") else "ACTIVE",  # type: ignore[arg-type]
             cost_to_tp1_pct=cost_to_tp1_pct,
             killzone_label=killzone.label_tr,
             is_a_plus=is_a_plus,
+            can_execute=can_execute,
+            ai_news_has_data=has_news_data,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
 
