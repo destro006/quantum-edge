@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import time
 from typing import Any
@@ -871,6 +872,7 @@ class BrainStorage:
 
         self._sqlite_path = self._effective_sqlite_path()
         Path(self._sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+        self._ensure_volume_headroom_sync()
         async with aiosqlite.connect(self._sqlite_path) as conn:
             await conn.execute("PRAGMA journal_mode=WAL;")
             await conn.execute("PRAGMA synchronous=NORMAL;")
@@ -903,6 +905,65 @@ class BrainStorage:
             )
             logger.warning(self.multi_instance_warning_tr)
         self._refresh_backup_metadata_sync()
+
+    def _ensure_volume_headroom_sync(self) -> None:
+        """Guarantee free disk space on `/data` before SQLite WAL migrations (never deletes quantum_brain.db)."""
+        try:
+            data_dir = Path(self._sqlite_path).parent
+            if not data_dir.exists():
+                return
+            usage = shutil.disk_usage(str(data_dir))
+            min_free = 100 * 1024 * 1024  # 100 MB safety floor
+            if usage.free >= min_free:
+                return
+
+            top_entries = sorted(
+                [(p.name, p.stat().st_size) for p in data_dir.rglob("*") if p.is_file()],
+                key=lambda x: x[1],
+                reverse=True,
+            )[:8]
+            logger.warning(
+                "Low disk space on %s (%.1f MB free / %.1f MB total). Largest files: %s",
+                data_dir,
+                usage.free / (1024 * 1024),
+                usage.total / (1024 * 1024),
+                [(n, round(sz / (1024 * 1024), 1)) for n, sz in top_entries],
+            )
+
+            # 1. Trim older backup snapshots (keep 1 newest JSON backup when disk is tight)
+            bdir = self._backup_dir()
+            if bdir.exists():
+                bfiles = sorted(bdir.glob("*"), key=lambda p: p.stat().st_mtime)
+                for old_f in bfiles[:-1]:
+                    try:
+                        if old_f.is_file():
+                            old_f.unlink()
+                    except Exception:
+                        pass
+
+            # 2. Recycle regenerable OHLCV cache `quantum_vault.db*`
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                vp = data_dir / f"quantum_vault.db{suffix}"
+                if vp.exists():
+                    try:
+                        vp.unlink()
+                        logger.warning("Recycled regenerable OHLCV cache file %s", vp.name)
+                    except Exception:
+                        pass
+
+            # 3. Truncate SQLite WAL journals in-place on quantum_brain.db & quantum_edge.db (frees bloated -wal to 0B)
+            for db_candidate in (Path(self._sqlite_path), data_dir / "quantum_edge.db"):
+                if db_candidate.exists():
+                    try:
+                        c = sqlite3.connect(str(db_candidate), timeout=8.0)
+                        try:
+                            c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                        finally:
+                            c.close()
+                    except Exception:
+                        pass
+        except Exception as exc:
+            logger.warning("Volume headroom check skipped: %s", exc)
 
     def _refresh_backup_metadata_sync(self) -> None:
         try:

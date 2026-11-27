@@ -113,6 +113,12 @@ class HistoricalCandleVault:
                 """,
                 rows,
             )
+            # Bound per-(symbol, timeframe) retention to 45 days so 500MB /data volumes never fill up
+            cutoff_ts = int(last_bar_ts - 45 * 86400)
+            conn.execute(
+                "DELETE FROM vault_candles WHERE symbol = ? AND timeframe = ? AND ts < ?",
+                (symbol, timeframe, cutoff_ts),
+            )
             cnt_row = conn.execute(
                 "SELECT COUNT(*) AS cnt, MAX(ts) AS max_ts FROM vault_candles WHERE symbol = ? AND timeframe = ?",
                 (symbol, timeframe),
