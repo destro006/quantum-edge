@@ -161,11 +161,12 @@ export function SimulationLabView() {
   } = useTerminalStore();
 
   const isTr = locale === "tr";
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState<number>(0);
   const [curveBook, setCurveBook] = useState<SimBookName>("TRIAL");
   const [positionFilter, setPositionFilter] = useState<"ALL" | SimBookName>("ALL");
 
   useEffect(() => {
+    setNowMs(Date.now());
     void fetchSimState();
     const poll = setInterval(() => void fetchSimState(), 10000);
     const clock = setInterval(() => setNowMs(Date.now()), 1000);
@@ -179,7 +180,8 @@ export function SimulationLabView() {
   const elapsed = useMemo(() => {
     if (!trial) return 0;
     if (trial.status !== "RUNNING") return trial.elapsed_sec;
-    return Math.min(trial.duration_sec, trial.elapsed_sec + Math.max(0, nowMs - simReceivedAt) / 1000);
+    const extra = nowMs > 0 && simReceivedAt > 0 ? Math.max(0, nowMs - simReceivedAt) / 1000 : 0;
+    return Math.min(trial.duration_sec, trial.elapsed_sec + extra);
   }, [trial, nowMs, simReceivedAt]);
 
   const openPositions = simState?.open_positions ?? [];

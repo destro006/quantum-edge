@@ -36,7 +36,7 @@ function sortSignalsStrictDesc(list: SignalRecord[]): SignalRecord[] {
   });
 }
 
-export function ConfluencePanel() {
+export function ConfluencePanel({ className = "w-80" }: { className?: string }) {
   const {
     analysis,
     signals,
@@ -77,8 +77,11 @@ export function ConfluencePanel() {
     }))
   );
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [mounted, setMounted] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(0);
   useEffect(() => {
+    setMounted(true);
+    setNowMs(Date.now());
     const t = setInterval(() => setNowMs(Date.now()), 500);
     return () => clearInterval(t);
   }, []);
@@ -88,7 +91,7 @@ export function ConfluencePanel() {
   const pillars = sig?.pillars;
   const sigStyle: SignalStyle = sig?.style ?? "INTRADAY";
   const styleLabels = isTr ? STYLE_LABELS_TR : STYLE_LABELS_EN;
-  const ageSec = Math.max(0.1, (nowMs - lastSignalHeartbeatMs) / 1000);
+  const ageSec = mounted && nowMs > 0 && lastSignalHeartbeatMs > 0 ? Math.max(0.1, (nowMs - lastSignalHeartbeatMs) / 1000) : 0.1;
 
   const pillarRows = pillars
     ? [
@@ -105,7 +108,7 @@ export function ConfluencePanel() {
   }, [styleSignals, signals]);
 
   return (
-    <aside className="w-80 bg-panel border-l border-hairline flex flex-col shrink-0 min-h-0">
+    <aside className={`bg-panel border-l border-hairline flex flex-col shrink-0 min-h-0 ${className}`}>
       {/* 4-Pillar Confluence Section */}
       <div className="p-3 border-b border-hairline space-y-3">
         <div className="flex items-center justify-between gap-2">

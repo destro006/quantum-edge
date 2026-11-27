@@ -75,6 +75,8 @@ from app.services.engine_loop import (
     ws_hub,
 )
 from app.services.perf_monitor import event_loop_monitor
+from app.personal.service import background_personal_loop
+from app.api.personal import router as personal_router
 from app.strategies.registry import strategy_registry
 from app.simulation.models import QuickEnterRequest
 from app.simulation.service import background_sim_loop, sim_service
@@ -120,6 +122,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(background_veteran_loop()),
         asyncio.create_task(background_brain_loop()),
         asyncio.create_task(background_storage_maintenance_loop()),
+        asyncio.create_task(background_personal_loop()),
     ]
     try:
         yield
@@ -144,6 +147,7 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+app.include_router(personal_router)
 
 _explicit_origins, _allow_all_origins = settings.resolved_cors_origins
 app.add_middleware(

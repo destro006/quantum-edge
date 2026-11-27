@@ -156,7 +156,19 @@ export function ChartWorkspace() {
     vwapRef.current = vwap;
     zonePrimitiveRef.current = zonePrimitive;
 
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.floor(entry.contentRect.width);
+        const h = Math.floor(entry.contentRect.height);
+        if (w > 0 && h > 0) {
+          chart.applyOptions({ width: w, height: h });
+        }
+      }
+    });
+    ro.observe(el);
+
     return () => {
+      ro.disconnect();
       chart.remove();
       chartRef.current = null;
     };
@@ -333,109 +345,110 @@ export function ChartWorkspace() {
   const sig = analysis?.signal;
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas">
-      {/* Chart Header Toolbar */}
-      <div className="px-3 py-2 bg-panel border-b border-hairline flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3 flex-wrap">
-          {analysis ? (
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="font-mono text-sm font-bold text-ink">{analysis.symbol}</span>
-              {(tick?.tv_symbol || selectedSpec?.tv_symbol) && (
-                <span
-                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-hairline text-muted"
-                  title={
-                    isTr
-                      ? `TradingView 1:1 Eşleşme Referansı · Günlük Açılış: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
-                      : "TradingView 1:1 Reference Symbol"
-                  }
-                >
-                  TV: {tick?.tv_symbol || selectedSpec?.tv_symbol}
-                </span>
-              )}
-              <span className="font-mono text-base font-bold tabular-nums text-ink">
-                {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
-              </span>
+    <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden">
+      {/* Compact Header Strip */}
+      <div className="px-2.5 py-1.5 bg-panel border-b border-hairline flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+        {analysis ? (
+          <div className="flex flex-nowrap items-center gap-2 shrink-0">
+            <span className="font-mono text-sm font-bold text-ink">{analysis.symbol}</span>
+            {(tick?.tv_symbol || selectedSpec?.tv_symbol) && (
               <span
-                className={`font-mono text-xs tabular-nums ${
-                  (tick?.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
-                }`}
+                className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-hairline text-muted"
                 title={
                   isTr
-                    ? `Günlük Değişim Bazı: ${tick?.daily_change_anchor ?? "UTC 00:00"} (${tick?.daily_open_price ?? "—"})`
-                    : `Daily anchor: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+                    ? `TradingView 1:1 Eşleşme Referansı · Günlük Açılış: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+                    : "TradingView 1:1 Reference Symbol"
                 }
               >
-                {(tick?.change_24h_pct ?? 0) >= 0 ? "+" : ""}
-                {tick?.change_24h_pct.toFixed(2)}%
+                TV: {tick?.tv_symbol || selectedSpec?.tv_symbol}
               </span>
-              <span className="text-[11px] font-mono text-muted tabular-nums">
-                Spread {tick?.spread_pips}p{tick?.spread_estimated ? (isTr ? " (tahmini)" : " (est.)") : ""}
-              </span>
-              {(tick?.feed_badge_tr || tick?.source) && (
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                    tick.status === "LIVE" && !tick.is_fallback && !tick.scalp_locked
-                      ? "bg-long/10 border-long/40 text-long"
-                      : tick.status === "DELAYED" || tick.status === "STALE" || tick.is_fallback || tick.scalp_locked
-                        ? "bg-gold/10 border-gold/40 text-gold"
-                        : "bg-short/15 border-short/40 text-short"
-                  }`}
-                >
-                  {isTr && tick.feed_badge_tr
-                    ? tick.feed_badge_tr
-                    : `${formatFeedState(tick.status || "LIVE", locale)}: ${tick.source}`}
-                </span>
-              )}
-              {sig && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-gold/40 text-gold inline-flex items-center gap-1">
-                  <Lock className="w-2.5 h-2.5" />
-                  <span>{formatTrendLock(sig.direction, sig.htf_bias, locale)}</span>
-                </span>
-              )}
-              {activeAnalysisStyle && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gold/15 border border-gold/40 text-gold">
-                  {activeAnalysisStyle === "SCALP"
-                    ? "SCALP 5D"
-                    : activeAnalysisStyle === "SWING"
-                      ? "SWING 4S"
-                      : "GÜN İÇİ 15D"}
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-bold text-ink">{selectedSymbol}</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
-                {isTr ? "VERİ AKIŞI BAĞLI DEĞİL" : "FEED DISCONNECTED"}
-              </span>
-            </div>
-          )}
-
-          <div className="flex items-center bg-canvas rounded border border-hairline p-0.5">
-            {TIMEFRAMES.map((tf) => (
-              <button
-                key={tf.id}
-                onClick={() => setTimeframe(tf.id)}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
-                  timeframe === tf.id
-                    ? "bg-elevated text-gold font-semibold"
-                    : "text-muted hover:text-ink"
+            )}
+            <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-ink">
+              {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
+            </span>
+            <span
+              className={`font-mono text-xs tabular-nums ${
+                (tick?.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
+              }`}
+              title={
+                isTr
+                  ? `Günlük Değişim Bazı: ${tick?.daily_change_anchor ?? "UTC 00:00"} (${tick?.daily_open_price ?? "—"})`
+                  : `Daily anchor: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+              }
+            >
+              {(tick?.change_24h_pct ?? 0) >= 0 ? "+" : ""}
+              {tick?.change_24h_pct.toFixed(2)}%
+            </span>
+            <span className="text-[11px] font-mono text-muted tabular-nums">
+              {tick?.spread_pips}p
+            </span>
+            {(tick?.feed_badge_tr || tick?.source) && (
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                  tick.status === "LIVE" && !tick.is_fallback && !tick.scalp_locked
+                    ? "bg-long/10 border-long/40 text-long"
+                    : tick.status === "DELAYED" || tick.status === "STALE" || tick.is_fallback || tick.scalp_locked
+                      ? "bg-gold/10 border-gold/40 text-gold"
+                      : "bg-short/15 border-short/40 text-short"
                 }`}
               >
-                {isTr ? tf.tr : tf.en}
-              </button>
-            ))}
+                {isTr && tick.feed_badge_tr
+                  ? tick.feed_badge_tr
+                  : `${formatFeedState(tick.status || "LIVE", locale)}: ${tick.source}`}
+              </span>
+            )}
+            {sig && (
+              <span className="hidden md:inline-flex text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-gold/40 text-gold items-center gap-1">
+                <Lock className="w-2.5 h-2.5" />
+                <span>{formatTrendLock(sig.direction, sig.htf_bias, locale)}</span>
+              </span>
+            )}
+            {activeAnalysisStyle && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gold/15 border border-gold/40 text-gold">
+                {activeAnalysisStyle === "SCALP"
+                  ? "SCALP 5D"
+                  : activeAnalysisStyle === "SWING"
+                    ? "SWING 4S"
+                    : "GÜN İÇİ 15D"}
+              </span>
+            )}
           </div>
+        ) : (
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-mono text-sm font-bold text-ink">{selectedSymbol}</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
+              {isTr ? "VERİ AKIŞI BAĞLI DEĞİL" : "FEED DISCONNECTED"}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Single-Row Horizontal Scrollable Timeframes & Indicators Strip */}
+      <div className="px-2.5 py-1 bg-panel/70 border-b border-hairline flex flex-nowrap items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+        <div className="flex flex-nowrap items-center bg-canvas rounded border border-hairline p-0.5 shrink-0">
+          {TIMEFRAMES.map((tf) => (
+            <button
+              key={tf.id}
+              onClick={() => setTimeframe(tf.id)}
+              className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                timeframe === tf.id
+                  ? "bg-elevated text-gold font-semibold"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              {isTr ? tf.tr : tf.en}
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
           {OVERLAY_CHIPS.map((chip) => {
             const on = overlays[chip.key];
             return (
               <button
                 key={chip.key}
                 onClick={() => toggleOverlay(chip.key)}
-                className={`px-2 py-0.5 rounded text-[11px] border transition-colors ${
+                className={`px-2 py-0.5 rounded text-[11px] border transition-colors shrink-0 ${
                   on
                     ? "bg-elevated border-gold/40 text-ink"
                     : "bg-canvas border-hairline text-muted hover:text-ink"
@@ -448,7 +461,7 @@ export function ChartWorkspace() {
 
           <button
             onClick={() => void fetchAnalysis()}
-            className="p-1 rounded bg-elevated border border-hairline text-muted hover:text-ink"
+            className="p-1 rounded bg-elevated border border-hairline text-muted hover:text-ink shrink-0"
             title={isTr ? "Grafiği ve katmanları yenile" : "Refresh chart & overlays"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingAnalysis ? "animate-spin text-gold" : ""}`} />
@@ -456,9 +469,9 @@ export function ChartWorkspace() {
         </div>
       </div>
 
-      {/* 60fps Lightweight Charts Canvas */}
-      <div className="relative flex-1 min-h-[300px]">
-        <div ref={containerRef} className="absolute inset-0" />
+      {/* 60fps Lightweight Charts Canvas — guaranteed min-height & strict overflow containment */}
+      <div className="relative flex-1 min-h-[380px] overflow-hidden">
+        <div ref={containerRef} className="absolute inset-0 w-full h-full" />
         {!analysis && analysisError && (
           <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="w-10 h-10 rounded-full bg-short/15 border border-short/40 flex items-center justify-center">

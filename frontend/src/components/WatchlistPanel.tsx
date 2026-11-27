@@ -122,7 +122,13 @@ const WatchlistRow = memo(function WatchlistRow({
   );
 });
 
-export function WatchlistPanel() {
+export function WatchlistPanel({
+  className = "w-60",
+  onItemSelected,
+}: {
+  className?: string;
+  onItemSelected?: () => void;
+}) {
   const { instruments, selectedSymbol, setSelectedSymbol, signals, styleSignals, brainState, locale } =
     useTerminalStore(
       useShallow((s) => ({
@@ -163,7 +169,7 @@ export function WatchlistPanel() {
   }, [signals, styleSignals]);
 
   return (
-    <section className="w-60 bg-panel border-r border-hairline flex flex-col shrink-0 min-h-0">
+    <section className={`bg-panel border-r border-hairline flex flex-col shrink-0 min-h-0 ${className}`}>
       <div className="px-2.5 py-2 border-b border-hairline flex items-center justify-between">
         <span className="text-xs font-semibold text-ink">
           {isTr ? "Çoklu Piyasa İzleme Listesi" : "Multi-Asset Watchlist"}
@@ -196,7 +202,10 @@ export function WatchlistPanel() {
             sig={latestSignalBySymbol.get(inst.symbol)}
             tier={tierBySymbol.get(inst.symbol)}
             isTr={isTr}
-            onSelect={setSelectedSymbol}
+            onSelect={(sym) => {
+              setSelectedSymbol(sym);
+              onItemSelected?.();
+            }}
           />
         ))}
       </div>

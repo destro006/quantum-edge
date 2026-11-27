@@ -155,6 +155,60 @@ CREATE TABLE IF NOT EXISTS brain_migrations (
     completed_at TEXT NOT NULL,
     details_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS personal_workspace_config (
+    id INTEGER PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_chart_signals (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    trigger_time BIGINT NOT NULL,
+    entry_price DOUBLE PRECISION NOT NULL,
+    sl_price DOUBLE PRECISION NOT NULL,
+    tp1_price DOUBLE PRECISION NOT NULL,
+    tp2_price DOUBLE PRECISION NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    outcome_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    source TEXT NOT NULL DEFAULT 'LIVE',
+    created_at TEXT NOT NULL,
+    UNIQUE(symbol, timeframe, trigger_time, direction)
+);
+
+CREATE TABLE IF NOT EXISTS personal_test_runs (
+    id TEXT PRIMARY KEY,
+    symbols_json TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_trades (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    broker TEXT NOT NULL,
+    execution_mode TEXT NOT NULL,
+    quantity DOUBLE PRECISION NOT NULL,
+    entry_price DOUBLE PRECISION NOT NULL,
+    current_price DOUBLE PRECISION NOT NULL,
+    stop_loss DOUBLE PRECISION NOT NULL,
+    tp1 DOUBLE PRECISION NOT NULL,
+    tp2 DOUBLE PRECISION NOT NULL,
+    leverage DOUBLE PRECISION NOT NULL DEFAULT 3.0,
+    margin_used DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unrealized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    roe_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    close_reason TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT
+);
 """
 
 
@@ -238,6 +292,60 @@ CREATE TABLE IF NOT EXISTS brain_migrations (
     key TEXT PRIMARY KEY,
     completed_at TEXT NOT NULL,
     details_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_workspace_config (
+    id INTEGER PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_chart_signals (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    trigger_time INTEGER NOT NULL,
+    entry_price REAL NOT NULL,
+    sl_price REAL NOT NULL,
+    tp1_price REAL NOT NULL,
+    tp2_price REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    outcome_r REAL NOT NULL DEFAULT 0.0,
+    source TEXT NOT NULL DEFAULT 'LIVE',
+    created_at TEXT NOT NULL,
+    UNIQUE(symbol, timeframe, trigger_time, direction)
+);
+
+CREATE TABLE IF NOT EXISTS personal_test_runs (
+    id TEXT PRIMARY KEY,
+    symbols_json TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS personal_trades (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    broker TEXT NOT NULL,
+    execution_mode TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    entry_price REAL NOT NULL,
+    current_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    tp1 REAL NOT NULL,
+    tp2 REAL NOT NULL,
+    leverage REAL NOT NULL DEFAULT 3.0,
+    margin_used REAL NOT NULL DEFAULT 0.0,
+    unrealized_pnl REAL NOT NULL DEFAULT 0.0,
+    realized_pnl REAL NOT NULL DEFAULT 0.0,
+    roe_pct REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    close_reason TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT
 );
 """
 
@@ -1298,5 +1406,331 @@ class BrainStorage:
             cur = await conn.execute(f"DELETE FROM trade_lessons WHERE {cond}")
             await conn.commit()
             return max(0, int(cur.rowcount or 0))
+        finally:
+            await conn.close()
+
+    # ------------------------------------------------------------------ Isolated Personal Workspace (/ozel)
+    async def load_personal_config(self) -> dict[str, Any] | None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT payload_json FROM personal_workspace_config WHERE id = 1")
+                return json.loads(row["payload_json"]) if row else None
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT payload_json FROM personal_workspace_config WHERE id = 1")
+            row = await cur.fetchone()
+            return json.loads(row["payload_json"]) if row else None
+        finally:
+            await conn.close()
+
+    async def save_personal_config(self, cfg: dict[str, Any]) -> None:
+        now_iso = _now_iso()
+        p_json = fast_dumps_str(cfg)
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO personal_workspace_config (id, payload_json, updated_at)
+                    VALUES (1, $1, $2)
+                    ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json, updated_at = EXCLUDED.updated_at
+                    """,
+                    p_json,
+                    now_iso,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO personal_workspace_config (id, payload_json, updated_at)
+                VALUES (1, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
+                """,
+                (p_json, now_iso),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def upsert_personal_chart_signals(self, rows: list[dict[str, Any]]) -> None:
+        """Persist permanent chart Buy/Sell markers (INSERT OR IGNORE — never purges past signals)."""
+        if not rows:
+            return
+        now_iso = _now_iso()
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.executemany(
+                    """
+                    INSERT INTO personal_chart_signals
+                        (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, created_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                    ON CONFLICT (symbol, timeframe, trigger_time, direction) DO NOTHING
+                    """,
+                    [
+                        (
+                            str(r["id"]),
+                            str(r["symbol"]),
+                            str(r["timeframe"]),
+                            str(r["direction"]),
+                            int(r["trigger_time"]),
+                            float(r["entry_price"]),
+                            float(r["sl_price"]),
+                            float(r["tp1_price"]),
+                            float(r["tp2_price"]),
+                            str(r.get("status", "ACTIVE")),
+                            float(r.get("outcome_r", 0.0)),
+                            str(r.get("source", "LIVE")),
+                            str(r.get("created_at") or now_iso),
+                        )
+                        for r in rows
+                    ],
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.executemany(
+                """
+                INSERT OR IGNORE INTO personal_chart_signals
+                    (id, symbol, timeframe, direction, trigger_time, entry_price, sl_price, tp1_price, tp2_price, status, outcome_r, source, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        str(r["id"]),
+                        str(r["symbol"]),
+                        str(r["timeframe"]),
+                        str(r["direction"]),
+                        int(r["trigger_time"]),
+                        float(r["entry_price"]),
+                        float(r["sl_price"]),
+                        float(r["tp1_price"]),
+                        float(r["tp2_price"]),
+                        str(r.get("status", "ACTIVE")),
+                        float(r.get("outcome_r", 0.0)),
+                        str(r.get("source", "LIVE")),
+                        str(r.get("created_at") or now_iso),
+                    )
+                    for r in rows
+                ],
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def update_personal_signal_outcome(self, sig_id: str, status: str, outcome_r: float) -> None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE personal_chart_signals SET status = $1, outcome_r = $2 WHERE id = $3",
+                    str(status),
+                    float(outcome_r),
+                    str(sig_id),
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                "UPDATE personal_chart_signals SET status = ?, outcome_r = ? WHERE id = ?",
+                (str(status), float(outcome_r), str(sig_id)),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_personal_chart_signals(self, symbol: str, timeframe: str, limit: int = 500) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT * FROM personal_chart_signals
+                    WHERE symbol = $1 AND timeframe = $2
+                    ORDER BY trigger_time ASC LIMIT $3
+                    """,
+                    symbol,
+                    timeframe,
+                    int(limit),
+                )
+                return [dict(r) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                """
+                SELECT * FROM personal_chart_signals
+                WHERE symbol = ? AND timeframe = ?
+                ORDER BY trigger_time ASC LIMIT ?
+                """,
+                (symbol, timeframe, int(limit)),
+            )
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            await conn.close()
+
+    async def save_personal_test_run(self, run: dict[str, Any]) -> None:
+        rid = str(run["id"])
+        syms_json = fast_dumps_str(run.get("symbols", []))
+        tf = str(run.get("timeframe", "15m"))
+        p_json = fast_dumps_str(run)
+        created = str(run.get("created_at") or _now_iso())
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO personal_test_runs (id, symbols_json, timeframe, payload_json, created_at)
+                    VALUES ($1, $2, $3, $4, $5)
+                    ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json
+                    """,
+                    rid,
+                    syms_json,
+                    tf,
+                    p_json,
+                    created,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT OR REPLACE INTO personal_test_runs (id, symbols_json, timeframe, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (rid, syms_json, tf, p_json, created),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_latest_personal_test_run(self) -> dict[str, Any] | None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT payload_json FROM personal_test_runs ORDER BY created_at DESC LIMIT 1")
+                return json.loads(row["payload_json"]) if row else None
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT payload_json FROM personal_test_runs ORDER BY created_at DESC LIMIT 1")
+            row = await cur.fetchone()
+            return json.loads(row["payload_json"]) if row else None
+        finally:
+            await conn.close()
+
+    async def insert_personal_trade(self, t: dict[str, Any]) -> None:
+        vals = (
+            str(t["id"]),
+            str(t["symbol"]),
+            str(t["direction"]),
+            str(t["broker"]),
+            str(t["execution_mode"]),
+            float(t["quantity"]),
+            float(t["entry_price"]),
+            float(t["current_price"]),
+            float(t["stop_loss"]),
+            float(t["tp1"]),
+            float(t["tp2"]),
+            float(t.get("leverage", 3.0)),
+            float(t.get("margin_used", 0.0)),
+            float(t.get("unrealized_pnl", 0.0)),
+            float(t.get("realized_pnl", 0.0)),
+            float(t.get("roe_pct", 0.0)),
+            str(t.get("status", "OPEN")),
+            t.get("close_reason"),
+            str(t.get("opened_at") or _now_iso()),
+            t.get("closed_at"),
+        )
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO personal_trades
+                        (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
+                         stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                         status, close_reason, opened_at, closed_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+                    """,
+                    *vals,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO personal_trades
+                    (id, symbol, direction, broker, execution_mode, quantity, entry_price, current_price,
+                     stop_loss, tp1, tp2, leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                     status, close_reason, opened_at, closed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                vals,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def update_personal_trade(self, t: dict[str, Any]) -> None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE personal_trades
+                    SET current_price=$1, unrealized_pnl=$2, realized_pnl=$3, roe_pct=$4,
+                        status=$5, close_reason=$6, closed_at=$7
+                    WHERE id=$8
+                    """,
+                    float(t["current_price"]),
+                    float(t["unrealized_pnl"]),
+                    float(t["realized_pnl"]),
+                    float(t["roe_pct"]),
+                    str(t["status"]),
+                    t.get("close_reason"),
+                    t.get("closed_at"),
+                    str(t["id"]),
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                UPDATE personal_trades
+                SET current_price=?, unrealized_pnl=?, realized_pnl=?, roe_pct=?,
+                    status=?, close_reason=?, closed_at=?
+                WHERE id=?
+                """,
+                (
+                    float(t["current_price"]),
+                    float(t["unrealized_pnl"]),
+                    float(t["realized_pnl"]),
+                    float(t["roe_pct"]),
+                    str(t["status"]),
+                    t.get("close_reason"),
+                    t.get("closed_at"),
+                    str(t["id"]),
+                ),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_personal_trades(self, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if status:
+                    rows = await conn.fetch(
+                        "SELECT * FROM personal_trades WHERE status=$1 ORDER BY opened_at DESC LIMIT $2",
+                        status,
+                        int(limit),
+                    )
+                else:
+                    rows = await conn.fetch("SELECT * FROM personal_trades ORDER BY opened_at DESC LIMIT $1", int(limit))
+                return [dict(r) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            if status:
+                cur = await conn.execute(
+                    "SELECT * FROM personal_trades WHERE status=? ORDER BY opened_at DESC LIMIT ?",
+                    (status, int(limit)),
+                )
+            else:
+                cur = await conn.execute("SELECT * FROM personal_trades ORDER BY opened_at DESC LIMIT ?", (int(limit),))
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
         finally:
             await conn.close()
