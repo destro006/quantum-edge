@@ -7,6 +7,8 @@ import {
   Brain,
   Briefcase,
   ChevronDown,
+  Columns2,
+  Download,
   Gem,
   ListTree,
   Moon,
@@ -14,11 +16,13 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   User,
   X,
   Zap,
 } from "lucide-react";
+import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import type { PersonalConfig } from "@/lib/personalApi";
 
@@ -58,6 +62,8 @@ export function PersonalTopBar({
   onOpenDrawer,
   onToggleMobileWatchlist,
   onToggleMobileAction,
+  foldableSplitOpen = true,
+  onToggleFoldableSplit,
 }: {
   config: PersonalConfig;
   allPairs: { symbol: string; display_name: string; asset_class: string }[];
@@ -78,6 +84,8 @@ export function PersonalTopBar({
   onOpenDrawer: (tab: "strategy" | "trades" | "settings", subTab?: "positions" | "accounts") => void;
   onToggleMobileWatchlist: () => void;
   onToggleMobileAction: () => void;
+  foldableSplitOpen?: boolean;
+  onToggleFoldableSplit?: () => void;
 }) {
   const [pairPopoverOpen, setPairPopoverOpen] = useState(false);
   const [pairQuery, setPairQuery] = useState("");
@@ -405,6 +413,26 @@ export function PersonalTopBar({
             <span className="hidden md:inline">Borsa API</span>
           </button>
 
+          <Link
+            href="/indir"
+            title="Android APK İndir & QR Kurulum"
+            className="hidden xl:inline-flex h-8 px-2 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-[11px] font-medium text-ink items-center gap-1 shrink-0 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 text-gold shrink-0" />
+            <span>APK</span>
+          </Link>
+
+          <button
+            type="button"
+            data-testid="ozel-mobile-settings-btn"
+            onClick={() => openMobileAppSettings()}
+            title="Mobil & Sunucu Ayarları"
+            aria-label="Mobil ve Sunucu Ayarları"
+            className="hidden sm:inline-flex h-8 w-8 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-gold items-center justify-center shrink-0"
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             data-testid="open-settings-drawer-btn"
@@ -462,6 +490,15 @@ export function PersonalTopBar({
           </button>
           <button
             type="button"
+            data-testid="ozel-mobile-settings-subbtn"
+            onClick={() => openMobileAppSettings()}
+            aria-label="Mobil ve Sunucu Ayarları"
+            className="sm:hidden h-7 w-7 rounded-lg bg-[#111824] border border-[#1E2636] text-gold inline-flex items-center justify-center shrink-0"
+          >
+            <Smartphone className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
             data-ai-target="ozel-param-btn"
             onClick={onOpenParams}
             aria-label="Parametre ve İndikatörler"
@@ -470,6 +507,21 @@ export function PersonalTopBar({
             <SlidersHorizontal className="w-3 h-3" />
             <span>({activeIndicatorCount})</span>
           </button>
+          {onToggleFoldableSplit && (
+            <button
+              type="button"
+              data-testid="ozel-foldable-split-toggle"
+              onClick={onToggleFoldableSplit}
+              className={`hidden min-[600px]:inline-flex lg:hidden h-7 px-2 rounded-lg border text-[11px] font-semibold items-center gap-1 whitespace-nowrap ${
+                foldableSplitOpen
+                  ? "bg-gold/15 border-gold/55 text-gold"
+                  : "bg-[#111824] border-[#1E2636] text-muted"
+              }`}
+            >
+              <Columns2 className="w-3 h-3" />
+              <span>2-Panel</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleMobileAction}

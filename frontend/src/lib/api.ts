@@ -1,6 +1,87 @@
 import type { Locale } from "@/lib/i18n";
 
+export const DEFAULT_PRODUCTION_BACKEND = "https://quantum-edge-terminal-production.up.railway.app";
+export const APK_DIRECT_DOWNLOAD_URL =
+  "https://github.com/destro006/quantum-edge/releases/download/latest-apk/QuantumEdge-Android-Universal.apk";
+export const SERVER_URL_STORAGE_KEY = "qe_android_server_url_v1";
+
 let activeLocale: Locale = "tr";
+
+export interface QuantumAndroidBridge {
+  setServerUrl?: (url: string) => void;
+  getServerUrl?: () => string;
+  setMonitoringEnabled?: (enabled: boolean) => void;
+  isMonitoringEnabled?: () => boolean;
+  setKeepScreenOn?: (enabled: boolean) => void;
+  triggerHaptic?: (type: string) => void;
+  getAppVersion?: () => string;
+}
+
+export function getNativeAndroidBridge(): QuantumAndroidBridge | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { QuantumAndroid?: QuantumAndroidBridge };
+  return w.QuantumAndroid ?? null;
+}
+
+export function isNativeAndroidRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as {
+    QuantumAndroid?: QuantumAndroidBridge;
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  if (w.QuantumAndroid) return true;
+  if (w.Capacitor?.isNativePlatform?.()) return true;
+  const { protocol, hostname, port } = window.location;
+  if (protocol === "capacitor:" || protocol === "file:") return true;
+  // Capacitor 6 Android WebViewAssetLoader serves bundled assets from https://localhost (empty port)
+  if (hostname === "localhost" && port === "") return true;
+  return false;
+}
+
+export function sanitizeServerUrl(raw: string): string {
+  const trimmed = (raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function getSavedServerUrl(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const fromLocal = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+    if (fromLocal && fromLocal.trim()) return sanitizeServerUrl(fromLocal);
+    const bridgeUrl = getNativeAndroidBridge()?.getServerUrl?.();
+    if (bridgeUrl && bridgeUrl.trim()) return sanitizeServerUrl(bridgeUrl);
+  } catch {
+    // ignore storage errors
+  }
+  return "";
+}
+
+export function setSavedServerUrl(url: string): string {
+  const clean = sanitizeServerUrl(url);
+  if (typeof window !== "undefined") {
+    try {
+      if (clean) {
+        window.localStorage.setItem(SERVER_URL_STORAGE_KEY, clean);
+      } else {
+        window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+    const effective = clean || DEFAULT_PRODUCTION_BACKEND;
+    try {
+      getNativeAndroidBridge()?.setServerUrl?.(effective);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent("qe:server-url-changed", { detail: { url: clean } }));
+  }
+  return clean;
+}
 
 export function setApiLocale(locale: Locale): void {
   activeLocale = locale;
@@ -11,11 +92,20 @@ export function getApiLocale(): Locale {
 }
 
 export function getApiBase(): string {
+  if (typeof window !== "undefined") {
+    const savedOverride = getSavedServerUrl();
+    if (savedOverride) {
+      return savedOverride;
+    }
+  }
   const configured = (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE || "").trim();
   if (configured) {
     return configured.replace(/\/+$/, "");
   }
   if (typeof window !== "undefined") {
+    if (isNativeAndroidRuntime()) {
+      return DEFAULT_PRODUCTION_BACKEND;
+    }
     const { hostname, port } = window.location;
     if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
       return "http://127.0.0.1:8000";
@@ -26,6 +116,13 @@ export function getApiBase(): string {
 }
 
 export function getWsBase(): string {
+  if (typeof window !== "undefined") {
+    const savedOverride = getSavedServerUrl();
+    if (savedOverride) {
+      const wsOverride = savedOverride.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+      return `${wsOverride}/ws/stream`;
+    }
+  }
   const configuredWs = (process.env.NEXT_PUBLIC_WS_URL || process.env.NEXT_PUBLIC_WS_BASE || "").trim();
   if (configuredWs) {
     const cleaned = configuredWs.replace(/\/+$/, "");
@@ -38,6 +135,10 @@ export function getWsBase(): string {
     return `${wsUrl}/ws/stream`;
   }
   if (typeof window !== "undefined") {
+    if (isNativeAndroidRuntime()) {
+      const wsProd = DEFAULT_PRODUCTION_BACKEND.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+      return `${wsProd}/ws/stream`;
+    }
     const { protocol, host, hostname, port } = window.location;
     if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
       return "ws://127.0.0.1:8000/ws/stream";
@@ -46,6 +147,11 @@ export function getWsBase(): string {
     return `${wsProto}//${host}/ws/stream`;
   }
   return "ws://127.0.0.1:8000/ws/stream";
+}
+
+export function computeReconnectDelayMs(attempt: number): number {
+  const safeAttempt = Math.max(0, Math.min(10, attempt));
+  return Math.min(15000, Math.round(1200 * Math.pow(1.6, safeAttempt)));
 }
 
 function appendLocale(path: string): string {

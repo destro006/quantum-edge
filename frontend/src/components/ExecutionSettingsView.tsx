@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronUp, KeyRound, Save, ShieldAlert } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, KeyRound, Save } from "lucide-react";
 import { AccountAutonomyConfigPanel } from "@/components/AccountAutonomyConfigPanel";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
+import { SlideToKillSwitch } from "@/components/mobile/SlideToKillSwitch";
 import { api } from "@/lib/api";
 import type { BrokerType, GuardrailsConfig } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -76,6 +78,7 @@ export function ExecutionSettingsView() {
 
   const saveApiAndBrokerKeys = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!verifySecurityPinIfEnabled("API Anahtarlarını Güncelle")) return;
     try {
       const payload: Record<string, unknown> = {
         mt5_login: mt5Login,
@@ -152,29 +155,16 @@ export function ExecutionSettingsView() {
             onSubmit={saveGuardrails}
             className="p-4 rounded bg-panel border border-hairline space-y-4"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-ink">
+            <div className="space-y-2">
+              <span className="text-sm font-semibold text-ink block">
                 {isTr ? "İşlem Risk Kalkanları" : "Execution Risk Guardrails"}
               </span>
-              <button
-                type="button"
-                data-ai-target="kill-switch-control"
-                onClick={() =>
+              <SlideToKillSwitch
+                active={guard.kill_switch_active}
+                onConfirmToggle={() =>
                   setGuard({ ...guard, kill_switch_active: !guard.kill_switch_active })
                 }
-                className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1.5 border ${
-                  guard.kill_switch_active
-                    ? "bg-short/20 border-short text-short"
-                    : "bg-elevated border-hairline text-muted"
-                }`}
-              >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>
-                  {guard.kill_switch_active
-                    ? isTr ? "ACİL DURDUR AKTİF" : "KILL SWITCH ACTIVE"
-                    : isTr ? "Acil Durdur: Hazır" : "Kill Switch: Disarmed"}
-                </span>
-              </button>
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

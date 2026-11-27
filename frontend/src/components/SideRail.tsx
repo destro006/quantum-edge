@@ -14,11 +14,12 @@ import {
   Newspaper,
   Radar,
   Settings2,
-  ShieldAlert,
-  ShieldCheck,
+  Smartphone,
   Sparkles,
   X,
 } from "lucide-react";
+import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
+import { SlideToKillSwitch } from "@/components/mobile/SlideToKillSwitch";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import type { NavTab } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -298,55 +299,53 @@ export function SideRail() {
             </div>
 
             {/* Bottom Quick Action Strip */}
-            <div className="pt-2 border-t border-[#1E2636] flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openQuantumSpecialist();
-                }}
-                className="h-9 px-3 rounded-xl bg-gold/15 border border-gold/50 text-gold text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>Quantum Uzman (Sesli)</span>
-              </button>
+            <div className="pt-2 border-t border-[#1E2636] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openQuantumSpecialist();
+                  }}
+                  className="h-9 px-3 rounded-xl bg-gold/15 border border-gold/50 text-gold text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>Quantum Uzman</span>
+                </button>
 
-              <Link
-                href="/ozel"
-                onClick={() => setMenuOpen(false)}
-                className="h-9 px-3 rounded-xl bg-long/15 border border-long/40 text-long text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Gem className="w-3.5 h-3.5 shrink-0" />
-                <span>{isTr ? "Kişisel Alan (/ozel)" : "Personal (/ozel)"}</span>
-              </Link>
+                <button
+                  type="button"
+                  data-testid="open-mobile-app-settings-btn"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openMobileAppSettings();
+                  }}
+                  className="h-9 px-3 rounded-xl bg-[#111824] border border-[#243248] text-ink text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-gold shrink-0" />
+                  <span>{isTr ? "Uygulama" : "App"}</span>
+                </button>
 
-              <div className="flex items-center gap-1.5 ml-auto">
+                <Link
+                  href="/ozel"
+                  onClick={() => setMenuOpen(false)}
+                  className="h-9 px-3 rounded-xl bg-long/15 border border-long/40 text-long text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Gem className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isTr ? "Özel (/ozel)" : "/ozel"}</span>
+                </Link>
+
                 <button
                   type="button"
                   onClick={() => void setLocale(isTr ? "en" : "tr")}
                   className="h-9 px-2.5 rounded-xl bg-[#0B0F17] border border-[#1E2636] text-xs font-mono text-gold inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <Globe className="w-3.5 h-3.5" />
-                  <span>{isTr ? "Dil: TR" : "Lang: EN"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleKillSwitch}
-                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                    killSwitch
-                      ? "bg-short/20 border-short text-short"
-                      : "bg-[#0B0F17] border-[#1E2636] text-ink"
-                  }`}
-                >
-                  {killSwitch ? (
-                    <ShieldAlert className="w-3.5 h-3.5 text-short" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 text-long" />
-                  )}
-                  <span>{killSwitch ? (isTr ? "Durduruldu" : "Killed") : isTr ? "Acil Durdur" : "Kill Switch"}</span>
+                  <span>{isTr ? "TR" : "EN"}</span>
                 </button>
               </div>
+
+              <SlideToKillSwitch active={killSwitch} onConfirmToggle={toggleKillSwitch} compact />
             </div>
           </div>
         </div>

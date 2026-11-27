@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ListFilter, Target, X } from "lucide-react";
+import { Columns2, ListFilter, Target, X } from "lucide-react";
 import { AlphaScannerView } from "@/components/AlphaScannerView";
 import { ChartWorkspace } from "@/components/ChartWorkspace";
 import { ConfluencePanel } from "@/components/ConfluencePanel";
@@ -18,7 +18,7 @@ import { VeteranEvolutionBar } from "@/components/VeteranEvolutionBar";
 import { VeteranMasterView } from "@/components/VeteranMasterView";
 import { WatchlistPanel } from "@/components/WatchlistPanel";
 import { WhatsAppAlertsView } from "@/components/WhatsAppAlertsView";
-import { getWsBase } from "@/lib/api";
+import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 export default function HomePage() {
@@ -64,11 +64,14 @@ export default function HomePage() {
     }))
   );
 
+  const [foldablePane, setFoldablePane] = useState<"confluence" | "watchlist" | "none">("confluence");
+
   useEffect(() => {
     void bootstrap();
 
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
     let alertRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let tickFlushTimer: ReturnType<typeof setTimeout> | null = null;
     let bootstrapRetryTimer: ReturnType<typeof setInterval> | null = null;
@@ -101,6 +104,7 @@ export default function HomePage() {
       if (!alive) return;
       ws = new WebSocket(getWsBase());
       ws.onopen = () => {
+        reconnectAttempt = 0;
         setWsConnected(true);
         if (useTerminalStore.getState().instruments.length === 0) {
           void bootstrap();
@@ -109,7 +113,8 @@ export default function HomePage() {
       ws.onclose = () => {
         setWsConnected(false);
         if (alive) {
-          reconnectTimer = setTimeout(connect, 2500);
+          const delay = computeReconnectDelayMs(reconnectAttempt++);
+          reconnectTimer = setTimeout(connect, delay);
         }
       };
       ws.onerror = () => ws?.close();
@@ -151,8 +156,24 @@ export default function HomePage() {
 
     connect();
 
+    const reconnectImmediately = () => {
+      if (!alive) return;
+      reconnectAttempt = 0;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+      void bootstrap();
+    };
+    window.addEventListener("online", reconnectImmediately);
+    window.addEventListener("qe:server-url-changed", reconnectImmediately);
+
     return () => {
       alive = false;
+      window.removeEventListener("online", reconnectImmediately);
+      window.removeEventListener("qe:server-url-changed", reconnectImmediately);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
       if (tickFlushTimer) clearTimeout(tickFlushTimer);
@@ -222,13 +243,17 @@ export default function HomePage() {
 
         {activeTab === "terminal" && (
           <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-            {/* Tablet/Foldable Slide-Over Strip (md..xl only; mobile < md uses TopBar pills directly) */}
-            <div className="hidden md:flex xl:hidden px-2.5 py-1 bg-panel border-b border-hairline items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2">
+            {/* Foldable Unfolded (600px..1279px) & Landscape Split 2-Pane Selector Bar */}
+            <div
+              data-testid="foldable-cockpit-bar"
+              className="hidden min-[600px]:flex xl:hidden px-2.5 py-1 bg-panel border-b border-hairline items-center justify-between gap-2 shrink-0"
+            >
+              <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => setCompactDrawer(compactDrawer === "watchlist" ? "none" : "watchlist")}
+                  type="button"
+                  onClick={() => setFoldablePane(foldablePane === "watchlist" ? "none" : "watchlist")}
                   className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
-                    compactDrawer === "watchlist"
+                    foldablePane === "watchlist"
                       ? "bg-gold/15 border-gold/50 text-gold"
                       : "bg-elevated border-hairline text-ink"
                   }`}
@@ -237,27 +262,53 @@ export default function HomePage() {
                   <span>{isTr ? "Pariteler" : "Pairs"}</span>
                 </button>
                 <button
-                  onClick={() => setCompactDrawer(compactDrawer === "confluence" ? "none" : "confluence")}
+                  type="button"
+                  onClick={() => setFoldablePane(foldablePane === "confluence" ? "none" : "confluence")}
                   className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1.5 ${
-                    compactDrawer === "confluence"
+                    foldablePane === "confluence"
                       ? "bg-gold/15 border-gold/50 text-gold"
                       : "bg-elevated border-hairline text-ink"
                   }`}
                 >
                   <Target className="w-3.5 h-3.5 text-long" />
-                  <span>{isTr ? "Sinyal Onayı" : "Confluence"}</span>
+                  <span>{isTr ? "2-Panel Sinyal" : "Split Signal"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFoldablePane("none")}
+                  className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 ${
+                    foldablePane === "none"
+                      ? "bg-elevated border-gold/40 text-gold"
+                      : "bg-canvas border-hairline text-muted hover:text-ink"
+                  }`}
+                >
+                  <Columns2 className="w-3 h-3" />
+                  <span>{isTr ? "Tam Grafik" : "Full Chart"}</span>
                 </button>
               </div>
-              <span className="text-[10px] font-mono text-muted">
-                {isTr ? "Grafik Öncelikli Görünüm" : "Chart-First View"}
+              <span className="text-[10px] font-mono text-muted truncate">
+                {isTr ? "Katlanabilir 2-Panel Kokpit" : "Adaptive 2-Pane"}
               </span>
             </div>
 
-            <div className="flex-1 flex min-h-0 relative">
+            <div className="flex-1 flex min-h-0 min-w-0 relative overflow-hidden">
               <div className="hidden xl:flex min-h-0">
                 <WatchlistPanel />
               </div>
               <ChartWorkspace />
+              {/* Unfolded Foldable / Compact Tablet (600px..1279px) Side-by-Side 2nd Pane */}
+              {foldablePane !== "none" && (
+                <div
+                  data-testid={`foldable-split-pane-${foldablePane}`}
+                  className="hidden min-[600px]:flex xl:hidden w-[268px] lg:w-[300px] shrink-0 min-h-0 border-l border-hairline overflow-y-auto"
+                >
+                  {foldablePane === "watchlist" ? (
+                    <WatchlistPanel className="w-full h-full border-r-0" />
+                  ) : (
+                    <ConfluencePanel className="w-full h-full border-l-0" />
+                  )}
+                </div>
+              )}
               <div className="hidden xl:flex min-h-0">
                 <ConfluencePanel />
               </div>

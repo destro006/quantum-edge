@@ -23,6 +23,14 @@ whatsapp-bridge/node_modules/
 whatsapp-bridge/auth_info/
 *.tsbuildinfo
 
+# Native Android Build Artifacts
+mobile-android/node_modules/
+mobile-android/.gradle/
+mobile-android/build/
+mobile-android/app/build/
+mobile-android/local.properties
+mobile-android/app/src/main/assets/public/
+
 # Environment & Local Secrets
 .env
 .env*

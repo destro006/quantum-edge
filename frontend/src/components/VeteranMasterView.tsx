@@ -22,6 +22,7 @@ import {
 import { getApiBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { TxtReportViewerModal } from "@/components/mobile/TxtReportViewerModal";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
 
 export function VeteranMasterView() {
@@ -67,6 +68,7 @@ export function VeteranMasterView() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [reportModalKind, setReportModalKind] = useState<"performance" | "audit" | null>(null);
   const apiBase = getApiBase();
 
   useEffect(() => {
@@ -217,22 +219,28 @@ export function VeteranMasterView() {
                 <FlaskConical className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{isTr ? "3G Smoke Testi" : "3D Smoke"}</span>
               </button>
-              <a
-                href={`${apiBase}/api/audit/performance-report.txt`}
-                download="QUANTUM_EDGE_PERFORMANS_VE_KAR_RAPORU.txt"
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setReportModalKind("performance");
+                }}
                 className="h-8 px-2 rounded-lg bg-long/15 border border-long/40 text-long font-semibold flex items-center justify-center gap-1"
               >
                 <FileDown className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{isTr ? "Kâr Raporu (.TXT)" : "Profit (.TXT)"}</span>
-              </a>
-              <a
-                href={`${apiBase}/api/audit/report.txt`}
-                download="QUANTUM_EDGE_TEST_VE_DUZELTME_RAPORU.txt"
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setReportModalKind("audit");
+                }}
                 className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink font-medium flex items-center justify-center gap-1"
               >
                 <FileDown className="w-3.5 h-3.5 text-gold shrink-0" />
                 <span className="truncate">{isTr ? "Denetim (.TXT)" : "Audit (.TXT)"}</span>
-              </a>
+              </button>
               <a
                 href={`${apiBase}/api/brain/backup`}
                 download="quantum_brain_backup.json"
@@ -299,22 +307,24 @@ export function VeteranMasterView() {
             <FlaskConical className="w-3.5 h-3.5" />
             <span>{isTr ? "3G Hızlı Duman Testi (Smoke)" : "3-Day Quick Smoke Replay"}</span>
           </button>
-          <a
-            href={`${apiBase}/api/audit/performance-report.txt`}
-            download="QUANTUM_EDGE_PERFORMANS_VE_KAR_RAPORU.txt"
+          <button
+            type="button"
+            data-testid="open-perf-txt-modal-btn"
+            onClick={() => setReportModalKind("performance")}
             className="h-8 px-3 rounded bg-long/15 hover:bg-long/25 border border-long/40 text-long text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>{isTr ? "⚡ Performans & Kâr Raporu (.TXT İndir)" : "⚡ Performance & Profit (.TXT)"}</span>
-          </a>
-          <a
-            href={`${apiBase}/api/audit/report.txt`}
-            download="QUANTUM_EDGE_TEST_VE_DUZELTME_RAPORU.txt"
+            <span>{isTr ? "⚡ Performans & Kâr Raporu (.TXT)" : "⚡ Performance & Profit (.TXT)"}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="open-audit-txt-modal-btn"
+            onClick={() => setReportModalKind("audit")}
             className="h-8 px-3 rounded bg-panel hover:bg-elevated border border-hairline text-ink text-xs font-medium inline-flex items-center gap-1.5"
           >
             <FileDown className="w-3.5 h-3.5 text-gold" />
-            <span>{isTr ? "📄 Test & Düzeltme Raporu (.TXT İndir)" : "📄 Audit Report (.TXT)"}</span>
-          </a>
+            <span>{isTr ? "📄 Test & Düzeltme Raporu (.TXT)" : "📄 Audit Report (.TXT)"}</span>
+          </button>
           <a
             href={`${apiBase}/api/brain/backup`}
             download="quantum_brain_backup.json"
@@ -998,6 +1008,11 @@ export function VeteranMasterView() {
           </table>
         </div>
       </section>
+      <TxtReportViewerModal
+        open={reportModalKind !== null}
+        kind={reportModalKind}
+        onClose={() => setReportModalKind(null)}
+      />
     </div>
   );
 }

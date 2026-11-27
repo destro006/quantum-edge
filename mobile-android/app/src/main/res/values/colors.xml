@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian">#080B0F</color>
+    <color name="panel">#0B0F17</color>
+    <color name="gold">#D4A84B</color>
+    <color name="emerald">#00C896</color>
+    <color name="colorPrimary">#080B0F</color>
+    <color name="colorPrimaryDark">#080B0F</color>
+    <color name="colorAccent">#D4A84B</color>
+    <color name="ic_launcher_background">#080B0F</color>
+</resources>

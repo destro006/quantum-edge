@@ -1,0 +1,37 @@
+{
+  "name": "QUANTUM EDGE — Kurumsal Kripto, Altın & Forex Terminali",
+  "short_name": "Quantum Edge",
+  "description": "7/24 AI Öz-Evrim Beyni, Onaylı Sinyal Simülatörü, Kişisel İşlem Kokpiti (/ozel) ve Sesli Quantum Uzman.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080B0F",
+  "theme_color": "#080B0F",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Pro Terminal",
+      "short_name": "Terminal",
+      "url": "/"
+    },
+    {
+      "name": "Kişisel Alan (/ozel)",
+      "short_name": "Kişisel",
+      "url": "/ozel"
+    },
+    {
+      "name": "Android APK İndir",
+      "short_name": "APK İndir",
+      "url": "/indir"
+    }
+  ]
+}

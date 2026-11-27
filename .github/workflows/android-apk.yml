@@ -1,0 +1,104 @@
+name: Build Universal Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-signed-apk:
+    name: Build & Publish Signed Universal APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK 35
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 35 & Build-Tools 35.0.0
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build Next.js Static Bundle for Capacitor
+        working-directory: frontend
+        env:
+          CAPACITOR_BUILD: "1"
+          NEXT_PUBLIC_API_URL: "https://quantum-edge-terminal-production.up.railway.app"
+        run: |
+          npm ci
+          npm run build
+          test -f out/index.html
+          test -f out/ozel/index.html
+          test -f out/indir/index.html
+
+      - name: Install Capacitor Android Dependencies & Sync Assets
+        working-directory: mobile-android
+        run: |
+          npm install --no-audit --no-fund
+          npx cap sync android
+          test -f app/src/main/assets/public/index.html
+
+      - name: Assemble Signed Universal Release APK
+        working-directory: mobile-android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Stage & Verify Signed APK (V1 + V2 Signature)
+        run: |
+          APK_PATH=$(find mobile-android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$APK_PATH"
+          cp "$APK_PATH" ./QuantumEdge-Android-Universal.apk
+          ls -lh ./QuantumEdge-Android-Universal.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose ./QuantumEdge-Android-Universal.apk
+
+      - name: Upload Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuantumEdge-Android-Universal-APK
+          path: ./QuantumEdge-Android-Universal.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Update Rolling latest-apk Tag & Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa latest-apk -m "Quantum Edge Universal Android APK (${GITHUB_SHA::7})"
+          git push origin refs/tags/latest-apk --force
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk ./QuantumEdge-Android-Universal.apk --clobber
+            gh release edit latest-apk \
+              --title "QUANTUM EDGE Universal Android APK (v2.0.0)" \
+              --notes "Otomatik imzalı evrensel Android kurulum paketi (Android 8.0 API 26 – Android 16 API 35 · Telefon, Katlanabilir & Tablet). Commit: ${GITHUB_SHA::7}" \
+              --latest
+          else
+            gh release create latest-apk ./QuantumEdge-Android-Universal.apk \
+              --title "QUANTUM EDGE Universal Android APK (v2.0.0)" \
+              --notes "Otomatik imzalı evrensel Android kurulum paketi (Android 8.0 API 26 – Android 16 API 35 · Telefon, Katlanabilir & Tablet). Commit: ${GITHUB_SHA::7}" \
+              --latest
+          fi

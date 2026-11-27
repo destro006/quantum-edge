@@ -13,7 +13,7 @@ import { PersonalDrawers, type PersonalDrawerTab } from "@/components/personal/P
 import { PersonalParameterModal } from "@/components/personal/PersonalParameterModal";
 import { PersonalTopBar } from "@/components/personal/PersonalTopBar";
 import { PersonalWatchlistRail } from "@/components/personal/PersonalWatchlistRail";
-import { getWsBase } from "@/lib/api";
+import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import {
   personalApi,
   type PersonalConfig,
@@ -64,6 +64,7 @@ export function PersonalWorkspaceView() {
 
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
   const [actionCollapsed, setActionCollapsed] = useState(false);
+  const [foldableSplitOpen, setFoldableSplitOpen] = useState(true);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
   const [mobileActionOpen, setMobileActionOpen] = useState(false);
   const [mobileActionFocus, setMobileActionFocus] = useState<"trade" | "ai">("trade");
@@ -178,15 +179,28 @@ export function PersonalWorkspaceView() {
     };
   }, [cfg.ai_support_enabled, refreshChart, refreshState, selectedSymbol, timeframe]);
 
-  // Scoped 60fps WebSocket tick listener
+  // Scoped 60fps WebSocket tick listener with exponential backoff & instant mobile wake reconnect
   useEffect(() => {
     let ws: WebSocket | null = null;
     let alive = true;
+    let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
       if (!alive) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
       ws = new WebSocket(getWsBase());
+      ws.onopen = () => {
+        attempt = 0;
+      };
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
@@ -211,17 +225,30 @@ export function PersonalWorkspaceView() {
         }
       };
       ws.onclose = () => {
-        if (alive) timer = setTimeout(connect, 3000);
+        if (!alive) return;
+        const waitMs = computeReconnectDelayMs(attempt++);
+        timer = setTimeout(connect, waitMs);
       };
       ws.onerror = () => ws?.close();
     };
+
+    const onNetworkOrServerChange = () => {
+      attempt = 0;
+      connect();
+      void refreshState();
+    };
+
     connect();
+    window.addEventListener("online", onNetworkOrServerChange);
+    window.addEventListener("qe:server-url-changed", onNetworkOrServerChange);
     return () => {
       alive = false;
+      window.removeEventListener("online", onNetworkOrServerChange);
+      window.removeEventListener("qe:server-url-changed", onNetworkOrServerChange);
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, []);
+  }, [refreshState]);
 
   const handleUpdateConfig = async (patch: Partial<PersonalConfig>) => {
     try {
@@ -490,6 +517,8 @@ export function PersonalWorkspaceView() {
         }}
         onToggleMobileWatchlist={() => setMobileWatchlistOpen(true)}
         onToggleMobileAction={() => setMobileActionOpen(true)}
+        foldableSplitOpen={foldableSplitOpen}
+        onToggleFoldableSplit={() => setFoldableSplitOpen((v) => !v)}
       />
 
       {/* 3-Zone Modular Trading Cockpit */}
@@ -541,12 +570,14 @@ export function PersonalWorkspaceView() {
           ordering={ordering}
           collapsed={actionCollapsed}
           mobileOpen={mobileActionOpen}
+          foldableSplitOpen={foldableSplitOpen}
           mobileInitialFocus={mobileActionFocus}
           preferredSide={mobilePreferredSide}
           levels={editableLevels}
           liveOrderGuard={state?.live_order_guard ?? null}
           onLevelsChange={setEditableLevels}
           onToggleCollapse={() => setActionCollapsed((v) => !v)}
+          onToggleFoldableSplit={() => setFoldableSplitOpen((v) => !v)}
           onCloseMobile={() => setMobileActionOpen(false)}
           onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
           onUpdateConfig={(patch) => void handleUpdateConfig(patch)}

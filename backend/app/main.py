@@ -917,6 +917,72 @@ async def get_auto_stream_status() -> dict[str, Any]:
     return auto_stream.status_summary()
 
 
+@app.get("/api/mobile/digest")
+async def get_mobile_digest() -> dict[str, Any]:
+    """Ultra-lightweight (<2KB) read-only digest for Android foreground notification polling & APK metadata."""
+    bal = await paper_broker.get_balance()
+    pro_open = await paper_broker.list_positions(status="OPEN")
+    try:
+        pers_open = await brain_service.storage.load_personal_trades(status="OPEN", limit=40)
+    except Exception:
+        pers_open = []
+
+    sigs = await list_signals(limit=25)
+    qualified = next(
+        (
+            s
+            for s in sigs
+            if s.status == "QUALIFIED" and s.can_execute and s.direction in ("BUY", "SELL")
+        ),
+        None,
+    )
+    latest_sig_payload = (
+        {
+            "id": qualified.id,
+            "symbol": qualified.symbol,
+            "style": qualified.style,
+            "direction": qualified.direction,
+            "confidence": int(qualified.confidence),
+            "entry_price": round((float(qualified.entry_low) + float(qualified.entry_high)) / 2.0, 5),
+            "sl": float(qualified.stop_loss),
+            "tp1": float(qualified.tp1),
+            "tp2": float(qualified.tp2),
+            "created_at": qualified.created_at,
+        }
+        if qualified
+        else None
+    )
+
+    sim_rep = signal_learner.build_report()
+    recent_closed = (sim_rep.get("recent_closed") or [None])[0]
+    latest_trade_event = (
+        {
+            "id": str(recent_closed["id"]),
+            "symbol": str(recent_closed["symbol"]),
+            "direction": str(recent_closed["direction"]),
+            "status": str(recent_closed.get("exit_reason") or "CLOSED"),
+            "pnl_usd": round(float(recent_closed.get("net_pnl_usd", 0.0)), 2),
+            "pnl_r": round(float(recent_closed.get("pnl_r", 0.0)), 2),
+            "closed_at": str(recent_closed.get("closed_at") or ""),
+        }
+        if isinstance(recent_closed, dict) and recent_closed.get("id")
+        else None
+    )
+
+    return {
+        "ok": True,
+        "ts": int(datetime.now(timezone.utc).timestamp()),
+        "equity": round(float(bal.get("equity", 100000.0)), 2),
+        "daily_pnl": round(float(bal.get("daily_pnl", 0.0)), 2),
+        "open_count": len(pro_open) + len(pers_open),
+        "pro_open_count": len(pro_open),
+        "personal_open_count": len(pers_open),
+        "latest_qualified_signal": latest_sig_payload,
+        "latest_trade_event": latest_trade_event,
+        "apk_download_url": "https://github.com/destro006/quantum-edge/releases/download/latest-apk/QuantumEdge-Android-Universal.apk",
+    }
+
+
 @app.websocket("/ws/stream")
 async def websocket_stream(ws: WebSocket) -> None:
     await ws_hub.connect(ws)

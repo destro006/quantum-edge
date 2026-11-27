@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Gem, ShieldAlert, ShieldCheck, Sparkles, Target, Wifi, WifiOff, Zap } from "lucide-react";
+import { ChevronDown, Download, Gem, ShieldAlert, ShieldCheck, Smartphone, Sparkles, Target, Wifi, WifiOff, Zap } from "lucide-react";
+import { openMobileAppSettings, verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -51,6 +52,7 @@ export function TopBar() {
 
   const toggleKillSwitch = () => {
     if (!guardrails) return;
+    if (!verifySecurityPinIfEnabled("Acil Durdur (Kill Switch)")) return;
     void updateGuardrails({ ...guardrails, kill_switch_active: !killSwitch });
   };
 
@@ -260,6 +262,24 @@ export function TopBar() {
               </>
             )}
           </div>
+
+          <Link
+            href="/indir"
+            title="Android APK İndir & QR Kurulum"
+            className="hidden lg:inline-flex h-7 px-2 rounded bg-elevated hover:bg-hairline border border-hairline text-[11px] font-medium text-ink items-center gap-1 shrink-0 whitespace-nowrap"
+          >
+            <Download className="w-3 h-3 text-gold shrink-0" />
+            <span>APK</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => openMobileAppSettings()}
+            title="Mobil & Sunucu Ayarları"
+            className="h-7 px-2 rounded bg-elevated hover:bg-hairline border border-hairline text-[11px] font-medium text-muted hover:text-ink inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+          >
+            <Smartphone className="w-3 h-3 text-gold shrink-0" />
+          </button>
 
           <button
             type="button"

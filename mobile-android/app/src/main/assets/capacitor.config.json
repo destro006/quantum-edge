@@ -1,0 +1,16 @@
+{
+	"appId": "com.quantumedge.terminal",
+	"appName": "Quantum Edge",
+	"webDir": "../frontend/out",
+	"android": {
+		"path": ".",
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false,
+		"backgroundColor": "#080B0F"
+	},
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	}
+}

@@ -67,12 +67,14 @@ export function PersonalActionDock({
   ordering,
   collapsed,
   mobileOpen,
+  foldableSplitOpen = true,
   mobileInitialFocus = "trade",
   preferredSide = null,
   levels,
   liveOrderGuard,
   onLevelsChange,
   onToggleCollapse,
+  onToggleFoldableSplit,
   onCloseMobile,
   onQuickOrder,
   onUpdateConfig,
@@ -84,6 +86,7 @@ export function PersonalActionDock({
   ordering: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
+  foldableSplitOpen?: boolean;
   mobileInitialFocus?: "trade" | "ai";
   preferredSide?: "BUY" | "SELL" | null;
   levels: EditableOrderLevels | null;
@@ -94,6 +97,7 @@ export function PersonalActionDock({
   } | null;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
   onToggleCollapse: () => void;
+  onToggleFoldableSplit?: () => void;
   onCloseMobile: () => void;
   onQuickOrder: (
     direction: "BUY" | "SELL",
@@ -593,6 +597,29 @@ export function PersonalActionDock({
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
+          </div>
+          {renderDockContent()}
+        </aside>
+      )}
+
+      {/* Foldable / Unfolded Split 2-Pane Right Dock (600px–1023px) */}
+      {foldableSplitOpen && (
+        <aside
+          data-testid="personal-foldable-action-pane"
+          className="hidden min-[600px]:flex lg:hidden w-[276px] shrink-0 bg-[#0B0F17] border-l border-[#1E2636] flex-col min-h-0"
+        >
+          <div className="h-9 px-2.5 border-b border-[#1E2636] flex items-center justify-between shrink-0">
+            <span className="text-[11px] font-semibold text-gold truncate">{symbol} · 2-Panel Kokpit</span>
+            {onToggleFoldableSplit && (
+              <button
+                type="button"
+                onClick={onToggleFoldableSplit}
+                title="Bölünmüş Paneli Gizle"
+                className="w-6 h-6 rounded hover:bg-[#151C26] text-muted hover:text-ink flex items-center justify-center"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           {renderDockContent()}
         </aside>

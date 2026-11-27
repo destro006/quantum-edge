@@ -322,9 +322,10 @@ export function PersonalWatchlistRail({
             <div className="flex items-start gap-1.5">
               {/* Left Grip Handle */}
               <span
+                data-grip-handle="true"
                 data-testid={`watchlist-grip-${inst.symbol}`}
                 title="Sürükleyerek sırala"
-                className="pt-0.5 text-muted/50 group-hover:text-gold cursor-grab active:cursor-grabbing shrink-0"
+                className="pt-0.5 text-muted/60 group-hover:text-gold cursor-grab active:cursor-grabbing shrink-0 touch-none"
               >
                 <GripVertical className="w-3.5 h-3.5" />
               </span>
@@ -351,7 +352,11 @@ export function PersonalWatchlistRail({
                     {/* Compact Up/Down Micro-Controls for Touch/Hover */}
                     <div
                       data-no-drag="true"
-                      className="hidden sm:flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ml-0.5"
+                      className={
+                        isMobileDrawer
+                          ? "flex items-center ml-0.5"
+                          : "hidden sm:flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ml-0.5"
+                      }
                     >
                       <button
                         type="button"
