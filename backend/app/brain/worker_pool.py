@@ -128,9 +128,9 @@ def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
             "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
         }
 
-    X = np.array(rows_x, dtype=float)
+    X = np.nan_to_num(np.array(rows_x, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
     y = np.array(rows_y, dtype=int)
-    w = np.array(rows_w, dtype=float)
+    w = np.nan_to_num(np.array(rows_w, dtype=float), nan=1.0, posinf=1.0, neginf=1.0)
     stds = np.std(X, axis=0)
     active_indices = [idx for idx, s in enumerate(stds) if float(s) >= 1e-9]
     dropped_features = [FEATURE_NAMES[idx] for idx, s in enumerate(stds) if float(s) < 1e-9]

@@ -174,8 +174,14 @@ class ConfluenceScorer:
 
         effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
         block_reason: str | None = None
+        feed_source_u = str(getattr(tick, "source", "") or "").upper()
+        feed_locked = bool(
+            tick.status in ("DELAYED", "DISCONNECTED", "STALE")
+            or "YEDEK" in feed_source_u
+            or "YFINANCE" in feed_source_u
+        )
 
-        # Unified Veto Propagation & Pillar Penalty Sync (NO Green 91 Risk bar under Fee/Spread/Quarantine veto)
+        # Unified Veto Propagation & Pillar Penalty Sync (NO Green 91 Risk bar under Fee/Spread/Quarantine/Unverified/Feed-Lock veto)
         if cost_bd.veto_fee_erosion or cost_to_tp1_pct > 15.0 or analyzer_veto_type == "FEE_EROSION":
             eff_direction = "NEUTRAL"
             rr_component = min(rr_component, 18.0)
@@ -190,6 +196,14 @@ class ConfluenceScorer:
             eff_direction = "NEUTRAL"
             rr_component = min(rr_component, 18.0)
             block_reason = f"{spec.symbol} KARANTİNA altında — düşük 126G Walk-Forward beklentisi nedeniyle engellendi"
+        elif pair_tier == "UNVERIFIED":
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 18.0)
+            block_reason = f"{spec.symbol} DOĞRULAMA BEKLİYOR (KİLİTLİ) — Walk-Forward tamamlanmadan yürütme kapalı"
+        elif feed_locked:
+            eff_direction = "NEUTRAL"
+            rr_component = min(rr_component, 18.0)
+            block_reason = f"{spec.symbol} VERİ KİLİTLİ ({tick.status}) — canlı spot akış olmadan yürütme kapalı"
         elif analyzer_veto_type == "RSI_EXHAUSTION":
             eff_direction = "NEUTRAL"
             tech_score = min(tech_score, 42.0)
@@ -261,7 +275,8 @@ class ConfluenceScorer:
             status == "QUALIFIED"
             and eff_direction in ("BUY", "SELL")
             and block_reason is None
-            and pair_tier != "QUARANTINED"
+            and pair_tier not in ("QUARANTINED", "UNVERIFIED")
+            and not feed_locked
         )
         is_a_plus = bool(
             can_execute
@@ -358,7 +373,7 @@ class ConfluenceScorer:
             broker_leverage_ratio=broker_ratio,
             ml_win_prob=round(float(ml_win_prob if ml_win_prob is not None else 55.0), 1),
             active_regime=active_regime,
-            pair_tier=pair_tier if pair_tier in ("FOCUS", "ACTIVE", "QUARANTINED") else "ACTIVE",  # type: ignore[arg-type]
+            pair_tier=pair_tier if pair_tier in ("FOCUS", "ACTIVE", "QUARANTINED", "UNVERIFIED") else "UNVERIFIED",  # type: ignore[arg-type]
             cost_to_tp1_pct=cost_to_tp1_pct,
             killzone_label=killzone.label_tr,
             is_a_plus=is_a_plus,

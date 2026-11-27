@@ -169,6 +169,15 @@ export function PersonalActionDock({
 
         {tradeCardOpen && (
           <div className="p-3 pt-2 border-t border-[#1A2230] space-y-2.5 text-xs">
+            {signalData?.is_quarantined && (
+              <div
+                data-testid="dock-quarantine-badge"
+                className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/40 text-amber-200 text-[11px] flex items-center justify-between gap-2"
+              >
+                <span className="font-semibold">🛡️ Karantina Koruması</span>
+                <span className="text-[10px] text-amber-300/80">Pro WF negatif</span>
+              </div>
+            )}
             {/* 1-Click AL / SAT Buttons */}
             <div className="grid grid-cols-2 gap-2">
               <button

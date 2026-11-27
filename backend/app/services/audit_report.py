@@ -151,7 +151,7 @@ def generate_performance_report_text() -> str:
         "    - `MetaLabelingFilter` ağırlıkları: `REAL_LIVE 3.0x`, `PAPER_LIVE_FORWARD 2.0x`,",
         "      `SHADOW_LIVE 1.2x`, `HISTORICAL_REPLAY 0.5x` (üstel zaman sönümlemeli).",
         "    - `ForwardTestScorecard` yalnızca `PAPER_LIVE_FORWARD` ve `REAL_LIVE` işlemlerini sayar.",
-        "    - 2 Aşamalı Gölge Terfi Kapısı: Çoklu-rejim Walk-Forward geçişi + en az 8 canlı tik örneklemi.",
+        "    - 2 Aşamalı Gölge Terfi Kapısı: Çoklu-rejim Walk-Forward geçişi + en az 15 canlı gölge işlem + 6 saat.",
         "  • Kalıcı Disk Sertleştirme (`storage.py` & `fly.toml`):",
         "    - `PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=10000; foreign_keys=ON;`",
         "    - 6 saatlik `PRAGMA wal_checkpoint(TRUNCATE)` + 7 günlük atomik JSON snapshot rotasyonu,",
@@ -172,35 +172,86 @@ def generate_performance_report_text() -> str:
         f"{'Tarayıcı Çizim & Bellek Tamponu':<38s} | {'setData() / Sınırsız':<24s} | {'series.update() 60FPS / 60-120'}",
         f"{'DB Yazım & Yedekleme Güvenliği':<38s} | {'Geçici / Yedeksiz':<24s} | {storage['last_save_ms']:>5.2f} ms + 6s WAL + 7G Yedek",
         f"{'Sıfırlanma / Veri Kaybı Testi':<38s} | {'Her dağıtımda v1 reset':<24s} | {'SIFIR KAYIP (v' + str(b_state['brain_version']) + ' korundu)'}",
-        "",
-        "5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)",
-        "------------------------------------------------------------------------------------------",
-        f"  • Tarihsel Kasa & WF Kapsamı   : {vault.get('symbols_cached', 0)} parite | {vault.get('total_bars', 0)} mum | Kasa Kapsamı: {vault_span_days:.1f} gün | 15m Walk-Forward: {eval_15m_days:.1f} gün",
-        f"  • Maliyet Profili              : Kripto %{cm_set.get('crypto_roundtrip_fee_pct', 0.08)} komisyon + %{cm_set.get('crypto_slippage_pct', 0.025)} kayma | Altın ${cm_set.get('gold_spread_usd', 0.35)} | FX {cm_set.get('fx_spread_pips', 1.1)} pip",
-        f"  • 30–90G Walk-Forward (Brüt)   : Net Kâr {wf.get('pre_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_pre_fee_pf', 0.0):.2f}",
-        f"  • 30–90G Walk-Forward (Net)    : Net Kâr {wf.get('post_fee_net_profit_pct', 0.0):+.2f}% | Ort. PF {wf.get('avg_post_fee_pf', 0.0):.2f} | Maliyet Yükü: -{wf.get('total_cost_drag_pct', 0.0):.2f}%",
-        f"  • Çoklu Rejim Geçişi           : {wf.get('multi_regime_passed_pairs', 0)} / {wf.get('pairs_evaluated', 0)} parite | %15 Veto Kalkanı: {wf.get('fee_vetoed_trades', 0)} işlem elendi",
-        f"  • 3G Hızlı Kör Smoke Testi     : Net Kâr {before_net:+.2f}% -> {after_net:+.2f}% | WR %{before_wr:.1f} -> %{after_wr:.1f} | Ort. PF {avg_pf:.2f} | Net ROE {after_roe:+.1f}% ({avg_lev:.1f}x)",
-        "",
-        f"  {'Parite':<11s} | {'Brüt %':>8s} | {'Net %':>8s} | {'WR %':>6s} | {'Net PF':>6s} | {'Ort.R:R':>7s} | {'MaksDD%':>7s} | {'Durum'}",
-        "  " + "-" * 86,
     ]
+    parity_rows = market_feed.parity_snapshot("15m")
+    parity_map = {pr["symbol"]: pr for pr in parity_rows}
+
+    focus_fp = wf.get("focus_portfolio") or {}
+    if focus_fp and focus_fp.get("symbols"):
+        fp_syms = list(focus_fp.get("symbols", []))
+        fp_net = float(focus_fp.get("post_fee_net_profit_pct", 0.0))
+        fp_pre = float(focus_fp.get("pre_fee_net_profit_pct", 0.0))
+        fp_pf = float(focus_fp.get("avg_post_fee_pf", 0.0))
+        fp_dd = float(focus_fp.get("max_drawdown_pct", 0.0))
+        fp_trades = int(focus_fp.get("trades", 0))
+    else:
+        fp_syms = sorted(focus_pairs)
+        f_rows = [wf_pairs_map[s] for s in fp_syms if s in wf_pairs_map and int(wf_pairs_map[s].get("trades", 0)) > 0]
+        fp_net = round(sum(float(r.get("post_fee_net_pct", 0.0)) for r in f_rows), 2)
+        fp_pre = round(sum(float(r.get("pre_fee_net_pct", 0.0)) for r in f_rows), 2)
+        fp_pf = round(sum(float(r.get("profit_factor", 0.0)) for r in f_rows) / max(len(f_rows), 1), 2) if f_rows else 0.0
+        fp_dd = round(max((float(r.get("max_drawdown_pct", 0.0)) for r in f_rows), default=0.0), 2)
+        fp_trades = sum(int(r.get("trades", 0)) for r in f_rows)
+
+    focus_port_label = ", ".join(fp_syms) if fp_syms else "Henüz Nitelikli Odak Parite Yok"
+
+    lines.extend(
+        [
+            "",
+            "5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)",
+            "------------------------------------------------------------------------------------------",
+            f"  • Tarihsel Kasa & WF Kapsamı   : {vault.get('symbols_cached', 0)} parite | {vault.get('total_bars', 0)} mum | Kasa Kapsamı: {vault_span_days:.1f} gün | 15m Walk-Forward: {eval_15m_days:.1f} gün",
+            f"  • Maliyet Profili              : Kripto %{cm_set.get('crypto_roundtrip_fee_pct', 0.08)} komisyon + %{cm_set.get('crypto_slippage_pct', 0.025)} kayma | Altın ${cm_set.get('gold_spread_usd', 0.35)} | FX {cm_set.get('fx_spread_pips', 1.1)} pip",
+            f"  • İşleme Açık Odak Portföy (Aktif Bot Kârı) [{focus_port_label}]: Net Kâr {fp_net:+.2f}% (Brüt {fp_pre:+.2f}%) | Ort. PF {fp_pf:.2f} | Maks. DD %{fp_dd:.2f} | {fp_trades} işlem",
+            f"  • 17 Parite Ham Evren (Karantinalar Dahil) : Brüt {wf.get('pre_fee_net_profit_pct', 0.0):+.2f}% (PF {wf.get('avg_pre_fee_pf', 0.0):.2f}) | Net {wf.get('post_fee_net_profit_pct', 0.0):+.2f}% (PF {wf.get('avg_post_fee_pf', 0.0):.2f}) | Maliyet: -{wf.get('total_cost_drag_pct', 0.0):.2f}%",
+            f"  • Çoklu Rejim Geçişi           : {wf.get('multi_regime_passed_pairs', 0)} / {wf.get('pairs_evaluated', 0)} parite | %15 Veto Kalkanı: {wf.get('fee_vetoed_trades', 0)} işlem elendi",
+            f"  • 3G Hızlı Kör Smoke Testi     : Net Kâr {before_net:+.2f}% -> {after_net:+.2f}% | WR %{before_wr:.1f} -> %{after_wr:.1f} | Ort. PF {avg_pf:.2f} | Net ROE {after_roe:+.1f}% ({avg_lev:.1f}x)",
+            "",
+            f"  {'Parite':<11s} | {'Brüt %':>8s} | {'Net %':>8s} | {'WR %':>6s} | {'Net PF':>6s} | {'Ort.R:R':>7s} | {'MaksDD%':>7s} | {'Durum'}",
+            "  " + "-" * 86,
+        ]
+    )
 
     for sym in INSTRUMENTS:
         wf_row = wf_pairs_map.get(sym, {})
         lb_row = leaderboard.get(sym, {})
-        gross_pct = float(wf_row.get("pre_fee_net_pct", lb_row.get("pre_fee_net_pct", 0.0)))
-        net_pct = float(wf_row.get("post_fee_net_pct", lb_row.get("post_fee_net_pct", 0.0)))
-        wr_pct = float(wf_row.get("win_rate_pct", lb_row.get("win_rate_pct", 0.0)))
-        pf_val = float(wf_row.get("profit_factor", lb_row.get("post_fee_pf", 0.0)))
-        rr_val = float(wf_row.get("avg_rr", lb_row.get("avg_rr", 0.0)))
-        dd_val = float(wf_row.get("max_drawdown_pct", lb_row.get("max_drawdown_pct", 0.0)))
-        if sym in focus_pairs or lb_row.get("tier") == "FOCUS":
-            tier_str = "ODAK PARİTE"
-        elif sym in quarantined_pairs or lb_row.get("tier") == "QUARANTINED":
-            tier_str = "KARANTİNA"
+        wf_trades = int(wf_row.get("trades", 0)) if wf_row else 0
+        if wf_trades > 0:
+            gross_pct = float(wf_row.get("pre_fee_net_pct", 0.0))
+            net_pct = float(wf_row.get("post_fee_net_pct", 0.0))
+            wr_pct = float(wf_row.get("win_rate_pct", 0.0))
+            pf_val = float(wf_row.get("profit_factor", 0.0))
+            rr_val = float(wf_row.get("avg_rr", 0.0))
+            dd_val = float(wf_row.get("max_drawdown_pct", 0.0))
         else:
-            tier_str = "AKTİF"
+            gross_pct = 0.0
+            net_pct = 0.0
+            wr_pct = 0.0
+            pf_val = 0.0
+            rr_val = 0.0
+            dd_val = 0.0
+
+        pr = parity_map.get(sym, {})
+        feed_locked = bool(
+            pr
+            and (
+                pr.get("status") in ("DISCONNECTED", "DELAYED", "STALE")
+                or pr.get("is_fallback")
+                or pr.get("scalp_locked")
+            )
+        )
+        lb_tier = str(lb_row.get("tier", "UNVERIFIED"))
+
+        if wf_trades == 0 and lb_tier != "QUARANTINED":
+            tier_str = "DOĞRULAMA BEKLİYOR (KİLİTLİ)"
+        elif sym in focus_pairs or lb_tier == "FOCUS":
+            tier_str = "ODAK (VERİ KİLİTLİ)" if feed_locked else "ODAK PARİTE"
+        elif sym in quarantined_pairs or lb_tier == "QUARANTINED":
+            tier_str = "KARANTİNA"
+        elif lb_tier == "UNVERIFIED":
+            tier_str = "DOĞRULAMA BEKLİYOR (KİLİTLİ)"
+        else:
+            tier_str = "AKTİF (VERİ KİLİTLİ)" if feed_locked else "AKTİF"
         lines.append(
             f"  {sym:<11s} | {gross_pct:+7.2f}% | {net_pct:+7.2f}% | {wr_pct:5.1f}% | {pf_val:6.2f} | 1:{rr_val:4.2f} | {dd_val:6.2f}% | {tier_str}"
         )
@@ -236,7 +287,6 @@ def generate_performance_report_text() -> str:
             "  " + "-" * 116,
         ]
     )
-    parity_rows = market_feed.parity_snapshot("15m")
     for pr in parity_rows:
         dec = int(pr.get("decimals", 2))
         px_str = f"{float(pr.get('price', 0.0)):.{dec}f}" if pr.get("price") else "—"

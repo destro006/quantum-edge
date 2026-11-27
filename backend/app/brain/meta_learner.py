@@ -349,9 +349,9 @@ class MetaLabelingFilter:
             return {"kind": self.model_kind, "samples": self.trained_samples}
 
         now_ts = time.time()
-        X = np.array([self._to_vector(r) for r in valid], dtype=float)
+        X = np.nan_to_num(np.array([self._to_vector(r) for r in valid], dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
         y = np.array([int(r.get("outcome", 1 if float(r.get("pnl_r", 0.0)) > 0 else 0)) for r in valid], dtype=int)
-        w = np.array([compute_lesson_weight(r, now_ts=now_ts) for r in valid], dtype=float)
+        w = np.nan_to_num(np.array([compute_lesson_weight(r, now_ts=now_ts) for r in valid], dtype=float), nan=1.0, posinf=1.0, neginf=1.0)
         stds = np.std(X, axis=0)
         from app.brain.worker_pool import FEATURE_NAMES
         active_indices = [idx for idx, s in enumerate(stds) if float(s) >= 1e-9]
@@ -386,7 +386,7 @@ class MetaLabelingFilter:
 
     def predict_prob(self, features: dict[str, Any]) -> float:
         """Predict 0-100 win probability quickly without blocking."""
-        vec = np.array([self._to_vector(features)], dtype=float)
+        vec = np.nan_to_num(np.array([self._to_vector(features)], dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
         if self._model is not None:
             try:
                 vec_active = vec[:, self.active_indices] if self.active_indices else vec
@@ -673,7 +673,7 @@ class QuantumMetaLearner:
             remaining_after_purge = await self.storage.count_total_lessons()
             should_seed = (
                 purged_cnt > 0
-                or (remaining_after_purge == 0 and self.total_lessons == 0)
+                or (remaining_after_purge < 50 and self.total_lessons < 50)
             )
             if should_seed:
                 await self._seed_lessons_from_live_candles()
@@ -699,7 +699,7 @@ class QuantumMetaLearner:
                 await self._seed_lessons_from_live_candles()
 
         self.lessons_cache = await self.storage.load_lessons(limit=2000)
-        if not self.lessons_cache and self.total_lessons == 0:
+        if len(self.lessons_cache) < 50 and self.total_lessons < 50:
             await self._seed_lessons_from_live_candles()
             self.lessons_cache = await self.storage.load_lessons(limit=2000)
         db_lessons_total = await self.storage.count_total_lessons()
@@ -1117,7 +1117,7 @@ class QuantumMetaLearner:
         avg_mfe_loss = round(sum(float(r.get("mfe_r", 0.0)) for r in losses) / max(len(losses), 1), 2)
         summary_local = (
             f"Son {len(recent)} ders analizi: {len(wins)} kârlı / {len(losses)} zararlı işlem. "
-            f"Zararlı işlemlerde ort. MFE +{avg_mfe_loss:.2f}R; erken başabaş (+0.8R) ve Bayezyen SL/TP optimizasyonu aktif."
+            f"Zararlı işlemlerde ort. MFE +{avg_mfe_loss:.2f}R; (+1.35R başabaş / 2.2x ATR iz süren stop) ve Bayezyen SL/TP optimizasyonu aktif."
         )
         if settings.groq_api_key:
             try:
@@ -1371,6 +1371,20 @@ class QuantumMetaLearner:
 
                 self.wf_pair_metrics = wf_map
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                focus_syms = list(self.pruner.focus_set)
+                focus_rows = [wf_map[s] for s in focus_syms if s in wf_map and int(wf_map[s].get("trades", 0)) > 0]
+                focus_portfolio = {
+                    "symbols": focus_syms,
+                    "trades": sum(int(r.get("trades", 0)) for r in focus_rows),
+                    "pre_fee_net_profit_pct": round(sum(float(r.get("pre_fee_net_pct", 0.0)) for r in focus_rows), 2),
+                    "post_fee_net_profit_pct": round(sum(float(r.get("post_fee_net_pct", 0.0)) for r in focus_rows), 2),
+                    "avg_post_fee_pf": round(
+                        sum(float(r.get("profit_factor", 0.0)) for r in focus_rows) / max(len(focus_rows), 1), 2
+                    )
+                    if focus_rows
+                    else 0.0,
+                    "max_drawdown_pct": round(max((float(r.get("max_drawdown_pct", 0.0)) for r in focus_rows), default=0.0), 2),
+                }
                 v_sum = await asyncio.to_thread(candle_vault.refresh_summary_sync)
                 vault_span = float(v_sum.get("vault_span_days", v_sum.get("coverage_days", 0.0)))
                 eval_15m = round(max(pair_eval_days), 1) if pair_eval_days else float(v_sum.get("evaluated_15m_days", 0.0))
@@ -1390,6 +1404,7 @@ class QuantumMetaLearner:
                     "avg_pre_fee_pf": round(sum(pre_pfs) / max(len(pre_pfs), 1), 2) if pre_pfs else 0.0,
                     "avg_post_fee_pf": round(sum(post_pfs) / max(len(post_pfs), 1), 2) if post_pfs else 0.0,
                     "fee_vetoed_trades": vetoed_sum,
+                    "focus_portfolio": focus_portfolio,
                     "pairs": sorted(pair_rows, key=lambda x: x["post_fee_net_pct"], reverse=True),
                 }
                 self.last_saved_at = await self.storage.save_brain_state(

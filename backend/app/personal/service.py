@@ -822,6 +822,8 @@ class PersonalWorkspaceService:
         closed_trades = [t for t in trades if t.get("status") == "CLOSED"]
         latest_test = await st.load_latest_personal_test_run()
 
+        from app.brain.meta_learner import brain_service
+
         available_instruments = []
         ticks = {t.symbol: t for t in market_feed.latest_ticks()}
         for sym in cfg["enabled_pairs"]:
@@ -856,6 +858,8 @@ class PersonalWorkspaceService:
                     "status": tk.status if tk else "DISCONNECTED",
                     "trend_bias": trend_bias,
                     "latest_rsi": latest_rsi,
+                    "is_quarantined": bool(brain_service.pruner.is_quarantined(spec.symbol)),
+                    "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
                 }
             )
         all_pairs = [
@@ -1020,11 +1024,15 @@ class PersonalWorkspaceService:
             else None
         )
 
+        from app.brain.meta_learner import brain_service
+
         return {
             "symbol": spec.symbol,
             "display_name": spec.display_name,
             "timeframe": tf,
             "decimals": spec.decimals,
+            "is_quarantined": bool(brain_service.pruner.is_quarantined(spec.symbol)),
+            "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
             "tick": tick.model_dump(),
             "candles": bars[-260:],
             "overlays": overlays,

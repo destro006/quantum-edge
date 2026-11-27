@@ -4,7 +4,7 @@ QUANTUM EDGE — TAM SİSTEM TEŞHİS, KÂR OPTİMİZASYONU VE DÜZELTME RAPORU
 
 1. GENEL SİSTEM SAĞLIK ÖZETİ
 --------------------------------------------------------------------------------
-Tarih / Saat            : 2026-11-27 04:09:59 TRT (UTC+3) | 2026-11-27 01:09:59 UTC
+Tarih / Saat            : 2026-11-27 04:52:17 TRT (UTC+3) | 2026-11-27 01:52:17 UTC
 Test Edilen Modüller    : Canlı Veri Akışı, Trend Kilidi & Geçerlilik Kalkanı,
                           3 Günlük Kör Tekrar, Kaldıraç/Risk Motoru, Kalıcı AI Beyni,
                           Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon
@@ -14,23 +14,23 @@ Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
 
 2. CANLI VERİ & TRADINGVIEW EŞLEŞME TESTİ
 --------------------------------------------------------------------------------
-  BTC/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  ETH/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  SOL/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  XAUUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  XAGUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  EURUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  GBPUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  USDJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  GBPJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  AUDUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  USDCAD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  EURJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  NAS100     | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
-  US30       | Kaynak: YFINANCE       | Fiyat: 0.0          | Yaş: —        | Geçmiş: Eksik | Durum: DISCONNECTED
+  BTC/USDT   | Kaynak: BINANCE WS     | Fiyat: 60614.98     | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  ETH/USDT   | Kaynak: BINANCE WS     | Fiyat: 1698.2       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  SOL/USDT   | Kaynak: BINANCE WS     | Fiyat: 71.4         | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 555.67       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.9471       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.0567       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  XAUUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 3578.81      | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  XAGUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 42.19055     | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  EURUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.09683      | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  GBPUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.3109950000000001 | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  USDJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 159.22899999999998 | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  GBPJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 208.748      | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  AUDUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.6648499999999999 | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  USDCAD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.42429      | Yaş: 0.8sn    | Geçmiş: Hazır | Durum: LIVE
+  EURJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 174.6475     | Yaş: 0.7sn    | Geçmiş: Hazır | Durum: LIVE
+  NAS100     | Kaynak: YEDEK VERİ (GECİKMELİ) | Fiyat: 26046.896    | Yaş: 99378.5sn | Geçmiş: Hazır | Durum: DELAYED
+  US30       | Kaynak: YEDEK VERİ (GECİKMELİ) | Fiyat: 50182.95     | Yaş: 102000.5sn | Geçmiş: Hazır | Durum: DELAYED
   * Not: Binance US/Global WS ile kripto anlık (<1sn), Yahoo Finance ile Forex canlı;
     ABD tatili / piyasa kapalı saatlerinde CME vadeli metaller/endeksler dürüstçe STALE/DELAYED raporlanır.
 
@@ -62,11 +62,28 @@ Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
 
 5. ÖNCESİ vs. SONRASI KÂR & PERFORMANS KARŞILAŞTIRMASI (3 GÜNLÜK KÖR TEST)
 --------------------------------------------------------------------------------
-  Baz Başarı Oranı : %42.9  --->  Yeni Başarı Oranı : %0.0
-  Baz Net Kâr      : -11.07% --->  Yeni Net Kâr      : +0.00%
-  Baz Net ROE      : -17.7% --->  Yeni Net ROE      : +0.0% (Ort. 5.0x Kaldıraç)
+  Baz Başarı Oranı : %41.3  --->  Yeni Başarı Oranı : %42.9
+  Baz Net Kâr      : -1.34% --->  Yeni Net Kâr      : +3.11%
+  Baz Net ROE      : -17.7% --->  Yeni Net ROE      : +44.0% (Ort. 5.0x Kaldıraç)
 
   Parite Bazlı Detay (Önce -> Sonra):
+    BTC/USDT   | İşlem:  3-> 3 | WR: %100.0->%100.0 | Net:  +0.37%-> +0.37% | PF: 7.40->7.40 | ROE:   +2.3%
+    ETH/USDT   | İşlem:  6-> 6 | WR: % 50.0->% 50.0 | Net:  -0.09%-> -0.09% | PF: 0.94->0.94 | ROE:   -1.6%
+    SOL/USDT   | İşlem:  3-> 3 | WR: % 33.3->% 33.3 | Net:  +0.70%-> +0.70% | PF: 2.12->2.12 | ROE:   +5.8%
+    BNB/USDT   | İşlem:  3-> 3 | WR: % 33.3->% 33.3 | Net:  -0.09%-> -0.09% | PF: 0.32->0.32 | ROE:   -0.6%
+    XRP/USDT   | İşlem:  3-> 3 | WR: % 33.3->% 33.3 | Net:  +0.44%-> +0.44% | PF: 1.65->1.65 | ROE:   +6.2%
+    DOGE/USDT  | İşlem:  5-> 5 | WR: % 40.0->% 40.0 | Net:  +0.13%-> +0.43% | PF: 1.10->1.33 | ROE:   +2.6%
+    XAUUSD     | İşlem:  4-> 4 | WR: % 25.0->% 25.0 | Net:  +0.64%-> +0.64% | PF: 2.12->2.12 | ROE:   +2.2%
+    XAGUSD     | İşlem:  6-> 5 | WR: % 50.0->% 60.0 | Net:  +1.41%-> +3.05% | PF: 1.85->3.81 | ROE:  +14.9%
+    EURUSD     | İşlem: 13->13 | WR: % 53.8->% 53.8 | Net:  -1.39%-> -1.39% | PF: 0.38->0.38 | ROE:   -1.5%
+    GBPUSD     | İşlem: 10->10 | WR: % 40.0->% 40.0 | Net:  -1.12%-> -1.12% | PF: 0.26->0.26 | ROE:   -1.2%
+    USDJPY     | İşlem: 11->11 | WR: % 45.5->% 45.5 | Net:  -0.58%-> -0.58% | PF: 0.68->0.68 | ROE:   -0.6%
+    GBPJPY     | İşlem: 14->13 | WR: % 14.3->% 23.1 | Net:  -1.96%-> -1.47% | PF: 0.41->0.54 | ROE:   -1.6%
+    AUDUSD     | İşlem:  8-> 7 | WR: % 25.0->% 14.3 | Net:  -0.06%-> +0.10% | PF: 0.96->1.08 | ROE:   +0.1%
+    USDCAD     | İşlem: 11->11 | WR: % 36.4->% 36.4 | Net:  -0.73%-> -0.66% | PF: 0.64->0.67 | ROE:   -0.7%
+    EURJPY     | İşlem: 14->12 | WR: % 28.6->% 33.3 | Net:  -1.99%-> -1.40% | PF: 0.22->0.28 | ROE:   -1.6%
+    NAS100     | İşlem:  5-> 4 | WR: % 60.0->% 75.0 | Net:  +2.13%-> +3.33% | PF: 3.05->7.33 | ROE:  +17.3%
+    US30       | İşlem:  3-> 3 | WR: % 33.3->% 33.3 | Net:  +0.85%-> +0.85% | PF: 2.57->2.57 | ROE:   +2.0%
 
 6. KALAN UYARILAR VEYA CANLIYA GEÇİŞ ÖNERİLERİ
 --------------------------------------------------------------------------------

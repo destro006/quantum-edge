@@ -618,7 +618,7 @@ class BrainStorage:
             "backend_type": self.backend_type,
             "is_persistent": self.is_persistent,
             "status_label_tr": self.status_label_tr,
-            "db_target": "PostgreSQL (DATABASE_URL)" if self._pool is not None else self._sqlite_path,
+            "db_target": "PostgreSQL (DATABASE_URL)" if self._pool is not None else (self._sqlite_path or self._effective_sqlite_path()),
             "last_save_ms": round(self.last_save_ms, 2),
             "last_error": self.last_error,
             "last_backup_at": self.last_backup_at,

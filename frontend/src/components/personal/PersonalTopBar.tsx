@@ -44,6 +44,7 @@ export function PersonalTopBar({
   spreadPips,
   decimals,
   activeIndicatorCount,
+  isQuarantined = false,
   onSelectSymbol,
   onSelectTimeframe,
   onTogglePair,
@@ -63,6 +64,7 @@ export function PersonalTopBar({
   spreadPips?: number;
   decimals: number;
   activeIndicatorCount: number;
+  isQuarantined?: boolean;
   onSelectSymbol: (sym: string) => void;
   onSelectTimeframe: (tf: string) => void;
   onTogglePair: (sym: string) => void;
@@ -210,6 +212,14 @@ export function PersonalTopBar({
             {spreadPips !== undefined && (
               <span className="hidden xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#080B0F] border border-[#1E2636] text-muted">
                 Spread {spreadPips.toFixed(1)}p
+              </span>
+            )}
+            {isQuarantined && (
+              <span
+                data-testid="topbar-quarantine-badge"
+                className="hidden sm:inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-300 font-sans font-semibold whitespace-nowrap"
+              >
+                🛡️ Karantina Koruması
               </span>
             )}
           </div>

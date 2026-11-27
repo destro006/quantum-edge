@@ -191,7 +191,7 @@ export interface SignalRecord {
   broker_leverage_ratio?: string;
   ml_win_prob?: number;
   active_regime?: string;
-  pair_tier?: "FOCUS" | "ACTIVE" | "QUARANTINED";
+  pair_tier?: "FOCUS" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
   cost_to_tp1_pct?: number;
   killzone_label?: string;
   is_a_plus?: boolean;

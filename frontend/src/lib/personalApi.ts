@@ -67,6 +67,8 @@ export interface PersonalInstrument {
   status: string;
   trend_bias?: "AL" | "SAT" | "İZLE";
   latest_rsi?: number | null;
+  is_quarantined?: boolean;
+  pair_tier?: string;
 }
 
 export interface PersonalTrade {
@@ -214,6 +216,8 @@ export interface PersonalSignalsResponse {
   display_name: string;
   timeframe: string;
   decimals: number;
+  is_quarantined?: boolean;
+  pair_tier?: string;
   tick: {
     symbol: string;
     price: number;

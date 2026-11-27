@@ -9,7 +9,7 @@ from typing import Any, Literal
 from app.brain.storage import LIVE_FORWARD_SOURCES, normalize_trade_source
 from app.market.instruments import INSTRUMENTS
 
-PairTier = Literal["FOCUS", "ACTIVE", "QUARANTINED"]
+PairTier = Literal["FOCUS", "ACTIVE", "QUARANTINED", "UNVERIFIED"]
 
 
 def _now_iso() -> str:
@@ -95,6 +95,7 @@ class PairExpectancyPruner:
 
             live_bad = bool(len(live_rows) >= 6 and post_pf < 1.10) or bool(live_rows and consec_losses >= 4)
             unit_bad = bool((not wf) and ((trades >= 6 and eff_pf < 1.10) or consec_losses >= 4))
+            unverified = bool(wf_trades == 0 and trades == 0)
             quarantined = bool(
                 (wf_trades >= 10 and (wf_pf < 1.05 or post_net <= 0.0))
                 or (wf and wf_trades < 10 and post_net <= 0.0)
@@ -104,6 +105,7 @@ class PairExpectancyPruner:
             focus_eligible = (
                 bool(
                     not quarantined
+                    and not unverified
                     and wf_trades >= 10
                     and post_net > 0.0
                     and eff_pf >= 1.15
@@ -111,11 +113,17 @@ class PairExpectancyPruner:
                     and wf_dd <= 12.0
                 )
                 if wf_trades > 0
-                else bool(not quarantined and trades >= 6 and eff_pf >= 1.15)
+                else bool(not quarantined and not unverified and trades >= 6 and eff_pf >= 1.15)
             )
             composite_score = round(
                 eff_pf * 32.0 + win_rate * 0.45 + avg_rr * 8.0 + pos_folds * 3.5 - stop_hunt_pct * 0.35 - consec_losses * 5.0,
                 1,
+            )
+            tier_val: PairTier = "QUARANTINED" if quarantined else ("UNVERIFIED" if unverified else "ACTIVE")
+            tier_lbl_tr = (
+                "⏸️ Karantinada — Gölge Takip"
+                if quarantined
+                else ("⏳ Doğrulama Bekliyor (Kilitli)" if unverified else "Aktif")
             )
             computed[sym] = {
                 "symbol": sym,
@@ -130,11 +138,12 @@ class PairExpectancyPruner:
                 "avg_rr": avg_rr,
                 "stop_hunt_pct": stop_hunt_pct,
                 "consec_losses": consec_losses,
+                "unverified": unverified,
                 "quarantined": quarantined,
                 "focus_eligible": focus_eligible,
                 "score": composite_score,
-                "tier": "QUARANTINED" if quarantined else "ACTIVE",
-                "tier_label_tr": "⏸️ Karantinada — Gölge Takip" if quarantined else "Aktif",
+                "tier": tier_val,
+                "tier_label_tr": tier_lbl_tr,
             }
 
         ranked = sorted(computed.values(), key=lambda x: x["score"], reverse=True)
@@ -150,19 +159,31 @@ class PairExpectancyPruner:
         self.quarantined_set = {s for s, v in computed.items() if v["quarantined"]}
 
     def tier_for(self, symbol: str) -> PairTier:
+        if symbol in self.quarantined_set:
+            return "QUARANTINED"
+        if symbol in self.focus_set:
+            return "FOCUS"
         item = self.stats.get(symbol)
         if not item:
-            return "ACTIVE"
+            return "UNVERIFIED"
         return item["tier"]  # type: ignore[return-value]
 
     def is_quarantined(self, symbol: str) -> bool:
         return symbol in self.quarantined_set
 
+    def is_unverified(self, symbol: str) -> bool:
+        return self.tier_for(symbol) == "UNVERIFIED"
+
     def is_focus(self, symbol: str) -> bool:
         return symbol in self.focus_set
 
     def leaderboard(self) -> list[dict[str, Any]]:
-        return sorted(self.stats.values(), key=lambda x: (x["tier"] == "FOCUS", not x["quarantined"], x["score"]), reverse=True)
+        tier_rank = {"FOCUS": 3, "ACTIVE": 2, "UNVERIFIED": 1, "QUARANTINED": 0}
+        return sorted(
+            self.stats.values(),
+            key=lambda x: (tier_rank.get(str(x.get("tier", "UNVERIFIED")), 1), x["score"]),
+            reverse=True,
+        )
 
 
 class ForwardTestScorecard:

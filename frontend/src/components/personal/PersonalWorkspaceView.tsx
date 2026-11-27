@@ -250,6 +250,10 @@ export function PersonalWorkspaceView() {
     () => (cfg.indicators_config || []).filter((i) => i.enabled).length,
     [cfg.indicators_config]
   );
+  const activeIsQuarantined = Boolean(
+    signalData?.is_quarantined ??
+      state?.instruments?.find((i) => i.symbol === selectedSymbol)?.is_quarantined
+  );
 
   return (
     <div
@@ -267,6 +271,7 @@ export function PersonalWorkspaceView() {
         spreadPips={signalData?.tick?.spread_pips}
         decimals={dec}
         activeIndicatorCount={activeIndicatorCount}
+        isQuarantined={activeIsQuarantined}
         onSelectSymbol={setSelectedSymbol}
         onSelectTimeframe={setTimeframe}
         onTogglePair={handleTogglePair}

@@ -172,6 +172,14 @@ def run_vectorized_replay(
             else:
                 # Crypto futures need >=0.62% SL so TP1 clears Binance 0.08% fee + slippage below 15% erosion cap
                 raw_risk = min(max(raw_risk, entry_px * 0.0062, spread_cost_px * 5.0), entry_px * 0.0120 * profile.sl_atr_mult)
+        else:
+            # Stop-distance floor on INTRADAY / SWING so tight noisy stops don't churn fees
+            if spec.asset_class == "FOREX":
+                raw_risk = max(raw_risk, spec.pip_size * 10.0, spread_cost_px * 7.0)
+            elif spec.asset_class in ("COMMODITIES", "INDICES"):
+                raw_risk = max(raw_risk, entry_px * 0.0018, spread_cost_px * 6.0)
+            else:
+                raw_risk = max(raw_risk, entry_px * 0.0062, spread_cost_px * 6.0)
 
         tp_mult = min(3.20, max(2.80, 2.90 * float(profile.tp_ext_mult)))
         tp_dist = raw_risk * tp_mult

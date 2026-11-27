@@ -242,6 +242,13 @@ class PaperBroker:
             raise ValueError(q_msg)
 
         if is_auto:
+            if brain_service.pruner.is_unverified(spec.symbol):
+                u_msg = (
+                    f"{spec.symbol} henüz Walk-Forward doğrulamasından geçmedi (DOĞRULAMA BEKLİYOR) — otonom emir kilitli."
+                    if (locale or "tr").lower().startswith("tr")
+                    else f"{spec.symbol} is unverified — autonomous execution locked."
+                )
+                raise ValueError(u_msg)
             if brain_service.pruner.focus_set and not brain_service.pruner.is_focus(spec.symbol):
                 f_msg = (
                     f"{spec.symbol} odak parite değil — otonom ileri test yalnızca odak paritelere kilitli."

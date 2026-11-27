@@ -57,9 +57,19 @@ export function PersonalWatchlistRail({
               <span className={`text-xs font-mono font-bold ${active ? "text-gold" : "text-ink"}`}>
                 {inst.symbol}
               </span>
-              <span className={`px-1.5 py-0.2 rounded border text-[9px] font-mono font-bold ${badgeCls}`}>
-                {bias}
-              </span>
+              <div className="flex items-center gap-1">
+                {inst.is_quarantined && (
+                  <span
+                    title="Karantina Koruması Aktif"
+                    className="px-1 py-0.2 rounded border border-amber-400/50 bg-amber-500/15 text-amber-300 text-[9px] font-sans font-semibold"
+                  >
+                    🛡️ Karantina
+                  </span>
+                )}
+                <span className={`px-1.5 py-0.2 rounded border text-[9px] font-mono font-bold ${badgeCls}`}>
+                  {bias}
+                </span>
+              </div>
             </div>
 
             <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
