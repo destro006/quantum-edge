@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from typing import Any
 import uuid
 
@@ -979,8 +980,21 @@ async def get_mobile_digest() -> dict[str, Any]:
         "personal_open_count": len(pers_open),
         "latest_qualified_signal": latest_sig_payload,
         "latest_trade_event": latest_trade_event,
-        "apk_download_url": "https://github.com/destro006/quantum-edge/releases/download/latest-apk/QuantumEdge-Android-Universal.apk",
+        "apk_download_url": "https://quantum-edge-terminal-production.up.railway.app/api/mobile/QuantumEdge-Android-Universal.apk",
     }
+
+
+@app.get("/api/mobile/QuantumEdge-Android-Universal.apk")
+async def download_universal_android_apk() -> FileResponse:
+    """Serve the V1+V2 signed universal Android APK directly with zero authentication wall."""
+    apk_path = Path(__file__).resolve().parent.parent / "static" / "QuantumEdge-Android-Universal.apk"
+    if not apk_path.exists():
+        raise HTTPException(status_code=404, detail="APK paketine ulaşılamadı.")
+    return FileResponse(
+        path=str(apk_path),
+        media_type="application/vnd.android.package-archive",
+        filename="QuantumEdge-Android-Universal.apk",
+    )
 
 
 @app.websocket("/ws/stream")

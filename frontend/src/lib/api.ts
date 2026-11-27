@@ -2,7 +2,7 @@ import type { Locale } from "@/lib/i18n";
 
 export const DEFAULT_PRODUCTION_BACKEND = "https://quantum-edge-terminal-production.up.railway.app";
 export const APK_DIRECT_DOWNLOAD_URL =
-  "https://github.com/destro006/quantum-edge/releases/download/latest-apk/QuantumEdge-Android-Universal.apk";
+  "https://quantum-edge-terminal-production.up.railway.app/api/mobile/QuantumEdge-Android-Universal.apk";
 export const SERVER_URL_STORAGE_KEY = "qe_android_server_url_v1";
 
 let activeLocale: Locale = "tr";

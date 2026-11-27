@@ -51,6 +51,12 @@ async def test_mobile_digest_endpoint_lightweight_and_complete(
             assert "latest_qualified_signal" in data
             assert "latest_trade_event" in data
             assert data["apk_download_url"].endswith("QuantumEdge-Android-Universal.apk")
+
+            apk_res = await client.get("/api/mobile/QuantumEdge-Android-Universal.apk")
+            assert apk_res.status_code == 200
+            assert apk_res.headers.get("content-type") == "application/vnd.android.package-archive"
+            assert apk_res.content[:4] == b"PK\x03\x04"
+            assert len(apk_res.content) > 1_000_000
     finally:
         brain_service.storage = old_storage
         await st.close()
