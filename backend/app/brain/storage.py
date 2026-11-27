@@ -610,6 +610,7 @@ class BrainStorage:
                 self.status_label_tr = "Kalıcı Hafıza: PostgreSQL Bağlı"
                 self.last_error = ""
                 await self.migrate_sqlite_to_postgres_if_needed()
+                self._refresh_backup_metadata_sync()
                 return
             except Exception as exc:
                 self.last_error = f"PostgreSQL init fallback: {exc}"
@@ -649,6 +650,24 @@ class BrainStorage:
                 "yarış durumunu önlemek için PostgreSQL (DATABASE_URL) ekleyin veya örnek sayısını 1'de tutun."
             )
             logger.warning(self.multi_instance_warning_tr)
+        self._refresh_backup_metadata_sync()
+
+    def _refresh_backup_metadata_sync(self) -> None:
+        try:
+            bdir = self._backup_dir()
+            if not bdir.exists():
+                self.backups_retained = 0
+                return
+            existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
+            self.backups_retained = len(existing)
+            if existing:
+                newest = existing[-1]
+                self.last_backup_path = str(newest)
+                if not self.last_backup_at:
+                    mtime_dt = datetime.fromtimestamp(newest.stat().st_mtime, tz=timezone.utc)
+                    self.last_backup_at = mtime_dt.isoformat()
+        except Exception:
+            pass
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -1315,6 +1334,40 @@ class BrainStorage:
             "profiles_restored": profiles_count,
             "lessons_restored": imported_lessons,
         }
+
+    async def restore_latest_backup_if_available(self) -> dict[str, Any] | None:
+        """If ai_brain_state is empty on startup, auto-recover from newest valid brain_backup_*.json."""
+        import asyncio
+
+        bdir = self._backup_dir()
+        if not bdir.exists():
+            return None
+
+        def _find_latest_valid_sync() -> tuple[str, dict[str, Any]] | None:
+            candidates = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name, reverse=True)
+            for cand in candidates:
+                try:
+                    raw = json.loads(cand.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and isinstance(raw.get("brain_state"), dict) and raw["brain_state"]:
+                        return str(cand), raw
+                except Exception as exc:
+                    logger.warning("Skipping unreadable brain backup %s: %s", cand, exc)
+            return None
+
+        found = await asyncio.to_thread(_find_latest_valid_sync)
+        if not found:
+            return None
+        cand_path, payload = found
+        res = await self.import_backup(payload)
+        logger.info(
+            "Auto-recovered AI Brain v%s from backup snapshot %s (%s profiles, %s lessons)",
+            res.get("restored_version"),
+            cand_path,
+            res.get("profiles_restored"),
+            res.get("lessons_restored"),
+        )
+        self._refresh_backup_metadata_sync()
+        return await self.load_brain_state()
 
     async def run_maintenance_and_backup(self, now_dt: datetime | None = None) -> dict[str, Any]:
         """Run WAL checkpoint (TRUNCATE) + atomic daily rolling JSON snapshot off-loop keeping last 7 days."""

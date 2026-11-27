@@ -193,8 +193,10 @@ async def analyze_pair(
             direction=strat.direction,
         )
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
+        has_champ = brain_service.has_regime_champion(spec.symbol, strat.style, active_regime)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
-        eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
+        # Shadow-promoted Regime Champion ALWAYS overrides short-term Veteran profile
+        eff_profile = regime_profile if has_champ else vet_profile
         _apply_veteran_levels(spec, strat, eff_profile)
 
         strat.engine_metrics = {
@@ -624,8 +626,10 @@ async def _score_single_alpha(
             direction=strat.direction,
         )
         vet_profile = veteran_service.get_profile(spec.symbol, strat.style)
+        has_champ = brain_service.has_regime_champion(spec.symbol, strat.style, active_regime)
         regime_profile = brain_service.get_regime_profile(spec.symbol, strat.style, active_regime)
-        eff_profile = regime_profile if regime_profile.version > vet_profile.version else vet_profile
+        # Shadow-promoted Regime Champion ALWAYS overrides short-term Veteran profile
+        eff_profile = regime_profile if has_champ else vet_profile
         _apply_veteran_levels(spec, strat, eff_profile)
 
         strat.engine_metrics = {

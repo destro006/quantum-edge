@@ -1,7 +1,6 @@
-# PERMANENT WORKFLOW RULE: STRICT BATCH-ONLY DEPLOYMENT
+# PERMANENT WORKFLOW RULE: SEQUENTIAL GATED AUTO-DEPLOY
 
-- STRICTLY FORBIDDEN AFTER INDIVIDUAL PROMPTS: NEVER run `git push`, `railway up`, `fly deploy`, or `vercel --prod` automatically after completing a task or prompt.
-- Verify ALL changes 100% locally (`npm run build`, `tsc --noEmit`, Python tests/checks, optional local `git commit` only without pushing).
-- End every completed prompt with:
-  `✅ Yerel olarak tamamlandı (henüz sunucuya yüklenmedi). Sıradaki komutu bekliyorum — hepsi bitince tek seferde yayınlamak için "YÜKLE" yazın.`
-- SINGLE-SHOT DEPLOY TRIGGER: Push/deploy ONLY when the user explicitly writes "YÜKLE", "DEPLOY ET", or "CANLIYA AL" — then run one final full build check and push/deploy all accumulated changes in one single batch.
+- Work sequentially in a single main agent (avoid spawning overlapping parallel write subagents).
+- Complete all code changes, migrations, and Walk-Forward checks locally first, then require 100% PASS (0 errors) on `pytest -q tests`, `npx tsc --noEmit`, and `npm run build`.
+- Confirm `.env*` (except `.env.example`), `*.zip`, `*_KOD.txt`, `*_BEYIN.txt`, `brain_snapshot*.json`, `brain_backup_*.json`, and `*.db*` are strictly excluded via `.gitignore` and untracked.
+- Automatically `git commit`, `git push origin main`, deploy to Railway production (`quantum-edge-terminal`), and run live HTTP + WebSocket (`/ws/stream`) + headless Playwright verification without waiting for a separate confirmation command.

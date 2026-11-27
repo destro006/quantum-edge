@@ -25,6 +25,8 @@ whatsapp-bridge/auth_info/
 
 # Environment & Local Secrets
 .env
+.env*
+!.env.example
 .env.local
 .env.*.local
 frontend/.env.local
@@ -34,10 +36,14 @@ frontend/.env.local
 .DS_Store
 Thumbs.db
 
-# Audit Exports
+# Audit Exports & Local Brain Snapshots
 QUANTUM_EDGE_AUDIT_EXPORT.zip
 *.zip
+*_KOD.txt
+*_BEYIN.txt
 quantum_brain_backup.json
+brain_snapshot*.json
+brain_backup_*.json
 1_QUANTUM_RAPORLAR_VE_BEYIN.txt
 2_QUANTUM_BACKEND_KOD.txt
 3_QUANTUM_FRONTEND_KOD.txt

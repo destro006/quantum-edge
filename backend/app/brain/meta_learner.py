@@ -436,23 +436,39 @@ class BanditAllocator:
         self.stats: dict[str, tuple[float, float]] = {s: (2.0, 2.0) for s in SYMBOL_ORDER}
         self._scores: dict[str, float] = {s: 50.0 for s in SYMBOL_ORDER}
 
-    def update_from_lessons(self, lessons: list[dict[str, Any]]) -> None:
+    def update_from_lessons(
+        self,
+        lessons: list[dict[str, Any]],
+        quarantined_symbols: set[str] | None = None,
+    ) -> None:
         counts: dict[str, list[float]] = {s: [2.0, 2.0] for s in SYMBOL_ORDER}
+        now_ts = time.time()
         for lsn in lessons[-1200:]:
             sym = str(lsn.get("symbol", ""))
             if sym not in counts:
                 continue
-            if int(lsn.get("outcome", 0)) == 1:
-                counts[sym][0] += 1.0
+            w = compute_lesson_weight(lsn, now_ts=now_ts)
+            raw_outcome = int(lsn.get("outcome", 0))
+            default_r = 1.0 if raw_outcome == 1 else -1.0
+            pnl_r = float(lsn.get("pnl_r", default_r))
+            if pnl_r > 0.0:
+                r_mag = max(0.25, min(4.0, pnl_r))
+                counts[sym][0] += r_mag * w
             else:
-                counts[sym][1] += 1.0
-        rng = random.Random(int(time.time() // 60))
+                loss_mag = abs(pnl_r) if pnl_r != 0.0 else 1.0
+                r_mag = max(0.25, min(3.0, loss_mag))
+                counts[sym][1] += r_mag * w
+        q_set = quarantined_symbols or set()
+        rng = np.random.default_rng(int(now_ts) // 300)
         for sym, (a, b) in counts.items():
             self.stats[sym] = (a, b)
             post_mean = a / (a + b)
-            thompson_sample = rng.betavariate(a, b)
+            thompson_sample = float(rng.beta(a, b))
             blended = 0.70 * post_mean + 0.30 * thompson_sample
-            self._scores[sym] = round(max(15.0, min(95.0, blended * 100.0)), 1)
+            score = round(max(15.0, min(95.0, blended * 100.0)), 1)
+            if sym in q_set:
+                score = min(score, 35.0)
+            self._scores[sym] = score
 
     def priority_for(self, symbol: str) -> float:
         return self._scores.get(symbol, 50.0)
@@ -580,6 +596,8 @@ class QuantumMetaLearner:
     async def initialize(self) -> None:
         await self.storage.init()
         saved = await self.storage.load_brain_state()
+        if saved is None:
+            saved = await self.storage.restore_latest_backup_if_available()
         if saved:
             self.brain_version = max(1, int(saved.get("brain_version", 1)))
             self.cumulative_profit_gain = float(saved.get("cumulative_profit_gain", 0.0))
@@ -746,8 +764,8 @@ class QuantumMetaLearner:
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
         self.meta_filter.load_fitted_artifact(fit_res)
         await asyncio.to_thread(candle_vault.refresh_summary_sync)
-        self.bandit.update_from_lessons(self.lessons_cache)
         self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+        self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
 
         blocked_cal_syms = set(self.pruner.quarantined_set)
         if "NAS100" not in self.pruner.focus_set:
@@ -772,9 +790,19 @@ class QuantumMetaLearner:
                 total_promotions=self.total_promotions,
                 extra_payload=self._extra_state_payload(),
             )
+        if self.storage.backups_retained == 0:
+            try:
+                await self.storage.run_maintenance_and_backup()
+            except Exception as exc:
+                logger.warning("Initial startup backup snapshot skipped: %s", exc)
 
     async def close(self) -> None:
         await self.storage.close()
+
+    def has_regime_champion(self, symbol: str, style: str, regime: str | None = None) -> bool:
+        st = style.upper() if style.upper() in ("SCALP", "INTRADAY", "SWING") else "INTRADAY"
+        reg = regime or self.active_pair_regimes.get(symbol, "LOW_VOL")
+        return (symbol, st, reg) in self.regime_profiles
 
     def get_regime_profile(self, symbol: str, style: str, regime: str | None = None) -> PairStyleProfile:
         st = style.upper() if style.upper() in ("SCALP", "INTRADAY", "SWING") else "INTRADAY"
@@ -977,8 +1005,8 @@ class QuantumMetaLearner:
             if norm_ts in LIVE_FORWARD_SOURCES:
                 self.scorecard.record_trade(lesson_clean)
 
-            self.bandit.update_from_lessons(self.lessons_cache)
             self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
             fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
             self.meta_filter.load_fitted_artifact(fit_res)
 
@@ -1334,8 +1362,8 @@ class QuantumMetaLearner:
                 await self.evaluate_shadow_on_ticks(market_feed.latest_prices())
                 fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
                 self.meta_filter.load_fitted_artifact(fit_res)
-                self.bandit.update_from_lessons(self.lessons_cache)
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
 
                 self.last_evolution_at = _now_iso()
                 self.last_saved_at = await self.storage.save_brain_state(
@@ -1432,6 +1460,7 @@ class QuantumMetaLearner:
 
                 self.wf_pair_metrics = wf_map
                 self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
                 focus_syms = list(self.pruner.focus_set)
                 focus_rows = [wf_map[s] for s in focus_syms if s in wf_map and int(wf_map[s].get("trades", 0)) > 0]
                 focus_portfolio = {

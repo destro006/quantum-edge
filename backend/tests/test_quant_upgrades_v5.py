@@ -842,3 +842,216 @@ async def test_upgrade7_guarded_live_broker_adapters_lock_and_mocked_routing(
         r = client.get("/api/accounts?scope=PRO")
         if r.status_code == 200:
             assert r.json()["live_order_guard"]["badge_tr"] == LIVE_ORDER_LOCK_BADGE_TR
+
+
+# ============================================================================
+# STEP 3 (Master Release): 3 Brain Architecture Fixes
+# ============================================================================
+@pytest.mark.asyncio
+async def test_step3_shadow_champion_priority_over_veteran_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.brain.meta_learner import QuantumMetaLearner
+    from app.services import engine_loop
+    from app.veteran.service import veteran_service
+
+    df = _make_ohlcv_df(220, base=2650.0, drift=0.001, choppy=False)
+    bars = [
+        {
+            "time": int(row.time),
+            "open": float(row.open),
+            "high": float(row.high),
+            "low": float(row.low),
+            "close": float(row.close),
+            "volume": float(row.volume),
+        }
+        for row in df.itertuples(index=False)
+    ]
+    tick = TickSnapshot(
+        symbol="XAUUSD",
+        price=float(df["close"].iloc[-1]),
+        bid=float(df["close"].iloc[-1]) - 0.1,
+        ask=float(df["close"].iloc[-1]) + 0.1,
+        spread_pips=2.0,
+        change_24h_pct=0.4,
+        volume_24h=1500.0,
+        timestamp=int(time.time()),
+        status="LIVE",
+        source="SWISSQUOTE SPOT",
+    )
+
+    async def _mock_tick(sym: str) -> TickSnapshot:
+        return tick
+
+    async def _mock_candles(sym: str, tf: str) -> list[dict[str, Any]]:
+        return bars
+
+    async def _mock_sent(sym: str) -> tuple[float, str, str, bool]:
+        return (0.1, "Nötr", "TEST", False)
+
+    monkeypatch.setattr(market_feed, "get_latest_tick", _mock_tick)
+    monkeypatch.setattr(market_feed, "ensure_candles", _mock_candles)
+    monkeypatch.setattr(market_feed, "get_candles", _mock_candles)
+    monkeypatch.setattr(engine_loop.ai_intelligence, "get_asset_sentiment", _mock_sent)
+
+    fake_brain = QuantumMetaLearner()
+    monkeypatch.setattr(engine_loop, "brain_service", fake_brain)
+    monkeypatch.setattr(fake_brain, "predict_setup_ml", lambda **kw: (64.0, "STRONG_TREND"))
+
+    vet_prof = PairStyleProfile(symbol="XAUUSD", style="INTRADAY", version=15, sl_atr_mult=1.65, tp_ext_mult=1.10)
+    champ_prof = PairStyleProfile(symbol="XAUUSD", style="INTRADAY", version=2, sl_atr_mult=1.15, tp_ext_mult=1.75)
+
+    monkeypatch.setattr(veteran_service, "get_profile", lambda sym, style: vet_prof)
+
+    # 1. With Shadow Champion present (version=2 < veteran version=15), Champion ALWAYS wins
+    fake_brain.regime_profiles[("XAUUSD", "INTRADAY", "STRONG_TREND")] = champ_prof
+    assert fake_brain.has_regime_champion("XAUUSD", "INTRADAY", "STRONG_TREND") is True
+
+    res_pair = await engine_loop.analyze_pair("XAUUSD", timeframe="15m", style="INTRADAY", include_chart_data=False)
+    assert res_pair.engine_metrics["veteran_version"] == 2
+    assert res_pair.engine_metrics["veteran_sl_mult"] == pytest.approx(1.15)
+    assert res_pair.engine_metrics["veteran_tp_ext_mult"] == pytest.approx(1.75)
+
+    opp = await engine_loop._score_single_alpha("XAUUSD", "15m", engine_loop.AlphaFilterConfig(), time.time(), persist=False)
+    assert opp.symbol == "XAUUSD"
+
+    # Verify _score_single_alpha actually picked champ_prof (patch StrategyRegistry to observe profile levels)
+    captured_versions: list[int] = []
+    orig_apply = engine_loop._apply_veteran_levels
+
+    def _spy_apply(spec, strat, profile):
+        captured_versions.append(profile.version)
+        return orig_apply(spec, strat, profile)
+
+    monkeypatch.setattr(engine_loop, "_apply_veteran_levels", _spy_apply)
+    await engine_loop._score_single_alpha("XAUUSD", "15m", engine_loop.AlphaFilterConfig(), time.time(), persist=False)
+    assert captured_versions[-1] == 2
+
+    # 2. Without Shadow Champion in regime_profiles, falls back to Veteran profile (version=15)
+    fake_brain.regime_profiles.clear()
+    assert fake_brain.has_regime_champion("XAUUSD", "INTRADAY", "STRONG_TREND") is False
+    res_fallback = await engine_loop.analyze_pair("XAUUSD", timeframe="15m", style="INTRADAY", include_chart_data=False)
+    assert res_fallback.engine_metrics["veteran_version"] == 15
+    await engine_loop._score_single_alpha("XAUUSD", "15m", engine_loop.AlphaFilterConfig(), time.time(), persist=False)
+    assert captured_versions[-1] == 15
+
+
+def test_step3_r_weighted_bandit_and_quarantine_cap() -> None:
+    from app.brain.meta_learner import BanditAllocator
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    lessons: list[dict[str, Any]] = []
+    # XAUUSD: 38.3% WR (23 wins / 37 losses) with +2.32R winners vs -1.0R losers => high expectancy (+0.27R avg)
+    for i in range(60):
+        win = i < 23
+        lessons.append(
+            {
+                "symbol": "XAUUSD",
+                "outcome": 1 if win else 0,
+                "pnl_r": 2.32 if win else -1.0,
+                "trade_source": "PAPER_LIVE_FORWARD",
+                "created_at": now_iso,
+            }
+        )
+    # USDCAD: 55% WR (33 wins / 27 losses) with tiny +0.35R wins and -1.80R losses => negative expectancy (-0.62R avg)
+    for i in range(60):
+        win = i < 33
+        lessons.append(
+            {
+                "symbol": "USDCAD",
+                "outcome": 1 if win else 0,
+                "pnl_r": 0.35 if win else -1.80,
+                "trade_source": "PAPER_LIVE_FORWARD",
+                "created_at": now_iso,
+            }
+        )
+    # US30: High raw WR but quarantined due to poor Walk-Forward
+    for i in range(30):
+        win = i < 25
+        lessons.append(
+            {
+                "symbol": "US30",
+                "outcome": 1 if win else 0,
+                "pnl_r": 1.2 if win else -1.0,
+                "trade_source": "PAPER_LIVE_FORWARD",
+                "created_at": now_iso,
+            }
+        )
+
+    bandit = BanditAllocator()
+    bandit.update_from_lessons(lessons, quarantined_symbols={"US30"})
+
+    assert bandit.priority_for("XAUUSD") > bandit.priority_for("USDCAD")
+    assert bandit.priority_for("XAUUSD") > 55.0
+    assert bandit.priority_for("US30") <= 35.0
+
+
+@pytest.mark.asyncio
+async def test_step3_backup_auto_recovery_and_initial_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.brain import meta_learner as ml_mod
+    from app.brain.meta_learner import QuantumMetaLearner
+    from app.brain.worker_pool import quant_pool
+
+    monkeypatch.setattr(quant_pool, "run_cpu", lambda fn, *a, **kw: _async_val(fn(*a, **kw)))
+    monkeypatch.setattr(ml_mod.candle_vault, "refresh_summary_sync", lambda: {"total_bars": 0, "symbols_cached": 0})
+    monkeypatch.setattr(ml_mod, "worker_fit_meta_filter", lambda rows: {"kind": "NEUTRAL_PRIOR", "oos_auc": None, "brier_score": None, "oos_gate_passed": False, "model_bytes": None, "trained_samples": len(rows)})
+
+    # Phase A: Create populated Brain + daily backup, wipe DB files, re-initialize from empty volume
+    db_a = tmp_path / "rec" / "quantum_brain.db"
+    st_a = BrainStorage(db_path=str(db_a), database_url="")
+    await st_a.init()
+    await st_a.mark_migration("clean_reseed_v3_rr160", {"ok": True})
+    await st_a.mark_migration("brain_integrity_v4_fixpack", {"ok": True})
+    await st_a.mark_migration("v5_quant_upgrade_suite_reseed", {"ok": True})
+    await st_a.save_brain_state(
+        brain_version=9,
+        cumulative_profit_gain=14.25,
+        total_lessons=75,
+        active_champion_id="champion-v9",
+        total_promotions=3,
+        extra_payload={"last_post_mortem_tr": "Korunan otonom bellek"},
+    )
+    prof = PairStyleProfile(symbol="XAUUSD", style="INTRADAY", version=4, sl_atr_mult=1.3)
+    await st_a.upsert_pair_profile("XAUUSD", "INTRADAY", "STRONG_TREND", 4, prof.model_dump(), is_champion=True)
+    snap_res = await st_a.run_maintenance_and_backup()
+    assert snap_res["backups_retained"] == 1
+    await st_a.close()
+
+    # Delete SQLite DB (+ WAL/SHM) simulating an empty wiped DB container restart while /data/backups survives
+    for p in db_a.parent.glob("quantum_brain.db*"):
+        p.unlink(missing_ok=True)
+    assert not db_a.exists()
+
+    st_rec = BrainStorage(db_path=str(db_a), database_url="")
+    brain_rec = QuantumMetaLearner(storage=st_rec)
+
+    async def _noop_seed() -> int:
+        return 0
+
+    monkeypatch.setattr(brain_rec, "_seed_lessons_from_live_candles", _noop_seed)
+    await brain_rec.initialize()
+    try:
+        assert brain_rec.brain_version >= 9
+        assert brain_rec.active_champion_id == "champion-v9"
+        assert brain_rec.has_regime_champion("XAUUSD", "INTRADAY", "STRONG_TREND") is True
+        assert brain_rec.storage.backups_retained >= 1
+    finally:
+        await brain_rec.close()
+
+    # Phase B: Completely empty workspace creates initial snapshot automatically (backups_retained >= 1)
+    db_b = tmp_path / "fresh" / "quantum_brain.db"
+    st_b = BrainStorage(db_path=str(db_b), database_url="")
+    brain_b = QuantumMetaLearner(storage=st_b)
+    monkeypatch.setattr(brain_b, "_seed_lessons_from_live_candles", _noop_seed)
+    await brain_b.initialize()
+    try:
+        assert brain_b.storage.backups_retained >= 1
+        assert list((db_b.parent / "backups").glob("brain_backup_*.json"))
+    finally:
+        await brain_b.close()
+
+
+async def _async_val(val: Any) -> Any:
+    return val
