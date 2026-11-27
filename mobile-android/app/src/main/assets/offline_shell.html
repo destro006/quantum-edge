@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>QUANTUM EDGE · Bağlantı Kalkanı</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: radial-gradient(circle at top, #111927 0%, #080B0F 62%);
+      color: #E6EDF3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #0D121B;
+      border: 1px solid rgba(212, 168, 75, 0.38);
+      border-radius: 20px;
+      padding: 24px 20px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      text-align: center;
+    }
+    .ring {
+      width: 58px;
+      height: 58px;
+      margin: 0 auto 14px;
+      border-radius: 16px;
+      background: rgba(212, 168, 75, 0.12);
+      border: 1px solid rgba(212, 168, 75, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      animation: pulse 2s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(212, 168, 75, 0.35); }
+      50% { box-shadow: 0 0 0 12px rgba(212, 168, 75, 0); }
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #F3F6FA;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #8B98AB;
+    }
+    .status {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #D4A84B;
+      background: #080B0F;
+      border: 1px solid #1E293B;
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 14px;
+      word-break: break-all;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    button {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid #26354D;
+      background: #131C2B;
+      color: #E6EDF3;
+    }
+    button.primary {
+      background: #D4A84B;
+      border-color: #D4A84B;
+      color: #080B0F;
+      font-weight: 700;
+    }
+    .editor {
+      display: none;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid #1E293B;
+      text-align: left;
+    }
+    .editor.open { display: block; }
+    input {
+      width: 100%;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid #26354D;
+      background: #080B0F;
+      color: #E6EDF3;
+      padding: 0 12px;
+      font-size: 16px;
+      font-family: ui-monospace, monospace;
+      margin-bottom: 8px;
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="ring">⚡</div>
+    <h1>Bağlantı Bekleniyor — Otomatik Yeniden Bağlanıyor...</h1>
+    <p>
+      İnternet bağlantınız veya canlı bulut sunucusu hazır olduğunda QUANTUM EDGE kokpiti otomatik olarak kaldığı yerden açılacaktır.
+    </p>
+    <div id="statusBox" class="status">Sunucu kontrol ediliyor (3 sn aralıkla)...</div>
+
+    <div class="actions">
+      <button type="button" class="primary" onclick="pingNow()">Şimdi Yeniden Dene</button>
+      <button type="button" onclick="toggleEditor()">Sunucu Adresini Değiştir</button>
+    </div>
+
+    <div id="editorBox" class="editor">
+      <input id="urlInput" type="url" placeholder="https://quantum-edge-terminal-production.up.railway.app" />
+      <div class="actions">
+        <button type="button" class="primary" style="width:100%" onclick="saveUrl()">Kaydet &amp; Bağlan</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_URL = "https://quantum-edge-terminal-production.up.railway.app";
+    const params = new URLSearchParams(window.location.search);
+    let targetUrl = params.get("target") || DEFAULT_URL;
+    try {
+      if (window.QuantumAndroid && window.QuantumAndroid.getServerUrl) {
+        targetUrl = window.QuantumAndroid.getServerUrl() || targetUrl;
+      }
+    } catch (_) {}
+
+    const statusBox = document.getElementById("statusBox");
+    const editorBox = document.getElementById("editorBox");
+    const urlInput = document.getElementById("urlInput");
+    urlInput.value = targetUrl.replace(/\/+$/, "");
+    let attempt = 0;
+    let busy = false;
+
+    function toggleEditor() {
+      editorBox.classList.toggle("open");
+    }
+
+    function saveUrl() {
+      let clean = (urlInput.value || "").trim().replace(/\/+$/, "");
+      if (!clean) clean = DEFAULT_URL;
+      if (!/^https?:\/\//i.test(clean)) clean = "https://" + clean;
+      targetUrl = clean;
+      try {
+        if (window.QuantumAndroid && window.QuantumAndroid.setServerUrl) {
+          window.QuantumAndroid.setServerUrl(clean);
+        }
+      } catch (_) {}
+      pingNow();
+    }
+
+    async function pingNow() {
+      if (busy) return;
+      busy = true;
+      attempt += 1;
+      const base = targetUrl.replace(/\/+$/, "");
+      statusBox.textContent = "Deneme #" + attempt + " · " + base;
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 2600);
+        const res = await fetch(base + "/api/health", { method: "GET", cache: "no-store", signal: ctrl.signal });
+        clearTimeout(tid);
+        if (res.ok) {
+          statusBox.textContent = "Bağlantı kuruldu — Kokpit açılıyor...";
+          window.location.replace(base + "/");
+          return;
+        }
+      } catch (_) {}
+      busy = false;
+    }
+
+    setInterval(pingNow, 3000);
+    window.addEventListener("online", pingNow);
+    pingNow();
+  </script>
+</body>
+</html>

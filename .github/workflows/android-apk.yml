@@ -62,6 +62,8 @@ jobs:
 
       - name: Assemble Signed Universal Release APK
         working-directory: mobile-android
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
@@ -94,12 +96,12 @@ jobs:
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk ./QuantumEdge-Android-Universal.apk --clobber
             gh release edit latest-apk \
-              --title "QUANTUM EDGE Universal Android APK (v2.0.1)" \
-              --notes "Otomatik imzalı evrensel Android kurulum paketi (v2.0.1 · Sinyal bildirim tekilleştirme & 45dk kilit · Android 8.0 API 26 – Android 16 API 35). Commit: ${GITHUB_SHA::7}" \
+              --title "QUANTUM EDGE Universal Live-OTA Android APK (v2.1.${GITHUB_RUN_NUMBER})" \
+              --notes "Kalıcı V1+V2 imzalı Live-OTA evrensel Android paketi (Tek kurulum, otomatik bulut arayüz & sunucu kontrollü bildirim motoru · versionCode=$((100 + GITHUB_RUN_NUMBER))). Commit: ${GITHUB_SHA::7}" \
               --latest
           else
             gh release create latest-apk ./QuantumEdge-Android-Universal.apk \
-              --title "QUANTUM EDGE Universal Android APK (v2.0.1)" \
-              --notes "Otomatik imzalı evrensel Android kurulum paketi (v2.0.1 · Sinyal bildirim tekilleştirme & 45dk kilit · Android 8.0 API 26 – Android 16 API 35). Commit: ${GITHUB_SHA::7}" \
+              --title "QUANTUM EDGE Universal Live-OTA Android APK (v2.1.${GITHUB_RUN_NUMBER})" \
+              --notes "Kalıcı V1+V2 imzalı Live-OTA evrensel Android paketi (Tek kurulum, otomatik bulut arayüz & sunucu kontrollü bildirim motoru · versionCode=$((100 + GITHUB_RUN_NUMBER))). Commit: ${GITHUB_SHA::7}" \
               --latest
           fi

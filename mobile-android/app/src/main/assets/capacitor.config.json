@@ -10,7 +10,15 @@
 		"backgroundColor": "#080B0F"
 	},
 	"server": {
-		"androidScheme": "https",
-		"cleartext": true
+		"url": "https://quantum-edge-terminal-production.up.railway.app",
+		"cleartext": true,
+		"allowNavigation": [
+			"quantum-edge-terminal-production.up.railway.app",
+			"*.up.railway.app",
+			"*.vercel.app",
+			"localhost",
+			"127.0.0.1",
+			"10.0.2.2"
+		]
 	}
 }

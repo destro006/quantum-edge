@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { QuantumSpecialistDock } from "@/components/assistant/QuantumSpecialistDock";
 import { SpotlightOverlay } from "@/components/assistant/SpotlightOverlay";
+import { LiveOtaReleaseWatcher } from "@/components/mobile/LiveOtaReleaseWatcher";
 import { MobileAppSettingsSheet } from "@/components/mobile/MobileAppSettingsSheet";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -27,6 +28,7 @@ export function GlobalSpecialistRoot() {
 
   return (
     <>
+      <LiveOtaReleaseWatcher />
       <QuantumSpecialistDock activeSymbol={sym} activeTimeframe={tf} activeTab={proTab} />
       <MobileAppSettingsSheet />
       <SpotlightOverlay />

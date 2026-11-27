@@ -98,11 +98,15 @@ export function MobileAppSettingsSheet() {
     message: string;
   } | null>(null);
   const [nativeVersion, setNativeVersion] = useState<string | null>(null);
+  const [clientCoreVersion, setClientCoreVersion] = useState<number>(2);
+  const [requiredCoreVersion, setRequiredCoreVersion] = useState<number>(2);
+  const [coreUpdateStatus, setCoreUpdateStatus] = useState<string | null>(null);
   const wakeLockRef = useRef<{ release?: () => Promise<void> } | null>(null);
 
   useEffect(() => {
     const savedUrl = getSavedServerUrl();
-    setServerInput(savedUrl || getApiBase() || DEFAULT_PRODUCTION_BACKEND);
+    const effectiveBase = savedUrl || getApiBase() || DEFAULT_PRODUCTION_BACKEND;
+    setServerInput(effectiveBase);
     const loadedPrefs = loadMobileAppPrefs();
     setPrefs(loadedPrefs);
     try {
@@ -118,13 +122,50 @@ export function MobileAppSettingsSheet() {
         // ignore
       }
     }
+    if (bridge?.getCoreVersion) {
+      try {
+        setClientCoreVersion(Number(bridge.getCoreVersion()) || 2);
+      } catch {
+        setClientCoreVersion(1);
+      }
+    } else if (bridge) {
+      setClientCoreVersion(1);
+    }
+    if (open) {
+      void fetch(`${effectiveBase}/api/health`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { required_native_core_version?: number } | null) => {
+          if (d && typeof d.required_native_core_version === "number") {
+            setRequiredCoreVersion(d.required_native_core_version);
+          }
+        })
+        .catch(() => {});
+    }
   }, [open]);
 
-  // Global event listener to open sheet from any screen
+  // Global event listeners to open sheet & receive native core self-updater feedback
   useEffect(() => {
     const onOpen = () => setOpen(true);
+    const onCoreVer = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ requiredCoreVersion?: number }>).detail;
+      if (detail && typeof detail.requiredCoreVersion === "number") {
+        setRequiredCoreVersion(detail.requiredCoreVersion);
+      }
+    };
+    const onApkStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ stage?: string; message?: string }>).detail;
+      if (detail?.message) {
+        setCoreUpdateStatus(detail.message);
+      }
+    };
     window.addEventListener("qe:open-mobile-settings", onOpen);
-    return () => window.removeEventListener("qe:open-mobile-settings", onOpen);
+    window.addEventListener("qe:server-core-version", onCoreVer);
+    window.addEventListener("qe:apk-update-status", onApkStatus);
+    return () => {
+      window.removeEventListener("qe:open-mobile-settings", onOpen);
+      window.removeEventListener("qe:server-core-version", onCoreVer);
+      window.removeEventListener("qe:apk-update-status", onApkStatus);
+    };
   }, []);
 
   // Apply Screen WakeLock & Native KeepScreenOn
@@ -573,8 +614,42 @@ export function MobileAppSettingsSheet() {
             </div>
           </div>
 
-          {/* Direct APK Install Strip (when on Web) */}
-          {!isNative && (
+          {/* Native Live OTA Status OR 1-Tap In-App Core Self-Updater */}
+          {isNative ? (
+            requiredCoreVersion > clientCoreVersion ? (
+              <div className="p-3.5 rounded-xl bg-gold/15 border border-gold/60 space-y-2">
+                <div className="font-semibold text-gold">
+                  📲 Çekirdek Güncellemesi Mevcut (v{clientCoreVersion} → v{requiredCoreVersion})
+                </div>
+                <p className="text-[11px] text-muted">
+                  Uygulamayı silmeden, mevcut ayarlarınızı koruyarak tek dokunuşla güncelleyebilirsiniz.
+                </p>
+                <button
+                  type="button"
+                  data-testid="ota-install-core-update-btn"
+                  onClick={() => {
+                    setCoreUpdateStatus("İndirme başlatılıyor...");
+                    getNativeAndroidBridge()?.installCoreUpdate?.(APK_DIRECT_DOWNLOAD_URL);
+                  }}
+                  className="w-full h-10 rounded-xl bg-gold hover:bg-gold/90 text-[#080B0F] font-bold text-xs inline-flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>📲 Çekirdek Güncellemesi Mevcut (Tek Tıkla Güncelle)</span>
+                </button>
+                {coreUpdateStatus && (
+                  <div className="text-[11px] font-mono text-gold">{coreUpdateStatus}</div>
+                )}
+              </div>
+            ) : (
+              <div
+                data-testid="ota-status-up-to-date"
+                className="p-3 rounded-xl bg-long/10 border border-long/40 text-long font-semibold text-xs flex items-center justify-between gap-2"
+              >
+                <span>✅ Canlı Bulut Güncellemesi Aktif — APK Güncel</span>
+                <span className="font-mono text-[10px] text-ink/80">Core v{clientCoreVersion}</span>
+              </div>
+            )
+          ) : (
             <div className="p-3.5 rounded-xl bg-gold/10 border border-gold/40 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="font-semibold text-gold">📲 Quantum Edge Android APK</div>

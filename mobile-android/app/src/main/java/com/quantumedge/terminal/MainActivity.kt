@@ -1,23 +1,36 @@
 package com.quantumedge.terminal
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebViewClient
 
 class MainActivity : BridgeActivity() {
+
+    companion object {
+        const val EXTRA_DEEP_LINK = "qe_deep_link"
+        private const val OFFLINE_ASSET_URL = "file:///android_asset/offline_shell.html"
+    }
 
     private lateinit var nativeBridge: QuantumNativeBridge
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Institutional Obsidian (#080B0F) system bars with light status/nav icons
         val obsidian = Color.parseColor("#080B0F")
         window.statusBarColor = obsidian
         window.navigationBarColor = obsidian
@@ -33,15 +46,108 @@ class MainActivity : BridgeActivity() {
             wv.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
             }
             wv.addJavascriptInterface(nativeBridge, "QuantumAndroid")
+
+            // Wrap Capacitor's BridgeWebViewClient to enforce trusted-host JS bridge guard & Offline Shield
+            wv.webViewClient = object : BridgeWebViewClient(bridge) {
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val urlStr = request.url?.toString() ?: return false
+                    if (nativeBridge.isUrlTrusted(urlStr)) {
+                        nativeBridge.hostTrusted.set(true)
+                        return false
+                    }
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                        true
+                    } catch (_: Exception) {
+                        true
+                    }
+                }
+
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    nativeBridge.hostTrusted.set(nativeBridge.isUrlTrusted(url))
+                    super.onPageStarted(view, url, favicon)
+                }
+
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: WebResourceError
+                ) {
+                    if (request.isForMainFrame) {
+                        val reqUrl = request.url?.toString() ?: ""
+                        if (!reqUrl.startsWith("file:///android_asset/")) {
+                            val target = Uri.encode(nativeBridge.getServerUrl())
+                            view.loadUrl("$OFFLINE_ASSET_URL?target=$target")
+                            return
+                        }
+                    }
+                    super.onReceivedError(view, request, error)
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: WebResourceResponse
+                ) {
+                    if (request.isForMainFrame && errorResponse.statusCode in listOf(502, 503, 504)) {
+                        val target = Uri.encode(nativeBridge.getServerUrl())
+                        view.loadUrl("$OFFLINE_ASSET_URL?target=$target")
+                        return
+                    }
+                    super.onReceivedHttpError(view, request, errorResponse)
+                }
+            }
+        }
+
+        // Load Live OTA server URL (honoring custom_server_url override or notification deep_link)
+        val initialDeepLink = intent?.getStringExtra(EXTRA_DEEP_LINK)
+        val baseServer = nativeBridge.getServerUrl()
+        if (!initialDeepLink.isNullOrBlank()) {
+            loadLiveTargetUrl(resolveDeepLinkUrl(baseServer, initialDeepLink))
+        } else if (baseServer != QuantumNativeBridge.DEFAULT_SERVER_URL) {
+            loadLiveTargetUrl(baseServer)
         }
 
         requestNotificationPermissionIfNeeded()
         if (nativeBridge.isMonitoringEnabled()) {
             nativeBridge.startMonitorServiceSafely()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val deepLink = intent.getStringExtra(EXTRA_DEEP_LINK)
+        if (!deepLink.isNullOrBlank()) {
+            loadLiveTargetUrl(resolveDeepLinkUrl(nativeBridge.getServerUrl(), deepLink))
+        }
+    }
+
+    override fun onDestroy() {
+        if (::nativeBridge.isInitialized) {
+            nativeBridge.unregisterReceiverSafely()
+        }
+        super.onDestroy()
+    }
+
+    fun loadLiveTargetUrl(targetUrl: String) {
+        val wv = bridge?.webView ?: return
+        nativeBridge.hostTrusted.set(nativeBridge.isUrlTrusted(targetUrl))
+        wv.loadUrl(targetUrl)
+    }
+
+    private fun resolveDeepLinkUrl(baseServer: String, deepLink: String): String {
+        val trimmed = deepLink.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed
+        }
+        val cleanBase = baseServer.trimEnd('/')
+        val cleanPath = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        return "$cleanBase$cleanPath"
     }
 
     private fun requestNotificationPermissionIfNeeded() {

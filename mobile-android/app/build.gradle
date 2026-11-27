@@ -1,6 +1,10 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+def computedVersionCode = 100 + ciRunNumber
+def computedVersionName = "2.1.${ciRunNumber}"
+
 android {
     namespace "com.quantumedge.terminal"
     compileSdk rootProject.ext.compileSdkVersion
@@ -9,8 +13,8 @@ android {
         applicationId "com.quantumedge.terminal"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "2.0.1"
+        versionCode computedVersionCode
+        versionName computedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'

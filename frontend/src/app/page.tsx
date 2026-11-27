@@ -67,6 +67,14 @@ export default function HomePage() {
   const [foldablePane, setFoldablePane] = useState<"confluence" | "watchlist" | "none">("confluence");
 
   useEffect(() => {
+    try {
+      const symParam = new URLSearchParams(window.location.search).get("symbol");
+      if (symParam && symParam.trim()) {
+        void setSelectedSymbol(symParam.trim().toUpperCase());
+      }
+    } catch {
+      // ignore
+    }
     void bootstrap();
 
     let ws: WebSocket | null = null;

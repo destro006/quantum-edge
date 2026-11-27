@@ -14,7 +14,7 @@ from app.brain.signal_learner import signal_learner
 from app.brain.storage import BrainStorage
 from app.database import init_db
 from app.execution.paper_broker import paper_broker
-from app.main import app, reset_mobile_digest_dedup_state
+from app.main import app, mobile_signal_slot_id, reset_mobile_digest_dedup_state
 from app.market.instruments import get_instrument
 from app.models import (
     ManualOrderRequest,
@@ -99,7 +99,7 @@ def _make_analysis(sig: SignalRecord, live_price: float) -> PairAnalysisResponse
         change_24h_pct=-0.45,
         volume_24h=12000.0,
         timestamp=int(time.time() * 1000),
-        status="DELAYED",  # keep SignalSimulator from auto-opening during pure signal ID test
+        status="DELAYED",
     )
     return PairAnalysisResponse(
         symbol=sig.symbol,
@@ -116,7 +116,7 @@ def _make_analysis(sig: SignalRecord, live_price: float) -> PairAnalysisResponse
 
 
 @pytest.mark.asyncio
-async def test_micro_tick_jitter_locks_signal_id_and_mobile_digest_id(
+async def test_micro_tick_jitter_locks_signal_id_slot_id_and_push_cards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "dedup_paper.db"))
@@ -153,9 +153,18 @@ async def test_micro_tick_jitter_locks_signal_id_and_mobile_digest_id(
         base_ts = 1_795_800_000.0
         seen_signal_ids: list[str] = []
         seen_created_ats: list[str] = []
-        seen_digest_ids: list[str] = []
+        seen_event_uids: list[str] = []
+        seen_slot_ids: list[int] = []
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Verify /api/health exposes release_sha and native_core_version=2
+            h_res = await client.get("/api/health")
+            assert h_res.status_code == 200
+            h_body = h_res.json()
+            assert isinstance(h_body.get("release_sha"), str) and len(h_body["release_sha"]) >= 4
+            assert h_body.get("native_core_version") == 2
+            assert h_body.get("required_native_core_version") == 2
+
             for i in range(len(micro_ticks)):
                 tick_cursor["idx"] = i
                 await auto_stream.evaluate_styles(("INTRADAY",), dispatch_alerts=False)
@@ -163,18 +172,37 @@ async def test_micro_tick_jitter_locks_signal_id_and_mobile_digest_id(
                 seen_signal_ids.append(cur_sig.id)
                 seen_created_ats.append(cur_sig.created_at)
 
-                res = await client.get(f"/api/mobile/digest?now_override_ts={base_ts + i * 15}")
+                res = await client.get(f"/api/mobile/digest?now_override_ts={base_ts + i * 15}&client_core_v=2")
                 assert res.status_code == 200
-                payload = res.json()["latest_qualified_signal"]
-                assert payload is not None
-                assert payload["symbol"] == "XAGUSD"
-                assert payload["direction"] == "SELL"
-                seen_digest_ids.append(payload["id"])
+                data = res.json()
+                assert data["release_sha"] == h_body["release_sha"]
+                assert data["poll_interval_sec"] == 15
+                assert data["ongoing_bar"]["enabled"] is True
+                assert "Açık:" in data["ongoing_bar"]["body"]
 
-        # All 3 micro-ticks (43.645 -> 43.647 -> 43.645) MUST preserve exact same SignalRecord.id, created_at & digest alert_id
-        assert len(set(seen_signal_ids)) == 1, f"SignalRecord.id churned on micro-ticks: {seen_signal_ids}"
-        assert len(set(seen_created_ats)) == 1, f"created_at churned on micro-ticks: {seen_created_ats}"
-        assert len(set(seen_digest_ids)) == 1, f"Digest alert_id churned on micro-ticks: {seen_digest_ids}"
+                cards = data["push_cards"]
+                assert len(cards) == 1
+                card = cards[0]
+                assert card["symbol"] == "XAGUSD"
+                assert card["group"] == "QUANTUM_SIGNALS"
+                assert card["only_alert_once"] is True
+                assert card["deep_link"] == "/?symbol=XAGUSD"
+                seen_event_uids.append(card["event_uid"])
+                seen_slot_ids.append(card["slot_id"])
+
+            # Passing last_ack_cursor suppresses already-acknowledged push_cards!
+            ack_uid = seen_event_uids[0]
+            res_acked = await client.get(
+                f"/api/mobile/digest?now_override_ts={base_ts + 60}&last_ack_cursor={ack_uid}&client_core_v=2"
+            )
+            assert res_acked.status_code == 200
+            assert res_acked.json()["push_cards"] == []
+
+        assert len(set(seen_signal_ids)) == 1
+        assert len(set(seen_created_ats)) == 1
+        assert len(set(seen_event_uids)) == 1
+        assert len(set(seen_slot_ids)) == 1
+        assert seen_slot_ids[0] == mobile_signal_slot_id("XAGUSD")
     finally:
         auto_stream.active_signals.clear()
         auto_stream.active_signals.update(old_active)
@@ -184,7 +212,7 @@ async def test_micro_tick_jitter_locks_signal_id_and_mobile_digest_id(
 
 
 @pytest.mark.asyncio
-async def test_open_same_direction_trade_excluded_and_reversal_issues_fresh_id(
+async def test_open_trade_emits_cancel_slot_id_and_reversal_issues_fresh_wave(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "rev_paper.db"))
@@ -208,16 +236,17 @@ async def test_open_same_direction_trade_excluded_and_reversal_issues_fresh_id(
         t0 = 1_795_810_000.0
         sell_sig = _make_signal("XAGUSD", "SELL", mid_price=43.645, status="QUALIFIED", confidence=88)
         auto_stream.active_signals[("XAGUSD", "INTRADAY")] = sell_sig
+        expected_slot = mobile_signal_slot_id("XAGUSD")
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            # 1. Initial SELL setup produces deterministic wave ID
             r1 = await client.get(f"/api/mobile/digest?now_override_ts={t0}")
-            sig1 = r1.json()["latest_qualified_signal"]
-            assert sig1 is not None
-            sell_wave_id = sig1["id"]
-            assert sell_wave_id.startswith("XAGUSD-SELL-")
+            d1 = r1.json()
+            assert len(d1["push_cards"]) == 1
+            sell_wave_uid = d1["push_cards"][0]["event_uid"]
+            assert sell_wave_uid.startswith("XAGUSD-SELL-wave")
+            assert d1["push_cards"][0]["slot_id"] == expected_slot
 
-            # 2. Open a same-direction SELL position in PaperBroker -> XAGUSD SELL must be excluded from new entry alerts
+            # Open same-direction SELL position -> suppressed from push_cards AND slot added to cancel_slot_ids!
             pos = await paper_broker.open_order(
                 ManualOrderRequest(
                     symbol="XAGUSD",
@@ -233,13 +262,14 @@ async def test_open_same_direction_trade_excluded_and_reversal_issues_fresh_id(
                 live_price=43.645,
             )
             r_open = await client.get(f"/api/mobile/digest?now_override_ts={t0 + 20}")
-            assert r_open.json()["latest_qualified_signal"] is None
+            d_open = r_open.json()
+            assert d_open["latest_qualified_signal"] is None
+            assert d_open["push_cards"] == []
+            assert expected_slot in d_open["cancel_slot_ids"]
 
-            # Close the SELL position, then flip signal direction SELL -> BUY
+            # Close position & flip signal direction SELL -> BUY -> fresh wave UID on same deterministic slot_id
             await paper_broker.close_position(pos.id)
-
             buy_sig = _make_signal("XAGUSD", "BUY", mid_price=43.700, status="QUALIFIED", confidence=90)
-            # Also verify AutoStreamEngine replaces ID when direction flips SELL -> BUY
             test_engine = AutoStreamEngine()
             test_engine.active_signals[("XAGUSD", "INTRADAY")] = sell_sig
 
@@ -254,15 +284,17 @@ async def test_open_same_direction_trade_excluded_and_reversal_issues_fresh_id(
             await test_engine.evaluate_styles(("INTRADAY",), dispatch_alerts=False)
             flipped = test_engine.active_signals[("XAGUSD", "INTRADAY")]
             assert flipped.id != sell_sig.id
-            assert flipped.direction == "BUY"
 
             auto_stream.active_signals[("XAGUSD", "INTRADAY")] = flipped
             r_flip = await client.get(f"/api/mobile/digest?now_override_ts={t0 + 35}")
-            sig_flip = r_flip.json()["latest_qualified_signal"]
-            assert sig_flip is not None
-            assert sig_flip["direction"] == "BUY"
-            assert sig_flip["id"] != sell_wave_id
-            assert sig_flip["id"].startswith("XAGUSD-BUY-")
+            d_flip = r_flip.json()
+            assert len(d_flip["push_cards"]) == 1
+            flip_card = d_flip["push_cards"][0]
+            assert flip_card["direction"] == "BUY"
+            assert flip_card["event_uid"] != sell_wave_uid
+            assert flip_card["event_uid"].startswith("XAGUSD-BUY-wave")
+            assert flip_card["slot_id"] == expected_slot
+            assert expected_slot not in d_flip["cancel_slot_ids"]
     finally:
         auto_stream.active_signals.clear()
         auto_stream.active_signals.update(old_active)
@@ -271,7 +303,7 @@ async def test_open_same_direction_trade_excluded_and_reversal_issues_fresh_id(
         await st.close()
 
 
-def test_kotlin_singleton_poll_persistent_cooldown_and_slot_replacement_invariants() -> None:
+def test_live_ota_offline_shield_fileprovider_and_self_updater_invariants() -> None:
     svc_kt = (
         REPO_ROOT
         / "mobile-android"
@@ -296,32 +328,48 @@ def test_kotlin_singleton_poll_persistent_cooldown_and_slot_replacement_invarian
         / "terminal"
         / "QuantumNativeBridge.kt"
     ).read_text(encoding="utf-8")
-    sheet_tsx = (
+    main_kt = (
         REPO_ROOT
-        / "frontend"
+        / "mobile-android"
+        / "app"
         / "src"
-        / "components"
-        / "mobile"
-        / "MobileAppSettingsSheet.tsx"
+        / "main"
+        / "java"
+        / "com"
+        / "quantumedge"
+        / "terminal"
+        / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    offline_html = (
+        REPO_ROOT / "mobile-android" / "app" / "src" / "main" / "assets" / "offline_shell.html"
+    ).read_text(encoding="utf-8")
+    manifest_xml = (
+        REPO_ROOT / "mobile-android" / "app" / "src" / "main" / "AndroidManifest.xml"
+    ).read_text(encoding="utf-8")
+    file_paths_xml = (
+        REPO_ROOT / "mobile-android" / "app" / "src" / "main" / "res" / "xml" / "file_paths.xml"
+    ).read_text(encoding="utf-8")
+    cap_json = (REPO_ROOT / "mobile-android" / "capacitor.config.json").read_text(encoding="utf-8")
+    watcher_tsx = (
+        REPO_ROOT / "frontend" / "src" / "components" / "mobile" / "LiveOtaReleaseWatcher.tsx"
     ).read_text(encoding="utf-8")
 
-    # 1. Singleton poll loop + AtomicBoolean non-reentrant guard
+    # Step 1: Live OTA + Offline Shield + Watcher
+    assert '"url": "https://quantum-edge-terminal-production.up.railway.app"' in cap_json
+    assert "WebSettings.LOAD_DEFAULT" in main_kt
+    assert "file:///android_asset/offline_shell.html" in main_kt
+    assert "Bağlantı Bekleniyor — Otomatik Yeniden Bağlanıyor" in offline_html
+    assert "Yeni güncelleme yüklendi — Arayüz yenileniyor" in watcher_tsx
+
+    # Step 2: Generic Server-Driven Push Executor
     assert "AtomicBoolean" in svc_kt
-    assert "isPolling.compareAndSet(false, true)" in svc_kt
-    assert "ensureSinglePollingLoop()" in svc_kt
+    assert "ack_event_uids_v2" in svc_kt
+    assert "cancel_slot_ids" in svc_kt
+    assert "push_cards" in svc_kt
 
-    # 2. Persistent (symbol, direction) cooldown in SharedPreferences
-    assert "last_alert_dir_" in svc_kt
-    assert "last_alert_ts_" in svc_kt
-    assert "DEFAULT_COOLDOWN_MINUTES = 45" in bridge_kt
-    assert "setAlertCooldownMinutes" in bridge_kt
-    assert "clearActiveNotifications" in bridge_kt
-
-    # 3. Deterministic per-symbol Android notification ID & single-card group replacement
-    assert "20000 + (symbol.hashCode() and 0x7FFF)" in svc_kt
-    assert 'GROUP_SIGNALS = "QUANTUM_SIGNALS"' in svc_kt
-    assert ".setOnlyAlertOnce(alreadyVisible)" in svc_kt
-
-    # 4. Mobile UI settings controls
-    assert "Sinyal Bildirim Sıklığı" in sheet_tsx
-    assert "Mevcut Bildirimleri Temizle" in sheet_tsx
+    # Step 3: FileProvider + REQUEST_INSTALL_PACKAGES + 1-Tap Self-Updater
+    assert "REQUEST_INSTALL_PACKAGES" in manifest_xml
+    assert "androidx.core.content.FileProvider" in manifest_xml
+    assert "apk_updates" in file_paths_xml
+    assert "installCoreUpdate" in bridge_kt
+    assert "getCoreVersion" in bridge_kt

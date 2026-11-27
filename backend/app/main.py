@@ -6,9 +6,12 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
+import subprocess
 from typing import Any
 import uuid
+import zlib
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -173,11 +176,38 @@ app.add_middleware(
 )
 
 
+def _detect_release_sha() -> str:
+    for env_key in ("RAILWAY_GIT_COMMIT_SHA", "VERCEL_GIT_COMMIT_SHA", "GITHUB_SHA", "COMMIT_SHA"):
+        val = (os.getenv(env_key) or "").strip()
+        if val:
+            return val[:7]
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(Path(__file__).resolve().parents[2]),
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
+        sha = out.decode("utf-8", "ignore").strip()
+        if sha:
+            return sha[:7]
+    except Exception:
+        pass
+    return "live-ota"
+
+
+RELEASE_SHA = _detect_release_sha()
+REQUIRED_NATIVE_CORE_VERSION = 2
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "quantum-edge-backend",
+        "release_sha": RELEASE_SHA,
+        "native_core_version": REQUIRED_NATIVE_CORE_VERSION,
+        "required_native_core_version": REQUIRED_NATIVE_CORE_VERSION,
         "instruments": len(list_instruments()),
         "ai_mode": (
             f"Groq ({settings.groq_model})"
@@ -920,18 +950,37 @@ async def get_auto_stream_status() -> dict[str, Any]:
 
 MOBILE_WAVE_LOCK_SEC = 2700.0
 MOBILE_PURGE_RESET_SEC = 600.0
+MOBILE_DEFAULT_POLL_SEC = 15
 # symbol -> (stable_alert_id, wave_start_ts, ref_entry_price)
 _mobile_signal_notified: dict[str, tuple[str, float, float]] = {}
 # symbol -> (direction, last_seen_ts)
 _mobile_signal_last_seen: dict[str, tuple[str, float]] = {}
+# symbol -> deterministic slot_id currently active on mobile shades
+_active_mobile_signal_slots: dict[str, int] = {}
+# slot_id -> cancelled_at_ts (retained 10m so polling clients deterministically clear stale cards)
+_recent_cancelled_slots: dict[int, float] = {}
+
+
+def mobile_signal_slot_id(symbol: str) -> int:
+    return 20000 + (zlib.crc32(symbol.encode("utf-8")) & 0x3FFF)
+
+
+def mobile_trade_slot_id(symbol: str) -> int:
+    return 40000 + (zlib.crc32(symbol.encode("utf-8")) & 0x3FFF)
 
 
 def reset_mobile_digest_dedup_state() -> None:
     _mobile_signal_notified.clear()
     _mobile_signal_last_seen.clear()
+    _active_mobile_signal_slots.clear()
+    _recent_cancelled_slots.clear()
 
 
-def resolve_mobile_wave_alert_id(sig: SignalRecord, now_ts: float) -> str:
+def resolve_mobile_wave_alert_id(
+    sig: SignalRecord,
+    now_ts: float,
+    lock_sec: float = MOBILE_WAVE_LOCK_SEC,
+) -> str:
     """Return a deterministic setup-wave alert_id locked for 45m unless direction flips or purged >=10m."""
     sym = sig.symbol
     direction = sig.direction
@@ -943,26 +992,37 @@ def resolve_mobile_wave_alert_id(sig: SignalRecord, now_ts: float) -> str:
         prev_alert_id, wave_start_ts, _ref_entry = prev
         last_dir, last_seen_ts = last_seen
         purged_gap = (now_ts - last_seen_ts) >= MOBILE_PURGE_RESET_SEC
-        wave_expired = (now_ts - wave_start_ts) >= MOBILE_WAVE_LOCK_SEC
+        wave_expired = False if lock_sec < 0 else ((now_ts - wave_start_ts) >= lock_sec)
         if last_dir == direction and not purged_gap and not wave_expired:
             _mobile_signal_last_seen[sym] = (direction, now_ts)
             return prev_alert_id
 
     wave_epoch = int(now_ts)
-    alert_id = f"{sym}-{direction}-{wave_epoch}"
+    alert_id = f"{sym}-{direction}-wave{wave_epoch}"
     if prev is not None and prev[0] == alert_id:
-        alert_id = f"{sym}-{direction}-{wave_epoch + 1}"
+        alert_id = f"{sym}-{direction}-wave{wave_epoch + 1}"
     _mobile_signal_notified[sym] = (alert_id, now_ts, entry_mid)
     _mobile_signal_last_seen[sym] = (direction, now_ts)
     return alert_id
 
 
 @app.get("/api/mobile/digest")
-async def get_mobile_digest(now_override_ts: float | None = None) -> dict[str, Any]:
-    """Ultra-lightweight (<2KB) read-only digest for Android foreground notification polling & APK metadata."""
+async def get_mobile_digest(
+    now_override_ts: float | None = None,
+    last_ack_cursor: str | None = Query(None),
+    client_core_v: int | None = Query(None),
+    cooldown_min: int | None = Query(None),
+) -> dict[str, Any]:
+    """100% Server-Driven Android OTA notification & live status digest (<2KB)."""
     from app.strategies.style_analyzers import sort_signals_strict
 
     now_ts = float(now_override_ts) if now_override_ts is not None else datetime.now(timezone.utc).timestamp()
+    eff_lock_sec = (
+        -1.0
+        if (cooldown_min is not None and cooldown_min < 0)
+        else (float(cooldown_min) * 60.0 if (cooldown_min is not None and cooldown_min > 0) else MOBILE_WAVE_LOCK_SEC)
+    )
+
     bal = await paper_broker.get_balance()
     pro_open = await paper_broker.list_positions(status="OPEN")
     try:
@@ -992,56 +1052,138 @@ async def get_mobile_digest(now_override_ts: float | None = None) -> dict[str, A
         merged_by_key.setdefault((s.symbol, s.style), s)
 
     ordered_sigs = sort_signals_strict(list(merged_by_key.values()))
-    qualified = next(
-        (
-            s
-            for s in ordered_sigs
-            if s.status == "QUALIFIED"
+    actionable_sigs: list[SignalRecord] = []
+    seen_syms: set[str] = set()
+    for s in ordered_sigs:
+        if (
+            s.status == "QUALIFIED"
             and s.can_execute
             and s.direction in ("BUY", "SELL")
             and (s.symbol, s.direction.upper()) not in open_same_dir
-        ),
-        None,
-    )
+            and s.symbol not in seen_syms
+        ):
+            seen_syms.add(s.symbol)
+            actionable_sigs.append(s)
 
+    # Compute cancel_slot_ids for any previously pushed symbol whose signal expired or position opened/closed
+    for tracked_sym in list(_active_mobile_signal_slots.keys()):
+        if tracked_sym not in seen_syms:
+            cancelled_slot = _active_mobile_signal_slots.pop(tracked_sym)
+            _recent_cancelled_slots[cancelled_slot] = now_ts
+
+    for slot_k, cancelled_ts in list(_recent_cancelled_slots.items()):
+        if (now_ts - cancelled_ts) > MOBILE_PURGE_RESET_SEC:
+            _recent_cancelled_slots.pop(slot_k, None)
+
+    ack_set = {tok.strip() for tok in (last_ack_cursor or "").split(",") if tok.strip()}
+    push_cards: list[dict[str, Any]] = []
     latest_sig_payload: dict[str, Any] | None = None
-    if qualified is not None:
-        stable_alert_id = resolve_mobile_wave_alert_id(qualified, now_ts)
-        latest_sig_payload = {
-            "id": stable_alert_id,
-            "signal_id": qualified.id,
-            "symbol": qualified.symbol,
-            "style": qualified.style,
-            "direction": qualified.direction,
-            "confidence": int(qualified.confidence),
-            "entry_price": round((float(qualified.entry_low) + float(qualified.entry_high)) / 2.0, 5),
-            "sl": float(qualified.stop_loss),
-            "tp1": float(qualified.tp1),
-            "tp2": float(qualified.tp2),
-            "created_at": qualified.created_at,
-        }
+
+    for idx, sig in enumerate(actionable_sigs[:3]):
+        stable_alert_id = resolve_mobile_wave_alert_id(sig, now_ts, lock_sec=eff_lock_sec)
+        slot_id = mobile_signal_slot_id(sig.symbol)
+        _active_mobile_signal_slots[sig.symbol] = slot_id
+        _recent_cancelled_slots.pop(slot_id, None)
+
+        entry_mid = round((float(sig.entry_low) + float(sig.entry_high)) / 2.0, 5)
+        dir_tr = "AL" if sig.direction == "BUY" else "SAT"
+
+        if idx == 0:
+            latest_sig_payload = {
+                "id": stable_alert_id,
+                "signal_id": sig.id,
+                "slot_id": slot_id,
+                "symbol": sig.symbol,
+                "style": sig.style,
+                "direction": sig.direction,
+                "confidence": int(sig.confidence),
+                "entry_price": entry_mid,
+                "sl": float(sig.stop_loss),
+                "tp1": float(sig.tp1),
+                "tp2": float(sig.tp2),
+                "created_at": sig.created_at,
+            }
+
+        if stable_alert_id not in ack_set:
+            push_cards.append(
+                {
+                    "event_uid": stable_alert_id,
+                    "kind": "SIGNAL",
+                    "symbol": sig.symbol,
+                    "direction": sig.direction,
+                    "slot_id": slot_id,
+                    "group": "QUANTUM_SIGNALS",
+                    "importance": "HIGH",
+                    "only_alert_once": True,
+                    "vibrate": True,
+                    "title": f"⚡ Onaylı Sinyal: {sig.symbol} {dir_tr} (%{int(sig.confidence)})",
+                    "body": f"Giriş: {entry_mid} · SL: {sig.stop_loss} · TP1: {sig.tp1}",
+                    "deep_link": f"/?symbol={sig.symbol}",
+                }
+            )
 
     recent_closed = (sim_rep.get("recent_closed") or [None])[0]
-    latest_trade_event = (
-        {
-            "id": str(recent_closed["id"]),
-            "symbol": str(recent_closed["symbol"]),
+    latest_trade_event: dict[str, Any] | None = None
+    if isinstance(recent_closed, dict) and recent_closed.get("id"):
+        tr_id = str(recent_closed["id"])
+        tr_sym = str(recent_closed["symbol"])
+        tr_status = str(recent_closed.get("exit_reason") or "CLOSED")
+        tr_pnl_usd = round(float(recent_closed.get("net_pnl_usd", 0.0)), 2)
+        tr_pnl_r = round(float(recent_closed.get("pnl_r", 0.0)), 2)
+        tr_uid = f"TRADE-{tr_id}"
+        latest_trade_event = {
+            "id": tr_id,
+            "event_uid": tr_uid,
+            "symbol": tr_sym,
             "direction": str(recent_closed["direction"]),
-            "status": str(recent_closed.get("exit_reason") or "CLOSED"),
-            "pnl_usd": round(float(recent_closed.get("net_pnl_usd", 0.0)), 2),
-            "pnl_r": round(float(recent_closed.get("pnl_r", 0.0)), 2),
+            "status": tr_status,
+            "pnl_usd": tr_pnl_usd,
+            "pnl_r": tr_pnl_r,
             "closed_at": str(recent_closed.get("closed_at") or ""),
         }
-        if isinstance(recent_closed, dict) and recent_closed.get("id")
-        else None
-    )
+        if tr_uid not in ack_set and len(push_cards) < 3:
+            p_sign = "+" if tr_pnl_usd >= 0 else ""
+            push_cards.append(
+                {
+                    "event_uid": tr_uid,
+                    "kind": "TRADE",
+                    "symbol": tr_sym,
+                    "direction": str(recent_closed["direction"]),
+                    "slot_id": mobile_trade_slot_id(tr_sym),
+                    "group": "QUANTUM_TRADES",
+                    "importance": "HIGH",
+                    "only_alert_once": True,
+                    "vibrate": True,
+                    "title": f"📊 İşlem Sonucu: {tr_sym} ({tr_status})",
+                    "body": f"Net K/Z: {p_sign}${tr_pnl_usd:.2f} ({tr_pnl_r:+.2f}R)",
+                    "deep_link": f"/?symbol={tr_sym}",
+                }
+            )
+
+    open_total = len(pro_open) + len(pers_open)
+    daily_pnl_val = round(float(bal.get("daily_pnl", 0.0)), 2)
+    pnl_sign = "+" if daily_pnl_val >= 0 else ""
+    ongoing_bar = {
+        "title": "⚡ QUANTUM EDGE",
+        "body": f"Açık: {open_total} · Günlük K/Z: {pnl_sign}${daily_pnl_val:.2f}",
+        "enabled": True,
+    }
+    cancel_slot_ids = sorted(_recent_cancelled_slots.keys())
 
     return {
         "ok": True,
         "ts": int(now_ts),
+        "release_sha": RELEASE_SHA,
+        "native_core_version": REQUIRED_NATIVE_CORE_VERSION,
+        "required_native_core_version": REQUIRED_NATIVE_CORE_VERSION,
+        "client_core_v": client_core_v,
+        "poll_interval_sec": MOBILE_DEFAULT_POLL_SEC,
+        "ongoing_bar": ongoing_bar,
+        "push_cards": push_cards,
+        "cancel_slot_ids": cancel_slot_ids,
         "equity": round(float(bal.get("equity", 100000.0)), 2),
-        "daily_pnl": round(float(bal.get("daily_pnl", 0.0)), 2),
-        "open_count": len(pro_open) + len(pers_open),
+        "daily_pnl": daily_pnl_val,
+        "open_count": open_total,
         "pro_open_count": len(pro_open),
         "personal_open_count": len(pers_open),
         "latest_qualified_signal": latest_sig_payload,

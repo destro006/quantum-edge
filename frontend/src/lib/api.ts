@@ -20,6 +20,8 @@ export interface QuantumAndroidBridge {
   setKeepScreenOn?: (enabled: boolean) => void;
   triggerHaptic?: (type: string) => void;
   getAppVersion?: () => string;
+  getCoreVersion?: () => number;
+  installCoreUpdate?: (apkUrl: string) => void;
 }
 
 export function getNativeAndroidBridge(): QuantumAndroidBridge | null {
