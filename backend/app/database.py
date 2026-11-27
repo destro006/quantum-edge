@@ -3,15 +3,112 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+import shutil
+import sqlite3
 from typing import Any, Optional
 import uuid
 
 import aiosqlite
 
 from app.config import settings
+
+logger = logging.getLogger("quantum_edge.database")
+
+
+def _reclaim_volume_headroom_sync(db_path: Path) -> None:
+    """Ensure SQLite volume has safe free space before running schema migrations."""
+    data_dir = db_path.parent
+    data_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        usage = shutil.disk_usage(str(data_dir))
+        free_mb = usage.free / (1024 * 1024)
+        total_mb = usage.total / (1024 * 1024)
+    except Exception:
+        free_mb, total_mb = 9999.0, 9999.0
+
+    # 1. Always prune excess backup snapshots (keep newest 2) & leftover temp files
+    backups_dir = data_dir / "backups"
+    if backups_dir.is_dir():
+        b_files = sorted(
+            [f for f in backups_dir.iterdir() if f.is_file()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for old_b in b_files[2:]:
+            try:
+                old_b.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    for extra in data_dir.glob("*.tmp"):
+        try:
+            extra.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # 2. Check vault cache size & reclaim replaceable OHLCV cache when volume headroom < 120MB
+    vault_db = data_dir / "quantum_vault.db"
+    vault_wal = data_dir / "quantum_vault.db-wal"
+    vault_shm = data_dir / "quantum_vault.db-shm"
+    vault_bytes = sum(p.stat().st_size for p in (vault_db, vault_wal, vault_shm) if p.exists())
+    if vault_db.exists() and (free_mb < 120.0 or vault_bytes > 80 * 1024 * 1024):
+        try:
+            with sqlite3.connect(str(vault_db), timeout=5.0) as vconn:
+                vconn.execute("PRAGMA temp_store=MEMORY;")
+                vconn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        except Exception:
+            pass
+        try:
+            free_mb = shutil.disk_usage(str(data_dir)).free / (1024 * 1024)
+        except Exception:
+            pass
+        if free_mb < 90.0:
+            for vp in (vault_wal, vault_shm, vault_db):
+                try:
+                    vp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            logger.warning("[VolumeGuard] Reclaimed replaceable quantum_vault.db cache to free volume space.")
+
+    # 3. Truncate oversized WAL on quantum_brain.db & quantum_edge.db + bound transient signal logs
+    for target_db in (data_dir / "quantum_brain.db", db_path):
+        if not target_db.exists():
+            continue
+        try:
+            conn_s = sqlite3.connect(str(target_db), timeout=5.0, isolation_level=None)
+            try:
+                conn_s.execute("PRAGMA temp_store=MEMORY;")
+                conn_s.execute("PRAGMA journal_mode=MEMORY;")
+                if target_db == db_path:
+                    conn_s.execute(
+                        "DELETE FROM signals WHERE id NOT IN (SELECT id FROM signals ORDER BY created_at DESC LIMIT 300)"
+                    )
+                    conn_s.execute(
+                        "DELETE FROM whatsapp_deliveries WHERE id NOT IN (SELECT id FROM whatsapp_deliveries ORDER BY sent_at DESC LIMIT 200)"
+                    )
+                conn_s.execute("PRAGMA journal_mode=WAL;")
+                conn_s.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            finally:
+                conn_s.close()
+        except Exception:
+            pass
+
+    try:
+        after_mb = shutil.disk_usage(str(data_dir)).free / (1024 * 1024)
+        if after_mb < 250.0 or free_mb < 250.0:
+            logger.info(
+                "[VolumeGuard] %s free space: %.1fMB -> %.1fMB (total %.1fMB)",
+                data_dir,
+                free_mb,
+                after_mb,
+                total_mb,
+            )
+    except Exception:
+        pass
 
 
 class RingBufferStore:
@@ -56,10 +153,12 @@ async def get_db() -> aiosqlite.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(str(db_path))
     conn.row_factory = aiosqlite.Row
+    await conn.execute("PRAGMA temp_store = MEMORY;")
     return conn
 
 
 async def init_db() -> None:
+    _reclaim_volume_headroom_sync(Path(settings.database_path))
     conn = await get_db()
     try:
         await conn.executescript(

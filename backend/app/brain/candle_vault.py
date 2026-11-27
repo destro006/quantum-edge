@@ -113,8 +113,8 @@ class HistoricalCandleVault:
                 """,
                 rows,
             )
-            # Bound per-(symbol, timeframe) retention to 45 days so 500MB /data volumes never fill up
-            cutoff_ts = int(last_bar_ts - 45 * 86400)
+            # Bound per-(symbol, timeframe) retention to 32 days + passive WAL checkpoint so 500MB volumes never fill up
+            cutoff_ts = int(last_bar_ts - 32 * 86400)
             conn.execute(
                 "DELETE FROM vault_candles WHERE symbol = ? AND timeframe = ? AND ts < ?",
                 (symbol, timeframe, cutoff_ts),
@@ -133,6 +133,10 @@ class HistoricalCandleVault:
                 (symbol, timeframe, source, total_cnt, max_ts, _now_iso(), now_ts),
             )
             conn.commit()
+            try:
+                conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+            except Exception:
+                pass
             self._cached_summary = None
             return total_cnt
         finally:
