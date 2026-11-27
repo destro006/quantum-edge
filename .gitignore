@@ -33,3 +33,7 @@ frontend/.env.local
 *.log
 .DS_Store
 Thumbs.db
+
+# Audit Exports
+QUANTUM_EDGE_AUDIT_EXPORT.zip
+*.zip
