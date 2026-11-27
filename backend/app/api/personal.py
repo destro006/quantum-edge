@@ -20,11 +20,16 @@ class PersonalConfigUpdate(BaseModel):
     execution_mode: Optional[str] = None
     risk_pct: Optional[float] = None
     max_leverage: Optional[int] = None
+    order_budget_usd: Optional[float] = None
+    ai_support_enabled: Optional[bool] = None
+    ai_filter_in_autonomous: Optional[bool] = None
     show_tp_sl_lines: Optional[bool] = None
     show_past_markers: Optional[bool] = None
     show_supertrend: Optional[bool] = None
     show_rsi_bands: Optional[bool] = None
     show_stoch_rsi: Optional[bool] = None
+    indicators_config: Optional[list[dict[str, Any]]] = None
+    strategy_params: Optional[dict[str, Any]] = None
 
 
 class PersonalOrderRequest(BaseModel):
@@ -34,6 +39,10 @@ class PersonalOrderRequest(BaseModel):
     stop_loss: Optional[float] = None
     tp1: Optional[float] = None
     tp2: Optional[float] = None
+    entry_price: Optional[float] = None
+    budget_usd: Optional[float] = None
+    risk_pct: Optional[float] = None
+    leverage: Optional[int] = None
 
 
 class PersonalTestRequest(BaseModel):
@@ -54,9 +63,14 @@ async def update_personal_config(body: PersonalConfigUpdate) -> dict[str, Any]:
 async def get_personal_signals(
     symbol: str = Query("XAUUSD"),
     timeframe: str = Query("5m"),
+    include_ai: Optional[bool] = Query(None),
 ) -> dict[str, Any]:
     try:
-        return await personal_service.get_chart_signals(symbol=symbol, timeframe=timeframe)
+        return await personal_service.get_chart_signals(
+            symbol=symbol,
+            timeframe=timeframe,
+            include_ai=include_ai,
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -72,6 +86,10 @@ async def place_personal_order(body: PersonalOrderRequest) -> dict[str, Any]:
             tp1=body.tp1,
             tp2=body.tp2,
             is_auto=False,
+            entry_price_override=body.entry_price,
+            budget_usd=body.budget_usd,
+            risk_pct_override=body.risk_pct,
+            leverage_override=body.leverage,
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

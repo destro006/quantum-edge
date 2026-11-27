@@ -2,9 +2,12 @@
 
 Runs 100% independently from the Pro 17-pair AI Brain, Walk-Forward, and PaperBroker:
   - Own persistent config (`personal_workspace_config`) defaulting strictly to XAUUSD, ETH/USDT, BTC/USDT.
+  - Multi-instance customizable chart indicators (`EMA`, `SMA`, `Supertrend`, `RSI`, `RSI Bantları`,
+    `Bollinger`, `Stoch RSI`, `MACD`, `VWAP`, `ATR`, `Kurumsal SMC`).
+  - Editable personal strategy rules (`min_rr`, `sl_atr_mult`, `tp1_rr_mult`, `tp2_rr_mult`, `sensitivity`).
+  - Optional on-demand 4-Pillar AI Support Copilot (computed only when enabled by user toggle).
   - Permanent non-deleting historical + live `Buy` / `Sell` markers (`personal_chart_signals`).
   - Hybrid daytime 1-click API order + nighttime Autonomous ("Uyku") loop strictly scoped to enabled pairs.
-  - Scoped Walk-Forward & blind replay test runner (`personal_test_runs`) via Zero-GIL ProcessPoolExecutor.
 """
 
 from __future__ import annotations
@@ -27,22 +30,89 @@ from app.brain.worker_pool import (
     worker_run_rolling_walk_forward,
     worker_run_vectorized_replay,
 )
+from app.database import ring_store
 from app.execution.ccxt_adapter import test_ccxt_connection
 from app.execution.guardrails import calculate_position_size
 from app.execution.leverage import compute_position_telemetry, compute_roe_pct
 from app.execution.mt5_adapter import test_mt5_connection
 from app.market.feed import market_feed
-from app.market.indicators import atr, candles_to_df, ema, rsi
-from app.market.instruments import INSTRUMENTS, get_instrument
+from app.market.indicators import (
+    anchored_vwap,
+    atr,
+    bollinger_bands,
+    candles_to_df,
+    detect_fair_value_gaps,
+    detect_liquidity_sweeps,
+    detect_order_blocks,
+    detect_session_levels,
+    ema,
+    macd,
+    rsi,
+    sma,
+)
+from app.market.instruments import INSTRUMENTS, InstrumentSpec, get_instrument
+from app.models import TickSnapshot
 from app.veteran.models import PairStyleProfile
 
 logger = logging.getLogger("quantum_edge.personal")
 
 DEFAULT_PERSONAL_PAIRS = ["XAUUSD", "ETH/USDT", "BTC/USDT"]
+ALLOWED_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+ALLOWED_INDICATOR_TYPES = {
+    "EMA",
+    "SMA",
+    "SUPERTREND",
+    "RSI",
+    "RSI_BANDS",
+    "BOLLINGER",
+    "STOCH_RSI",
+    "MACD",
+    "VWAP",
+    "ATR",
+    "SMC_OB",
+    "SMC_FVG",
+    "SMC_LIQ",
+}
+SENSITIVITY_CHOICES = {"CONSERVATIVE", "BALANCED", "SENSITIVE"}
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def default_indicators_config() -> list[dict[str, Any]]:
+    """Default multi-instance customizable indicators for `/ozel`."""
+    return [
+        {"id": "ema-9", "type": "EMA", "enabled": True, "params": {"period": 9}, "color": "#38BDF8"},
+        {"id": "ema-21", "type": "EMA", "enabled": True, "params": {"period": 21}, "color": "#D4A84B"},
+        {"id": "ema-200", "type": "EMA", "enabled": False, "params": {"period": 200}, "color": "#A78BFA"},
+        {"id": "st-1", "type": "SUPERTREND", "enabled": True, "params": {"period": 10, "multiplier": 3.0}, "color": "#00C896"},
+        {"id": "rsib-1", "type": "RSI_BANDS", "enabled": True, "params": {"period": 14, "upper": 70, "lower": 30}, "color": "#38BDF8"},
+        {"id": "rsi-1", "type": "RSI", "enabled": False, "params": {"period": 14, "upper": 70, "lower": 30}, "color": "#38BDF8"},
+        {"id": "bb-1", "type": "BOLLINGER", "enabled": False, "params": {"period": 20, "std": 2.0}, "color": "#60A5FA"},
+        {"id": "stoch-1", "type": "STOCH_RSI", "enabled": False, "params": {"rsi_period": 14, "k_period": 3, "d_period": 3}, "color": "#38BDF8"},
+        {"id": "macd-1", "type": "MACD", "enabled": False, "params": {"fast": 12, "slow": 26, "signal": 9}, "color": "#00C896"},
+        {"id": "vwap-1", "type": "VWAP", "enabled": False, "params": {}, "color": "#F59E0B"},
+        {"id": "atr-1", "type": "ATR", "enabled": False, "params": {"period": 14}, "color": "#FB7185"},
+        {"id": "smc-ob", "type": "SMC_OB", "enabled": False, "params": {}, "color": "#00C896"},
+        {"id": "smc-fvg", "type": "SMC_FVG", "enabled": False, "params": {}, "color": "#D4A84B"},
+        {"id": "smc-liq", "type": "SMC_LIQ", "enabled": False, "params": {}, "color": "#F2495C"},
+    ]
+
+
+def default_strategy_params() -> dict[str, Any]:
+    """Default personal strategy rules editable in the parameter builder."""
+    return {
+        "min_rr": 1.65,
+        "sl_atr_mult": 1.35,
+        "tp1_rr_mult": 1.65,
+        "tp2_rr_mult": 2.75,
+        "sensitivity": "BALANCED",
+        "max_fee_erosion_pct": 15.0,
+        "rsi_exhaust_period": 4,
+        "rsi_overbought": 78.0,
+        "rsi_oversold": 22.0,
+    }
 
 
 def default_personal_config() -> dict[str, Any]:
@@ -54,36 +124,164 @@ def default_personal_config() -> dict[str, Any]:
         "execution_mode": "PAPER",  # "PAPER" | "BROKER_API"
         "risk_pct": 0.5,
         "max_leverage": 3,
+        "order_budget_usd": 1000.0,
+        "ai_support_enabled": False,
+        "ai_filter_in_autonomous": False,
         "show_tp_sl_lines": True,
         "show_past_markers": True,
         "show_supertrend": True,
         "show_rsi_bands": True,
         "show_stoch_rsi": False,
+        "indicators_config": default_indicators_config(),
+        "strategy_params": default_strategy_params(),
     }
 
 
-def _compute_personal_overlays_sync(bars: list[dict[str, Any]], decimals: int) -> dict[str, Any]:
-    """Compute Supertrend(10,3), RSI Bands, StochRSI and latest trigger setup on OHLCV bars."""
-    if len(bars) < 20:
-        return {"supertrend": [], "rsi_upper": [], "rsi_lower": [], "stoch_rsi": [], "latest_setup": None}
+def _clamp_float(val: Any, lo: float, hi: float, fallback: float) -> float:
+    try:
+        v = float(val)
+        if np.isnan(v) or np.isinf(v):
+            return fallback
+        return max(lo, min(hi, v))
+    except (TypeError, ValueError):
+        return fallback
 
-    df = candles_to_df(bars)
-    closes = df["close"].to_numpy(dtype=float)
-    highs = df["high"].to_numpy(dtype=float)
-    lows = df["low"].to_numpy(dtype=float)
-    times = df["time"].to_numpy(dtype=int)
-    n = len(df)
 
-    atr_arr = np.maximum(atr(df, 10).to_numpy(dtype=float), closes * 0.0005)
+def _clamp_int(val: Any, lo: int, hi: int, fallback: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _sanitize_indicator_item(raw: Any, idx: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    itype = str(raw.get("type", "")).upper().strip()
+    if itype not in ALLOWED_INDICATOR_TYPES:
+        return None
+    iid = str(raw.get("id") or f"{itype.lower()}-{idx + 1}").strip()[:48]
+    color = str(raw.get("color") or "#38BDF8").strip()
+    if not color.startswith("#") or len(color) > 9:
+        color = "#38BDF8"
+    p = raw.get("params") if isinstance(raw.get("params"), dict) else {}
+
+    clean_params: dict[str, Any] = {}
+    if itype in ("EMA", "SMA"):
+        clean_params["period"] = _clamp_int(p.get("period"), 2, 500, 20)
+    elif itype == "SUPERTREND":
+        clean_params["period"] = _clamp_int(p.get("period"), 3, 50, 10)
+        clean_params["multiplier"] = round(_clamp_float(p.get("multiplier"), 0.5, 8.0, 3.0), 2)
+    elif itype in ("RSI", "RSI_BANDS"):
+        clean_params["period"] = _clamp_int(p.get("period"), 2, 50, 14)
+        upper = _clamp_int(p.get("upper"), 55, 95, 70)
+        lower = _clamp_int(p.get("lower"), 5, 45, 30)
+        if lower >= upper:
+            lower, upper = 30, 70
+        clean_params["upper"] = upper
+        clean_params["lower"] = lower
+    elif itype == "BOLLINGER":
+        clean_params["period"] = _clamp_int(p.get("period"), 5, 100, 20)
+        clean_params["std"] = round(_clamp_float(p.get("std"), 0.5, 4.5, 2.0), 2)
+    elif itype == "STOCH_RSI":
+        clean_params["rsi_period"] = _clamp_int(p.get("rsi_period"), 5, 50, 14)
+        clean_params["k_period"] = _clamp_int(p.get("k_period"), 1, 20, 3)
+        clean_params["d_period"] = _clamp_int(p.get("d_period"), 1, 20, 3)
+    elif itype == "MACD":
+        fast = _clamp_int(p.get("fast"), 2, 50, 12)
+        slow = _clamp_int(p.get("slow"), fast + 2, 100, max(fast + 4, 26))
+        sig = _clamp_int(p.get("signal"), 2, 30, 9)
+        clean_params["fast"] = fast
+        clean_params["slow"] = slow
+        clean_params["signal"] = sig
+    elif itype == "ATR":
+        clean_params["period"] = _clamp_int(p.get("period"), 2, 100, 14)
+
+    return {
+        "id": iid,
+        "type": itype,
+        "enabled": bool(raw.get("enabled", True)),
+        "params": clean_params,
+        "color": color,
+    }
+
+
+def _sanitize_strategy_params(raw: Any) -> dict[str, Any]:
+    base = default_strategy_params()
+    if not isinstance(raw, dict):
+        return base
+    min_rr = round(_clamp_float(raw.get("min_rr"), 1.2, 4.0, base["min_rr"]), 2)
+    sl_atr = round(_clamp_float(raw.get("sl_atr_mult"), 0.8, 3.0, base["sl_atr_mult"]), 2)
+    tp1_rr = round(_clamp_float(raw.get("tp1_rr_mult"), 1.0, 3.5, base["tp1_rr_mult"]), 2)
+    tp2_rr = round(
+        _clamp_float(raw.get("tp2_rr_mult"), max(min_rr, tp1_rr + 0.3), 6.0, max(min_rr + 0.5, base["tp2_rr_mult"])),
+        2,
+    )
+    sens = str(raw.get("sensitivity", base["sensitivity"])).upper().strip()
+    if sens not in SENSITIVITY_CHOICES:
+        sens = "BALANCED"
+    rsi_per = _clamp_int(raw.get("rsi_exhaust_period"), 2, 21, base["rsi_exhaust_period"])
+    rsi_ob = round(_clamp_float(raw.get("rsi_overbought"), 60.0, 90.0, base["rsi_overbought"]), 1)
+    rsi_os = round(_clamp_float(raw.get("rsi_oversold"), 10.0, 40.0, base["rsi_oversold"]), 1)
+    if rsi_os >= rsi_ob - 10:
+        rsi_os, rsi_ob = 22.0, 78.0
+    return {
+        "min_rr": min_rr,
+        "sl_atr_mult": sl_atr,
+        "tp1_rr_mult": tp1_rr,
+        "tp2_rr_mult": tp2_rr,
+        "sensitivity": sens,
+        "max_fee_erosion_pct": round(
+            _clamp_float(raw.get("max_fee_erosion_pct"), 5.0, 30.0, base["max_fee_erosion_pct"]), 1
+        ),
+        "rsi_exhaust_period": rsi_per,
+        "rsi_overbought": rsi_ob,
+        "rsi_oversold": rsi_os,
+    }
+
+
+def _sync_legacy_flags_from_indicators(cfg: dict[str, Any]) -> None:
+    inds = cfg.get("indicators_config") or []
+    by_type = {item["type"]: item for item in inds if isinstance(item, dict)}
+    if "SUPERTREND" in by_type:
+        cfg["show_supertrend"] = any(i["type"] == "SUPERTREND" and i["enabled"] for i in inds)
+    if "RSI_BANDS" in by_type:
+        cfg["show_rsi_bands"] = any(i["type"] == "RSI_BANDS" and i["enabled"] for i in inds)
+    if "STOCH_RSI" in by_type:
+        cfg["show_stoch_rsi"] = any(i["type"] == "STOCH_RSI" and i["enabled"] for i in inds)
+
+
+def _apply_legacy_flag_to_indicators(cfg: dict[str, Any], field: str, itype: str) -> None:
+    enabled = bool(cfg.get(field))
+    inds = cfg.get("indicators_config") or []
+    found = False
+    for item in inds:
+        if item.get("type") == itype:
+            item["enabled"] = enabled
+            found = True
+    if not found and enabled:
+        defaults = {d["type"]: d for d in default_indicators_config()}
+        if itype in defaults:
+            inds.append(defaults[itype])
+
+
+def _compute_supertrend(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    df: pd.DataFrame,
+    period: int,
+    mult: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    n = len(closes)
+    atr_arr = np.maximum(atr(df, period).to_numpy(dtype=float), closes * 0.0005)
     hl2 = (highs + lows) * 0.5
-    upper_basic = hl2 + 3.0 * atr_arr
-    lower_basic = hl2 - 3.0 * atr_arr
-
+    upper_basic = hl2 + mult * atr_arr
+    lower_basic = hl2 - mult * atr_arr
     final_upper = upper_basic.copy()
     final_lower = lower_basic.copy()
     st_val = np.empty(n, dtype=float)
     trend = np.ones(n, dtype=int)
-
     for i in range(1, n):
         final_upper[i] = (
             upper_basic[i]
@@ -110,41 +308,223 @@ def _compute_personal_overlays_sync(bars: list[dict[str, Any]], decimals: int) -
                 trend[i] = -1
                 st_val[i] = final_upper[i]
     st_val[0] = final_lower[0]
+    return st_val, trend
 
+
+def _compute_personal_overlays_sync(
+    bars: list[dict[str, Any]],
+    decimals: int,
+    indicators_config: list[dict[str, Any]] | None = None,
+    strategy_params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute customizable chart overlays, sub-pane oscillators, SMC zones, and setup geometry."""
+    if len(bars) < 20:
+        return {
+            "supertrend": [],
+            "rsi_upper": [],
+            "rsi_lower": [],
+            "stoch_rsi": [],
+            "custom_lines": [],
+            "oscillators": {},
+            "smc_zones": [],
+            "smc_liquidity": None,
+            "latest_setup": None,
+        }
+
+    inds = indicators_config if indicators_config is not None else default_indicators_config()
+    sp = _sanitize_strategy_params(strategy_params)
+
+    df = candles_to_df(bars)
+    closes = df["close"].to_numpy(dtype=float)
+    highs = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    times = df["time"].to_numpy(dtype=int)
+    n = len(df)
+    tail_start = max(0, n - 260)
+
+    # Supertrend (custom period/multiplier from enabled SUPERTREND item, or default 10/3.0)
+    st_item = next((i for i in inds if i["type"] == "SUPERTREND" and i["enabled"]), None)
+    st_period = int(st_item["params"].get("period", 10)) if st_item else 10
+    st_mult = float(st_item["params"].get("multiplier", 3.0)) if st_item else 3.0
+    st_val, trend = _compute_supertrend(highs, lows, closes, df, st_period, st_mult)
+
+    # RSI & RSI Bands
+    rsib_item = next((i for i in inds if i["type"] == "RSI_BANDS" and i["enabled"]), None)
+    rsi_osc_item = next((i for i in inds if i["type"] == "RSI" and i["enabled"]), None)
+    rsi_period = int((rsib_item or rsi_osc_item or {}).get("params", {}).get("period", 14))
+    rsi_series = rsi(df["close"], rsi_period).to_numpy(dtype=float)
     e20 = ema(df["close"], 20).to_numpy(dtype=float)
-    rsi14 = rsi(df["close"], 14).to_numpy(dtype=float)
-    rsi4 = rsi(df["close"], 4).to_numpy(dtype=float)
     atr14 = np.maximum(atr(df, 14).to_numpy(dtype=float), closes * 0.0005)
+    rsi_up = e20 + atr14 * (1.2 + np.maximum(0.0, rsi_series - 50.0) * 0.03)
+    rsi_lo = e20 - atr14 * (1.2 + np.maximum(0.0, 50.0 - rsi_series) * 0.03)
 
-    # RSI Bands projected cleanly around EMA20
-    rsi_up = e20 + atr14 * (1.2 + np.maximum(0.0, rsi14 - 50.0) * 0.03)
-    rsi_lo = e20 - atr14 * (1.2 + np.maximum(0.0, 50.0 - rsi14) * 0.03)
+    # Custom Main-Pane Line Overlays: EMA, SMA, VWAP, Bollinger
+    custom_lines: list[dict[str, Any]] = []
+    for item in inds:
+        if not item.get("enabled"):
+            continue
+        itype = item["type"]
+        params = item.get("params") or {}
+        color = item.get("color") or "#38BDF8"
+        iid = item["id"]
+        if itype == "EMA":
+            per = int(params.get("period", 20))
+            arr = ema(df["close"], per).to_numpy(dtype=float)
+            custom_lines.append(
+                {
+                    "id": iid,
+                    "type": "EMA",
+                    "label": f"EMA {per}",
+                    "color": color,
+                    "line_style": "solid",
+                    "points": [
+                        {"time": int(times[i]), "value": round(float(arr[i]), decimals)}
+                        for i in range(tail_start, n)
+                    ],
+                }
+            )
+        elif itype == "SMA":
+            per = int(params.get("period", 50))
+            arr = sma(df["close"], per).to_numpy(dtype=float)
+            custom_lines.append(
+                {
+                    "id": iid,
+                    "type": "SMA",
+                    "label": f"SMA {per}",
+                    "color": color,
+                    "line_style": "solid",
+                    "points": [
+                        {"time": int(times[i]), "value": round(float(arr[i]), decimals)}
+                        for i in range(tail_start, n)
+                    ],
+                }
+            )
+        elif itype == "VWAP":
+            arr = anchored_vwap(df).to_numpy(dtype=float)
+            custom_lines.append(
+                {
+                    "id": iid,
+                    "type": "VWAP",
+                    "label": "VWAP",
+                    "color": color,
+                    "line_style": "dashed",
+                    "points": [
+                        {"time": int(times[i]), "value": round(float(arr[i]), decimals)}
+                        for i in range(tail_start, n)
+                    ],
+                }
+            )
+        elif itype == "BOLLINGER":
+            per = int(params.get("period", 20))
+            std_m = float(params.get("std", 2.0))
+            bb_u, bb_m, bb_l = bollinger_bands(df["close"], per, std_m)
+            u_arr, m_arr, l_arr = bb_u.to_numpy(dtype=float), bb_m.to_numpy(dtype=float), bb_l.to_numpy(dtype=float)
+            for suffix, lbl, arr, style in (
+                ("up", f"BB Üst ({per})", u_arr, "dashed"),
+                ("mid", f"BB Orta ({per})", m_arr, "dotted"),
+                ("lo", f"BB Alt ({per})", l_arr, "dashed"),
+            ):
+                custom_lines.append(
+                    {
+                        "id": f"{iid}-{suffix}",
+                        "type": "BOLLINGER",
+                        "label": lbl,
+                        "color": color,
+                        "line_style": style,
+                        "points": [
+                            {"time": int(times[i]), "value": round(float(arr[i]), decimals)}
+                            for i in range(tail_start, n)
+                        ],
+                    }
+                )
 
-    # StochRSI (14, 3, 3)
-    r_series = pd.Series(rsi14)
-    r_min = r_series.rolling(14, min_periods=1).min()
-    r_max = r_series.rolling(14, min_periods=1).max()
-    stoch = ((r_series - r_min) / (r_max - r_min).replace(0.0, np.nan)).fillna(0.5) * 100.0
-    k_line = stoch.rolling(3, min_periods=1).mean().to_numpy(dtype=float)
-    d_line = pd.Series(k_line).rolling(3, min_periods=1).mean().to_numpy(dtype=float)
+    # Oscillators
+    stoch_item = next((i for i in inds if i["type"] == "STOCH_RSI"), None)
+    st_r_per = int((stoch_item or {}).get("params", {}).get("rsi_period", 14))
+    st_k_per = int((stoch_item or {}).get("params", {}).get("k_period", 3))
+    st_d_per = int((stoch_item or {}).get("params", {}).get("d_period", 3))
+    r_stoch_src = pd.Series(rsi(df["close"], st_r_per).to_numpy(dtype=float))
+    r_min = r_stoch_src.rolling(st_r_per, min_periods=1).min()
+    r_max = r_stoch_src.rolling(st_r_per, min_periods=1).max()
+    stoch = ((r_stoch_src - r_min) / (r_max - r_min).replace(0.0, np.nan)).fillna(0.5) * 100.0
+    k_line = stoch.rolling(st_k_per, min_periods=1).mean().to_numpy(dtype=float)
+    d_line = pd.Series(k_line).rolling(st_d_per, min_periods=1).mean().to_numpy(dtype=float)
 
+    macd_item = next((i for i in inds if i["type"] == "MACD" and i["enabled"]), None)
+    macd_points: list[dict[str, Any]] = []
+    if macd_item:
+        mp = macd_item.get("params") or {}
+        m_l, s_l, h_l = macd(
+            df["close"], int(mp.get("fast", 12)), int(mp.get("slow", 26)), int(mp.get("signal", 9))
+        )
+        m_a, s_a, h_a = m_l.to_numpy(dtype=float), s_l.to_numpy(dtype=float), h_l.to_numpy(dtype=float)
+        macd_points = [
+            {
+                "time": int(times[i]),
+                "macd": round(float(m_a[i]), max(4, decimals)),
+                "signal": round(float(s_a[i]), max(4, decimals)),
+                "hist": round(float(h_a[i]), max(4, decimals)),
+            }
+            for i in range(tail_start, n)
+        ]
+
+    atr_item = next((i for i in inds if i["type"] == "ATR" and i["enabled"]), None)
+    atr_points: list[dict[str, Any]] = []
+    if atr_item:
+        aper = int((atr_item.get("params") or {}).get("period", 14))
+        a_arr = atr(df, aper).to_numpy(dtype=float)
+        atr_points = [
+            {"time": int(times[i]), "value": round(float(a_arr[i]), max(3, decimals))}
+            for i in range(tail_start, n)
+        ]
+
+    # Institutional SMC layers (optional per-toggle)
+    smc_zones: list[dict[str, Any]] = []
+    if any(i["type"] == "SMC_OB" and i["enabled"] for i in inds):
+        smc_zones.extend(z.model_dump() for z in detect_order_blocks(df, decimals, max_items=3))
+    if any(i["type"] == "SMC_FVG" and i["enabled"] for i in inds):
+        smc_zones.extend(z.model_dump() for z in detect_fair_value_gaps(df, decimals, max_items=4))
+
+    smc_liquidity: dict[str, Any] | None = None
+    if any(i["type"] == "SMC_LIQ" and i["enabled"] for i in inds):
+        sess = detect_session_levels(df)
+        sw = detect_liquidity_sweeps(df, sess["asia_high"], sess["asia_low"], decimals)
+        smc_liquidity = {"ref_high": sw["ref_high"], "ref_low": sw["ref_low"]}
+
+    # Strategy setup evaluation driven directly by user's customizable Strategy Params
     e9 = ema(df["close"], 9).to_numpy(dtype=float)
     e21 = ema(df["close"], 21).to_numpy(dtype=float)
+    rsi_ex = rsi(df["close"], int(sp["rsi_exhaust_period"])).to_numpy(dtype=float)
+    c_last = float(closes[-1])
+    a_last = float(atr14[-1])
 
-    # Latest setup geometry (strictly >= 1:1.60 R:R & RSI(4) exhaustion safe)
-    c_last = closes[-1]
-    a_last = atr14[-1]
+    sens = sp["sensitivity"]
+    rsi_ob = float(sp["rsi_overbought"])
+    rsi_os = float(sp["rsi_oversold"])
+    if sens == "CONSERVATIVE":
+        rsi_ob = min(rsi_ob, 72.0)
+        rsi_os = max(rsi_os, 28.0)
+    elif sens == "SENSITIVE":
+        rsi_ob = max(rsi_ob, 82.0)
+        rsi_os = min(rsi_os, 18.0)
+
     dir_last: str | None = None
-    if trend[-1] == 1 and e9[-1] >= e21[-1] and rsi4[-1] <= 78.0:
+    bull_cond = trend[-1] == 1 and (e9[-1] >= e21[-1] if sens != "SENSITIVE" else closes[-1] >= e21[-1])
+    bear_cond = trend[-1] == -1 and (e9[-1] <= e21[-1] if sens != "SENSITIVE" else closes[-1] <= e21[-1])
+    if sens == "CONSERVATIVE" and len(e9) >= 2:
+        bull_cond = bull_cond and (e9[-1] > e9[-2])
+        bear_cond = bear_cond and (e9[-1] < e9[-2])
+
+    if bull_cond and rsi_ex[-1] <= rsi_ob:
         dir_last = "BUY"
-    elif trend[-1] == -1 and e9[-1] <= e21[-1] and rsi4[-1] >= 22.0:
+    elif bear_cond and rsi_ex[-1] >= rsi_os:
         dir_last = "SELL"
 
     latest_setup = None
     if dir_last:
-        sl_dist = max(a_last * 1.35, c_last * 0.0018)
-        tp1_dist = sl_dist * 1.65
-        tp2_dist = sl_dist * 2.75
+        sl_dist = max(a_last * float(sp["sl_atr_mult"]), c_last * 0.0016)
+        tp1_dist = sl_dist * float(sp["tp1_rr_mult"])
+        tp2_dist = sl_dist * max(float(sp["min_rr"]), float(sp["tp2_rr_mult"]))
         latest_setup = {
             "direction": dir_last,
             "trigger_time": int(times[-1]),
@@ -155,10 +535,18 @@ def _compute_personal_overlays_sync(bars: list[dict[str, Any]], decimals: int) -
             "rr_ratio": round(tp2_dist / sl_dist, 2),
         }
 
-    tail_start = max(0, n - 260)
+    # Support / Resistance references for AI Copilot
+    look = min(n, 48)
+    support_lvl = round(float(np.min(lows[-look:])), decimals)
+    resistance_lvl = round(float(np.max(highs[-look:])), decimals)
+
     return {
         "supertrend": [
-            {"time": int(times[i]), "value": round(float(st_val[i]), decimals), "trend": "UP" if trend[i] == 1 else "DOWN"}
+            {
+                "time": int(times[i]),
+                "value": round(float(st_val[i]), decimals),
+                "trend": "UP" if trend[i] == 1 else "DOWN",
+            }
             for i in range(tail_start, n)
         ],
         "rsi_upper": [
@@ -173,8 +561,169 @@ def _compute_personal_overlays_sync(bars: list[dict[str, Any]], decimals: int) -
             {"time": int(times[i]), "k": round(float(k_line[i]), 1), "d": round(float(d_line[i]), 1)}
             for i in range(tail_start, n)
         ],
-        "latest_rsi": round(float(rsi14[-1]), 1),
+        "custom_lines": custom_lines,
+        "oscillators": {
+            "rsi": {
+                "enabled": bool(rsi_osc_item),
+                "period": rsi_period,
+                "upper": int((rsi_osc_item or rsib_item or {}).get("params", {}).get("upper", 70)),
+                "lower": int((rsi_osc_item or rsib_item or {}).get("params", {}).get("lower", 30)),
+                "points": (
+                    [{"time": int(times[i]), "value": round(float(rsi_series[i]), 1)} for i in range(tail_start, n)]
+                    if rsi_osc_item
+                    else []
+                ),
+            },
+            "macd": {
+                "enabled": bool(macd_item),
+                "fast": int((macd_item or {}).get("params", {}).get("fast", 12)),
+                "slow": int((macd_item or {}).get("params", {}).get("slow", 26)),
+                "signal": int((macd_item or {}).get("params", {}).get("signal", 9)),
+                "points": macd_points,
+            },
+            "stoch_rsi": {
+                "enabled": bool(stoch_item and stoch_item.get("enabled")),
+                "rsi_period": st_r_per,
+                "k_period": st_k_per,
+                "d_period": st_d_per,
+                "points": (
+                    [
+                        {"time": int(times[i]), "k": round(float(k_line[i]), 1), "d": round(float(d_line[i]), 1)}
+                        for i in range(tail_start, n)
+                    ]
+                    if (stoch_item and stoch_item.get("enabled"))
+                    else []
+                ),
+            },
+            "atr": {
+                "enabled": bool(atr_item),
+                "period": int((atr_item or {}).get("params", {}).get("period", 14)),
+                "points": atr_points,
+            },
+        },
+        "smc_zones": smc_zones,
+        "smc_liquidity": smc_liquidity,
+        "latest_rsi": round(float(rsi_series[-1]), 1),
+        "latest_trend": "AL" if trend[-1] == 1 and e9[-1] >= e21[-1] else ("SAT" if trend[-1] == -1 and e9[-1] <= e21[-1] else "İZLE"),
+        "latest_atr": round(float(a_last), max(3, decimals)),
+        "support_level": support_lvl,
+        "resistance_level": resistance_lvl,
         "latest_setup": latest_setup,
+    }
+
+
+def _build_personal_ai_insight(
+    spec: InstrumentSpec,
+    tick: TickSnapshot,
+    bars: list[dict[str, Any]],
+    overlays: dict[str, Any],
+    strategy_params: dict[str, Any],
+) -> dict[str, Any]:
+    """Build fast, local 4-Pillar Turkish AI Decision & Level Recommendation when toggled ON."""
+    latest_setup = overlays.get("latest_setup")
+    latest_rsi = float(overlays.get("latest_rsi", 50.0))
+    latest_atr = max(float(overlays.get("latest_atr", 0.0)), tick.price * 0.0012)
+    support_lvl = float(overlays.get("support_level", round(tick.price - latest_atr * 1.6, spec.decimals)))
+    resistance_lvl = float(overlays.get("resistance_level", round(tick.price + latest_atr * 1.6, spec.decimals)))
+    st_list = overlays.get("supertrend") or []
+    st_trend = st_list[-1]["trend"] if st_list else "UP"
+    dec = spec.decimals
+
+    # Technical score
+    tech_score = 78 if latest_setup else 52
+    if st_trend == "UP" and latest_setup and latest_setup["direction"] == "BUY":
+        tech_score = 84
+    elif st_trend == "DOWN" and latest_setup and latest_setup["direction"] == "SELL":
+        tech_score = 84
+
+    # Momentum / Volume score
+    mom_score = 76 if 38.0 <= latest_rsi <= 68.0 else 58
+    if latest_rsi > float(strategy_params["rsi_overbought"]) or latest_rsi < float(strategy_params["rsi_oversold"]):
+        mom_score = 32
+
+    # News / Regime score (neutral baseline without blocking external APIs)
+    news_score = 72
+    if tick.status == "DELAYED":
+        news_score = 35
+
+    # Spread & Cost Erosion score
+    sl_dist = max(latest_atr * float(strategy_params["sl_atr_mult"]), tick.price * 0.0016)
+    tp2_dist = sl_dist * max(float(strategy_params["min_rr"]), float(strategy_params["tp2_rr_mult"]))
+    spread_px = float(tick.spread_pips) * spec.pip_size
+    max_fee_pct = float(strategy_params["max_fee_erosion_pct"])
+    cost_erosion_pct = min(99.0, (spread_px / max(tp2_dist, 1e-9)) * 100.0)
+    spread_ok = float(tick.spread_pips) <= spec.max_spread_pips and cost_erosion_pct <= max_fee_pct
+    risk_score = 84 if spread_ok and tick.status == "LIVE" else 18
+
+    confidence = int(round((tech_score * 0.35 + mom_score * 0.25 + news_score * 0.15 + risk_score * 0.25)))
+    bias = "BEKLE"
+    veto_reason_tr = ""
+    if tick.status == "DELAYED":
+        veto_reason_tr = "Gecikmeli yedek akış aktif — canlı yürütme güvenlik nedeniyle kilitli."
+    elif not spread_ok:
+        veto_reason_tr = (
+            f"Spread/Maliyet ({tick.spread_pips:.1f} pip) sınırı aşıyor; maliyet erozyonu yüksek."
+        )
+    elif latest_setup:
+        bias = "AL" if latest_setup["direction"] == "BUY" else "SAT"
+        confidence = max(confidence, 74)
+    else:
+        veto_reason_tr = "Supertrend ve EMA kesişimi henüz net onay vermedi; bekleme daha güvenli."
+
+    can_execute = bias in ("AL", "SAT") and not veto_reason_tr
+    entry = round(tick.price, dec)
+    if latest_setup:
+        sl = float(latest_setup["sl_price"])
+        tp1 = float(latest_setup["tp1_price"])
+        tp2 = float(latest_setup["tp2_price"])
+        rr = float(latest_setup["rr_ratio"])
+    else:
+        is_up = st_trend == "UP"
+        sl = round(entry - sl_dist if is_up else entry + sl_dist, dec)
+        tp1 = round(entry + sl_dist * float(strategy_params["tp1_rr_mult"]) if is_up else entry - sl_dist * float(strategy_params["tp1_rr_mult"]), dec)
+        tp2 = round(entry + tp2_dist if is_up else entry - tp2_dist, dec)
+        rr = round(tp2_dist / max(sl_dist, 1e-9), 2)
+
+    if bias == "AL":
+        headline_tr = f"Yükseliş Yapısı Onaylı — Kontrollü AL Fırsatı (%{confidence})"
+        explanation_tr = (
+            f"Supertrend yükseliş yönünde ve EMA momentumu AL tarafını destekliyor (RSI {latest_rsi:.1f}). "
+            f"Yakın destek {support_lvl}, ana direnç {resistance_lvl}. Önerilen stop ile Risk/Ödül 1:{rr:.2f}."
+        )
+    elif bias == "SAT":
+        headline_tr = f"Düşüş Yapısı Onaylı — Kontrollü SAT Fırsatı (%{confidence})"
+        explanation_tr = (
+            f"Supertrend aşağı yönlü ve kısa ortalama satıcıları doğruluyor (RSI {latest_rsi:.1f}). "
+            f"Direnç {resistance_lvl} üzerinde koruma, hedef bölge {support_lvl} civarı (1:{rr:.2f} R:R)."
+        )
+    else:
+        headline_tr = f"Bekleme Modu — Teyit Bekleniyor (%{confidence})"
+        explanation_tr = (
+            f"{veto_reason_tr} Mevcut aralıkta destek {support_lvl} ve direnç {resistance_lvl} seviyeleri "
+            f"izleniyor (RSI {latest_rsi:.1f})."
+        )
+
+    return {
+        "bias": bias,
+        "confidence_pct": confidence,
+        "can_execute": can_execute,
+        "veto_reason_tr": veto_reason_tr,
+        "headline_tr": headline_tr,
+        "explanation_tr": explanation_tr,
+        "pillars": {
+            "technical": tech_score,
+            "momentum": mom_score,
+            "news": news_score,
+            "risk_spread": risk_score,
+        },
+        "support_level": support_lvl,
+        "resistance_level": resistance_lvl,
+        "recommended_entry": entry,
+        "recommended_sl": sl,
+        "recommended_tp1": tp1,
+        "recommended_tp2": tp2,
+        "rr_ratio": rr,
+        "cost_erosion_pct": round(cost_erosion_pct, 1),
     }
 
 
@@ -192,6 +741,38 @@ class PersonalWorkspaceService:
         from app.brain.meta_learner import brain_service
         return brain_service.storage
 
+    def _normalize_config(self, raw: dict[str, Any]) -> dict[str, Any]:
+        base = default_personal_config()
+        base.update(raw)
+        valid_pairs = [s for s in base.get("enabled_pairs", []) if s in INSTRUMENTS]
+        base["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
+        if base["default_symbol"] not in base["enabled_pairs"]:
+            base["default_symbol"] = base["enabled_pairs"][0]
+        if base.get("default_timeframe") not in ALLOWED_TIMEFRAMES:
+            base["default_timeframe"] = "5m"
+        base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
+        base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
+        base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 50.0, 1000000.0, 1000.0), 2)
+        base["ai_support_enabled"] = bool(base.get("ai_support_enabled", False))
+        base["ai_filter_in_autonomous"] = bool(base.get("ai_filter_in_autonomous", False))
+        if base.get("execution_mode") not in ("PAPER", "BROKER_API"):
+            base["execution_mode"] = "PAPER"
+
+        raw_inds = base.get("indicators_config")
+        if isinstance(raw_inds, list) and len(raw_inds) > 0:
+            cleaned = []
+            for idx, item in enumerate(raw_inds[:24]):
+                c = _sanitize_indicator_item(item, idx)
+                if c is not None:
+                    cleaned.append(c)
+            base["indicators_config"] = cleaned or default_indicators_config()
+        else:
+            base["indicators_config"] = default_indicators_config()
+
+        base["strategy_params"] = _sanitize_strategy_params(base.get("strategy_params"))
+        _sync_legacy_flags_from_indicators(base)
+        return base
+
     async def get_config(self) -> dict[str, Any]:
         st = self._storage()
         saved = await st.load_personal_config()
@@ -200,34 +781,29 @@ class PersonalWorkspaceService:
             await st.save_personal_config(cfg)
             self._config_cache = cfg
             return dict(cfg)
-        base = default_personal_config()
-        base.update(saved)
-        # Ensure enabled pairs are valid instruments
-        valid_pairs = [s for s in base.get("enabled_pairs", []) if s in INSTRUMENTS]
-        base["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
-        if base["default_symbol"] not in base["enabled_pairs"]:
-            base["default_symbol"] = base["enabled_pairs"][0]
-        base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
-        base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
-        self._config_cache = base
-        return dict(base)
+        clean = self._normalize_config(saved)
+        self._config_cache = clean
+        return dict(clean)
 
     async def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         cur = await self.get_config()
         for k, v in patch.items():
             if k in cur:
                 cur[k] = v
-        valid_pairs = [s for s in cur.get("enabled_pairs", []) if s in INSTRUMENTS]
-        cur["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
-        if cur["default_symbol"] not in cur["enabled_pairs"]:
-            cur["default_symbol"] = cur["enabled_pairs"][0]
-        cur["max_leverage"] = max(1, min(5, int(cur.get("max_leverage", 3))))
-        cur["risk_pct"] = max(0.1, min(2.0, float(cur.get("risk_pct", 0.5))))
-        if cur.get("execution_mode") not in ("PAPER", "BROKER_API"):
-            cur["execution_mode"] = "PAPER"
-        await self._storage().save_personal_config(cur)
-        self._config_cache = cur
-        return dict(cur)
+
+        # Keep legacy show_* switches and indicators_config synchronized cleanly
+        if "indicators_config" not in patch:
+            if "show_supertrend" in patch:
+                _apply_legacy_flag_to_indicators(cur, "show_supertrend", "SUPERTREND")
+            if "show_rsi_bands" in patch:
+                _apply_legacy_flag_to_indicators(cur, "show_rsi_bands", "RSI_BANDS")
+            if "show_stoch_rsi" in patch:
+                _apply_legacy_flag_to_indicators(cur, "show_stoch_rsi", "STOCH_RSI")
+
+        clean = self._normalize_config(cur)
+        await self._storage().save_personal_config(clean)
+        self._config_cache = clean
+        return dict(clean)
 
     async def broker_status(self) -> dict[str, Any]:
         mt5_res = await asyncio.to_thread(test_mt5_connection)
@@ -253,6 +829,20 @@ class PersonalWorkspaceService:
             if not spec:
                 continue
             tk = ticks.get(sym)
+            bars = ring_store.get_candles(sym, cfg.get("default_timeframe", "5m")) or ring_store.get_candles(sym, "15m")
+            trend_bias = "İZLE"
+            latest_rsi = None
+            if len(bars) >= 25:
+                df_mini = candles_to_df(bars[-40:])
+                r14 = float(rsi(df_mini["close"], 14).iloc[-1])
+                e9 = float(ema(df_mini["close"], 9).iloc[-1])
+                e21 = float(ema(df_mini["close"], 21).iloc[-1])
+                latest_rsi = round(r14, 1)
+                if e9 > e21 and r14 <= 75.0:
+                    trend_bias = "AL"
+                elif e9 < e21 and r14 >= 25.0:
+                    trend_bias = "SAT"
+
             available_instruments.append(
                 {
                     "symbol": spec.symbol,
@@ -262,7 +852,10 @@ class PersonalWorkspaceService:
                     "tv_symbol": spec.tv_symbol,
                     "price": tk.price if tk else None,
                     "daily_change_pct": tk.change_24h_pct if tk else 0.0,
+                    "spread_pips": tk.spread_pips if tk else None,
                     "status": tk.status if tk else "DISCONNECTED",
+                    "trend_bias": trend_bias,
+                    "latest_rsi": latest_rsi,
                 }
             )
         all_pairs = [
@@ -279,19 +872,48 @@ class PersonalWorkspaceService:
             "brokers": await self.broker_status(),
         }
 
-    async def get_chart_signals(self, symbol: str, timeframe: str = "5m") -> dict[str, Any]:
-        spec = get_instrument(symbol)
-        tf = timeframe if timeframe in ("5m", "15m", "1h", "4h") else "5m"
-        st = self._storage()
+    async def _ensure_tf_bars(self, symbol: str, timeframe: str) -> list[dict[str, Any]]:
+        tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "5m"
+        try:
+            bars = await market_feed.ensure_candles(symbol, tf)
+            if bars:
+                return bars
+        except Exception:
+            pass
+        # Fallback cleanly to nearest available timeframe if e.g. 1m or 1d hasn't accumulated yet
+        for fallback_tf in ("5m", "15m", "1h"):
+            try:
+                bars = await market_feed.ensure_candles(symbol, fallback_tf)
+                if bars:
+                    return bars
+            except Exception:
+                continue
+        return await market_feed.ensure_candles(symbol, "15m")
 
-        bars = await market_feed.ensure_candles(spec.symbol, tf)
+    async def get_chart_signals(
+        self,
+        symbol: str,
+        timeframe: str = "5m",
+        include_ai: bool | None = None,
+    ) -> dict[str, Any]:
+        spec = get_instrument(symbol)
+        tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "5m"
+        st = self._storage()
+        cfg = await self.get_config()
+
+        bars = await self._ensure_tf_bars(spec.symbol, tf)
         tick = await market_feed.get_latest_tick(spec.symbol)
-        overlays = await asyncio.to_thread(_compute_personal_overlays_sync, bars, spec.decimals)
+        overlays = await asyncio.to_thread(
+            _compute_personal_overlays_sync,
+            bars,
+            spec.decimals,
+            cfg.get("indicators_config"),
+            cfg.get("strategy_params"),
+        )
 
         markers = await st.load_personal_chart_signals(spec.symbol, tf, limit=500)
         if not markers and len(bars) >= 60:
-            # First-time historical seed so past Buy/Sell points immediately render permanently
-            style = "SCALP" if tf == "5m" else ("SWING" if tf == "4h" else "INTRADAY")
+            style = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
             prof = PairStyleProfile(symbol=spec.symbol, style=style)  # type: ignore[arg-type]
             cost_cfg = asdict(real_cost_model.settings)
             _, tel = await quant_pool.run_cpu(
@@ -303,6 +925,9 @@ class PersonalWorkspaceService:
                 cost_cfg,
             )
             seed_rows: list[dict[str, Any]] = []
+            sp = cfg.get("strategy_params") or default_strategy_params()
+            tp1_m = float(sp.get("tp1_rr_mult", 1.65))
+            tp2_m = float(sp.get("tp2_rr_mult", 2.75))
             for idx_r, tr in enumerate(tel[-40:]):
                 e_idx = int(tr.get("entry_idx", 0))
                 if 0 <= e_idx < len(bars):
@@ -322,8 +947,8 @@ class PersonalWorkspaceService:
                             "trigger_time": int(b["time"]),
                             "entry_price": round(ep, spec.decimals),
                             "sl_price": round(ep - sl_dist if d == "BUY" else ep + sl_dist, spec.decimals),
-                            "tp1_price": round(ep + sl_dist * 1.65 if d == "BUY" else ep - sl_dist * 1.65, spec.decimals),
-                            "tp2_price": round(ep + sl_dist * 2.75 if d == "BUY" else ep - sl_dist * 2.75, spec.decimals),
+                            "tp1_price": round(ep + sl_dist * tp1_m if d == "BUY" else ep - sl_dist * tp1_m, spec.decimals),
+                            "tp2_price": round(ep + sl_dist * tp2_m if d == "BUY" else ep - sl_dist * tp2_m, spec.decimals),
                             "status": status_val,
                             "outcome_r": round(pr, 2),
                             "source": "SEED",
@@ -382,6 +1007,19 @@ class PersonalWorkspaceService:
         wins = [m for m in resolved if float(m.get("outcome_r", 0.0)) > 0]
         active_sig = next((m for m in reversed(markers) if m.get("status") == "ACTIVE"), None) or (markers[-1] if markers else None)
 
+        want_ai = cfg.get("ai_support_enabled", False) if include_ai is None else bool(include_ai)
+        ai_insight = (
+            _build_personal_ai_insight(
+                spec=spec,
+                tick=tick,
+                bars=bars,
+                overlays=overlays,
+                strategy_params=cfg.get("strategy_params") or default_strategy_params(),
+            )
+            if want_ai
+            else None
+        )
+
         return {
             "symbol": spec.symbol,
             "display_name": spec.display_name,
@@ -392,6 +1030,7 @@ class PersonalWorkspaceService:
             "overlays": overlays,
             "markers": markers,
             "active_signal": active_sig,
+            "ai_insight": ai_insight,
             "hit_stats": {
                 "total_signals": len(markers),
                 "resolved": len(resolved),
@@ -412,6 +1051,9 @@ class PersonalWorkspaceService:
         quantity_override: float | None = None,
         leverage_override: float | None = None,
         broker_override: str | None = None,
+        entry_price_override: float | None = None,
+        budget_usd: float | None = None,
+        risk_pct_override: float | None = None,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
@@ -422,27 +1064,42 @@ class PersonalWorkspaceService:
             raise ValueError(f"{spec.symbol} is not in enabled personal pairs")
 
         tick = await market_feed.get_latest_tick(spec.symbol)
-        entry_px = round(tick.price, spec.decimals)
+        entry_px = round(
+            float(entry_price_override) if (entry_price_override and entry_price_override > 0) else tick.price,
+            spec.decimals,
+        )
 
+        sp = cfg.get("strategy_params") or default_strategy_params()
         if stop_loss is None or tp1 is None or tp2 is None:
             chart_data = await self.get_chart_signals(spec.symbol, timeframe)
             active_sig = chart_data.get("active_signal") or {}
             sl_dist = abs(entry_px - float(active_sig["sl_price"])) if active_sig.get("sl_price") else max(entry_px * 0.0028, spec.pip_size * 8.0)
             sl_dist = max(sl_dist, entry_px * 0.0015)
+            tp1_m = float(sp.get("tp1_rr_mult", 1.65))
+            tp2_m = max(float(sp.get("min_rr", 1.65)), float(sp.get("tp2_rr_mult", 2.75)))
             stop_loss = stop_loss or round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
-            tp1 = tp1 or round(entry_px + sl_dist * 1.65 if d == "BUY" else entry_px - sl_dist * 1.65, spec.decimals)
-            tp2 = tp2 or round(entry_px + sl_dist * 2.75 if d == "BUY" else entry_px - sl_dist * 2.75, spec.decimals)
+            tp1 = tp1 or round(entry_px + sl_dist * tp1_m if d == "BUY" else entry_px - sl_dist * tp1_m, spec.decimals)
+            tp2 = tp2 or round(entry_px + sl_dist * tp2_m if d == "BUY" else entry_px - sl_dist * tp2_m, spec.decimals)
 
         eff_lev = (
             max(1, min(20, int(round(leverage_override))))
             if leverage_override is not None
             else max(1, min(5, int(cfg.get("max_leverage", 3))))
         )
-        risk_pct = max(0.1, min(2.0, float(cfg.get("risk_pct", 0.5))))
+        risk_pct = (
+            max(0.1, min(5.0, float(risk_pct_override)))
+            if risk_pct_override is not None
+            else max(0.1, min(2.0, float(cfg.get("risk_pct", 0.5))))
+        )
+        equity_basis = (
+            max(50.0, float(budget_usd))
+            if (budget_usd is not None and budget_usd > 0)
+            else 100000.0
+        )
         qty = (
             float(quantity_override)
             if quantity_override is not None and quantity_override > 0
-            else calculate_position_size(spec.symbol, 100000.0, risk_pct, entry_px, float(stop_loss))
+            else calculate_position_size(spec.symbol, equity_basis, risk_pct, entry_px, float(stop_loss))
         )
         tel = compute_position_telemetry(
             spec=spec,
@@ -475,7 +1132,7 @@ class PersonalWorkspaceService:
             "execution_mode": exec_mode,
             "quantity": qty,
             "entry_price": entry_px,
-            "current_price": entry_px,
+            "current_price": tick.price,
             "stop_loss": round(float(stop_loss), spec.decimals),
             "tp1": round(float(tp1), spec.decimals),
             "tp2": round(float(tp2), spec.decimals),
@@ -518,6 +1175,7 @@ class PersonalWorkspaceService:
 
     async def tick_autoloop(self) -> None:
         st = self._storage()
+        cfg = await self.get_config()
         open_trades = await st.load_personal_trades(status="OPEN", limit=40)
         ticks = {t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED")}
         for pos in open_trades:
@@ -551,6 +1209,7 @@ class PersonalWorkspaceService:
         )
         import time
 
+        ai_filter = bool(cfg.get("ai_filter_in_autonomous", False))
         personal_accts = await account_autonomy_service.list_accounts(scope="PERSONAL", ensure_default=False)
         enabled_personal = [a for a in personal_accts if a.get("is_autonomous_enabled")]
         if enabled_personal:
@@ -563,13 +1222,18 @@ class PersonalWorkspaceService:
                     if acct.get("market_scope") == "CUSTOM" and acct.get("custom_symbols")
                     else cfg["enabled_pairs"]
                 )
-                style = "SCALP" if cfg.get("default_timeframe", "5m") == "5m" else "INTRADAY"
+                tf_cur = cfg.get("default_timeframe", "5m")
+                style = "SCALP" if tf_cur in ("1m", "5m") else ("SWING" if tf_cur in ("4h", "1d") else "INTRADAY")
                 for sym in target_syms:
                     try:
-                        sig_data = await self.get_chart_signals(sym, cfg.get("default_timeframe", "5m"))
+                        sig_data = await self.get_chart_signals(sym, tf_cur, include_ai=ai_filter)
                         act = sig_data.get("active_signal")
                         if not (act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL")):
                             continue
+                        if ai_filter:
+                            ai_inf = sig_data.get("ai_insight") or {}
+                            if not ai_inf.get("can_execute"):
+                                continue
                         ep = float(act["entry_price"])
                         sl = float(act["sl_price"])
                         tp2 = float(act["tp2_price"])
@@ -596,7 +1260,7 @@ class PersonalWorkspaceService:
                             tr = await self.place_order(
                                 symbol=sym,
                                 direction=str(act["direction"]),
-                                timeframe=cfg.get("default_timeframe", "5m"),
+                                timeframe=tf_cur,
                                 stop_loss=sl,
                                 tp1=float(act["tp1_price"]),
                                 tp2=tp2,
@@ -611,21 +1275,25 @@ class PersonalWorkspaceService:
                         continue
             return
 
-        cfg = await self.get_config()
         if not cfg.get("autonomous_mode"):
             return
         open_syms = {p["symbol"] for p in open_trades if p.get("status") == "OPEN"}
+        tf_cur = cfg.get("default_timeframe", "5m")
         for sym in cfg["enabled_pairs"]:
             if sym in open_syms:
                 continue
             try:
-                sig_data = await self.get_chart_signals(sym, cfg.get("default_timeframe", "5m"))
+                sig_data = await self.get_chart_signals(sym, tf_cur, include_ai=ai_filter)
                 act = sig_data.get("active_signal")
                 if act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL"):
+                    if ai_filter:
+                        ai_inf = sig_data.get("ai_insight") or {}
+                        if not ai_inf.get("can_execute"):
+                            continue
                     await self.place_order(
                         symbol=sym,
                         direction=str(act["direction"]),
-                        timeframe=cfg.get("default_timeframe", "5m"),
+                        timeframe=tf_cur,
                         stop_loss=float(act["sl_price"]),
                         tp1=float(act["tp1_price"]),
                         tp2=float(act["tp2_price"]),
@@ -638,29 +1306,42 @@ class PersonalWorkspaceService:
         """Run isolated Walk-Forward test strictly ONLY across the user's enabled personal pairs."""
         async with self._lock:
             cfg = await self.get_config()
+            tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "15m"
+            sp = cfg.get("strategy_params") or default_strategy_params()
             target_pairs = [s for s in cfg["enabled_pairs"] if s in INSTRUMENTS]
             cost_cfg = asdict(real_cost_model.settings)
+            cost_cfg["max_fee_erosion_pct"] = float(sp.get("max_fee_erosion_pct", 15.0))
             pair_results: list[dict[str, Any]] = []
             test_markers: dict[str, list[dict[str, Any]]] = {}
 
+            sl_mult = max(0.80, min(1.75, float(sp.get("sl_atr_mult", 1.35))))
+            tp_ext = max(1.0, min(1.85, float(sp.get("tp2_rr_mult", 2.75)) / 2.1))
+
             for sym in target_pairs:
                 spec = get_instrument(sym)
-                style = "SCALP" if timeframe == "5m" else ("SWING" if timeframe == "4h" else "INTRADAY")
-                v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, timeframe, 6000)
+                style = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
+                prof = PairStyleProfile(
+                    symbol=sym,
+                    style=style,  # type: ignore[arg-type]
+                    sl_atr_mult=sl_mult,
+                    tp_ext_mult=tp_ext,
+                )
+                vault_tf = "5m" if tf == "1m" else ("4h" if tf == "1d" else tf)
+                v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, vault_tf, 6000)
                 if isinstance(v_col, np.ndarray) and len(v_col) >= 180:
                     bars_payload: Any = v_col
                     wf = await quant_pool.run_cpu(
                         worker_run_rolling_walk_forward,
                         bars_payload,
                         spec.model_dump(),
-                        PairStyleProfile(symbol=sym, style=style).model_dump(),  # type: ignore[arg-type]
+                        prof.model_dump(),
                         style,
                         cost_cfg,
                     )
                     m = wf["oos_metrics"]
                     tel = []
                 else:
-                    ring_bars = await market_feed.ensure_candles(sym, timeframe)
+                    ring_bars = await self._ensure_tf_bars(sym, tf)
                     if len(ring_bars) < 60:
                         pair_results.append(
                             {
@@ -679,7 +1360,7 @@ class PersonalWorkspaceService:
                         worker_run_vectorized_replay,
                         ring_bars,
                         spec.model_dump(),
-                        PairStyleProfile(symbol=sym, style=style).model_dump(),  # type: ignore[arg-type]
+                        prof.model_dump(),
                         style,
                         cost_cfg,
                     )
@@ -702,7 +1383,7 @@ class PersonalWorkspaceService:
                 avg_rr = (
                     round((sum(wins_r) / len(wins_r)) / max(sum(losses_r) / max(len(losses_r), 1), 0.1), 2)
                     if wins_r
-                    else 1.65
+                    else float(sp.get("min_rr", 1.65))
                 )
                 pair_results.append(
                     {
@@ -720,7 +1401,7 @@ class PersonalWorkspaceService:
             run_payload = {
                 "id": f"ptest-{uuid.uuid4().hex[:10]}",
                 "symbols": target_pairs,
-                "timeframe": timeframe,
+                "timeframe": tf,
                 "total_trades": sum(r["trades"] for r in pair_results),
                 "net_profit_pct": round(sum(r["net_profit_pct"] for r in pair_results), 2),
                 "pairs": pair_results,

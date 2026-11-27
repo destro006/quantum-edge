@@ -12,14 +12,21 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
+import type { EditableOrderLevels } from "@/components/personal/PersonalActionDock";
+import { ZonePrimitive } from "@/components/ZonePrimitive";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
+import type { ChartZoneOverlay } from "@/lib/types";
 
 const TF_SEC: Record<string, number> = {
+  "1m": 60,
   "5m": 300,
   "15m": 900,
   "1h": 3600,
   "4h": 14400,
+  "1d": 86400,
 };
+
+type OscKey = "rsi" | "macd" | "stoch_rsi" | "atr";
 
 function statusLabelTr(status: string, outcomeR: number): string {
   if (status === "TP2_HIT" || status === "TP1_HIT") return `Kâr Al (+${outcomeR.toFixed(1)}R)`;
@@ -33,11 +40,13 @@ export const PersonalChart = memo(function PersonalChart({
   config,
   liveTick,
   extraTestMarkers = [],
+  editableLevels = null,
 }: {
   data: PersonalSignalsResponse | null;
   config: PersonalConfig;
   liveTick?: { price: number; bid: number; ask: number; timestamp: number } | null;
   extraTestMarkers?: { time: number; direction: "BUY" | "SELL"; pnl_r: number; outcome: string }[];
+  editableLevels?: EditableOrderLevels | null;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -46,18 +55,37 @@ export const PersonalChart = memo(function PersonalChart({
   const stDownRef = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiUpRef = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiLoRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const customLinesRef = useRef<Map<string, ISeriesApi<"Line">>>(new Map());
+  const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
 
-  const stochWrapRef = useRef<HTMLDivElement | null>(null);
-  const stochChartRef = useRef<IChartApi | null>(null);
-  const stochKRef = useRef<ISeriesApi<"Line"> | null>(null);
-  const stochDRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const oscWrapRef = useRef<HTMLDivElement | null>(null);
+  const oscChartRef = useRef<IChartApi | null>(null);
+  const oscLineARef = useRef<ISeriesApi<"Line"> | null>(null);
+  const oscLineBRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const oscHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
 
   const lastBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const lastKeyRef = useRef<string>("");
 
   const [hoveredMarker, setHoveredMarker] = useState<PersonalChartMarker | null>(null);
   const [countdown, setCountdown] = useState<string>("00:00");
+  const [activeOscTab, setActiveOscTab] = useState<OscKey>("stoch_rsi");
+
+  const enabledOscillators = useMemo<OscKey[]>(() => {
+    const osc = data?.overlays?.oscillators;
+    const list: OscKey[] = [];
+    if (osc?.rsi?.enabled) list.push("rsi");
+    if (osc?.macd?.enabled) list.push("macd");
+    if (osc?.stoch_rsi?.enabled || config.show_stoch_rsi) list.push("stoch_rsi");
+    if (osc?.atr?.enabled) list.push("atr");
+    return list;
+  }, [data?.overlays?.oscillators, config.show_stoch_rsi]);
+
+  const effectiveOsc: OscKey | null = useMemo(() => {
+    if (enabledOscillators.length === 0) return null;
+    return enabledOscillators.includes(activeOscTab) ? activeOscTab : enabledOscillators[0];
+  }, [enabledOscillators, activeOscTab]);
 
   const markerByTime = useMemo(() => {
     const map = new Map<number, PersonalChartMarker>();
@@ -69,23 +97,24 @@ export const PersonalChart = memo(function PersonalChart({
   const markerByTimeRef = useRef(markerByTime);
   markerByTimeRef.current = markerByTime;
 
-  // Candle countdown timer updated cleanly once per second
+  // Candle countdown timer updated once per second
   useEffect(() => {
     const tf = data?.timeframe || config.default_timeframe || "5m";
     const step = TF_SEC[tf] ?? 300;
     const updateClock = () => {
       const nowSec = Math.floor(Date.now() / 1000);
       const rem = step - (nowSec % step);
-      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+      const hh = Math.floor(rem / 3600);
+      const mm = String(Math.floor((rem % 3600) / 60)).padStart(2, "0");
       const ss = String(rem % 60).padStart(2, "0");
-      setCountdown(`${mm}:${ss}`);
+      setCountdown(hh > 0 ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`);
     };
     updateClock();
     const id = setInterval(updateClock, 1000);
     return () => clearInterval(id);
   }, [data?.timeframe, config.default_timeframe]);
 
-  // Main Lightweight Charts setup + ResizeObserver for fold/unfold responsiveness
+  // Main Lightweight Charts setup + ResizeObserver
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -98,8 +127,8 @@ export const PersonalChart = memo(function PersonalChart({
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(30, 39, 51, 0.35)" },
-        horzLines: { color: "rgba(30, 39, 51, 0.35)" },
+        vertLines: { color: "rgba(30, 39, 51, 0.32)" },
+        horzLines: { color: "rgba(30, 39, 51, 0.32)" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -125,6 +154,9 @@ export const PersonalChart = memo(function PersonalChart({
       wickUpColor: "#00C896",
       wickDownColor: "#F2495C",
     });
+
+    const zp = new ZonePrimitive();
+    cs.attachPrimitive(zp);
 
     const stUp = chart.addLineSeries({ color: "#00C896", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     const stDown = chart.addLineSeries({ color: "#F2495C", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
@@ -154,10 +186,12 @@ export const PersonalChart = memo(function PersonalChart({
 
     chartRef.current = chart;
     candleRef.current = cs;
+    zonePrimitiveRef.current = zp;
     stUpRef.current = stUp;
     stDownRef.current = stDown;
     rsiUpRef.current = rsiUp;
     rsiLoRef.current = rsiLo;
+    const customMap = customLinesRef.current;
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -172,22 +206,23 @@ export const PersonalChart = memo(function PersonalChart({
 
     return () => {
       ro.disconnect();
+      customMap.clear();
       chart.remove();
       chartRef.current = null;
     };
   }, []);
 
-  // Optional StochRSI sub-chart
+  // Collapsible Lower Oscillator Pane (RSI / MACD / Stoch RSI / ATR)
   useEffect(() => {
-    const el = stochWrapRef.current;
-    if (!config.show_stoch_rsi || !el) {
-      if (stochChartRef.current) {
-        stochChartRef.current.remove();
-        stochChartRef.current = null;
+    const el = oscWrapRef.current;
+    if (!effectiveOsc || !el) {
+      if (oscChartRef.current) {
+        oscChartRef.current.remove();
+        oscChartRef.current = null;
       }
       return;
     }
-    const sc = createChart(el, {
+    const oc = createChart(el, {
       layout: {
         background: { type: ColorType.Solid, color: "#0B1017" },
         textColor: "#8B98A9",
@@ -202,29 +237,33 @@ export const PersonalChart = memo(function PersonalChart({
       timeScale: { borderColor: "#1E2733", visible: false },
       autoSize: true,
     });
-    const kLine = sc.addLineSeries({ color: "#38BDF8", lineWidth: 1, priceLineVisible: false });
-    const dLine = sc.addLineSeries({ color: "#F59E0B", lineWidth: 1, priceLineVisible: false });
-    stochChartRef.current = sc;
-    stochKRef.current = kLine;
-    stochDRef.current = dLine;
+
+    const hist = oc.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+    const lineA = oc.addLineSeries({ color: "#38BDF8", lineWidth: 1, priceLineVisible: false });
+    const lineB = oc.addLineSeries({ color: "#F59E0B", lineWidth: 1, priceLineVisible: false });
+
+    oscChartRef.current = oc;
+    oscHistRef.current = hist;
+    oscLineARef.current = lineA;
+    oscLineBRef.current = lineB;
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.floor(entry.contentRect.width);
         const h = Math.floor(entry.contentRect.height);
-        if (w > 0 && h > 0) sc.applyOptions({ width: w, height: h });
+        if (w > 0 && h > 0) oc.applyOptions({ width: w, height: h });
       }
     });
     ro.observe(el);
 
     return () => {
       ro.disconnect();
-      sc.remove();
-      stochChartRef.current = null;
+      oc.remove();
+      oscChartRef.current = null;
     };
-  }, [config.show_stoch_rsi]);
+  }, [effectiveOsc]);
 
-  // Apply candles, permanent Buy/Sell markers, TP/SL lines, and visual overlays
+  // Apply candles, custom indicator instances, SMC zones, markers, and TP/SL lines
   useEffect(() => {
     const cs = candleRef.current;
     const chart = chartRef.current;
@@ -271,14 +310,16 @@ export const PersonalChart = memo(function PersonalChart({
 
     // Supertrend
     if (config.show_supertrend && data.overlays?.supertrend?.length) {
-      const upPts = data.overlays.supertrend
-        .filter((p) => p.trend === "UP")
-        .map((p) => ({ time: p.time as unknown as Time, value: p.value }));
-      const dnPts = data.overlays.supertrend
-        .filter((p) => p.trend === "DOWN")
-        .map((p) => ({ time: p.time as unknown as Time, value: p.value }));
-      stUpRef.current?.setData(upPts);
-      stDownRef.current?.setData(dnPts);
+      stUpRef.current?.setData(
+        data.overlays.supertrend
+          .filter((p) => p.trend === "UP")
+          .map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+      );
+      stDownRef.current?.setData(
+        data.overlays.supertrend
+          .filter((p) => p.trend === "DOWN")
+          .map((p) => ({ time: p.time as unknown as Time, value: p.value }))
+      );
     } else {
       stUpRef.current?.setData([]);
       stDownRef.current?.setData([]);
@@ -293,13 +334,75 @@ export const PersonalChart = memo(function PersonalChart({
       rsiLoRef.current?.setData([]);
     }
 
-    // StochRSI sub-chart
-    if (config.show_stoch_rsi && stochKRef.current && stochDRef.current && data.overlays?.stoch_rsi?.length) {
-      stochKRef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.k })));
-      stochDRef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.d })));
+    // Dynamic Multi-Instance Line Overlays (EMA / SMA / VWAP / Bollinger)
+    const customLines = data.overlays?.custom_lines ?? [];
+    const activeIds = new Set(customLines.map((l) => l.id));
+    for (const [id, series] of Array.from(customLinesRef.current.entries())) {
+      if (!activeIds.has(id)) {
+        try {
+          chart.removeSeries(series);
+        } catch {
+          // ignore
+        }
+        customLinesRef.current.delete(id);
+      }
+    }
+    for (const line of customLines) {
+      let s = customLinesRef.current.get(line.id);
+      const lStyle =
+        line.line_style === "dashed"
+          ? LineStyle.Dashed
+          : line.line_style === "dotted"
+            ? LineStyle.Dotted
+            : LineStyle.Solid;
+      if (!s) {
+        s = chart.addLineSeries({
+          color: line.color,
+          lineWidth: 1,
+          lineStyle: lStyle,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        customLinesRef.current.set(line.id, s);
+      } else {
+        s.applyOptions({ color: line.color, lineStyle: lStyle });
+      }
+      s.setData(line.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
     }
 
-    // On-chart TP / SL / Giriş horizontal lines
+    // SMC Zones (Order Blocks + Fair Value Gaps)
+    const zones = (data.overlays?.smc_zones ?? []) as unknown as ChartZoneOverlay[];
+    zonePrimitiveRef.current?.setZones(zones);
+
+    // Oscillator sub-chart data
+    if (effectiveOsc && oscLineARef.current && oscLineBRef.current && oscHistRef.current) {
+      const osc = data.overlays?.oscillators;
+      if (effectiveOsc === "rsi" && osc?.rsi?.points?.length) {
+        oscHistRef.current.setData([]);
+        oscLineARef.current.setData(osc.rsi.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
+        oscLineBRef.current.setData([]);
+      } else if (effectiveOsc === "macd" && osc?.macd?.points?.length) {
+        oscHistRef.current.setData(
+          osc.macd.points.map((p) => ({
+            time: p.time as unknown as Time,
+            value: p.hist,
+            color: p.hist >= 0 ? "rgba(0, 200, 150, 0.55)" : "rgba(242, 73, 92, 0.55)",
+          }))
+        );
+        oscLineARef.current.setData(osc.macd.points.map((p) => ({ time: p.time as unknown as Time, value: p.macd })));
+        oscLineBRef.current.setData(osc.macd.points.map((p) => ({ time: p.time as unknown as Time, value: p.signal })));
+      } else if (effectiveOsc === "atr" && osc?.atr?.points?.length) {
+        oscHistRef.current.setData([]);
+        oscLineARef.current.setData(osc.atr.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
+        oscLineBRef.current.setData([]);
+      } else if (data.overlays?.stoch_rsi?.length) {
+        oscHistRef.current.setData([]);
+        oscLineARef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.k })));
+        oscLineBRef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.d })));
+      }
+    }
+
+    // On-chart Giriş / TP / SL horizontal lines (synced live with ActionDock editable inputs!) + SMC Liquidity
     for (const pl of priceLinesRef.current) {
       try {
         cs.removePriceLine(pl);
@@ -309,33 +412,64 @@ export const PersonalChart = memo(function PersonalChart({
     }
     priceLinesRef.current = [];
 
-    if (config.show_tp_sl_lines && data.active_signal) {
-      const s = data.active_signal;
+    if (config.show_tp_sl_lines && (editableLevels || data.active_signal)) {
+      const lvSrc = editableLevels
+        ? editableLevels
+        : {
+            entry: data.active_signal!.entry_price,
+            sl: data.active_signal!.sl_price,
+            tp1: data.active_signal!.tp1_price,
+            tp2: data.active_signal!.tp2_price,
+          };
       const defs = [
-        { price: s.entry_price, color: "#E6EDF3", title: "Giriş", style: LineStyle.Solid },
-        { price: s.sl_price, color: "#F2495C", title: "SL (Durdur)", style: LineStyle.Dashed },
-        { price: s.tp1_price, color: "#00C896", title: "TP1", style: LineStyle.Dashed },
-        { price: s.tp2_price, color: "#00C896", title: "TP2 (Hedef)", style: LineStyle.Dashed },
+        { price: lvSrc.entry, color: "#E6EDF3", title: "Giriş", style: LineStyle.Solid },
+        { price: lvSrc.sl, color: "#F2495C", title: "SL", style: LineStyle.Dashed },
+        { price: lvSrc.tp1, color: "#00C896", title: "TP1", style: LineStyle.Dashed },
+        { price: lvSrc.tp2, color: "#00C896", title: "TP2", style: LineStyle.Dashed },
       ];
       for (const lv of defs) {
-        priceLinesRef.current.push(
-          cs.createPriceLine({
-            price: lv.price,
-            color: lv.color,
-            lineWidth: 1,
-            lineStyle: lv.style,
-            axisLabelVisible: true,
-            title: lv.title,
-          })
-        );
+        if (Number.isFinite(lv.price) && lv.price > 0) {
+          priceLinesRef.current.push(
+            cs.createPriceLine({
+              price: lv.price,
+              color: lv.color,
+              lineWidth: 1,
+              lineStyle: lv.style,
+              axisLabelVisible: true,
+              title: lv.title,
+            })
+          );
+        }
       }
+    }
+
+    if (data.overlays?.smc_liquidity) {
+      const liq = data.overlays.smc_liquidity;
+      priceLinesRef.current.push(
+        cs.createPriceLine({
+          price: liq.ref_high,
+          color: "#F2495C",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: "BSL",
+        }),
+        cs.createPriceLine({
+          price: liq.ref_low,
+          color: "#00C896",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: "SSL",
+        })
+      );
     }
 
     if (isNew) {
       lastKeyRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [data, config, extraTestMarkers]);
+  }, [data, config, extraTestMarkers, editableLevels, effectiveOsc]);
 
   // 60fps imperative series.update()
   useEffect(() => {
@@ -372,14 +506,41 @@ export const PersonalChart = memo(function PersonalChart({
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
   const ask = liveTick?.ask ?? data?.tick?.ask;
+  const activeLegends = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { label: string; color: string }[] = [];
+    for (const l of data?.overlays?.custom_lines ?? []) {
+      const base = l.type === "BOLLINGER" ? "BB" : l.label;
+      if (!seen.has(base)) {
+        seen.add(base);
+        out.push({ label: base, color: l.color });
+      }
+    }
+    return out.slice(0, 6);
+  }, [data?.overlays?.custom_lines]);
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden relative">
       <div
         data-testid="personal-chart-canvas"
-        className="relative flex-1 min-h-[380px] overflow-hidden"
+        className="relative flex-1 min-h-[260px] overflow-hidden"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
+
+        {/* Subtle Active Indicators Legend (Top-Left) */}
+        {activeLegends.length > 0 && (
+          <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+            {activeLegends.map((lg) => (
+              <span
+                key={lg.label}
+                className="px-1.5 py-0.5 rounded bg-[#0B0F17]/85 border border-[#1E2636]"
+                style={{ color: lg.color }}
+              >
+                {lg.label}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Live Bid/Ask Price Pill + Candle Countdown Overlay */}
         <div className="pointer-events-none absolute top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
@@ -398,7 +559,7 @@ export const PersonalChart = memo(function PersonalChart({
           </span>
         </div>
 
-        {/* Hover/Tap Grouped Tooltip for Historical Non-Deleting Buy/Sell Markers */}
+        {/* Hover/Tap Tooltip for Historical Non-Deleting Buy/Sell Markers */}
         {hoveredMarker && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-2 rounded-lg bg-panel/95 border border-gold/40 shadow-xl text-xs font-mono space-y-0.5">
             <div className="flex items-center gap-2">
@@ -415,10 +576,32 @@ export const PersonalChart = memo(function PersonalChart({
         )}
       </div>
 
-      {config.show_stoch_rsi && (
-        <div className="h-[100px] border-t border-hairline bg-panel relative shrink-0 overflow-hidden">
-          <span className="absolute top-1 left-2 z-10 text-[10px] font-mono text-muted">Stoch RSI (14,3,3)</span>
-          <div ref={stochWrapRef} className="w-full h-full" />
+      {/* Collapsible Bottom Oscillator Sub-Pane */}
+      {effectiveOsc && (
+        <div
+          data-testid="personal-oscillator-pane"
+          className="h-[110px] border-t border-[#1E2636] bg-[#0B1017] relative shrink-0 overflow-hidden"
+        >
+          <div className="absolute top-1 left-2 z-10 flex items-center gap-1">
+            {enabledOscillators.map((ok) => {
+              const lbl = ok === "stoch_rsi" ? "Stoch RSI" : ok.toUpperCase();
+              return (
+                <button
+                  key={ok}
+                  type="button"
+                  onClick={() => setActiveOscTab(ok)}
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono border ${
+                    effectiveOsc === ok
+                      ? "bg-[#151C26] border-gold/50 text-gold font-bold"
+                      : "bg-[#080B0F]/80 border-[#1E2636] text-muted hover:text-ink"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              );
+            })}
+          </div>
+          <div ref={oscWrapRef} className="w-full h-full" />
         </div>
       )}
     </div>

@@ -1,5 +1,40 @@
 import { api } from "@/lib/api";
 
+export type IndicatorType =
+  | "EMA"
+  | "SMA"
+  | "SUPERTREND"
+  | "RSI"
+  | "RSI_BANDS"
+  | "BOLLINGER"
+  | "STOCH_RSI"
+  | "MACD"
+  | "VWAP"
+  | "ATR"
+  | "SMC_OB"
+  | "SMC_FVG"
+  | "SMC_LIQ";
+
+export interface PersonalIndicatorInstance {
+  id: string;
+  type: IndicatorType;
+  enabled: boolean;
+  params: Record<string, number>;
+  color: string;
+}
+
+export interface PersonalStrategyParams {
+  min_rr: number;
+  sl_atr_mult: number;
+  tp1_rr_mult: number;
+  tp2_rr_mult: number;
+  sensitivity: "CONSERVATIVE" | "BALANCED" | "SENSITIVE";
+  max_fee_erosion_pct: number;
+  rsi_exhaust_period: number;
+  rsi_overbought: number;
+  rsi_oversold: number;
+}
+
 export interface PersonalConfig {
   enabled_pairs: string[];
   default_symbol: string;
@@ -8,11 +43,16 @@ export interface PersonalConfig {
   execution_mode: "PAPER" | "BROKER_API";
   risk_pct: number;
   max_leverage: number;
+  order_budget_usd: number;
+  ai_support_enabled: boolean;
+  ai_filter_in_autonomous: boolean;
   show_tp_sl_lines: boolean;
   show_past_markers: boolean;
   show_supertrend: boolean;
   show_rsi_bands: boolean;
   show_stoch_rsi: boolean;
+  indicators_config: PersonalIndicatorInstance[];
+  strategy_params: PersonalStrategyParams;
 }
 
 export interface PersonalInstrument {
@@ -23,7 +63,10 @@ export interface PersonalInstrument {
   tv_symbol?: string;
   price?: number | null;
   daily_change_pct: number;
+  spread_pips?: number | null;
   status: string;
+  trend_bias?: "AL" | "SAT" | "İZLE";
+  latest_rsi?: number | null;
 }
 
 export interface PersonalTrade {
@@ -90,6 +133,68 @@ export interface PersonalTestRun {
   created_at: string;
 }
 
+export interface PersonalCustomLineSeries {
+  id: string;
+  type: "EMA" | "SMA" | "VWAP" | "BOLLINGER";
+  label: string;
+  color: string;
+  line_style: "solid" | "dashed" | "dotted";
+  points: { time: number; value: number }[];
+}
+
+export interface PersonalSmcZone {
+  id: string;
+  kind: "OB_BULL" | "OB_BEAR" | "FVG_BULL" | "FVG_BEAR";
+  label: string;
+  start_time: number;
+  end_time: number;
+  high: number;
+  low: number;
+  mitigated: boolean;
+}
+
+export interface PersonalOscillatorsPayload {
+  rsi?: { enabled: boolean; period: number; upper: number; lower: number; points: { time: number; value: number }[] };
+  macd?: {
+    enabled: boolean;
+    fast: number;
+    slow: number;
+    signal: number;
+    points: { time: number; macd: number; signal: number; hist: number }[];
+  };
+  stoch_rsi?: {
+    enabled: boolean;
+    rsi_period: number;
+    k_period: number;
+    d_period: number;
+    points: { time: number; k: number; d: number }[];
+  };
+  atr?: { enabled: boolean; period: number; points: { time: number; value: number }[] };
+}
+
+export interface PersonalAiInsight {
+  bias: "AL" | "SAT" | "BEKLE";
+  confidence_pct: number;
+  can_execute: boolean;
+  veto_reason_tr: string;
+  headline_tr: string;
+  explanation_tr: string;
+  pillars: {
+    technical: number;
+    momentum: number;
+    news: number;
+    risk_spread: number;
+  };
+  support_level: number;
+  resistance_level: number;
+  recommended_entry: number;
+  recommended_sl: number;
+  recommended_tp1: number;
+  recommended_tp2: number;
+  rr_ratio: number;
+  cost_erosion_pct: number;
+}
+
 export interface PersonalStateResponse {
   config: PersonalConfig;
   instruments: PersonalInstrument[];
@@ -125,10 +230,28 @@ export interface PersonalSignalsResponse {
     rsi_upper: { time: number; value: number }[];
     rsi_lower: { time: number; value: number }[];
     stoch_rsi: { time: number; k: number; d: number }[];
+    custom_lines?: PersonalCustomLineSeries[];
+    oscillators?: PersonalOscillatorsPayload;
+    smc_zones?: PersonalSmcZone[];
+    smc_liquidity?: { ref_high: number; ref_low: number } | null;
     latest_rsi?: number;
+    latest_trend?: "AL" | "SAT" | "İZLE";
+    latest_atr?: number;
+    support_level?: number;
+    resistance_level?: number;
+    latest_setup?: {
+      direction: "BUY" | "SELL";
+      trigger_time: number;
+      entry_price: number;
+      sl_price: number;
+      tp1_price: number;
+      tp2_price: number;
+      rr_ratio: number;
+    } | null;
   };
   markers: PersonalChartMarker[];
   active_signal: PersonalChartMarker | null;
+  ai_insight?: PersonalAiInsight | null;
   hit_stats: {
     total_signals: number;
     resolved: number;
@@ -141,10 +264,12 @@ export const personalApi = {
   getState: () => api.get<PersonalStateResponse>("/api/personal/state"),
   updateConfig: (patch: Partial<PersonalConfig>) =>
     api.put<PersonalConfig>("/api/personal/config", patch),
-  getSignals: (symbol: string, timeframe: string) =>
-    api.get<PersonalSignalsResponse>(
-      `/api/personal/signals?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`
-    ),
+  getSignals: (symbol: string, timeframe: string, includeAi?: boolean) => {
+    const aiParam = includeAi === undefined ? "" : `&include_ai=${includeAi ? "true" : "false"}`;
+    return api.get<PersonalSignalsResponse>(
+      `/api/personal/signals?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}${aiParam}`
+    );
+  },
   placeOrder: (body: {
     symbol: string;
     direction: "BUY" | "SELL";
@@ -152,6 +277,10 @@ export const personalApi = {
     stop_loss?: number;
     tp1?: number;
     tp2?: number;
+    entry_price?: number;
+    budget_usd?: number;
+    risk_pct?: number;
+    leverage?: number;
   }) => api.post<PersonalTrade>("/api/personal/order", body),
   closePosition: (id: string) =>
     api.post<PersonalTrade>(`/api/personal/positions/${encodeURIComponent(id)}/close`),

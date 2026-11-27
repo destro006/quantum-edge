@@ -221,3 +221,98 @@ async def test_personal_manual_order_and_scoped_walk_forward(
         assert latest_loaded["id"] == test_res["id"]
     finally:
         await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_personal_custom_indicators_strategy_params_and_ai_copilot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = BrainStorage(db_path=str(tmp_path / "personal_custom.db"), database_url="")
+    await storage.init()
+    try:
+        bars = _make_bars(140, base=2800.0)
+        last_close = float(bars[-1]["close"])
+        tick_obj = _make_tick("XAUUSD", last_close, 0.55)
+
+        async def _fake_ensure_candles(symbol: str, tf: str = "5m") -> list[dict[str, Any]]:
+            return bars
+
+        async def _fake_latest_tick(symbol: str) -> TickSnapshot:
+            return tick_obj.model_copy(update={"symbol": symbol})
+
+        monkeypatch.setattr(market_feed, "ensure_candles", _fake_ensure_candles)
+        monkeypatch.setattr(market_feed, "get_latest_tick", _fake_latest_tick)
+
+        svc = PersonalWorkspaceService(storage=storage)
+        cfg_default = await svc.get_config()
+        assert cfg_default["ai_support_enabled"] is False
+        assert len(cfg_default["indicators_config"]) >= 10
+
+        # When AI support is OFF, ai_insight MUST be None
+        sig_no_ai = await svc.get_chart_signals("XAUUSD", "5m")
+        assert sig_no_ai["ai_insight"] is None
+
+        # Persist custom EMA 50, Bollinger, MACD, SMC_OB, custom strategy_params, and AI support ON
+        custom_inds = list(cfg_default["indicators_config"])
+        custom_inds.insert(
+            0,
+            {"id": "ema-50-custom", "type": "EMA", "enabled": True, "params": {"period": 50}, "color": "#FB7185"},
+        )
+        for item in custom_inds:
+            if item["type"] in ("BOLLINGER", "MACD", "SMC_OB"):
+                item["enabled"] = True
+
+        updated = await svc.update_config(
+            {
+                "ai_support_enabled": True,
+                "order_budget_usd": 2500,
+                "indicators_config": custom_inds,
+                "strategy_params": {
+                    "min_rr": 2.0,
+                    "sl_atr_mult": 1.6,
+                    "tp1_rr_mult": 1.8,
+                    "tp2_rr_mult": 3.2,
+                    "sensitivity": "CONSERVATIVE",
+                    "max_fee_erosion_pct": 12.0,
+                },
+            }
+        )
+        assert updated["ai_support_enabled"] is True
+        assert updated["order_budget_usd"] == 2500.0
+        assert updated["strategy_params"]["min_rr"] == 2.0
+        assert updated["strategy_params"]["sensitivity"] == "CONSERVATIVE"
+
+        # Reload on a new service instance to verify DB persistence
+        svc2 = PersonalWorkspaceService(storage=storage)
+        reloaded = await svc2.get_config()
+        assert reloaded["ai_support_enabled"] is True
+        assert any(i["id"] == "ema-50-custom" and i["params"]["period"] == 50 for i in reloaded["indicators_config"])
+
+        # Signals now include custom_lines (EMA 50 + BB), macd oscillator, and Turkish 4-pillar AI insight
+        sig_ai = await svc2.get_chart_signals("XAUUSD", "1m")
+        assert sig_ai["timeframe"] == "1m"
+        line_ids = {l["id"] for l in sig_ai["overlays"]["custom_lines"]}
+        assert "ema-50-custom" in line_ids
+        assert sig_ai["overlays"]["oscillators"]["macd"]["enabled"] is True
+        ai = sig_ai["ai_insight"]
+        assert ai is not None
+        assert ai["bias"] in ("AL", "SAT", "BEKLE")
+        assert set(ai["pillars"].keys()) == {"technical", "momentum", "news", "risk_spread"}
+        assert ai["recommended_tp2"] != ai["recommended_sl"]
+
+        # Place order with custom budget, SL/TP, and leverage
+        tr = await svc2.place_order(
+            symbol="XAUUSD",
+            direction="BUY",
+            timeframe="1d",
+            stop_loss=round(last_close - 15.0, 2),
+            tp1=round(last_close + 25.0, 2),
+            tp2=round(last_close + 45.0, 2),
+            budget_usd=2500.0,
+            risk_pct_override=1.0,
+            leverage_override=4,
+        )
+        assert tr["leverage"] <= 5.0
+        assert tr["status"] == "OPEN"
+    finally:
+        await storage.close()
