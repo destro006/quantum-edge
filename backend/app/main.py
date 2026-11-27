@@ -177,7 +177,13 @@ app.add_middleware(
 
 
 def _detect_release_sha() -> str:
-    for env_key in ("RAILWAY_GIT_COMMIT_SHA", "VERCEL_GIT_COMMIT_SHA", "GITHUB_SHA", "COMMIT_SHA"):
+    for env_key in (
+        "RAILWAY_GIT_COMMIT_SHA",
+        "VERCEL_GIT_COMMIT_SHA",
+        "RAILWAY_DEPLOYMENT_ID",
+        "GITHUB_SHA",
+        "COMMIT_SHA",
+    ):
         val = (os.getenv(env_key) or "").strip()
         if val:
             return val[:7]
