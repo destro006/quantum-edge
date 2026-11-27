@@ -10,7 +10,7 @@ import pytest
 
 from app import config
 from app.brain.storage import BrainStorage
-from app.database import init_db
+from app.database import _reclaim_volume_headroom_sync, init_db
 from app.execution.account_autonomy import AccountAutonomyService
 from app.execution.paper_broker import PaperBroker
 from app.market.feed import market_feed
@@ -104,6 +104,7 @@ async def test_default_100_usd_capital_and_idempotent_migration(
         await db.commit()
 
     await init_db()
+    _reclaim_volume_headroom_sync(pro_db, force_compact=True)
     broker._invalidate_caches()
     bal_after = await broker.get_balance()
     assert bal_after["starting_equity"] == 100.0
