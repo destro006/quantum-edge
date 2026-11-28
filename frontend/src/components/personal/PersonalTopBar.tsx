@@ -12,9 +12,11 @@ import {
   Gem,
   ListTree,
   Moon,
+  PlugZap,
   Plus,
   Search,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -61,6 +63,9 @@ export function PersonalTopBar({
   reopensAtTr,
   isQuarantined = false,
   isFoldableUnfolded = false,
+  liveBrokerConnected = false,
+  liveBalanceUsd = 0,
+  killSwitchActive = false,
   onSelectSymbol,
   onSelectTimeframe,
   onTogglePair,
@@ -87,6 +92,9 @@ export function PersonalTopBar({
   reopensAtTr?: string;
   isQuarantined?: boolean;
   isFoldableUnfolded?: boolean;
+  liveBrokerConnected?: boolean;
+  liveBalanceUsd?: number;
+  killSwitchActive?: boolean;
   onSelectSymbol: (sym: string) => void;
   onSelectTimeframe: (tf: string) => void;
   onTogglePair: (sym: string) => void;
@@ -304,8 +312,34 @@ export function PersonalTopBar({
           </button>
         </div>
 
-        {/* RIGHT: Size Toggle + Indicators + Specialist + Full Chart / 2-Pane Switch */}
+        {/* RIGHT: Honest Live Balance + Size Toggle + Indicators + Specialist + Full Chart / 2-Pane Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {killSwitchActive && (
+            <span
+              data-testid="ozel-kill-switch-badge"
+              className="h-9 px-2 rounded-xl bg-short/25 border border-short text-[11px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>🛑 ACİL DURDUR</span>
+            </span>
+          )}
+          <button
+            type="button"
+            data-testid="ozel-live-balance-badge"
+            onClick={() => onOpenDrawer("trades", "accounts")}
+            className={`h-9 px-2.5 rounded-xl border text-[11px] font-mono font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+              liveBrokerConnected
+                ? "bg-long/15 border-long/50 text-long"
+                : "bg-[#111824] border-[#243044] text-gold hover:border-gold/60"
+            }`}
+          >
+            <PlugZap className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {liveBrokerConnected
+                ? `🟢 Gerçek Bakiye: $${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : "🔌 Gerçek Borsa Bağla"}
+            </span>
+          </button>
           <div className="hidden min-[960px]:block">
             <SizeDisplayToggle compact />
           </div>
@@ -549,16 +583,47 @@ export function PersonalTopBar({
             </button>
           </div>
 
+          {killSwitchActive && (
+            <span
+              data-testid="ozel-kill-switch-badge"
+              className="h-7 sm:h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] sm:text-[11px] font-bold text-short inline-flex items-center gap-1 shrink-0 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">🛑 ACİL DURDUR AKTİF</span>
+              <span className="sm:hidden">🛑 KİLİTLİ</span>
+            </span>
+          )}
           <button
             type="button"
             data-testid="open-broker-drawer-btn"
             onClick={() => onOpenDrawer("trades", "accounts")}
-            title="Borsa API & İşlemler"
+            title={
+              liveBrokerConnected
+                ? "Bağlı Kişisel Gerçek Borsa Cüzdan Bakiyesi"
+                : "Kişisel Alan yalnızca gerçek borsa işlemleri içindir — Gerçek Borsa API bağlayın"
+            }
             aria-label="Borsa API"
-            className="h-7 w-7 sm:h-8 sm:w-auto sm:px-2 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-[11px] text-ink inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
+            className={`h-7 sm:h-8 px-1.5 sm:px-2.5 rounded-lg border text-[11px] inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap ${
+              liveBrokerConnected
+                ? "bg-long/15 border-long/50 text-long font-mono font-semibold"
+                : "bg-[#0F141C] hover:bg-[#172030] border-[#1E2636] text-ink"
+            }`}
           >
-            <Briefcase className="w-3.5 h-3.5 text-long shrink-0" />
-            <span className="hidden md:inline">Borsa API</span>
+            {liveBrokerConnected ? (
+              <>
+                <PlugZap className="w-3.5 h-3.5 text-long shrink-0" />
+                <span className="hidden md:inline">
+                  🟢 Gerçek Bakiye: $
+                  {liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+                <span className="md:hidden">${liveBalanceUsd.toFixed(0)}</span>
+              </>
+            ) : (
+              <>
+                <Briefcase className="w-3.5 h-3.5 text-gold shrink-0" />
+                <span className="hidden md:inline">🔌 Gerçek Borsa Bağla</span>
+              </>
+            )}
           </button>
 
           <Link

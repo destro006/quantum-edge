@@ -21,6 +21,7 @@ import { WhatsAppAlertsView } from "@/components/WhatsAppAlertsView";
 import { readSharedPairContext, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
+import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 export default function HomePage() {
@@ -133,9 +134,19 @@ export default function HomePage() {
 
     const connect = () => {
       if (!alive) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
       ws = new WebSocket(getWsBase());
       ws.onopen = () => {
         reconnectAttempt = 0;
+        wakeHandle.markRx();
         setWsConnected(true);
         if (useTerminalStore.getState().instruments.length === 0) {
           void bootstrap();
@@ -150,8 +161,18 @@ export default function HomePage() {
       };
       ws.onerror = () => ws?.close();
       ws.onmessage = (evt) => {
+        wakeHandle.markRx();
         try {
           const msg = JSON.parse(evt.data);
+          if (msg.type === "pong") return;
+          if (msg.type === "ping") {
+            try {
+              ws?.send(JSON.stringify({ type: "pong" }));
+            } catch {
+              // ignore
+            }
+            return;
+          }
           const latencyMs = Math.max(1, Date.now() - Number(msg.server_ts_ms || Date.now()));
           if (msg.type === "ticks_delta" && Array.isArray(msg.data?.ticks)) {
             for (const tk of msg.data.ticks) {
@@ -191,6 +212,21 @@ export default function HomePage() {
             setVeteranState(msg.data);
           } else if (msg.type === "brain_update") {
             setBrainState(msg.data);
+          } else if (msg.type === "kill_switch_update" && msg.data) {
+            const curExec = useTerminalStore.getState().execution;
+            if (curExec) {
+              useTerminalStore.setState({
+                execution: {
+                  ...curExec,
+                  guardrails: msg.data.guardrails ?? {
+                    ...curExec.guardrails,
+                    kill_switch_active: Boolean(msg.data.kill_switch_active),
+                  },
+                },
+              });
+            }
+          } else if (msg.type === "trigger_alert_fired" && msg.data?.message_tr) {
+            useTerminalStore.getState().showToast(String(msg.data.message_tr), "ok");
           } else if (msg.type === "news_item" && msg.data?.id) {
             const curNews = useTerminalStore.getState().news;
             if (!curNews.some((n) => n.id === msg.data.id)) {
@@ -213,26 +249,26 @@ export default function HomePage() {
       };
     };
 
-    connect();
+    const wakeHandle = attachWsWakeAndHeartbeat({
+      getWs: () => ws,
+      reconnectNow: () => {
+        if (!alive) return;
+        reconnectAttempt = 0;
+        connect();
+      },
+      onDeltaSync: () => {
+        if (!alive) return;
+        const stNow = useTerminalStore.getState();
+        void bootstrap();
+        void stNow.fetchAnalysis(stNow.selectedSymbol, stNow.timeframe);
+      },
+    });
 
-    const reconnectImmediately = () => {
-      if (!alive) return;
-      reconnectAttempt = 0;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      try {
-        ws?.close();
-      } catch {
-        // ignore
-      }
-      void bootstrap();
-    };
-    window.addEventListener("online", reconnectImmediately);
-    window.addEventListener("qe:server-url-changed", reconnectImmediately);
+    connect();
 
     return () => {
       alive = false;
-      window.removeEventListener("online", reconnectImmediately);
-      window.removeEventListener("qe:server-url-changed", reconnectImmediately);
+      wakeHandle.dispose();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
       if (tickFlushTimer) clearTimeout(tickFlushTimer);

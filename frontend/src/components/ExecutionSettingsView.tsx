@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronUp, KeyRound, Save } from "lucide-react";
 import { AccountAutonomyConfigPanel } from "@/components/AccountAutonomyConfigPanel";
 import { LeverageBadge } from "@/components/LeverageBadge";
+import { LocaleNumberInput } from "@/lib/num";
 import { verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
 import { SlideToKillSwitch } from "@/components/mobile/SlideToKillSwitch";
 import { api } from "@/lib/api";
@@ -200,44 +201,36 @@ export function ExecutionSettingsView() {
 
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "Min Oto-İşlem Skoru" : "Min Auto-Exec Score"}</span>
-                <input
-                  type="number"
-                  min={60}
-                  max={100}
+                <LocaleNumberInput
+                  minVal={60}
+                  maxVal={100}
+                  decimals={0}
                   value={guard.min_confidence_exec}
-                  onChange={(e) =>
-                    setGuard({ ...guard, min_confidence_exec: Number(e.target.value) })
-                  }
+                  onValueChange={(v) => setGuard({ ...guard, min_confidence_exec: Math.round(v) })}
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                 />
               </label>
 
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "İşlem Başı Maks. Risk (%)" : "Max Risk / Trade (%)"}</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  max="5"
+                <LocaleNumberInput
+                  minVal={0.1}
+                  maxVal={5}
+                  decimals={2}
                   value={guard.max_risk_per_trade_pct}
-                  onChange={(e) =>
-                    setGuard({ ...guard, max_risk_per_trade_pct: Number(e.target.value) })
-                  }
+                  onValueChange={(v) => setGuard({ ...guard, max_risk_per_trade_pct: v })}
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                 />
               </label>
 
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "Maks. Günlük Düşüş (%)" : "Max Daily Drawdown (%)"}</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="15"
+                <LocaleNumberInput
+                  minVal={0.5}
+                  maxVal={15}
+                  decimals={2}
                   value={guard.max_daily_drawdown_pct}
-                  onChange={(e) =>
-                    setGuard({ ...guard, max_daily_drawdown_pct: Number(e.target.value) })
-                  }
+                  onValueChange={(v) => setGuard({ ...guard, max_daily_drawdown_pct: v })}
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                 />
               </label>
@@ -251,20 +244,19 @@ export function ExecutionSettingsView() {
                       : guard.max_open_positions}
                   </span>
                 </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
+                <LocaleNumberInput
+                  minVal={1}
+                  maxVal={500}
+                  decimals={0}
                   placeholder={isTr ? "Sınırsız" : "Unlimited"}
-                  value={guard.max_open_positions ?? ""}
-                  onChange={(e) => {
-                    const rawVal = e.target.value.trim();
-                    const parsed = rawVal === "" ? null : Math.floor(Number(rawVal));
+                  value={guard.max_open_positions ?? null}
+                  onEmptyValue={() => setGuard({ ...guard, max_open_positions: null })}
+                  onValueChange={(v) =>
                     setGuard({
                       ...guard,
-                      max_open_positions: parsed == null || parsed <= 0 ? null : Math.min(500, parsed),
-                    });
-                  }}
+                      max_open_positions: v <= 0 ? null : Math.min(500, Math.floor(v)),
+                    })
+                  }
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono placeholder:text-muted/60"
                 />
               </label>
@@ -274,15 +266,15 @@ export function ExecutionSettingsView() {
                   <span>{isTr ? "Maksimum Kaldıraç Limiti (X)" : "Max Leverage Cap (X)"}</span>
                   <LeverageBadge leverage={guard.max_leverage ?? 20} locale={locale} />
                 </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
+                <LocaleNumberInput
+                  minVal={1}
+                  maxVal={50}
+                  decimals={0}
                   value={guard.max_leverage ?? 20}
-                  onChange={(e) =>
+                  onValueChange={(v) =>
                     setGuard({
                       ...guard,
-                      max_leverage: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                      max_leverage: Math.max(1, Math.min(50, Math.round(v) || 1)),
                     })
                   }
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
@@ -397,49 +389,45 @@ export function ExecutionSettingsView() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                 <label className="space-y-1">
                   <span className="text-muted text-[11px]">{isTr ? "Kripto Komisyon (%)" : "Crypto Fee (%)"}</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="0.5"
+                  <LocaleNumberInput
+                    minVal={0}
+                    maxVal={0.5}
+                    decimals={3}
                     value={guard.crypto_roundtrip_fee_pct ?? 0.08}
-                    onChange={(e) => setGuard({ ...guard, crypto_roundtrip_fee_pct: Number(e.target.value) })}
+                    onValueChange={(v) => setGuard({ ...guard, crypto_roundtrip_fee_pct: v })}
                     className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                   />
                 </label>
                 <label className="space-y-1">
                   <span className="text-muted text-[11px]">{isTr ? "Kripto Kayma (%)" : "Crypto Slip (%)"}</span>
-                  <input
-                    type="number"
-                    step="0.005"
-                    min="0"
-                    max="0.5"
+                  <LocaleNumberInput
+                    minVal={0}
+                    maxVal={0.5}
+                    decimals={3}
                     value={guard.crypto_slippage_pct ?? 0.025}
-                    onChange={(e) => setGuard({ ...guard, crypto_slippage_pct: Number(e.target.value) })}
+                    onValueChange={(v) => setGuard({ ...guard, crypto_slippage_pct: v })}
                     className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                   />
                 </label>
                 <label className="space-y-1">
                   <span className="text-muted text-[11px]">{isTr ? "Altın Spread ($)" : "Gold Spread ($)"}</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0.05"
-                    max="2"
+                  <LocaleNumberInput
+                    minVal={0.05}
+                    maxVal={2}
+                    decimals={2}
                     value={guard.gold_spread_usd ?? 0.35}
-                    onChange={(e) => setGuard({ ...guard, gold_spread_usd: Number(e.target.value) })}
+                    onValueChange={(v) => setGuard({ ...guard, gold_spread_usd: v })}
                     className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                   />
                 </label>
                 <label className="space-y-1">
                   <span className="text-muted text-[11px]">{isTr ? "Forex Spread (pip)" : "FX Spread (pips)"}</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="5"
+                  <LocaleNumberInput
+                    minVal={0.1}
+                    maxVal={5}
+                    decimals={2}
                     value={guard.fx_spread_pips ?? 1.1}
-                    onChange={(e) => setGuard({ ...guard, fx_spread_pips: Number(e.target.value) })}
+                    onValueChange={(v) => setGuard({ ...guard, fx_spread_pips: v })}
                     className="w-full h-7 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                   />
                 </label>

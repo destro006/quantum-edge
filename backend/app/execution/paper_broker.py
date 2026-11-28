@@ -151,6 +151,7 @@ async def route_live_close(
     """Guarded partial/full live close. Returns None for PAPER/TEST; adapters hard-refuse while locked."""
     if is_simulated_broker_name(broker) or not live_orders_enabled():
         return None
+    b = str(broker or "").strip().upper()
     try:
         if "MT5" in b:
             return await asyncio.to_thread(
@@ -893,20 +894,30 @@ class PaperBroker:
 
                 hit_sl_pre = (is_buy and px <= pos.stop_loss) or (not is_buy and px >= pos.stop_loss)
 
-                # 1. TP1 touch -> bank 35% of ORIGINAL qty, lock stop at entry ± 0.25R (fees + spread covered)
+                # 1. TP1 touch -> guarded partial scale-out (MIN_NOTIONAL / 0.01 Lot safe) + lock stop at entry ± 0.25R
                 if not pos.tp1_hit and not hit_sl_pre and tp1_touched(pos.direction, px, pos.tp1):
-                    close_qty = min(round(pos.initial_quantity * TP1_PARTIAL_FRACTION, 8), pos.quantity)
-                    partial_pnl = self._compute_pnl(pos.symbol, pos.direction, close_qty, pos.entry_price, px)
-                    pos.quantity = max(0.0, round(pos.quantity - close_qty, 8))
-                    pos.realized_pnl = round(pos.realized_pnl + partial_pnl, 2)
+                    from app.execution.ccxt_adapter import evaluate_partial_tp1_guard
+
+                    tp1_guard = evaluate_partial_tp1_guard(
+                        pos.symbol, pos.quantity, TP1_PARTIAL_FRACTION, px, pos.broker
+                    )
+                    close_qty = float(tp1_guard["close_qty"]) if tp1_guard["execute_partial"] else 0.0
+                    partial_pnl = (
+                        self._compute_pnl(pos.symbol, pos.direction, close_qty, pos.entry_price, px)
+                        if close_qty > 0
+                        else 0.0
+                    )
+                    if close_qty > 0:
+                        pos.quantity = max(0.0, round(pos.quantity - close_qty, 8))
+                        pos.realized_pnl = round(pos.realized_pnl + partial_pnl, 2)
+                        balance["equity"] = round(balance["equity"] + partial_pnl, 2)
+                        balance["daily_pnl"] = round(balance["daily_pnl"] + partial_pnl, 2)
+                        balance_dirty = True
                     be_px = breakeven_lock_price(pos.direction, pos.entry_price, pos.initial_stop_loss, spec.decimals)
                     pos.stop_loss = round(ratchet_stop(pos.direction, pos.stop_loss, be_px), spec.decimals)
                     pos.tp1_hit = True
                     pos.breakeven_armed = True
                     pos.best_price = update_best_price(pos.direction, pos.best_price, px)
-                    balance["equity"] = round(balance["equity"] + partial_pnl, 2)
-                    balance["daily_pnl"] = round(balance["daily_pnl"] + partial_pnl, 2)
-                    balance_dirty = True
                     tp1_events.append((pos.model_copy(), px, partial_pnl, close_qty))
 
                 runner_pnl = self._compute_pnl(pos.symbol, pos.direction, pos.quantity, pos.entry_price, px)
@@ -1021,20 +1032,26 @@ class PaperBroker:
 
     async def _on_tp1_partial(self, pos: TradePosition, px: float, partial_pnl: float, close_qty: float) -> None:
         """Side effects of a TP1 scale-out: guarded live partial close + Turkish WhatsApp lifecycle push."""
-        try:
-            await route_live_close(pos.broker, pos.symbol, pos.direction, close_qty)
-        except Exception:
-            logger.debug("Live TP1 partial close failed for %s", pos.symbol, exc_info=True)
+        if close_qty > 0:
+            try:
+                await route_live_close(pos.broker, pos.symbol, pos.direction, close_qty)
+            except Exception:
+                logger.debug("Live TP1 partial close failed for %s", pos.symbol, exc_info=True)
         try:
             from app.alerts.formatter import format_whatsapp_tp1_partial
 
+            eff_pct = (
+                round((close_qty / max(pos.initial_quantity, 1e-9)) * 100.0, 0)
+                if close_qty > 0
+                else 0.0
+            )
             msg = format_whatsapp_tp1_partial(
                 symbol=pos.symbol,
                 direction=pos.direction,
                 current_price=px,
                 new_stop=pos.stop_loss,
                 partial_pnl=partial_pnl,
-                partial_pct=TP1_PARTIAL_FRACTION * 100.0,
+                partial_pct=eff_pct,
                 workspace="PRO",
             )
             schedule_lifecycle_whatsapp(pos.symbol, msg, event_id=f"tp1-{pos.id}")

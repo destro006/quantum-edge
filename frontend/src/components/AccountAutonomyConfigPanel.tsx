@@ -26,6 +26,7 @@ import {
   type PositionLimitMode,
   type StyleId,
 } from "@/lib/accountsApi";
+import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 
 const LIVE_EXCHANGES: { id: ExchangeId; label: string }[] = [
   { id: "XM_MT5", label: "XM MT5" },
@@ -1171,9 +1172,10 @@ export function AccountAutonomyConfigPanel({
                   value={budgetValText}
                   onFocus={() => setBudgetValFocused(true)}
                   onChange={(e) => {
-                    const txt = e.target.value.replace(",", ".");
+                    const txt = normalizeDecimalDraft(e.target.value);
                     setBudgetValText(txt);
-                    const p = Number(txt);
+                    if (txt.endsWith(".")) return;
+                    const p = parseLocaleNumber(txt);
                     if (txt.trim() !== "" && Number.isFinite(p) && p >= 1) {
                       const capped = draft.budget_mode === "BALANCE_PCT" ? Math.min(100, p) : p;
                       setDraft((d) => ({ ...d, budget_value: capped }));
@@ -1181,7 +1183,7 @@ export function AccountAutonomyConfigPanel({
                   }}
                   onBlur={() => {
                     setBudgetValFocused(false);
-                    const p = Number(budgetValText);
+                    const p = parseLocaleNumber(budgetValText);
                     const rawClean = Number.isFinite(p) && budgetValText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
                     const clean = draft.budget_mode === "BALANCE_PCT" ? Math.min(100, rawClean) : rawClean;
                     setBudgetValText(String(clean));
@@ -1249,16 +1251,17 @@ export function AccountAutonomyConfigPanel({
                     value={fixedMarginText}
                     onFocus={() => setFixedMarginFocused(true)}
                     onChange={(e) => {
-                      const txt = e.target.value.replace(",", ".");
+                      const txt = normalizeDecimalDraft(e.target.value);
                       setFixedMarginText(txt);
-                      const p = Number(txt);
+                      if (txt.endsWith(".")) return;
+                      const p = parseLocaleNumber(txt);
                       if (txt.trim() !== "" && Number.isFinite(p) && p >= 1) {
                         setDraft((d) => ({ ...d, risk_value: p }));
                       }
                     }}
                     onBlur={() => {
                       setFixedMarginFocused(false);
-                      const p = Number(fixedMarginText);
+                      const p = parseLocaleNumber(fixedMarginText);
                       const clean =
                         Number.isFinite(p) && fixedMarginText.trim() !== ""
                           ? Math.max(1, Number(p.toFixed(2)))
@@ -1384,15 +1387,16 @@ export function AccountAutonomyConfigPanel({
                     <div className="flex items-center gap-1.5 ml-auto">
                       <span className="text-[11px] text-muted whitespace-nowrap">Genel Tavan:</span>
                       <input
-                        type="number"
-                        min={1}
+                        type="text"
+                        inputMode="numeric"
                         placeholder="Sınırsız"
                         value={draft.global_safety_cap ?? ""}
                         onChange={(e) => {
-                          const raw = e.target.value.trim();
+                          const raw = normalizeDecimalDraft(e.target.value);
+                          const num = parseLocaleNumber(raw);
                           setDraft((d) => ({
                             ...d,
-                            global_safety_cap: raw ? Math.max(1, Math.floor(Number(raw))) : null,
+                            global_safety_cap: raw && Number.isFinite(num) ? Math.max(1, Math.floor(num)) : null,
                           }));
                         }}
                         className="w-20 h-7 px-2 rounded-lg bg-panel border border-[#1E2636] font-mono text-[11px] text-ink placeholder:text-muted/60"

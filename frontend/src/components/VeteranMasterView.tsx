@@ -22,7 +22,7 @@ import {
 import { getApiBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import { LeverageBadge } from "@/components/LeverageBadge";
-import { TxtReportViewerModal } from "@/components/mobile/TxtReportViewerModal";
+import { TxtReportViewerModal, type ReportModalKind } from "@/components/mobile/TxtReportViewerModal";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
 
 export function VeteranMasterView() {
@@ -68,7 +68,7 @@ export function VeteranMasterView() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
-  const [reportModalKind, setReportModalKind] = useState<"performance" | "audit" | null>(null);
+  const [reportModalKind, setReportModalKind] = useState<ReportModalKind>(null);
   const apiBase = getApiBase();
 
   useEffect(() => {
@@ -242,15 +242,18 @@ export function VeteranMasterView() {
                 <FileDown className="w-3.5 h-3.5 text-gold shrink-0" />
                 <span className="truncate">{isTr ? "Denetim (.TXT)" : "Audit (.TXT)"}</span>
               </button>
-              <a
-                href={`${apiBase}/api/brain/backup`}
+              <button
+                type="button"
                 data-ai-target="brain-backup-btn"
-                download="quantum_brain_backup.json"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setReportModalKind("brain_json");
+                }}
                 className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink flex items-center justify-center gap-1"
               >
                 <Download className="w-3.5 h-3.5 text-gold shrink-0" />
                 <span className="truncate">{isTr ? "Yedekle (.JSON)" : "Backup"}</span>
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -329,9 +332,15 @@ export function VeteranMasterView() {
             <span>{isTr ? "📄 Test & Düzeltme Raporu (.TXT)" : "📄 Audit Report (.TXT)"}</span>
           </button>
           <a
-            href={`${apiBase}/api/brain/backup`}
+            href={`${apiBase}/api/evolution/export/brain-json`}
             data-ai-target="brain-backup-btn"
             download="quantum_brain_backup.json"
+            onClick={(e) => {
+              if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                e.preventDefault();
+                setReportModalKind("brain_json");
+              }
+            }}
             className="h-8 px-2.5 rounded bg-panel hover:bg-elevated border border-hairline text-ink text-xs inline-flex items-center gap-1"
           >
             <Download className="w-3.5 h-3.5 text-gold" />

@@ -529,6 +529,10 @@ class TestSimulationWorkspaceService:
         cfg = await self.get_config()
         if not cfg.get("autonomous_enabled"):
             return
+        from app.execution.paper_broker import paper_broker
+
+        if (await paper_broker.get_guardrails()).kill_switch_active:
+            return
 
         max_open = int(cfg.get("max_open_test_positions") or 5)
         if len(still_open) >= max_open:

@@ -405,7 +405,13 @@ class AutoStreamEngine:
                                 if a.get("is_autonomous_enabled") and str(a.get("exchange", "")).upper() != "PAPER"
                             ]
 
-                            if enabled_accounts and live_orders_enabled() and active_sig.direction in ("BUY", "SELL"):
+                            guard_now = await paper_broker.get_guardrails()
+                            if (
+                                not guard_now.kill_switch_active
+                                and enabled_accounts
+                                and live_orders_enabled()
+                                and active_sig.direction in ("BUY", "SELL")
+                            ):
                                 open_pos_all = await paper_broker.list_positions("OPEN", scope="PRO")
                                 is_quar = brain_service.pruner.is_autonomous_blocked(active_sig.symbol)
                                 is_focus = brain_service.pruner.is_focus(active_sig.symbol)

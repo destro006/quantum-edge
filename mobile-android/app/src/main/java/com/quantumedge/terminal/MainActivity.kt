@@ -1,6 +1,8 @@
 package com.quantumedge.terminal
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -8,11 +10,15 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.webkit.CookieManager
+import android.webkit.URLUtil
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.Toast
 import android.view.View
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -72,6 +78,43 @@ class MainActivity : BridgeActivity() {
                 }
             }
             wv.addJavascriptInterface(nativeBridge, "QuantumAndroid")
+
+            // Native DownloadManager bridge for .TXT audit/profit reports, .JSON brain backups & APK updates
+            wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                if (url.isNullOrBlank()) return@setDownloadListener
+                try {
+                    val uri = Uri.parse(url)
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val req = DownloadManager.Request(uri).apply {
+                        setMimeType(mimeType)
+                        addRequestHeader("User-Agent", userAgent ?: "")
+                        CookieManager.getInstance().getCookie(url)?.let { cookie ->
+                            if (cookie.isNotBlank()) addRequestHeader("Cookie", cookie)
+                        }
+                        setTitle(fileName)
+                        setDescription("Quantum Edge Rapor / Yedek İndiriliyor")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(req)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "📥 Dosya İndirilenler klasörüne kaydedildi: $fileName",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "⚠️ İndirme başlatılamadı. Rapor penceresinden Kopyala / Paylaş kullanabilirsiniz.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
 
             // Wrap Capacitor's BridgeWebViewClient to enforce trusted-host JS bridge guard & Offline Shield
             wv.webViewClient = object : BridgeWebViewClient(bridge) {

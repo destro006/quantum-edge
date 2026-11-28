@@ -15,6 +15,7 @@ import {
   usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
+import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 
 export function MT5LotQuickBar({
   symbol,
@@ -255,9 +256,10 @@ export function MT5LotQuickBar({
                     value={rawUsdText}
                     onFocus={() => setUsdFocused(true)}
                     onChange={(e) => {
-                      const clean = e.target.value.replace(",", ".");
+                      const clean = normalizeDecimalDraft(e.target.value);
                       setRawUsdText(clean);
-                      const v = Number(clean);
+                      if (clean.endsWith(".")) return;
+                      const v = parseLocaleNumber(clean);
                       if (Number.isFinite(v) && v >= 1) {
                         setInternalUsd(Number(v.toFixed(2)));
                         onTradeAmountUsdChange?.(Number(v.toFixed(2)));
@@ -265,7 +267,7 @@ export function MT5LotQuickBar({
                     }}
                     onBlur={() => {
                       setUsdFocused(false);
-                      const v = Number(rawUsdText);
+                      const v = parseLocaleNumber(rawUsdText);
                       setCleanUsd(Number.isFinite(v) && rawUsdText.trim() !== "" ? Math.max(1, v) : 1);
                     }}
                     className="w-full h-7 pl-5 pr-2 rounded-lg bg-[#06090E] border border-emerald-400/55 font-mono text-xs font-bold text-emerald-300 text-center outline-none"
@@ -297,16 +299,22 @@ export function MT5LotQuickBar({
             <>
               <div className="flex items-center gap-1.5">
                 <input
-                  type="number"
-                  step={spec.microStep}
-                  min={spec.microMinLot}
+                  type="text"
+                  inputMode="decimal"
                   value={rawLotText}
                   onChange={(e) => {
-                    setRawLotText(e.target.value);
-                    const v = Number(e.target.value);
+                    const clean = normalizeDecimalDraft(e.target.value);
+                    setRawLotText(clean);
+                    if (clean.endsWith(".")) return;
+                    const v = parseLocaleNumber(clean);
                     if (Number.isFinite(v) && v > 0) setCleanLot(v);
                   }}
-                  className="flex-1 h-7 px-2 rounded-lg bg-[#06090E] border border-gold/50 font-mono text-xs font-bold text-gold text-center"
+                  onBlur={() => {
+                    const v = parseLocaleNumber(rawLotText);
+                    if (Number.isFinite(v) && v > 0) setCleanLot(v);
+                    else setRawLotText(String(lotSize));
+                  }}
+                  className="flex-1 h-7 px-2 rounded-lg bg-[#06090E] border border-gold/50 font-mono text-xs font-bold text-gold text-center outline-none"
                 />
                 <span className="font-mono text-[10px] text-muted whitespace-nowrap">
                   Teminat: <strong className="text-ink">${marginUsd.toFixed(2)}</strong>

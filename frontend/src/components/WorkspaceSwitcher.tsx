@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FlaskConical, Gem, Zap } from "lucide-react";
+import { getSavedSizeDisplayMode, setSavedSizeDisplayMode, type SizeDisplayMode } from "@/lib/lots";
 
 export type ActiveWorkspaceId = "pro" | "personal" | "test";
 
@@ -12,6 +13,7 @@ export const SHARED_PAIR_STORAGE_KEY = "qe_shared_pair_context_v1";
 export interface SharedPairContext {
   symbol: string;
   timeframe: string;
+  unitMode?: SizeDisplayMode;
   updatedAt: number;
 }
 
@@ -30,7 +32,11 @@ export interface TestOrderDraftHandoff {
   auto_execute?: boolean;
 }
 
-export function saveSharedPairContext(symbol?: string | null, timeframe?: string | null): void {
+export function saveSharedPairContext(
+  symbol?: string | null,
+  timeframe?: string | null,
+  unitMode?: SizeDisplayMode | null
+): void {
   if (typeof window === "undefined") return;
   const cleanSym = (symbol || "").trim().toUpperCase();
   const cleanTf = (timeframe || "").trim().toLowerCase();
@@ -38,9 +44,11 @@ export function saveSharedPairContext(symbol?: string | null, timeframe?: string
   try {
     const prevRaw = window.localStorage.getItem(SHARED_PAIR_STORAGE_KEY);
     const prev = prevRaw ? (JSON.parse(prevRaw) as Partial<SharedPairContext>) : {};
+    const resolvedUnit = unitMode ?? getSavedSizeDisplayMode();
     const next: SharedPairContext = {
       symbol: cleanSym,
       timeframe: cleanTf || prev.timeframe || "5m",
+      unitMode: resolvedUnit === "LOT" ? "LOT" : "USD",
       updatedAt: Date.now(),
     };
     window.localStorage.setItem(SHARED_PAIR_STORAGE_KEY, JSON.stringify(next));
@@ -56,9 +64,14 @@ export function readSharedPairContext(): SharedPairContext | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SharedPairContext>;
     if (!parsed || typeof parsed.symbol !== "string" || !parsed.symbol.trim()) return null;
+    const unitMode: SizeDisplayMode = parsed.unitMode === "LOT" ? "LOT" : "USD";
+    if (parsed.unitMode === "LOT" || parsed.unitMode === "USD") {
+      setSavedSizeDisplayMode(unitMode);
+    }
     return {
       symbol: parsed.symbol.trim().toUpperCase(),
       timeframe: typeof parsed.timeframe === "string" && parsed.timeframe.trim() ? parsed.timeframe.trim() : "5m",
+      unitMode,
       updatedAt: Number(parsed.updatedAt || 0),
     };
   } catch {

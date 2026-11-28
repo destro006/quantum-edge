@@ -120,24 +120,51 @@ async def _send_to_recipient(
     )
 
 
+AUTO_WA_DEDUP_SEC = 2700.0
+_auto_wa_dedup: dict[tuple[str, str], float] = {}
+
+
+def reset_whatsapp_dedup_state() -> None:
+    _auto_wa_dedup.clear()
+
+
 def is_actionable_for_auto_whatsapp(signal: SignalRecord) -> bool:
-    """Automatic live alerts fire ONLY for actionable BUY/SELL signals with zero vetoes/quarantine."""
-    return bool(
+    """Automatic live alerts fire ONLY for open-market actionable BUY/SELL signals with zero vetoes/quarantine."""
+    if not (
         signal.can_execute
         and signal.status == "QUALIFIED"
         and signal.direction in ("BUY", "SELL")
         and signal.block_reason is None
         and signal.pair_tier != "QUARANTINED"
-    )
+    ):
+        return False
+    try:
+        from app.market.feed import market_feed
+
+        if not market_feed.is_market_open(signal.symbol):
+            return False
+        if market_feed.quote_status(signal.symbol)[0] == "MARKET_CLOSED":
+            return False
+    except Exception:
+        pass
+    return True
 
 
 async def dispatch_signal_to_recipients(
     signal: SignalRecord,
     force_all: bool = False,
     manual_trigger: bool = False,
+    now_override_ts: float | None = None,
 ) -> list[WhatsAppDeliveryRecord]:
     if not manual_trigger and not force_all and not is_actionable_for_auto_whatsapp(signal):
         return []
+
+    now_ts = float(now_override_ts) if now_override_ts is not None else time.time()
+    if not manual_trigger and not force_all:
+        dedup_key = (str(signal.symbol).upper(), str(signal.direction).upper())
+        last_sent = _auto_wa_dedup.get(dedup_key)
+        if last_sent is not None and (now_ts - last_sent) < AUTO_WA_DEDUP_SEC:
+            return []
 
     recipients = await list_recipients()
     matching = [
@@ -186,6 +213,9 @@ async def dispatch_signal_to_recipients(
         await conn.commit()
     finally:
         await conn.close()
+
+    if deliveries and not manual_trigger and not force_all:
+        _auto_wa_dedup[(str(signal.symbol).upper(), str(signal.direction).upper())] = now_ts
 
     return list(deliveries)
 

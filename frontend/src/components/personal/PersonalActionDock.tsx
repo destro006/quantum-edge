@@ -19,6 +19,7 @@ import {
 } from "@/components/AiInstantExecutionBlock";
 import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
+import { LocaleNumberInput } from "@/lib/num";
 import {
   computeLiveLotOrderMetrics,
   DEFAULT_TRADE_USD,
@@ -686,54 +687,50 @@ export function PersonalActionDock({
                   <span className="text-[10px] text-muted block">
                     Giriş ({activeSide === "BUY" ? "Ask" : "Bid"})
                   </span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.entry}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    minVal={0.000001}
+                    decimals={dec}
+                    onValueChange={(v) => {
                       if (v > 0) lockManualLevel({ entry: v });
                     }}
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums"
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums outline-none focus:border-gold/60"
                   />
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-short block">SL (Zarar Durdur)</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.sl}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    minVal={0.000001}
+                    decimals={dec}
+                    onValueChange={(v) => {
                       if (v > 0) lockManualLevel({ sl: v });
                     }}
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short tabular-nums"
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short tabular-nums outline-none focus:border-short"
                   />
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-long block">TP1</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.tp1}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    minVal={0.000001}
+                    decimals={dec}
+                    onValueChange={(v) => {
                       if (v > 0) lockManualLevel({ tp1: v });
                     }}
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums outline-none focus:border-long"
                   />
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-long block">TP2 (Hedef)</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.tp2}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    minVal={0.000001}
+                    decimals={dec}
+                    onValueChange={(v) => {
                       if (v > 0) lockManualLevel({ tp2: v });
                     }}
-                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
+                    className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums outline-none focus:border-long"
                   />
                 </label>
               </div>

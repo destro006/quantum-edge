@@ -91,16 +91,66 @@ export interface WalkForwardPairSummary {
   passed?: boolean;
 }
 
+export interface BacktestEquityPoint {
+  idx: number;
+  time: number;
+  equity: number;
+}
+
+export interface BacktestTradeRow {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  entry_price: number;
+  exit_price: number;
+  pnl_r: number;
+  pnl_usd: number;
+  equity_after_usd: number;
+  outcome: string;
+  outcome_tr: string;
+  time: number;
+}
+
+export interface NormalizedBacktestSummary {
+  starting_capital_usd: number;
+  ending_equity_usd: number;
+  net_profit_usd: number;
+  net_profit_pct: number;
+  total_trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  realized_rr: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  include_fees: boolean;
+  timeframe: string;
+  symbol_scope: string;
+  equity_curve: BacktestEquityPoint[];
+  trades_list: BacktestTradeRow[];
+  pair_breakdown: {
+    symbol: string;
+    display_name: string;
+    trades: number;
+    win_rate_pct: number;
+    net_profit_pct: number;
+    profit_factor: number;
+    max_drawdown_pct: number;
+  }[];
+}
+
 export interface TestWorkspaceBacktestResponse {
   mode: "PERSONAL" | "WALK_FORWARD";
-  result: PersonalTestRun | {
-    pairs_evaluated?: number;
-    post_fee_net_profit_pct?: number;
-    avg_post_fee_pf?: number;
-    multi_regime_passed_pairs?: number;
-    pairs?: WalkForwardPairSummary[];
-    pair_results?: Record<string, WalkForwardPairSummary>;
-  };
+  summary?: NormalizedBacktestSummary;
+  result:
+    | PersonalTestRun
+    | {
+        pairs_evaluated?: number;
+        post_fee_net_profit_pct?: number;
+        avg_post_fee_pf?: number;
+        multi_regime_passed_pairs?: number;
+        pairs?: WalkForwardPairSummary[];
+        pair_results?: Record<string, WalkForwardPairSummary>;
+      };
 }
 
 async function reqTestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -169,9 +219,45 @@ export const testWorkspaceApi = {
         newBalanceUsd !== undefined ? { new_balance_usd: newBalanceUsd } : {}
       ),
     }),
-  runBacktest: (mode: "PERSONAL" | "WALK_FORWARD", timeframe: string) =>
+  runBacktest: (
+    mode: "PERSONAL" | "WALK_FORWARD",
+    timeframe: string,
+    extra?: {
+      starting_capital_usd?: number;
+      risk_pct?: number;
+      symbol?: string;
+      strategy_family?: string;
+      ai_mode?: boolean;
+      include_fees?: boolean;
+    }
+  ) =>
     reqTestJson<TestWorkspaceBacktestResponse>("/api/test-workspace/backtest", {
       method: "POST",
-      body: JSON.stringify({ mode, timeframe }),
+      body: JSON.stringify({
+        mode,
+        timeframe,
+        starting_capital_usd: extra?.starting_capital_usd ?? 100,
+        risk_pct: extra?.risk_pct ?? 1.0,
+        symbol: extra?.symbol ?? "ALL",
+        strategy_family: extra?.strategy_family ?? "ALL",
+        ai_mode: extra?.ai_mode ?? true,
+        include_fees: extra?.include_fees ?? true,
+      }),
     }),
+  applyBacktest: (body: {
+    target: "PERSONAL" | "TEST_AUTONOMOUS";
+    mode: "PERSONAL" | "WALK_FORWARD";
+    symbol: string;
+    timeframe: string;
+    starting_capital_usd: number;
+    risk_pct: number;
+    ai_mode: boolean;
+  }) =>
+    reqTestJson<{ ok: boolean; message_tr: string; state?: TestWorkspaceStateResponse }>(
+      "/api/test-workspace/backtest/apply",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
 };

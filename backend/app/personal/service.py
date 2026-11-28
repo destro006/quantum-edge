@@ -1669,6 +1669,24 @@ class PersonalWorkspaceService:
             {"symbol": s.symbol, "display_name": s.display_name, "asset_class": s.asset_class}
             for s in INSTRUMENTS.values()
         ]
+        brokers_info = await self.broker_status()
+        from app.execution.paper_broker import paper_broker
+
+        guardrails = await paper_broker.get_guardrails()
+        pers_accts = await st.list_account_profiles(scope="PERSONAL")
+        acct_wallet_sum = sum(
+            float(a.get("wallet_balance_usd") or 0.0)
+            for a in pers_accts
+            if str(a.get("exchange", "")).upper() != "PAPER"
+        )
+        ccxt_bal = float((brokers_info.get("ccxt") or {}).get("balance_usd") or 0.0)
+        mt5_bal = float((brokers_info.get("xm_mt5") or {}).get("balance_usd") or 0.0)
+        any_broker_conn = bool(
+            (brokers_info.get("ccxt") or {}).get("connected")
+            or (brokers_info.get("xm_mt5") or {}).get("connected")
+        )
+        live_connected = bool(live_orders_enabled() and (any_broker_conn or len(pers_accts) > 0))
+        live_bal_usd = round(ccxt_bal + mt5_bal if (ccxt_bal + mt5_bal) > 0 else acct_wallet_sum, 2)
         return {
             "config": cfg,
             "instruments": available_instruments,
@@ -1677,7 +1695,10 @@ class PersonalWorkspaceService:
             "closed_trades": closed_trades[:40],
             "paper_summary": paper_summary,
             "latest_test": latest_test,
-            "brokers": await self.broker_status(),
+            "brokers": brokers_info,
+            "live_broker_connected": live_connected,
+            "live_balance_usd": live_bal_usd,
+            "kill_switch_active": guardrails.kill_switch_active,
             "live_order_guard": live_order_guard_status(),
         }
 
@@ -1921,6 +1942,13 @@ class PersonalWorkspaceService:
         d = direction.upper()
         if d not in ("BUY", "SELL"):
             raise ValueError("Direction must be BUY or SELL")
+        if is_auto or require_real_broker or str(cfg.get("execution_mode", "PAPER")).upper() == "BROKER_API":
+            from app.execution.paper_broker import paper_broker
+
+            if (await paper_broker.get_guardrails()).kill_switch_active:
+                raise ValueError(
+                    "🛑 ACİL DURDUR (Kill Switch) aktif — Kişisel Alan gerçek borsa emirleri kilit açılana kadar durduruldu."
+                )
         if is_auto and broker_override is None and spec.symbol not in cfg["enabled_pairs"]:
             raise ValueError(f"{spec.symbol} is not in enabled personal pairs")
 
@@ -2352,13 +2380,20 @@ class PersonalWorkspaceService:
 
         hit_sl_pre = (is_buy and px <= stop) or (not is_buy and px >= stop)
         if not tp1_hit and not hit_sl_pre and pb_exits.tp1_touched(d, px, float(pos.get("tp1") or 0.0)):
-            close_qty = min(round(qty0 * pb_exits.TP1_PARTIAL_FRACTION, 8), qty)
-            partial_gross = self._compute_pnl(sym, d, close_qty, entry, px)
-            partial_fee = _estimate_roundtrip_fee_usd(spec, notional, close_qty / max(qty0, 1e-9), qty=qty0)
-            partial_pnl = round(partial_gross - partial_fee, 2)
-            accrued_fee = round(accrued_fee + partial_fee, 2)
-            qty = max(0.0, round(qty - close_qty, 8))
-            realized = round(realized + partial_pnl, 2)
+            from app.execution.ccxt_adapter import evaluate_partial_tp1_guard
+
+            tp1_guard = evaluate_partial_tp1_guard(
+                sym, qty, pb_exits.TP1_PARTIAL_FRACTION, px, str(pos.get("broker") or "PAPER")
+            )
+            close_qty = float(tp1_guard["close_qty"]) if tp1_guard["execute_partial"] else 0.0
+            partial_pnl = 0.0
+            if close_qty > 0:
+                partial_gross = self._compute_pnl(sym, d, close_qty, entry, px)
+                partial_fee = _estimate_roundtrip_fee_usd(spec, notional, close_qty / max(qty0, 1e-9), qty=qty0)
+                partial_pnl = round(partial_gross - partial_fee, 2)
+                accrued_fee = round(accrued_fee + partial_fee, 2)
+                qty = max(0.0, round(qty - close_qty, 8))
+                realized = round(realized + partial_pnl, 2)
             be_px = pb_exits.breakeven_lock_price(d, entry, init_sl, spec.decimals)
             stop = round(pb_exits.ratchet_stop(d, stop, be_px), spec.decimals)
             tp1_hit = True
@@ -2413,22 +2448,25 @@ class PersonalWorkspaceService:
     async def _on_personal_tp1_partial(self, pos: dict[str, Any], px: float, partial_pnl: float, close_qty: float) -> None:
         """Guarded live partial close (no-op while locked) + Turkish TP1_PARTIAL WhatsApp push (if enabled)."""
         broker = str(pos.get("broker") or "PAPER")
-        try:
-            if live_orders_enabled() and not broker.upper().startswith("PAPER"):
-                enc = await self._personal_creds_for_broker(broker)
-                await pb_exits.route_live_close(broker, str(pos["symbol"]), str(pos["direction"]), close_qty, enc)
-        except Exception:
-            logger.debug("Personal live TP1 partial close failed", exc_info=True)
+        if close_qty > 0:
+            try:
+                if live_orders_enabled() and not broker.upper().startswith("PAPER"):
+                    enc = await self._personal_creds_for_broker(broker)
+                    await pb_exits.route_live_close(broker, str(pos["symbol"]), str(pos["direction"]), close_qty, enc)
+            except Exception:
+                logger.debug("Personal live TP1 partial close failed", exc_info=True)
         try:
             from app.alerts.formatter import format_whatsapp_tp1_partial
 
+            qty0 = max(float(pos.get("initial_quantity") or pos.get("quantity") or 0.0), 1e-9)
+            eff_pct = round((close_qty / qty0) * 100.0, 0) if close_qty > 0 else 0.0
             msg = format_whatsapp_tp1_partial(
                 symbol=str(pos["symbol"]),
                 direction=str(pos["direction"]),
                 current_price=px,
                 new_stop=float(pos["stop_loss"]),
                 partial_pnl=partial_pnl,
-                partial_pct=pb_exits.TP1_PARTIAL_FRACTION * 100.0,
+                partial_pct=eff_pct,
                 workspace="PERSONAL",
             )
             pb_exits.schedule_lifecycle_whatsapp(str(pos["symbol"]), msg, event_id=f"tp1-{pos['id']}")
@@ -2452,6 +2490,10 @@ class PersonalWorkspaceService:
         # Master gate: TopBar Manuel/Otonom switch strictly governs all /ozel real-broker autonomous entries
         # (Zero-risk autonomous paper/test trading runs strictly inside TestSimulationWorkspaceService!)
         if not cfg.get("autonomous_mode") or not live_orders_enabled():
+            return
+        from app.execution.paper_broker import paper_broker
+
+        if (await paper_broker.get_guardrails()).kill_switch_active:
             return
 
         from app.brain.meta_learner import brain_service

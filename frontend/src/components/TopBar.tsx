@@ -90,6 +90,8 @@ export function TopBar({
   const groups = feedStatus?.groups ?? [];
   const guardrails = execution?.guardrails;
   const killSwitch = guardrails?.kill_switch_active ?? false;
+  const liveBrokerConnected = Boolean(execution?.live_broker_connected);
+  const liveBalanceUsd = Number(execution?.balance?.equity ?? 0);
   const activeBrokerRaw = guardrails?.active_broker ?? "XM_MT5";
   const activeLiveBroker = activeBrokerRaw === "PAPER" ? null : activeBrokerRaw;
   const ageSec =
@@ -178,8 +180,25 @@ export function TopBar({
           </div>
         )}
 
-        {/* RIGHT: Size Toggle + Specialist + App Settings + Kill Switch */}
+        {/* RIGHT: Honest Live Balance / Connect + Size Toggle + Specialist + App Settings + Kill Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="pro-live-balance-badge"
+            onClick={() => setActiveTab("execution")}
+            className={`h-9 px-2.5 rounded-xl border text-[11px] font-mono font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+              liveBrokerConnected
+                ? "bg-long/15 border-long/50 text-long"
+                : "bg-[#111824] border-[#243044] text-gold hover:border-gold/60"
+            }`}
+          >
+            <PlugZap className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {liveBrokerConnected
+                ? `🟢 Gerçek Bakiye: $${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : "🔌 Gerçek Borsa Bağla"}
+            </span>
+          </button>
           <div className="hidden min-[820px]:block">
             <SizeDisplayToggle compact />
           </div>
@@ -204,14 +223,22 @@ export function TopBar({
 
           <button
             type="button"
+            data-testid="pro-kill-switch-btn"
             onClick={toggleKillSwitch}
             className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 shrink-0 ${
               killSwitch
-                ? "bg-short/20 border-short text-short"
+                ? "bg-short/25 border-short text-short animate-pulse motion-reduce:animate-none"
                 : "bg-[#111824] border-[#243044] text-long"
             }`}
           >
-            {killSwitch ? <ShieldAlert className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
+            {killSwitch ? (
+              <>
+                <ShieldAlert className="w-4 h-4" />
+                <span>🛑 ACİL DURDUR AKTİF</span>
+              </>
+            ) : (
+              <ShieldCheck className="w-4 h-4" />
+            )}
           </button>
         </div>
       </header>
@@ -244,6 +271,18 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {killSwitch && (
+            <button
+              type="button"
+              data-testid="mobile-kill-switch-unlock-btn"
+              onClick={toggleKillSwitch}
+              className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+              title="Acil Durdur Aktif — Kilidi Açmak İçin Dokun"
+            >
+              <ShieldAlert className="w-3 h-3 shrink-0" />
+              <span>🛑 KİLİTLİ</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="open-specialist-btn"
@@ -346,18 +385,38 @@ export function TopBar({
 
           <button
             type="button"
+            data-testid="pro-live-balance-badge"
             onClick={() => setActiveTab("execution")}
-            className="flex h-7 px-2.5 rounded bg-elevated border border-hairline items-center gap-1.5 text-xs hover:border-gold/50 transition-colors shrink-0 whitespace-nowrap"
+            title={
+              liveBrokerConnected
+                ? `Bağlı Borsa (${activeLiveBroker ? formatBroker(activeLiveBroker, locale) : "Canlı"}) — Gerçek Cüzdan Bakiyesi`
+                : "Pro alanı yalnızca gerçek borsa işlemleri içindir — API bağlamak için tıklayın"
+            }
+            className={`flex h-7 px-2.5 rounded border items-center gap-1.5 text-xs transition-colors shrink-0 whitespace-nowrap ${
+              liveBrokerConnected
+                ? "bg-long/15 border-long/50 text-long font-mono font-semibold"
+                : "bg-elevated border-hairline text-ink hover:border-gold/50"
+            }`}
           >
-            <PlugZap className="w-3 h-3 text-gold shrink-0" />
-            <span className="text-ink font-medium">
-              {activeLiveBroker
-                ? formatBroker(activeLiveBroker, locale)
+            <PlugZap className={`w-3 h-3 shrink-0 ${liveBrokerConnected ? "text-long" : "text-gold"}`} />
+            <span className="font-medium">
+              {liveBrokerConnected
+                ? `🟢 Gerçek Bakiye: $${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                 : isTr
-                  ? "Borsa Bağla"
-                  : "Connect Broker"}
+                  ? "🔌 Gerçek Borsa Bağla"
+                  : "🔌 Connect Live Broker"}
             </span>
           </button>
+
+          {!liveBrokerConnected && (
+            <Link
+              href={`/test?symbol=${encodeURIComponent(selectedSymbol)}&tf=${encodeURIComponent(timeframe)}`}
+              title="Sıfır riskli $100 Test Kasası için Test & Simülasyon alanına geç"
+              className="hidden 2xl:inline-flex h-7 px-2 rounded bg-[#0F1824] hover:bg-[#152233] border border-[#38BDF8]/45 text-[11px] font-mono font-semibold text-[#38BDF8] items-center gap-1 shrink-0 whitespace-nowrap"
+            >
+              <span>🧪 Test: $100</span>
+            </Link>
+          )}
 
           <div
             className="hidden xl:flex h-7 px-2 rounded bg-elevated border border-hairline items-center gap-1.5 text-[11px] font-mono tabular-nums shrink-0 whitespace-nowrap"
@@ -415,10 +474,12 @@ export function TopBar({
           </button>
 
           <button
+            type="button"
+            data-testid="pro-kill-switch-btn"
             onClick={toggleKillSwitch}
-            className={`flex h-7 px-2 rounded border text-xs font-medium items-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
+            className={`flex h-7 px-2.5 rounded border text-xs font-semibold items-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
               killSwitch
-                ? "bg-short/20 border-short text-short"
+                ? "bg-short/25 border-short text-short animate-pulse motion-reduce:animate-none"
                 : "bg-elevated border-hairline text-muted hover:text-ink"
             }`}
             title={isTr ? "Acil Durdur (Master Kill Switch)" : "Emergency Master Kill Switch"}
@@ -426,7 +487,7 @@ export function TopBar({
             {killSwitch ? (
               <>
                 <ShieldAlert className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">{isTr ? "ACİL DURDUR" : "KILLED"}</span>
+                <span>{isTr ? "🛑 ACİL DURDUR AKTİF — Kilidi Aç" : "🛑 KILL SWITCH ACTIVE"}</span>
               </>
             ) : (
               <>

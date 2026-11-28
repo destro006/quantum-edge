@@ -953,6 +953,17 @@ async def background_tick_loop() -> None:
             pro_live_open = [p for p in open_positions if not is_simulated_broker_name(p.broker)]
             if live_open_prices:
                 await signal_learner.on_ticks(live_open_prices)
+            try:
+                from app.alerts.triggers import trigger_alert_service
+
+                alpha_scores_map = (
+                    {o.symbol: int(o.alpha_score) for o in _latest_alpha_snapshot.opportunities}
+                    if _latest_alpha_snapshot is not None
+                    else None
+                )
+                await trigger_alert_service.evaluate_tick(price_map, alpha_scores_map, ws_hub=ws_hub)
+            except Exception:
+                pass
             if cycle % 5 == 0:
                 await brain_service.evaluate_shadow_on_ticks(live_open_prices)
             if signal_learner.dirty_ws or (cycle % 5 == 0 and signal_learner._open_by_key):

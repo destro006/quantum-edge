@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -48,6 +49,8 @@ import {
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
+import { LocaleNumberInput, normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
+import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import {
   computeLiveLotOrderMetrics,
   DEFAULT_TRADE_USD,
@@ -205,10 +208,18 @@ export function TestSimulationWorkspaceView() {
   const [mobileTicketOpen, setMobileTicketOpen] = useState(false);
   const [mobilePositionsOpen, setMobilePositionsOpen] = useState(false);
 
-  // Backtest Sub-View State
+  // Backtest Sub-View State ($100 Default Capital, $1+ Unlocked, Pro Motors + Personal/AI)
   const [btMode, setBtMode] = useState<"PERSONAL" | "WALK_FORWARD">("WALK_FORWARD");
   const [btTimeframe, setBtTimeframe] = useState<string>("15m");
+  const [btSymbol, setBtSymbol] = useState<string>("ALL");
+  const [btFamily, setBtFamily] = useState<string>("ALL");
+  const [btCapitalText, setBtCapitalText] = useState<string>("100");
+  const [btRiskPct, setBtRiskPct] = useState<number>(1.0);
+  const [btAiMode, setBtAiMode] = useState<boolean>(true);
+  const [btIncludeFees, setBtIncludeFees] = useState<boolean>(true);
   const [btBusy, setBtBusy] = useState<boolean>(false);
+  const [btApplyBusy, setBtApplyBusy] = useState<boolean>(false);
+  const [killSwitchActive, setKillSwitchActive] = useState<boolean>(false);
   const [wfResult, setWfResult] = useState<{
     pairs_evaluated?: number;
     post_fee_net_profit_pct?: number;
@@ -217,6 +228,9 @@ export function TestSimulationWorkspaceView() {
     rows: WalkForwardPairSummary[];
   } | null>(null);
   const [personalBtResult, setPersonalBtResult] = useState<PersonalTestRun | null>(null);
+  const [btSummary, setBtSummary] = useState<
+    import("@/lib/testWorkspaceApi").NormalizedBacktestSummary | null
+  >(null);
 
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const [liveTicks, setLiveTicks] = useState<
@@ -490,10 +504,29 @@ export function TestSimulationWorkspaceView() {
       ws = new WebSocket(getWsBase());
       ws.onopen = () => {
         attempt = 0;
+        wakeHandle.markRx();
       };
       ws.onmessage = (evt) => {
+        wakeHandle.markRx();
         try {
           const msg = JSON.parse(evt.data);
+          if (msg.type === "pong") return;
+          if (msg.type === "ping") {
+            try {
+              ws?.send(JSON.stringify({ type: "pong" }));
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          if (msg.type === "kill_switch_update" && msg.data) {
+            setKillSwitchActive(Boolean(msg.data.kill_switch_active));
+            return;
+          }
+          if (msg.type === "trigger_alert_fired" && msg.data?.message_tr) {
+            flashToast(String(msg.data.message_tr), "ok");
+            return;
+          }
           if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
             if (msg.type === "ticks_delta") {
               setLiveTicks((prev) => {
@@ -561,13 +594,28 @@ export function TestSimulationWorkspaceView() {
       ws.onerror = () => ws?.close();
     };
 
+    const wakeHandle = attachWsWakeAndHeartbeat({
+      getWs: () => ws,
+      reconnectNow: () => {
+        if (!alive) return;
+        attempt = 0;
+        connect();
+      },
+      onDeltaSync: () => {
+        if (!alive) return;
+        void refreshState();
+        void refreshSignals(selectedSymbol, timeframe);
+      },
+    });
+
     connect();
     return () => {
       alive = false;
+      wakeHandle.dispose();
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, [refreshState]);
+  }, [refreshSignals, refreshState, selectedSymbol, timeframe]);
 
   const cfg = state?.config ?? DEFAULT_TEST_CFG;
   const summary = state?.summary ?? {
@@ -1005,10 +1053,23 @@ export function TestSimulationWorkspaceView() {
   const handleRunBacktest = async () => {
     setBtBusy(true);
     try {
-      const res = await testWorkspaceApi.runBacktest(btMode, btTimeframe);
+      const capParsed = parseLocaleNumber(btCapitalText, 100);
+      const cleanCap = Math.max(1, Number((Number.isFinite(capParsed) ? capParsed : 100).toFixed(2)));
+      setBtCapitalText(String(cleanCap));
+      const res = await testWorkspaceApi.runBacktest(btMode, btTimeframe, {
+        starting_capital_usd: cleanCap,
+        risk_pct: btRiskPct,
+        symbol: btSymbol,
+        strategy_family: btFamily,
+        ai_mode: btAiMode,
+        include_fees: btIncludeFees,
+      });
+      if (res.summary) {
+        setBtSummary(res.summary);
+      }
       if (res.mode === "PERSONAL") {
         setPersonalBtResult(res.result as PersonalTestRun);
-        flashToast("Kişisel indikatör geçmiş testi tamamlandı");
+        flashToast(`💎 Kişisel + AI geçmiş testi tamamlandı ($${cleanCap.toFixed(0)} sermaye)`);
       } else {
         const raw = res.result as {
           pairs_evaluated?: number;
@@ -1033,12 +1094,35 @@ export function TestSimulationWorkspaceView() {
           multi_regime_passed_pairs: raw.multi_regime_passed_pairs ?? 0,
           rows,
         });
-        flashToast("17 Parite Walk-Forward OOS testi tamamlandı");
+        flashToast(`⚡ Pro Kurumsal Motor testi tamamlandı ($${cleanCap.toFixed(0)} sermaye)`);
       }
     } catch (err) {
       flashToast(err instanceof Error ? err.message : "Geçmiş testi çalıştırılamadı", "err");
     } finally {
       setBtBusy(false);
+    }
+  };
+
+  const handleApplyBacktest = async (target: "PERSONAL" | "TEST_AUTONOMOUS") => {
+    setBtApplyBusy(true);
+    try {
+      const capParsed = parseLocaleNumber(btCapitalText, 100);
+      const cleanCap = Math.max(1, Number((Number.isFinite(capParsed) ? capParsed : 100).toFixed(2)));
+      const res = await testWorkspaceApi.applyBacktest({
+        target,
+        mode: btMode,
+        symbol: btSymbol === "ALL" ? selectedSymbol : btSymbol,
+        timeframe: btTimeframe,
+        starting_capital_usd: cleanCap,
+        risk_pct: btRiskPct,
+        ai_mode: btAiMode,
+      });
+      if (res.state) setState(res.state);
+      flashToast(res.message_tr);
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : "Ayarlar uygulanamadı", "err");
+    } finally {
+      setBtApplyBusy(false);
     }
   };
 
@@ -1255,10 +1339,10 @@ export function TestSimulationWorkspaceView() {
                 data-testid="test-balance-input"
                 value={testBalText}
                 onFocus={() => setTestBalFocused(true)}
-                onChange={(e) => setTestBalText(e.target.value.replace(",", "."))}
+                onChange={(e) => setTestBalText(normalizeDecimalDraft(e.target.value))}
                 onBlur={() => {
                   setTestBalFocused(false);
-                  const p = Number(testBalText);
+                  const p = parseLocaleNumber(testBalText);
                   const clean =
                     Number.isFinite(p) && testBalText.trim() !== ""
                       ? Math.max(1, Number(p.toFixed(2)))
@@ -1270,7 +1354,7 @@ export function TestSimulationWorkspaceView() {
               <button
                 type="button"
                 onClick={() => {
-                  const p = Number(testBalText);
+                  const p = parseLocaleNumber(testBalText);
                   const clean =
                     Number.isFinite(p) && testBalText.trim() !== ""
                       ? Math.max(1, Number(p.toFixed(2)))
@@ -1413,66 +1497,62 @@ export function TestSimulationWorkspaceView() {
           <div className="grid grid-cols-2 gap-1.5">
             <label className="space-y-0.5">
               <span className="text-[10px] text-muted block">Giriş</span>
-              <input
-                type="number"
-                step="any"
+              <LocaleNumberInput
                 value={normLevels.entry}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                minVal={0.000001}
+                decimals={dec}
+                onValueChange={(v) => {
                   if (v > 0) {
                     setLevelSyncMode("locked");
                     setEditableLevels({ ...normLevels, entry: v });
                   }
                 }}
-                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums"
+                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-[#1E2636] font-mono text-[11px] text-ink tabular-nums outline-none focus:border-[#38BDF8]/60"
               />
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-short block">SL (Zarar Kes)</span>
-              <input
-                type="number"
-                step="any"
+              <LocaleNumberInput
                 value={normLevels.sl}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                minVal={0.000001}
+                decimals={dec}
+                onValueChange={(v) => {
                   if (v > 0) {
                     setLevelSyncMode("locked");
                     setEditableLevels({ ...normLevels, sl: v });
                   }
                 }}
-                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short tabular-nums"
+                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-short/30 font-mono text-[11px] text-short tabular-nums outline-none focus:border-short"
               />
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-long block">TP1 (%35 Kısmi)</span>
-              <input
-                type="number"
-                step="any"
+              <LocaleNumberInput
                 value={normLevels.tp1}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                minVal={0.000001}
+                decimals={dec}
+                onValueChange={(v) => {
                   if (v > 0) {
                     setLevelSyncMode("locked");
                     setEditableLevels({ ...normLevels, tp1: v });
                   }
                 }}
-                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
+                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums outline-none focus:border-long"
               />
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-long block">TP2 (Ana Hedef)</span>
-              <input
-                type="number"
-                step="any"
+              <LocaleNumberInput
                 value={normLevels.tp2}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                minVal={0.000001}
+                decimals={dec}
+                onValueChange={(v) => {
                   if (v > 0) {
                     setLevelSyncMode("locked");
                     setEditableLevels({ ...normLevels, tp2: v });
                   }
                 }}
-                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums"
+                className="w-full h-7 px-2 rounded bg-[#080B0F] border border-long/30 font-mono text-[11px] text-long tabular-nums outline-none focus:border-long"
               />
             </label>
           </div>
@@ -1986,8 +2066,42 @@ export function TestSimulationWorkspaceView() {
           ))}
         </div>
 
-        {/* RIGHT: Timeframes (lg+ when live) + Size Toggle + Specialist + Foldable Split Toggle */}
+        {/* RIGHT: Honest Test Vault Pill + Kill Switch + Timeframes + Size Toggle + Specialist */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {killSwitchActive && (
+            <span
+              data-testid="test-kill-switch-badge"
+              className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">🛑 ACİL DURDUR AKTİF</span>
+              <span className="sm:hidden">🛑 KİLİTLİ</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            data-testid="test-topbar-vault-badge"
+            onClick={() => {
+              setSubView("live");
+              setEditBalOpen(true);
+            }}
+            title="Sıfır riskli Test & Simülasyon Kasası (Düzenlemek veya sıfırlamak için tıklayın)"
+            className="h-8 px-2 sm:px-2.5 rounded-lg bg-[#0F1824] hover:bg-[#152233] border border-[#38BDF8]/50 text-[11px] font-mono font-semibold text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
+          >
+            <Wallet className="w-3 h-3 shrink-0" />
+            <span className="hidden sm:inline">🧪 Test Kasası:</span>
+            <span className="text-ink font-bold">${liveEquityUsd.toFixed(2)}</span>
+            <span
+              className={`hidden md:inline text-[10px] ${
+                summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "text-long" : "text-short"
+              }`}
+            >
+              ({summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "+" : ""}$
+              {(summary.realized_pnl_usd + liveUnrealizedSum).toFixed(2)})
+            </span>
+          </button>
+
           {subView === "live" && (
             <div className="hidden lg:flex items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5">
               {TF_OPTIONS.map((t) => (
@@ -2352,63 +2466,166 @@ export function TestSimulationWorkspaceView() {
         </div>
       )}
 
-      {/* SUB-VIEW 3: 📊 GEÇMİŞ STRATEJİ TESTİ (WALK-FORWARD & KİŞİSEL İNDİKATÖR) */}
+      {/* SUB-VIEW 3: 📊 GEÇMİŞ STRATEJİ TESTİ (WALK-FORWARD & KİŞİSEL İNDİKATÖR + AI) */}
       {subView === "backtest" && (
         <div
           data-testid="test-backtest-view"
           className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 bg-canvas pb-[calc(16px+var(--qe-safe-bottom))]"
         >
-          <div className="rounded-2xl bg-[#0F141C] border border-[#1E2636] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#0F141C] border border-[#1E2636] p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-sm sm:text-base font-semibold text-[#38BDF8] inline-flex items-center gap-2">
                   <BarChart3 className="w-4 h-4" />
-                  <span>Geçmiş Strateji &amp; Walk-Forward Test Laboratuvarı</span>
+                  <span>Geçmiş Strateji &amp; Walk-Forward Test Laboratuvarı ($100 Bazlı)</span>
                 </h1>
                 <p className="text-xs text-muted mt-0.5">
-                  Komisyon ve spread düşülmüş gerçekçi geçmiş mumlar üzerinde Pro 17-Parite Walk-Forward veya Kişisel İndikatör stratejinizi test edin.
+                  Komisyon, spread ve kayma düşülmüş gerçek geçmiş mumlar üzerinde Pro Kurumsal Motorları veya 💎 Kişisel İndikatör + ✨ AI stratejinizi test edin.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl bg-[#080B0F] border border-[#1E2636] p-0.5 text-xs font-semibold">
+              <div className="inline-flex rounded-xl bg-[#080B0F] border border-[#1E2636] p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  data-testid="bt-mode-pro-btn"
+                  onClick={() => setBtMode("WALK_FORWARD")}
+                  className={`h-8 px-3 rounded-lg whitespace-nowrap ${
+                    btMode === "WALK_FORWARD" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  ⚡ Pro Kurumsal Motorlar
+                </button>
+                <button
+                  type="button"
+                  data-testid="bt-mode-personal-btn"
+                  onClick={() => setBtMode("PERSONAL")}
+                  className={`h-8 px-3 rounded-lg whitespace-nowrap ${
+                    btMode === "PERSONAL" ? "bg-[#151C26] text-long" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  💎 Kişisel İndikatör + ✨ AI
+                </button>
+              </div>
+            </div>
+
+            {/* Control Grid: $100 Capital ($1+ min), Pair, Strategy Family / AI, Timeframe (1D..1G), Fees */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-[#1E2636] text-xs">
+              <div className="space-y-1">
+                <span className="text-[11px] text-muted block">Başlangıç Sermayesi ($1+)</span>
+                <div className="flex items-center gap-1">
+                  <div className="relative flex-1">
+                    <span className="absolute left-2 top-1/2 -translate-y-1/2 font-mono text-xs text-gold font-bold pointer-events-none">
+                      $
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      data-testid="bt-capital-input"
+                      value={btCapitalText}
+                      onChange={(e) => setBtCapitalText(normalizeDecimalDraft(e.target.value))}
+                      onBlur={() => {
+                        const p = parseLocaleNumber(btCapitalText, 100);
+                        const clean = Math.max(1, Number((Number.isFinite(p) ? p : 100).toFixed(2)));
+                        setBtCapitalText(String(clean));
+                      }}
+                      className="w-full h-9 pl-5 pr-2 rounded-xl bg-[#080B0F] border border-gold/45 font-mono text-xs font-bold text-gold outline-none"
+                    />
+                  </div>
+                  {[25, 100].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setBtCapitalText(String(c))}
+                      className="h-9 px-2 rounded-xl bg-[#080B0F] hover:border-[#38BDF8] border border-[#1E2636] font-mono text-[10px] text-ink"
+                    >
+                      ${c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-muted block">Parite Kapsamı</span>
+                <select
+                  data-testid="bt-symbol-select"
+                  value={btSymbol}
+                  onChange={(e) => setBtSymbol(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink"
+                >
+                  <option value="ALL">🌐 Tüm Pariteler ({btMode === "WALK_FORWARD" ? "17 Parite" : "Kişisel Liste"})</option>
+                  {(state?.instruments ?? []).map((inst) => (
+                    <option key={inst.symbol} value={inst.symbol}>
+                      {inst.symbol} — {inst.display_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {btMode === "WALK_FORWARD" ? (
+                <label className="space-y-1">
+                  <span className="text-[11px] text-muted block">Pro Kurumsal Motor</span>
+                  <select
+                    data-testid="bt-family-select"
+                    value={btFamily}
+                    onChange={(e) => setBtFamily(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink"
+                  >
+                    <option value="ALL">⚡ Tüm Pro Motorlar</option>
+                    <option value="SQUEEZE_BREAKOUT">🔥 Sıkışma + Hacim (Kripto)</option>
+                    <option value="SMC_ICT">🏦 SMC / ICT (Altın &amp; Forex)</option>
+                    <option value="ORB_EMA">📈 ORB + EMA (Endeks)</option>
+                  </select>
+                </label>
+              ) : (
+                <div className="space-y-1">
+                  <span className="text-[11px] text-muted block">Kişisel Sinyal Modu</span>
                   <button
                     type="button"
-                    onClick={() => setBtMode("WALK_FORWARD")}
-                    className={`h-8 px-3 rounded-lg whitespace-nowrap ${
-                      btMode === "WALK_FORWARD" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
+                    onClick={() => setBtAiMode((v) => !v)}
+                    className={`w-full h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-between ${
+                      btAiMode
+                        ? "bg-emerald-500/15 border-emerald-400/55 text-emerald-300"
+                        : "bg-[#080B0F] border-[#1E2636] text-ink"
                     }`}
                   >
-                    ⚡ Pro 17-Parite Walk-Forward
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBtMode("PERSONAL")}
-                    className={`h-8 px-3 rounded-lg whitespace-nowrap ${
-                      btMode === "PERSONAL" ? "bg-[#151C26] text-long" : "text-muted hover:text-ink"
-                    }`}
-                  >
-                    💎 Kişisel İndikatör Testi
+                    <span>{btAiMode ? "✨ AI ile Devam Et Aktif" : "📐 Saf Özel İndikatör"}</span>
+                    <Sparkles className="w-3.5 h-3.5 text-gold" />
                   </button>
                 </div>
+              )}
 
+              <label className="space-y-1">
+                <span className="text-[11px] text-muted block">Zaman Dilimi</span>
                 <select
+                  data-testid="bt-timeframe-select"
                   value={btTimeframe}
                   onChange={(e) => setBtTimeframe(e.target.value)}
-                  className="h-9 px-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink"
+                  className="w-full h-9 px-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] text-xs font-mono text-ink"
                 >
+                  <option value="1m">1D (Ultra Scalp)</option>
                   <option value="5m">5D (Scalp)</option>
                   <option value="15m">15D (Gün İçi)</option>
                   <option value="1h">1S (Trend)</option>
                   <option value="4h">4S (Swing)</option>
+                  <option value="1d">1G (Pozisyon)</option>
                 </select>
+              </label>
 
+              <div className="flex flex-col justify-between gap-1">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={btIncludeFees}
+                    onChange={(e) => setBtIncludeFees(e.target.checked)}
+                  />
+                  <span>Komisyon + Spread Düşülsün</span>
+                </label>
                 <button
                   type="button"
                   data-testid="run-backtest-btn"
                   disabled={btBusy}
                   onClick={() => void handleRunBacktest()}
-                  className="h-9 px-4 rounded-xl bg-[#38BDF8]/20 hover:bg-[#38BDF8]/30 border border-[#38BDF8]/65 text-[#38BDF8] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="h-9 px-4 rounded-xl bg-[#38BDF8]/20 hover:bg-[#38BDF8]/30 border border-[#38BDF8]/65 text-[#38BDF8] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {btBusy ? (
                     <Activity className="w-3.5 h-3.5 animate-spin" />
@@ -2421,110 +2638,185 @@ export function TestSimulationWorkspaceView() {
             </div>
           </div>
 
-          {btMode === "WALK_FORWARD" && wfResult && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+          {/* Unified $100 Capital Summary + Equity Curve + Giriş -> Çıkış Trade Ledger + 1-Tap Apply */}
+          {btSummary && (
+            <div data-testid="bt-normalized-summary" className="space-y-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 font-mono">
                 <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
-                  <span className="text-[10px] text-muted block font-sans">Değerlendirilen Parite</span>
-                  <span className="text-base font-bold text-ink">{wfResult.pairs_evaluated}</span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
-                  <span className="text-[10px] text-muted block font-sans">Komisyon Sonrası Net Kâr</span>
-                  <span
-                    className={`text-base font-bold ${
-                      (wfResult.post_fee_net_profit_pct ?? 0) >= 0 ? "text-long" : "text-short"
-                    }`}
-                  >
-                    {(wfResult.post_fee_net_profit_pct ?? 0) >= 0 ? "+" : ""}
-                    {(wfResult.post_fee_net_profit_pct ?? 0).toFixed(2)}%
+                  <span className="text-[10px] text-muted block font-sans">Başlangıç → Bitiş Kasası</span>
+                  <span className="text-sm font-bold text-ink">
+                    ${btSummary.starting_capital_usd.toFixed(2)} → ${btSummary.ending_equity_usd.toFixed(2)}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
-                  <span className="text-[10px] text-muted block font-sans">Ortalama Profit Factor</span>
-                  <span className="text-base font-bold text-gold">
-                    {(wfResult.avg_post_fee_pf ?? 1).toFixed(2)}
+                  <span className="text-[10px] text-muted block font-sans">Net Kâr ($ ve %)</span>
+                  <span className={`text-sm font-bold ${btSummary.net_profit_usd >= 0 ? "text-long" : "text-short"}`}>
+                    {btSummary.net_profit_usd >= 0 ? "+" : ""}${btSummary.net_profit_usd.toFixed(2)} (
+                    {btSummary.net_profit_pct >= 0 ? "+" : ""}
+                    {btSummary.net_profit_pct.toFixed(2)}%)
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
-                  <span className="text-[10px] text-muted block font-sans">Çoklu Rejim Geçen</span>
-                  <span className="text-base font-bold text-[#38BDF8]">
-                    {wfResult.multi_regime_passed_pairs ?? 0}
+                  <span className="text-[10px] text-muted block font-sans">Gerçekleşen R:R · WR</span>
+                  <span className="text-sm font-bold text-[#38BDF8]">
+                    1:{btSummary.realized_rr.toFixed(2)} · %{btSummary.win_rate_pct.toFixed(1)}
                   </span>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
+                  <span className="text-[10px] text-muted block font-sans">Kâr Faktörü (PF)</span>
+                  <span className="text-sm font-bold text-gold">
+                    {btSummary.profit_factor.toFixed(2)} ({btSummary.total_trades} işl)
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636]">
+                  <span className="text-[10px] text-muted block font-sans">Maks. Düşüş (DD)</span>
+                  <span className="text-sm font-bold text-short">%{btSummary.max_drawdown_pct.toFixed(2)}</span>
                 </div>
               </div>
 
-              {wfResult.rows.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 font-mono text-xs">
-                  {wfResult.rows.map((r) => {
-                    const netPct = r.post_fee_net_profit_pct ?? r.net_profit_pct ?? 0;
-                    const pf = r.post_fee_pf ?? r.profit_factor ?? 1;
+              {/* 1-Tap Apply Tested Settings Bar */}
+              <div className="p-3 rounded-xl bg-[#0F141C] border border-[#38BDF8]/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-muted">
+                  Bu test kurulumunu (<strong className="text-ink">{btSymbol}</strong> ·{" "}
+                  <strong className="text-[#38BDF8]">{btTimeframe}</strong> ·{" "}
+                  <strong className="text-gold">${btSummary.starting_capital_usd.toFixed(0)}</strong>) tek dokunuşla aktarın:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="bt-apply-personal-btn"
+                    disabled={btApplyBusy}
+                    onClick={() => void handleApplyBacktest("PERSONAL")}
+                    className="h-8 px-3 rounded-lg bg-long/20 hover:bg-long/30 border border-long/55 text-long font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>✨ Bu Ayarları Kişisel Alana Uygula</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bt-apply-test-auto-btn"
+                    disabled={btApplyBusy}
+                    onClick={() => void handleApplyBacktest("TEST_AUTONOMOUS")}
+                    className="h-8 px-3 rounded-lg bg-[#38BDF8]/20 hover:bg-[#38BDF8]/30 border border-[#38BDF8]/55 text-[#38BDF8] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>🤖 Test Otonomuna Uygula</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Sermaye Eğrisi (SVG) */}
+              {btSummary.equity_curve.length >= 2 && (
+                <div className="p-3.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-ink">📈 Sermaye Eğrisi (${btSummary.starting_capital_usd.toFixed(2)} Başlangıç)</span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {btSummary.include_fees ? "Komisyon + Spread + Kayma Düşülmüş Net" : "Brüt Simülasyon"}
+                    </span>
+                  </div>
+                  {(() => {
+                    const pts = btSummary.equity_curve;
+                    const vals = pts.map((p) => p.equity);
+                    const minV = Math.min(...vals);
+                    const maxV = Math.max(...vals);
+                    const span = Math.max(maxV - minV, 0.01);
+                    const poly = pts
+                      .map((p, i) => {
+                        const x = (i / Math.max(pts.length - 1, 1)) * 600;
+                        const y = 110 - ((p.equity - minV) / span) * 96;
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      })
+                      .join(" ");
+                    const positive = btSummary.ending_equity_usd >= btSummary.starting_capital_usd;
                     return (
-                      <div
-                        key={r.symbol}
-                        className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636] flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="font-bold text-ink">{r.symbol}</div>
-                          <div className="text-[10px] text-muted">
-                            {r.oos_trades ?? r.trades ?? 0} işlem · PF {pf.toFixed(2)}
-                          </div>
-                        </div>
-                        <span className={netPct >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                          {netPct >= 0 ? "+" : ""}
-                          {netPct.toFixed(2)}%
-                        </span>
-                      </div>
+                      <svg viewBox="0 0 600 118" className="w-full h-28 bg-[#080B0F] rounded-lg border border-[#1A2230] p-1">
+                        <polyline
+                          fill="none"
+                          stroke={positive ? "#00C896" : "#F2495C"}
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={poly}
+                        />
+                      </svg>
                     );
-                  })}
+                  })()}
+                </div>
+              )}
+
+              {/* İşlem Listesi: Giriş → Çıkış */}
+              {btSummary.trades_list.length > 0 && (
+                <div className="rounded-xl bg-[#0F141C] border border-[#1E2636] overflow-hidden">
+                  <div className="px-3.5 py-2.5 border-b border-[#1E2636] flex items-center justify-between text-xs">
+                    <span className="font-semibold text-ink">
+                      📋 İşlem Listesi: Giriş → Çıkış (Son {btSummary.trades_list.length} İşlem)
+                    </span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {btSummary.wins} Kârlı · {btSummary.losses} Zararlı
+                    </span>
+                  </div>
+                  <div className="max-h-[260px] overflow-y-auto divide-y divide-[#1A2230] font-mono text-[11px]">
+                    {btSummary.trades_list.slice(0, 40).map((tr, i) => (
+                      <div key={`${tr.symbol}-${tr.time}-${i}`} className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-ink">{tr.symbol}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              tr.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"
+                            }`}
+                          >
+                            {tr.direction}
+                          </span>
+                          <span className="text-muted">
+                            {tr.entry_price} → <strong className="text-ink">{tr.exit_price}</strong>
+                          </span>
+                          <span className="text-[10px] font-sans text-muted">{tr.outcome_tr}</span>
+                        </div>
+                        <div className="flex items-center gap-3 tabular-nums">
+                          <span className={tr.pnl_usd >= 0 ? "text-long font-bold" : "text-short font-bold"}>
+                            {tr.pnl_usd >= 0 ? "+" : ""}${tr.pnl_usd.toFixed(2)} ({tr.pnl_r >= 0 ? "+" : ""}
+                            {tr.pnl_r.toFixed(2)}R)
+                          </span>
+                          <span className="text-muted text-[10px]">Kasa: ${tr.equity_after_usd.toFixed(2)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {btMode === "PERSONAL" && personalBtResult && (
-            <div className="space-y-3">
-              <div className="p-3.5 rounded-xl bg-[#0F141C] border border-[#1E2636] flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-                <span>
-                  Kişisel Pariteler: <strong className="text-ink">{personalBtResult.symbols.join(", ")}</strong> (
-                  {personalBtResult.total_trades} işlem)
-                </span>
-                <span
-                  className={`font-bold ${
-                    personalBtResult.net_profit_pct >= 0 ? "text-long" : "text-short"
-                  }`}
-                >
-                  Toplam Net: {personalBtResult.net_profit_pct >= 0 ? "+" : ""}
-                  %{personalBtResult.net_profit_pct.toFixed(2)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 font-mono text-xs">
-                {personalBtResult.pairs.map((p) => (
+          {btMode === "WALK_FORWARD" && wfResult && wfResult.rows.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 font-mono text-xs">
+              {wfResult.rows.map((r) => {
+                const netPct = r.post_fee_net_profit_pct ?? r.net_profit_pct ?? 0;
+                const pf = r.post_fee_pf ?? r.profit_factor ?? 1;
+                return (
                   <div
-                    key={p.symbol}
+                    key={r.symbol}
                     className="p-3 rounded-xl bg-[#0F141C] border border-[#1E2636] flex items-center justify-between"
                   >
                     <div>
-                      <div className="font-bold text-ink">{p.symbol}</div>
+                      <div className="font-bold text-ink">{r.symbol}</div>
                       <div className="text-[10px] text-muted">
-                        {p.trades} işlem · WR %{p.win_rate_pct} · PF {p.profit_factor.toFixed(2)}
+                        {r.oos_trades ?? r.trades ?? 0} işlem · PF {pf.toFixed(2)}
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className={p.net_profit_pct >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                        {p.net_profit_pct >= 0 ? "+" : ""}%{p.net_profit_pct.toFixed(2)}
-                      </div>
-                      <div className="text-[10px] text-muted">DD %{p.max_drawdown_pct.toFixed(2)}</div>
-                    </div>
+                    <span className={netPct >= 0 ? "text-long font-bold" : "text-short font-bold"}>
+                      {netPct >= 0 ? "+" : ""}
+                      {netPct.toFixed(2)}%
+                    </span>
                   </div>
-                ))}
-              </div>
+                );
+              })}
             </div>
           )}
 
-          {((btMode === "WALK_FORWARD" && !wfResult) || (btMode === "PERSONAL" && !personalBtResult)) && (
+          {!btSummary && ((btMode === "WALK_FORWARD" && !wfResult) || (btMode === "PERSONAL" && !personalBtResult)) && (
             <div className="p-8 rounded-2xl bg-[#0F141C] border border-[#1E2636] text-center text-xs text-muted">
-              Seçtiğiniz strateji ve zaman dilimi için yukarıdaki <strong className="text-[#38BDF8]">Testi Başlat</strong> butonuna tıklayın.
+              Başlangıç sermayenizi ($100 varsayılan, $1+ serbest), pariteyi ve stratejiyi seçip yukarıdaki{" "}
+              <strong className="text-[#38BDF8]">Testi Başlat</strong> butonuna tıklayın.
             </div>
           )}
         </div>

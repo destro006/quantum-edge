@@ -230,9 +230,9 @@ def format_whatsapp_signal(signal: SignalRecord, workspace: str = "PRO") -> str:
 
     if is_actionable:
         if signal.direction == "BUY":
-            action_line = f"🟢 İŞLEM: AL (LONG) | Güven Skoru: %{signal.confidence}"
+            action_line = f"🟢 İŞLEM: BUY (AL) | Güven Skoru: %{signal.confidence}"
         else:
-            action_line = f"🔴 İŞLEM: SAT (SHORT) | Güven Skoru: %{signal.confidence}"
+            action_line = f"🔴 İŞLEM: SELL (SAT) | Güven Skoru: %{signal.confidence}"
 
         ratio_suffix = f" ({signal.broker_leverage_ratio})" if signal.broker_leverage_ratio else ""
         if signal.projected_roe_tp2_pct > signal.projected_roe_pct and signal.projected_roe_pct > 0:
@@ -280,7 +280,7 @@ def format_whatsapp_trade_open(pos: TradePosition, workspace: str = "PRO") -> st
     d = spec.decimals
     asset_tr = asset_label_tr(pos.symbol, spec.asset_class)
     ws_tag = "💎 KİŞİSEL ALAN" if workspace.upper() == "PERSONAL" else "⚡ QUANTUM EDGE"
-    dir_tr = "🟢 AL (LONG)" if pos.direction == "BUY" else "🔴 SAT (SHORT)"
+    dir_tr = "🟢 BUY (AL)" if pos.direction == "BUY" else "🔴 SELL (SAT)"
     liq_str = f"{pos.liquidation_price:.{d}f}" if pos.liquidation_price > 0 else "—"
     broker_tr = "Deneme Hesabı" if pos.broker == "PAPER" else pos.broker
     return (
@@ -310,7 +310,7 @@ def format_whatsapp_trade_update(
         "TRAILING": "📈 İZ SÜREN STOP GÜNCELLENDİ",
     }
     title_tr = event_map.get(event_type.upper(), "🔄 POZİSYON GÜNCELLENDİ")
-    dir_tr = "AL (LONG)" if pos.direction == "BUY" else "SAT (SHORT)"
+    dir_tr = "BUY (AL)" if pos.direction == "BUY" else "SELL (SAT)"
     return (
         f"{ws_tag} | {title_tr} | {pos.symbol} ({asset_tr})\n"
         f"Yön: {dir_tr} | Güncel Fiyat: {pos.current_price:.{d}f}\n"
@@ -334,8 +334,16 @@ def format_whatsapp_tp1_partial(
     d = spec.decimals
     asset_tr = asset_label_tr(spec.symbol, spec.asset_class)
     ws_tag = "💎 KİŞİSEL ALAN" if workspace.upper() == "PERSONAL" else "⚡ QUANTUM EDGE"
-    dir_tr = "AL (LONG)" if str(direction).upper() == "BUY" else "SAT (SHORT)"
+    dir_tr = "BUY (AL)" if str(direction).upper() == "BUY" else "SELL (SAT)"
     runner_pct = max(0.0, 100.0 - float(partial_pct))
+    if float(partial_pct) <= 0.0:
+        return (
+            f"{ws_tag} | 🛡️ TP1 Başabaş+Komisyon Koruması | {spec.symbol} ({asset_tr})\n"
+            f"Yön: {dir_tr} | Güncel Fiyat: {float(current_price):.{d}f}\n"
+            f"{SEPARATOR_LINE}\n"
+            f"🛡️ Stop başabaş+0.25R seviyesine kilitlendi: {float(new_stop):.{d}f}\n"
+            f"📈 Mikro pozisyon (%100) bölünmeden 2.2×ATR iz süren stop (Chandelier) ile takipte"
+        )
     return (
         f"{ws_tag} | 🎯 TP1 Kısmi Kâr Alındı (%{partial_pct:.0f}) | {spec.symbol} ({asset_tr})\n"
         f"Yön: {dir_tr} | Güncel Fiyat: {float(current_price):.{d}f}\n"

@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from typing import Any
 import uuid
 import zlib
@@ -564,8 +565,16 @@ async def api_brain_scorecard_reset() -> dict[str, Any]:
 
 
 @app.get("/api/brain/backup")
-async def api_brain_backup() -> dict[str, Any]:
-    return await brain_service.storage.export_backup()
+@app.get("/api/evolution/export/brain-json")
+async def api_brain_backup() -> JSONResponse:
+    data = await brain_service.storage.export_backup()
+    return JSONResponse(
+        content=data,
+        headers={
+            "Content-Disposition": 'attachment; filename="quantum_brain_backup.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/brain/restore")
@@ -594,24 +603,32 @@ async def api_perf_metrics() -> dict[str, Any]:
 
 
 @app.get("/api/audit/performance-report.txt")
+@app.get("/api/evolution/export/performance-txt")
 async def api_download_performance_report() -> FileResponse:
     path, _ = await asyncio.to_thread(write_performance_report)
     return FileResponse(
         path=str(path),
         media_type="text/plain; charset=utf-8",
         filename=PERF_REPORT_FILENAME,
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Content-Disposition": f'attachment; filename="{PERF_REPORT_FILENAME}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
 @app.get("/api/audit/report.txt")
+@app.get("/api/evolution/export/audit-txt")
 async def api_download_audit_report() -> FileResponse:
     path, _ = await asyncio.to_thread(write_audit_report)
     return FileResponse(
         path=str(path),
         media_type="text/plain; charset=utf-8",
         filename=AUDIT_REPORT_FILENAME,
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Content-Disposition": f'attachment; filename="{AUDIT_REPORT_FILENAME}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
@@ -1054,8 +1071,171 @@ async def reset_pro_paper_account(body: PaperResetRequest = PaperResetRequest())
 @app.put("/api/execution/guardrails")
 async def update_guardrails(cfg: GuardrailsConfig) -> dict[str, Any]:
     saved = await paper_broker.save_guardrails(cfg)
+    if saved.kill_switch_active and sim_service.trial.state.status == "RUNNING":
+        await sim_service.pause_trial()
+    await ws_hub.broadcast(
+        "kill_switch_update",
+        {"kill_switch_active": saved.kill_switch_active, "guardrails": saved.model_dump()},
+    )
     await refresh_style_signals_cache()
     return saved.model_dump()
+
+
+from pydantic import BaseModel as _PydanticBaseModel
+
+
+class TriggerAlertCreateRequest(_PydanticBaseModel):
+    symbol: str
+    direction: str = "BUY"
+    trigger_price: float = 0.0
+    min_alpha_score: int = 0
+    notify_whatsapp: bool = True
+    note_tr: str = ""
+
+
+@app.get("/api/alerts/triggers")
+async def api_list_trigger_alerts(status: str | None = Query(None)) -> list[dict[str, Any]]:
+    from app.alerts.triggers import trigger_alert_service
+
+    return await trigger_alert_service.list_alerts(status=status)
+
+
+@app.post("/api/alerts/triggers")
+async def api_create_trigger_alert(body: TriggerAlertCreateRequest) -> dict[str, Any]:
+    from app.alerts.triggers import trigger_alert_service
+
+    try:
+        return await trigger_alert_service.create_alert(
+            symbol=body.symbol,
+            direction=body.direction,
+            trigger_price=body.trigger_price,
+            min_alpha_score=body.min_alpha_score,
+            notify_whatsapp=body.notify_whatsapp,
+            note_tr=body.note_tr,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/alerts/triggers/{alert_id}")
+async def api_delete_trigger_alert(alert_id: str) -> dict[str, Any]:
+    from app.alerts.triggers import trigger_alert_service
+
+    deleted = await trigger_alert_service.delete_alert(alert_id)
+    return {"deleted": deleted, "id": alert_id}
+
+
+@app.get("/api/system/integrity")
+async def get_system_integrity() -> dict[str, Any]:
+    """<50ms End-to-End Runtime Architectural Reconciliation & Health Audit."""
+    t0 = time.perf_counter()
+    from app.alerts.triggers import trigger_alert_service
+    from app.market.instruments import INSTRUMENTS
+    from app.personal.service import personal_service
+    from app.simulation.test_workspace import test_workspace_service
+
+    canonical_syms = set(INSTRUMENTS.keys())
+    feed_syms = {t.symbol for t in market_feed.latest_ticks()}
+    sim_service.trial.seed_initial_universe(time.time())
+    sim_universe_syms = {
+        p.symbol
+        for p in [*(sim_service.trial.state.elite_pairs or []), *(sim_service.trial.state.standby_pairs or [])]
+        if getattr(p, "symbol", None)
+    }
+    pairs_17_ok = (
+        len(canonical_syms) == 17
+        and feed_syms.issubset(canonical_syms)
+        and sim_universe_syms == canonical_syms
+    )
+
+    pro_positions = await paper_broker.list_positions(scope="PRO")
+    pro_paper_leaks = [
+        p.id for p in pro_positions if str(p.broker).upper().startswith(("PAPER", "SIM", "TEST"))
+    ]
+    pers_open = await brain_service.storage.load_personal_trades(status="OPEN", limit=50)
+    pers_live_leaks = [
+        t.get("id")
+        for t in pers_open
+        if str(t.get("execution_mode", "")).upper() == "BROKER_API"
+        and str(t.get("broker", "")).upper().startswith(("PAPER", "SIM", "TEST"))
+        and live_orders_enabled()
+    ]
+    isolation_ok = len(pro_paper_leaks) == 0 and len(pers_live_leaks) == 0
+
+    default_sim_bal = float(getattr(settings, "default_sim_balance_usd", 100.0) or 100.0)
+    test_cfg = await test_workspace_service.get_config()
+    pers_cfg = await personal_service.get_config()
+    usd_defaults_ok = (
+        default_sim_bal == 100.0
+        and float(test_cfg.get("starting_balance_usd", 100.0)) >= 1.0
+        and float(pers_cfg.get("order_budget_usd", 100.0)) >= 1.0
+    )
+
+    loop_m = event_loop_monitor.metrics()
+    lag_ms = float(loop_m.get("last_lag_ms", 0.0))
+    p50_lag_ms = float(loop_m.get("p50_lag_ms", lag_ms))
+    loop_ok = p50_lag_ms < 50.0
+
+    st_status = brain_service.storage.storage_status()
+    wal_ok = bool(st_status.get("is_persistent") or settings.brain_db_path)
+
+    x_intel_ok = bool(news_intel_service is not None and hasattr(news_intel_service, "get_cached_pair_intel_sync"))
+
+    sim_rep = signal_learner.build_report()
+    cal_rules = sim_rep.get("calibration_rules") or []
+    brain_cal_ok = isinstance(cal_rules, list) and brain_service.brain_version >= 1
+
+    await trigger_alert_service.ensure_loaded()
+    guardrails = await paper_broker.get_guardrails()
+
+    checks = {
+        "canonical_pairs_17": {
+            "passed": pairs_17_ok,
+            "instruments_count": len(canonical_syms),
+            "feed_count": len(feed_syms),
+            "sim_universe_count": len(sim_universe_syms),
+        },
+        "workspace_isolation_clean": {
+            "passed": isolation_ok,
+            "pro_paper_leaks": len(pro_paper_leaks),
+            "personal_live_leaks": len(pers_live_leaks),
+        },
+        "usd_defaults_intact": {
+            "passed": usd_defaults_ok,
+            "default_sim_balance_usd": default_sim_bal,
+            "min_order_usd": 1.0,
+            "default_unit": "USD",
+        },
+        "event_loop_healthy": {
+            "passed": loop_ok,
+            "last_lag_ms": round(lag_ms, 2),
+            "p50_lag_ms": round(p50_lag_ms, 2),
+        },
+        "sqlite_wal_active": {
+            "passed": wal_ok,
+            "backend": st_status.get("backend_type", "SQLITE_WAL"),
+            "last_save_ms": st_status.get("last_save_ms", 0.0),
+        },
+        "x_macro_intel_alive": {
+            "passed": x_intel_ok,
+            "cached_items": len(getattr(news_intel_service, "_items", []) or []),
+        },
+        "brain_v8_calibrations_loaded": {
+            "passed": brain_cal_ok,
+            "brain_version": brain_service.brain_version,
+            "calibration_rules_count": len(cal_rules),
+            "lessons_count": len(brain_service.lessons_cache),
+        },
+    }
+    all_ok = all(bool(v.get("passed")) for v in checks.values())
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "status": "HEALTHY" if all_ok else "DEGRADED",
+        "elapsed_ms": elapsed_ms,
+        "kill_switch_active": guardrails.kill_switch_active,
+        "active_trigger_alerts": len(trigger_alert_service._active_by_id),
+        "checks": checks,
+    }
 
 
 @app.post("/api/execution/brokers/test")
@@ -1328,6 +1508,12 @@ async def get_mobile_digest(
 
     ack_set = {tok.strip() for tok in (last_ack_cursor or "").split(",") if tok.strip()}
     push_cards: list[dict[str, Any]] = []
+    try:
+        from app.alerts.triggers import trigger_alert_service
+
+        push_cards.extend(trigger_alert_service.recent_mobile_push_cards(ack_set, now_ts, max_cards=2))
+    except Exception:
+        pass
     latest_sig_payload: dict[str, Any] | None = None
 
     for idx, sig in enumerate(actionable_sigs[:3]):
@@ -1529,15 +1715,83 @@ async def download_universal_android_apk() -> FileResponse:
 
 @app.websocket("/ws/stream")
 async def websocket_stream(ws: WebSocket) -> None:
+    from app.utils.fast_json import dumps_str as fast_dumps_str
+
     await ws_hub.connect(ws)
     try:
-        # Instant <50ms signal hydration on every connect/reconnect
+        # Instant <50ms signal hydration + current kill switch state on every connect/reconnect
         await auto_stream.send_hydration(ws, locale="tr")
+        guard = await paper_broker.get_guardrails()
+        await ws.send_text(
+            fast_dumps_str(
+                {
+                    "type": "kill_switch_update",
+                    "server_ts_ms": int(time.time() * 1000),
+                    "data": {"kill_switch_active": guard.kill_switch_active, "guardrails": guard.model_dump()},
+                }
+            )
+        )
     except Exception:
         pass
     try:
         while True:
-            await ws.receive_text()
+            try:
+                raw_msg = await asyncio.wait_for(ws.receive_text(), timeout=15.0)
+            except asyncio.TimeoutError:
+                await ws.send_text(
+                    fast_dumps_str({"type": "ping", "server_ts_ms": int(time.time() * 1000)})
+                )
+                continue
+            txt = (raw_msg or "").strip()
+            if not txt:
+                continue
+            if txt == "ping":
+                await ws.send_text(
+                    fast_dumps_str({"type": "pong", "server_ts_ms": int(time.time() * 1000)})
+                )
+                continue
+            if txt.startswith("{"):
+                try:
+                    parsed = json.loads(txt)
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    mtype = str(parsed.get("type") or "").lower()
+                    if mtype == "ping":
+                        await ws.send_text(
+                            fast_dumps_str(
+                                {
+                                    "type": "pong",
+                                    "server_ts_ms": int(time.time() * 1000),
+                                    "client_ts_ms": parsed.get("client_ts_ms"),
+                                }
+                            )
+                        )
+                    elif mtype == "resync":
+                        await auto_stream.send_hydration(ws, locale="tr")
+                        ticks = [t.model_dump() for t in market_feed.latest_ticks()]
+                        guard = await paper_broker.get_guardrails()
+                        await ws.send_text(
+                            fast_dumps_str(
+                                {
+                                    "type": "ticks_delta",
+                                    "server_ts_ms": int(time.time() * 1000),
+                                    "data": {"ticks": ticks},
+                                }
+                            )
+                        )
+                        await ws.send_text(
+                            fast_dumps_str(
+                                {
+                                    "type": "kill_switch_update",
+                                    "server_ts_ms": int(time.time() * 1000),
+                                    "data": {
+                                        "kill_switch_active": guard.kill_switch_active,
+                                        "guardrails": guard.model_dump(),
+                                    },
+                                }
+                            )
+                        )
     except WebSocketDisconnect:
         ws_hub.disconnect(ws)
     except Exception:

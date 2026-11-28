@@ -6,6 +6,8 @@ import {
   ArrowDownRight,
   ArrowUpDown,
   ArrowUpRight,
+  Bell,
+  BellRing,
   CandlestickChart,
   Crosshair,
   Filter,
@@ -17,6 +19,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
+import { getApiBase } from "@/lib/api";
 import { formatAssetClass, formatDirection, formatTrendRegime } from "@/lib/i18n";
 import { LeverageBadge } from "@/components/LeverageBadge";
 import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
@@ -27,6 +30,7 @@ import {
   getLotSpec,
   lotToMarginUsd,
 } from "@/lib/lots";
+import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 import type {
   AlphaFilterConfig,
   AlphaOpportunity,
@@ -285,6 +289,71 @@ export function AlphaScannerView() {
   const [sortAsc, setSortAsc] = useState(true);
   const [usdDrafts, setUsdDrafts] = useState<Record<string, string>>({});
   const [lotDrafts, setLotDrafts] = useState<Record<string, string>>({});
+  const [activeTriggers, setActiveTriggers] = useState<Record<string, { id: string; trigger_price: number; direction: string }>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTriggers = async () => {
+      try {
+        const res = await fetch(`${getApiBase()}/api/alerts/triggers?status=ACTIVE`, { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const rows = (await res.json()) as { id: string; symbol: string; trigger_price: number; direction: string }[];
+        const map: Record<string, { id: string; trigger_price: number; direction: string }> = {};
+        for (const r of rows) {
+          map[r.symbol] = { id: r.id, trigger_price: r.trigger_price, direction: r.direction };
+        }
+        setActiveTriggers(map);
+      } catch {
+        // ignore
+      }
+    };
+    void loadTriggers();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleTriggerAlarm = async (opp: AlphaOpportunity) => {
+    const existing = activeTriggers[opp.symbol];
+    const stNow = useTerminalStore.getState();
+    try {
+      if (existing) {
+        await fetch(`${getApiBase()}/api/alerts/triggers/${encodeURIComponent(existing.id)}`, { method: "DELETE" });
+        setActiveTriggers((prev) => {
+          const next = { ...prev };
+          delete next[opp.symbol];
+          return next;
+        });
+        stNow.showToast(`🔕 ${opp.symbol} tetik alarmı kaldırıldı`, "ok");
+        return;
+      }
+      const effDir = opp.direction !== "NEUTRAL" ? opp.direction : (opp.nearest_direction ?? "BUY");
+      const trigPx = Number(opp.trigger_price ?? opp.price ?? 0);
+      const res = await fetch(`${getApiBase()}/api/alerts/triggers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol: opp.symbol,
+          direction: effDir,
+          trigger_price: trigPx,
+          min_alpha_score: 0,
+          notify_whatsapp: true,
+        }),
+      });
+      if (!res.ok) throw new Error("Alarm kaydedilemedi");
+      const created = (await res.json()) as { id: string; trigger_price: number; direction: string };
+      setActiveTriggers((prev) => ({
+        ...prev,
+        [opp.symbol]: { id: created.id, trigger_price: created.trigger_price, direction: created.direction },
+      }));
+      stNow.showToast(
+        `🔔 ${opp.symbol} ${effDir} kırılım alarmı kuruldu (Tetik: ${trigPx.toFixed(decimalsBySym[opp.symbol] ?? 2)})`,
+        "ok"
+      );
+    } catch {
+      stNow.showToast("Tetik alarmı kaydedilemedi", "err");
+    }
+  };
 
   const resolveRowUsd = (sym: string) => selectedUsdBySymbol[sym] ?? DEFAULT_TRADE_USD;
   const resolveRowLot = (sym: string) => selectedLotBySymbol[sym] ?? getLotSpec(sym).minLot;
@@ -748,16 +817,17 @@ export function AlphaScannerView() {
                             aria-label={`${opp.symbol} Dolar Tutarı`}
                             value={usdDrafts[opp.symbol] ?? String(resolveRowUsd(opp.symbol))}
                             onChange={(e) => {
-                              const txt = e.target.value.replace(",", ".");
+                              const txt = normalizeDecimalDraft(e.target.value);
                               setUsdDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                              const parsed = Number(txt);
+                              if (txt.endsWith(".")) return;
+                              const parsed = parseLocaleNumber(txt);
                               if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                                 setSelectedUsd(opp.symbol, parsed);
                               }
                             }}
                             onBlur={() => {
                               const raw = usdDrafts[opp.symbol];
-                              const parsed = Number(raw);
+                              const parsed = parseLocaleNumber(raw);
                               const clean =
                                 raw !== undefined && raw.trim() !== "" && Number.isFinite(parsed)
                                   ? Math.max(1, Number(parsed.toFixed(2)))
@@ -813,16 +883,17 @@ export function AlphaScannerView() {
                           data-testid={`alpha-card-lot-input-${opp.symbol}`}
                           value={lotDrafts[opp.symbol] ?? String(resolveRowLot(opp.symbol))}
                           onChange={(e) => {
-                            const txt = e.target.value.replace(",", ".");
+                            const txt = normalizeDecimalDraft(e.target.value);
                             setLotDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                            const parsed = Number(txt);
+                            if (txt.endsWith(".")) return;
+                            const parsed = parseLocaleNumber(txt);
                             if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                               setSelectedLot(opp.symbol, parsed);
                             }
                           }}
                           onBlur={() => {
                             const raw = lotDrafts[opp.symbol];
-                            const parsed = Number(raw);
+                            const parsed = parseLocaleNumber(raw);
                             if (raw !== undefined && raw.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                               setSelectedLot(opp.symbol, parsed);
                             }
@@ -858,11 +929,23 @@ export function AlphaScannerView() {
                       <span>{isTr ? "Grafik" : "Inspect"}</span>
                     </button>
                     <button
-                      onClick={() => void dispatchSignalWhatsApp(opp.signal_id)}
-                      className="h-8 px-2 rounded bg-elevated hover:bg-gold/15 border border-hairline hover:border-gold/40 text-ink text-[11px] font-medium flex items-center justify-center gap-1"
+                      type="button"
+                      data-testid={`alpha-trigger-alarm-${opp.symbol}`}
+                      onClick={() => void toggleTriggerAlarm(opp)}
+                      disabled={closedMkt}
+                      className={`h-8 px-2 rounded border text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40 ${
+                        activeTriggers[opp.symbol]
+                          ? "bg-gold/20 border-gold text-gold font-semibold"
+                          : "bg-elevated hover:bg-gold/15 border-hairline hover:border-gold/40 text-ink"
+                      }`}
+                      title="Kırılım tetik seviyesine ulaşıldığında bildirim + WhatsApp gönder"
                     >
-                      <Send className="w-3.5 h-3.5 text-gold" />
-                      <span>WhatsApp</span>
+                      {activeTriggers[opp.symbol] ? (
+                        <BellRing className="w-3.5 h-3.5 text-gold shrink-0" />
+                      ) : (
+                        <Bell className="w-3.5 h-3.5 text-gold shrink-0" />
+                      )}
+                      <span className="truncate">{activeTriggers[opp.symbol] ? "Alarm Aktif" : "Tetikte Bildir"}</span>
                     </button>
                     <button
                       onClick={() =>
@@ -1032,16 +1115,17 @@ export function AlphaScannerView() {
                           data-testid={`alpha-mob-usd-input-${opp.symbol}`}
                           value={usdDrafts[opp.symbol] ?? String(resolveRowUsd(opp.symbol))}
                           onChange={(e) => {
-                            const txt = e.target.value.replace(",", ".");
+                            const txt = normalizeDecimalDraft(e.target.value);
                             setUsdDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                            const parsed = Number(txt);
+                            if (txt.endsWith(".")) return;
+                            const parsed = parseLocaleNumber(txt);
                             if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                               setSelectedUsd(opp.symbol, parsed);
                             }
                           }}
                           onBlur={() => {
                             const raw = usdDrafts[opp.symbol];
-                            const parsed = Number(raw);
+                            const parsed = parseLocaleNumber(raw);
                             const clean =
                               raw !== undefined && raw.trim() !== "" && Number.isFinite(parsed)
                                 ? Math.max(1, Number(parsed.toFixed(2)))
@@ -1058,9 +1142,10 @@ export function AlphaScannerView() {
                         inputMode="decimal"
                         value={lotDrafts[opp.symbol] ?? String(resolveRowLot(opp.symbol))}
                         onChange={(e) => {
-                          const txt = e.target.value.replace(",", ".");
+                          const txt = normalizeDecimalDraft(e.target.value);
                           setLotDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                          const parsed = Number(txt);
+                          if (txt.endsWith(".")) return;
+                          const parsed = parseLocaleNumber(txt);
                           if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                             setSelectedLot(opp.symbol, parsed);
                           }
@@ -1068,6 +1153,19 @@ export function AlphaScannerView() {
                         className="w-20 h-8 px-1.5 rounded-lg bg-panel border border-gold/45 font-mono text-xs text-gold font-bold text-center outline-none shrink-0"
                       />
                     )}
+                    <button
+                      type="button"
+                      onClick={() => void toggleTriggerAlarm(opp)}
+                      disabled={closedMkt}
+                      title="Tetikte Bildir"
+                      className={`h-8 px-2 rounded-lg border text-[11px] inline-flex items-center justify-center ${
+                        activeTriggers[opp.symbol]
+                          ? "bg-gold/20 border-gold text-gold"
+                          : "bg-elevated border-hairline text-gold"
+                      }`}
+                    >
+                      {activeTriggers[opp.symbol] ? <BellRing className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+                    </button>
                     <button
                       type="button"
                       onClick={() => void inspectOpportunity(opp.symbol, opp.timeframe)}
@@ -1280,6 +1378,20 @@ export function AlphaScannerView() {
                           <CandlestickChart className="w-3 h-3" />
                         </button>
                         <button
+                          type="button"
+                          data-testid={`alpha-row-trigger-btn-${opp.symbol}`}
+                          onClick={() => void toggleTriggerAlarm(opp)}
+                          disabled={closedMkt}
+                          className={`p-1.5 rounded border ${
+                            activeTriggers[opp.symbol]
+                              ? "bg-gold/25 border-gold text-gold"
+                              : "bg-elevated hover:bg-gold/20 border-hairline text-gold"
+                          }`}
+                          title={activeTriggers[opp.symbol] ? "Tetik Alarmı Aktif (İptal için tıkla)" : "🔔 Tetikte Bildir (Fiyat Kırılım Alarmı)"}
+                        >
+                          {activeTriggers[opp.symbol] ? <BellRing className="w-3 h-3" /> : <Bell className="w-3 h-3" />}
+                        </button>
+                        <button
                           onClick={() => void dispatchSignalWhatsApp(opp.signal_id)}
                           className="p-1.5 rounded bg-elevated hover:bg-gold/20 border border-hairline text-gold"
                           title={isTr ? "WhatsApp Gönder" : "Send to WhatsApp"}
@@ -1298,16 +1410,17 @@ export function AlphaScannerView() {
                               aria-label={`${opp.symbol} Dolar Tutarı`}
                               value={usdDrafts[opp.symbol] ?? String(resolveRowUsd(opp.symbol))}
                               onChange={(e) => {
-                                const txt = e.target.value.replace(",", ".");
+                                const txt = normalizeDecimalDraft(e.target.value);
                                 setUsdDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                                const parsed = Number(txt);
+                                if (txt.endsWith(".")) return;
+                                const parsed = parseLocaleNumber(txt);
                                 if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                                   setSelectedUsd(opp.symbol, parsed);
                                 }
                               }}
                               onBlur={() => {
                                 const raw = usdDrafts[opp.symbol];
-                                const parsed = Number(raw);
+                                const parsed = parseLocaleNumber(raw);
                                 const clean =
                                   raw !== undefined && raw.trim() !== "" && Number.isFinite(parsed)
                                     ? Math.max(1, Number(parsed.toFixed(2)))
@@ -1326,16 +1439,17 @@ export function AlphaScannerView() {
                             aria-label={`${opp.symbol} Lot`}
                             value={lotDrafts[opp.symbol] ?? String(resolveRowLot(opp.symbol))}
                             onChange={(e) => {
-                              const txt = e.target.value.replace(",", ".");
+                              const txt = normalizeDecimalDraft(e.target.value);
                               setLotDrafts((p) => ({ ...p, [opp.symbol]: txt }));
-                              const parsed = Number(txt);
+                              if (txt.endsWith(".")) return;
+                              const parsed = parseLocaleNumber(txt);
                               if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                                 setSelectedLot(opp.symbol, parsed);
                               }
                             }}
                             onBlur={() => {
                               const raw = lotDrafts[opp.symbol];
-                              const parsed = Number(raw);
+                              const parsed = parseLocaleNumber(raw);
                               if (raw !== undefined && raw.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                                 setSelectedLot(opp.symbol, parsed);
                               }

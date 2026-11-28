@@ -4,13 +4,15 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Download, FileText, RefreshCw, Share2, X } from "lucide-react";
 import { getApiBase } from "@/lib/api";
 
+export type ReportModalKind = "performance" | "audit" | "brain_json" | null;
+
 export function TxtReportViewerModal({
   open,
   kind,
   onClose,
 }: {
   open: boolean;
-  kind: "performance" | "audit" | null;
+  kind: ReportModalKind;
   onClose: () => void;
 }) {
   const [content, setContent] = useState<string>("");
@@ -18,23 +20,36 @@ export function TxtReportViewerModal({
   const [copied, setCopied] = useState(false);
 
   const endpoint =
-    kind === "performance" ? "/api/audit/performance-report.txt" : "/api/audit/report.txt";
+    kind === "performance"
+      ? "/api/evolution/export/performance-txt"
+      : kind === "brain_json"
+        ? "/api/evolution/export/brain-json"
+        : "/api/evolution/export/audit-txt";
   const filename =
     kind === "performance"
       ? "QUANTUM_EDGE_PERFORMANS_VE_KAR_RAPORU.txt"
-      : "QUANTUM_EDGE_TEST_VE_DUZELTME_RAPORU.txt";
+      : kind === "brain_json"
+        ? "quantum_brain_backup.json"
+        : "QUANTUM_EDGE_TEST_VE_DUZELTME_RAPORU.txt";
   const title =
     kind === "performance"
       ? "⚡ Performans, Kâr & Onaylı Sinyal Raporu (.TXT)"
-      : "📄 Sistem Test & Düzeltme Denetim Raporu (.TXT)";
+      : kind === "brain_json"
+        ? "🧠 Quantum Brain v8 Kalıcı Hafıza Yedeği (.JSON)"
+        : "📄 Sistem Test & Düzeltme Denetim Raporu (.TXT)";
 
   const loadReport = async () => {
     if (!kind) return;
     setLoading(true);
     try {
       const res = await fetch(`${getApiBase()}${endpoint}`, { cache: "no-store" });
-      const txt = await res.text();
-      setContent(txt);
+      if (kind === "brain_json") {
+        const j = await res.json();
+        setContent(JSON.stringify(j, null, 2));
+      } else {
+        const txt = await res.text();
+        setContent(txt);
+      }
     } catch {
       setContent("Rapor yüklenemedi. Lütfen sunucu bağlantısını kontrol edin.");
     } finally {
@@ -105,6 +120,7 @@ export function TxtReportViewerModal({
             </button>
             <button
               type="button"
+              data-testid="report-modal-copy-btn"
               onClick={() => void handleCopy()}
               className="h-8 px-2.5 rounded-lg bg-[#111824] border border-[#1E293B] text-xs text-ink inline-flex items-center gap-1"
             >
@@ -113,6 +129,7 @@ export function TxtReportViewerModal({
             </button>
             <button
               type="button"
+              data-testid="report-modal-share-btn"
               onClick={() => void handleShare()}
               className="h-8 px-2.5 rounded-lg bg-gold/15 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1"
             >
@@ -122,10 +139,11 @@ export function TxtReportViewerModal({
             <a
               href={`${getApiBase()}${endpoint}`}
               download={filename}
+              data-testid="report-modal-download-link"
               className="h-8 px-2.5 rounded-lg bg-long/15 border border-long/40 text-xs font-semibold text-long inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">İndir</span>
+              <span>İndir</span>
             </a>
             <button
               type="button"

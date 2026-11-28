@@ -24,6 +24,7 @@ import {
 } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
+import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import {
   DEFAULT_TRADE_USD,
   evaluateOpenPositionDistress,
@@ -142,6 +143,7 @@ export function PersonalWorkspaceView() {
     draft: TestOrderDraftHandoff;
   } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
+  const [wsKillSwitch, setWsKillSwitch] = useState<boolean | null>(null);
   const configReqSeqRef = useRef(0);
   const requestedInitialSymRef = useRef<string | null>(null);
   const distressAlertedRef = useRef<Set<string>>(new Set());
@@ -332,10 +334,29 @@ export function PersonalWorkspaceView() {
       ws = new WebSocket(getWsBase());
       ws.onopen = () => {
         attempt = 0;
+        wakeHandle.markRx();
       };
       ws.onmessage = (evt) => {
+        wakeHandle.markRx();
         try {
           const msg = JSON.parse(evt.data);
+          if (msg.type === "pong") return;
+          if (msg.type === "ping") {
+            try {
+              ws?.send(JSON.stringify({ type: "pong" }));
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          if (msg.type === "kill_switch_update" && msg.data) {
+            setWsKillSwitch(Boolean(msg.data.kill_switch_active));
+            return;
+          }
+          if (msg.type === "trigger_alert_fired" && msg.data?.message_tr) {
+            flashToast(String(msg.data.message_tr), "ok");
+            return;
+          }
           if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
             if (msg.type === "ticks_delta") {
               setLiveTicks((prev) => {
@@ -398,23 +419,28 @@ export function PersonalWorkspaceView() {
       ws.onerror = () => ws?.close();
     };
 
-    const onNetworkOrServerChange = () => {
-      attempt = 0;
-      connect();
-      void refreshState();
-    };
+    const wakeHandle = attachWsWakeAndHeartbeat({
+      getWs: () => ws,
+      reconnectNow: () => {
+        if (!alive) return;
+        attempt = 0;
+        connect();
+      },
+      onDeltaSync: () => {
+        if (!alive) return;
+        void refreshState();
+        void refreshChart(selectedSymbol, timeframe, Boolean(cfg.ai_support_enabled || cfg.buy_sell_ai_mode));
+      },
+    });
 
     connect();
-    window.addEventListener("online", onNetworkOrServerChange);
-    window.addEventListener("qe:server-url-changed", onNetworkOrServerChange);
     return () => {
       alive = false;
-      window.removeEventListener("online", onNetworkOrServerChange);
-      window.removeEventListener("qe:server-url-changed", onNetworkOrServerChange);
+      wakeHandle.dispose();
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, [refreshState]);
+  }, [cfg.ai_support_enabled, cfg.buy_sell_ai_mode, refreshChart, refreshState, selectedSymbol, timeframe]);
 
   const handleUpdateConfig = async (patch: Partial<PersonalConfig>) => {
     try {
@@ -805,6 +831,16 @@ export function PersonalWorkspaceView() {
   );
 
   const showMobileThumbBar = !isFoldableUnfolded || !foldableSplitOpen;
+  const extState = state as
+    | (PersonalStateResponse & {
+        live_broker_connected?: boolean;
+        live_balance_usd?: number;
+        kill_switch_active?: boolean;
+      })
+    | null;
+  const personalLiveConnected = Boolean(extState?.live_broker_connected);
+  const personalLiveBalUsd = Number(extState?.live_balance_usd ?? 0);
+  const personalKillSwitch = wsKillSwitch !== null ? wsKillSwitch : Boolean(extState?.kill_switch_active);
 
   return (
     <div
@@ -828,6 +864,9 @@ export function PersonalWorkspaceView() {
         reopensAtTr={activeTick?.reopens_at_tr ?? signalData?.tick?.reopens_at_tr}
         isQuarantined={activeIsQuarantined}
         isFoldableUnfolded={isFoldableUnfolded}
+        liveBrokerConnected={personalLiveConnected}
+        liveBalanceUsd={personalLiveBalUsd}
+        killSwitchActive={personalKillSwitch}
         onSelectSymbol={setSelectedSymbol}
         onSelectTimeframe={setTimeframe}
         onTogglePair={handleTogglePair}

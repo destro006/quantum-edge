@@ -13,6 +13,7 @@ import {
   getLotSpec,
   lotToMarginUsd,
 } from "@/lib/lots";
+import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 import type { SignalRecord, SignalStyle } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -223,15 +224,16 @@ const EngineDesktopRow = memo(function EngineDesktopRow({
                 aria-label={`${sig.symbol} Dolar Tutarı`}
                 value={usdDraft}
                 onChange={(e) => {
-                  const txt = e.target.value.replace(",", ".");
+                  const txt = normalizeDecimalDraft(e.target.value);
                   setUsdDraft(txt);
-                  const parsed = Number(txt);
+                  if (txt.endsWith(".")) return;
+                  const parsed = parseLocaleNumber(txt);
                   if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                     onUsdCommit(sig.symbol, parsed);
                   }
                 }}
                 onBlur={() => {
-                  const parsed = Number(usdDraft);
+                  const parsed = parseLocaleNumber(usdDraft);
                   const clean =
                     usdDraft.trim() !== "" && Number.isFinite(parsed)
                       ? Math.max(1, Number(parsed.toFixed(2)))
@@ -250,15 +252,16 @@ const EngineDesktopRow = memo(function EngineDesktopRow({
               aria-label={`${sig.symbol} MT5 Lot`}
               value={lotDraft}
               onChange={(e) => {
-                const txt = e.target.value.replace(",", ".");
+                const txt = normalizeDecimalDraft(e.target.value);
                 setLotDraft(txt);
-                const parsed = Number(txt);
+                if (txt.endsWith(".")) return;
+                const parsed = parseLocaleNumber(txt);
                 if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                   onLotCommit(sig.symbol, parsed);
                 }
               }}
               onBlur={() => {
-                const parsed = Number(lotDraft);
+                const parsed = parseLocaleNumber(lotDraft);
                 if (lotDraft.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                   onLotCommit(sig.symbol, parsed);
                 } else {
@@ -420,15 +423,16 @@ const EngineMobileCard = memo(function EngineMobileCard({
               data-testid={`engine-mob-usd-input-${sig.symbol}`}
               value={usdDraft}
               onChange={(e) => {
-                const txt = e.target.value.replace(",", ".");
+                const txt = normalizeDecimalDraft(e.target.value);
                 setUsdDraft(txt);
-                const parsed = Number(txt);
+                if (txt.endsWith(".")) return;
+                const parsed = parseLocaleNumber(txt);
                 if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                   onUsdCommit(sig.symbol, parsed);
                 }
               }}
               onBlur={() => {
-                const parsed = Number(usdDraft);
+                const parsed = parseLocaleNumber(usdDraft);
                 const clean =
                   usdDraft.trim() !== "" && Number.isFinite(parsed)
                     ? Math.max(1, Number(parsed.toFixed(2)))
@@ -445,9 +449,10 @@ const EngineMobileCard = memo(function EngineMobileCard({
             inputMode="decimal"
             value={lotDraft}
             onChange={(e) => {
-              const txt = e.target.value.replace(",", ".");
+              const txt = normalizeDecimalDraft(e.target.value);
               setLotDraft(txt);
-              const parsed = Number(txt);
+              if (txt.endsWith(".")) return;
+              const parsed = parseLocaleNumber(txt);
               if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                 onLotCommit(sig.symbol, parsed);
               }

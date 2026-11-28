@@ -17,6 +17,7 @@ import {
   type Mt5MarginLeverage,
   type SizeDisplayMode,
 } from "@/lib/lots";
+import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 
 export function useSizeDisplayMode(): [SizeDisplayMode, (m: SizeDisplayMode) => void] {
   const [mode, setMode] = useState<SizeDisplayMode>("USD");
@@ -315,16 +316,17 @@ export function MT5LotPicker({
                 value={rawUsdText}
                 onFocus={() => setUsdFocused(true)}
                 onChange={(e) => {
-                  const txt = e.target.value.replace(",", ".");
+                  const txt = normalizeDecimalDraft(e.target.value);
                   setRawUsdText(txt);
-                  const parsed = Number(txt);
+                  if (txt.endsWith(".")) return;
+                  const parsed = parseLocaleNumber(txt);
                   if (txt.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
                     emitUsdChange(parsed, false);
                   }
                 }}
                 onBlur={() => {
                   setUsdFocused(false);
-                  const parsed = Number(rawUsdText);
+                  const parsed = parseLocaleNumber(rawUsdText);
                   emitUsdChange(Number.isFinite(parsed) && rawUsdText.trim() !== "" ? parsed : 1, true);
                 }}
                 onKeyDown={(e) => {
@@ -403,16 +405,17 @@ export function MT5LotPicker({
                   setGridOpen(true);
                 }}
                 onChange={(e) => {
-                  const txt = e.target.value.replace(",", ".");
+                  const txt = normalizeDecimalDraft(e.target.value);
                   setRawLotText(txt);
-                  const parsed = Number(txt);
+                  if (txt.endsWith(".")) return;
+                  const parsed = parseLocaleNumber(txt);
                   if (txt.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                     applyLot(parsed, false);
                   }
                 }}
                 onBlur={() => {
                   setLotFocused(false);
-                  const parsed = Number(rawLotText);
+                  const parsed = parseLocaleNumber(rawLotText);
                   if (rawLotText.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
                     applyLot(parsed, true);
                   } else {

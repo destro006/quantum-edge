@@ -48,6 +48,22 @@ def _mt5_init(mt5: Any, login: str, password: str, server: str) -> tuple[bool, s
     return True, ""
 
 
+def _normalize_mt5_volume(mt5: Any, symbol: str, vol: float) -> float:
+    v_min, v_step, v_max = 0.01, 0.01, 100.0
+    if hasattr(mt5, "symbol_info"):
+        try:
+            info = mt5.symbol_info(symbol)
+            if info is not None:
+                v_min = float(getattr(info, "volume_min", 0.01) or 0.01)
+                v_step = float(getattr(info, "volume_step", 0.01) or 0.01)
+                v_max = float(getattr(info, "volume_max", 100.0) or 100.0)
+        except Exception:
+            pass
+    clamped = max(v_min, min(v_max, float(vol)))
+    steps = round(clamped / max(v_step, 1e-6))
+    return round(max(v_min, steps * v_step), 2)
+
+
 def _result_dict(result: Any) -> dict[str, Any]:
     if result is None:
         return {}
@@ -92,10 +108,11 @@ def place_mt5_order(
         if tick is None:
             return {"ok": False, "blocked": False, "broker": "XM_MT5", "reason": f"{symbol} için fiyat alınamadı."}
         is_buy = str(direction).upper() == "BUY"
+        norm_vol = _normalize_mt5_volume(mt5, symbol, vol)
         request: dict[str, Any] = {
             "action": mt5.TRADE_ACTION_DEAL,
             "symbol": symbol,
-            "volume": round(vol, 2),
+            "volume": norm_vol,
             "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
             "price": float(tick.ask if is_buy else tick.bid),
             "deviation": int(deviation),
@@ -172,10 +189,11 @@ def close_mt5_order(
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:
             return {"ok": False, "blocked": False, "broker": "XM_MT5", "reason": f"{symbol} için fiyat alınamadı."}
+        norm_vol = _normalize_mt5_volume(mt5, symbol, vol)
         request: dict[str, Any] = {
             "action": mt5.TRADE_ACTION_DEAL,
             "symbol": symbol,
-            "volume": round(vol, 2),
+            "volume": norm_vol,
             "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY,
             "position": int(pos_ticket),
             "price": float(tick.bid if is_buy else tick.ask),
@@ -242,12 +260,17 @@ def test_mt5_connection(
 
     if not mt5.initialize(**init_kwargs):
         err = mt5.last_error()
-        return {"connected": False, "broker": "XM_MT5", "server": eff_server, "message": f"MT5 init failed: {err}"}
+        return {
+            "connected": False,
+            "broker": "XM_MT5",
+            "server": eff_server,
+            "message": f"❌ XM MT5 bağlantısı başarısız ({eff_server}): Login/Şifre veya sunucu adını kontrol edin ({err}).",
+        }
 
     acct = mt5.account_info()
     mt5.shutdown()
     if not acct:
-        return {"connected": False, "broker": "XM_MT5", "message": "Connected to terminal, unable to read account_info."}
+        return {"connected": False, "broker": "XM_MT5", "message": "❌ MT5 terminaline bağlanıldı fakat hesap bilgisi okunamadı."}
 
     return {
         "connected": True,
@@ -257,5 +280,5 @@ def test_mt5_connection(
         "equity": acct.equity,
         "balance": acct.balance,
         "balance_usd": acct.equity,
-        "message": f"XM MT5 Bağlı ({acct.server} | Bakiye: ${acct.equity:,.2f}).",
+        "message": f"✅ Bağlantı Başarılı (XM MT5 · {acct.server} · Cüzdan Bakiyesi: ${acct.equity:,.2f})",
     }

@@ -353,6 +353,7 @@ export interface TradePosition {
 }
 
 export interface ExecutionStateResponse {
+  scope?: "PRO" | "TEST";
   balance: {
     equity: number;
     starting_equity: number;
@@ -361,6 +362,7 @@ export interface ExecutionStateResponse {
   guardrails: GuardrailsConfig;
   open_positions: TradePosition[];
   history: TradePosition[];
+  live_broker_connected?: boolean;
 }
 
 export interface AlphaFactorBreakdown {

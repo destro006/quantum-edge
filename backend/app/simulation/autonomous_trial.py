@@ -205,8 +205,13 @@ class AutonomousTrialEngine:
         spec = get_instrument(sym)
         feed_st = market_feed.quote_status(sym)[0]
         q = market_feed.quotes.get(sym)
-        px = float(q.price) if q and float(q.price) > 0 else 0.0
-        spr = float(q.spread_pips) if q else 0.0
+        px = float(getattr(q, "price", 0.0) or 0.0) if q else 0.0
+        if q is not None and hasattr(q, "spread_pips"):
+            spr = float(getattr(q, "spread_pips", 0.0) or 0.0)
+        elif q is not None and hasattr(q, "ask") and hasattr(q, "bid"):
+            spr = round(max(0.0, abs(float(q.ask) - float(q.bid)) / max(spec.pip_size, 1e-9)), 2)
+        else:
+            spr = 0.0
         sched = market_feed.effective_schedule(sym)
         m_open = bool(sched.market_open and feed_st != "MARKET_CLOSED")
         if not m_open or feed_st == "MARKET_CLOSED":
@@ -462,6 +467,10 @@ class AutonomousTrialEngine:
 
     async def run_entries(self, now: float) -> None:
         if self.state.status != "RUNNING":
+            return
+        from app.execution.paper_broker import paper_broker
+
+        if (await paper_broker.get_guardrails()).kill_switch_active:
             return
         book = self.sim.books["TRIAL"]
         open_syms = {p.symbol for p in book.positions}
