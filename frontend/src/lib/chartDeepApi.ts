@@ -53,6 +53,26 @@ export interface ImmutableSignalRecord {
   synthetic?: boolean;
 }
 
+export interface FormingCandidatePreview {
+  status: "FORMING_WAIT_CLOSE";
+  label_tr: string;
+  direction: "BUY" | "SELL";
+  bar_ts: number;
+  timeframe: string;
+  seconds_to_close: number;
+  entry_price: number;
+  sl_price: number;
+  tp1_price: number;
+  tp2_price: number;
+  reason_tr: string;
+}
+
+export interface ExpertMarketCommentary {
+  verdict: "ONAYLI_AL" | "ONAYLI_SAT" | "PUSUDA_BEKLE" | string;
+  badge_tr: string;
+  reason_tr: string;
+}
+
 export interface SignalsHistoryResponse {
   symbol: string;
   requested_timeframe: string;
@@ -69,6 +89,8 @@ export interface SignalsHistoryResponse {
     win_rate_pct: number;
     synthetic_count?: number;
   };
+  candidate_preview?: FormingCandidatePreview | null;
+  expert_commentary?: ExpertMarketCommentary | null;
   signals: ImmutableSignalRecord[];
 }
 

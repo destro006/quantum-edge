@@ -3366,7 +3366,16 @@ class BrainStorage:
         st = str(sample.get("style") or "INTRADAY").upper()
         reg = str(sample.get("regime") or "LOW_VOL")
         src = str(sample.get("strategy_source") or "MANUAL")
-        feats = sample.get("features") if isinstance(sample.get("features"), dict) else {}
+        raw_feats = sample.get("features") if isinstance(sample.get("features"), dict) else {}
+        nan_deriv_keys = {"oi_delta_pct", "funding_crowding_z"}
+        feats = {
+            str(k): (
+                round(float(v), 6)
+                if isinstance(v, (int, float)) and math.isfinite(float(v))
+                else (None if str(k) in nan_deriv_keys else (v if isinstance(v, str) else 0.0))
+            )
+            for k, v in raw_feats.items()
+        }
         feats_json = str(sample.get("features_json") or fast_dumps_str(feats))
         win_target = 1 if int(sample.get("win_target", 0)) > 0 else 0
         realized_r = round(float(sample.get("realized_r") or 0.0), 4)
@@ -3440,8 +3449,13 @@ class BrainStorage:
             reg = str(sample.get("regime") or "LOW_VOL")
             src = str(sample.get("strategy_source") or "HISTORICAL_REPLAY")
             feats = sample.get("features") if isinstance(sample.get("features"), dict) else {}
+            nan_deriv_keys = {"oi_delta_pct", "funding_crowding_z"}
             clean_feats = {
-                str(k): (round(float(v), 6) if isinstance(v, (int, float)) and math.isfinite(float(v)) else (v if isinstance(v, str) else 0.0))
+                str(k): (
+                    round(float(v), 6)
+                    if isinstance(v, (int, float)) and math.isfinite(float(v))
+                    else (None if str(k) in nan_deriv_keys else (v if isinstance(v, str) else 0.0))
+                )
                 for k, v in feats.items()
             }
             feats_json = str(sample.get("features_json") or fast_dumps_str(clean_feats))

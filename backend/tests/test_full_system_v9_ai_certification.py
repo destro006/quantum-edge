@@ -164,16 +164,18 @@ async def test_full_closed_loop_v9_learning_spine_and_20_feature_persistence(
     )
     assert bc_res["status"] == "COMPLETED"
     assert brain_service.meta_learner.is_fitted is True
-    assert brain_service.meta_learner.feature_dim == 20
+    assert brain_service.meta_learner.feature_dim == len(QUANT_V9_FEATURE_NAMES)
     assert 0 < int(brain_service.max_trained_exit_ts) < t_oos_cutoff
 
-    # Verify `ml_training_samples` has >= 40 rows, each with 20 finite Qlib features & 0 NaNs
+    # Verify `ml_training_samples` has >= 40 rows, each with 26 finite stationary features + NaN-safe derivatives (`None` or finite)
     ml_samples = await brain_service.storage.load_ml_training_samples(limit=500)
     assert len(ml_samples) >= 40
     for row in ml_samples[:60]:
         f_obj = row["features"]
         for fname in QUANT_V9_FEATURE_NAMES:
             assert fname in f_obj, f"Missing Qlib feature {fname} in ml_training_samples!"
+            if fname in ("oi_delta_pct", "funding_crowding_z") and f_obj[fname] is None:
+                continue
             assert math.isfinite(float(f_obj[fname])), f"Non-finite Qlib feature {fname}={f_obj[fname]}"
 
     # 2. Verify Closed-Loop Ingestion from Live Test/Pool/72H (`ingest_closed_test_trade`) & SignalSim (`signal_learner`)
@@ -357,8 +359,8 @@ def test_live_system_ai_integrity_report_endpoint() -> None:
         assert res.status_code == 200
         body = res.json()
         assert body["overall_healthy"] is True, f"Integrity report failed checks: {body['checks']}"
-        assert body["brain_version"] == "v9"
-        assert body["feature_dim"] == 20
+        assert body["brain_version"] in ("v9", "v10.1")
+        assert body["feature_dim"] == len(QUANT_V9_FEATURE_NAMES)
         assert body["ml_model_fitted"] is True
         assert body["zero_lookahead_verified"] is True
         assert body["workspace_isolation_verified"] is True

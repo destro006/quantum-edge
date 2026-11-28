@@ -102,6 +102,8 @@ async def ensure_ohlcv_cache_table() -> None:
         cols = {str(r[1]) for r in await cur.fetchall()}
         if "volume" not in cols:
             await conn.execute("ALTER TABLE ohlcv_cache ADD COLUMN volume REAL NOT NULL DEFAULT 0.0")
+        if "taker_buy_vol" not in cols:
+            await conn.execute("ALTER TABLE ohlcv_cache ADD COLUMN taker_buy_vol REAL")
         # One-time purge (`purge_synthetic_ohlcv_v1`): older builds persisted synthetic continuity bars
         # into this cache, which are indistinguishable from real provider bars and blocked re-fetching.
         # The cache is fully regenerable from Binance/Yahoo/vault, so a single wipe is safe.
@@ -177,7 +179,7 @@ async def _read_cached_bars(symbol: str, timeframe: str, start_ts: int) -> list[
     try:
         cur = await conn.execute(
             """
-            SELECT bar_ts, open, high, low, close, volume
+            SELECT bar_ts, open, high, low, close, volume, taker_buy_vol
             FROM ohlcv_cache
             WHERE symbol = ? AND timeframe = ? AND bar_ts >= ?
             ORDER BY bar_ts ASC
@@ -195,6 +197,7 @@ async def _read_cached_bars(symbol: str, timeframe: str, start_ts: int) -> list[
             "low": float(r[3]),
             "close": float(r[4]),
             "volume": float(r[5]),
+            **({"taker_buy_vol": float(r[6])} if r[6] is not None else {}),
         }
         for r in rows
     ]
@@ -214,6 +217,7 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
             float(b["low"]),
             float(b["close"]),
             float(b.get("volume", 0.0) or 0.0),
+            float(b["taker_buy_vol"]) if b.get("taker_buy_vol") is not None else None,
         )
         for b in bars
         if int(b.get("time", 0)) > 0
@@ -224,8 +228,8 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
     try:
         await conn.executemany(
             """
-            INSERT OR REPLACE INTO ohlcv_cache (symbol, timeframe, bar_ts, open, high, low, close, volume)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO ohlcv_cache (symbol, timeframe, bar_ts, open, high, low, close, volume, taker_buy_vol)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             payload,
         )
@@ -272,6 +276,7 @@ async def _fetch_binance_paginated(symbol: str, tf: str, start_ts: int, end_ts: 
                         "low": float(k[3]),
                         "close": float(k[4]),
                         "volume": float(k[5]),
+                        "taker_buy_vol": float(k[9]) if len(k) > 9 and k[9] is not None else None,
                     }
                     if int(k[0]) < earliest_ms:
                         earliest_ms = int(k[0])

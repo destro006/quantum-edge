@@ -1749,6 +1749,15 @@ class PersonalWorkspaceService:
         tf_sec = ALL_TIMEFRAME_SECONDS.get(tf, 300)
         min_gap_bars = max(3, int(bs_settings.get("min_signal_gap_bars", 8)))
 
+        from app.quant.crypto_orderflow import (
+            build_forming_bar_candidate_preview,
+            split_closed_vs_forming_candles,
+        )
+
+        closed_bars, forming_bar, sec_to_close = split_closed_vs_forming_candles(bars, timeframe=tf)
+        eval_bars = closed_bars if len(closed_bars) >= 20 else bars
+        cand_preview = build_forming_bar_candidate_preview(forming_bar, closed_bars, spec, tf, sec_to_close)
+
         overlays, trans_pack = await asyncio.gather(
             asyncio.to_thread(
                 _compute_personal_overlays_sync,
@@ -1763,7 +1772,7 @@ class PersonalWorkspaceService:
             ),
             asyncio.to_thread(
                 _generate_transition_signals_sync,
-                bars,
+                eval_bars,
                 spec.symbol,
                 tf,
                 spec.decimals,
@@ -1772,8 +1781,8 @@ class PersonalWorkspaceService:
                 ai_sig_mode,
             ),
         )
-        if trans_pack.get("latest_transition"):
-            overlays["latest_setup"] = trans_pack["latest_transition"]
+        # Never lock `latest_setup` onto an unclosed forming bar; strictly anchor to `closed_bars`!
+        overlays["latest_setup"] = trans_pack.get("latest_transition")
 
         # One-time cleanup of legacy pre-fix consecutive candle spam (`Al Al Al...` every 1-2 bars)
         mig_key = f"personal_signal_spam_cleanup_v1:{spec.symbol}:{tf}"
@@ -1904,6 +1913,20 @@ class PersonalWorkspaceService:
             )
 
         from app.brain.meta_learner import brain_service
+        from app.market.signal_ledger import evaluate_causal_non_repainting_signals
+
+        ledger_eval = evaluate_causal_non_repainting_signals(
+            candles=bars,
+            spec=spec,
+            timeframe=tf,
+            mode="PERSONAL",
+            personal_config=cfg,
+        )
+        expert_comm = ledger_eval.get("expert_commentary") or {
+            "verdict": "PUSUDA_BEKLE",
+            "badge_tr": "⏳ PUSUDA BEKLE",
+            "reason_tr": f"{spec.symbol} kapalı mum onayı bekleniyor.",
+        }
 
         return {
             "symbol": spec.symbol,
@@ -1914,6 +1937,8 @@ class PersonalWorkspaceService:
             "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
             "buy_sell_ai_mode": ai_sig_mode,
             "ai_calibrated": trans_pack.get("ai_calibrated"),
+            "candidate_preview": cand_preview or ledger_eval.get("candidate_preview"),
+            "expert_commentary": expert_comm,
             "tick": tick.model_dump(),
             "candles": bars[-260:],
             "overlays": overlays,

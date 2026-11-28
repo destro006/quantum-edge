@@ -20,6 +20,12 @@ import {
   QuickChartTradePopover,
   type QuickChartOrderSubmission,
 } from "@/components/personal/QuickChartTradePopover";
+import {
+  ChartSignalOverlay,
+  ExpertMarketCommentaryStrip,
+  type ActivePositionOverlaySetup,
+  type OverlaySignalViewMode,
+} from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
@@ -151,6 +157,7 @@ export const PersonalChart = memo(function PersonalChart({
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
   const [showImmutableSignals, setShowImmutableSignals] = useState<boolean>(true);
+  const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
@@ -544,8 +551,10 @@ export const PersonalChart = memo(function PersonalChart({
         text: `Test ${tm.direction}`,
       });
     }
-    markers.sort((a, b) => Number(a.time) - Number(b.time));
-    cs.setMarkers(markers);
+    // Keep only subtle test replay dots on native canvas; primary signal badges & TP/SL boxes render via High-Contrast `ChartSignalOverlay`
+    const testOnlyMarkers = markers.filter((m) => String(m.text ?? "").startsWith("Test "));
+    testOnlyMarkers.sort((a, b) => Number(a.time) - Number(b.time));
+    cs.setMarkers(testOnlyMarkers);
 
     // Overlays on 1G view (or when timeframe resolution was not coarsened)
     const overlaysCompatible = !useDeep || deepHistory.effective_timeframe === data.timeframe;
@@ -915,6 +924,71 @@ export const PersonalChart = memo(function PersonalChart({
   const scorecard = immutablePack?.scorecard;
   const resolutionNote = rangeKey !== "1G" ? deepHistory?.resolution_note_tr || immutablePack?.resolution_note_tr : null;
 
+  const activeCandlesForOverlay = useMemo(() => {
+    const useDeep =
+      rangeKey !== "1G" && deepHistory && deepHistory.symbol === sym && deepHistory.candles.length > 0;
+    return useDeep ? deepHistory.candles : data?.candles ?? [];
+  }, [rangeKey, deepHistory, sym, data?.candles]);
+
+  const formingPreview = data?.candidate_preview ?? immutablePack?.candidate_preview ?? null;
+  const expertCommentary = data?.expert_commentary ?? immutablePack?.expert_commentary ?? null;
+
+  const activeOverlaySetup = useMemo<ActivePositionOverlaySetup | null>(() => {
+    if (clickedAiPack) {
+      const act = clickedAiPack.active;
+      const lastClosedTs =
+        activeCandlesForOverlay[Math.max(0, activeCandlesForOverlay.length - 2)]?.time ??
+        Math.floor(Date.now() / 1000);
+      return {
+        direction: act.direction,
+        barTs: lastClosedTs,
+        entryPrice: act.entry_price,
+        slPrice: act.sl_price,
+        tp1Price: act.tp1_price,
+        tp2Price: act.tp2_price,
+        scorePct: clickedAiPack.ai_confidence_pct,
+        evR: Number((act.net_rr * (clickedAiPack.ai_confidence_pct / 100) - (1 - clickedAiPack.ai_confidence_pct / 100)).toFixed(2)),
+        rrRatio: act.net_rr,
+        reasonTr: clickedAiPack.rationale_tr,
+      };
+    }
+    if (!config.show_tp_sl_lines) return null;
+    if (data?.active_signal && data.active_signal.status === "ACTIVE") {
+      const as = data.active_signal;
+      const risk = Math.max(Math.abs(as.entry_price - as.sl_price), 1e-9);
+      const rr = Math.abs(as.tp2_price - as.entry_price) / risk;
+      return {
+        direction: as.direction,
+        barTs: as.trigger_time,
+        entryPrice: editableLevels?.entry ?? as.entry_price,
+        slPrice: editableLevels?.sl ?? as.sl_price,
+        tp1Price: editableLevels?.tp1 ?? as.tp1_price,
+        tp2Price: editableLevels?.tp2 ?? as.tp2_price,
+        scorePct: as.confidence_pct ?? data.ai_insight?.confidence_pct ?? 78,
+        evR: 0.26,
+        rrRatio: rr,
+      };
+    }
+    const openLedger = [...(immutablePack?.signals ?? [])].reverse().find((s) => s.outcome === "OPEN");
+    if (openLedger) {
+      const risk = Math.max(Math.abs(openLedger.entry_price - openLedger.sl_price), 1e-9);
+      const rr = Math.abs(openLedger.tp2_price - openLedger.entry_price) / risk;
+      return {
+        direction: openLedger.direction,
+        barTs: openLedger.bar_ts,
+        entryPrice: openLedger.entry_price,
+        slPrice: openLedger.sl_price,
+        tp1Price: openLedger.tp1_price,
+        tp2Price: openLedger.tp2_price,
+        scorePct: openLedger.score,
+        evR: 0.25,
+        rrRatio: rr,
+        reasonTr: openLedger.combo_label_tr,
+      };
+    }
+    return null;
+  }, [clickedAiPack, config.show_tp_sl_lines, data?.active_signal, data?.ai_insight?.confidence_pct, editableLevels, immutablePack?.signals, activeCandlesForOverlay]);
+
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden relative">
       {/* =================================================================== */}
@@ -1016,6 +1090,17 @@ export const PersonalChart = memo(function PersonalChart({
         </div>
       )}
 
+      <ExpertMarketCommentaryStrip
+        commentary={expertCommentary}
+        formingPreview={formingPreview}
+        countdownText={countdown}
+        viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
+        onChangeViewMode={(next) => {
+          setOverlayViewMode(next);
+          setShowImmutableSignals(next === "ALL_SIGNALS");
+        }}
+      />
+
       {/* =================================================================== */}
       {/* MAIN CANDLESTICK CANVAS + CLICK/DBLCLICK OVERLAYS                   */}
       {/* =================================================================== */}
@@ -1027,6 +1112,19 @@ export const PersonalChart = memo(function PersonalChart({
         className="relative flex-1 min-h-[260px] overflow-hidden"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
+
+        <ChartSignalOverlay
+          chartRef={chartRef}
+          candleSeriesRef={candleRef}
+          containerRef={wrapRef}
+          candles={activeCandlesForOverlay}
+          decimals={dec}
+          activeSetup={activeOverlaySetup}
+          formingPreview={formingPreview}
+          countdownText={countdown}
+          historicalSignals={immutablePack?.signals ?? []}
+          viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
+        />
 
         {usingCachedCandles && (
           <div

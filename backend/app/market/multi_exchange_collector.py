@@ -538,6 +538,7 @@ class MultiExchangePoolCollector:
                 if r.status_code == 200:
                     raw = r.json()
                     if isinstance(raw, list) and len(raw) >= 25:
+                        now_ms = int(time.time() * 1000)
                         bars = [
                             {
                                 "time": int(row[0]) // 1000,
@@ -546,6 +547,8 @@ class MultiExchangePoolCollector:
                                 "low": float(row[3]),
                                 "close": float(row[4]),
                                 "volume": float(row[5]),
+                                "taker_buy_vol": float(row[9]) if len(row) > 9 and row[9] is not None else None,
+                                "is_closed": int(row[6]) <= now_ms if len(row) > 6 else True,
                             }
                             for row in raw
                             if float(row[4]) > 0

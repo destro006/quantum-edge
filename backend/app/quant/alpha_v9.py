@@ -59,6 +59,11 @@ QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
     "ev_min_r": EV_MIN_GATE_R,
 }
 
+NAN_SAFE_DERIVATIVE_FEATURES: tuple[str, ...] = (
+    "oi_delta_pct",
+    "funding_crowding_z",
+)
+
 QUANT_V9_FEATURE_NAMES: list[str] = [
     "hurst_proxy",
     "kaufman_er_20",
@@ -80,7 +85,18 @@ QUANT_V9_FEATURE_NAMES: list[str] = [
     "hour_sin",
     "hour_cos",
     "pair_rolling_expectancy_r",
+    # v10.1 Orderflow, Dealing-Range Location, BTC SMT / Killzone & NaN-Safe Derivatives
+    "taker_cvd_zscore",
+    "cvd_price_divergence",
+    "sfp_sweep_strength",
+    "dealing_range_pct",
+    "pdh_pdl_distance_atr",
+    "leader_smt_or_killzone",
+    "oi_delta_pct",
+    "funding_crowding_z",
 ]
+
+QUANT_V10_FEATURE_NAMES = QUANT_V9_FEATURE_NAMES
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -249,6 +265,10 @@ def compute_causal_quant_v9_arrays(
     block_dead_hours: bool = True,
     er_period: int = 20,
     hurst_window: int = 36,
+    taker_buy_vols: Optional[np.ndarray] = None,
+    tf_sec: int = 900,
+    oi_delta_arr: Optional[np.ndarray] = None,
+    funding_crowding_z_arr: Optional[np.ndarray] = None,
 ) -> dict[str, np.ndarray]:
     """
     Vectorized / causal pre-computation of all Institutional Quant v9 indicators, Qlib microstructure
@@ -374,6 +394,28 @@ def compute_causal_quant_v9_arrays(
         else:
             regime_code[i] = QUANT_REGIME_CODES["NO_TRADE_NOISE_ZONE"]
 
+    from app.quant.crypto_orderflow import (
+        compute_asia_and_killzone_arrays,
+        compute_dealing_range_and_pdh_pdl_arrays,
+        compute_kline_taker_cvd_arrays,
+    )
+
+    cvd_pack = compute_kline_taker_cvd_arrays(opens, highs, lows, closes, volumes, taker_buy_vols=taker_buy_vols)
+    dr_pack = compute_dealing_range_and_pdh_pdl_arrays(times, opens, highs, lows, closes, atr14, tf_sec=tf_sec)
+    kz_pack = compute_asia_and_killzone_arrays(
+        times, opens, highs, lows, closes, atr14, rvol20, pdh=dr_pack["pdh"], pdl=dr_pack["pdl"]
+    )
+    oi_out = (
+        np.asarray(oi_delta_arr, dtype=np.float64)
+        if (oi_delta_arr is not None and len(oi_delta_arr) == n)
+        else np.full(n, np.nan, dtype=np.float64)
+    )
+    fund_out = (
+        np.asarray(funding_crowding_z_arr, dtype=np.float64)
+        if (funding_crowding_z_arr is not None and len(funding_crowding_z_arr) == n)
+        else np.full(n, np.nan, dtype=np.float64)
+    )
+
     return {
         "atr14": atr14,
         "adx14": adx14,
@@ -396,6 +438,11 @@ def compute_causal_quant_v9_arrays(
         "prior_hh12": prior_hh12,
         "prior_ll12": prior_ll12,
         "quant_regime_code": regime_code,
+        **cvd_pack,
+        **dr_pack,
+        **kz_pack,
+        "oi_delta_pct": oi_out,
+        "funding_crowding_z": fund_out,
     }
 
 
@@ -418,11 +465,6 @@ def evaluate_primary_alpha_v9_at(
         Band Exhaustion Reversals (`wick_rejection_ratio >= 0.45` & volume confirmation) targeting `VWAP`.
     """
     if idx < 22:
-        return None
-
-    reg_c = int(q9["quant_regime_code"][idx])
-    reg_name = QUANT_CODE_TO_REGIME.get(reg_c, "NO_TRADE_NOISE_ZONE")
-    if reg_name == "NO_TRADE_NOISE_ZONE":
         return None
 
     c = float(closes[idx])
@@ -448,12 +490,80 @@ def evaluate_primary_alpha_v9_at(
     ll12 = float(q9["prior_ll12"][idx])
     sq_rel = bool(q9["squeeze_release"][idx])
 
-    # 1. TREND_EXPANSION: Volatility Breakout or HTF Pullback Continuation ONLY with HTF drift
+    rng_pct = float(q9["range_pct"][idx]) if "range_pct" in q9 else 0.50
+    pdh_v = float(q9["pdh"][idx]) if "pdh" in q9 else hh12
+    pdl_v = float(q9["pdl"][idx]) if "pdl" in q9 else ll12
+    pdh_d_atr = float(q9["pdh_dist_atr"][idx]) if "pdh_dist_atr" in q9 else 1.0
+    pdl_d_atr = float(q9["pdl_dist_atr"][idx]) if "pdl_dist_atr" in q9 else 1.0
+    sfp_bull = float(q9["sfp_bull"][idx]) if "sfp_bull" in q9 else 0.0
+    sfp_bear = float(q9["sfp_bear"][idx]) if "sfp_bear" in q9 else 0.0
+    judas_bull = float(q9["judas_bull"][idx]) if "judas_bull" in q9 else 0.0
+    judas_bear = float(q9["judas_bear"][idx]) if "judas_bear" in q9 else 0.0
+    cvd_z = float(q9["taker_cvd_zscore"][idx]) if "taker_cvd_zscore" in q9 else 0.0
+
+    # v10.1 High-Priority Institutional Liquidity Sweeps (`PDH/PDL SFP` & `London/NY Killzone Judas Raid`)
+    if atr_v > 3.5 * roundtrip_cost_px:
+        if (judas_bull >= 0.85 or (sfp_bull >= 0.85 and rng_pct <= 0.30)) and cvd_z >= -0.45:
+            raw_sl = (c - l) + 0.30 * atr_v
+            sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
+            tp1_dist = max(abs(vwap_v - c), 1.65 * sl_dist, 5.0 * roundtrip_cost_px)
+            tp2_dist = max(3.00 * sl_dist, tp1_dist * 1.65)
+            score = 72.0 + min(18.0, max(sfp_bull, judas_bull) * 7.5 + max(0.0, rvol - 1.0) * 4.0)
+            return {
+                "direction": "BUY",
+                "dir_int": 1,
+                "engine": "JUDAS_KILLZONE_SWEEP" if judas_bull >= 0.85 else "PDL_SFP_RECLAIM",
+                "quant_regime": "MEAN_REVERSION_RANGE" if h_val < 0.50 else "TREND_EXPANSION",
+                "quant_regime_tr": "Likidite Süpürme (SFP)",
+                "sl_dist": sl_dist,
+                "tp1_dist": tp1_dist,
+                "tp2_dist": tp2_dist,
+                "tp1_partial_pct": 40.0,
+                "trailing_atr_mult": 2.6,
+                "base_score": round(_clamp(score, 62.0, 96.0), 2),
+            }
+        if (judas_bear >= 0.85 or (sfp_bear >= 0.85 and rng_pct >= 0.70)) and cvd_z <= 0.45:
+            raw_sl = (h - c) + 0.30 * atr_v
+            sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
+            tp1_dist = max(abs(c - vwap_v), 1.65 * sl_dist, 5.0 * roundtrip_cost_px)
+            tp2_dist = max(3.00 * sl_dist, tp1_dist * 1.65)
+            score = 72.0 + min(18.0, max(sfp_bear, judas_bear) * 7.5 + max(0.0, rvol - 1.0) * 4.0)
+            return {
+                "direction": "SELL",
+                "dir_int": -1,
+                "engine": "JUDAS_KILLZONE_SWEEP" if judas_bear >= 0.85 else "PDH_SFP_REJECT",
+                "quant_regime": "MEAN_REVERSION_RANGE" if h_val < 0.50 else "TREND_EXPANSION",
+                "quant_regime_tr": "Likidite Süpürme (SFP)",
+                "sl_dist": sl_dist,
+                "tp1_dist": tp1_dist,
+                "tp2_dist": tp2_dist,
+                "tp1_partial_pct": 40.0,
+                "trailing_atr_mult": 2.6,
+                "base_score": round(_clamp(score, 62.0, 96.0), 2),
+            }
+
+    # v10.1 Mid-Range Chop Lock (`0.42 <= range_pct <= 0.58` when `Hurst < 0.52`)
+    if 0.42 <= rng_pct <= 0.58 and h_val < 0.52:
+        return None
+
+    reg_c = int(q9["quant_regime_code"][idx])
+    reg_name = QUANT_CODE_TO_REGIME.get(reg_c, "NO_TRADE_NOISE_ZONE")
+    if reg_name == "NO_TRADE_NOISE_ZONE":
+        return None
+
+    # 1. TREND_EXPANSION: Volatility Breakout or HTF Pullback Continuation ONLY with HTF drift & Location Check
     if reg_name == "TREND_EXPANSION":
         bull_drift = (e50 >= e200 or (idx < 120 and e20 > e50)) and slope_atr > 0.015 and htf_trend_sign >= -0.05
         bear_drift = (e50 <= e200 or (idx < 120 and e20 < e50)) and slope_atr < -0.015 and htf_trend_sign <= 0.05
 
-        if bull_drift and rsi_v >= 46.0:
+        premium_blocked_buy = (rng_pct > 0.85 or (0.0 <= pdh_d_atr <= 0.35)) and not (
+            h_val > 0.58 and c > pdh_v and rvol >= 1.60
+        )
+        discount_blocked_sell = (rng_pct < 0.15 or (0.0 <= pdl_d_atr <= 0.35)) and not (
+            h_val > 0.58 and c < pdl_v and rvol >= 1.60
+        )
+
+        if bull_drift and rsi_v >= 46.0 and not premium_blocked_buy and cvd_z >= -0.55:
             brk_up = (c > hh12 and rvol >= 1.15) or (sq_rel and c > e20)
             pullback_up = (l <= e20 + 0.35 * atr_v) and (c > e20) and (c > o) and er_val >= 0.32
             if brk_up or pullback_up:
@@ -479,7 +589,7 @@ def evaluate_primary_alpha_v9_at(
                     "base_score": round(_clamp(score, 52.0, 95.0), 2),
                 }
 
-        if bear_drift and rsi_v <= 54.0:
+        if bear_drift and rsi_v <= 54.0 and not discount_blocked_sell and cvd_z <= 0.55:
             brk_dn = (c < ll12 and rvol >= 1.15) or (sq_rel and c < e20)
             pullback_dn = (h >= e20 - 0.35 * atr_v) and (c < e20) and (c < o) and er_val >= 0.32
             if brk_dn or pullback_dn:
@@ -584,6 +694,29 @@ def compute_qlib20_vector_at(
     ret20 = ((c - float(closes[idx - 20])) / atr_v) * d if idx >= 20 else ret5
 
     angle = 2.0 * math.pi * (float(utc_hour % 24) / 24.0)
+    cvd_z_dir = (float(q9["taker_cvd_zscore"][idx]) * d) if "taker_cvd_zscore" in q9 else 0.0
+    cvd_div_dir = (float(q9["cvd_price_divergence"][idx]) * d) if "cvd_price_divergence" in q9 else 0.0
+    sfp_str = (
+        float(q9["sfp_bull"][idx] if d > 0 else q9["sfp_bear"][idx])
+        if ("sfp_bull" in q9 and "sfp_bear" in q9)
+        else 0.0
+    )
+    rng_pct = float(q9["range_pct"][idx]) if "range_pct" in q9 else 0.50
+    pdh_pdl_atr = (float(q9["signed_pdh_pdl_atr"][idx]) * d) if "signed_pdh_pdl_atr" in q9 else 0.0
+    kz_c = int(q9["killzone_code"][idx]) if "killzone_code" in q9 else 0
+    judas_s = (
+        float(q9["judas_bull"][idx] if d > 0 else q9["judas_bear"][idx])
+        if ("judas_bull" in q9 and "judas_bear" in q9)
+        else 0.0
+    )
+    kz_or_smt = _clamp((1.0 if kz_c > 0 else 0.0) + judas_s * 0.5, -2.0, 2.0)
+
+    # STRICT ZERO TRAIN-SERVE SKEW: keep `np.nan` when historical/live OI or Funding is unavailable!
+    oi_raw = float(q9["oi_delta_pct"][idx]) if "oi_delta_pct" in q9 else float("nan")
+    oi_feat = _clamp(oi_raw, -25.0, 25.0) if math.isfinite(oi_raw) else float("nan")
+    fund_raw = float(q9["funding_crowding_z"][idx]) if "funding_crowding_z" in q9 else float("nan")
+    fund_feat = (_clamp(fund_raw, -5.0, 5.0) * d) if math.isfinite(fund_raw) else float("nan")
+
     vec = np.array(
         [
             _clamp(float(q9["hurst_proxy"][idx]), 0.05, 0.95),
@@ -606,6 +739,14 @@ def compute_qlib20_vector_at(
             round(math.sin(angle), 6),
             round(math.cos(angle), 6),
             _clamp(float(pair_rolling_expectancy_r), -2.0, 2.5),
+            _clamp(cvd_z_dir, -4.5, 4.5),
+            _clamp(cvd_div_dir, -1.5, 1.5),
+            _clamp(sfp_str, 0.0, 2.0),
+            _clamp(rng_pct, 0.0, 1.0),
+            _clamp(pdh_pdl_atr, -4.0, 4.0),
+            _clamp(kz_or_smt, -2.5, 2.5),
+            oi_feat,
+            fund_feat,
         ],
         dtype=np.float64,
     )
@@ -614,8 +755,10 @@ def compute_qlib20_vector_at(
 
 def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
     """
-    Converts either a native Quant v9 20-feature dict OR a legacy 13-feature `quantum_brain.db` row
-    into the canonical 20-element stationary vector via clean zero-padded migration.
+    Converts a Quant v10.1 (28F), Quant v9 (20F), or legacy 13-feature `quantum_brain.db` row
+    into the canonical 28-element stationary vector.
+    GUARANTEE: `oi_delta_pct` & `funding_crowding_z` NEVER default to `0.0` when missing —
+    they strictly preserve `float('nan')` so `HistGradientBoostingClassifier` splits cleanly!
     """
     def _sf(key: str, default: float = 0.0) -> float:
         v = row.get(key)
@@ -628,6 +771,20 @@ def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
             return f if math.isfinite(f) else default
         except (TypeError, ValueError):
             return default
+
+    def _sf_nan(key: str) -> float:
+        v = row.get(key)
+        if v is None:
+            feats_nested = row.get("features")
+            if isinstance(feats_nested, dict):
+                v = feats_nested.get(key)
+        if v is None or v == "":
+            return float("nan")
+        try:
+            f = float(v)  # type: ignore[arg-type]
+            return f if math.isfinite(f) else float("nan")
+        except (TypeError, ValueError):
+            return float("nan")
 
     # Legacy fallbacks when hydrating pre-v9 lessons from SQLite/Postgres
     has_v9 = ("hurst_proxy" in row) or (isinstance(row.get("features"), dict) and "hurst_proxy" in row["features"])
@@ -658,6 +815,16 @@ def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
     h_cos = _sf("hour_cos", math.cos(angle))
     roll_exp = _sf("pair_rolling_expectancy_r", 0.0)
 
+    cvd_z_v = _sf("taker_cvd_zscore", 0.0)
+    cvd_div_v = _sf("cvd_price_divergence", 0.0)
+    sfp_v = _sf("sfp_sweep_strength", 0.0)
+    dr_pct_v = _sf("dealing_range_pct", 0.50)
+    pdh_pdl_v = _sf("pdh_pdl_distance_atr", 0.0)
+    smt_kz_v = _sf("leader_smt_or_killzone", 1.0 if (7 <= utc_hr < 11 or 12 <= utc_hr < 16) else 0.0)
+
+    oi_nan = _sf_nan("oi_delta_pct")
+    fund_nan = _sf_nan("funding_crowding_z")
+
     return [
         _clamp(hurst_v, 0.05, 0.95),
         _clamp(er_v, 0.0, 1.0),
@@ -679,6 +846,14 @@ def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
         _clamp(h_sin, -1.0, 1.0),
         _clamp(h_cos, -1.0, 1.0),
         _clamp(roll_exp, -2.0, 2.5),
+        _clamp(cvd_z_v, -4.5, 4.5),
+        _clamp(cvd_div_v, -1.5, 1.5),
+        _clamp(sfp_v, 0.0, 2.0),
+        _clamp(dr_pct_v, 0.0, 1.0),
+        _clamp(pdh_pdl_v, -4.0, 4.0),
+        _clamp(smt_kz_v, -2.5, 2.5),
+        _clamp(oi_nan, -25.0, 25.0) if math.isfinite(oi_nan) else float("nan"),
+        _clamp(fund_nan, -5.0, 5.0) if math.isfinite(fund_nan) else float("nan"),
     ]
 
 
@@ -794,6 +969,11 @@ def evaluate_quant_v9_entry(
     base_signal: Any = None,
     fallback_direction: Optional[str] = None,
     style: str = "INTRADAY",
+    timeframe: Optional[str] = None,
+    now_utc: Optional[float] = None,
+    btc_state: Optional[dict[str, Any]] = None,
+    live_funding_rate: Optional[float] = None,
+    live_oi_delta_pct: Optional[float] = None,
     base_stake_usd: float = 25.0,
     max_stake_usd: float = 50.0,
     min_confluence_score: float = 58.0,
@@ -836,7 +1016,21 @@ def evaluate_quant_v9_entry(
     fee_rate = 0.0008 if asset_class == "CRYPTO" else 0.00010
     roundtrip_cost_px = spread_px + (px * fee_rate)
 
-    candle_list = list(bars or [])
+    from app.quant.crypto_orderflow import (
+        build_forming_bar_candidate_preview,
+        evaluate_v10_1_bar_gate,
+        extract_taker_buy_array,
+        normalize_funding_rate_pct,
+        split_closed_vs_forming_candles,
+        timeframe_to_seconds,
+    )
+
+    eff_tf = str(timeframe or getattr(base_signal, "timeframe", "") or ("5m" if eff_style == "SCALP" else ("4h" if eff_style == "SWING" else "15m"))).lower()
+    tf_sec = timeframe_to_seconds(eff_tf)
+    raw_candle_list = list(bars or [])
+    candle_list, forming_bar, sec_to_close = split_closed_vs_forming_candles(raw_candle_list, timeframe=eff_tf, now_utc=now_utc)
+    cand_preview = build_forming_bar_candidate_preview(forming_bar, candle_list, spec, eff_tf, sec_to_close)
+
     atr_val = max(px * (0.0035 if asset_class == "CRYPTO" else 0.0018), pip_size * 6.0)
     hurst_live = float(getattr(base_signal, "hurst_proxy", 0.55) or 0.55) if base_signal is not None else 0.54
     er_live = float(getattr(base_signal, "kaufman_er", 0.36) or 0.36) if base_signal is not None else 0.35
@@ -855,16 +1049,39 @@ def evaluate_quant_v9_entry(
     q9_arr: Optional[dict[str, np.ndarray]] = None
     q9_cand: Optional[dict[str, Any]] = None
     sub_b: list[dict[str, Any]] = []
-    o_a = h_a = l_a = c_a = np.empty(0, dtype=np.float64)
+    o_a = h_a = l_a = c_a = t_a = np.empty(0, dtype=np.float64)
+
+    # Resolve live funding & OI (`NaN` when unavailable — NEVER `0.0`!)
+    fund_pct = normalize_funding_rate_pct(live_funding_rate)
+    oi_d_val = float(live_oi_delta_pct) if (live_oi_delta_pct is not None and math.isfinite(float(live_oi_delta_pct))) else float("nan")
+    if asset_class == "CRYPTO" and (not math.isfinite(fund_pct) or not math.isfinite(oi_d_val)):
+        try:
+            from app.market.feed import market_feed
+
+            deriv_tup = market_feed.derivatives.get(sym)
+            if deriv_tup is not None:
+                if not math.isfinite(fund_pct) and deriv_tup[0] is not None:
+                    fund_pct = normalize_funding_rate_pct(float(deriv_tup[0]))
+                if not math.isfinite(oi_d_val) and deriv_tup[1] is not None:
+                    oi_d_val = float(deriv_tup[1])
+        except Exception:
+            pass
 
     if len(candle_list) >= 24:
-        sub_b = candle_list[-108:]
-        t_a = np.array([int(b.get("time", i * 900)) for i, b in enumerate(sub_b)], dtype=np.int64)
+        sub_b = candle_list[-128:]
+        t_a = np.array([int(b.get("time", i * tf_sec)) for i, b in enumerate(sub_b)], dtype=np.int64)
         o_a = np.array([float(b.get("open", px)) for b in sub_b], dtype=np.float64)
         h_a = np.array([float(b.get("high", px)) for b in sub_b], dtype=np.float64)
         l_a = np.array([float(b.get("low", px)) for b in sub_b], dtype=np.float64)
         c_a = np.array([float(b.get("close", px)) for b in sub_b], dtype=np.float64)
         v_a = np.array([float(b.get("volume", 1.0)) for b in sub_b], dtype=np.float64)
+        tb_a = extract_taker_buy_array(sub_b)
+        oi_arr_sub = np.full(len(sub_b), np.nan, dtype=np.float64)
+        fund_arr_sub = np.full(len(sub_b), np.nan, dtype=np.float64)
+        if math.isfinite(oi_d_val):
+            oi_arr_sub[-1] = oi_d_val
+        if math.isfinite(fund_pct):
+            fund_arr_sub[-1] = _clamp((fund_pct - 0.010) / 0.010, -5.0, 5.0)
         c_cost = np.full(len(sub_b), roundtrip_cost_px, dtype=np.float64)
         q9_arr = compute_causal_quant_v9_arrays(
             t_a,
@@ -876,6 +1093,10 @@ def evaluate_quant_v9_entry(
             roundtrip_cost_px_arr=c_cost,
             asset_class=asset_class,
             block_dead_hours=False,
+            taker_buy_vols=tb_a,
+            tf_sec=tf_sec,
+            oi_delta_arr=oi_arr_sub,
+            funding_crowding_z_arr=fund_arr_sub,
         )
         last_k = len(sub_b) - 1
         atr_val = max(float(q9_arr["atr14"][last_k]), pip_size * 4.0)
@@ -904,6 +1125,8 @@ def evaluate_quant_v9_entry(
             return {
                 "approved": False,
                 "action": "PASS",
+                "status": "FORMING_WAIT_CLOSE" if cand_preview is not None else "MONITORING",
+                "candidate_preview": cand_preview,
                 "symbol": sym,
                 "quant_regime": "NO_TRADE_NOISE_ZONE",
                 "quant_regime_tr": QUANT_REGIME_LABELS_TR["NO_TRADE_NOISE_ZONE"],
@@ -913,7 +1136,11 @@ def evaluate_quant_v9_entry(
                 "expected_value_r": -0.05,
                 "kelly_mult": 0.0,
                 "recommended_stake_usd": 0.0,
-                "skip_reason_tr": f"🛑 {sym} elendi — Gürültü Filtresi (Hurst {hurst_live:.2f} · ER {er_live:.2f})",
+                "skip_reason_tr": (
+                    f"⏳ Aday Kurulum — Mum Kapanışı Bekleniyor ({cand_preview['reason_tr']})"
+                    if cand_preview is not None
+                    else f"🛑 {sym} elendi — Gürültü Filtresi (Hurst {hurst_live:.2f} · ER {er_live:.2f})"
+                ),
             }
 
     direction: Optional[str] = None
@@ -974,6 +1201,8 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
+            "status": "FORMING_WAIT_CLOSE" if cand_preview is not None else "MONITORING",
+            "candidate_preview": cand_preview,
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -983,8 +1212,63 @@ def evaluate_quant_v9_entry(
             "expected_value_r": 0.0,
             "kelly_mult": 0.0,
             "recommended_stake_usd": 0.0,
-            "skip_reason_tr": f"⏳ {sym} izleniyor — Onaylı Quant v9 kurulumu bekleniyor",
+            "skip_reason_tr": (
+                f"⏳ Aday Kurulum — Mum Kapanışı Bekleniyor ({cand_preview['reason_tr']})"
+                if cand_preview is not None
+                else f"⏳ {sym} izleniyor — Onaylı Quant v10.1 kapalı-mum kurulumu bekleniyor"
+            ),
         }
+
+    # v10.1 Location (`PDH/PDL` & `range_pct`), Crypto `CVD`/`BTC SMT`/`OI+Funding`, TradFi `Asia+Killzone`, and `1m/5m/10m` POI+Fee Gate
+    v10_reason_tr = ""
+    if q9_arr is not None and len(sub_b) >= 24:
+        lk_gate = len(sub_b) - 1
+        eng_lbl = str((q9_cand or {}).get("engine", getattr(base_signal, "pattern_name", "") or "")).upper()
+        is_brk_cand = "BREAKOUT" in eng_lbl or "SQUEEZE" in eng_lbl
+        v10_gate = evaluate_v10_1_bar_gate(
+            symbol=sym,
+            asset_class=asset_class,
+            timeframe=eff_tf,
+            direction=direction,
+            idx=lk_gate,
+            times=t_a,
+            opens=o_a,
+            highs=h_a,
+            lows=l_a,
+            closes=c_a,
+            atr_val=atr_val,
+            hurst_val=hurst_live,
+            rvol_val=float(q9_arr["rvol_20"][lk_gate]),
+            vwap_z=float(q9_arr["vwap_zscore"][lk_gate]),
+            roundtrip_cost_px=roundtrip_cost_px,
+            tp1_dist=tp1_dist,
+            dr_pack=q9_arr,
+            cvd_pack=q9_arr,
+            kz_pack=q9_arr,
+            btc_state=btc_state,
+            live_funding_pct=fund_pct,
+            live_oi_delta_pct=oi_d_val,
+            is_breakout=is_brk_cand,
+        )
+        if not v10_gate["approved"]:
+            return {
+                "approved": False,
+                "action": "PASS",
+                "veto_code": v10_gate.get("veto_code"),
+                "candidate_preview": cand_preview,
+                "symbol": sym,
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": 48.0,
+                "expected_value_r": -0.08,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "skip_reason_tr": f"🛡️ {v10_gate['reason_tr']}",
+            }
+        conf_score = _clamp(conf_score + float(v10_gate["score_delta"]), 15.0, 98.0)
+        v10_reason_tr = str(v10_gate.get("reason_tr") or "")
 
     if len(candle_list) >= 24 and (atr_val < 3.0 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px):
         return {
@@ -1047,7 +1331,10 @@ def evaluate_quant_v9_entry(
             mtf_alignment_score=mtf_align,
             pair_rolling_expectancy_r=roll_exp_r,
         )
-        feats: dict[str, Any] = {name: round(float(vec20[k]), 5) for k, name in enumerate(QUANT_V9_FEATURE_NAMES)}
+        feats: dict[str, Any] = {
+            name: (round(float(vec20[k]), 5) if math.isfinite(float(vec20[k])) else None)
+            for k, name in enumerate(QUANT_V9_FEATURE_NAMES)
+        }
         feats.update(
             {
                 "symbol": sym,
@@ -1094,6 +1381,14 @@ def evaluate_quant_v9_entry(
             "hour_sin": round(math.sin(angle), 6),
             "hour_cos": round(math.cos(angle), 6),
             "pair_rolling_expectancy_r": round(roll_exp_r, 4),
+            "taker_cvd_zscore": 0.25,
+            "cvd_price_divergence": 0.0,
+            "sfp_sweep_strength": 0.0,
+            "dealing_range_pct": 0.50,
+            "pdh_pdl_distance_atr": 0.0,
+            "leader_smt_or_killzone": 1.0 if (7 <= eff_utc_hour < 11 or 12 <= eff_utc_hour < 16) else 0.0,
+            "oi_delta_pct": round(oi_d_val, 4) if math.isfinite(oi_d_val) else None,
+            "funding_crowding_z": round(_clamp((fund_pct - 0.010) / 0.010, -5.0, 5.0), 4) if math.isfinite(fund_pct) else None,
             "atr_ratio": 1.0,
             "adx": 24.0,
             "chop": round(_clamp((1.0 - hurst_live) * 100.0, 20.0, 80.0), 2),
@@ -1270,7 +1565,11 @@ def evaluate_quant_v9_entry(
     return {
         "approved": True,
         "action": "EXECUTE",
+        "status": "CONFIRMED",
         "skip_reason_tr": None,
+        "expert_commentary_tr": v10_reason_tr or f"{sym} kapalı mum kurumsal onaylı {direction} kurulumu",
+        "candidate_preview": cand_preview,
+        "closed_bar_ts": int(sub_b[-1]["time"]) if sub_b else 0,
         "symbol": sym,
         "style": eff_style,
         "direction": direction,

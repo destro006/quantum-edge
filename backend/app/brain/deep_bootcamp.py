@@ -479,6 +479,16 @@ class DeepHistoricalBootcampService:
             else:
                 t_oos_cutoff = int(time.time()) - OOS_HOLDOUT_DAYS * 86400
 
+            if allow_network and candles_override is None:
+                try:
+                    from app.quant.crypto_orderflow import derivatives_store
+
+                    crypto_syms = [s for s in universe if s in POOL_80_INSTRUMENTS and POOL_80_INSTRUMENTS[s].asset_class == "CRYPTO"]
+                    if crypto_syms:
+                        await derivatives_store.backfill_crypto_derivatives(crypto_syms[:20], days=180)
+                except Exception as exc:
+                    logger.warning("Bootcamp derivatives backfill warning: %s", exc)
+
             self._state.update(
                 {
                     "status": "RUNNING",

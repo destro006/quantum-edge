@@ -179,8 +179,16 @@ async def analyze_pair(
         raw_bars = ("INTRADAY", ltf_bars, htf_bars)
 
     def _compute_sync() -> tuple[Any, SignalRecord, dict[str, Any]]:
+        from app.quant.alpha_v9 import evaluate_quant_v9_entry
+        from app.quant.crypto_orderflow import (
+            build_forming_bar_candidate_preview,
+            split_closed_vs_forming_candles,
+        )
+
         if raw_bars[0] == "SCALP":
-            df_ltf = _resolve_df_for_bars(spec.symbol, "5m", raw_bars[1])
+            closed_ltf_bars, forming_ltf_bar, sec_rem = split_closed_vs_forming_candles(raw_bars[1], "5m")
+            eff_ltf_bars = closed_ltf_bars if len(closed_ltf_bars) >= 20 else raw_bars[1]
+            df_ltf = _resolve_df_for_bars(spec.symbol, "5m", eff_ltf_bars)
             df_15m = _resolve_df_for_bars(spec.symbol, "15m", raw_bars[2])
             df_1h = _resolve_df_for_bars(spec.symbol, "1h", raw_bars[3])
             strat = scalp_analyzer.analyze(
@@ -191,8 +199,11 @@ async def analyze_pair(
                 tick=tick,
                 news_guard_active=news_guard_active,
             )
+            df_chart_full = _resolve_df_for_bars(spec.symbol, "5m", raw_bars[1])
         elif raw_bars[0] == "SWING":
-            df_ltf = _resolve_df_for_bars(spec.symbol, "4h", raw_bars[1])
+            closed_ltf_bars, forming_ltf_bar, sec_rem = split_closed_vs_forming_candles(raw_bars[1], "4h")
+            eff_ltf_bars = closed_ltf_bars if len(closed_ltf_bars) >= 20 else raw_bars[1]
+            df_ltf = _resolve_df_for_bars(spec.symbol, "4h", eff_ltf_bars)
             strat = swing_analyzer.analyze(
                 spec=spec,
                 df_4h=df_ltf,
@@ -200,8 +211,11 @@ async def analyze_pair(
                 ai_sentiment=ai_sent,
                 news_guard_active=news_guard_active,
             )
+            df_chart_full = _resolve_df_for_bars(spec.symbol, "4h", raw_bars[1])
         else:
-            df_ltf = _resolve_df_for_bars(spec.symbol, effective_tf.lower(), raw_bars[1])
+            closed_ltf_bars, forming_ltf_bar, sec_rem = split_closed_vs_forming_candles(raw_bars[1], effective_tf)
+            eff_ltf_bars = closed_ltf_bars if len(closed_ltf_bars) >= 20 else raw_bars[1]
+            df_ltf = _resolve_df_for_bars(spec.symbol, effective_tf.lower(), eff_ltf_bars)
             df_htf = _resolve_df_for_bars(spec.symbol, "4h", raw_bars[2])
             strat = intraday_analyzer.analyze(
                 spec=spec,
@@ -220,6 +234,11 @@ async def analyze_pair(
                 )
             )
             strat.style = inferred_style
+            df_chart_full = _resolve_df_for_bars(spec.symbol, effective_tf.lower(), raw_bars[1])
+
+        cand_preview = build_forming_bar_candidate_preview(
+            forming_ltf_bar, closed_ltf_bars, spec, effective_tf, sec_rem
+        )
 
         htf_aligned = "COUNTER" not in strat.htf_bias.upper() and strat.direction != "NEUTRAL"
         live_feats, active_regime = brain_service.extract_live_features(
@@ -265,6 +284,66 @@ async def analyze_pair(
             pair_tier=brain_service.pruner.tier_for(spec.symbol),
         )
         top_cat = pair_news_intel.get("top_catalyst") or {}
+        q9_check = evaluate_quant_v9_entry(
+            spec=spec,
+            live_price=float(tick.price),
+            spread_pips=float(tick.spread_pips),
+            bars=raw_bars[1],
+            base_signal=signal if signal.direction in ("BUY", "SELL") else None,
+            style=strat.style,
+            timeframe=effective_tf,
+            allow_cold_bars_signal=True,
+        )
+        if signal.direction in ("BUY", "SELL") and len(closed_ltf_bars) >= 24 and not q9_check.get("approved"):
+            veto_txt = str(q9_check.get("skip_reason_tr") or "Quant v10.1 filtresi aktif")
+            signal = signal.model_copy(
+                update={
+                    "direction": "NEUTRAL",
+                    "status": "MONITORING",
+                    "can_execute": False,
+                    "block_reason": veto_txt,
+                    "reasoning": veto_txt,
+                }
+            )
+        elif q9_check.get("approved") and signal.direction in ("BUY", "SELL"):
+            signal = signal.model_copy(
+                update={
+                    "expected_value_r": float(q9_check.get("expected_value_r", 0.22)),
+                    "kelly_mult": float(q9_check.get("kelly_mult", 1.0)),
+                    "quant_regime": str(q9_check.get("quant_regime", signal.quant_regime)),
+                    "quant_regime_tr": str(q9_check.get("quant_regime_tr", signal.quant_regime_tr)),
+                    "hurst_proxy": float(q9_check.get("hurst_proxy", signal.hurst_proxy)),
+                    "kaufman_er": float(q9_check.get("kaufman_er", signal.kaufman_er)),
+                    "meta_prob_pct": float(q9_check.get("ml_prob_pct", signal.meta_prob_pct)),
+                }
+            )
+
+        if signal.direction in ("BUY", "SELL") and signal.status == "QUALIFIED":
+            exp_comm = {
+                "verdict": "ONAYLI_AL" if signal.direction == "BUY" else "ONAYLI_SAT",
+                "badge_tr": "🟢 ONAYLI AL" if signal.direction == "BUY" else "🔴 ONAYLI SAT",
+                "reason_tr": str(q9_check.get("expert_commentary_tr") or signal.reasoning),
+            }
+        elif cand_preview is not None:
+            exp_comm = {
+                "verdict": "PUSUDA_BEKLE",
+                "badge_tr": "⏳ PUSUDA BEKLE — Mum Kapanışı Bekleniyor",
+                "reason_tr": str(cand_preview["reason_tr"]),
+            }
+        else:
+            exp_comm = {
+                "verdict": "PUSUDA_BEKLE",
+                "badge_tr": "⏳ PUSUDA BEKLE — Orta Bant / Teyit Bekleniyor",
+                "reason_tr": str(q9_check.get("skip_reason_tr") or signal.block_reason or signal.reasoning),
+            }
+
+        strat.engine_metrics = {
+            **strat.engine_metrics,
+            "candidate_preview": cand_preview,
+            "expert_commentary": exp_comm,
+            "closed_bar_ts": int(closed_ltf_bars[-1]["time"]) if closed_ltf_bars else 0,
+        }
+
         signal = signal.model_copy(
             update={
                 "shockwave_active": bool(pair_news_intel.get("shockwave_active", False)),
@@ -276,7 +355,7 @@ async def analyze_pair(
                 "news_source_type": str(pair_news_intel.get("source_type") or ""),
             }
         )
-        indicators = build_indicator_series(df_ltf, spec.decimals) if include_chart_data else {}
+        indicators = build_indicator_series(df_chart_full, spec.decimals) if include_chart_data else {}
         return strat, signal, indicators
 
     strat, signal, indicators = await asyncio.to_thread(_compute_sync)

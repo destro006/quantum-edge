@@ -126,15 +126,50 @@ def evaluate_causal_non_repainting_signals(
     mode: Literal["PRO", "PERSONAL"] = "PERSONAL",
     personal_config: Optional[dict[str, Any]] = None,
     window_start_ts: int = 0,
+    now_utc: Optional[float] = None,
+    btc_state: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
-    Pure causal (`Zero-Lookahead`) signal generator + forward conservative outcome resolver.
-    GUARANTEE: Signal emission & levels at bar `t` depend ONLY on `candles[0 : t + 1]`.
+    Pure causal (`Zero-Lookahead`) + Closed-Bar Anti-Repaint signal generator (`Quant v10.1`):
+      - NEVER evaluates or fires a confirmed signal on an unclosed forming candle (`candles[-1]`)!
+      - Exposes any unclosed forming setup separately in `candidate_preview` (`FORMING_WAIT_CLOSE`).
+      - Enforces `PDH/PDL` & `4H` Dealing Range (`Premium > 0.85` / `Discount < 0.15` / `Mid-Range Chop`),
+        Crypto `CVD` + `BTC` Leader SMT, `XAUUSD`/FX Asia-Sweep + London/NY Killzone, and `1m/5m/10m` POI+Fee Shield.
     """
-    n = len(candles)
+    from app.quant.alpha_v9 import compute_hurst_and_er_scalar
+    from app.quant.crypto_orderflow import (
+        build_forming_bar_candidate_preview,
+        compute_asia_and_killzone_arrays,
+        compute_dealing_range_and_pdh_pdl_arrays,
+        compute_kline_taker_cvd_arrays,
+        evaluate_v10_1_bar_gate,
+        extract_taker_buy_array,
+        split_closed_vs_forming_candles,
+        timeframe_to_seconds,
+    )
+
+    tf_sec = timeframe_to_seconds(timeframe)
+    closed_candles, forming_bar, sec_to_close = split_closed_vs_forming_candles(
+        candles, timeframe=timeframe, now_utc=now_utc
+    )
+    cand_preview = build_forming_bar_candidate_preview(
+        forming_bar, closed_candles, spec, timeframe, sec_to_close
+    )
+
+    n = len(closed_candles)
     if n < 22:
         return {
             "signals": [],
+            "candidate_preview": cand_preview,
+            "expert_commentary": {
+                "verdict": "PUSUDA_BEKLE",
+                "badge_tr": "⏳ PUSUDA BEKLE — Veri Birikiyor",
+                "reason_tr": (
+                    cand_preview["reason_tr"]
+                    if cand_preview
+                    else f"{spec.symbol} kapalı mum serisi tamamlanıyor; onaylı kurulum bekleniyor."
+                ),
+            },
             "scorecard": {
                 "total": 0,
                 "wins": 0,
@@ -144,12 +179,13 @@ def evaluate_causal_non_repainting_signals(
             },
         }
 
-    times = np.array([int(c["time"]) for c in candles], dtype=np.int64)
-    opens = np.array([float(c["open"]) for c in candles], dtype=np.float64)
-    highs = np.array([float(c["high"]) for c in candles], dtype=np.float64)
-    lows = np.array([float(c["low"]) for c in candles], dtype=np.float64)
-    closes = np.array([float(c["close"]) for c in candles], dtype=np.float64)
-    vols = np.array([max(float(c.get("volume", 1.0) or 1.0), 1e-6) for c in candles], dtype=np.float64)
+    times = np.array([int(c["time"]) for c in closed_candles], dtype=np.int64)
+    opens = np.array([float(c["open"]) for c in closed_candles], dtype=np.float64)
+    highs = np.array([float(c["high"]) for c in closed_candles], dtype=np.float64)
+    lows = np.array([float(c["low"]) for c in closed_candles], dtype=np.float64)
+    closes = np.array([float(c["close"]) for c in closed_candles], dtype=np.float64)
+    vols = np.array([max(float(c.get("volume", 1.0) or 1.0), 1e-6) for c in closed_candles], dtype=np.float64)
+    taker_buy = extract_taker_buy_array(closed_candles)
 
     p_cfg = personal_config or {}
     bs = p_cfg.get("buy_sell_settings") or {}
@@ -194,9 +230,29 @@ def evaluate_causal_non_repainting_signals(
         cum_v += float(vols[i])
         vwap[i] = cum_pv / max(cum_v, 1e-9)
 
+    rvol20 = np.ones(n, dtype=np.float64)
+    vwap_z = np.zeros(n, dtype=np.float64)
+    hurst_arr = np.full(n, 0.52, dtype=np.float64)
+    for i in range(4, n):
+        sv = max(0, i - 20)
+        vm = float(np.mean(vols[sv:i]))
+        rvol20[i] = min(8.0, max(0.1, float(vols[i]) / max(vm, 1e-6)))
+        std20_i = max(float(np.std(closes[max(0, i - 19) : i + 1])), float(atr14[i]) * 0.25, 1e-9)
+        vwap_z[i] = max(-5.0, min(5.0, (float(closes[i]) - float(vwap[i])) / std20_i))
+        h_v, _ = compute_hurst_and_er_scalar(closes[max(0, i - 38) : i + 1])
+        hurst_arr[i] = h_v
+
+    cvd_pack = compute_kline_taker_cvd_arrays(opens, highs, lows, closes, vols, taker_buy_vols=taker_buy)
+    dr_pack = compute_dealing_range_and_pdh_pdl_arrays(times, opens, highs, lows, closes, atr14, tf_sec=tf_sec)
+    kz_pack = compute_asia_and_killzone_arrays(
+        times, opens, highs, lows, closes, atr14, rvol20, pdh=dr_pack["pdh"], pdl=dr_pack["pdl"]
+    )
+    fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+
     emitted_raw: list[dict[str, Any]] = []
     last_signal_idx = -999
     last_dir = 0
+    last_veto_reason_tr = ""
 
     for t in range(20, n):
         if (t - last_signal_idx) < min_gap_bars:
@@ -218,9 +274,18 @@ def evaluate_causal_non_repainting_signals(
         chosen_dir: int = 0
         score = 0.0
         combo_label = ""
+        is_brk_trig = False
 
-        if mode == "PRO":
-            # Institutional Pro multi-pillar trigger (strictly causal at `t`)
+        # v10.1 Priority Institutional Liquidity Sweeps (`Judas Killzone` & `PDH/PDL SFP`)
+        if float(kz_pack["judas_bull"][t]) >= 0.85 or (float(dr_pack["sfp_bull"][t]) >= 0.85 and float(dr_pack["range_pct"][t]) <= 0.30):
+            chosen_dir = 1
+            score = 81.0
+            combo_label = "Kurumsal Likidite Süpürmesi (SFP / Killzone) + Kapalı Mum Onayı"
+        elif float(kz_pack["judas_bear"][t]) >= 0.85 or (float(dr_pack["sfp_bear"][t]) >= 0.85 and float(dr_pack["range_pct"][t]) >= 0.70):
+            chosen_dir = -1
+            score = 81.0
+            combo_label = "Kurumsal Tepe Likidite Süpürmesi (Bearish SFP / Killzone) + Kapalı Mum Onayı"
+        elif mode == "PRO":
             st_flip_up = sd == 1 and sd_prev == -1
             st_flip_dn = sd == -1 and sd_prev == 1
             ema_cross_up = ef > es and ef_prev <= es_prev
@@ -230,14 +295,15 @@ def evaluate_causal_non_repainting_signals(
 
             if (st_flip_up or (ema_cross_up and sd == 1)) and adx_v >= 15.5 and chop_v <= 63.0 and r_v <= 74.0:
                 chosen_dir = 1
-                score = min(94.0, 60.0 + (8.0 if vwap_up else 0.0) + (7.0 if c >= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
-                combo_label = "Pro Kurumsal: Supertrend + EMA Kırılımı + ADX/VWAP Onayı"
+                is_brk_trig = True
+                score = min(94.0, 62.0 + (8.0 if vwap_up else 0.0) + (7.0 if c >= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
+                combo_label = "Pro v10.1: Supertrend + EMA Kırılımı + ADX/VWAP Kapalı Mum Onayı"
             elif (st_flip_dn or (ema_cross_dn and sd == -1)) and adx_v >= 15.5 and chop_v <= 63.0 and r_v >= 26.0:
                 chosen_dir = -1
-                score = min(94.0, 60.0 + (8.0 if vwap_dn else 0.0) + (7.0 if c <= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
-                combo_label = "Pro Kurumsal: Supertrend + EMA Kırılımı + ADX/VWAP Onayı"
+                is_brk_trig = True
+                score = min(94.0, 62.0 + (8.0 if vwap_dn else 0.0) + (7.0 if c <= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
+                combo_label = "Pro v10.1: Supertrend + EMA Kırılımı + ADX/VWAP Kapalı Mum Onayı"
         else:
-            # Personal Indicator Combination trigger (strictly causal at `t`)
             st_flip_up = sd == 1 and sd_prev == -1
             st_flip_dn = sd == -1 and sd_prev == 1
             macd_turn_up = m_hist > 0 and m_hist_prev <= 0 and sd == 1 and ef >= es
@@ -246,20 +312,22 @@ def evaluate_causal_non_repainting_signals(
             if (st_flip_up or macd_turn_up) and r_v <= 75.0 and chop_v <= 64.0:
                 if st_flip_up or last_dir != 1 or (t - last_signal_idx) >= min_gap_bars * 2:
                     chosen_dir = 1
-                    score = min(92.0, 58.0 + (9.0 if ef > es else 0.0) + (7.0 if r_v > 51.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
+                    is_brk_trig = bool(st_flip_up)
+                    score = min(92.0, 60.0 + (9.0 if ef > es else 0.0) + (7.0 if r_v > 51.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
                     combo_label = (
                         f"Supertrend ({st_period},{st_mult}) Dönüşü + EMA {ema_fast_p}/{ema_slow_p} + RSI ({r_v:.0f})"
                         if st_flip_up
-                        else f"MACD Momentum Kesişimi + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
+                        else f"MACD Momentum + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
                     )
             elif (st_flip_dn or macd_turn_dn) and r_v >= 25.0 and chop_v <= 64.0:
                 if st_flip_dn or last_dir != -1 or (t - last_signal_idx) >= min_gap_bars * 2:
                     chosen_dir = -1
-                    score = min(92.0, 58.0 + (9.0 if ef < es else 0.0) + (7.0 if r_v < 49.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
+                    is_brk_trig = bool(st_flip_dn)
+                    score = min(92.0, 60.0 + (9.0 if ef < es else 0.0) + (7.0 if r_v < 49.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
                     combo_label = (
                         f"Supertrend ({st_period},{st_mult}) Dönüşü + EMA {ema_fast_p}/{ema_slow_p} + RSI ({r_v:.0f})"
                         if st_flip_dn
-                        else f"MACD Momentum Kesişimi + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
+                        else f"MACD Momentum + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
                     )
 
         if chosen_dir == 0:
@@ -269,6 +337,39 @@ def evaluate_causal_non_repainting_signals(
         sl_dist = atr_v * sl_atr_mult
         tp1_dist = sl_dist * tp1_rr_mult
         tp2_dist = sl_dist * tp2_rr_mult
+        rt_cost_px = max(spec.pip_size * 1.2, c * 0.0001) + c * fee_rate
+
+        v10_gate = evaluate_v10_1_bar_gate(
+            symbol=spec.symbol,
+            asset_class=spec.asset_class,
+            timeframe=timeframe,
+            direction="BUY" if chosen_dir == 1 else "SELL",
+            idx=t,
+            times=times,
+            opens=opens,
+            highs=highs,
+            lows=lows,
+            closes=closes,
+            atr_val=atr_v,
+            hurst_val=float(hurst_arr[t]),
+            rvol_val=float(rvol20[t]),
+            vwap_z=float(vwap_z[t]),
+            roundtrip_cost_px=rt_cost_px,
+            tp1_dist=tp1_dist,
+            dr_pack=dr_pack,
+            cvd_pack=cvd_pack,
+            kz_pack=kz_pack,
+            btc_state=btc_state if t == n - 1 else None,
+            is_breakout=is_brk_trig,
+        )
+        if not v10_gate["approved"]:
+            if t >= n - 4:
+                last_veto_reason_tr = str(v10_gate["reason_tr"])
+            continue
+
+        score = min(97.0, max(55.0, score + float(v10_gate["score_delta"])))
+        if v10_gate.get("reason_tr"):
+            combo_label = f"{combo_label} · {v10_gate['reason_tr']}"
 
         sl_px = round(c - chosen_dir * sl_dist, spec.decimals)
         tp1_px = round(c + chosen_dir * tp1_dist, spec.decimals)
@@ -366,8 +467,33 @@ def evaluate_causal_non_repainting_signals(
     closed_cnt = wins + losses
     wr = round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0
 
+    recent_open = next((s for s in reversed(final_signals) if s["outcome"] == "OPEN"), None)
+    last_rng_pct = round(float(dr_pack["range_pct"][-1]) * 100.0, 0)
+    if recent_open is not None and int(recent_open["bar_ts"]) >= int(times[max(0, n - 4)]):
+        verdict = "ONAYLI_AL" if recent_open["direction"] == "BUY" else "ONAYLI_SAT"
+        badge_tr = "🟢 ONAYLI AL" if recent_open["direction"] == "BUY" else "🔴 ONAYLI SAT"
+        reason_tr = str(recent_open["combo_label_tr"])
+    elif cand_preview is not None:
+        verdict = "PUSUDA_BEKLE"
+        badge_tr = "⏳ PUSUDA BEKLE — Mum Kapanışı Bekleniyor"
+        reason_tr = str(cand_preview["reason_tr"])
+    elif last_veto_reason_tr:
+        verdict = "PUSUDA_BEKLE"
+        badge_tr = "⏳ PUSUDA BEKLE — Tuzak Kalkanı Aktif"
+        reason_tr = last_veto_reason_tr
+    else:
+        verdict = "PUSUDA_BEKLE"
+        badge_tr = "⏳ PUSUDA BEKLE — Orta Bant / Onay Bekleniyor"
+        reason_tr = f"{spec.symbol} şu an 4S menzilin %{last_rng_pct:.0f} bölgesinde; kapalı mum kırılım veya PDH/PDL likidite süpürmesi bekleniyor."
+
     return {
         "signals": final_signals,
+        "candidate_preview": cand_preview,
+        "expert_commentary": {
+            "verdict": verdict,
+            "badge_tr": badge_tr,
+            "reason_tr": reason_tr,
+        },
         "scorecard": {
             "total": len(final_signals),
             "wins": wins,
@@ -588,5 +714,7 @@ async def get_immutable_signals_history(
             "win_rate_pct": round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0,
             "synthetic_count": sum(1 for m in merged_signals if m.get("synthetic")),
         },
+        "candidate_preview": eval_res.get("candidate_preview"),
+        "expert_commentary": eval_res.get("expert_commentary"),
         "signals": merged_signals,
     }

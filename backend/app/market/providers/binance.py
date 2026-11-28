@@ -92,6 +92,7 @@ class BinanceProvider:
             )
             if r.status_code == 200:
                 step = TIMEFRAME_SECONDS[tf]
+                now_ms = int(time.time() * 1000)
                 bars = [
                     {
                         "time": (int(k[0] // 1000) // step) * step,
@@ -100,6 +101,8 @@ class BinanceProvider:
                         "low": float(k[3]),
                         "close": float(k[4]),
                         "volume": float(k[5]),
+                        "taker_buy_vol": float(k[9]) if len(k) > 9 and k[9] is not None else None,
+                        "is_closed": int(k[6]) <= now_ms if len(k) > 6 else True,
                     }
                     for k in r.json()
                 ]
@@ -207,7 +210,22 @@ class BinanceProvider:
                         prev = float(rows[-2]["sumOpenInterest"])
                         last = float(rows[-1]["sumOpenInterest"])
                         oi_delta = round((last - prev) / prev * 100.0, 3) if prev else None
-                self.feed.derivatives[symbol] = (funding, oi_delta, time.time())
+                now_d = time.time()
+                self.feed.derivatives[symbol] = (funding, oi_delta, now_d)
+                try:
+                    from app.quant.crypto_orderflow import derivatives_store
+
+                    await asyncio.to_thread(
+                        derivatives_store.record_snapshot_sync,
+                        symbol,
+                        int(now_d),
+                        funding,
+                        oi_delta,
+                        "BINANCE_LIVE",
+                        True,
+                    )
+                except Exception:
+                    pass
                 self.futures_ok = True
 
     async def derivatives_loop(self) -> None:
@@ -313,6 +331,8 @@ class BinanceProvider:
                         "low": float(k["l"]),
                         "close": float(k["c"]),
                         "volume": float(k["v"]),
+                        "taker_buy_vol": float(k["V"]) if k.get("V") is not None else None,
+                        "is_closed": bool(k.get("x", False)),
                     },
                 )
 

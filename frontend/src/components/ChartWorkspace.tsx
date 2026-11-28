@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ColorType,
@@ -14,6 +14,12 @@ import {
   type Time,
 } from "lightweight-charts";
 import { Check, Eye, EyeOff, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
+import {
+  ChartSignalOverlay,
+  ExpertMarketCommentaryStrip,
+  type ActivePositionOverlaySetup,
+  type OverlaySignalViewMode,
+} from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import {
   chartDeepApi,
@@ -123,6 +129,7 @@ export function ChartWorkspace() {
 
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
   const [showPastSignals, setShowPastSignals] = useState<boolean>(true);
+  const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutableSignals, setImmutableSignals] = useState<SignalsHistoryResponse | null>(null);
   const [hoveredSignal, setHoveredSignal] = useState<ImmutableSignalRecord | null>(null);
@@ -333,32 +340,16 @@ export function ChartWorkspace() {
     zonePrimitiveRef.current?.setZones(activeZones);
 
     const markers: SeriesMarker<Time>[] = overlays.liquidity
-      ? analysis.markers.map((m) => ({
-          time: m.time as unknown as Time,
-          position: m.position,
-          color: m.color,
-          shape: m.shape,
-          text: m.text,
-        }))
+      ? analysis.markers
+          .filter((m) => !m.text.includes("Scalp ") && !m.text.includes("BUY") && !m.text.includes("SELL"))
+          .map((m) => ({
+            time: m.time as unknown as Time,
+            position: m.position,
+            color: m.color,
+            shape: m.shape,
+            text: m.text,
+          }))
       : [];
-    if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
-      for (const s of immutableSignals.signals) {
-        const isBuy = s.direction === "BUY";
-        markers.push({
-          time: s.bar_ts as unknown as Time,
-          position: isBuy ? "belowBar" : "aboveBar",
-          color: s.outcome === "SL_HIT" ? "#F59E0B" : isBuy ? "#00C896" : "#38BDF8",
-          shape: isBuy ? "arrowUp" : "arrowDown",
-          text:
-            s.outcome === "TP_HIT"
-              ? `${s.direction} ✅`
-              : s.outcome === "SL_HIT"
-              ? `${s.direction} ❌ (SL)`
-              : `${s.direction} ⏳`,
-        });
-      }
-      markers.sort((a, b) => Number(a.time) - Number(b.time));
-    }
     cs.setMarkers(markers);
 
     for (const pl of priceLinesRef.current) {
@@ -477,6 +468,69 @@ export function ChartWorkspace() {
   const sig = analysis?.signal;
   const [layersOpen, setLayersOpen] = useState(false);
   const activeOverlayCount = OVERLAY_CHIPS.filter((c) => overlays[c.key]).length;
+
+  const activeCandlesForOverlay = useMemo(() => {
+    if (!analysis) return [];
+    const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === analysis.symbol && deepHistory.candles.length > 0;
+    return useDeep ? deepHistory.candles : analysis.candles;
+  }, [analysis, rangeKey, deepHistory]);
+
+  const proFormingPreview = useMemo(() => {
+    const raw = (analysis?.engine_metrics as Record<string, unknown> | undefined)?.candidate_preview as
+      | import("@/lib/chartDeepApi").FormingCandidatePreview
+      | undefined;
+    return raw ?? immutableSignals?.candidate_preview ?? null;
+  }, [analysis?.engine_metrics, immutableSignals?.candidate_preview]);
+
+  const proExpertCommentary = useMemo(() => {
+    const raw = (analysis?.engine_metrics as Record<string, unknown> | undefined)?.expert_commentary as
+      | import("@/lib/chartDeepApi").ExpertMarketCommentary
+      | undefined;
+    return raw ?? immutableSignals?.expert_commentary ?? null;
+  }, [analysis?.engine_metrics, immutableSignals?.expert_commentary]);
+
+  const proActiveOverlaySetup = useMemo<ActivePositionOverlaySetup | null>(() => {
+    if (!overlays.tradeLevels || !analysis || !sig) return null;
+    if (sig.direction === "BUY" || sig.direction === "SELL") {
+      const closedTs = Number(
+        (analysis.engine_metrics as Record<string, unknown> | undefined)?.closed_bar_ts ||
+          activeCandlesForOverlay[Math.max(0, activeCandlesForOverlay.length - 2)]?.time ||
+          0
+      );
+      const entryMid = (sig.entry_low + sig.entry_high) / 2;
+      const evVal = Number((sig as unknown as Record<string, unknown>).expected_value_r ?? 0.24);
+      return {
+        direction: sig.direction,
+        barTs: closedTs,
+        entryPrice: entryMid,
+        slPrice: sig.stop_loss,
+        tp1Price: sig.tp1,
+        tp2Price: sig.tp2,
+        scorePct: sig.confidence,
+        evR: Number.isFinite(evVal) ? evVal : 0.24,
+        rrRatio: sig.rr_ratio,
+        reasonTr: sig.reasoning,
+      };
+    }
+    const openLedger = [...(immutableSignals?.signals ?? [])].reverse().find((s) => s.outcome === "OPEN");
+    if (openLedger) {
+      const risk = Math.max(Math.abs(openLedger.entry_price - openLedger.sl_price), 1e-9);
+      const rr = Math.abs(openLedger.tp2_price - openLedger.entry_price) / risk;
+      return {
+        direction: openLedger.direction,
+        barTs: openLedger.bar_ts,
+        entryPrice: openLedger.entry_price,
+        slPrice: openLedger.sl_price,
+        tp1Price: openLedger.tp1_price,
+        tp2Price: openLedger.tp2_price,
+        scorePct: openLedger.score,
+        evR: 0.25,
+        rrRatio: rr,
+        reasonTr: openLedger.combo_label_tr,
+      };
+    }
+    return null;
+  }, [overlays.tradeLevels, analysis, sig, activeCandlesForOverlay, immutableSignals?.signals]);
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden">
@@ -699,9 +753,31 @@ export function ChartWorkspace() {
         </div>
       </div>
 
+      <ExpertMarketCommentaryStrip
+        commentary={proExpertCommentary}
+        formingPreview={proFormingPreview}
+        viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}
+        onChangeViewMode={(next) => {
+          setOverlayViewMode(next);
+          setShowPastSignals(next === "ALL_SIGNALS");
+        }}
+      />
+
       {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
       <div className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden">
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+        <ChartSignalOverlay
+          chartRef={chartRef}
+          candleSeriesRef={candleSeriesRef}
+          containerRef={containerRef}
+          candles={activeCandlesForOverlay}
+          decimals={dec}
+          activeSetup={proActiveOverlaySetup}
+          formingPreview={proFormingPreview}
+          historicalSignals={immutableSignals?.signals ?? []}
+          viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}
+        />
 
         {hoveredSignal && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-md px-3 py-2 rounded-xl bg-[#0B101A]/95 border border-gold/55 shadow-2xl text-xs font-mono space-y-0.5">

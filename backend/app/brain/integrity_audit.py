@@ -35,6 +35,7 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
     from app.pool.scanner import pool_engine
     from app.quant.alpha_v9 import (
         EV_MIN_GATE_R,
+        NAN_SAFE_DERIVATIVE_FEATURES,
         QUANT_V9_EXIT_PARAMS,
         QUANT_V9_FEATURE_NAMES,
         compute_causal_quant_v9_arrays,
@@ -54,7 +55,11 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
     mf = brain_service.meta_filter
     feat_dim = int(getattr(mf, "feature_dim", 0))
     ml_fitted = bool(getattr(mf, "is_fitted", False))
-    probe_q20 = {"symbol": "XAUUSD", "style": "INTRADAY", **{k: 0.35 for k in QUANT_V9_FEATURE_NAMES}}
+    probe_q20: dict[str, Any] = {
+        "symbol": "XAUUSD",
+        "style": "INTRADAY",
+        **{k: (None if k in NAN_SAFE_DERIVATIVE_FEATURES else 0.35) for k in QUANT_V9_FEATURE_NAMES},
+    }
     probe_q20["hurst_proxy"] = 0.61
     probe_q20["kaufman_er_20"] = 0.44
     probe_leg13 = {"symbol": "EURUSD", "style": "INTRADAY", "adx": 26.0, "chop": 41.0, "rsi4": 58.0}
@@ -66,8 +71,7 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
         p20 = float(mf.predict_prob(probe_q20))
         p13 = float(mf.predict_prob(probe_leg13))
         shape_safe = (
-            feat_dim == 20
-            and len(QUANT_V9_FEATURE_NAMES) == 20
+            feat_dim == len(QUANT_V9_FEATURE_NAMES)
             and math.isfinite(p20)
             and math.isfinite(p13)
             and 5.0 <= p20 <= 99.0
@@ -187,7 +191,9 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
     nan_feat_count = 0
     for mr in ml_rows_sample:
         fdict = mr.get("features") if isinstance(mr.get("features"), dict) else {}
-        for fv in fdict.values():
+        for fk, fv in fdict.items():
+            if fk in NAN_SAFE_DERIVATIVE_FEATURES and fv is None:
+                continue
             if isinstance(fv, (int, float)) and not math.isfinite(float(fv)):
                 nan_feat_count += 1
     db_hygiene_ok = neg_mae_count == 0 and nan_feat_count == 0

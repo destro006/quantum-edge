@@ -11,11 +11,13 @@ import math
 import pickle
 import time
 from typing import Any, Optional
+import warnings
 
 import numpy as np
 
 from app.quant.alpha_v9 import (
     EV_MIN_GATE_R,
+    NAN_SAFE_DERIVATIVE_FEATURES,
     QUANT_V9_FEATURE_NAMES,
     compute_causal_quant_v9_arrays,
     compute_qlib20_vector_at,
@@ -303,6 +305,16 @@ def label_candles_triple_barrier_events(
     closes = np.array([float(c["close"]) for c in candles], dtype=np.float64)
     vols = np.array([float(c.get("volume", 1000.0)) for c in candles], dtype=np.float64)
 
+    from app.quant.crypto_orderflow import derivatives_store, extract_taker_buy_array
+
+    taker_buy_vols = extract_taker_buy_array(candles)
+    tf_sec_est = int(times[1] - times[0]) if len(times) >= 2 and int(times[1] - times[0]) > 0 else 900
+    oi_arr, fund_z_arr = (
+        derivatives_store.load_series_for_timestamps_sync(symbol, times)
+        if asset_class == "CRYPTO"
+        else (None, None)
+    )
+
     fee_rate = 0.0008 if asset_class == "CRYPTO" else 0.00010
     half_sp_arr = closes * (0.00012 if asset_class == "CRYPTO" else 0.00006)
     slip_arr = closes * (0.00015 if asset_class == "CRYPTO" else 0.00005)
@@ -318,6 +330,10 @@ def label_candles_triple_barrier_events(
         roundtrip_cost_px_arr=cost_arr,
         asset_class=asset_class,
         block_dead_hours=False,
+        taker_buy_vols=taker_buy_vols,
+        tf_sec=tf_sec_est,
+        oi_delta_arr=oi_arr,
+        funding_crowding_z_arr=fund_z_arr,
     )
 
     events: list[dict[str, Any]] = []
@@ -403,7 +419,10 @@ def label_candles_triple_barrier_events(
         )
         pending_closes.append((int(tb["exit_idx"]), float(tb["net_realized_r"])))
 
-        feat_dict = {name: round(float(x_vec[k]), 5) for k, name in enumerate(QUANT_V9_FEATURE_NAMES)}
+        feat_dict = {
+            name: (round(float(x_vec[k]), 5) if math.isfinite(float(x_vec[k])) else None)
+            for k, name in enumerate(QUANT_V9_FEATURE_NAMES)
+        }
         events.append(
             {
                 "symbol": symbol,
@@ -463,6 +482,7 @@ def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> t
     if kind == "HistGradientBoosting":
         from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
 
+        X_hgb = np.where(np.isinf(X), np.nan, X)
         min_leaf = max(4, min(14, len(y) // 7))
         clf = HistGradientBoostingClassifier(
             max_depth=3,
@@ -472,21 +492,25 @@ def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> t
             l2_regularization=1.5,
             random_state=42,
         )
-        clf.fit(X, y, sample_weight=w)
+        clf.fit(X_hgb, y, sample_weight=w)
         return clf, None
 
     from sklearn.linear_model import LogisticRegression  # type: ignore
     from sklearn.preprocessing import StandardScaler  # type: ignore
 
+    X_lin = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
     scaler = StandardScaler()
-    Xs = scaler.fit_transform(X)
+    Xs = scaler.fit_transform(X_lin)
     clf = LogisticRegression(C=0.6, max_iter=300, random_state=42)
     clf.fit(Xs, y, sample_weight=w)
     return clf, scaler
 
 
 def _predict_raw(clf: Any, scaler: Any, X: np.ndarray) -> np.ndarray:
-    Xin = scaler.transform(X) if scaler is not None else X
+    if scaler is not None:
+        Xin = scaler.transform(np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0))
+    else:
+        Xin = np.where(np.isinf(X), np.nan, X)
     p = np.asarray(clf.predict_proba(Xin)[:, 1], dtype=np.float64)
     return np.clip(np.nan_to_num(p, nan=0.55, posinf=0.98, neginf=0.02), 0.02, 0.98)
 
@@ -640,7 +664,8 @@ def fit_purged_embargo_meta_labeler(
         epochs.append(ep_val if ep_val > 1e8 else (now_ts - (n - idx_pos) * 900.0))
         src_w_list.append(max(0.25, float(compute_lesson_weight(r, now_ts=now_ts))))
 
-    X = np.nan_to_num(np.asarray(X_list, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    raw_X = np.asarray(X_list, dtype=np.float64)
+    X = np.where(np.isinf(raw_X), np.nan, raw_X)
     y = np.asarray(y_list, dtype=int)
     realized_r = np.asarray(r_list, dtype=np.float64)
 
@@ -651,9 +676,17 @@ def fit_purged_embargo_meta_labeler(
     w = u_weights * t_weights * s_weights * r_mag_boost
     w = np.clip(w / max(float(np.mean(w)), 1e-9), 0.10, 5.0)
 
-    stds = np.std(X, axis=0)
-    active_indices = [i for i, s in enumerate(stds) if float(s) >= 1e-9]
-    dropped_features = [QUANT_V9_FEATURE_NAMES[i] for i, s in enumerate(stds) if float(s) < 1e-9]
+    kind_sel = "HistGradientBoosting" if n >= 28 else "LogisticRegressionL2"
+    nan_safe_idx = {QUANT_V9_FEATURE_NAMES.index(fn) for fn in NAN_SAFE_DERIVATIVE_FEATURES if fn in QUANT_V9_FEATURE_NAMES}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        stds = np.nanstd(X, axis=0)
+    active_indices = [
+        i
+        for i, s in enumerate(stds)
+        if (math.isfinite(float(s)) and float(s) >= 1e-9) or (kind_sel == "HistGradientBoosting" and i in nan_safe_idx)
+    ]
+    dropped_features = [QUANT_V9_FEATURE_NAMES[i] for i in range(len(QUANT_V9_FEATURE_NAMES)) if i not in active_indices]
     if len(np.unique(y)) < 2 or not active_indices:
         return {
             **default_out,

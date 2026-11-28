@@ -364,8 +364,8 @@ class MetaLabelingFilter:
         self.model_kind: str = "CALIBRATED_PRIOR"
         self.trained_samples: int = 0
         self.last_trained_at: str | None = None
-        self.feature_dim: int = 20
-        self.active_indices: list[int] = list(range(20))
+        self.feature_dim: int = 28
+        self.active_indices: list[int] = list(range(28))
         self.dropped_features: list[str] = []
         # Purged + 10-bar Embargoed OOS Expectancy Gate (`E[R]_meta > E[R]_raw` & `E[R]_meta > 0`)
         self.oos_auc: float | None = None
@@ -429,7 +429,8 @@ class MetaLabelingFilter:
             return self._to_vector_legacy13(row)
         from app.quant.alpha_v9 import row_to_qlib20_vector
 
-        return row_to_qlib20_vector(row)
+        vec = row_to_qlib20_vector(row)
+        return vec[: self.feature_dim] if len(vec) >= self.feature_dim else vec
 
     @classmethod
     def _quantized_cache_key(cls, row: dict[str, Any], bar_ts: int = 0) -> tuple[Any, ...]:
@@ -440,7 +441,7 @@ class MetaLabelingFilter:
             str(row.get("symbol", "")),
             str(row.get("style", "INTRADAY")).upper(),
             int(cls._safe_float(bar_ts, 0.0)),
-            *(int(round(x * 40.0)) for x in v20),
+            *(-999999 if not math.isfinite(x) else int(round(x * 40.0)) for x in v20),
         )
 
     def load_fitted_artifact(self, res: dict[str, Any]) -> dict[str, Any]:
@@ -526,12 +527,12 @@ class MetaLabelingFilter:
             return results
 
         try:
-            mat = np.nan_to_num(
-                np.asarray(miss_vecs, dtype=np.float32),
-                nan=0.0,
-                posinf=0.0,
-                neginf=0.0,
-            )
+            raw_mat = np.asarray(miss_vecs, dtype=np.float64)
+            if self._scaler is not None:
+                mat = np.nan_to_num(raw_mat, nan=0.0, posinf=0.0, neginf=0.0)
+            else:
+                # Preserve `np.nan` for `HistGradientBoostingClassifier` (ZERO train-serve skew!)
+                mat = np.where(np.isinf(raw_mat), np.nan, raw_mat)
             mat_active = mat[:, self.active_indices] if self.active_indices else mat
             Xin = self._scaler.transform(mat_active) if self._scaler is not None else mat_active
             p_raw = np.asarray(self._model.predict_proba(Xin)[:, 1], dtype=np.float64)
@@ -1233,17 +1234,19 @@ class QuantumMetaLearner:
             if isinstance(saved.get("bootcamp_last_exam"), dict) and not self.bootcamp_last_exam:
                 self.bootcamp_last_exam = dict(saved["bootcamp_last_exam"])
 
-        already_migrated = await self.storage.has_migration("upgrade_brain_to_v9_meta")
-        needs_version_upgrade = int(self.brain_version) < 9 or not str(self.active_champion_id).startswith("champion-v9")
+        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+        already_migrated = await self.storage.has_migration("upgrade_brain_to_v10_1_orderflow_meta")
+        needs_version_upgrade = int(self.brain_version) < 9
         needs_meta_fit = (
             self.meta_filter._model is None
             or not self.meta_filter.oos_gate_passed
-            or int(self.meta_filter.feature_dim) != 20
+            or int(self.meta_filter.feature_dim) != len(QUANT_V9_FEATURE_NAMES)
         )
 
         if not already_migrated or needs_version_upgrade or needs_meta_fit:
-            self.brain_version = max(9, int(self.brain_version))
-            self.engine_arch = "QUANT_V9_TRIPLE_BARRIER_META"
+            self.brain_version = max(10, int(self.brain_version))
+            self.engine_arch = "QUANT_V10_1_ORDERFLOW_META"
             self.active_champion_id = f"champion-v{self.brain_version}"
 
             if needs_meta_fit or not already_migrated:
@@ -1267,11 +1270,11 @@ class QuantumMetaLearner:
             )
             if not already_migrated:
                 await self.storage.mark_migration(
-                    "upgrade_brain_to_v9_meta",
+                    "upgrade_brain_to_v10_1_orderflow_meta",
                     {
                         "brain_version": self.brain_version,
-                        "version": "v9",
-                        "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+                        "version": "v10.1",
+                        "engine_arch": "QUANT_V10_1_ORDERFLOW_META",
                         "meta_samples": int(self.meta_filter.trained_samples),
                         "oos_gate_passed": bool(self.meta_filter.oos_gate_passed),
                     },
@@ -1647,11 +1650,15 @@ class QuantumMetaLearner:
             )
             if untouched_forward and norm_ts == "HISTORICAL_REPLAY":
                 norm_ts = "PAPER_LIVE_FORWARD"
-            from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+            from app.quant.alpha_v9 import NAN_SAFE_DERIVATIVE_FEATURES, QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
 
             q20_vec = row_to_qlib20_vector(lesson)
             q20_clean = {
-                name: round(float(q20_vec[i]) if math.isfinite(float(q20_vec[i])) else 0.0, 6)
+                name: (
+                    round(float(q20_vec[i]), 6)
+                    if math.isfinite(float(q20_vec[i]))
+                    else (None if name in NAN_SAFE_DERIVATIVE_FEATURES else 0.0)
+                )
                 for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
             }
             pnl_r_val = float(lesson.get("pnl_r", 0.0) or 0.0)
@@ -1786,11 +1793,15 @@ class QuantumMetaLearner:
         else:
             sample_weight = 0.5
 
-        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+        from app.quant.alpha_v9 import NAN_SAFE_DERIVATIVE_FEATURES, QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
 
         q20_vec_ctx = row_to_qlib20_vector(ctx)
         q20_ctx_map = {
-            name: round(float(q20_vec_ctx[i]) if math.isfinite(float(q20_vec_ctx[i])) else 0.0, 6)
+            name: (
+                round(float(q20_vec_ctx[i]), 6)
+                if math.isfinite(float(q20_vec_ctx[i]))
+                else (None if name in NAN_SAFE_DERIVATIVE_FEATURES else 0.0)
+            )
             for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
         }
         features_payload = {
@@ -2291,7 +2302,7 @@ class QuantumMetaLearner:
         async with self._lock:
             inserted_cnt = 0
             if clean_batch:
-                from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+                from app.quant.alpha_v9 import NAN_SAFE_DERIVATIVE_FEATURES, QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
 
                 inserted_cnt = await self.storage.record_lessons_batch(clean_batch)
                 ml_batch: list[dict[str, Any]] = []
@@ -2299,7 +2310,11 @@ class QuantumMetaLearner:
                     lid_s = str(item_l["id"])
                     q20 = row_to_qlib20_vector(item_l)
                     f20 = {
-                        name: round(float(q20[idx_f]) if math.isfinite(float(q20[idx_f])) else 0.0, 6)
+                        name: (
+                            round(float(q20[idx_f]), 6)
+                            if math.isfinite(float(q20[idx_f]))
+                            else (None if name in NAN_SAFE_DERIVATIVE_FEATURES else 0.0)
+                        )
                         for idx_f, name in enumerate(QUANT_V9_FEATURE_NAMES)
                     }
                     r_val = float(item_l.get("pnl_r", 0.0) or 0.0)

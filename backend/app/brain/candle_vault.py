@@ -83,6 +83,9 @@ class HistoricalCandleVault:
         conn.execute("PRAGMA foreign_keys=ON;")
         if was_missing or self._initialized_path != str(p):
             conn.executescript(VAULT_DDL)
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(vault_candles)").fetchall()}
+            if "taker_buy_vol" not in cols:
+                conn.execute("ALTER TABLE vault_candles ADD COLUMN taker_buy_vol REAL")
             conn.commit()
             self._initialized_path = str(p)
         return conn
@@ -100,6 +103,7 @@ class HistoricalCandleVault:
                 float(b["low"]),
                 float(b["close"]),
                 float(b.get("volume", 0.0)),
+                float(b["taker_buy_vol"]) if b.get("taker_buy_vol") is not None else None,
             )
             for b in bars
         ]
@@ -109,8 +113,8 @@ class HistoricalCandleVault:
         try:
             conn.executemany(
                 """
-                INSERT OR REPLACE INTO vault_candles (symbol, timeframe, ts, open, high, low, close, volume)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO vault_candles (symbol, timeframe, ts, open, high, low, close, volume, taker_buy_vol)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -149,7 +153,7 @@ class HistoricalCandleVault:
         try:
             rows = conn.execute(
                 """
-                SELECT ts AS time, open, high, low, close, volume
+                SELECT ts AS time, open, high, low, close, volume, taker_buy_vol
                 FROM vault_candles
                 WHERE symbol = ? AND timeframe = ?
                 ORDER BY ts DESC
@@ -167,6 +171,7 @@ class HistoricalCandleVault:
                     "low": float(r["low"]),
                     "close": float(r["close"]),
                     "volume": float(r["volume"]),
+                    **({"taker_buy_vol": float(r["taker_buy_vol"])} if r["taker_buy_vol"] is not None else {}),
                 }
                 for r in reversed(rows)
             ]
@@ -256,6 +261,7 @@ class HistoricalCandleVault:
                             "low": float(k[3]),
                             "close": float(k[4]),
                             "volume": float(k[5]),
+                            "taker_buy_vol": float(k[9]) if len(k) > 9 and k[9] is not None else None,
                         }
                     last_open_ms = int(arr[-1][0])
                     if len(arr) < 1000 or last_open_ms + tf_ms >= end_ms:
