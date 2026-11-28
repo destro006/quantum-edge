@@ -1143,23 +1143,62 @@ async def compute_alpha_opportunities(
     raw_opps = [r for r in raw_results if not isinstance(r, BaseException)]
     enqueue_signals_write([opp.signal for opp in raw_opps])
 
-    sorted_opps = sorted(
-        raw_opps,
-        key=lambda o: (
+    def _alpha_priority_sort_key(o: AlphaOpportunity) -> tuple[Any, ...]:
+        # Strict Live-Market Priority Ranking (Step 2):
+        #   Group 3 (top): market_open & LIVE & FOCUS/ACTIVE
+        #   Group 2      : market_open & LIVE & CALIBRATION (🧪 Gözlem & Kalibrasyon)
+        #   Group 1      : market_open & (DELAYED or QUARANTINE)
+        #   Group 0 (bot): market_open == False (🌙 Piyasa Kapalı ALWAYS at the bottom!)
+        if not o.market_open or o.feed_status == "MARKET_CLOSED":
+            market_group = 0
+        elif o.feed_status != "LIVE" or o.tier_status == "QUARANTINE":
+            market_group = 1
+        elif o.tier_status == "CALIBRATION":
+            market_group = 2
+        else:
+            market_group = 3
+
+        is_qualified = 1 if (o.signal.status == "QUALIFIED" and o.direction in ("BUY", "SELL")) else 0
+        near_score = round(float(o.signal.confidence) - min(float(o.trigger_distance_pct), 5.0) * 3.5, 3)
+        primary_rank_metric = float(o.alpha_edge_score) if is_qualified else near_score
+        return (
+            market_group,
+            is_qualified,
+            primary_rank_metric,
             o.alpha_score,
+            -float(o.trigger_distance_pct),
             o.rr_ratio,
             o.signal.created_at,
-        ),
-        reverse=True,
-    )
+        )
+
+    sorted_opps = sorted(raw_opps, key=_alpha_priority_sort_key, reverse=True)
 
     ranked: list[AlphaOpportunity] = []
     for idx, opp in enumerate(sorted_opps, start=1):
         ranked.append(opp.model_copy(update={"rank": idx}))
 
-    passing = [o for o in ranked if o.passes_filter]
+    asset_scoped = [
+        o for o in ranked if cfg.asset_class == "ALL" or o.asset_class == cfg.asset_class
+    ]
+    passing = [o for o in asset_scoped if o.passes_filter]
     top3 = passing[:3]
-    trend_locked_count = sum(1 for o in ranked if o.trend_lock_passed)
+
+    # Top-3 Breakout Radar: qualified setups first, then top open-market Near-Breakout candidates
+    radar_top3: list[AlphaOpportunity] = [o.model_copy(update={"radar_mode": "QUALIFIED"}) for o in top3]
+    if len(radar_top3) < 3:
+        used_syms = {o.symbol for o in radar_top3}
+        watch_pool = [
+            o
+            for o in asset_scoped
+            if o.symbol not in used_syms and o.market_open and o.feed_status != "MARKET_CLOSED" and o.tier_status != "QUARANTINE"
+        ]
+        if not watch_pool:
+            watch_pool = [o for o in asset_scoped if o.symbol not in used_syms]
+        for w in watch_pool[: max(0, 3 - len(radar_top3))]:
+            mode_val = "QUALIFIED" if (w.signal.status == "QUALIFIED" and w.direction in ("BUY", "SELL")) else "NEAR_BREAKOUT"
+            radar_top3.append(w.model_copy(update={"radar_mode": mode_val}))
+
+    trend_locked_count = sum(1 for o in asset_scoped if o.trend_lock_passed)
 
     if trigger_auto_forward and cfg.whatsapp_auto_forward_top3 and top3:
         cooldown_sec = cfg.cooldown_minutes * 60
@@ -1173,17 +1212,20 @@ async def compute_alpha_opportunities(
 
     snapshot = AlphaScannerResponse(
         filter=cfg,
-        total_monitored=len(ranked),
+        total_monitored=len(asset_scoped),
         trend_locked_count=trend_locked_count,
         passing_count=len(passing),
-        filtered_out_count=len(ranked) - len(passing),
+        filtered_out_count=max(0, len(asset_scoped) - len(passing)),
         top3=top3,
+        radar_top3=radar_top3,
         opportunities=ranked,
         unavailable=unavailable,
         updated_at=datetime.now(timezone.utc).isoformat(),
     )
     _latest_alpha_snapshot = snapshot
-    dumped = snapshot.model_dump()
+    from app.i18n import localize_alpha_response
+
+    dumped = localize_alpha_response(snapshot, "tr").model_dump()
     await ws_hub.broadcast("alpha_update", dumped)
     await ws_hub.broadcast("alpha_delta", dumped)
     return snapshot

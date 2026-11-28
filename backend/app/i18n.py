@@ -178,6 +178,7 @@ def localize_alpha_response(snap: AlphaScannerResponse, locale: str = "tr") -> A
     return snap.model_copy(
         update={
             "top3": [_loc_opp(o) for o in snap.top3],
+            "radar_top3": [_loc_opp(o) for o in snap.radar_top3],
             "opportunities": [_loc_opp(o) for o in snap.opportunities],
         }
     )

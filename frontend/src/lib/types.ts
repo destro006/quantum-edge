@@ -427,6 +427,18 @@ export interface AlphaOpportunity {
   ml_win_prob?: number;
   bandit_priority?: number;
   active_regime?: string;
+  market_open?: boolean;
+  feed_status?: string;
+  reopens_at_tr?: string;
+  tier_status?: "FOCUS" | "ACTIVE" | "CALIBRATION" | "QUARANTINE";
+  tier_label_tr?: string;
+  sample_trades?: number;
+  nearest_direction?: "BUY" | "SELL";
+  trigger_price?: number;
+  trigger_distance_pct?: number;
+  missing_for_trigger_tr?: string;
+  alpha_edge_score?: number;
+  radar_mode?: "QUALIFIED" | "NEAR_BREAKOUT";
   signal: SignalRecord;
 }
 
@@ -439,6 +451,7 @@ export interface AlphaScannerResponse {
   passing_count: number;
   filtered_out_count: number;
   top3: AlphaOpportunity[];
+  radar_top3?: AlphaOpportunity[];
   opportunities: AlphaOpportunity[];
   unavailable?: string[];
   updated_at: string;

@@ -338,6 +338,7 @@ async def api_update_alpha_config(
 async def api_get_alpha_opportunities(
     request: Request,
     preset: str | None = Query(None),
+    strictness: int | None = Query(None, ge=0, le=100),
     min_alpha_score: int | None = Query(None, ge=60, le=95),
     min_rr: float | None = Query(None, ge=1.5, le=4.0),
     asset_class: str | None = Query(None),
@@ -346,11 +347,20 @@ async def api_get_alpha_opportunities(
     cooldown_minutes: int | None = Query(None),
     locale: str | None = Query(None),
 ) -> dict[str, Any]:
+    from app.strategies.alpha_scorer import strictness_to_thresholds
+
     loc = resolve_locale(request, locale)
     cfg = await get_alpha_filter_config()
     updates: dict[str, Any] = {}
     if preset:
         updates["preset"] = preset
+    if strictness is not None:
+        s_alpha, s_rr = strictness_to_thresholds(strictness)
+        updates["strictness"] = strictness
+        updates["min_alpha_score"] = s_alpha
+        updates["min_rr"] = s_rr
+        if not preset:
+            updates["preset"] = "CUSTOM"
     if min_alpha_score is not None:
         updates["min_alpha_score"] = min_alpha_score
         if not preset:

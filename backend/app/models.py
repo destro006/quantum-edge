@@ -420,6 +420,18 @@ class AlphaOpportunity(BaseModel):
     ml_win_prob: float = 55.0
     bandit_priority: float = 50.0
     active_regime: str = "LOW_VOL"
+    market_open: bool = True
+    feed_status: str = "LIVE"
+    reopens_at_tr: str = ""
+    tier_status: Literal["FOCUS", "ACTIVE", "CALIBRATION", "QUARANTINE"] = "ACTIVE"
+    tier_label_tr: str = "✅ Aktif"
+    sample_trades: int = 0
+    nearest_direction: Literal["BUY", "SELL"] = "BUY"
+    trigger_price: float = 0.0
+    trigger_distance_pct: float = 0.0
+    missing_for_trigger_tr: str = ""
+    alpha_edge_score: float = 0.0
+    radar_mode: Literal["QUALIFIED", "NEAR_BREAKOUT"] = "NEAR_BREAKOUT"
     signal: SignalRecord
 
 
@@ -430,6 +442,7 @@ class AlphaScannerResponse(BaseModel):
     passing_count: int
     filtered_out_count: int
     top3: list[AlphaOpportunity] = Field(default_factory=list)
+    radar_top3: list[AlphaOpportunity] = Field(default_factory=list)
     opportunities: list[AlphaOpportunity] = Field(default_factory=list)
     unavailable: list[str] = Field(default_factory=list)
     updated_at: str
