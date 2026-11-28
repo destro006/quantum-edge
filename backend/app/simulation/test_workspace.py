@@ -229,8 +229,110 @@ class TestSimulationWorkspaceService:
         open_trades = [t for t in trades if t.get("status") == "OPEN"]
         closed_trades = [t for t in trades if t.get("status") == "CLOSED"]
 
+        # Mirror active & closed 72H Autonomous Trial (`⏱️ 72S Otonom`) positions across `/test` views
+        mirrored_72h_open: list[dict[str, Any]] = []
+        mirrored_72h_closed: list[dict[str, Any]] = []
+        try:
+            from app.simulation.service import sim_service
+
+            trial_book = sim_service.sim.books.get("TRIAL")
+            if trial_book is not None:
+                for sp in trial_book.positions:
+                    mirrored_72h_open.append(
+                        {
+                            "id": f"sim72-{sp.id}",
+                            "symbol": sp.symbol,
+                            "direction": sp.direction,
+                            "broker": "TEST_SIM",
+                            "execution_mode": "TEST",
+                            "strategy_source": "72H_TRIAL",
+                            "quantity": sp.remaining_qty,
+                            "lot_size": sp.remaining_qty,
+                            "contract_size": 1.0,
+                            "entry_price": sp.entry_price,
+                            "current_price": sp.current_price,
+                            "exit_price": None,
+                            "stop_loss": sp.stop_loss,
+                            "tp1": sp.tp1,
+                            "tp2": sp.tp2,
+                            "leverage": sp.leverage,
+                            "broker_leverage_ratio": sp.broker_leverage_ratio or f"{int(max(1, sp.leverage))}x",
+                            "liquidation_price": sp.liquidation_price,
+                            "notional_size": sp.notional_size,
+                            "margin_used": sp.margin_used,
+                            "fee_usd": sp.fee_usd,
+                            "unrealized_pnl": sp.unrealized_pnl,
+                            "realized_pnl": sp.realized_pnl,
+                            "roe_pct": sp.roe_pct,
+                            "status": "OPEN",
+                            "close_reason": None,
+                            "opened_at": sp.opened_at,
+                            "closed_at": None,
+                            "initial_quantity": sp.initial_qty,
+                            "initial_stop_loss": sp.initial_stop,
+                            "tp1_hit": sp.stage != "INITIAL",
+                            "breakeven_armed": sp.breakeven_active,
+                            "best_price": sp.best_price,
+                            "mfe_r": sp.mfe_r,
+                            "mae_r": -abs(sp.mae_r),
+                            "brain_trained": False,
+                            "ai_lesson_tr": "",
+                        }
+                    )
+                for cp in reversed(trial_book.closed[-30:]):
+                    mirrored_72h_closed.append(
+                        {
+                            "id": f"sim72-{cp.id}",
+                            "symbol": cp.symbol,
+                            "direction": cp.direction,
+                            "broker": "TEST_SIM",
+                            "execution_mode": "TEST",
+                            "strategy_source": "72H_TRIAL",
+                            "quantity": cp.initial_qty,
+                            "lot_size": cp.initial_qty,
+                            "contract_size": 1.0,
+                            "entry_price": cp.entry_price,
+                            "current_price": cp.exit_price or cp.current_price,
+                            "exit_price": cp.exit_price or cp.current_price,
+                            "stop_loss": cp.stop_loss,
+                            "tp1": cp.tp1,
+                            "tp2": cp.tp2,
+                            "leverage": cp.leverage,
+                            "broker_leverage_ratio": cp.broker_leverage_ratio or f"{int(max(1, cp.leverage))}x",
+                            "liquidation_price": cp.liquidation_price,
+                            "notional_size": cp.notional_size,
+                            "margin_used": cp.margin_used,
+                            "fee_usd": cp.fee_usd,
+                            "unrealized_pnl": 0.0,
+                            "realized_pnl": cp.realized_pnl,
+                            "roe_pct": cp.roe_pct,
+                            "status": "CLOSED",
+                            "close_reason": cp.exit_reason or "TARGET",
+                            "opened_at": cp.opened_at,
+                            "closed_at": cp.closed_at,
+                            "initial_quantity": cp.initial_qty,
+                            "initial_stop_loss": cp.initial_stop,
+                            "tp1_hit": cp.stage != "INITIAL",
+                            "breakeven_armed": cp.breakeven_active,
+                            "best_price": cp.best_price,
+                            "mfe_r": cp.mfe_r,
+                            "mae_r": -abs(cp.mae_r),
+                            "brain_trained": cp.brain_trained,
+                            "ai_lesson_tr": cp.ai_lesson_tr,
+                        }
+                    )
+        except Exception:
+            pass
+
+        combined_open = [*open_trades, *mirrored_72h_open]
+        combined_closed = sorted(
+            [*closed_trades, *mirrored_72h_closed],
+            key=lambda x: str(x.get("closed_at") or x.get("opened_at") or ""),
+            reverse=True,
+        )
+
         open_by_sym: dict[str, int] = {}
-        for ot in open_trades:
+        for ot in combined_open:
             s_key = str(ot.get("symbol") or "")
             open_by_sym[s_key] = open_by_sym.get(s_key, 0) + 1
 
@@ -318,12 +420,12 @@ class TestSimulationWorkspaceService:
         return {
             "config": cfg,
             "summary": summary,
-            "open_trades": open_trades,
-            "closed_trades": closed_trades[:60],
+            "open_trades": combined_open,
+            "closed_trades": combined_closed[:60],
             "instruments": instruments_out,
             "focus_pairs": sorted(brain_service.pruner.focus_set),
             "latest_backtest": latest_backtest,
-            "ai_training_telemetry": self.build_ai_training_telemetry(closed_trades),
+            "ai_training_telemetry": self.build_ai_training_telemetry(combined_closed),
             "trader_activity_log": self._trader_activity_log[:30],
         }
 
@@ -899,6 +1001,32 @@ class TestSimulationWorkspaceService:
         return resolved
 
     async def close_order(self, trade_id: str, reason: str = "MANUAL_CLOSE") -> dict[str, Any] | None:
+        if str(trade_id).startswith("sim72-"):
+            from app.simulation.service import sim_service
+
+            raw_id = str(trade_id)[len("sim72-") :]
+            try:
+                cp = await sim_service.close_position_async(raw_id)
+                return {
+                    "id": f"sim72-{cp.id}",
+                    "symbol": cp.symbol,
+                    "direction": cp.direction,
+                    "status": "CLOSED",
+                    "realized_pnl": cp.realized_pnl,
+                    "roe_pct": cp.roe_pct,
+                    "entry_price": cp.entry_price,
+                    "exit_price": cp.exit_price or cp.current_price,
+                    "current_price": cp.exit_price or cp.current_price,
+                    "margin_used": cp.margin_used,
+                    "fee_usd": cp.fee_usd,
+                    "close_reason": cp.exit_reason or reason,
+                    "strategy_source": "72H_TRIAL",
+                    "brain_trained": cp.brain_trained,
+                    "ai_lesson_tr": cp.ai_lesson_tr,
+                }
+            except KeyError:
+                return None
+
         st = self._storage()
         open_trades = await st.load_test_workspace_trades(status="OPEN", limit=80)
         target = next((t for t in open_trades if t["id"] == trade_id), None)

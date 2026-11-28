@@ -16,7 +16,17 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import type { ElitePair, SimBookName, SimEvent, SimPosition, SimVerdict } from "@/lib/types";
+import type {
+  ElitePair,
+  SimBookName,
+  SimEvent,
+  SimPosition,
+  SimStateResponse,
+  SimVerdict,
+  TrialIntensityMode,
+} from "@/lib/types";
+import { api } from "@/lib/api";
+import { usdPerPriceUnitPerLot } from "@/lib/lots";
 import {
   fmtClock,
   fmtHold,
@@ -224,8 +234,11 @@ export function SimulationLabView() {
     simBusy,
     wsConnected,
     locale,
+    latestTicks,
     fetchSimState,
     fetchSignalSimReport,
+    applySimUpdate,
+    showToast,
     startTrial,
     pauseTrial,
     resetTrial,
@@ -241,6 +254,39 @@ export function SimulationLabView() {
   const [curveMode, setCurveMode] = useState<CurveMode>("SIGNAL_SIM");
   const [capitalInput, setCapitalInput] = useState<string>("100");
   const [positionFilter, setPositionFilter] = useState<"ALL" | SimBookName>("ALL");
+  const [evalNowBusy, setEvalNowBusy] = useState<boolean>(false);
+  const [modeBusy, setModeBusy] = useState<boolean>(false);
+
+  const handleSelectIntensityMode = async (nextMode: TrialIntensityMode) => {
+    setModeBusy(true);
+    try {
+      const nextState = await api.post<SimStateResponse>("/api/sim/trial/mode", {
+        intensity_mode: nextMode,
+      });
+      applySimUpdate(nextState);
+      showToast("72S otonom yoğunluk modu güncellendi", "ok");
+    } catch (err) {
+      showToast((err as Error).message, "err");
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
+  const handleEvaluateNow = async () => {
+    setEvalNowBusy(true);
+    try {
+      const nextState = await api.post<SimStateResponse>("/api/sim/trial/evaluate-now");
+      applySimUpdate(nextState);
+      showToast(
+        `Canlı tarama tamamlandı — Açık / Giriş: ${nextState.books.TRIAL.open_positions} / ${nextState.trial.total_entries}`,
+        "ok"
+      );
+    } catch (err) {
+      showToast((err as Error).message, "err");
+    } finally {
+      setEvalNowBusy(false);
+    }
+  };
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -274,7 +320,35 @@ export function SimulationLabView() {
     return Math.min(trial.duration_sec, trial.elapsed_sec + extra);
   }, [trial, nowMs, simReceivedAt]);
 
-  const openPositions = simState?.open_positions ?? [];
+  // Sub-second 250ms live tick interpolation on open 72H & Manual Sim positions
+  const openPositions: SimPosition[] = useMemo(() => {
+    const raw = simState?.open_positions ?? [];
+    return raw.map((p) => {
+      const tk = latestTicks[p.symbol];
+      if (!tk || tk.price <= 0 || tk.market_open === false || tk.status === "MARKET_CLOSED") {
+        return p;
+      }
+      const markPx =
+        (p.direction === "BUY" ? tk.bid || tk.price : tk.ask || tk.price) || tk.price;
+      const unitVal = usdPerPriceUnitPerLot(p.symbol, markPx);
+      const diff = p.direction === "BUY" ? markPx - p.entry_price : p.entry_price - markPx;
+      const gross = diff * unitVal * p.remaining_qty;
+      const feeRate = p.asset_class === "CRYPTO" ? 0.0008 : 0.00035;
+      const remFrac = Math.min(1, p.remaining_qty / Math.max(p.initial_qty, 1e-12));
+      const estFee = (p.notional_size || (p.margin_used ?? 20) * Math.max(1, p.leverage ?? 1)) * feeRate * remFrac;
+      const netUnreal = Number((gross - estFee).toFixed(2));
+      const totalPnl = p.realized_pnl + netUnreal;
+      const roe = Number(((totalPnl / Math.max(p.margin_used || 1, 0.05)) * 100).toFixed(2));
+      const rMult = Number((totalPnl / Math.max(p.initial_risk_usd || 0.05, 0.05)).toFixed(2));
+      return {
+        ...p,
+        current_price: Number(markPx.toFixed(p.decimals)),
+        unrealized_pnl: netUnreal,
+        roe_pct: roe,
+        r_multiple: rMult,
+      };
+    });
+  }, [latestTicks, simState?.open_positions]);
   const manualOpenSymbols = useMemo(
     () => new Set(openPositions.filter((p) => p.book === "MANUAL").map((p) => p.symbol)),
     [openPositions]
@@ -296,8 +370,51 @@ export function SimulationLabView() {
   const duration = trial.duration_sec;
   const remaining = Math.max(0, duration - elapsed);
   const progress = Math.min(100, (elapsed / duration) * 100);
-  const trialBook = simState.books.TRIAL;
-  const manualBook = simState.books.MANUAL;
+  const rawTrialBook = simState.books.TRIAL;
+  const rawManualBook = simState.books.MANUAL;
+
+  // Live 250ms interpolated Deneme Varlığı ($100.xx), Getiri (%) & Maks. Düşüş (%)
+  const liveTrialUnreal = openPositions
+    .filter((p) => p.book === "TRIAL")
+    .reduce((acc, p) => acc + p.unrealized_pnl, 0);
+  const liveTrialEquity = Number((rawTrialBook.balance + liveTrialUnreal).toFixed(2));
+  const liveTrialReturnPct = Number(
+    (((liveTrialEquity - rawTrialBook.starting_equity) / Math.max(rawTrialBook.starting_equity, 1e-9)) * 100).toFixed(2)
+  );
+  const liveTrialDdPct = Math.max(
+    rawTrialBook.max_drawdown_pct,
+    liveTrialEquity < rawTrialBook.starting_equity
+      ? Number(
+          (
+            ((rawTrialBook.starting_equity - liveTrialEquity) / Math.max(rawTrialBook.starting_equity, 1e-9)) *
+            100
+          ).toFixed(2)
+        )
+      : 0
+  );
+  const trialBook = {
+    ...rawTrialBook,
+    unrealized_pnl: Number(liveTrialUnreal.toFixed(2)),
+    equity: liveTrialEquity,
+    return_pct: liveTrialReturnPct,
+    max_drawdown_pct: liveTrialDdPct,
+  };
+
+  const liveManualUnreal = openPositions
+    .filter((p) => p.book === "MANUAL")
+    .reduce((acc, p) => acc + p.unrealized_pnl, 0);
+  const liveManualEquity = Number((rawManualBook.balance + liveManualUnreal).toFixed(2));
+  const manualBook = {
+    ...rawManualBook,
+    unrealized_pnl: Number(liveManualUnreal.toFixed(2)),
+    equity: liveManualEquity,
+    return_pct: Number(
+      (((liveManualEquity - rawManualBook.starting_equity) / Math.max(rawManualBook.starting_equity, 1e-9)) * 100).toFixed(2)
+    ),
+  };
+
+  const activeIntensityMode: TrialIntensityMode = trial.intensity_mode || "ACTIVE_AI_TRAIN";
+  const scanTel = simState.scan_telemetry;
 
   // 3-Mode Equity Curve Resolution
   const sigVe = signalSimReport?.virtual_equity;
@@ -412,8 +529,8 @@ export function SimulationLabView() {
               </h2>
               <p className="text-[11px] text-muted">
                 {isTr
-                  ? `İlk 10 kurumsal elit pariteye kilitlenir ve ${fmtUsd(trialBook.starting_equity)} sanal sermayeyle işlem yapar.`
-                  : `Locks onto the Top 10 elite pairs and trades them on ${fmtUsd(trialBook.starting_equity)} simulated capital.`}
+                  ? "Açık piyasalarda $100.00 sanal sermayeyle 7/24 otonom işlem açar ve her işlemle AI Beynini canlı eğitir."
+                  : "Trades 24/7 on open markets with $100.00 simulated capital and trains the AI Brain on every closed trade."}
               </p>
             </div>
             <span
@@ -434,6 +551,35 @@ export function SimulationLabView() {
             </span>
           </div>
 
+          {/* 3-Mode Dual-Regime Intensity Selector */}
+          <div
+            data-testid="sim-72h-mode-selector"
+            className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-canvas border border-hairline text-[10px]"
+          >
+            {(
+              [
+                ["ACTIVE_AI_TRAIN", "⚡ Aktif AI Eğitim", "Trend + Yatay Scalp"],
+                ["BALANCED", "⚖️ Dengeli", "Skor ≥62 · 1.55R"],
+                ["SNIPER", "🎯 Keskin", "Elit Trend ≥70"],
+              ] as [TrialIntensityMode, string, string][]
+            ).map(([mId, mTitle, mSub]) => (
+              <button
+                key={mId}
+                type="button"
+                disabled={modeBusy}
+                onClick={() => void handleSelectIntensityMode(mId)}
+                className={`py-1.5 px-1.5 rounded flex flex-col items-center leading-tight border transition-colors ${
+                  activeIntensityMode === mId
+                    ? "bg-elevated border-gold/60 text-gold font-bold"
+                    : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                <span className="truncate max-w-full">{mTitle}</span>
+                <span className="text-[8.5px] font-mono opacity-80 truncate max-w-full">{mSub}</span>
+              </button>
+            ))}
+          </div>
+
           <div>
             <div className="flex items-end justify-between gap-2">
               <div>
@@ -449,6 +595,41 @@ export function SimulationLabView() {
             </div>
             <div className="mt-2 h-1.5 rounded bg-canvas overflow-hidden">
               <div className="h-full bg-gold transition-all duration-700 motion-reduce:transition-none" style={{ width: `${progress}%` }} />
+            </div>
+          </div>
+
+          {/* LIVE SCANNER HEARTBEAT BAR (`📡 Canlı Otonom Tarama Durumu`) */}
+          <div
+            data-testid="sim-72h-live-scan-bar"
+            className="p-2.5 rounded-lg bg-canvas border border-long/35 space-y-1 text-[10.5px] font-mono"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-sans font-semibold text-long inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-long animate-pulse motion-reduce:animate-none" />
+                <span>📡 Tarama #{scanTel?.scan_seq ?? trial.scan_seq ?? 0} (Canlı)</span>
+              </span>
+              <span className="text-ink">
+                Açık Piyasa:{" "}
+                <strong className="text-gold">
+                  {scanTel?.open_markets_count ?? simState.data_mode?.live_symbols.length ?? 6}/
+                  {scanTel?.total_markets_count ?? 17}
+                </strong>
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-sans font-semibold text-[9.5px]">
+                🧬 Eğitilen AI Dersi: +{scanTel?.lessons_from_72h ?? trial.lessons_from_72h ?? 0}
+              </span>
+            </div>
+            {scanTel?.top_symbol && (
+              <div className="text-muted font-sans">
+                En Güçlü Aday:{" "}
+                <strong className="font-mono text-ink">
+                  {scanTel.top_symbol} ({scanTel.top_direction} Skor %{scanTel.top_score} · R:R 1:
+                  {scanTel.top_rr.toFixed(2)})
+                </strong>
+              </div>
+            )}
+            <div className="text-ink/90 font-sans truncate">
+              Son Aksiyon: <span className="text-gold">{scanTel?.last_action_tr || trial.last_action_tr || "Açık piyasalar izleniyor"}</span>
             </div>
           </div>
 
@@ -524,6 +705,16 @@ export function SimulationLabView() {
                 {isTr ? "Denemeyi Duraklat" : "Pause trial"}
               </button>
             )}
+            <button
+              type="button"
+              data-testid="sim-72h-evaluate-now-btn"
+              onClick={() => void handleEvaluateNow()}
+              disabled={evalNowBusy || simBusy === "trial"}
+              className="h-9 px-3 rounded bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{evalNowBusy ? "Değerlendiriliyor…" : "⚡ Şimdi En Güçlü Adayı Değerlendir"}</span>
+            </button>
             <button
               data-ai-target="sim-trial-reset-btn"
               onClick={confirmReset}
@@ -772,7 +963,15 @@ export function SimulationLabView() {
                               <LeverageBadge leverage={p.leverage} brokerRatio={p.broker_leverage_ratio} locale={locale} />
                             </div>
                             <div className="text-[10px] text-muted font-sans flex flex-wrap items-center gap-1.5">
-                              <span>{p.book === "TRIAL" ? "72S" : isTr ? "Manuel" : "Manual"}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-semibold ${
+                                  p.book === "TRIAL"
+                                    ? "bg-gold/15 border border-gold/45 text-gold"
+                                    : "bg-elevated text-muted"
+                                }`}
+                              >
+                                {p.book === "TRIAL" ? "⏱️ 72S Otonom" : isTr ? "👤 Manuel" : "Manual"}
+                              </span>
                               <span>· {fmtHold(hold, locale)}</span>
                               <span className={`px-1.5 py-0.5 rounded ${p.stage === "INITIAL" ? "bg-elevated text-muted" : "bg-long/15 text-long"}`}>
                                 {stageText[p.stage]}
@@ -852,8 +1051,17 @@ export function SimulationLabView() {
                                 {p.direction === "BUY" ? (isTr ? "AL" : "L") : isTr ? "SAT" : "S"}
                               </span>
                             </div>
-                            <div className="text-[10px] text-muted font-sans">
-                              {p.book === "TRIAL" ? "72S" : isTr ? "Manuel" : "Manual"} · {fmtHold(hold, locale)} · risk %{p.risk_pct}
+                            <div className="text-[10px] text-muted font-sans flex flex-wrap items-center gap-1 mt-0.5">
+                              <span
+                                className={`px-1.5 py-0.2 rounded font-semibold ${
+                                  p.book === "TRIAL"
+                                    ? "bg-gold/15 border border-gold/45 text-gold"
+                                    : "bg-elevated text-muted"
+                                }`}
+                              >
+                                {p.book === "TRIAL" ? "⏱️ 72S Otonom" : isTr ? "👤 Manuel" : "Manual"}
+                              </span>
+                              <span>· {fmtHold(hold, locale)} · risk %{p.risk_pct}</span>
                             </div>
                           </td>
                           <td className="py-2 px-2">
@@ -931,6 +1139,67 @@ export function SimulationLabView() {
           </div>
         </section>
       </div>
+
+      {/* Closed 72H & Sim Trades with Closed-Loop Brain v8 Lesson Badges */}
+      {(simState.recent_closed?.length ?? 0) > 0 && (
+        <section
+          data-testid="sim-recent-closed-lessons"
+          className="rounded bg-panel border border-hairline overflow-hidden"
+        >
+          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                🧬 Kapanan 72S &amp; Simülasyon İşlemleri (Canlı AI Öz-Eğitim Kayıtları)
+              </h2>
+              <p className="text-[11px] text-muted">
+                Kapanan her 72S otonom ve manuel test işlemi 13 özellikli giriş vektörüyle doğrudan Kurumsal Beyin v8&apos;e işlenir.
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/45 text-[10.5px] font-mono text-emerald-300">
+              {simState.recent_closed.length} Kapanan İşlem
+            </span>
+          </div>
+          <div className="divide-y divide-hairline/50 max-h-72 overflow-y-auto p-3 space-y-2">
+            {simState.recent_closed.slice(0, 15).map((cp) => (
+              <div
+                key={cp.id}
+                className="p-2.5 rounded-lg bg-canvas border border-hairline/80 space-y-1 text-xs font-mono tabular-nums"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-ink">{cp.symbol}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-sans font-semibold border ${
+                        cp.book === "TRIAL"
+                          ? "bg-gold/15 border-gold/45 text-gold"
+                          : "bg-elevated border-hairline text-muted"
+                      }`}
+                    >
+                      {cp.book === "TRIAL" ? "⏱️ 72S Otonom" : "👤 Manuel"}
+                    </span>
+                    <span className={cp.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                      {cp.direction}
+                    </span>
+                    <span className="text-muted">
+                      {fmtPx(cp.entry_price, cp.decimals)} → {fmtPx(cp.exit_price ?? cp.current_price, cp.decimals)}
+                    </span>
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/45 text-[9.5px] font-sans font-semibold text-emerald-300">
+                      🧬 Beyne İşlendi
+                    </span>
+                  </div>
+                  <span className={`font-bold ${pnlClass(cp.realized_pnl)}`}>
+                    {fmtUsd(cp.realized_pnl, true)} ({cp.r_multiple >= 0 ? "+" : ""}
+                    {cp.r_multiple.toFixed(2)}R)
+                  </span>
+                </div>
+                {cp.ai_lesson_tr && (
+                  <div className="font-sans text-[10.5px] text-emerald-200/95">{cp.ai_lesson_tr}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Precision exit log */}
       <section className="rounded bg-panel border border-hairline overflow-hidden">

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 BookName = Literal["MANUAL", "TRIAL"]
 NewsLabel = Literal["STRONG_TAILWIND", "TAILWIND", "NEUTRAL", "UNCERTAIN", "CONTRADICTION"]
 TrialStatus = Literal["IDLE", "RUNNING", "PAUSED", "COMPLETED"]
+TrialIntensityMode = Literal["ACTIVE_AI_TRAIN", "BALANCED", "SNIPER"]
 PositionStage = Literal["INITIAL", "TP1_SCALED", "TP2_TRAILING", "EXTENDED"]
 EventKind = Literal[
     "ENTRY",
@@ -118,6 +119,11 @@ class SimPosition(BaseModel):
     mfe_r: float = 0.0
     mae_r: float = 0.0
     entry_snapshot_json: str = "{}"
+    regime_mode: str = "TREND"
+    fee_usd: float = 0.0
+    brain_trained: bool = False
+    ai_lesson_tr: str = ""
+    lesson_id: str = ""
 
 
 class EquityPoint(BaseModel):
@@ -175,8 +181,23 @@ class ElitePair(BaseModel):
     nearest_direction: str = "BUY"
 
 
+class TrialScanTelemetry(BaseModel):
+    scan_seq: int = 0
+    open_markets_count: int = 0
+    total_markets_count: int = 17
+    top_symbol: str = ""
+    top_direction: str = "BUY"
+    top_score: int = 0
+    top_rr: float = 0.0
+    top_regime: str = "TREND"
+    last_action_tr: str = "72S otonom tarayıcı açık piyasaları izliyor"
+    lessons_from_72h: int = 0
+    last_scan_ts_ms: int = 0
+
+
 class TrialState(BaseModel):
     status: TrialStatus = "IDLE"
+    intensity_mode: TrialIntensityMode = "ACTIVE_AI_TRAIN"
     duration_sec: int = 72 * 3600
     accumulated_sec: float = 0.0
     resumed_ts: Optional[float] = None
@@ -186,10 +207,14 @@ class TrialState(BaseModel):
     standby_pairs: list[ElitePair] = Field(default_factory=list)
     last_selection_ts: float = 0.0
     total_entries: int = 0
+    scan_seq: int = 0
+    lessons_from_72h: int = 0
+    last_action_tr: str = ""
 
 
 class TrialStatusView(BaseModel):
     status: TrialStatus
+    intensity_mode: TrialIntensityMode = "ACTIVE_AI_TRAIN"
     duration_sec: int
     elapsed_sec: float
     remaining_sec: float
@@ -199,6 +224,9 @@ class TrialStatusView(BaseModel):
     elite_count: int
     total_entries: int
     last_selection_at: Optional[str] = None
+    scan_seq: int = 0
+    lessons_from_72h: int = 0
+    last_action_tr: str = ""
 
 
 class PairScore(BaseModel):
@@ -318,6 +346,11 @@ class SimStateResponse(BaseModel):
     recent_closed: list[SimPosition] = Field(default_factory=list)
     data_mode: Optional[DataMode] = None
     universe_counts: dict[str, int] = Field(default_factory=dict)
+    scan_telemetry: Optional[TrialScanTelemetry] = None
+
+
+class SetTrialModeRequest(BaseModel):
+    intensity_mode: TrialIntensityMode = "ACTIVE_AI_TRAIN"
 
 
 class QuickEnterRequest(BaseModel):

@@ -93,7 +93,7 @@ from app.api.test_workspace import router as test_workspace_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
-from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest
+from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest, SetTrialModeRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
 from app.veteran.service import background_veteran_loop, veteran_service
@@ -397,6 +397,7 @@ async def api_scan_alpha_now(request: Request, locale: str | None = Query(None))
 
 
 @app.get("/api/sim/state")
+@app.get("/api/simulation/state")
 async def api_sim_state(request: Request, locale: str | None = Query(None)) -> dict[str, Any]:
     loc = resolve_locale(request, locale)
     return localize_sim_state(sim_service.build_state(full=True), loc)
@@ -405,6 +406,18 @@ async def api_sim_state(request: Request, locale: str | None = Query(None)) -> d
 @app.post("/api/sim/trial/start")
 async def api_sim_trial_start(request: Request) -> dict[str, Any]:
     await sim_service.start_trial()
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
+
+
+@app.post("/api/sim/trial/mode")
+async def api_sim_trial_mode(body: SetTrialModeRequest, request: Request) -> dict[str, Any]:
+    await sim_service.set_trial_mode(body.intensity_mode)
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
+
+
+@app.post("/api/sim/trial/evaluate-now")
+async def api_sim_trial_evaluate_now(request: Request) -> dict[str, Any]:
+    await sim_service.evaluate_trial_now()
     return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
 
 

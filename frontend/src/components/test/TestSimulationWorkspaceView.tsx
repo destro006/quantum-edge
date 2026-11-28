@@ -547,6 +547,7 @@ export function TestSimulationWorkspaceView() {
           }
           if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
             const incomingTicks = msg.data.ticks;
+            useTerminalStore.getState().applyTicksDelta({ ticks: incomingTicks, latencyMs: 5 });
             setLiveTicks((prev) => {
               const next = msg.type === "ticks_delta" ? { ...prev } : {};
               const flashes: Record<string, "up" | "down"> = {};
@@ -2202,7 +2203,9 @@ export function TestSimulationWorkspaceView() {
               posTick?.market_open !== undefined
                 ? posTick.market_open && posStatus !== "MARKET_CLOSED"
                 : posInst?.market_open !== false && posStatus !== "MARKET_CLOSED";
+            const is72hSource = t.strategy_source === "72H_TRIAL";
             const isAiSource =
+              is72hSource ||
               t.strategy_source === "AI_TRADER" ||
               t.strategy_source === "AUTO_PRO" ||
               t.strategy_source === "AUTO_PERSONAL";
@@ -2253,12 +2256,14 @@ export function TestSimulationWorkspaceView() {
                     </button>
                     <span
                       className={`px-1.5 py-0.2 rounded text-[9.5px] font-sans font-bold border ${
-                        isAiSource
-                          ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
-                          : "bg-amber-500/15 border-amber-400/45 text-amber-200"
+                        is72hSource
+                          ? "bg-gold/15 border-gold/55 text-gold"
+                          : isAiSource
+                            ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
+                            : "bg-amber-500/15 border-amber-400/45 text-amber-200"
                       }`}
                     >
-                      {isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
+                      {is72hSource ? "⏱️ 72S Otonom" : isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
                     </span>
                     <span
                       className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
@@ -2385,7 +2390,9 @@ export function TestSimulationWorkspaceView() {
         {closedRows.map((t) => {
           const badge = formatCloseReasonBadge(t.close_reason);
           const exitPx = t.exit_price ?? t.current_price;
+          const is72hClosed = t.strategy_source === "72H_TRIAL";
           const isAiSource =
+            is72hClosed ||
             t.strategy_source === "AI_TRADER" ||
             t.strategy_source === "AUTO_PRO" ||
             t.strategy_source === "AUTO_PERSONAL";
@@ -2407,12 +2414,14 @@ export function TestSimulationWorkspaceView() {
                   <span className="font-bold text-ink">{t.symbol}</span>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[9.5px] font-sans font-bold border ${
-                      isAiSource
-                        ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
-                        : "bg-amber-500/15 border-amber-400/45 text-amber-200"
+                      is72hClosed
+                        ? "bg-gold/15 border-gold/55 text-gold"
+                        : isAiSource
+                          ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
+                          : "bg-amber-500/15 border-amber-400/45 text-amber-200"
                     }`}
                   >
-                    {isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
+                    {is72hClosed ? "⏱️ 72S Otonom" : isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
                   </span>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${

@@ -544,6 +544,29 @@ export interface SimPosition {
   notional_size?: number;
   liquidation_price?: number;
   roe_pct?: number;
+  mfe_r?: number;
+  mae_r?: number;
+  regime_mode?: string;
+  fee_usd?: number;
+  brain_trained?: boolean;
+  ai_lesson_tr?: string;
+  lesson_id?: string;
+}
+
+export type TrialIntensityMode = "ACTIVE_AI_TRAIN" | "BALANCED" | "SNIPER";
+
+export interface TrialScanTelemetry {
+  scan_seq: number;
+  open_markets_count: number;
+  total_markets_count: number;
+  top_symbol: string;
+  top_direction: string;
+  top_score: number;
+  top_rr: number;
+  top_regime: string;
+  last_action_tr: string;
+  lessons_from_72h: number;
+  last_scan_ts_ms: number;
 }
 
 export interface EquityPoint {
@@ -593,6 +616,7 @@ export interface ElitePair {
 
 export interface TrialStatusView {
   status: TrialStatus;
+  intensity_mode?: TrialIntensityMode;
   duration_sec: number;
   elapsed_sec: number;
   remaining_sec: number;
@@ -602,6 +626,9 @@ export interface TrialStatusView {
   elite_count: number;
   total_entries: number;
   last_selection_at?: string | null;
+  scan_seq?: number;
+  lessons_from_72h?: number;
+  last_action_tr?: string;
 }
 
 export interface PairScore {
@@ -737,6 +764,7 @@ export interface SimStateResponse {
     open_waiting_count: number;
     closed_count: number;
   };
+  scan_telemetry?: TrialScanTelemetry | null;
 }
 
 export type SimLiveUpdate = Partial<SimStateResponse> &

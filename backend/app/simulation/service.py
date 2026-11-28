@@ -418,6 +418,7 @@ class SimulationService:
             equity_curves=self._live_curves(now),
             data_mode=self.data_mode(),
             universe_counts=universe_counts,
+            scan_telemetry=self.trial.build_scan_telemetry(),
         )
         if not full:
             return state.model_dump(exclude=LIVE_EXCLUDE)
@@ -522,8 +523,12 @@ class SimulationService:
 
     async def close_position_async(self, position_id: str) -> SimPosition:
         pos = self.close_position(position_id)
+        trained_72h = await self.sim.flush_closed_training_queue()
+        if trained_72h > 0:
+            self.trial.state.lessons_from_72h += trained_72h
         await self.save()
         await self.broadcast_live()
+        await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_close"})
         return pos
 
     def reset_manual(self) -> None:
@@ -534,15 +539,38 @@ class SimulationService:
         await self.save()
         await self.broadcast_live()
 
+    async def set_trial_mode(self, intensity_mode: str) -> None:
+        self.trial.set_intensity_mode(intensity_mode)  # type: ignore[arg-type]
+        if self.trial.state.status == "RUNNING":
+            opened = await self.trial.run_entries(time.time())
+            if opened > 0:
+                await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_entry"})
+        await self.save()
+        await self.broadcast_live()
+
+    async def evaluate_trial_now(self) -> int:
+        now = time.time()
+        if self.trial.state.status != "RUNNING":
+            self.trial.start(now)
+        await self.trial.refresh_selection(now)
+        opened = await self.trial.run_entries(now, force_evaluate=True)
+        await self.save()
+        await self.broadcast_live()
+        if opened > 0:
+            await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_eval_now"})
+        return opened
+
     async def start_trial(self) -> None:
         now = time.time()
         was_paused = self.trial.state.status == "PAUSED"
         self.trial.start(now)
         if not was_paused:
             await self.trial.refresh_selection(now)
-        await self.trial.run_entries(now)
+        opened = await self.trial.run_entries(now)
         await self.save()
         await self.broadcast_live()
+        if opened > 0:
+            await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_start"})
 
     async def pause_trial(self) -> None:
         self.trial.pause(time.time())
@@ -553,6 +581,7 @@ class SimulationService:
         self.trial.reset()
         await self.save()
         await self.broadcast_live()
+        await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_reset"})
 
     # ------------------------------------------------------------------ loop helpers
     async def refresh_news(self) -> None:
@@ -567,7 +596,7 @@ sim_service = SimulationService()
 
 async def background_sim_loop() -> None:
     await asyncio.sleep(2.0)
-    last_ctx = last_news = last_sel = last_ws = last_sig_ws = last_save = 0.0
+    last_ctx = last_news = last_sel = last_entry_scan = last_ws = last_sig_ws = last_save = 0.0
     while True:
         try:
             now = time.time()
@@ -577,20 +606,29 @@ async def background_sim_loop() -> None:
             if now - last_news >= 10.0:
                 last_news = now
                 await sim_service.refresh_news()
-            if now - last_sel >= 25.0:
+            if now - last_sel >= 18.0:
                 last_sel = now
                 await sim_service.trial.refresh_selection(now)
-                await sim_service.trial.run_entries(now)
 
-            prices = sim_service.latest_prices()
-            sim_service.sim.on_tick(prices, now)
-            if sim_service.sim.pending_lessons:
-                from app.brain.meta_learner import brain_service
+            # Evaluate 72H autonomous entries every 3 seconds when RUNNING (zero 0/0 deadlock!)
+            if sim_service.trial.state.status == "RUNNING" and (now - last_entry_scan) >= 3.0:
+                last_entry_scan = now
+                opened_n = await sim_service.trial.run_entries(now)
+                if opened_n > 0:
+                    await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_loop"})
 
-                while sim_service.sim.pending_lessons:
-                    lsn = sim_service.sim.pending_lessons.pop(0)
-                    await brain_service.record_closed_trade_lesson(lsn)
-            sim_service.trial.tick(now, prices)
+            open_live_prices = {
+                s: p
+                for s, p in sim_service.latest_prices().items()
+                if market_feed.effective_schedule(s).market_open and market_feed.quote_status(s)[0] != "MARKET_CLOSED"
+            }
+            sim_service.sim.on_tick(open_live_prices, now)
+            sim_service.trial.tick(now, open_live_prices)
+            trained_72h = await sim_service.sim.flush_closed_training_queue()
+            if trained_72h > 0:
+                sim_service.trial.state.lessons_from_72h += trained_72h
+                await ws_hub.broadcast("test_workspace_update", {"source": "sim_72h_trained"})
+
             sim_service.sim.sample_equity("MANUAL", now)
             if sim_service.trial.state.status == "RUNNING":
                 sim_service.sim.sample_equity("TRIAL", now)

@@ -61,7 +61,7 @@ class HistoricalCandleVault:
 
     def __init__(self, db_path: str | None = None) -> None:
         self._explicit_db_path = db_path
-        self._initialized = False
+        self._initialized_path: str | None = None
         self._last_full_sync_ts: float = 0.0
         self._cached_summary: dict[str, Any] | None = None
 
@@ -73,6 +73,7 @@ class HistoricalCandleVault:
 
     def _connect(self) -> sqlite3.Connection:
         p = Path(self.db_path)
+        was_missing = not p.exists()
         p.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(p), timeout=10.0)
         conn.row_factory = sqlite3.Row
@@ -80,10 +81,10 @@ class HistoricalCandleVault:
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA busy_timeout=10000;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        if not self._initialized:
+        if was_missing or self._initialized_path != str(p):
             conn.executescript(VAULT_DDL)
             conn.commit()
-            self._initialized = True
+            self._initialized_path = str(p)
         return conn
 
     def store_bars_sync(self, symbol: str, timeframe: str, bars: list[dict[str, Any]], source: str) -> int:

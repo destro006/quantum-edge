@@ -73,6 +73,12 @@ class SimulationEngine:
         self.contexts: dict[str, MarketContext] = {}
         self.news_cache: dict[tuple[str, str], NewsSyncDecision] = {}
         self.pending_lessons: list[dict] = []
+        self.pending_closed_positions: list[tuple[str, SimPosition]] = []
+
+    @staticmethod
+    def _estimate_fee_usd(spec: InstrumentSpec, notional_usd: float, fraction: float = 1.0) -> float:
+        rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00035
+        return round(max(0.0, float(notional_usd) * rate * max(0.0, min(1.0, fraction))), 4)
 
     @staticmethod
     def _make_seeded_book(book_name: str, starting_equity: float = 100.0) -> SimBook:
@@ -267,6 +273,7 @@ class SimulationEngine:
         entry_snapshot_json: str | None = None,
         budget_usd: float | None = None,
         lot_size: float | None = None,
+        regime_mode: str = "TREND",
     ) -> SimPosition:
         book = self.books[book_name]
         if direction not in ("BUY", "SELL"):
@@ -344,6 +351,9 @@ class SimulationEngine:
                 confidence=confidence,
                 engine_key=spec.engine_key,
             )
+        est_full_fee = self._estimate_fee_usd(spec, float(tel.notional_size), 1.0)
+        init_unreal = round(-est_full_fee, 2)
+        init_roe = compute_roe_pct(init_unreal, tel.margin_used)
         pos = SimPosition(
             id=uuid.uuid4().hex[:12],
             book=book_name,  # type: ignore[arg-type]
@@ -363,13 +373,14 @@ class SimulationEngine:
             tp2=new_tps[1],
             tp3=new_tps[2],
             risk_per_unit=sl_dist,
-            initial_risk_usd=abs(self._pnl(spec.symbol, direction, qty, price, new_stop)),
+            initial_risk_usd=max(0.05, abs(self._pnl(spec.symbol, direction, qty, price, new_stop)) + est_full_fee),
             risk_pct=risk_pct,
             atr=ctx.atr,
             confidence=confidence,
             alpha_score=alpha_score,
             tp_extension=news.allow_tp_extension,
             best_price=price,
+            unrealized_pnl=init_unreal,
             news_weight_entry=news.news_weight,
             news_label_entry=news.impact_label,
             news_weight_current=news.news_weight,
@@ -383,10 +394,12 @@ class SimulationEngine:
             margin_used=tel.margin_used,
             notional_size=tel.notional_size,
             liquidation_price=tel.liquidation_price,
-            roe_pct=tel.roe_pct,
+            roe_pct=init_roe,
             mfe_r=0.0,
             mae_r=0.0,
             entry_snapshot_json=snap_json,
+            regime_mode=regime_mode,
+            fee_usd=0.0,
         )
         book.positions.append(pos)
         book.total_entries += 1
@@ -411,7 +424,11 @@ class SimulationEngine:
         qty = min(pos.remaining_qty, pos.initial_qty * fraction)
         if qty <= 0:
             return 0.0
-        pnl = self._pnl(pos.symbol, pos.direction, qty, pos.entry_price, price)
+        spec = get_instrument(pos.symbol)
+        gross = self._pnl(pos.symbol, pos.direction, qty, pos.entry_price, price)
+        fee_part = self._estimate_fee_usd(spec, pos.notional_size or (pos.margin_used * max(1.0, pos.leverage)), fraction)
+        pnl = round(gross - fee_part, 4)
+        pos.fee_usd = round(pos.fee_usd + fee_part, 4)
         pos.remaining_qty = max(0.0, pos.remaining_qty - qty)
         pos.realized_pnl = round(pos.realized_pnl + pnl, 2)
         book.balance = round(book.balance + pnl, 2)
@@ -438,7 +455,16 @@ class SimulationEngine:
         if pos.status == "CLOSED":
             return
         qty = pos.remaining_qty
-        pnl = self._pnl(pos.symbol, pos.direction, qty, pos.entry_price, price) if qty > 0 else 0.0
+        spec = get_instrument(pos.symbol)
+        rem_frac = min(1.0, qty / max(pos.initial_qty, 1e-12)) if qty > 0 else 0.0
+        gross = self._pnl(pos.symbol, pos.direction, qty, pos.entry_price, price) if qty > 0 else 0.0
+        fee_part = (
+            self._estimate_fee_usd(spec, pos.notional_size or (pos.margin_used * max(1.0, pos.leverage)), rem_frac)
+            if qty > 0
+            else 0.0
+        )
+        pnl = gross - fee_part
+        pos.fee_usd = round(pos.fee_usd + fee_part, 4)
 
         # News-protected profit: value preserved versus the stop that would otherwise have applied
         protected = 0.0
@@ -475,44 +501,7 @@ class SimulationEngine:
         if len(book.closed) > MAX_CLOSED:
             book.closed = book.closed[-MAX_CLOSED:]
 
-        from app.brain.signal_learner import unpack_entry_snapshot
-
-        snap = unpack_entry_snapshot(
-            pos.entry_snapshot_json,
-            fallback_symbol=pos.symbol,
-            fallback_style="INTRADAY",
-            fallback_regime="LOW_VOL",
-        )
-        self.pending_lessons.append(
-            {
-                "id": f"sim-{pos.id}",
-                "symbol": pos.symbol,
-                "style": snap["style"],
-                "regime": snap["regime"],
-                "direction": pos.direction,
-                "leverage": pos.leverage,
-                "pnl_r": pos.r_multiple,
-                "pnl_pct": round(pos.r_multiple * pos.risk_pct, 3),
-                "roe_pct": pos.roe_pct,
-                "mfe_r": round(pos.mfe_r, 3),
-                "mae_r": round(pos.mae_r, 3),
-                "atr_ratio": float(snap["atr_ratio"]),
-                "adx": float(snap["adx"]),
-                "chop": float(snap["chop"]),
-                "ewo": float(snap["ewo"]),
-                "rsi4": float(snap["rsi4"]),
-                "vwap_dist": float(snap["vwap_dist"]),
-                "relative_vol": float(snap["relative_vol"]),
-                "spread_ratio": float(snap["spread_ratio"]),
-                "news_sentiment": float(snap.get("news_sentiment", pos.news_weight_entry)),
-                "utc_hour": int(snap["utc_hour"]),
-                "htf_alignment": float(snap["htf_alignment"]),
-                "outcome": 1 if pos.realized_pnl > 0 else 0,
-                "source": f"SIM_{book.name}",
-                "trade_source": "SHADOW_LIVE",
-                "created_at": pos.closed_at or _iso(),
-            }
-        )
+        self.pending_closed_positions.append((book.name, pos))
 
         reason_labels_tr = {
             "TRAILING_STOP": "İz Süren Stop",
@@ -702,11 +691,75 @@ class SimulationEngine:
                 self.close_position(book, pos, price, "TP3_TARGET", "TARGET")
                 return
 
-        pos.unrealized_pnl = (
-            self._pnl(pos.symbol, pos.direction, pos.remaining_qty, pos.entry_price, price) if pos.remaining_qty > 0 else 0.0
-        )
+        if pos.remaining_qty > 0:
+            spec = get_instrument(pos.symbol)
+            rem_frac = min(1.0, pos.remaining_qty / max(pos.initial_qty, 1e-12))
+            gross_u = self._pnl(pos.symbol, pos.direction, pos.remaining_qty, pos.entry_price, price)
+            fee_u = self._estimate_fee_usd(spec, pos.notional_size or (pos.margin_used * max(1.0, pos.leverage)), rem_frac)
+            pos.unrealized_pnl = round(gross_u - fee_u, 2)
+        else:
+            pos.unrealized_pnl = 0.0
         pos.r_multiple = round((pos.realized_pnl + pos.unrealized_pnl) / max(pos.initial_risk_usd, 1e-9), 2)
         pos.roe_pct = compute_roe_pct(pos.realized_pnl + pos.unrealized_pnl, pos.margin_used)
+
+    async def flush_closed_training_queue(self) -> int:
+        """Feed 100% of closed 72H & Manual Sim trades into Closed-Loop Brain v8 ML + Bandit + Calibration."""
+        if not self.pending_closed_positions:
+            return 0
+        from app.brain.meta_learner import brain_service
+        from app.brain.signal_learner import unpack_entry_snapshot
+
+        trained_n = 0
+        while self.pending_closed_positions:
+            book_name, pos = self.pending_closed_positions.pop(0)
+            if pos.brain_trained:
+                continue
+            snap = unpack_entry_snapshot(
+                pos.entry_snapshot_json,
+                fallback_symbol=pos.symbol,
+                fallback_style="SCALP" if pos.regime_mode == "RANGE_SCALP" else "INTRADAY",
+                fallback_regime="LOW_VOL" if pos.regime_mode == "RANGE_SCALP" else "STRONG_TREND",
+            )
+            entry_ctx = {
+                **snap,
+                "confluence_score": float(max(pos.confidence, pos.alpha_score, 58)),
+                "rr_ratio": round(abs(pos.tp2 - pos.entry_price) / max(pos.risk_per_unit, 1e-9), 2),
+                "initial_risk_usd": max(0.05, float(pos.initial_risk_usd)),
+                "x_news_sentiment": float(pos.news_weight_entry),
+            }
+            if pos.r_multiple < 0:
+                if pos.mfe_r >= 0.40:
+                    pathology = "REVERSED_FROM_PROFIT"
+                elif float(snap.get("adx", 20.0)) < 18.0:
+                    pathology = "FALSE_BREAKOUT_CHOP"
+                else:
+                    pathology = "STOP_LOSS_HIT"
+            elif pos.r_multiple >= 0.75:
+                pathology = "CLEAN_TREND_WIN"
+            else:
+                pathology = "PARTIAL_OR_SCRATCH_WIN"
+
+            trade_payload = {
+                "id": f"72h-{pos.id}" if book_name == "TRIAL" else f"sim-{pos.id}",
+                "symbol": pos.symbol,
+                "direction": pos.direction,
+                "strategy_source": "AI_TRADER" if book_name == "TRIAL" else "MANUAL",
+                "leverage": pos.leverage,
+                "margin_used": max(0.05, pos.margin_used),
+                "realized_pnl": pos.realized_pnl,
+                "initial_risk_usd": max(0.05, pos.initial_risk_usd),
+                "mfe_r": pos.mfe_r,
+                "mae_r": -abs(pos.mae_r),
+            }
+            delta = await brain_service.ingest_closed_test_trade(
+                trade_payload, entry_ctx=entry_ctx, pathology=pathology
+            )
+            pos.brain_trained = True
+            pos.ai_lesson_tr = str(delta.get("ai_lesson_tr") or "")
+            pos.lesson_id = str(delta.get("lesson_id") or "")
+            if book_name == "TRIAL":
+                trained_n += 1
+        return trained_n
 
     def on_tick(self, prices: dict[str, float], now: float) -> None:
         for book in self.books.values():

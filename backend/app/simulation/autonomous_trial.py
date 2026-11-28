@@ -19,6 +19,8 @@ from app.simulation.models import (
     Scorecard,
     SimBook,
     SimPosition,
+    TrialIntensityMode,
+    TrialScanTelemetry,
     TrialState,
     TrialStatusView,
 )
@@ -30,7 +32,8 @@ ELITE_CHOP_MAX = 52.0
 ELITE_RR_MIN = 1.60
 ELITE_NEWS_MIN = -0.25
 MAX_ELITE_PAIRS = 10
-REENTRY_COOLDOWN_SEC = 900
+REENTRY_COOLDOWN_SEC = 600
+MAX_CONCURRENT_TRIAL_POSITIONS = 4
 
 READINESS_MIN_TRADES = 30
 READINESS_MIN_WIN_RATE = 55.0
@@ -292,8 +295,13 @@ class AutonomousTrialEngine:
 
     def status_view(self, now: float) -> TrialStatusView:
         elapsed = self.elapsed(now)
+        trained_72h = max(
+            int(self.state.lessons_from_72h),
+            sum(1 for p in self.sim.books["TRIAL"].closed if p.brain_trained),
+        )
         return TrialStatusView(
             status=self.state.status,
+            intensity_mode=self.state.intensity_mode,
             duration_sec=self.state.duration_sec,
             elapsed_sec=round(elapsed, 1),
             remaining_sec=round(max(0.0, self.state.duration_sec - elapsed), 1),
@@ -303,14 +311,32 @@ class AutonomousTrialEngine:
             elite_count=len(self.state.elite_pairs),
             total_entries=self.state.total_entries,
             last_selection_at=_iso(self.state.last_selection_ts) if self.state.last_selection_ts else None,
+            scan_seq=self.state.scan_seq,
+            lessons_from_72h=trained_72h,
+            last_action_tr=self.state.last_action_tr or "Açık piyasalarda otonom tarama hazır",
         )
+
+    def set_intensity_mode(self, mode: TrialIntensityMode) -> None:
+        clean: TrialIntensityMode = (
+            mode if mode in ("ACTIVE_AI_TRAIN", "BALANCED", "SNIPER") else "ACTIVE_AI_TRAIN"
+        )
+        self.state.intensity_mode = clean
+        mode_tr = {
+            "ACTIVE_AI_TRAIN": "⚡ Aktif AI Eğitim (Çift Rejim: Trend + Yatay Scalp)",
+            "BALANCED": "⚖️ Dengeli",
+            "SNIPER": "🎯 Keskin (Sadece Elit Trend)",
+        }[clean]
+        self.state.last_action_tr = f"Mod değiştirildi: {mode_tr}"
+        self.sim.system_event("TRIAL", "TRIAL", f"72S otonom yoğunluk modu güncellendi -> {mode_tr}")
 
     def start(self, now: float) -> None:
         if self.state.status == "RUNNING":
             return
+        cur_mode = self.state.intensity_mode
         if self.state.status == "PAUSED":
             self.state.status = "RUNNING"
             self.state.resumed_ts = now
+            self.state.last_action_tr = "72S deneme kaldığı yerden devam ediyor"
             self.sim.system_event("TRIAL", "TRIAL", "72 saatlik otonom deneme kaldığı yerden devam ediyor")
             return
         elite, standby = self.state.elite_pairs, self.state.standby_pairs
@@ -318,12 +344,14 @@ class AutonomousTrialEngine:
         self.sim.reset_book("TRIAL", starting_equity=start_eq)
         self.state = TrialState(
             status="RUNNING",
+            intensity_mode=cur_mode,
             duration_sec=TRIAL_DURATION_SEC,
             started_at=_iso(now),
             resumed_ts=now,
             elite_pairs=elite,
             standby_pairs=standby,
             last_selection_ts=self.state.last_selection_ts,
+            last_action_tr=f"72S deneme ${start_eq:,.2f} sermayeyle başlatıldı — canlı adaylar taranıyor",
         )
         self.sim.sample_equity("TRIAL", now, force=True)
         self.sim.system_event(
@@ -338,6 +366,7 @@ class AutonomousTrialEngine:
         self.state.accumulated_sec = self.elapsed(now)
         self.state.resumed_ts = None
         self.state.status = "PAUSED"
+        self.state.last_action_tr = "Deneme duraklatıldı — açık pozisyon korumaları aktif"
         self.sim.system_event(
             "TRIAL",
             "TRIAL",
@@ -346,10 +375,18 @@ class AutonomousTrialEngine:
 
     def reset(self) -> None:
         elite, standby, last_sel = self.state.elite_pairs, self.state.standby_pairs, self.state.last_selection_ts
+        cur_mode = self.state.intensity_mode
+        kept_lessons = self.state.lessons_from_72h
         start_eq = self.sim.books["TRIAL"].starting_equity or self.sim.default_starting_equity
         self.sim.reset_book("TRIAL", starting_equity=start_eq)
         self.state = TrialState(
-            duration_sec=TRIAL_DURATION_SEC, elite_pairs=elite, standby_pairs=standby, last_selection_ts=last_sel
+            intensity_mode=cur_mode,
+            duration_sec=TRIAL_DURATION_SEC,
+            elite_pairs=elite,
+            standby_pairs=standby,
+            last_selection_ts=last_sel,
+            lessons_from_72h=kept_lessons,
+            last_action_tr=f"72S deneme ${start_eq:,.2f} başlangıç sermayesine sıfırlandı",
         )
         if len(self.state.elite_pairs) + len(self.state.standby_pairs) != len(INSTRUMENTS):
             self.seed_initial_universe(time.time())
@@ -465,60 +502,265 @@ class AutonomousTrialEngine:
         self.state.standby_pairs = standby
         self.state.last_selection_ts = now
 
-    async def run_entries(self, now: float) -> None:
-        if self.state.status != "RUNNING":
-            return
+    def _resolve_dual_regime_setup(
+        self,
+        pair: ElitePair,
+        live_px: float,
+        mode: TrialIntensityMode,
+    ) -> dict | None:
+        """
+        Evaluate a live open-market pair under the selected 72H Autonomous Intensity Mode:
+          - `ACTIVE_AI_TRAIN` (Default):
+              * Trend/Breakout (`ADX >= 18`): `score >= 54`, `net_rr >= 1.40`
+              * Range/Bollinger-VWAP-RSI Pullback & Micro-Breakout (`ADX < 18`): `score >= 50`, `net_rr >= 1.35`
+          - `BALANCED`: `score >= 62`, `net_rr >= 1.55`
+          - `SNIPER`: `score >= 70`, `ADX >= 20`, `net_rr >= 1.80`
+        NOTE: Real-money `KARANTİNA` is intentionally bypassed inside the risk-free 72H Simulation Lab
+        so Brain v8 can collect fresh forward outcomes and calibrate quarantined pairs!
+        """
+        spec = get_instrument(pair.symbol)
+        opp = self._opp_cache.get(pair.symbol)
+        ctx = self.sim.contexts.get(pair.symbol)
+        adx_val = float(opp.adx if opp is not None else pair.adx)
+        base_score = int(max(pair.alpha_score, getattr(getattr(opp, "signal", None), "confidence", 0) if opp else 0))
+
+        # Determine directional bias from live signal, range RSI/EMA pullback, or nearest breakout
+        sig_dir = opp.direction if (opp is not None and opp.direction in ("BUY", "SELL")) else None
+        if sig_dir is None and pair.direction in ("BUY", "SELL"):
+            sig_dir = pair.direction
+        if sig_dir is None and ctx is not None:
+            if ctx.rsi <= 48.0 or live_px >= ctx.ema20:
+                sig_dir = "BUY"
+            else:
+                sig_dir = "SELL"
+        if sig_dir is None:
+            sig_dir = str(pair.nearest_direction or "BUY").upper()
+            if sig_dir not in ("BUY", "SELL"):
+                sig_dir = "BUY"
+
+        is_range_regime = adx_val < 18.0
+        regime_mode = "RANGE_SCALP" if is_range_regime else "TREND"
+
+        # Boost score slightly when clean range RSI/VWAP-EMA pullback structure aligns in ACTIVE_AI_TRAIN
+        eff_score = base_score
+        if is_range_regime and mode == "ACTIVE_AI_TRAIN":
+            if ctx is not None:
+                if (sig_dir == "BUY" and ctx.rsi <= 52.0) or (sig_dir == "SELL" and ctx.rsi >= 48.0):
+                    eff_score = max(eff_score, 54)
+                else:
+                    eff_score = max(eff_score, 51)
+            else:
+                eff_score = max(eff_score, 52)
+
+        atr_ref = (
+            ctx.atr
+            if (ctx is not None and ctx.atr > 0)
+            else max(live_px * (0.0038 if spec.asset_class == "CRYPTO" else 0.0020), spec.pip_size * 12.0)
+        )
+        d_sign = 1.0 if sig_dir == "BUY" else -1.0
+
+        if (
+            opp is not None
+            and opp.direction == sig_dir
+            and d_sign * (opp.tp1 - live_px) > 0
+            and d_sign * (live_px - opp.stop_loss) > 0
+            and not is_range_regime
+        ):
+            entry_mid = (opp.entry_low + opp.entry_high) * 0.5
+            sl_px, tp1_px, tp2_px, tp3_px = opp.stop_loss, opp.tp1, opp.tp2, opp.tp3
+            rr_val = max(float(opp.rr_ratio), abs(tp2_px - live_px) / max(abs(live_px - sl_px), 1e-9))
+            sig_obj = opp.signal
+        else:
+            sl_mult = 1.05 if is_range_regime else 1.20
+            tp1_mult = 1.45 if is_range_regime else 1.65
+            tp2_mult = 2.05 if is_range_regime else 2.45
+            tp3_mult = 2.80 if is_range_regime else 3.40
+            sl_dist = max(atr_ref * sl_mult, spec.pip_size * 8.0)
+            entry_mid = live_px
+            sl_px = round(max(spec.pip_size, live_px - d_sign * sl_dist), spec.decimals)
+            tp1_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp1_mult), spec.decimals)
+            tp2_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp2_mult), spec.decimals)
+            tp3_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp3_mult), spec.decimals)
+            rr_val = round(abs(tp2_px - live_px) / max(abs(live_px - sl_px), 1e-9), 2)
+            sig_obj = opp.signal if opp is not None else None
+
+        # Mode threshold check
+        if mode == "SNIPER":
+            qualifies = eff_score >= 70 and adx_val >= 20.0 and rr_val >= 1.80
+        elif mode == "BALANCED":
+            qualifies = eff_score >= 62 and rr_val >= 1.55
+        else:
+            if is_range_regime:
+                qualifies = eff_score >= 50 and rr_val >= 1.35
+            else:
+                qualifies = eff_score >= 54 and rr_val >= 1.40
+
+        return {
+            "symbol": pair.symbol,
+            "spec": spec,
+            "direction": sig_dir,
+            "score": int(eff_score),
+            "rr": round(rr_val, 2),
+            "adx": round(adx_val, 1),
+            "regime_mode": regime_mode,
+            "entry_mid": entry_mid,
+            "stop_loss": sl_px,
+            "tp1": tp1_px,
+            "tp2": tp2_px,
+            "tp3": tp3_px,
+            "signal": sig_obj,
+            "qualifies": qualifies,
+        }
+
+    def build_scan_telemetry(self) -> TrialScanTelemetry:
+        all_u = [*self.state.elite_pairs, *self.state.standby_pairs]
+        open_pairs = [
+            p
+            for p in all_u
+            if p.market_open and p.feed_status != "MARKET_CLOSED" and market_feed.quote_status(p.symbol)[0] == "LIVE"
+        ]
+        top_p = open_pairs[0] if open_pairs else (all_u[0] if all_u else None)
+        top_sym = top_p.symbol if top_p else "BTC/USDT"
+        top_dir = (
+            top_p.direction
+            if (top_p and top_p.direction in ("BUY", "SELL"))
+            else (top_p.nearest_direction if top_p else "BUY")
+        )
+        top_sc = int(top_p.alpha_score) if top_p else 0
+        top_rr = round(max(1.35, float(top_p.rr_ratio)), 2) if top_p else 1.50
+        top_reg = "YATAY SCALP" if (top_p and top_p.adx < 18.0) else "TREND"
+        trained_72h = max(
+            int(self.state.lessons_from_72h),
+            sum(1 for p in self.sim.books["TRIAL"].closed if p.brain_trained),
+        )
+        return TrialScanTelemetry(
+            scan_seq=int(self.state.scan_seq),
+            open_markets_count=len(open_pairs),
+            total_markets_count=max(17, len(all_u)),
+            top_symbol=top_sym,
+            top_direction=str(top_dir or "BUY"),
+            top_score=top_sc,
+            top_rr=top_rr,
+            top_regime=top_reg,
+            last_action_tr=self.state.last_action_tr or "Açık piyasalar 3 saniyede bir taranıyor",
+            lessons_from_72h=trained_72h,
+            last_scan_ts_ms=int(time.time() * 1000),
+        )
+
+    async def run_entries(self, now: float, force_evaluate: bool = False) -> int:
+        if self.state.status != "RUNNING" and not force_evaluate:
+            return 0
         from app.execution.paper_broker import paper_broker
 
         if (await paper_broker.get_guardrails()).kill_switch_active:
-            return
+            self.state.last_action_tr = "🛑 Acil Durdur (Kill Switch) aktif — girişler durduruldu"
+            return 0
+
+        self.state.scan_seq += 1
         book = self.sim.books["TRIAL"]
+        mode: TrialIntensityMode = self.state.intensity_mode
+        max_conc = 3 if mode == "SNIPER" else MAX_CONCURRENT_TRIAL_POSITIONS
         open_syms = {p.symbol for p in book.positions}
-        from app.brain.meta_learner import brain_service
-        for ep in self.state.elite_pairs:
-            if ep.symbol in open_syms:
+
+        # Evaluate across ALL live open-market pairs (Elites + Near Candidates + Open Standby) — NEVER wait for 10/10 locked elites!
+        universe = [*self.state.elite_pairs, *self.state.standby_pairs]
+        if not universe:
+            self.seed_initial_universe(now)
+            universe = [*self.state.elite_pairs, *self.state.standby_pairs]
+
+        live_candidates: list[dict] = []
+        for ep in universe:
+            feed_st, _ = market_feed.quote_status(ep.symbol)
+            sched = market_feed.effective_schedule(ep.symbol)
+            is_open_live = bool(ep.market_open and sched.market_open and feed_st == "LIVE")
+            if not is_open_live:
                 continue
-            if brain_service.pruner.is_quarantined(ep.symbol):
+            try:
+                tick = await market_feed.get_latest_tick(ep.symbol)
+            except Exception:
                 continue
-            last_close = max((p.closed_ts or 0.0 for p in book.closed if p.symbol == ep.symbol), default=0.0)
-            if now - last_close < REENTRY_COOLDOWN_SEC:
+            if not tick or tick.status != "LIVE" or not getattr(tick, "market_open", True) or tick.price <= 0:
                 continue
-            opp = self._opp_cache.get(ep.symbol)
-            if not opp or opp.direction not in ("BUY", "SELL"):
+            setup = self._resolve_dual_regime_setup(ep, float(tick.price), mode=mode)
+            if setup is not None:
+                setup["tick"] = tick
+                live_candidates.append(setup)
+
+        live_candidates.sort(key=lambda s: (1 if s["qualifies"] else 0, s["score"], s["rr"]), reverse=True)
+
+        if len(book.positions) >= max_conc:
+            self.state.last_action_tr = (
+                f"Maks. eşzamanlı 72S pozisyon dolu ({len(book.positions)}/{max_conc}) — açık işlemler yönetiliyor"
+            )
+            return 0
+
+        if not live_candidates:
+            self.state.last_action_tr = "Açık canlı piyasa kotasyonu bekleniyor"
+            return 0
+
+        opened_now = 0
+        stake_usd = round(max(1.0, min(20.0, book.starting_equity * 0.18)), 2)
+
+        for cand in live_candidates:
+            if len(book.positions) >= max_conc:
+                break
+            sym = str(cand["symbol"])
+            if sym in open_syms:
                 continue
-            if not market_feed.is_tradeable(ep.symbol, allow_delayed=False)[0]:
+            if not cand["qualifies"]:
                 continue
-            news = await self.sim.news_for(ep.symbol, opp.direction, max_age_sec=5.0)
+            last_close = max((p.closed_ts or 0.0 for p in book.closed if p.symbol == sym), default=0.0)
+            if not force_evaluate and (now - last_close) < REENTRY_COOLDOWN_SEC:
+                continue
+
+            news = await self.sim.news_for(sym, cand["direction"], max_age_sec=5.0)
             if news.force_exit or news.size_multiplier <= 0:
                 book.news_blocked_entries += 1
                 self.sim.system_event(
                     "TRIAL",
                     "NEWS_BLOCK",
-                    f"{ep.symbol} giriş haber kalkanıyla engellendi — {news.rationale}",
+                    f"{sym} giriş haber kalkanıyla engellendi — {news.rationale}",
                     news_driven=True,
                 )
                 continue
-            tick = await market_feed.get_latest_tick(ep.symbol)
-            spec = get_instrument(ep.symbol)
+
+            spec = cand["spec"]
+            safe_lev = 3 if spec.asset_class == "CRYPTO" else 2
             try:
-                await self.sim.open_position(
+                pos = await self.sim.open_position(
                     "TRIAL",
                     spec,
-                    opp.direction,
-                    tick.price,
-                    (opp.entry_low + opp.entry_high) / 2.0,
-                    opp.stop_loss,
-                    opp.tp1,
-                    opp.tp2,
-                    opp.tp3,
-                    opp.signal.confidence,
-                    opp.alpha_score,
+                    cand["direction"],
+                    float(cand["tick"].price),
+                    float(cand["entry_mid"]),
+                    float(cand["stop_loss"]),
+                    float(cand["tp1"]),
+                    float(cand["tp2"]),
+                    float(cand["tp3"]),
+                    int(cand["score"]),
+                    int(cand["score"]),
                     news,
-                    signal=opp.signal,
+                    requested_leverage=safe_lev,
+                    signal=cand["signal"],
+                    budget_usd=stake_usd,
+                    regime_mode=str(cand["regime_mode"]),
                 )
             except ValueError:
                 continue
             self.state.total_entries += 1
+            open_syms.add(sym)
+            opened_now += 1
+            reg_lbl = "Yatay Scalp" if cand["regime_mode"] == "RANGE_SCALP" else "Trend Kırılım"
+            self.state.last_action_tr = (
+                f"✅ {sym} {cand['direction']} (${pos.margin_used:.2f} · {safe_lev}x · {reg_lbl}) @ {pos.entry_price} açıldı"
+            )
+
+        if opened_now == 0:
+            best = live_candidates[0]
+            self.state.last_action_tr = (
+                f"Taranıyor: En yakın {best['symbol']} ({best['direction']} Skor %{best['score']} · R:R 1:{best['rr']})"
+            )
+        return opened_now
 
     # ------------------------------------------------------------------ scorecard
     def build_scorecard(self, now: float) -> Scorecard:
