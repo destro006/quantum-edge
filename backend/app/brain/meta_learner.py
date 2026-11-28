@@ -383,8 +383,12 @@ class MetaLabelingFilter:
         self._pred_cache: dict[tuple[Any, ...], float] = {}
 
     @property
+    def is_fitted(self) -> bool:
+        return bool(self._model is not None and self.oos_gate_passed)
+
+    @property
     def live_influence(self) -> str:
-        return "CALIBRATED_MODEL" if (self._model is not None and self.oos_gate_passed) else "NEUTRAL_PRIOR"
+        return "CALIBRATED_MODEL" if self.is_fitted else "NEUTRAL_PRIOR"
 
     @staticmethod
     def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -674,6 +678,10 @@ class QuantumMetaLearner:
         self.bootcamp_shadow_watch: list[str] = []
         self.bootcamp_last_exam: dict[str, Any] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def meta_learner(self) -> MetaLabelingFilter:
+        return self.meta_filter
 
     @property
     def quarantined_symbols(self) -> set[str]:
@@ -1639,9 +1647,43 @@ class QuantumMetaLearner:
             )
             if untouched_forward and norm_ts == "HISTORICAL_REPLAY":
                 norm_ts = "PAPER_LIVE_FORWARD"
-            lesson_clean = {**lesson, "trade_source": norm_ts}
+            from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+
+            q20_vec = row_to_qlib20_vector(lesson)
+            q20_clean = {
+                name: round(float(q20_vec[i]) if math.isfinite(float(q20_vec[i])) else 0.0, 6)
+                for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
+            }
+            pnl_r_val = float(lesson.get("pnl_r", 0.0) or 0.0)
+            tb_target = 1 if pnl_r_val >= 0.35 else 0
+            lesson_id_str = str(lesson.get("id") or f"lsn-{uuid.uuid4().hex[:10]}")
+            lesson_clean = {
+                **lesson,
+                **q20_clean,
+                "id": lesson_id_str,
+                "mae_r": round(abs(float(lesson.get("mae_r", 0.0) or 0.0)), 4),
+                "outcome": tb_target,
+                "trade_source": norm_ts,
+            }
 
             await self.storage.record_lesson(lesson_clean)
+            await self.storage.insert_ml_training_sample(
+                {
+                    "id": f"mls-{lesson_id_str}",
+                    "trade_id": lesson_id_str,
+                    "symbol": str(lesson_clean.get("symbol", "XAUUSD")),
+                    "style": str(lesson_clean.get("style", "INTRADAY")),
+                    "regime": str(lesson_clean.get("regime", "LOW_VOL")),
+                    "strategy_source": str(lesson_clean.get("source", norm_ts)),
+                    "features": q20_clean,
+                    "win_target": tb_target,
+                    "realized_r": pnl_r_val,
+                    "sample_weight": float(lesson_clean.get("sample_weight", 1.0) or 1.0),
+                    "created_at": str(lesson_clean.get("created_at") or _now_iso()),
+                }
+            )
+            self.ml_training_samples_count = int(getattr(self, "ml_training_samples_count", 0)) + 1
+            self.brain_generation = max(1, int(getattr(self, "brain_generation", 1) or 1)) + 1
             self.lessons_cache.insert(0, lesson_clean)
             self.lessons_cache = self.lessons_cache[:2000]
             self.total_lessons += 1
@@ -1744,6 +1786,13 @@ class QuantumMetaLearner:
         else:
             sample_weight = 0.5
 
+        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+
+        q20_vec_ctx = row_to_qlib20_vector(ctx)
+        q20_ctx_map = {
+            name: round(float(q20_vec_ctx[i]) if math.isfinite(float(q20_vec_ctx[i])) else 0.0, 6)
+            for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
+        }
         features_payload = {
             "symbol": sym,
             "style": style,
@@ -1765,10 +1814,12 @@ class QuantumMetaLearner:
             "pillar_news": float(ctx.get("pillar_news", 15.0)),
             "pillar_risk": float(ctx.get("pillar_risk", 15.0)),
             "rr_ratio": float(ctx.get("rr_ratio", 1.65)),
+            **q20_ctx_map,
         }
         now_iso = _now_iso()
         lesson_id = f"test-lsn-{trade['id']}"
-        win_target = 1 if realized_r > 0.0 else 0
+        # De Prado Triple-Barrier ground-truth target (`net_realized_r >= +0.35R`)
+        win_target = 1 if realized_r >= 0.35 else 0
 
         async with self._lock:
             await self.storage.insert_ml_training_sample(
@@ -1787,6 +1838,7 @@ class QuantumMetaLearner:
                 }
             )
             self.ml_training_samples_count = int(getattr(self, "ml_training_samples_count", 0)) + 1
+            self.brain_generation = max(1, int(getattr(self, "brain_generation", 1) or 1)) + 1
 
             lesson_clean: dict[str, Any] = {
                 "id": lesson_id,
@@ -1811,6 +1863,8 @@ class QuantumMetaLearner:
                 "news_sentiment": features_payload["news_sentiment"],
                 "utc_hour": features_payload["utc_hour"],
                 "htf_alignment": features_payload["htf_alignment"],
+                **q20_ctx_map,
+                "features": q20_ctx_map,
                 "outcome": win_target,
                 "sample_weight": sample_weight,
                 "source": f"TEST_{strat_src}",
@@ -2107,8 +2161,8 @@ class QuantumMetaLearner:
             if len(self.lessons_cache) >= 8:
                 try:
                     self.meta_filter.fit_sync(self.lessons_cache)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("ingest_blind_backtest_lessons MetaLabelingFilter refit warning: %s", exc)
             self.meta_filter.trained_samples = max(int(self.meta_filter.trained_samples or 0), len(self.lessons_cache))
             self.meta_filter.last_trained_at = now_iso
 
@@ -2237,7 +2291,34 @@ class QuantumMetaLearner:
         async with self._lock:
             inserted_cnt = 0
             if clean_batch:
+                from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+
                 inserted_cnt = await self.storage.record_lessons_batch(clean_batch)
+                ml_batch: list[dict[str, Any]] = []
+                for item_l in clean_batch:
+                    lid_s = str(item_l["id"])
+                    q20 = row_to_qlib20_vector(item_l)
+                    f20 = {
+                        name: round(float(q20[idx_f]) if math.isfinite(float(q20[idx_f])) else 0.0, 6)
+                        for idx_f, name in enumerate(QUANT_V9_FEATURE_NAMES)
+                    }
+                    r_val = float(item_l.get("pnl_r", 0.0) or 0.0)
+                    ml_batch.append(
+                        {
+                            "id": f"mls-{lid_s}",
+                            "trade_id": lid_s,
+                            "symbol": str(item_l.get("symbol", "XAUUSD")),
+                            "style": str(item_l.get("style", "INTRADAY")),
+                            "regime": str(item_l.get("regime", "LOW_VOL")),
+                            "strategy_source": "BOOTCAMP_V9",
+                            "features": f20,
+                            "win_target": 1 if r_val >= 0.35 else 0,
+                            "realized_r": r_val,
+                            "sample_weight": float(item_l.get("sample_weight", 1.0) or 1.0),
+                            "created_at": str(item_l.get("created_at") or now_iso),
+                        }
+                    )
+                await self.storage.insert_ml_training_samples_batch(ml_batch)
                 # Keep newest lessons at head of bounded in-memory cache (`<= 2000`)
                 merged_cache = [*reversed(clean_batch[-1600:]), *self.lessons_cache]
                 seen_c: set[str] = set()
@@ -3141,6 +3222,7 @@ class QuantumMetaLearner:
         }
 
 
+OnlineMetaLearner = MetaLabelingFilter
 brain_service = QuantumMetaLearner()
 
 

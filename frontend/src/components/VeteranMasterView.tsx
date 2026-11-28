@@ -24,6 +24,7 @@ import { useTerminalStore } from "@/store/useTerminalStore";
 import { LeverageBadge } from "@/components/LeverageBadge";
 import { TxtReportViewerModal, type ReportModalKind } from "@/components/mobile/TxtReportViewerModal";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
+import { AiIntegrityBadge } from "@/components/AiIntegrityBadge";
 
 export function VeteranMasterView() {
   const {
@@ -178,8 +179,9 @@ export function VeteranMasterView() {
                 : "Veteran Market Master — Persistent 24/7 Quant Brain"}
             </h1>
             <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-gold/15 border border-gold/40 text-gold">
-              Beyin v{brainState?.brain_version ?? veteranState?.version ?? 1}
+              Beyin {brainState?.brain_generation_label ?? `v${brainState?.brain_version ?? veteranState?.version ?? 9}`}
             </span>
+            <AiIntegrityBadge />
             <span
               className={`font-mono text-[11px] px-2 py-0.5 rounded border inline-flex items-center gap-1 ${
                 storage?.is_persistent

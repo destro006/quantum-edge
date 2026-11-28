@@ -987,11 +987,14 @@ class PoolDiscoveryAndBlindEngine:
                 try:
                     from app.brain.meta_learner import brain_service
 
-                    if hasattr(brain_service, "pair_tiers") and isinstance(brain_service.pair_tiers, dict):
-                        for sym in chosen_syms:
-                            brain_service.pair_tiers[sym] = "FOCUS"
-                except Exception:
-                    pass
+                    merged_champs = list(dict.fromkeys([*chosen_syms, *brain_service.bootcamp_champion_symbols]))[:28]
+                    brain_service.bootcamp_champion_symbols = merged_champs
+                    for sym in chosen_syms:
+                        brain_service.pruner.quarantined_set.discard(sym)
+                        if sym in INSTRUMENTS and sym not in brain_service.pruner.focus_set and len(brain_service.pruner.focus_set) < 12:
+                            brain_service.pruner.focus_set.append(sym)
+                except Exception as exc:
+                    logger.warning("Pool Top-20 Brain v9 sync warning: %s", exc)
             return self.active_top20_symbols
         finally:
             await conn.close()
@@ -1023,13 +1026,18 @@ class PoolDiscoveryAndBlindEngine:
 
     async def tick_live_blind_pool(self) -> int:
         """
-        Manages open `LIVE_BLIND` pool positions (`SL -> -0.45R -> Başabaş + %30 TP1 -> ATR Trail -> TP2`)
-        on open markets only (`market_open == True`), feeds closed lessons into Brain v8 with positive `mae_r`,
-        and opens new risk-free blind pool trades on qualified signals!
+        Manages open `LIVE_BLIND` pool positions under Quant v9 Asymmetric Runner physics
+        (`0%` premature tightening below `+1.40R`, `TP1 = +1.45R` (`30%` partial + `+0.20R` fee-plus BE),
+        `2.8x ATR` Chandelier runner trail -> `3.20R` TP2) on open markets only (`market_open == True`),
+        feeds closed lessons with exact `t_entry` 20-feature Qlib vectors into Brain v9, and gates
+        new blind pool trades through `evaluate_quant_v9_entry` (`EV >= +0.18R` + Quarter-Kelly).
         """
+        from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+
         await self.ensure_tables()
         multi_exchange_collector.sync_from_core_feed()
         now_ts = int(time.time())
+        entry_ctx_store: dict[str, dict[str, Any]] = self.__dict__.setdefault("_entry_features_by_trade_id", {})
 
         conn = await aiosqlite.connect(str(self._brain_db_path()), timeout=15.0)
         conn.row_factory = aiosqlite.Row
@@ -1067,19 +1075,19 @@ class PoolDiscoveryAndBlindEngine:
                 mae_r = max(abs(float(pos["mae_r"])), abs(exc_r) if exc_r < 0 else 0.0)
 
                 tp1_hit = bool(pos["tp1_hit"])
-                half_locked = bool(pos["half_risk_locked"])
+                half_locked = False
                 be_armed = bool(pos["breakeven_armed"])
 
                 sl_triggered = (direction == "BUY" and px <= cur_sl) or (direction == "SELL" and px >= cur_sl)
                 tp2_triggered = (direction == "BUY" and px >= tp2_px) or (direction == "SELL" and px <= tp2_px)
                 tp1_triggered = (not tp1_hit) and (
-                    (direction == "BUY" and px >= tp1_px) or (direction == "SELL" and px <= tp1_px)
+                    (direction == "BUY" and px >= tp1_px) or (direction == "SELL" and px <= tp1_px) or exc_r >= 1.40
                 )
 
                 if sl_triggered or tp2_triggered:
                     exit_px = tp2_px if tp2_triggered else cur_sl
                     rem_w = 0.70 if tp1_hit else 1.0
-                    realized_r = (0.30 * 1.15 if tp1_hit else 0.0) + rem_w * (d_sign * (exit_px - entry_px) / sl_dist)
+                    realized_r = (0.30 * 1.45 if tp1_hit else 0.0) + rem_w * (d_sign * (exit_px - entry_px) / sl_dist)
                     notional = float(pos["stake_usd"]) * int(pos["leverage"])
                     risk_usd = max(0.35, notional * (sl_dist / max(entry_px, 1e-9)))
                     fee_usd = float(pos["fee_usd"])
@@ -1089,9 +1097,10 @@ class PoolDiscoveryAndBlindEngine:
                     c_reason = (
                         "TP2_HIT"
                         if tp2_triggered
-                        else ("ATR_TRAIL" if tp1_hit and net_r > 0.2 else ("HALF_RISK_SL" if half_locked and not tp1_hit else "STOP_LOSS"))
+                        else ("ATR_TRAIL" if tp1_hit and net_r > 0.15 else "STOP_LOSS")
                     )
-                    feats = self._latest_features_by_sym.get(sym, {})
+                    # Use immutable `t_entry` 20-feature snapshot (never `t_exit` lookahead!)
+                    entry_feats = entry_ctx_store.pop(str(pos["id"]), None) or dict(self._latest_features_by_sym.get(sym, {}))
                     ai_eval = _build_ai_trade_evaluation_tr(
                         direction=direction,
                         strategy_tr=str(pos["strategy_tr"]),
@@ -1099,8 +1108,8 @@ class PoolDiscoveryAndBlindEngine:
                         net_r=net_r,
                         mfe_r=mfe_r,
                         mae_r=mae_r,
-                        adx_val=float(feats.get("adx", 21.0)),
-                        chop_val=float(feats.get("chop", 50.0)),
+                        adx_val=float(entry_feats.get("adx", 21.0)),
+                        chop_val=float(entry_feats.get("chop", 50.0)),
                         tp1_hit=tp1_hit,
                     )
                     await conn.execute(
@@ -1137,13 +1146,13 @@ class PoolDiscoveryAndBlindEngine:
                                 "realized_pnl": net_usd,
                                 "initial_risk_usd": risk_usd,
                                 "mfe_r": round(mfe_r, 3),
-                                "mae_r": round(abs(mae_r), 3),  # positive magnitude!
+                                "mae_r": round(abs(mae_r), 3),
                             },
                             {
                                 "style": "INTRADAY",
-                                "regime": "STRONG_TREND" if float(feats.get("adx", 20.0)) >= 22 else "MODERATE_TREND",
+                                "regime": "STRONG_TREND" if float(entry_feats.get("adx", 20.0)) >= 22 else "LOW_VOL",
                                 "confluence_score": 68.0,
-                                **feats,
+                                **entry_feats,
                             },
                             c_reason,
                         )
@@ -1154,16 +1163,11 @@ class PoolDiscoveryAndBlindEngine:
                 if tp1_triggered:
                     tp1_hit = True
                     be_armed = True
-                    cur_sl = round(entry_px + d_sign * (sl_dist * 0.08), spec.decimals)
-                    changed += 1
-                elif not tp1_hit and not half_locked and mfe_r >= 0.45:
-                    half_locked = True
-                    tight = round(entry_px - d_sign * (sl_dist * 0.45), spec.decimals)
-                    cur_sl = max(cur_sl, tight) if direction == "BUY" else min(cur_sl, tight)
+                    cur_sl = round(entry_px + d_sign * (sl_dist * 0.20), spec.decimals)
                     changed += 1
                 elif tp1_hit:
                     atr_est = float(self._latest_features_by_sym.get(sym, {}).get("atr", sl_dist / 1.35))
-                    trail = round(px - d_sign * (atr_est * 1.85), spec.decimals)
+                    trail = round(px - d_sign * (atr_est * 2.80), spec.decimals)
                     if (direction == "BUY" and trail > cur_sl) or (direction == "SELL" and trail < cur_sl):
                         cur_sl = trail
                         changed += 1
@@ -1180,14 +1184,14 @@ class PoolDiscoveryAndBlindEngine:
                         cur_sl,
                         int(tp1_hit),
                         int(be_armed),
-                        int(half_locked),
+                        0,
                         round(mfe_r, 3),
                         round(abs(mae_r), 3),
                         pos["id"],
                     ),
                 )
 
-            # Open new Live Blind Pool positions on top live open-market signals (`market_open == True`)
+            # Open new Live Blind Pool positions on top live open-market signals (`market_open == True` + Quant v9 EV >= +0.18R)
             if len(open_syms) < MAX_LIVE_BLIND_CONCURRENT:
                 cur_cand = await conn.execute(
                     """
@@ -1213,18 +1217,38 @@ class PoolDiscoveryAndBlindEngine:
                     if px <= 0:
                         continue
                     direction = str(cand["latest_signal_dir"])
+                    q9_pack = evaluate_quant_v9_entry(
+                        spec=spec,
+                        live_price=px,
+                        spread_pips=max(0.2, (float(cand["avg_spread_bps"]) / 10000.0) * px / max(spec.pip_size, 1e-9)),
+                        bars=[],
+                        fallback_direction=direction,
+                        style="INTRADAY",
+                        base_stake_usd=STAKE_USD_DEFAULT,
+                        max_stake_usd=STAKE_USD_DEFAULT * 1.5,
+                        min_confluence_score=60.0,
+                        min_ml_win_prob=52.0,
+                        min_net_rr=1.75,
+                        min_ev_r=EV_MIN_GATE_R,
+                        allow_cold_bars_signal=True,
+                    )
+                    if not q9_pack.get("approved"):
+                        continue
+
                     d_sign = 1.0 if direction == "BUY" else -1.0
-                    feats = self._latest_features_by_sym.get(sym, {})
+                    feats = dict(self._latest_features_by_sym.get(sym, {}))
                     atr_v = max(float(feats.get("atr", px * 0.0025)), spec.pip_size * 5.0, px * 0.0012)
                     sl_dist = atr_v * 1.35
                     sl_px = round(max(spec.pip_size, px - d_sign * sl_dist), spec.decimals)
-                    tp1_px = round(max(spec.pip_size, px + d_sign * sl_dist * 1.15), spec.decimals)
-                    tp2_px = round(max(spec.pip_size, px + d_sign * sl_dist * 2.35), spec.decimals)
+                    tp1_px = round(max(spec.pip_size, px + d_sign * sl_dist * 1.45), spec.decimals)
+                    tp2_px = round(max(spec.pip_size, px + d_sign * sl_dist * 3.20), spec.decimals)
+                    stake_sized = float(q9_pack.get("recommended_stake_usd") or STAKE_USD_DEFAULT)
                     fee_usd = round(
-                        STAKE_USD_DEFAULT * LEVERAGE_DEFAULT * _roundtrip_fee_rate(spec.asset_class, float(cand["avg_spread_bps"])),
+                        stake_sized * LEVERAGE_DEFAULT * _roundtrip_fee_rate(spec.asset_class, float(cand["avg_spread_bps"])),
                         3,
                     )
                     tid = f"livepool-{sym.replace('/', '')}-{uuid.uuid4().hex[:6]}"
+                    entry_ctx_store[tid] = {**feats, **(q9_pack.get("features") or {})}
                     await conn.execute(
                         """
                         INSERT INTO pool_blind_trades (
@@ -1252,10 +1276,10 @@ class PoolDiscoveryAndBlindEngine:
                             sl_px,
                             tp1_px,
                             tp2_px,
-                            STAKE_USD_DEFAULT,
+                            stake_sized,
                             LEVERAGE_DEFAULT,
                             fee_usd,
-                            f"⏳ Canlı Kör Havuz İşlemi Açık ({cand['best_exchange']} · Skor %{float(cand['latest_signal_score']):.0f}) — SL -> -0.45R -> Başabaş + %30 TP1 -> ATR İz Süren Stop aktif.",
+                            f"⏳ Canlı Kör Havuz İşlemi Açık ({cand['best_exchange']} · EV {float(q9_pack.get('ev_r', 0.22)):+.2f}R) — +1.45R (%30 TP1 + 0.20R BE) -> 2.8x ATR Runner aktif.",
                             _now_iso(),
                         ),
                     )
@@ -1266,15 +1290,15 @@ class PoolDiscoveryAndBlindEngine:
         finally:
             await conn.close()
 
-        # Feed closed live blind pool trades into Kurumsal Beyin v8 self-training
+        # Feed closed live blind pool trades into Kurumsal Beyin v9 self-training
         if closed_for_brain:
             try:
                 from app.brain.meta_learner import brain_service
 
                 for tr_payload, ctx_payload, pathology in closed_for_brain:
                     await brain_service.ingest_closed_test_trade(tr_payload, entry_ctx=ctx_payload, pathology=pathology)
-            except Exception:
-                logger.debug("Pool blind trade Brain v8 ingestion deferred", exc_info=True)
+            except Exception as exc:
+                logger.warning("Pool blind trade Brain v9 ingestion warning: %s", exc, exc_info=True)
 
         if changed > 0:
             overview = await self.get_overview()

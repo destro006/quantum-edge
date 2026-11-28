@@ -506,7 +506,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         </div>
       )}
 
-      {/* SUB-TAB 4: Unified Turkish AI Post-Mortem Reviews + Brain v8 Trade Lessons */}
+      {/* SUB-TAB 4: Unified Turkish AI Post-Mortem Reviews + Brain v9 Trade Lessons */}
       {subTab === "reviews" && (
         <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
           {(rep?.ai_reviews.length ?? 0) > 0 && (

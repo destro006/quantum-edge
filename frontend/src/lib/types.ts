@@ -1049,6 +1049,8 @@ export interface WalkForwardSummary {
 export interface BrainStateResponse {
   version?: string;
   brain_version: number;
+  brain_generation?: number;
+  brain_generation_label?: string;
   engine_arch?: string;
   pool_size?: number;
   active_pairs_count?: number;

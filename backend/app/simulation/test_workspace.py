@@ -188,8 +188,8 @@ class TestSimulationWorkspaceService:
                 },
             )
             await ws_hub.broadcast("test_workspace_update", {"open_count": len(open_trades)})
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
 
     def build_ai_training_telemetry(self, closed_trades: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         from app.brain.meta_learner import brain_service
@@ -332,8 +332,8 @@ class TestSimulationWorkspaceService:
                             "ai_lesson_tr": cp.ai_lesson_tr,
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
 
         combined_open = [*open_trades, *mirrored_72h_open]
         combined_closed = sorted(
@@ -550,8 +550,8 @@ class TestSimulationWorkspaceService:
                     float((df_ltf["high"] - df_ltf["low"]).tail(14).mean()),
                     spec.pip_size * 4.0,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
 
         risk_span = max(abs(entry_px - stop_px), 1e-9)
         rr_ratio = round(abs(tp2_px - entry_px) / risk_span, 2)
@@ -1103,8 +1103,8 @@ class TestSimulationWorkspaceService:
             if live_tk and live_tk.price > 0:
                 cur_px = float(live_tk.price)
                 target["current_price"] = cur_px
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
         cur_sl = float(target["stop_loss"])
         init_sl = float(target.get("initial_stop_loss") or cur_sl)
         be_lock = pb_exits.breakeven_lock_price(d, entry, init_sl, spec.decimals)
@@ -1427,8 +1427,8 @@ class TestSimulationWorkspaceService:
                         trip5 = True
                 if (trip3 or trip5) and self._pair_chop_cooldown_until.get(s_k, 0.0) <= now_ts:
                     self._pair_chop_cooldown_until[s_k] = now_ts + 86400.0
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
 
         for sym in candidate_syms:
             if len(ai_open) >= max_open:

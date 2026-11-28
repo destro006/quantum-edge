@@ -1247,13 +1247,21 @@ def _build_personal_ai_insight(
 
         style_hint = "INTRADAY"
         dir_hint = str(latest_setup["direction"]) if latest_setup else ("BUY" if st_trend == "UP" else "SELL")
-        feats = brain_service.extract_live_features(spec.symbol, style_hint, dir_hint)
-        if feats:
-            raw_prob = float(brain_service.meta_filter.predict_prob(feats))
-            if 0.05 <= raw_prob <= 0.99:
-                ml_win_prob_pct = round(raw_prob * 100.0, 1)
-    except Exception:
-        pass
+        df_live = candles_to_df(bars[-96:]) if len(bars) >= 16 else None
+        feats_dict, _ = brain_service.extract_live_features(
+            spec=spec,
+            style=style_hint,
+            df_ltf=df_live,
+            tick=tick,
+            htf_aligned=(mtf_buy_cnt >= 3 if dir_hint == "BUY" else mtf_sell_cnt >= 3),
+            direction=dir_hint,
+        )
+        if isinstance(feats_dict, dict) and feats_dict:
+            raw_prob = float(brain_service.meta_filter.predict_prob(feats_dict))
+            if math.isfinite(raw_prob) and 5.0 <= raw_prob <= 99.0:
+                ml_win_prob_pct = round(raw_prob, 1)
+    except Exception as exc:
+        logger.warning("Personal AI Brain v9 Meta-Labeling inference warning (%s): %s", spec.symbol, exc)
 
     is_really_delayed = bool(
         not is_market_closed

@@ -701,9 +701,15 @@ def evaluate_ev_and_quarter_kelly(
     If `EV_R < min_ev_r` (default `+0.18R`) or rolling 8-trade pair expectancy is deeply negative
     without a regime reset, returns `action="PASS"`, `approved=False`, `recommended_stake_usd=0.0`!
     """
-    p = _clamp(float(meta_prob_pct) / 100.0, 0.01, 0.99)
-    b = max(0.50, float(expected_net_win_r))
-    c_r = max(0.0, float(cost_r))
+    raw_p = float(meta_prob_pct) if isinstance(meta_prob_pct, (int, float)) and math.isfinite(float(meta_prob_pct)) else 50.0
+    raw_b = float(expected_net_win_r) if isinstance(expected_net_win_r, (int, float)) and math.isfinite(float(expected_net_win_r)) else 1.85
+    raw_c = float(cost_r) if isinstance(cost_r, (int, float)) and math.isfinite(float(cost_r)) else 0.05
+    clean_base = max(1.0, float(base_stake_usd) if isinstance(base_stake_usd, (int, float)) and math.isfinite(float(base_stake_usd)) else 25.0)
+    clean_max = max(clean_base, float(max_stake_usd) if isinstance(max_stake_usd, (int, float)) and math.isfinite(float(max_stake_usd)) else clean_base * 1.5)
+
+    p = _clamp(raw_p / 100.0, 0.01, 0.99)
+    b = max(0.50, raw_b)
+    c_r = max(0.0, raw_c)
 
     ev_r = (p * b) - ((1.0 - p) * 1.0) - c_r
     kelly_full = max(0.0, ((p * b) - (1.0 - p)) / b)
@@ -725,6 +731,7 @@ def evaluate_ev_and_quarter_kelly(
             "quarter_kelly": 0.0,
             "kelly_mult": 0.0,
             "recommended_stake_usd": 0.0,
+            "fallback_stake_usd": round(max(1.0, min(clean_max, clean_base * 0.60)), 2),
             "reason_tr": (
                 f"Parite son {pair_rolling_trades} işlemde negatif beklenti ({pair_rolling_expectancy_r:+.2f}R)"
                 if deeply_negative_pair
@@ -735,8 +742,7 @@ def evaluate_ev_and_quarter_kelly(
     # Map Quarter-Kelly smoothly onto [0.60x .. 1.40x] of user's base `$ USD` stake
     edge_progress = _clamp((ev_r - float(min_ev_r)) / 0.37, 0.0, 1.0)
     kelly_mult = _clamp(0.60 + 0.68 * edge_progress + 0.55 * quarter_kelly, 0.60, 1.40)
-    eff_cap = max(float(base_stake_usd), float(max_stake_usd))
-    stake_sized = round(min(eff_cap, max(1.0, float(base_stake_usd) * kelly_mult)), 2)
+    stake_sized = round(min(clean_max, max(1.0, clean_base * kelly_mult)), 2)
 
     return {
         "approved": True,
@@ -749,6 +755,7 @@ def evaluate_ev_and_quarter_kelly(
         "quarter_kelly": round(quarter_kelly, 4),
         "kelly_mult": round(kelly_mult, 3),
         "recommended_stake_usd": stake_sized,
+        "fallback_stake_usd": stake_sized,
         "reason_tr": f"EV {ev_r:+.2f}R ≥ +{min_ev_r:.2f}R · Quarter-Kelly {kelly_mult:.2f}x",
     }
 

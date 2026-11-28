@@ -1025,8 +1025,12 @@ class SandboxBlindMLState:
                     b_prob = float(mf.predict_prob(q_row))
                     w_brain = 0.62 if self.brain_snapshot.get("v9_bootcamp_completed") else 0.45
                     prob = (1.0 - w_brain) * prob + w_brain * b_prob
-                except Exception:
-                    pass
+                except Exception as exc:
+                    import logging
+
+                    logging.getLogger("quantum_edge.backtest").warning(
+                        "SandboxBlindMLState Brain v9 predict_prob warning (%s): %s", self.symbol, exc
+                    )
             _, _, b_adj, _ = self.brain_symbol_gate_and_ev(bar_ts, utc_hour, 0.18)
             brain_score_adj = b_adj
             if self.symbol in self.brain_snapshot.get("champion_symbols", set()):
@@ -3042,8 +3046,12 @@ async def run_blind_portfolio_backtest(
                     )
                     if min_t_cut > 0 and (prev_max_ts == 0 or prev_max_ts >= min_t_cut):
                         brain_service.max_trained_exit_ts = min_t_cut - 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    import logging
+
+                    logging.getLogger("quantum_edge.backtest").warning(
+                        "Pre-cutoff Walk-Forward Brain ingestion warning: %s", exc
+                    )
 
         brain_snap = _capture_brain_causal_snapshot()
         # Ensure snapshot's `max_trained_exit_ts` is active for OOS when Brain was trained strictly before `min_t_cut`
@@ -3306,8 +3314,12 @@ async def run_blind_portfolio_backtest(
                     f"PF {agg['summary']['profit_factor']:.2f}"
                 ),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+
+            logging.getLogger("quantum_edge.backtest").warning(
+                "Blind Walk-Forward Brain ingestion warning: %s", exc
+            )
 
     brain_sig = brain_service.get_brain_generation_signature()
     oos_proof_banner = _build_oos_proof_banner(

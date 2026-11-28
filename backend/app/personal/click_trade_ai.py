@@ -82,29 +82,70 @@ async def compute_clicked_chart_ai_levels(
     st_lvl = float(st_line[-1]) if len(st_line) > 0 else entry_px
     rsi_now = float(rsi14[-1]) if len(rsi14) > 0 else 50.0
 
-    # Infer AI-recommended direction from Brain v8 + Personal trend + clicked structural zone
-    bull_score = 50.0
-    if st_now == 1:
-        bull_score += 14.0
-    else:
-        bull_score -= 14.0
-    if float(ema9[-1]) >= float(ema21[-1]):
-        bull_score += 10.0
-    else:
-        bull_score -= 10.0
-    if rsi_now >= 51.0 and rsi_now <= 74.0:
-        bull_score += 6.0
-    elif rsi_now <= 49.0 and rsi_now >= 26.0:
-        bull_score -= 6.0
+    # Infer AI-recommended direction & calibrated probability via Quant Brain v9 (`Hurst/ER` + `Meta-Label` + `Quarter-Kelly`)
+    from app.brain.meta_learner import brain_service
+    from app.market.indicators import candles_to_df
+    from app.quant.alpha_v9 import (
+        QUANT_REGIME_LABELS_TR,
+        compute_hurst_and_er_scalar,
+        evaluate_ev_and_quarter_kelly,
+    )
 
-    # Pullback value bonus if user clicked a favorable discount/premium zone
+    hurst_v, er_v = compute_hurst_and_er_scalar(closes) if len(closes) >= 12 else (0.54, 0.36)
+    if hurst_v > 0.54 and er_v > 0.30:
+        q_reg = "TREND_EXPANSION"
+    elif hurst_v < 0.46:
+        q_reg = "MEAN_REVERSION_RANGE"
+    else:
+        q_reg = "NO_TRADE_NOISE_ZONE"
+    q_reg_tr = QUANT_REGIME_LABELS_TR.get(q_reg, "Trend Kırılım")
+
+    bull_score = 50.0
+    if q_reg == "MEAN_REVERSION_RANGE":
+        # Mean-Reversion regime: favor liquidity-sweep bounce over chasing breakouts!
+        if rsi_now <= 42.0 or entry_px < live_mid - 0.35 * atr_v:
+            bull_score += 14.0
+        elif rsi_now >= 58.0 or entry_px > live_mid + 0.35 * atr_v:
+            bull_score -= 14.0
+    else:
+        if st_now == 1:
+            bull_score += 14.0
+        else:
+            bull_score -= 14.0
+        if float(ema9[-1]) >= float(ema21[-1]):
+            bull_score += 10.0
+        else:
+            bull_score -= 10.0
+        if 51.0 <= rsi_now <= 74.0:
+            bull_score += 6.0
+        elif 26.0 <= rsi_now <= 49.0:
+            bull_score -= 6.0
+
     if entry_px < live_mid - 0.25 * atr_v and st_now == 1:
         bull_score += 5.0
     elif entry_px > live_mid + 0.25 * atr_v and st_now == -1:
         bull_score -= 5.0
 
     ai_recommended_dir: Literal["BUY", "SELL"] = "BUY" if bull_score >= 50.0 else "SELL"
-    ai_conf_pct = round(min(92.0, max(52.0, 50.0 + abs(bull_score - 50.0) * 1.15)), 1)
+    prior_conf = round(min(92.0, max(52.0, 50.0 + abs(bull_score - 50.0) * 1.15)), 1)
+
+    meta_prob_by_side: dict[str, float] = {"BUY": prior_conf, "SELL": max(38.0, 100.0 - prior_conf)}
+    if len(bars) >= 20:
+        df_c = candles_to_df(bars[-96:])
+        for s_dir in ("BUY", "SELL"):
+            feats_s, _ = brain_service.extract_live_features(
+                spec=spec,
+                style="SCALP" if tf in ("1m", "5m") else "INTRADAY",
+                df_ltf=df_c,
+                tick=q,
+                direction=s_dir,
+            )
+            p_m = float(brain_service.meta_filter.predict_prob(feats_s))
+            meta_prob_by_side[s_dir] = round(0.55 * p_m + 0.45 * (prior_conf if s_dir == ai_recommended_dir else max(42.0, 100.0 - prior_conf)), 1)
+
+    ai_conf_pct = meta_prob_by_side[ai_recommended_dir]
+    step_min = max(spec.pip_size, 10 ** (-spec.decimals))
+    tp2_mult = 2.55 if q_reg == "MEAN_REVERSION_RANGE" else 3.20
 
     def _build_for_side(side: Literal["BUY", "SELL"]) -> dict[str, Any]:
         if side == "BUY":
@@ -112,18 +153,20 @@ async def compute_clicked_chart_ai_levels(
             cand_refs = [r for r in (swing_lo, st_lvl) if r < entry_px]
             raw_struct_sl = (max(cand_refs) - 0.25 * atr_v) if cand_refs else (entry_px - 1.35 * atr_v)
             sl_dist = min(2.2 * atr_v, max(1.0 * atr_v, entry_px - raw_struct_sl))
-            sl_dist = max(sl_dist, spec.pip_size * 5.0, entry_px * 0.0008)
+            sl_dist = max(sl_dist, step_min * 5.0, entry_px * 0.0008)
 
-            sl_px = round(max(spec.pip_size, entry_px - sl_dist), spec.decimals)
-            eff_sl_dist = max(entry_px - sl_px, spec.pip_size * 2.0)
-            tp1_px = round(entry_px + eff_sl_dist * 1.68, spec.decimals)
-            tp2_px = round(entry_px + eff_sl_dist * 2.65, spec.decimals)
+            sl_px = round(max(step_min, entry_px - sl_dist), spec.decimals)
+            if sl_px >= entry_px:
+                sl_px = round(max(step_min, entry_px - step_min * 4.0), spec.decimals)
+            eff_sl_dist = max(entry_px - sl_px, step_min * 2.0)
+            tp1_px = round(entry_px + eff_sl_dist * 1.65, spec.decimals)
+            tp2_px = round(entry_px + eff_sl_dist * tp2_mult, spec.decimals)
             if tp1_px <= entry_px:
-                tp1_px = round(entry_px + spec.pip_size * 6.0, spec.decimals)
+                tp1_px = round(entry_px + step_min * 6.0, spec.decimals)
             if tp2_px <= tp1_px:
-                tp2_px = round(tp1_px + spec.pip_size * 6.0, spec.decimals)
+                tp2_px = round(tp1_px + step_min * 6.0, spec.decimals)
 
-            tol = max(abs(live_ask - live_bid) * 1.5, 0.08 * atr_v, spec.pip_size * 2.0)
+            tol = max(abs(live_ask - live_bid) * 1.5, 0.08 * atr_v, step_min * 2.0)
             if abs(entry_px - live_ask) <= tol:
                 mech = "MARKET"
                 mech_tr = "⚡ Anlık Piyasa Emri"
@@ -137,18 +180,20 @@ async def compute_clicked_chart_ai_levels(
             cand_refs = [r for r in (swing_hi, st_lvl) if r > entry_px]
             raw_struct_sl = (min(cand_refs) + 0.25 * atr_v) if cand_refs else (entry_px + 1.35 * atr_v)
             sl_dist = min(2.2 * atr_v, max(1.0 * atr_v, raw_struct_sl - entry_px))
-            sl_dist = max(sl_dist, spec.pip_size * 5.0, entry_px * 0.0008)
+            sl_dist = max(sl_dist, step_min * 5.0, entry_px * 0.0008)
 
             sl_px = round(entry_px + sl_dist, spec.decimals)
-            eff_sl_dist = max(sl_px - entry_px, spec.pip_size * 2.0)
-            tp1_px = round(max(spec.pip_size, entry_px - eff_sl_dist * 1.68), spec.decimals)
-            tp2_px = round(max(spec.pip_size, entry_px - eff_sl_dist * 2.65), spec.decimals)
+            if sl_px <= entry_px:
+                sl_px = round(entry_px + step_min * 4.0, spec.decimals)
+            eff_sl_dist = max(sl_px - entry_px, step_min * 2.0)
+            tp1_px = round(max(step_min * 4.0, entry_px - eff_sl_dist * 1.65), spec.decimals)
+            tp2_px = round(max(step_min, entry_px - eff_sl_dist * tp2_mult), spec.decimals)
             if tp1_px >= entry_px:
-                tp1_px = round(max(spec.pip_size, entry_px - spec.pip_size * 6.0), spec.decimals)
+                tp1_px = round(max(step_min * 3.0, entry_px - step_min * 6.0), spec.decimals)
             if tp2_px >= tp1_px:
-                tp2_px = round(max(spec.pip_size, tp1_px - spec.pip_size * 6.0), spec.decimals)
+                tp2_px = round(max(step_min, tp1_px - step_min * 6.0), spec.decimals)
 
-            tol = max(abs(live_ask - live_bid) * 1.5, 0.08 * atr_v, spec.pip_size * 2.0)
+            tol = max(abs(live_ask - live_bid) * 1.5, 0.08 * atr_v, step_min * 2.0)
             if abs(entry_px - live_bid) <= tol:
                 mech = "MARKET"
                 mech_tr = "⚡ Anlık Piyasa Emri"
@@ -159,13 +204,22 @@ async def compute_clicked_chart_ai_levels(
                 mech = "SELL_STOP"
                 mech_tr = "🚀 Satış Stop (Aşağı Kırılım)"
 
-        actual_sl_span = max(abs(entry_px - sl_px), spec.pip_size)
+        actual_sl_span = max(abs(entry_px - sl_px), step_min)
         tp1_rr = round(abs(tp1_px - entry_px) / actual_sl_span, 2)
         tp2_rr = round(abs(tp2_px - entry_px) / actual_sl_span, 2)
 
-        # Dollar P&L preview for `stake_usd` & `leverage`
         clean_stake = max(1.0, float(stake_usd))
         clean_lev = max(1, min(20, int(leverage)))
+        fee_r_est = ((2.0 * half_sp) / max(actual_sl_span, 1e-9)) + 0.04
+        ev_pack = evaluate_ev_and_quarter_kelly(
+            meta_prob_pct=meta_prob_by_side[side],
+            expected_net_win_r=max(1.65, tp2_rr * 0.78),
+            cost_r=fee_r_est,
+            base_stake_usd=clean_stake,
+            max_stake_usd=clean_stake * 1.5,
+        )
+        eff_stake = float(ev_pack["recommended_stake_usd"]) if ev_pack["approved"] else float(ev_pack["fallback_stake_usd"])
+
         cfd_scale = 1.0 if spec.asset_class == "CRYPTO" else (6.0 if spec.asset_class in ("COMMODITIES", "INDICES") else 10.0)
         notional_eff = clean_stake * clean_lev * cfd_scale
         sl_loss_usd = round(min(clean_stake * 0.95, notional_eff * (actual_sl_span / max(entry_px, 1e-9))), 2)
@@ -179,7 +233,11 @@ async def compute_clicked_chart_ai_levels(
             "tp1_price": tp1_px,
             "tp2_price": tp2_px,
             "tp1_rr": tp1_rr,
-            "net_rr": max(1.6, tp2_rr),
+            "net_rr": max(1.65, tp2_rr),
+            "meta_prob_pct": meta_prob_by_side[side],
+            "expected_value_r": float(ev_pack["ev_r"]),
+            "kelly_mult": float(ev_pack["kelly_mult"]) if ev_pack["approved"] else 0.60,
+            "recommended_stake_usd": eff_stake,
             "order_mechanic": mech,
             "order_mechanic_tr": mech_tr,
             "risk_usd": sl_loss_usd,
@@ -191,6 +249,7 @@ async def compute_clicked_chart_ai_levels(
     buy_pack = _build_for_side("BUY")
     sell_pack = _build_for_side("SELL")
     chosen_pack = buy_pack if active_dir == "BUY" else sell_pack
+    gen_lbl = f"v9.{max(1, int(getattr(brain_service, 'brain_generation', 1) or 1))}"
 
     return {
         "symbol": spec.symbol,
@@ -201,6 +260,10 @@ async def compute_clicked_chart_ai_levels(
         "live_bid": live_bid,
         "live_ask": live_ask,
         "atr": round(atr_v, spec.decimals),
+        "quant_regime": q_reg,
+        "quant_regime_tr": q_reg_tr,
+        "hurst_proxy": hurst_v,
+        "kaufman_er": er_v,
         "ai_recommended_direction": ai_recommended_dir,
         "ai_confidence_pct": ai_conf_pct,
         "active": chosen_pack,
@@ -209,7 +272,8 @@ async def compute_clicked_chart_ai_levels(
             "SELL": sell_pack,
         },
         "rationale_tr": (
-            f"Beyin v8 + Kişisel İndikatör sentezi {ai_recommended_dir} (%{ai_conf_pct:.0f}) yönünü destekliyor · "
-            f"SL yapısal ATR ({round(atr_v, spec.decimals)}) korumasında konumlandırıldı."
+            f"Beyin {gen_lbl} ({q_reg_tr} · H:{hurst_v:.2f} / ER:{er_v:.2f}) + Kişisel Sentez "
+            f"{ai_recommended_dir} (%{ai_conf_pct:.0f} Meta-Olasılık) yönünü destekliyor · "
+            f"Asimetrik Runner (+1.65R TP1 → {tp2_mult:.2f}R TP2) konumlandırıldı."
         ),
     }

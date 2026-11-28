@@ -209,7 +209,8 @@ def capture_entry_snapshot(
                     "utc_hour": datetime.now(timezone.utc).hour,
                     "htf_alignment": 1.0 if direction in ("BUY", "SELL") else 0.0,
                 }
-        except Exception:
+        except Exception as exc:
+            logger.warning("capture_entry_snapshot feature extraction fallback (%s): %s", spec.symbol, exc)
             feats = {
                 "symbol": spec.symbol,
                 "style": eff_style,
@@ -1237,8 +1238,16 @@ class SignalSelfLearningEngine:
             fallback_style=style,
             fallback_regime=str(tr.get("regime") or "LOW_VOL"),
         )
+        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+
         is_calib_mode = str(tr.get("mode") or "LIVE_FORWARD").upper() == "CALIBRATION"
         pnl_r = float(tr.get("pnl_r") or 0.0)
+        q20_snap = row_to_qlib20_vector(snap)
+        q20_dict = {
+            name: round(float(q20_snap[i]) if math.isfinite(float(q20_snap[i])) else 0.0, 6)
+            for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
+        }
+        tb_outcome = 1 if pnl_r >= 0.35 else 0
         lesson = {
             "id": f"sigsim-{tr['id']}",
             "symbol": sym,
@@ -1249,8 +1258,8 @@ class SignalSelfLearningEngine:
             "pnl_r": pnl_r,
             "pnl_pct": float(tr.get("pnl_pct") or round(pnl_r * SIM_RISK_PCT, 3)),
             "roe_pct": float(tr.get("roe_pct") or 0.0),
-            "mfe_r": float(tr.get("mfe_r") or 0.0),
-            "mae_r": float(tr.get("mae_r") or 0.0),
+            "mfe_r": max(0.0, float(tr.get("mfe_r") or 0.0)),
+            "mae_r": abs(float(tr.get("mae_r") or 0.0)),
             "atr_ratio": float(snap["atr_ratio"]),
             "adx": float(snap["adx"]),
             "chop": float(snap["chop"]),
@@ -1262,16 +1271,11 @@ class SignalSelfLearningEngine:
             "news_sentiment": float(snap["news_sentiment"]),
             "utc_hour": int(snap["utc_hour"]),
             "htf_alignment": float(snap["htf_alignment"]),
-            **{k: float(snap[k]) for k in snap if k in (
-                "hurst_proxy", "kaufman_er_20", "vwap_zscore", "rvol_20", "squeeze_zscore",
-                "upper_wick_rejection_ratio", "lower_wick_rejection_ratio", "signed_body_to_atr",
-                "ret_1_atr_norm", "ret_5_atr_norm", "ret_20_atr_norm", "htf_trend_slope_atr",
-                "mtf_alignment_score", "rsi_centered", "adx_norm", "cost_to_atr_ratio",
-                "planned_net_rr", "hour_sin", "hour_cos", "pair_rolling_expectancy_r",
-            )},
+            **q20_dict,
+            "features": q20_dict,
             "close_reason": str(tr.get("exit_reason") or "CLOSED"),
             "pathology": str(tr.get("pathology") or "STANDARD_RISK_STOP"),
-            "outcome": 1 if pnl_r > 0 else 0,
+            "outcome": tb_outcome,
             "source": "SIGNAL_SIM_CALIB" if is_calib_mode else "SIGNAL_SIM",
             "trade_source": "SHADOW_LIVE" if is_calib_mode else "PAPER_LIVE_FORWARD",
             "created_at": str(tr.get("closed_at") or _now_iso(now_ts)),

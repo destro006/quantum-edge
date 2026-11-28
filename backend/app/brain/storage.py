@@ -3427,6 +3427,66 @@ class BrainStorage:
             "created_at": created_at,
         }
 
+    async def insert_ml_training_samples_batch(self, samples: list[dict[str, Any]]) -> int:
+        if not samples:
+            return 0
+        now = _now_iso()
+        tuples: list[tuple[Any, ...]] = []
+        for sample in samples:
+            sid = str(sample.get("id") or f"mls-{uuid.uuid4().hex[:12]}")
+            trade_id = str(sample.get("trade_id") or sid)
+            sym = str(sample.get("symbol") or "XAUUSD")
+            st = str(sample.get("style") or "INTRADAY").upper()
+            reg = str(sample.get("regime") or "LOW_VOL")
+            src = str(sample.get("strategy_source") or "HISTORICAL_REPLAY")
+            feats = sample.get("features") if isinstance(sample.get("features"), dict) else {}
+            clean_feats = {
+                str(k): (round(float(v), 6) if isinstance(v, (int, float)) and math.isfinite(float(v)) else (v if isinstance(v, str) else 0.0))
+                for k, v in feats.items()
+            }
+            feats_json = str(sample.get("features_json") or fast_dumps_str(clean_feats))
+            win_target = 1 if int(sample.get("win_target", 0)) > 0 else 0
+            real_r_raw = float(sample.get("realized_r") or 0.0)
+            realized_r = round(real_r_raw if math.isfinite(real_r_raw) else 0.0, 4)
+            sw_raw = float(sample.get("sample_weight") or 1.0)
+            sample_weight = round(max(0.05, min(2.0, sw_raw if math.isfinite(sw_raw) else 1.0)), 4)
+            created_at = str(sample.get("created_at") or now)
+            tuples.append(
+                (sid, trade_id, sym, st, reg, src, feats_json, win_target, realized_r, sample_weight, created_at)
+            )
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.executemany(
+                    """
+                    INSERT INTO ml_training_samples (
+                        id, trade_id, symbol, style, regime, strategy_source,
+                        features_json, win_target, realized_r, sample_weight, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                    ON CONFLICT (id) DO UPDATE SET
+                        realized_r=EXCLUDED.realized_r,
+                        sample_weight=EXCLUDED.sample_weight,
+                        features_json=EXCLUDED.features_json
+                    """,
+                    tuples,
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO ml_training_samples (
+                        id, trade_id, symbol, style, regime, strategy_source,
+                        features_json, win_target, realized_r, sample_weight, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    tuples,
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return len(tuples)
+
     async def count_ml_training_samples(self) -> int:
         if self._pool is not None:
             async with self._pool.acquire() as conn:

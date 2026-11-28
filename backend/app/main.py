@@ -1593,6 +1593,13 @@ async def stop_brain_bootcamp() -> dict[str, Any]:
     return bootcamp_service.request_stop()
 
 
+@app.get("/api/system/ai-integrity-report")
+async def get_system_ai_integrity_report() -> dict[str, Any]:
+    from app.brain.integrity_audit import run_live_ai_integrity_audit
+
+    return await run_live_ai_integrity_audit()
+
+
 MOBILE_WAVE_LOCK_SEC = 2700.0
 MOBILE_PURGE_RESET_SEC = 600.0
 MOBILE_DEFAULT_POLL_SEC = 15

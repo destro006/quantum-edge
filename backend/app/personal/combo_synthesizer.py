@@ -369,24 +369,72 @@ def _evaluate_pair_combos_sync(
                 }
             )
 
+    from app.brain.meta_learner import brain_service
+    from app.quant.alpha_v9 import (
+        QUANT_REGIME_LABELS_TR,
+        compute_hurst_and_er_scalar,
+        evaluate_ev_and_quarter_kelly,
+    )
+
+    hurst_v, er_v = compute_hurst_and_er_scalar(closes) if n >= 12 else (0.54, 0.35)
+    if hurst_v > 0.54 and er_v > 0.30:
+        q_reg = "TREND_EXPANSION"
+    elif hurst_v < 0.46:
+        q_reg = "MEAN_REVERSION_RANGE"
+    else:
+        q_reg = "NO_TRADE_NOISE_ZONE"
+    q_reg_tr = QUANT_REGIME_LABELS_TR.get(q_reg, "Trend Kırılım")
+    proofs.append(
+        {
+            "ok": q_reg != "NO_TRADE_NOISE_ZONE",
+            "text_tr": f"🧬 Beyin v9 Rejim ({q_reg_tr}): Hurst {hurst_v:.2f} · Kaufman ER {er_v:.2f}",
+        }
+    )
+
     directional_total = max(1, bull_pts + bear_pts)
     alignment = max(bull_pts, bear_pts) / directional_total
     adx_bonus = min(12.0, max(0.0, float(adx14[idx_now]) - 15.0) * 0.7)
-    score_pct = round(min(96.0, max(48.0, 48.0 + alignment * 28.0 + (best_eval["win_rate_30d"] - 50.0) * 0.35 + adx_bonus)), 1)
+    raw_score = min(96.0, max(48.0, 48.0 + alignment * 28.0 + (best_eval["win_rate_30d"] - 50.0) * 0.35 + adx_bonus))
 
-    if bull_pts >= 2 and bull_pts > bear_pts and float(chop14[idx_now]) <= 62.5:
+    d_sign = 1.0 if bull_pts >= bear_pts else -1.0
+    dir_hint = "BUY" if d_sign > 0 else "SELL"
+    meta_prob = brain_service.meta_filter.predict_prob(
+        {
+            "symbol": spec.symbol,
+            "style": "INTRADAY",
+            "hurst_proxy": hurst_v,
+            "kaufman_er_20": er_v,
+            "mtf_alignment_score": 0.7 if alignment >= 0.75 else 0.2,
+            "adx_norm": (float(adx14[idx_now]) - 20.0) / 25.0,
+            "rsi_centered": (float(rsi14[idx_now]) - 50.0) / 50.0,
+            "planned_net_rr": 2.40,
+        }
+    )
+    ev_pack = evaluate_ev_and_quarter_kelly(
+        meta_prob_pct=meta_prob,
+        expected_net_win_r=2.35,
+        cost_r=0.06,
+        base_stake_usd=25.0,
+        max_stake_usd=37.5,
+    )
+    score_pct = round(min(96.0, max(45.0, 0.72 * raw_score + 0.28 * meta_prob)), 1)
+
+    is_breakout_combo = any(m in ("BB_BREAKOUT", "SMC_BOS", "SUPERTREND") for m in chosen["members"])
+    # Quant v9 Regime Consistency: forbid breakouts in Mean-Reversion (H < 0.46) and noise zone!
+    regime_blocks_entry = (q_reg == "NO_TRADE_NOISE_ZONE") or (q_reg == "MEAN_REVERSION_RANGE" and is_breakout_combo)
+
+    if not regime_blocks_entry and ev_pack["approved"] and bull_pts >= 2 and bull_pts > bear_pts and float(chop14[idx_now]) <= 58.0:
         signal_action = "BUY"
         d_sign = 1.0
-    elif bear_pts >= 2 and bear_pts > bull_pts and float(chop14[idx_now]) <= 62.5:
+    elif not regime_blocks_entry and ev_pack["approved"] and bear_pts >= 2 and bear_pts > bull_pts and float(chop14[idx_now]) <= 58.0:
         signal_action = "SELL"
         d_sign = -1.0
     else:
         signal_action = "PUSU"
-        d_sign = 1.0 if bull_pts >= bear_pts else -1.0
 
-    sl_dist = atr_now * 1.35
+    sl_dist = max(atr_now * 1.35, spec.pip_size * 4.0)
     tp1_dist = sl_dist * 1.65
-    tp2_dist = sl_dist * 2.55
+    tp2_dist = sl_dist * 3.10
 
     return {
         "symbol": spec.symbol,
@@ -395,20 +443,26 @@ def _evaluate_pair_combos_sync(
         "decimals": spec.decimals,
         "price": px,
         "signal_action": signal_action,
-        "direction_hint": "BUY" if d_sign > 0 else "SELL",
+        "direction_hint": dir_hint,
         "score_pct": score_pct,
+        "meta_prob_pct": meta_prob,
+        "expected_value_r": float(ev_pack["ev_r"]),
+        "quant_regime": q_reg,
+        "quant_regime_tr": q_reg_tr,
+        "hurst_proxy": hurst_v,
+        "kaufman_er": er_v,
         "combo_id": chosen["id"],
         "combo_label_tr": chosen["label_tr"],
         "indicator_proofs": proofs,
         "win_rate_30d": best_eval["win_rate_30d"],
         "profit_factor_30d": best_eval["pf_30d"],
         "trades_30d": best_eval["trades_30d"],
-        "rr_ratio": 1.95,
+        "rr_ratio": 3.10,
         "ai_levels": {
             "entry": px,
-            "sl": round(px - d_sign * sl_dist, spec.decimals),
-            "tp1": round(px + d_sign * tp1_dist, spec.decimals),
-            "tp2": round(px + d_sign * tp2_dist, spec.decimals),
+            "sl": round(max(spec.pip_size, px - d_sign * sl_dist), spec.decimals),
+            "tp1": round(max(spec.pip_size, px + d_sign * tp1_dist), spec.decimals),
+            "tp2": round(max(spec.pip_size, px + d_sign * tp2_dist), spec.decimals),
         },
     }
 

@@ -1,20 +1,20 @@
 """
-Unified `AIAutopilotController` Powered by Trained Kurumsal Beyin v8.
+Unified `AIAutopilotController` Powered by Trained Kurumsal Beyin v9.
 
 Capabilities & Guarantees:
 1. Strict 3-Workspace Isolation (`PRO`, `PERSONAL`, `TEST`) persisted in `quantum_brain.db`:
    - `TEST` (`/test`): Executes immediately against the `$100` virtual `/test` portfolio,
      bypasses real-money quarantine so it trades live open markets 24/7, and feeds 100% of
-     closed trades into Brain v8 Closed-Loop AI Self-Training.
+     closed trades into Brain v9 Closed-Loop AI Self-Training.
    - `PRO` (`/`) & `PERSONAL` (`/ozel`): Strictly requires a verified connected live broker
      (`CCXT` Binance/Bybit/OKX or `XM_MT5`) and respects real-money `Kill Switch`,
      `MIN_NOTIONAL` safety, and quarantine shields. Returns `status="NEEDS_BROKER"` with a
      1-click `/test` handoff prompt if no live broker is connected.
-2. 1-Second Trained-Brain Execution & Lifecycle Loop:
-   - Scores open live pairs through Confluence + `OnlineMetaLearner` + `ThompsonBandit` +
-     `CalibrationRuleEngine` + `𝕏/Macro Shockwave & Priced-In Shield`.
-   - Manages `+0.55R` half-risk lock, `+0.85R / TP1` partial close & breakeven+fee lock,
-     `Chandelier ATR` trailing stop, opposing shockwave exits, and daily circuit breakers.
+2. 1-Second Trained-Brain v9 Execution & Lifecycle Loop:
+   - Scores open live pairs through `Hurst/ER` Regime Router + 20-Feature `MetaLabelingFilter` +
+     `ThompsonBandit` + `CalibrationRuleEngine` + `EV_R >= +0.18R` + `Quarter-Kelly` + `𝕏/Macro Shield`.
+   - Manages `+1.40R / TP1` (`30%` Trend / `60%` MR) partial close + `+0.20R` breakeven lock,
+     `2.8x ATR` Chandelier runner trail, opposing shockwave exits, and daily circuit breakers.
 """
 
 from __future__ import annotations
@@ -1021,10 +1021,11 @@ class AIAutopilotController:
 
 
 autopilot_controller = AIAutopilotController()
+autopilot_service = autopilot_controller
 
 
 async def background_autopilot_loop() -> None:
-    """1-Second Trained-Brain v8 Autonomous Execution & Trade Lifecycle Loop."""
+    """1-Second Trained-Brain v9 Autonomous Execution & Trade Lifecycle Loop."""
     await asyncio.sleep(1.5)
     while True:
         try:

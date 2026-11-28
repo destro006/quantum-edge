@@ -29,6 +29,7 @@ import {
   type AutopilotUniverseMode,
 } from "@/lib/autopilotApi";
 import { LocaleNumberInput } from "@/lib/num";
+import { AiIntegrityBadge } from "@/components/AiIntegrityBadge";
 
 const CANONICAL_17_SYMBOLS = [
   "BTC/USDT",
@@ -316,6 +317,9 @@ export function AIAutopilotDock({
         </div>
 
         {/* Trained Brain v9 + Institutional Quant Strip */}
+        <div className="pt-0.5">
+          <AiIntegrityBadge compact />
+        </div>
         {br && (
           <div className="space-y-1.5">
             <div className="p-2 rounded-lg bg-[#080B0F] border border-[#1A2434] grid grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular-nums">

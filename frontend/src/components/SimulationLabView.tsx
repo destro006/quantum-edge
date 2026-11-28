@@ -1140,7 +1140,7 @@ export function SimulationLabView() {
         </section>
       </div>
 
-      {/* Closed 72H & Sim Trades with Closed-Loop Brain v8 Lesson Badges */}
+      {/* Closed 72H & Sim Trades with Closed-Loop Brain v9 Lesson Badges */}
       {(simState.recent_closed?.length ?? 0) > 0 && (
         <section
           data-testid="sim-recent-closed-lessons"
