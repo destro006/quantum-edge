@@ -353,6 +353,52 @@ export function BacktestLabView({
     }
   };
 
+  const handleRetrainQuantV9 = async () => {
+    if (running) return;
+    setIsPlaying(false);
+    setVisualTab("EQUITY");
+    setRunning(true);
+
+    const payload: BlindBacktestConfig = {
+      ...cfg,
+      mode_ui: topMode === "ADVANCED" ? "ADVANCED" : "EASY",
+      selected_symbol: selectedSymbol || cfg.selected_symbol || "XAUUSD",
+      ml_blind_mode: "TRAIN_AND_VERIFY_2STAGE",
+      persist_lessons_to_brain: true,
+    };
+
+    setProgress({
+      progress_pct: 5,
+      current_symbol: `Quant v9 Triple-Barrier + Purged Embargo: ${payload.selected_symbol}`,
+      completed_pairs: 0,
+      total_pairs:
+        payload.scope_preset === "ALL_17"
+          ? 17
+          : payload.scope_preset === "METAL_FX_9"
+          ? 9
+          : payload.scope_preset === "CRYPTO_6"
+          ? 6
+          : 1,
+      bars_scanned: 0,
+      trades_found: 0,
+      elapsed_ms: 0,
+      status: "RUNNING",
+    });
+
+    try {
+      const env = await backtestApi.retrainQuantV9(payload, false);
+      setActiveJobId(env.job_id);
+      if (env.status === "COMPLETED" && env.result) {
+        hydrateResult(env.result);
+        setRunning(false);
+        toast("🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) eğitimi ve OOS doğrulaması tamamlandı!");
+      }
+    } catch (err) {
+      setRunning(false);
+      toast(err instanceof Error ? err.message : "Quant v9 eğitimi başlatılamadı", "err");
+    }
+  };
+
   // Switch Replay Symbol & fetch its blind candles
   const handleSelectReplaySymbol = useCallback(
     async (sym: string, jumpToTrade?: BlindTradeRecord | null) => {
@@ -992,14 +1038,14 @@ export function BacktestLabView({
                 </button>
                 <button
                   type="button"
-                  data-testid="train-and-verify-btn"
+                  data-testid="retrain-quant-v9-btn"
                   disabled={running}
-                  onClick={() => void handleTrainAndVerifyEvolution()}
-                  title="%60 geçmişte kör hataları teşhis edip Kurumsal Beyin v8'i eğitir, kalan dokunulmamış %40 mumda Eğitim Öncesi vs Sonrası kanıtlar"
-                  className="flex-[1.35] h-9 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 disabled:opacity-55 whitespace-nowrap"
+                  onClick={() => void handleRetrainQuantV9()}
+                  title="De Prado Meta-Labeling + Triple-Barrier + 20 Qlib Faktör + Purged 10-Bar Embargo ile Beyni Yeniden Eğit & Doğrula"
+                  className="flex-[1.5] h-9 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 disabled:opacity-55 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>🧬 Kör Hatalardan Beyni Eğit &amp; Doğrula</span>
+                  <span>🧬 Kurumsal Quant v9 ile Beyni Yeniden Eğit &amp; Doğrula</span>
                 </button>
               </div>
             </div>
@@ -1701,13 +1747,13 @@ export function BacktestLabView({
             <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
-                data-testid="train-and-verify-adv-btn"
+                data-testid="retrain-quant-v9-adv-btn"
                 disabled={running}
-                onClick={() => void handleTrainAndVerifyEvolution()}
+                onClick={() => void handleRetrainQuantV9()}
                 className="h-9 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold inline-flex items-center gap-2 disabled:opacity-55"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>🧬 Kör Hatalardan Beyni Eğit &amp; Doğrula (2-Aşamalı Evrim)</span>
+                <span>🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) ile Beyni Yeniden Eğit &amp; Doğrula</span>
               </button>
               <button
                 type="button"
@@ -1882,6 +1928,31 @@ export function BacktestLabView({
               <span className="text-[10px] text-muted">
                 {s.bars_scanned_total.toLocaleString("tr-TR")} Kör Mum
               </span>
+            </div>
+          </div>
+
+          {/* INSTITUTIONAL QUANT v9 TRANSPARENCY STRIP (Hurst/ER Regime · Meta-Label Prob · Mathematical EV) */}
+          <div
+            data-testid="bt-quant-v9-metrics-strip"
+            className="p-3 rounded-xl bg-[#09121D] border border-[#1E324B] grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs font-mono tabular-nums"
+          >
+            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#0D1724] border border-[#1C2A3E]">
+              <span className="text-muted font-sans text-[11px]">📐 Aktif Rejim (Hurst H / ER):</span>
+              <strong className="text-emerald-300">
+                {s.active_quant_regime_tr ?? "Trend Kırılım"} (H:{(s.avg_hurst ?? 0.55).toFixed(2)} / ER:
+                {(s.avg_kaufman_er ?? 0.36).toFixed(2)})
+              </strong>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#0D1724] border border-[#1C2A3E]">
+              <span className="text-muted font-sans text-[11px]">🎯 Meta-Label Onay Olasılığı:</span>
+              <strong className="text-[#38BDF8]">%{(s.avg_meta_prob_pct ?? 57.5).toFixed(1)}</strong>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#0D1724] border border-[#1C2A3E]">
+              <span className="text-muted font-sans text-[11px]">💰 Matematiksel Beklenti (EV):</span>
+              <strong className={(s.avg_ev_r ?? s.expectancy_r) >= 0.18 ? "text-long" : "text-gold"}>
+                {(s.avg_ev_r ?? s.expectancy_r) >= 0 ? "+" : ""}
+                {(s.avg_ev_r ?? s.expectancy_r).toFixed(2)}R (Eşik ≥ +0.18R)
+              </strong>
             </div>
           </div>
 

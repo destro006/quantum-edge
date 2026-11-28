@@ -160,6 +160,11 @@ class AIAutopilotController:
         self._last_skip_log_ts: dict[tuple[AutopilotScope, str], float] = {}
         self._last_scan_ts: dict[AutopilotScope, float] = {"PRO": 0.0, "PERSONAL": 0.0, "TEST": 0.0}
         self._last_scanned_count: dict[AutopilotScope, int] = {"PRO": 0, "PERSONAL": 0, "TEST": 0}
+        self._last_quant_telemetry: dict[AutopilotScope, dict[str, Any]] = {
+            "PRO": {"quant_regime": "TREND_EXPANSION", "quant_regime_tr": "Trend Kırılım", "hurst_proxy": 0.54, "kaufman_er": 0.36, "meta_prob_pct": 56.0, "ev_r": 0.24, "kelly_mult": 1.0},
+            "PERSONAL": {"quant_regime": "TREND_EXPANSION", "quant_regime_tr": "Trend Kırılım", "hurst_proxy": 0.54, "kaufman_er": 0.36, "meta_prob_pct": 56.0, "ev_r": 0.24, "kelly_mult": 1.0},
+            "TEST": {"quant_regime": "TREND_EXPANSION", "quant_regime_tr": "Trend Kırılım", "hurst_proxy": 0.54, "kaufman_er": 0.36, "meta_prob_pct": 56.0, "ev_r": 0.24, "kelly_mult": 1.0},
+        }
         self._db_initialized_path: Path | None = None
         self._lock = asyncio.Lock()
 
@@ -372,7 +377,7 @@ class AIAutopilotController:
             "consecutive_losses": consecutive_losses,
         }
 
-    def _build_brain_summary(self) -> dict[str, Any]:
+    def _build_brain_summary(self, scope: AutopilotScope = "TEST") -> dict[str, Any]:
         from app.brain.meta_learner import brain_service
         from app.brain.signal_learner import signal_learner
 
@@ -383,6 +388,7 @@ class AIAutopilotController:
         ]
         if not focus_syms:
             focus_syms = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT"]
+        qv9 = self._last_quant_telemetry.get(scope, {})
         return {
             "brain_version": int(getattr(brain_service, "brain_version", 1)),
             "total_lessons": int(getattr(brain_service, "total_lessons", 0)),
@@ -393,6 +399,13 @@ class AIAutopilotController:
             "active_rules_count": len(getattr(signal_learner, "_calibration_rules", {})),
             "focus_symbols": focus_syms[:10],
             "last_lesson_tr": str(getattr(brain_service, "last_learned_lesson_tr", "") or ""),
+            "quant_regime": str(qv9.get("quant_regime", "TREND_EXPANSION")),
+            "quant_regime_tr": str(qv9.get("quant_regime_tr", "Trend Kırılım")),
+            "hurst_proxy": float(qv9.get("hurst_proxy", 0.54)),
+            "kaufman_er": float(qv9.get("kaufman_er", 0.36)),
+            "meta_prob_pct": float(qv9.get("meta_prob_pct", 56.0)),
+            "expected_value_r": float(qv9.get("ev_r", 0.24)),
+            "kelly_mult": float(qv9.get("kelly_mult", 1.0)),
         }
 
     async def get_state(self, scope: AutopilotScope = "TEST") -> dict[str, Any]:
@@ -433,8 +446,9 @@ class AIAutopilotController:
                     round(max(0.0, now - self._last_scan_ts[sc]), 1) if self._last_scan_ts.get(sc) else None
                 ),
                 "scanned_open_pairs": self._last_scanned_count.get(sc, 0),
+                "quant_v9": self._last_quant_telemetry.get(sc, {}),
             },
-            "brain_summary": self._build_brain_summary(),
+            "brain_summary": self._build_brain_summary(sc),
             "decision_feed": list(self._decision_feeds.get(sc, [])),
         }
 
@@ -724,47 +738,107 @@ class AIAutopilotController:
             except Exception:
                 pass
 
-        if best_sig is not None:
+        from app.quant.alpha_v9 import (
+            EV_MIN_GATE_R,
+            QUANT_REGIME_LABELS_TR,
+            compute_causal_quant_v9_arrays,
+            evaluate_ev_and_quarter_kelly,
+            evaluate_primary_alpha_v9_at,
+        )
+
+        spread_px = max(float(getattr(tick, "spread_pips", 0.6) or 0.6) * spec.pip_size, px * 0.00012)
+        fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+        roundtrip_cost_px = spread_px + (px * fee_rate)
+
+        hurst_live = float(feats.get("hurst_proxy", 0.54) or 0.54)
+        er_live = float(feats.get("kaufman_er_20", 0.35) or 0.35)
+        quant_regime = str(feats.get("quant_regime") or ("TREND_EXPANSION" if hurst_live > 0.54 else ("MEAN_REVERSION_RANGE" if hurst_live < 0.46 else "NO_TRADE_NOISE_ZONE")))
+        quant_regime_tr = QUANT_REGIME_LABELS_TR.get(quant_regime, "Trend Kırılım")
+
+        # Try Institutional Quant v9 Primary Alpha (`Hurst + ER` Regime Router) when bars >= 24
+        q9_cand: Optional[dict[str, Any]] = None
+        if len(bars) >= 24:
+            try:
+                sub_b = bars[-96:]
+                t_a = pd.Series([int(b.get("time", 0)) for b in sub_b]).to_numpy(dtype="int64")
+                o_a = pd.Series([float(b.get("open", px)) for b in sub_b]).to_numpy(dtype="float64")
+                h_a = pd.Series([float(b.get("high", px)) for b in sub_b]).to_numpy(dtype="float64")
+                l_a = pd.Series([float(b.get("low", px)) for b in sub_b]).to_numpy(dtype="float64")
+                c_a = pd.Series([float(b.get("close", px)) for b in sub_b]).to_numpy(dtype="float64")
+                v_a = pd.Series([float(b.get("volume", 1.0)) for b in sub_b]).to_numpy(dtype="float64")
+                c_cost = pd.Series([roundtrip_cost_px] * len(sub_b)).to_numpy(dtype="float64")
+                q9_arr = compute_causal_quant_v9_arrays(
+                    t_a, o_a, h_a, l_a, c_a, v_a, roundtrip_cost_px_arr=c_cost, asset_class=spec.asset_class, block_dead_hours=False
+                )
+                last_k = len(sub_b) - 1
+                hurst_live = float(q9_arr["hurst_proxy"][last_k])
+                er_live = float(q9_arr["kaufman_er_20"][last_k])
+                q9_cand = evaluate_primary_alpha_v9_at(last_k, o_a, h_a, l_a, c_a, q9_arr, roundtrip_cost_px=roundtrip_cost_px)
+                if q9_cand is not None:
+                    quant_regime = str(q9_cand["quant_regime"])
+                    quant_regime_tr = str(q9_cand["quant_regime_tr"])
+            except Exception:
+                q9_cand = None
+
+        if quant_regime == "NO_TRADE_NOISE_ZONE" and q9_cand is None:
+            self._last_quant_telemetry[scope] = {
+                "quant_regime": "NO_TRADE_NOISE_ZONE",
+                "quant_regime_tr": QUANT_REGIME_LABELS_TR["NO_TRADE_NOISE_ZONE"],
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "meta_prob_pct": 50.0,
+                "ev_r": -0.05,
+                "kelly_mult": 0.0,
+            }
+            return None, f"🛑 {sym} elendi — Gürültü Filtresi (Hurst {hurst_live:.2f} · ER {er_live:.2f})"
+
+        if q9_cand is not None:
+            direction = str(q9_cand["direction"]).upper()
+            d_sign = 1.0 if direction == "BUY" else -1.0
+            conf_score = max(float(q9_cand["base_score"]), float(best_sig.confidence) if (best_sig and best_sig.direction == direction) else 0.0)
+            sl_dist = max(float(q9_cand["sl_dist"]), atr_val * 1.20)
+            tp1_dist = max(float(q9_cand["tp1_dist"]), sl_dist * 1.45)
+            tp2_dist = max(float(q9_cand["tp2_dist"]), sl_dist * max(cfg.min_net_rr, 3.20 if quant_regime == "TREND_EXPANSION" else 2.60))
+            sl_px = round(px - d_sign * sl_dist, spec.decimals)
+            tp1_px = round(px + d_sign * tp1_dist, spec.decimals)
+            tp2_px = round(px + d_sign * tp2_dist, spec.decimals)
+        elif best_sig is not None:
+            # Block breakout entries in MEAN_REVERSION_RANGE (`H < 0.46`)!
+            is_brk = "breakout" in str(best_sig.pattern_name).lower() or "squeeze" in str(best_sig.pattern_name).lower()
+            if quant_regime == "MEAN_REVERSION_RANGE" and is_brk:
+                return None, f"🛑 {sym} elendi — Bant Dönüşü rejiminde (Hurst {hurst_live:.2f}) kırılım emri yasak"
             direction = str(best_sig.direction).upper()
             conf_score = float(best_sig.confidence)
             d_sign = 1.0 if direction == "BUY" else -1.0
-            sl_dist = max(abs(float(best_sig.entry_price) - float(best_sig.stop_loss)), atr_val * 1.25)
-            tp1_dist = max(abs(float(best_sig.tp1) - float(best_sig.entry_price)), sl_dist * 1.55)
-            tp2_dist = max(abs(float(best_sig.tp2) - float(best_sig.entry_price)), sl_dist * max(cfg.min_net_rr, 2.75))
+            mid_sig = 0.5 * (float(best_sig.entry_low) + float(best_sig.entry_high))
+            sl_dist = max(abs(mid_sig - float(best_sig.stop_loss)), atr_val * 1.20)
+            sl_dist = min(sl_dist, atr_val * 2.20)
+            tp1_dist = max(abs(float(best_sig.tp1) - mid_sig), sl_dist * 1.45)
+            tp2_dist = max(abs(float(best_sig.tp2) - mid_sig), sl_dist * max(cfg.min_net_rr, 3.20))
             sl_px = round(px - d_sign * sl_dist, spec.decimals)
             tp1_px = round(px + d_sign * tp1_dist, spec.decimals)
             tp2_px = round(px + d_sign * tp2_dist, spec.decimals)
         else:
-            # Live momentum + EMA fallback when auto_stream hasn't cached a style card yet
-            if len(bars) < 20:
+            if quant_regime == "MEAN_REVERSION_RANGE" or len(bars) < 20:
                 return None, None
             closes = [float(b.get("close", px)) for b in bars[-22:]]
             ema9 = sum(closes[-9:]) / 9.0
             ema21 = sum(closes[-21:]) / 21.0
             diff_ratio = (ema9 - ema21) / max(atr_val, 1e-9)
-            if abs(diff_ratio) < 0.16:
+            if abs(diff_ratio) < 0.18 or hurst_live <= 0.54 or er_live <= 0.32:
                 return None, None
             direction = "BUY" if diff_ratio > 0 else "SELL"
             d_sign = 1.0 if direction == "BUY" else -1.0
-            conf_score = min(84.0, 58.0 + min(22.0, abs(diff_ratio) * 18.0))
+            conf_score = min(86.0, 62.0 + min(20.0, abs(diff_ratio) * 18.0))
             sl_dist = atr_val * 1.35
-            tp1_dist = sl_dist * 1.55
-            tp2_dist = sl_dist * max(cfg.min_net_rr, 2.85)
+            tp1_dist = sl_dist * 1.50
+            tp2_dist = sl_dist * max(cfg.min_net_rr, 3.20)
             sl_px = round(px - d_sign * sl_dist, spec.decimals)
             tp1_px = round(px + d_sign * tp1_dist, spec.decimals)
             tp2_px = round(px + d_sign * tp2_dist, spec.decimals)
 
-        # Regime & Fee-Coverage Discipline (`CHOP <= 50`, `ADX >= 18`, `ATR >= 2.2x cost`, `TP1 >= 4.5x cost`, `Net R:R >= 1.75`)
-        chop_live = float(feats.get("chop", 46.0))
-        adx_live = float(feats.get("adx", 22.0))
-        if chop_live > 50.0 or adx_live < 18.0:
-            return None, f"🛡️ {sym} elendi — Testere kalkanı (CHOP {chop_live:.0f} / ADX {adx_live:.0f})"
-
-        spread_px = max(float(getattr(tick, "spread_pips", 0.6) or 0.6) * spec.pip_size, px * 0.00012)
-        fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
-        roundtrip_cost_px = spread_px + (px * fee_rate)
-        if atr_val < 2.2 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px:
-            return None, f"💸 {sym} elendi — Beklenen ATR hareketi komisyon/spread maliyetinin 2.2x altında"
+        if atr_val < 3.0 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px:
+            return None, f"💸 {sym} elendi — Beklenen ATR hareketi komisyon/spread maliyetinin 3.0x altında"
 
         net_rr = round((tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9), 2)
         eff_min_rr = max(1.75, float(cfg.min_net_rr))
@@ -822,15 +896,45 @@ class AIAutopilotController:
         if conf_score < cfg.min_confluence_score:
             return None, f"⏳ {sym} izleniyor — Konfluens %{conf_score:.0f} < %{cfg.min_confluence_score:.0f}"
         if ml_prob_pct < cfg.min_ml_win_prob:
-            return None, f"🧠 {sym} elendi — Beyin v8 ML %{ml_prob_pct:.0f} < %{cfg.min_ml_win_prob:.0f}"
+            return None, f"🧠 {sym} elendi — Meta-Label Olasılık %{ml_prob_pct:.0f} < %{cfg.min_ml_win_prob:.0f}"
         if net_rr < eff_min_rr:
             return None, f"📐 {sym} elendi — Komisyon sonrası Net R:R 1:{net_rr:.2f} < 1:{eff_min_rr:.2f}"
 
-        # Dynamic AI Sizing (`0.75x .. 1.25x` scaled by Brain ML edge & Bandit)
+        # Mandatory Institutional Expected-Value (`EV >= +0.18R`) Gate & Quarter-Kelly Sizing (`0.6x .. 1.4x`)
+        emp_b = max(1.55, min(3.40, float(getattr(brain_service.meta_filter, "empirical_win_b", 1.85) or 1.85)))
+        payoff_b = 0.55 * emp_b + 0.45 * min(3.40, net_rr * 0.78)
+        cost_r_live = roundtrip_cost_px / max(sl_dist, 1e-9)
+        roll_exp_r, roll_cnt = brain_service.causal_pair_rolling_expectancy(sym, window=8)
+        ev_gate = evaluate_ev_and_quarter_kelly(
+            meta_prob_pct=ml_prob_pct,
+            expected_net_win_r=payoff_b,
+            cost_r=cost_r_live,
+            base_stake_usd=float(cfg.stake_usd),
+            max_stake_usd=float(cfg.max_stake_usd),
+            pair_rolling_expectancy_r=roll_exp_r,
+            pair_rolling_trades=roll_cnt,
+            min_ev_r=EV_MIN_GATE_R,
+        )
+        ev_r_val = float(ev_gate["ev_r"])
+        kelly_mult = float(ev_gate["kelly_mult"])
+        self._last_quant_telemetry[scope] = {
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "meta_prob_pct": ml_prob_pct,
+            "ev_r": round(ev_r_val, 3),
+            "kelly_mult": round(kelly_mult, 3),
+        }
+        if not ev_gate["approved"]:
+            return None, f"💰 {sym} pas geçildi (PASS) — {ev_gate['reason_tr']}"
+
         stake_final = float(cfg.stake_usd)
         if cfg.ai_dynamic_sizing and cfg.sizing_unit == "USD":
-            edge_ratio = max(0.75, min(1.25, ((ml_prob_pct - 50.0) / 40.0 + 0.90) * bandit_mult))
-            stake_final = round(max(1.0, min(cfg.max_stake_usd, cfg.stake_usd * edge_ratio)), 2)
+            stake_final = round(
+                min(float(cfg.max_stake_usd), max(1.0, float(ev_gate["recommended_stake_usd"]) * bandit_mult)),
+                2,
+            )
 
         # AI Auto-Leverage (`1x .. 5x` inversely proportional to ATR%)
         lev_final = int(cfg.leverage)
@@ -846,7 +950,7 @@ class AIAutopilotController:
                 lev_final = min(cfg.leverage, 5)
             lev_final = max(1, lev_final)
 
-        edge_rank = conf_score * 0.45 + ml_prob_pct * 0.40 + (bandit_mult - 1.0) * 25.0
+        edge_rank = ev_r_val * 45.0 + conf_score * 0.35 + ml_prob_pct * 0.25 + (bandit_mult - 1.0) * 15.0
         return (
             {
                 "symbol": sym,
@@ -859,6 +963,12 @@ class AIAutopilotController:
                 "net_rr": net_rr,
                 "confluence_score": round(conf_score, 1),
                 "ml_prob_pct": ml_prob_pct,
+                "expected_value_r": round(ev_r_val, 3),
+                "kelly_mult": round(kelly_mult, 3),
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
                 "stake_usd": stake_final,
                 "leverage": lev_final,
                 "edge_rank": round(edge_rank, 2),
@@ -1032,8 +1142,8 @@ class AIAutopilotController:
                         "ENTRY",
                         sym,
                         (
-                            f"⚡ {sym} AI {winner['direction']} (${winner['stake_usd']:.0f} · {winner['leverage']}x) açıldı — "
-                            f"Beyin v8 ML %{winner['ml_prob_pct']:.0f} · Skor {winner['confluence_score']:.0f} · R:R 1:{winner['net_rr']:.2f}"
+                            f"⚡ {sym} AI {winner['direction']} (${winner['stake_usd']:.0f} · {winner['leverage']}x · QK {winner.get('kelly_mult', 1.0):.2f}x) açıldı — "
+                            f"{winner.get('quant_regime_tr', 'Trend Kırılım')} (H:{winner.get('hurst_proxy', 0.54):.2f}) · Meta %{winner['ml_prob_pct']:.0f} · EV +{winner.get('expected_value_r', 0.22):.2f}R"
                         ),
                     )
                 else:

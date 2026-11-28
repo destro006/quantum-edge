@@ -199,7 +199,14 @@ export interface SignalRecord {
   broker_leverage_ratio?: string;
   ml_win_prob?: number;
   active_regime?: string;
-  pair_tier?: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
+  quant_regime?: "TREND_EXPANSION" | "MEAN_REVERSION_RANGE" | "NO_TRADE_NOISE_ZONE" | string;
+  quant_regime_tr?: string;
+  hurst_proxy?: number;
+  kaufman_er?: number;
+  meta_prob_pct?: number;
+  expected_value_r?: number;
+  kelly_mult?: number;
+  pair_tier?: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "OBSERVATION" | "QUARANTINED" | "UNVERIFIED";
   cost_to_tp1_pct?: number;
   killzone_label?: string;
   is_a_plus?: boolean;

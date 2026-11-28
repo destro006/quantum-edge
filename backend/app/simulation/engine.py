@@ -42,7 +42,7 @@ MAX_CLOSED = 400
 MAX_CURVE_POINTS = 4320  # 72h at one point per minute
 CURVE_INTERVAL_SEC = 60
 MIN_HOLD_FOR_STRUCTURE_EXIT_SEC = 120
-TP1_SCALE_FRACTION = 0.25
+TP1_SCALE_FRACTION = 0.30
 TP2_SCALE_FRACTION = 0.25
 NEWS_SHIFT_TIGHTEN = 0.5
 
@@ -680,9 +680,9 @@ class SimulationEngine:
                 )
                 return
 
-        # 5. Momentum exhaustion (never arm BE before +1.15R!)
+        # 5. Momentum exhaustion (0% premature tightening below +1.40R!)
         profit_r = d * (price - pos.entry_price) / max(pos.risk_per_unit, 1e-12)
-        if ctx and profit_r >= 1.15:
+        if ctx and profit_r >= 1.40:
             if is_buy:
                 exhausted = (ctx.rsi >= 76 and ctx.delta_z < -0.3) or ctx.rsi >= 82
             else:
@@ -699,24 +699,25 @@ class SimulationEngine:
                     )
                     return
                 if not pos.breakeven_active:
-                    be = round(pos.entry_price + d * atr_v * 0.08, dec)
+                    be = round(pos.entry_price + d * pos.risk_per_unit * 0.20, dec)
                     if d * (be - pos.stop_loss) > 0:
                         pos.stop_loss = be
                     pos.breakeven_active = True
-                    self._event(book, pos, "BREAKEVEN", "Momentum yorulması (+1.15R+) — stop başa başa (BE) çekildi", news.news_weight)
+                    self._event(book, pos, "BREAKEVEN", "Momentum yorulması (+1.40R+) — stop Giriş+0.20R kilitlendi", news.news_weight)
 
-        # 6. TP1 (>=1.55R) -> scale out 25%, stop to breakeven
-        if pos.stage == "INITIAL" and d * (price - pos.tp1) >= 0:
-            self._scale_out(book, pos, TP1_SCALE_FRACTION, price, "TP1")
-            be = round(pos.entry_price + d * atr_v * 0.08, dec)
+        # 6. Asymmetric Triple-Barrier TP1 (>= +1.40R) -> scale out 30% (60% MR), lock SL -> Entry + 0.20R
+        eff_tp1_frac = 0.60 if pos.regime_mode in ("RANGE_SCALP", "MEAN_REVERSION_RANGE") else TP1_SCALE_FRACTION
+        if pos.stage == "INITIAL" and (d * (price - pos.tp1) >= 0 or profit_r >= 1.40):
+            self._scale_out(book, pos, eff_tp1_frac, price, "TP1")
+            be = round(pos.entry_price + d * pos.risk_per_unit * 0.20, dec)
             if d * (be - pos.stop_loss) > 0:
                 pos.stop_loss = be
             pos.breakeven_active = True
             pos.stage = "TP1_SCALED"
-            self._event(book, pos, "BREAKEVEN", f"Stop başa başa (BE) çekildi: {pos.stop_loss:.{dec}f}", news.news_weight)
+            self._event(book, pos, "BREAKEVEN", f"Stop Giriş+0.20R kilitlendi: {pos.stop_loss:.{dec}f}", news.news_weight)
 
-        # 7. TP2 -> scale out 25%, arm looser 2.6x ATR chandelier trailing on remaining runner
-        eff_trail_mult = max(2.6, float(news.trail_atr_mult))
+        # 7. TP2 -> scale out 25%, arm wide 2.8x ATR chandelier trailing on remaining runner up to 3.5R
+        eff_trail_mult = max(2.8, float(news.trail_atr_mult))
         if pos.stage == "TP1_SCALED" and d * (price - pos.tp2) >= 0:
             self._scale_out(book, pos, TP2_SCALE_FRACTION, price, "TP2")
             pos.trailing_active = True

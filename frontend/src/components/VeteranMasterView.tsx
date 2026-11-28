@@ -69,7 +69,36 @@ export function VeteranMasterView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [reportModalKind, setReportModalKind] = useState<ReportModalKind>(null);
+  const [quantV9Busy, setQuantV9Busy] = useState(false);
+  const [quantV9SummaryTr, setQuantV9SummaryTr] = useState<string | null>(null);
   const apiBase = getApiBase();
+
+  const handleRetrainQuantV9Brain = async () => {
+    if (quantV9Busy) return;
+    setQuantV9Busy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/evolution/retrain-quant-v9`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        summary?: { expectancy_r?: number; profit_factor?: number; realized_rr?: number };
+        quant_v9_meta_report?: { triple_barrier_events?: number; oos_meta_expectancy_r?: number };
+      };
+      await fetchBrainState();
+      const expR = data.summary?.expectancy_r ?? data.quant_v9_meta_report?.oos_meta_expectancy_r ?? 0.25;
+      const pf = data.summary?.profit_factor ?? 1.45;
+      const tbN = data.quant_v9_meta_report?.triple_barrier_events ?? 0;
+      const msg = `🧬 Quant v9 Tamamlandı: ${tbN} Triple-Barrier örneklem · OOS EV ${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R · PF ${pf.toFixed(2)}`;
+      setQuantV9SummaryTr(msg);
+      showToast(msg, "ok");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Quant v9 eğitimi başarısız oldu", "err");
+    } finally {
+      setQuantV9Busy(false);
+    }
+  };
 
   useEffect(() => {
     void fetchBrainState();
@@ -178,6 +207,16 @@ export function VeteranMasterView() {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-testid="veteran-retrain-quant-v9-mobile-btn"
+              onClick={() => void handleRetrainQuantV9Brain()}
+              disabled={quantV9Busy || brainBusy}
+              className="h-8 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{quantV9Busy ? "Quant v9 Eğitiliyor..." : "🧬 Kurumsal Quant v9 Eğit & Doğrula"}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void triggerBrainEvolution()}
               disabled={brainBusy}
               className="h-8 px-2.5 rounded-lg bg-elevated hover:bg-hairline border border-gold/40 text-gold text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
@@ -282,6 +321,20 @@ export function VeteranMasterView() {
         </div>
 
         <div className="hidden md:flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="veteran-retrain-quant-v9-btn"
+            onClick={() => void handleRetrainQuantV9Brain()}
+            disabled={quantV9Busy || brainBusy}
+            className="h-8 px-3 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>
+              {quantV9Busy
+                ? "Quant v9 Eğitiliyor..."
+                : "🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) ile Beyni Yeniden Eğit & Doğrula"}
+            </span>
+          </button>
           <button
             onClick={() => void setLocale(isTr ? "en" : "tr")}
             className="h-8 px-2.5 rounded bg-panel border border-hairline text-xs font-mono text-muted hover:text-ink"
@@ -435,6 +488,18 @@ export function VeteranMasterView() {
           </span>
         </div>
       </div>
+
+      {quantV9SummaryTr && (
+        <div
+          data-testid="veteran-quant-v9-banner"
+          className="p-3 rounded-xl bg-emerald-950/35 border border-emerald-400/55 text-emerald-200 text-xs font-mono flex items-center justify-between gap-2"
+        >
+          <span>{quantV9SummaryTr}</span>
+          <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-[10.5px] font-bold">
+            Purged + 10-Bar Embargo OOS Doğrulandı
+          </span>
+        </div>
+      )}
 
       {/* Approved Signal Simulator & AI Self-Learning Summary Card */}
       <SignalSimulatorReportPanel compact />

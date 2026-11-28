@@ -201,6 +201,28 @@ class ConfluenceScorer:
             )
         )
 
+        # Quant v9 Hurst + Kaufman ER Regime Router + De Prado Meta-Labeling EV >= +0.18R Gate
+        from app.quant.alpha_v9 import QUANT_REGIME_LABELS_TR, evaluate_ev_and_quarter_kelly
+
+        live_f = metrics.get("live_features") if isinstance(metrics.get("live_features"), dict) else {}
+        hurst_v = float(live_f.get("hurst_proxy", 0.52) or 0.52)
+        er_v = float(live_f.get("kaufman_er_20", 0.35) or 0.35)
+        q_regime = str(live_f.get("quant_regime") or ("TREND_EXPANSION" if hurst_v > 0.54 else ("MEAN_REVERSION_RANGE" if hurst_v < 0.46 else "NO_TRADE_NOISE_ZONE")))
+        q_regime_tr = QUANT_REGIME_LABELS_TR.get(q_regime, "Trend Kırılım")
+        eff_ml_prob = float(ml_win_prob if ml_win_prob is not None else 55.0)
+        sl_dist_px = max(abs(entry_mid - stop_loss), spec.pip_size * 2.0, 1e-9)
+        cost_r_est = cost_bd.total_cost_px / sl_dist_px
+        payoff_b_est = max(1.50, min(3.40, rr_ratio * 0.85))
+        ev_pack = evaluate_ev_and_quarter_kelly(
+            meta_prob_pct=eff_ml_prob,
+            expected_net_win_r=payoff_b_est,
+            cost_r=cost_r_est,
+            pair_rolling_expectancy_r=float(live_f.get("pair_rolling_expectancy_r", 0.0) or 0.0),
+            pair_rolling_trades=int(live_f.get("pair_rolling_trades", 0) or 0),
+        )
+        ev_r_val = float(ev_pack["ev_r"])
+        kelly_mult_val = float(ev_pack["kelly_mult"])
+
         # Unified Veto Propagation & Pillar Penalty Sync (NO Green 91 Risk bar under Fee/Spread/Quarantine/Unverified/Feed-Lock veto)
         if is_market_closed:
             eff_direction = "NEUTRAL"
@@ -246,6 +268,14 @@ class ConfluenceScorer:
             eff_direction = "NEUTRAL"
             tech_score = min(tech_score, 45.0)
             block_reason = str(analyzer_veto_reason or strategy.htf_bias)
+        elif q_regime == "MEAN_REVERSION_RANGE" and vol_breakout and eff_direction != "NEUTRAL":
+            eff_direction = "NEUTRAL"
+            tech_score = min(tech_score, 44.0)
+            block_reason = f"🛑 Bant Dönüşü Rejimi (Hurst {hurst_v:.2f} < 0.46): Yatay piyasada kırılım emri yasaklandı"
+        elif q_regime == "NO_TRADE_NOISE_ZONE" and eff_direction != "NEUTRAL" and confidence_hint_low if (confidence_hint_low := (er_v < 0.22 and float(live_f.get("rvol_20", 1.0) or 1.0) < 0.85)) else False:
+            eff_direction = "NEUTRAL"
+            mom_score = min(mom_score, 44.0)
+            block_reason = f"🛑 Gürültü Filtresi (Hurst {hurst_v:.2f} · ER {er_v:.2f}): Düşük verimlilik / komisyon koruması"
         elif ml_win_prob is not None and ml_win_prob < 38.0 and eff_direction != "NEUTRAL":
             eff_direction = "NEUTRAL"
             tech_score = min(tech_score, 48.0)
@@ -293,7 +323,7 @@ class ConfluenceScorer:
         status: SignalStatus
         if block_reason:
             status = "BLOCKED"
-        elif eff_direction in ("BUY", "SELL") and confidence >= effective_threshold:
+        elif eff_direction in ("BUY", "SELL") and confidence >= effective_threshold and ev_r_val >= 0.18:
             status = "QUALIFIED"
         else:
             status = "MONITORING"
@@ -302,6 +332,7 @@ class ConfluenceScorer:
             status == "QUALIFIED"
             and eff_direction in ("BUY", "SELL")
             and block_reason is None
+            and ev_r_val >= 0.18
             and pair_tier not in ("QUARANTINED", "UNVERIFIED", "OBSERVATION")
             and not feed_locked
         )
@@ -404,8 +435,15 @@ class ConfluenceScorer:
             projected_roe_tp2_pct=proj_roe_tp2,
             liquidation_price=eff_liq,
             broker_leverage_ratio=broker_ratio,
-            ml_win_prob=round(float(ml_win_prob if ml_win_prob is not None else 55.0), 1),
+            ml_win_prob=round(eff_ml_prob, 1),
             active_regime=active_regime,
+            quant_regime=q_regime,
+            quant_regime_tr=q_regime_tr,
+            hurst_proxy=round(hurst_v, 3),
+            kaufman_er=round(er_v, 3),
+            meta_prob_pct=round(eff_ml_prob, 1),
+            expected_value_r=round(ev_r_val, 3),
+            kelly_mult=round(kelly_mult_val, 3),
             pair_tier=pair_tier if pair_tier in ("FOCUS", "FOCUS_FEED_LOCKED", "ACTIVE", "OBSERVATION", "QUARANTINED", "UNVERIFIED") else "UNVERIFIED",  # type: ignore[arg-type]
             cost_to_tp1_pct=cost_to_tp1_pct,
             killzone_label=killzone.label_tr,

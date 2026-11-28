@@ -150,6 +150,13 @@ class SignalRecord(BaseModel):
     broker_leverage_ratio: str = ""
     ml_win_prob: float = 55.0
     active_regime: str = "LOW_VOL"
+    quant_regime: str = "TREND_EXPANSION"
+    quant_regime_tr: str = "Trend Kırılım"
+    hurst_proxy: float = 0.52
+    kaufman_er: float = 0.35
+    meta_prob_pct: float = 55.0
+    expected_value_r: float = 0.22
+    kelly_mult: float = 1.0
     pair_tier: Literal["FOCUS", "FOCUS_FEED_LOCKED", "ACTIVE", "OBSERVATION", "QUARANTINED", "UNVERIFIED"] = "ACTIVE"
     cost_to_tp1_pct: float = 0.0
     killzone_label: str = ""

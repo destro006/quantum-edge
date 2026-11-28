@@ -1203,13 +1203,16 @@ class TestSimulationWorkspaceService:
             await self._finalize_closed_test_trade(pos, now_ts=now_ts)
             return True
 
-        # 3. Check TP1 (>=1.50R) hit -> Bank 25% partial profit + Lock SL at Breakeven + Commission (+0.12R)
-        tp1_reached = (px >= tp1) if d == "BUY" else (px <= tp1)
-        if (not pos.get("tp1_hit")) and tp1_reached:
-            close_qty = round(qty0 * 0.25, 6)
+        # 3. Asymmetric Triple-Barrier Runner: 0% partial below +1.40R!
+        # At >= +1.40R (or TP1), bank 30% partial (60% in Mean-Reversion) + lock SL -> Entry + 0.20R!
+        q_reg = str(ctx.get("quant_regime") or "TREND_EXPANSION")
+        part_frac = 0.60 if q_reg == "MEAN_REVERSION_RANGE" else 0.30
+        tp1_reached = ((px >= tp1) if d == "BUY" else (px <= tp1)) and cur_r >= 1.38
+        if (not pos.get("tp1_hit")) and (tp1_reached or cur_r >= 1.40):
+            close_qty = round(qty0 * part_frac, 6)
             rem_qty = max(1e-6, round(qty - close_qty, 6))
-            part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, tp1)
-            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), 0.25, qty=qty0)
+            part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, px)
+            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), part_frac, qty=qty0)
             pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + part_fee, 2)
             pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + part_gross - part_fee, 2)
             pos["quantity"] = rem_qty
@@ -1217,7 +1220,7 @@ class TestSimulationWorkspaceService:
             pos["tp1_hit"] = True
             pos["breakeven_armed"] = True
             be_plus = round(
-                (entry + 0.12 * one_r) if d == "BUY" else max(spec.pip_size, entry - 0.12 * one_r),
+                (entry + 0.20 * one_r) if d == "BUY" else max(spec.pip_size, entry - 0.20 * one_r),
                 spec.decimals,
             )
             pos["stop_loss"] = max(cur_sl, be_plus) if d == "BUY" else min(cur_sl, be_plus)
@@ -1227,41 +1230,42 @@ class TestSimulationWorkspaceService:
             self._append_trader_log(
                 sym,
                 "MANAGE",
-                f"✅ {sym} TP1 Alındı (%25 kâr kilitlendi) · SL Başabaş+Komisyon ({cur_sl}) seviyesine çekildi",
+                f"✅ {sym} +{max(1.40, cur_r):.2f}R ulaşıldı (%{int(part_frac * 100)} kâr alındı) · SL Giriş+0.20R ({cur_sl}) kilitlendi",
             )
 
-        # 4. Winner Protection: Do NOT move SL to breakeven before +1.15R excursion is reached!
-        elif (
-            (not pos.get("tp1_hit"))
-            and (not pos.get("breakeven_armed"))
-            and cur_r >= 1.15
-        ):
-            be_plus = round(
-                (entry + 0.12 * one_r) if d == "BUY" else max(spec.pip_size, entry - 0.12 * one_r),
-                spec.decimals,
+        # 4. Vertical Stagnation Barrier: if open >= 16 bars (~80m on 5m) with MFE < +0.45R & decayed ER < 0.18, exit near scratch!
+        hold_s = float(pos.get("hold_seconds") or 0.0)
+        er_ctx = float(ctx.get("kaufman_er_20", 0.35) or 0.35)
+        if (not pos.get("tp1_hit")) and hold_s >= 4800.0 and float(pos.get("mfe_r") or 0.0) < 0.45 and er_ctx < 0.18:
+            rem_frac_s = min(1.0, qty / max(qty0, 1e-9))
+            gross_s = personal_service._compute_pnl(sym, d, qty, entry, px)
+            fee_s = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac_s, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + fee_s, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + gross_s - fee_s, 2)
+            pos["unrealized_pnl"] = 0.0
+            pos["exit_price"] = px
+            pos["roe_pct"] = round((float(pos["realized_pnl"]) / margin) * 100.0, 2)
+            pos["status"] = "CLOSED"
+            pos["close_reason"] = "VERTICAL_STAGNATION"
+            pos["closed_at"] = _now_iso()
+            self._append_trader_log(
+                sym,
+                "EXIT",
+                f"⏱️ {sym} Dikey Zaman Bariyeri (16+ mum ivmesiz <+0.45R) @ {px} başabaş/scratch çıkıldı ({float(pos['realized_pnl']):+.2f}$)",
             )
-            if (d == "BUY" and be_plus > cur_sl and be_plus < px - spec.pip_size) or (
-                d == "SELL" and be_plus < cur_sl and be_plus > px + spec.pip_size
-            ):
-                pos["stop_loss"] = be_plus
-                pos["breakeven_armed"] = True
-                cur_sl = be_plus
-                transitioned = True
-                self._append_trader_log(
-                    sym,
-                    "MANAGE",
-                    f"🛡️ {sym} +1.15R aşıldı -> SL Başabaş+Komisyon ({be_plus}) seviyesine kilitlendi",
-                )
+            await self._finalize_closed_test_trade(pos, now_ts=now_ts)
+            return True
 
-        # 5. Trail remaining 75% runner toward TP2 with looser 2.6x ATR Chandelier stop
-        if pos.get("tp1_hit") or cur_r >= 1.50:
+        # 5. Trail remaining 70% runner toward 3.5R with wide 2.8x ATR Chandelier stop
+        trail_m = 2.4 if q_reg == "MEAN_REVERSION_RANGE" else 2.8
+        if pos.get("tp1_hit") or cur_r >= 1.45:
             if d == "BUY":
-                trail_cand = round(best_px - 2.6 * atr_val, spec.decimals)
+                trail_cand = round(best_px - trail_m * atr_val, spec.decimals)
                 if trail_cand > cur_sl + spec.pip_size and trail_cand < px - spec.pip_size:
                     pos["stop_loss"] = trail_cand
                     transitioned = True
             else:
-                trail_cand = round(best_px + 2.6 * atr_val, spec.decimals)
+                trail_cand = round(best_px + trail_m * atr_val, spec.decimals)
                 if trail_cand < cur_sl - spec.pip_size and trail_cand > px + spec.pip_size:
                     pos["stop_loss"] = trail_cand
                     transitioned = True

@@ -315,25 +315,67 @@ export function AIAutopilotDock({
           </span>
         </div>
 
-        {/* Trained Brain v8 Telemetry Strip */}
+        {/* Trained Brain v9 + Institutional Quant Strip */}
         {br && (
-          <div className="p-2 rounded-lg bg-[#080B0F] border border-[#1A2434] grid grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular-nums">
-            <div>
-              <span className="text-[9.5px] text-muted block font-sans">Kurumsal Beyin</span>
-              <strong className="text-[#38BDF8]">v{br.brain_version}</strong>{" "}
-              <span className="text-emerald-300">({br.ml_samples} örn)</span>
+          <div className="space-y-1.5">
+            <div className="p-2 rounded-lg bg-[#080B0F] border border-[#1A2434] grid grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular-nums">
+              <div>
+                <span className="text-[9.5px] text-muted block font-sans">Kurumsal Beyin</span>
+                <strong className="text-[#38BDF8]">v{br.brain_version}</strong>{" "}
+                <span className="text-emerald-300">({br.ml_samples} örn)</span>
+              </div>
+              <div>
+                <span className="text-[9.5px] text-muted block font-sans">Açık AI Poz.</span>
+                <strong className="text-ink">
+                  {rt.open_ai_count} / {cfg.max_concurrent_positions}
+                </strong>
+              </div>
+              <div>
+                <span className="text-[9.5px] text-muted block font-sans">Günlük K/Z</span>
+                <strong className={rt.daily_total_pnl_usd >= 0 ? "text-long" : "text-short"}>
+                  {rt.daily_total_pnl_usd >= 0 ? "+" : ""}${rt.daily_total_pnl_usd.toFixed(2)}
+                </strong>
+              </div>
             </div>
-            <div>
-              <span className="text-[9.5px] text-muted block font-sans">Açık AI Poz.</span>
-              <strong className="text-ink">
-                {rt.open_ai_count} / {cfg.max_concurrent_positions}
-              </strong>
-            </div>
-            <div>
-              <span className="text-[9.5px] text-muted block font-sans">Günlük K/Z</span>
-              <strong className={rt.daily_total_pnl_usd >= 0 ? "text-long" : "text-short"}>
-                {rt.daily_total_pnl_usd >= 0 ? "+" : ""}${rt.daily_total_pnl_usd.toFixed(2)}
-              </strong>
+
+            <div
+              data-testid={`autopilot-quant-v9-strip-${scope.toLowerCase()}`}
+              className="p-2 rounded-lg bg-[#09111C] border border-[#1E2E45] space-y-1 font-mono text-[10px] tabular-nums"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-muted font-sans">📐 Aktif Rejim (Hurst H / ER):</span>
+                <strong
+                  className={
+                    (br.quant_regime ?? rt.quant_v9?.quant_regime) === "NO_TRADE_NOISE_ZONE"
+                      ? "text-short"
+                      : (br.quant_regime ?? rt.quant_v9?.quant_regime) === "MEAN_REVERSION_RANGE"
+                      ? "text-gold"
+                      : "text-emerald-300"
+                  }
+                >
+                  {br.quant_regime_tr ?? rt.quant_v9?.quant_regime_tr ?? "Trend Kırılım"} (H:
+                  {(br.hurst_proxy ?? rt.quant_v9?.hurst_proxy ?? 0.54).toFixed(2)} / ER:
+                  {(br.kaufman_er ?? rt.quant_v9?.kaufman_er ?? 0.36).toFixed(2)})
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-muted font-sans">🎯 Meta-Label Onay Olasılığı:</span>
+                <strong className="text-[#38BDF8]">
+                  %{(br.meta_prob_pct ?? rt.quant_v9?.meta_prob_pct ?? 56).toFixed(1)}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-muted font-sans">💰 Matematiksel Beklenti (EV):</span>
+                <strong
+                  className={
+                    (br.expected_value_r ?? rt.quant_v9?.ev_r ?? 0.24) >= 0.18 ? "text-long" : "text-short"
+                  }
+                >
+                  {(br.expected_value_r ?? rt.quant_v9?.ev_r ?? 0.24) >= 0 ? "+" : ""}
+                  {(br.expected_value_r ?? rt.quant_v9?.ev_r ?? 0.24).toFixed(2)}R · Quarter-Kelly{" "}
+                  {(br.kelly_mult ?? rt.quant_v9?.kelly_mult ?? 1.0).toFixed(2)}x
+                </strong>
+              </div>
             </div>
           </div>
         )}

@@ -352,9 +352,9 @@ def optimize_pair_bayesian(
 
 class MetaLabelingFilter:
     """
-    Fast online Meta-Labeling Classifier predicting 0-100% Win Probability from 13 quant features:
-    [pair_id, style_id, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol,
-     spread_ratio, news_sentiment, utc_hour, htf_alignment]
+    Institutional De Prado Meta-Labeling Classifier predicting calibrated 0-100% Win Probability
+    from 20 stationary scale-free Qlib + FreqAI microstructure features (with zero-padded backward
+    compatibility for legacy 13-feature artifacts).
     """
 
     def __init__(self) -> None:
@@ -364,11 +364,18 @@ class MetaLabelingFilter:
         self.model_kind: str = "CALIBRATED_PRIOR"
         self.trained_samples: int = 0
         self.last_trained_at: str | None = None
-        self.active_indices: list[int] = list(range(13))
+        self.feature_dim: int = 20
+        self.active_indices: list[int] = list(range(20))
         self.dropped_features: list[str] = []
-        # Purged time-series OOS gate: the model only influences live probability when oos_gate_passed
+        # Purged + 10-bar Embargoed OOS Expectancy Gate (`E[R]_meta > E[R]_raw` & `E[R]_meta > 0`)
         self.oos_auc: float | None = None
         self.brier_score: float | None = None
+        self.oos_raw_expectancy_r: float = 0.0
+        self.oos_meta_expectancy_r: float = 0.0
+        self.oos_raw_pf: float = 1.0
+        self.oos_meta_pf: float = 1.0
+        self.empirical_win_b: float = 1.85
+        self.embargo_bars: int = 10
         self.oos_gate_passed: bool = False
         self.calibration: str = "NONE"
         self.oos_train_samples: int = 0
@@ -394,7 +401,7 @@ class MetaLabelingFilter:
         return int(round(clamped * scale))
 
     @classmethod
-    def _to_vector(cls, row: dict[str, Any]) -> list[float]:
+    def _to_vector_legacy13(cls, row: dict[str, Any]) -> list[float]:
         sym_id = SYMBOL_ID_MAP.get(str(row.get("symbol", "")), 0.0)
         st_id = STYLE_ID_MAP.get(str(row.get("style", "INTRADAY")).upper(), 1.0)
         return [
@@ -413,23 +420,23 @@ class MetaLabelingFilter:
             cls._safe_float(row.get("htf_alignment", 1.0), 1.0),
         ]
 
+    def _to_vector(self, row: dict[str, Any]) -> list[float]:
+        if self.feature_dim == 13:
+            return self._to_vector_legacy13(row)
+        from app.quant.alpha_v9 import row_to_qlib20_vector
+
+        return row_to_qlib20_vector(row)
+
     @classmethod
     def _quantized_cache_key(cls, row: dict[str, Any], bar_ts: int = 0) -> tuple[Any, ...]:
+        from app.quant.alpha_v9 import row_to_qlib20_vector
+
+        v20 = row_to_qlib20_vector(row)
         return (
             str(row.get("symbol", "")),
             str(row.get("style", "INTRADAY")).upper(),
             int(cls._safe_float(bar_ts, 0.0)),
-            cls._q_int(row.get("atr_ratio", 1.0), 50.0, 1.0),
-            cls._q_int(row.get("adx", 22.0), 2.0, 22.0),
-            cls._q_int(row.get("chop", 48.0), 2.0, 48.0),
-            cls._q_int(row.get("ewo", 0.0), 25.0, 0.0),
-            cls._q_int(row.get("rsi4", 50.0), 2.0, 50.0),
-            cls._q_int(row.get("vwap_dist", 0.0), 20.0, 0.0),
-            cls._q_int(row.get("relative_vol", row.get("volume_ratio", 1.0)), 20.0, 1.0),
-            cls._q_int(row.get("spread_ratio", 0.4), 25.0, 0.4),
-            cls._q_int(row.get("news_sentiment", 0.0), 25.0, 0.0),
-            cls._q_int(row.get("utc_hour", 12), 1.0, 12.0),
-            cls._q_int(row.get("htf_alignment", 1.0), 40.0, 1.0),
+            *(int(round(x * 40.0)) for x in v20),
         )
 
     def load_fitted_artifact(self, res: dict[str, Any]) -> dict[str, Any]:
@@ -442,14 +449,20 @@ class MetaLabelingFilter:
         self._calibrator = pickle.loads(calibrator_bytes) if calibrator_bytes else None
         self.model_kind = str(res.get("kind", "CALIBRATED_PRIOR"))
         self.trained_samples = int(res.get("samples", 0))
+        self.feature_dim = int(res.get("feature_dim", 20 if max(res.get("active_indices") or [19]) >= 13 else 20))
         act = res.get("active_indices")
-        self.active_indices = [int(i) for i in act] if isinstance(act, list) and act else list(range(13))
+        self.active_indices = [int(i) for i in act] if isinstance(act, list) and act else list(range(self.feature_dim))
         self.dropped_features = [str(f) for f in (res.get("dropped_features") or [])]
         auc = res.get("oos_auc")
         brier = res.get("brier_score")
         self.oos_auc = float(auc) if isinstance(auc, (int, float)) and math.isfinite(float(auc)) else None
         self.brier_score = float(brier) if isinstance(brier, (int, float)) and math.isfinite(float(brier)) else None
-        # Legacy artifacts without an explicit OOS verdict never get live influence (fail-closed -> neutral prior)
+        self.oos_raw_expectancy_r = float(res.get("oos_raw_expectancy_r", 0.0) or 0.0)
+        self.oos_meta_expectancy_r = float(res.get("oos_meta_expectancy_r", 0.0) or 0.0)
+        self.oos_raw_pf = float(res.get("oos_raw_pf", 1.0) or 1.0)
+        self.oos_meta_pf = float(res.get("oos_meta_pf", 1.0) or 1.0)
+        self.empirical_win_b = float(res.get("empirical_win_b", 1.85) or 1.85)
+        self.embargo_bars = int(res.get("embargo_bars", 10) or 10)
         self.oos_gate_passed = bool(res.get("oos_gate_passed", False)) and self._model is not None
         self.calibration = str(res.get("calibration", "NONE"))
         self.oos_train_samples = int(res.get("oos_train_samples", 0) or 0)
@@ -460,14 +473,17 @@ class MetaLabelingFilter:
         return {
             "kind": self.model_kind,
             "samples": self.trained_samples,
+            "feature_dim": self.feature_dim,
             "dropped_features": self.dropped_features,
             "oos_auc": self.oos_auc,
             "brier_score": self.brier_score,
+            "oos_raw_expectancy_r": self.oos_raw_expectancy_r,
+            "oos_meta_expectancy_r": self.oos_meta_expectancy_r,
             "oos_gate_passed": self.oos_gate_passed,
         }
 
     def fit_sync(self, lessons: list[dict[str, Any]]) -> dict[str, Any]:
-        """Synchronous in-process fit with exact parity to the ProcessPool worker (purged OOS gate + calibration)."""
+        """Synchronous in-process fit with exact parity to the ProcessPool worker (purged + 10-bar embargo OOS gate)."""
         return self.load_fitted_artifact(worker_fit_meta_filter(lessons))
 
     def predict_prob_batch(
@@ -476,7 +492,7 @@ class MetaLabelingFilter:
         bar_timestamps: list[int] | None = None,
     ) -> list[float]:
         """
-        Single-batch vectorized ML inference across N `(symbol, style)` setups (`shape=(M, 13)`, `float32`)
+        Single-batch vectorized ML inference across N `(symbol, style)` setups (`shape=(M, 20)`, `float32`)
         with quantized RAM cache so 51 evaluations complete in `<1.5ms` total.
         """
         n = len(feature_rows)
@@ -529,11 +545,24 @@ class MetaLabelingFilter:
 
     def predict_prob(self, features: dict[str, Any]) -> float:
         """
-        Predict 0-100 win probability quickly without blocking.
-        Only a model that passed the purged OOS gate (oos_auc >= 0.53) may move the probability; otherwise the
-        neutral 55.0% prior is returned so noisy early data never degrades good setups.
+        Predict 0-100 calibrated win probability quickly without blocking.
+        Only a model that passed the Purged + Embargoed OOS Expectancy gate may move the probability;
+        otherwise a structure-aware calibrated prior around 55.0% is returned.
         """
-        return self.predict_prob_batch([features])[0]
+        p = self.predict_prob_batch([features])[0]
+        if self._model is None or not self.oos_gate_passed:
+            # Structure-aware bounded prior from Hurst + ER + MTF alignment when OOS model not yet promoted
+            h_v = self._safe_float(features.get("hurst_proxy"), 0.52)
+            er_v = self._safe_float(features.get("kaufman_er_20"), 0.34)
+            mtf_v = self._safe_float(features.get("mtf_alignment_score", features.get("htf_alignment", 0.4)), 0.4)
+            roll_e = self._safe_float(features.get("pair_rolling_expectancy_r"), 0.0)
+            adj = (h_v - 0.50) * 18.0 + (er_v - 0.30) * 14.0 + mtf_v * 4.5 + roll_e * 5.0
+            return round(max(36.0, min(78.0, 54.0 + adj)), 1)
+        return p
+
+    def predict_win_prob(self, features: dict[str, Any]) -> float:
+        """Returns calibrated meta-label win probability in `[0.05, 0.95]`."""
+        return round(max(0.05, min(0.95, self.predict_prob(features) / 100.0)), 4)
 
 
 class BanditAllocator:
@@ -1070,45 +1099,80 @@ class QuantumMetaLearner:
             return self.regime_profiles[key]
         return PairStyleProfile(symbol=symbol, style=st)  # type: ignore[arg-type]
 
+    def causal_pair_rolling_expectancy(self, symbol: str, window: int = 8) -> tuple[float, int]:
+        """Computes strictly causal rolling mean R over the most recent closed trades for `symbol`."""
+        vals: list[float] = []
+        for lsn in self.lessons_cache:
+            if str(lsn.get("symbol", "")) == symbol:
+                vals.append(float(lsn.get("pnl_r", 0.0) or 0.0))
+                if len(vals) >= window:
+                    break
+        if not vals:
+            return 0.0, 0
+        return round(sum(vals) / len(vals), 4), len(vals)
+
     def extract_live_features(
         self,
         spec: InstrumentSpec,
-        style: str,
-        df_ltf: pd.DataFrame,
-        tick: TickSnapshot,
-        ai_sentiment: float,
-        htf_aligned: bool,
+        style: str = "INTRADAY",
+        df_ltf: pd.DataFrame | None = None,
+        tick: TickSnapshot | None = None,
+        ai_sentiment: float = 0.0,
+        htf_aligned: bool = True,
         direction: str | None = None,
+        ltf_df: pd.DataFrame | None = None,
+        htf_bias: str | None = None,
+        spread_pips: float | None = None,
+        news_sentiment: float | None = None,
     ) -> tuple[dict[str, Any], RegimeType]:
-        adx_val = float(adx(df_ltf, 14).iat[-1]) if len(df_ltf) >= 20 else 20.0
-        chop_val = float(choppiness_index(df_ltf, 14).iat[-1]) if len(df_ltf) >= 20 else 50.0
-        if len(df_ltf) >= 20:
-            atr_arr = atr(df_ltf, 14).to_numpy(dtype=np.float64, copy=False)
-            atr_now = max(float(atr_arr[-1]), tick.price * 0.0004, spec.pip_size * 4.0)
+        from app.quant.alpha_v9 import (
+            QUANT_CODE_TO_REGIME,
+            QUANT_REGIME_LABELS_TR,
+            QUANT_V9_FEATURE_NAMES,
+            compute_causal_quant_v9_arrays,
+            compute_qlib20_vector_at,
+        )
+
+        eff_df = df_ltf if df_ltf is not None else ltf_df
+        if eff_df is None or len(eff_df) == 0:
+            eff_df = pd.DataFrame([{"time": int(time.time()), "open": 1.0, "high": 1.001, "low": 0.999, "close": 1.0, "volume": 1.0}])
+
+        eff_sent = float(news_sentiment) if news_sentiment is not None else float(ai_sentiment)
+        last_close = float(eff_df["close"].iat[-1])
+        eff_px = float(tick.price) if (tick is not None and getattr(tick, "price", 0.0) > 0) else last_close
+        eff_spread_pips = float(spread_pips) if spread_pips is not None else float(getattr(tick, "spread_pips", 0.6) if tick is not None else 0.6)
+        if htf_bias is not None and direction is None:
+            direction = "BUY" if "BULL" in str(htf_bias).upper() else ("SELL" if "BEAR" in str(htf_bias).upper() else None)
+
+        adx_val = float(adx(eff_df, 14).iat[-1]) if len(eff_df) >= 20 else 20.0
+        chop_val = float(choppiness_index(eff_df, 14).iat[-1]) if len(eff_df) >= 20 else 50.0
+        if len(eff_df) >= 20:
+            atr_arr = atr(eff_df, 14).to_numpy(dtype=np.float64, copy=False)
+            atr_now = max(float(atr_arr[-1]), eff_px * 0.0004, spec.pip_size * 4.0)
             atr_med = float(np.median(atr_arr[-min(len(atr_arr), 100) :])) or atr_now
         else:
-            atr_now = max(tick.price * 0.002, spec.pip_size * 4.0)
+            atr_now = max(eff_px * 0.002, spec.pip_size * 4.0)
             atr_med = atr_now
         atr_ratio = atr_now / max(atr_med, 1e-9)
 
-        closes = df_ltf.__dict__.get("_qe_close_s")
+        closes = eff_df.__dict__.get("_qe_close_s")
         if closes is None:
-            closes = df_ltf["close"]
-        style_u = style.upper()
+            closes = eff_df["close"]
+        style_u = (style or "INTRADAY").upper()
         e5 = float(ema(closes, 5).iat[-1])
         e35 = float(ema(closes, 35).iat[-1])
         e20 = float(ema(closes, 20).iat[-1])
         e_fast = float(ema(closes, 9 if style_u == "SCALP" else 20).iat[-1])
         e_slow = float(ema(closes, 21 if style_u == "SCALP" else 50).iat[-1])
-        e_macro = float(ema(closes, 100).iat[-1]) if len(df_ltf) >= 50 else e_slow
-        ewo = (e5 - e35) / max(tick.price, 1e-9) * 100.0
-        rsi4_val = float(rsi(closes, 4).iat[-1]) if len(df_ltf) >= 10 else 50.0
-        vwap_dist = (tick.price - e20) / max(atr_now, 1e-9)
-        vol_stats = volume_delta_zscore(df_ltf) if len(df_ltf) >= 24 else {"volume_ratio": 1.0}
-        spread_ratio = tick.spread_pips / max(spec.max_spread_pips, 1e-6)
+        e_macro = float(ema(closes, 100).iat[-1]) if len(eff_df) >= 50 else e_slow
+        ewo = (e5 - e35) / max(eff_px, 1e-9) * 100.0
+        rsi4_val = float(rsi(closes, 4).iat[-1]) if len(eff_df) >= 10 else 50.0
+        vwap_dist = (eff_px - e20) / max(atr_now, 1e-9)
+        vol_stats = volume_delta_zscore(eff_df) if len(eff_df) >= 24 else {"volume_ratio": 1.0}
+        spread_ratio = eff_spread_pips / max(spec.max_spread_pips, 1e-6)
         utc_hour = datetime.now(timezone.utc).hour
 
-        macro_dist = (tick.price - e_macro) / max(atr_now, 1e-9)
+        macro_dist = (eff_px - e_macro) / max(atr_now, 1e-9)
         ema_sep = (e_fast - e_slow) / max(atr_now, 1e-9)
         raw_htf = math.tanh(0.45 * macro_dist + 0.55 * ema_sep)
         if direction == "BUY":
@@ -1117,6 +1181,49 @@ class QuantumMetaLearner:
             htf_align_val = round(-raw_htf, 4)
         else:
             htf_align_val = round(abs(raw_htf) if htf_aligned else -abs(raw_htf), 4)
+
+        # Compute Qlib 20-Feature Microstructure + Hurst/ER Regime on causal tail (`<= 96` bars)
+        tail = eff_df.tail(min(len(eff_df), 96))
+        t_arr = tail["time"].to_numpy(dtype=np.int64, copy=False) if "time" in tail.columns else np.arange(len(tail), dtype=np.int64) * 900
+        o_arr = tail["open"].to_numpy(dtype=np.float64, copy=False)
+        h_arr = tail["high"].to_numpy(dtype=np.float64, copy=False)
+        l_arr = tail["low"].to_numpy(dtype=np.float64, copy=False)
+        c_arr = tail["close"].to_numpy(dtype=np.float64, copy=False)
+        v_arr = tail["volume"].to_numpy(dtype=np.float64, copy=False) if "volume" in tail.columns else np.ones(len(tail), dtype=np.float64)
+
+        fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+        roundtrip_cost_px = max(eff_spread_pips * spec.pip_size, eff_px * 0.00010) + eff_px * fee_rate
+        cost_arr = np.full(len(tail), roundtrip_cost_px, dtype=np.float64)
+        q9 = compute_causal_quant_v9_arrays(
+            times=t_arr,
+            opens=o_arr,
+            highs=h_arr,
+            lows=l_arr,
+            closes=c_arr,
+            volumes=v_arr,
+            roundtrip_cost_px_arr=cost_arr,
+            asset_class=spec.asset_class,
+            block_dead_hours=False,
+        )
+        last_i = len(tail) - 1
+        d_int = -1 if direction == "SELL" else 1
+        roll_exp, roll_cnt = self.causal_pair_rolling_expectancy(spec.symbol, window=8)
+        q20 = compute_qlib20_vector_at(
+            idx=last_i,
+            opens=o_arr,
+            closes=c_arr,
+            q9=q9,
+            dir_int=d_int,
+            roundtrip_cost_px=roundtrip_cost_px,
+            planned_net_rr=2.15,
+            utc_hour=utc_hour,
+            mtf_alignment_score=htf_align_val,
+            pair_rolling_expectancy_r=roll_exp,
+        )
+        q20_dict = {name: round(float(q20[idx_f]), 5) for idx_f, name in enumerate(QUANT_V9_FEATURE_NAMES)}
+        q_reg_code = int(q9["quant_regime_code"][last_i])
+        q_reg_name = QUANT_CODE_TO_REGIME.get(q_reg_code, "NO_TRADE_NOISE_ZONE")
+        q_reg_tr = QUANT_REGIME_LABELS_TR.get(q_reg_name, "Trend Kırılım")
 
         regime = classify_regime(adx_val, atr_ratio, chop_val)
         self.active_pair_regimes[spec.symbol] = regime
@@ -1132,9 +1239,15 @@ class QuantumMetaLearner:
             "vwap_dist": round(vwap_dist, 3),
             "relative_vol": float(vol_stats["volume_ratio"]),
             "spread_ratio": round(spread_ratio, 3),
-            "news_sentiment": round(float(ai_sentiment), 3),
+            "news_sentiment": round(eff_sent, 3),
             "utc_hour": utc_hour,
             "htf_alignment": htf_align_val,
+            "quant_regime": q_reg_name,
+            "quant_regime_tr": q_reg_tr,
+            "pair_rolling_trades": roll_cnt,
+            "roundtrip_cost_px": roundtrip_cost_px,
+            "atr_px": atr_now,
+            **q20_dict,
         }
         return feats, regime
 
@@ -1658,23 +1771,47 @@ class QuantumMetaLearner:
                         "regime": str(clean_lsn.get("regime", "LOW_VOL")),
                         "strategy_source": "BLIND_STAGE1",
                         "features": {
-                            k: clean_lsn.get(k, 0.0)
-                            for k in (
-                                "symbol",
-                                "style",
-                                "regime",
-                                "atr_ratio",
-                                "adx",
-                                "chop",
-                                "ewo",
-                                "rsi4",
-                                "vwap_dist",
-                                "relative_vol",
-                                "spread_ratio",
-                                "news_sentiment",
-                                "utc_hour",
-                                "htf_alignment",
-                            )
+                            **{
+                                k: clean_lsn.get(k, 0.0)
+                                for k in (
+                                    "symbol",
+                                    "style",
+                                    "regime",
+                                    "atr_ratio",
+                                    "adx",
+                                    "chop",
+                                    "ewo",
+                                    "rsi4",
+                                    "vwap_dist",
+                                    "relative_vol",
+                                    "spread_ratio",
+                                    "news_sentiment",
+                                    "utc_hour",
+                                    "htf_alignment",
+                                    "hurst_proxy",
+                                    "kaufman_er_20",
+                                    "vwap_zscore",
+                                    "rvol_20",
+                                    "squeeze_zscore",
+                                    "upper_wick_rejection_ratio",
+                                    "lower_wick_rejection_ratio",
+                                    "signed_body_to_atr",
+                                    "ret_1_atr_norm",
+                                    "ret_5_atr_norm",
+                                    "ret_20_atr_norm",
+                                    "htf_trend_slope_atr",
+                                    "mtf_alignment_score",
+                                    "rsi_centered",
+                                    "adx_norm",
+                                    "cost_to_atr_ratio",
+                                    "planned_net_rr",
+                                    "hour_sin",
+                                    "hour_cos",
+                                    "pair_rolling_expectancy_r",
+                                )
+                                if k in clean_lsn
+                            },
+                            **(clean_lsn.get("features") if isinstance(clean_lsn.get("features"), dict) else {}),
                         },
                         "win_target": int(clean_lsn.get("outcome", 0)),
                         "realized_r": float(clean_lsn.get("pnl_r", 0.0)),
@@ -2467,11 +2604,18 @@ class QuantumMetaLearner:
             "worker_pool": quant_pool.status(),
             "ml_filter": {
                 "model_kind": self.meta_filter.model_kind,
+                "feature_dim": self.meta_filter.feature_dim,
                 "trained_samples": eff_ml_samples,
                 "last_trained_at": self.meta_filter.last_trained_at,
                 "dropped_features": list(self.meta_filter.dropped_features),
                 "oos_auc": self.meta_filter.oos_auc,
                 "brier_score": self.meta_filter.brier_score,
+                "oos_raw_expectancy_r": self.meta_filter.oos_raw_expectancy_r,
+                "oos_meta_expectancy_r": self.meta_filter.oos_meta_expectancy_r,
+                "oos_raw_pf": self.meta_filter.oos_raw_pf,
+                "oos_meta_pf": self.meta_filter.oos_meta_pf,
+                "empirical_win_b": self.meta_filter.empirical_win_b,
+                "embargo_bars": self.meta_filter.embargo_bars,
                 "oos_gate_passed": self.meta_filter.oos_gate_passed,
                 "oos_gate_threshold": OOS_AUC_GATE,
                 "neutral_prior_prob": NEUTRAL_PRIOR_PROB,

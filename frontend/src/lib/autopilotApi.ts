@@ -72,6 +72,15 @@ export interface AutopilotRuntime {
   circuit_breaker_reason: string | null;
   last_scan_age_sec: number | null;
   scanned_open_pairs: number;
+  quant_v9?: {
+    quant_regime?: string;
+    quant_regime_tr?: string;
+    hurst_proxy?: number;
+    kaufman_er?: number;
+    meta_prob_pct?: number;
+    ev_r?: number;
+    kelly_mult?: number;
+  };
 }
 
 export interface AutopilotBrainSummary {
@@ -81,6 +90,13 @@ export interface AutopilotBrainSummary {
   active_rules_count: number;
   focus_symbols: string[];
   last_lesson_tr: string;
+  quant_regime?: string;
+  quant_regime_tr?: string;
+  hurst_proxy?: number;
+  kaufman_er?: number;
+  meta_prob_pct?: number;
+  expected_value_r?: number;
+  kelly_mult?: number;
 }
 
 export interface AutopilotStateResponse {

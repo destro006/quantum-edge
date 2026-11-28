@@ -414,6 +414,46 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
 
+            {/* Institutional Quant v9 Transparent Metrics: Hurst/ER Regime, Meta-Label Prob & Mathematical EV */}
+            <div
+              data-testid="pro-quant-v9-strip"
+              className="p-2 rounded-lg bg-[#09111B] border border-[#1E2E45] space-y-1 text-[10.5px] font-mono tabular-nums"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-muted font-sans">📐 Aktif Rejim (Hurst / ER)</span>
+                <span
+                  className={`font-bold ${
+                    sig.quant_regime === "NO_TRADE_NOISE_ZONE"
+                      ? "text-short"
+                      : sig.quant_regime === "MEAN_REVERSION_RANGE"
+                        ? "text-gold"
+                        : "text-emerald-300"
+                  }`}
+                >
+                  {sig.quant_regime_tr ?? "Trend Kırılım"} (H:{(sig.hurst_proxy ?? 0.52).toFixed(2)} / ER:
+                  {(sig.kaufman_er ?? 0.35).toFixed(2)})
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-muted font-sans">🎯 Meta-Label Onay Olasılığı</span>
+                <span className="text-[#38BDF8] font-bold">
+                  %{(sig.meta_prob_pct ?? sig.ml_win_prob ?? 55).toFixed(1)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-muted font-sans">💰 Matematiksel Beklenti (EV)</span>
+                <span
+                  className={`font-bold ${
+                    (sig.expected_value_r ?? 0.22) >= 0.18 ? "text-long" : "text-short"
+                  }`}
+                >
+                  {(sig.expected_value_r ?? 0.22) >= 0 ? "+" : ""}
+                  {(sig.expected_value_r ?? 0.22).toFixed(2)}R
+                  {(sig.kelly_mult ?? 1) > 0 ? ` · QK ${(sig.kelly_mult ?? 1).toFixed(2)}x` : " · PASS"}
+                </span>
+              </div>
+            </div>
+
             {(sig.top_news_catalyst_tr || sig.causal_chain_tr || sig.shockwave_active || sig.priced_in_warning) && (
               <div
                 data-testid="pro-news-catalyst-strip"
@@ -745,7 +785,19 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {item.ml_win_prob !== undefined && (
                       <span className="font-mono tabular-nums text-[9px] px-1 rounded bg-elevated text-gold">
-                        ML %{Math.round(item.ml_win_prob)}
+                        Meta %{Math.round(item.meta_prob_pct ?? item.ml_win_prob)}
+                      </span>
+                    )}
+                    {item.expected_value_r !== undefined && (
+                      <span
+                        className={`font-mono tabular-nums text-[9px] px-1 rounded border ${
+                          item.expected_value_r >= 0.18
+                            ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                            : "bg-elevated border-hairline text-muted"
+                        }`}
+                      >
+                        EV {item.expected_value_r >= 0 ? "+" : ""}
+                        {item.expected_value_r.toFixed(2)}R
                       </span>
                     )}
                     {item.direction === "NEUTRAL" || item.status === "BLOCKED" ? (

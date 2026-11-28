@@ -162,6 +162,114 @@ async def start_two_stage_blind_evolution(
     return await start_blind_backtest(body=evo_cfg, wait=wait)
 
 
+@router.post("/retrain-quant-v9")
+async def start_quant_v9_retrain_and_verify(
+    body: BlindBacktestConfig = BlindBacktestConfig(),
+    wait: bool = Query(default=False),
+) -> dict[str, Any]:
+    """
+    1-Click `🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) ile Beyni Yeniden Eğit & Doğrula` endpoint:
+    Purges legacy negative-R habits, trains Brain v9 on Qlib 20-Feature Triple-Barrier events with
+    Purged + 10-Bar Embargo validation, and proves positive out-of-sample expectancy (`EV > 0`, `PF > 1.25`).
+    """
+    from app.backtest.blind_engine import resolve_target_symbols
+    from app.brain.continuous_brain import retrain_brain_quant_v9_and_verify
+
+    job_id = f"bt-qv9-{uuid.uuid4().hex[:8]}"
+    _prune_old_jobs()
+    syms = resolve_target_symbols(body)
+    _jobs[job_id] = {
+        "job_id": job_id,
+        "created_at": time.time(),
+        "status": "RUNNING",
+        "progress": {
+            "progress_pct": 2.0,
+            "current_symbol": "Quant v9 Triple-Barrier Başlatılıyor...",
+            "completed_pairs": 0,
+            "total_pairs": len(syms),
+            "bars_scanned": 0,
+            "trades_found": 0,
+            "elapsed_ms": 0.0,
+            "status": "RUNNING",
+        },
+        "result": None,
+        "error": None,
+    }
+
+    async def _run_v9_job(allow_net: bool = True) -> dict[str, Any]:
+        global _latest_completed_job_id
+        job = _jobs[job_id]
+
+        async def _on_prog(prog: dict[str, Any]) -> None:
+            job["progress"] = prog
+            await _broadcast_ws("backtest_progress", {"job_id": job_id, **prog})
+
+        try:
+            raw_res = await retrain_brain_quant_v9_and_verify(
+                symbols=syms,
+                timeframe=body.timeframe,
+                lookback_days=body.lookback_days,
+                starting_capital_usd=body.starting_capital_usd,
+                stake_usd=body.stake_usd,
+                leverage=body.leverage,
+                allow_network=allow_net,
+                persist_to_brain=True,
+                progress_cb=_on_prog,
+            )
+            candles_cache = raw_res.pop("_candles_cache", {})
+            _replay_store[job_id] = candles_cache
+            result_payload = {
+                "job_id": job_id,
+                "status": "COMPLETED",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                **raw_res,
+            }
+            job["status"] = "COMPLETED"
+            job["progress"] = {
+                "progress_pct": 100.0,
+                "current_symbol": "TAMAMLANDI",
+                "completed_pairs": int(raw_res["summary"]["pairs_evaluated"]),
+                "total_pairs": int(raw_res["summary"]["pairs_evaluated"]),
+                "bars_scanned": int(raw_res["summary"]["bars_scanned_total"]),
+                "trades_found": int(raw_res["summary"]["total_trades"]),
+                "elapsed_ms": float(raw_res["elapsed_ms"]),
+                "status": "COMPLETED",
+            }
+            job["result"] = result_payload
+            _latest_completed_job_id = job_id
+            await _broadcast_ws(
+                "backtest_complete",
+                {
+                    "job_id": job_id,
+                    "status": "COMPLETED",
+                    "summary": raw_res["summary"],
+                    "elapsed_ms": raw_res["elapsed_ms"],
+                },
+            )
+            return result_payload
+        except Exception as exc:
+            job["status"] = "FAILED"
+            job["error"] = str(exc)
+            await _broadcast_ws("backtest_progress", {"job_id": job_id, "status": "FAILED", "error": str(exc)})
+            raise
+
+    if wait or body.wait_for_completion:
+        res = await _run_v9_job(allow_net=True)
+        return {
+            "job_id": job_id,
+            "status": "COMPLETED",
+            "progress": _jobs[job_id]["progress"],
+            "result": res,
+        }
+
+    asyncio.create_task(_run_v9_job(allow_net=True))
+    return {
+        "job_id": job_id,
+        "status": "RUNNING",
+        "progress": _jobs[job_id]["progress"],
+    }
+
+
 @router.get("/result/{job_id}")
 async def get_blind_backtest_result(job_id: str) -> dict[str, Any]:
     job = _jobs.get(job_id)

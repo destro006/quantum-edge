@@ -1842,6 +1842,31 @@ async def get_mobile_digest(
     }
 
 
+@app.post("/api/evolution/retrain-quant-v9")
+async def api_retrain_brain_quant_v9() -> dict[str, Any]:
+    """
+    1-Click Institutional Quant v9 (`De Prado Meta-Labeling + Triple-Barrier + Qlib 20-Feature + Purged 10-Bar Embargo`)
+    retrainer for the `AI Eğitim & Kurumsal Beyin` workspace.
+    """
+    from app.brain.continuous_brain import retrain_brain_quant_v9_and_verify
+
+    res = await retrain_brain_quant_v9_and_verify(
+        symbols=["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"],
+        timeframe="15m",
+        lookback_days=30,
+        allow_network=True,
+        persist_to_brain=True,
+    )
+    res.pop("_candles_cache", None)
+    return {
+        "ok": True,
+        "quant_v9_meta_report": res.get("quant_v9_meta_report"),
+        "summary": res.get("summary"),
+        "two_stage_evolution": res.get("two_stage_evolution"),
+        "brain_state": brain_service.build_brain_state(),
+    }
+
+
 @app.get("/api/mobile/QuantumEdge-Android-Universal.apk")
 async def download_universal_android_apk() -> FileResponse:
     """Serve the V1+V2 signed universal Android APK directly with zero authentication wall."""

@@ -117,15 +117,17 @@ class BlindBacktestConfig(BaseModel):
     sl_atr_mult: float = Field(default=1.35, ge=0.5, le=4.0)
     sl_fixed_pct: float = Field(default=0.65, ge=0.1, le=10.0)
     min_rr: float = Field(default=1.75, ge=1.0, le=5.0)
-    tp1_rr: float = Field(default=1.60, ge=0.5, le=4.0)
-    tp1_partial_pct: float = Field(default=25.0, ge=0.0, le=90.0)
+    tp1_rr: float = Field(default=1.50, ge=0.5, le=4.0)
+    tp1_partial_pct: float = Field(default=30.0, ge=0.0, le=90.0)
     half_risk_lock_enabled: bool = False
     breakeven_lock_enabled: bool = True
-    breakeven_trigger_r: float = Field(default=1.25, ge=0.5, le=3.0)
-    tp2_rr: float = Field(default=3.00, ge=1.0, le=8.0)
-    trailing_atr_mult: float = Field(default=2.6, ge=0.0, le=6.0)
+    breakeven_trigger_r: float = Field(default=1.40, ge=0.5, le=3.0)
+    tp2_rr: float = Field(default=3.50, ge=1.0, le=8.0)
+    trailing_atr_mult: float = Field(default=2.8, ge=0.0, le=6.0)
     max_hold_bars: int = Field(default=56, ge=3, le=300)
     exit_on_opposite_signal: bool = True
+    ai_dynamic_sizing: bool = True
+    min_ev_r: float = Field(default=0.18, ge=-1.0, le=1.5)
 
     # 4. Session Filter, Fee Coverage, Pair Circuit-Breaker & Brain Persistence
     sessions_enabled: list[str] = Field(
@@ -562,6 +564,28 @@ def compute_causal_features_matrix(
 
     htf_trend = _causal_closed_htf_trend(times, closes, tf_sec, htf_mult)
 
+    from app.quant.alpha_v9 import compute_causal_quant_v9_arrays
+
+    est_fee = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+    est_sp = closes * (0.00024 if spec.asset_class == "CRYPTO" else 0.00012)
+    est_cost_arr = est_sp + closes * est_fee
+    if cfg.cost_profile == "ZERO_COST":
+        est_cost_arr = np.zeros(n, dtype=np.float64)
+    elif cfg.cost_profile == "STRESS_2X":
+        est_cost_arr = est_cost_arr * 2.0
+
+    q9 = compute_causal_quant_v9_arrays(
+        times=times,
+        opens=opens,
+        highs=highs,
+        lows=lows,
+        closes=closes,
+        volumes=volumes,
+        roundtrip_cost_px_arr=est_cost_arr,
+        asset_class=spec.asset_class,
+        block_dead_hours=cfg.block_dead_hours,
+    )
+
     return {
         "times": times,
         "opens": opens,
@@ -574,6 +598,9 @@ def compute_causal_features_matrix(
         "ema_fast": ema_fast,
         "ema_slow": ema_slow,
         "ema_macro": ema_macro,
+        "ema20": q9["ema20"],
+        "ema50": q9["ema50"],
+        "ema200": q9["ema200"],
         "ewo": ewo,
         "rsi14": rsi14,
         "rsi4": rsi4,
@@ -583,6 +610,19 @@ def compute_causal_features_matrix(
         "st_line": st_line,
         "vwap": vwap,
         "rel_vol": rel_vol,
+        "rvol_20": q9["rvol_20"],
+        "vwap_zscore": q9["vwap_zscore"],
+        "std20": q9["std20"],
+        "squeeze_zscore": q9["squeeze_zscore"],
+        "squeeze_release": q9["squeeze_release"],
+        "upper_wick_ratio": q9["upper_wick_ratio"],
+        "lower_wick_ratio": q9["lower_wick_ratio"],
+        "linreg_slope_atr": q9["linreg_slope_atr"],
+        "prior_hh12": q9["prior_hh12"],
+        "prior_ll12": q9["prior_ll12"],
+        "hurst_proxy": q9["hurst_proxy"],
+        "kaufman_er_20": q9["kaufman_er_20"],
+        "quant_regime_code": q9["quant_regime_code"],
         "squeeze_on": squeeze_on,
         "squeeze_release_up": squeeze_release_up,
         "squeeze_release_dn": squeeze_release_dn,
@@ -618,28 +658,33 @@ def _session_bucket_for_ts(ts: int, asset_class: str) -> tuple[str, str, int]:
     return "ASIA", "Asya / Gece Seansi (20-07 UTC)", hr
 
 
-def _feature_vector_at(idx: int, feat: dict[str, np.ndarray], direction: int) -> np.ndarray:
-    """9-dimensional causal ML feature vector at bar `idx` (`direction` = `+1` BUY, `-1` SELL)."""
-    c = max(float(feat["closes"][idx]), 1e-9)
-    atr_v = max(float(feat["atr14"][idx]), 1e-9)
-    vwap_dist = ((c - float(feat["vwap"][idx])) / atr_v) * direction
-    ema_spread = ((float(feat["ema_fast"][idx]) - float(feat["ema_slow"][idx])) / atr_v) * direction
-    macro_dist = ((c - float(feat["ema_macro"][idx])) / atr_v) * direction
+def _feature_vector_at(
+    idx: int,
+    feat: dict[str, np.ndarray],
+    direction: int,
+    roundtrip_cost_px: float = 0.0,
+    planned_net_rr: float = 2.2,
+    utc_hour: int = 12,
+    pair_rolling_expectancy_r: float = 0.0,
+) -> np.ndarray:
+    """
+    20-dimensional stationary scale-free Qlib + FreqAI microstructure vector at bar `idx`
+    (`direction` = `+1` BUY, `-1` SELL). Zero raw price levels ever enter the vector!
+    """
+    from app.quant.alpha_v9 import compute_qlib20_vector_at
+
     htf_align = float(feat["htf_trend"][idx]) * direction
-    rsi_centered = ((float(feat["rsi14"][idx]) - 50.0) / 50.0) * direction
-    return np.array(
-        [
-            min(3.0, max(0.2, float(feat["atr_ratio"][idx]))),
-            float(feat["adx14"][idx]) / 50.0,
-            float(feat["chop14"][idx]) / 100.0,
-            max(-3.0, min(3.0, float(feat["ewo"][idx]) * direction)),
-            rsi_centered,
-            max(-4.0, min(4.0, vwap_dist)),
-            min(4.0, float(feat["rel_vol"][idx])),
-            htf_align,
-            max(-4.0, min(4.0, 0.6 * ema_spread + 0.4 * macro_dist)),
-        ],
-        dtype=np.float64,
+    return compute_qlib20_vector_at(
+        idx=idx,
+        opens=feat["opens"],
+        closes=feat["closes"],
+        q9=feat,
+        dir_int=direction,
+        roundtrip_cost_px=roundtrip_cost_px,
+        planned_net_rr=planned_net_rr,
+        utc_hour=utc_hour,
+        mtf_alignment_score=htf_align,
+        pair_rolling_expectancy_r=pair_rolling_expectancy_r,
     )
 
 
@@ -671,8 +716,10 @@ class SandboxBlindMLState:
         # Dynamic causal calibration rules learned strictly from closed past mistakes (`t_exit <= t`)
         self.blocked_reg_hour_buckets: set[tuple[int, int]] = set()
         self.sl_atr_bonus: float = 0.0
-        self.fee_atr_mult: float = 2.2
+        self.fee_atr_mult: float = 3.0
         self.chop_extra_penalty: float = 0.0
+        self.pair_rolling_r: list[float] = []
+        self.win_r_samples: list[float] = []
         self.causal_rules_log: list[str] = []
 
     def fit_batch(self, x_rows: list[np.ndarray], y_rows: list[int], reg_rows: list[int]) -> None:
@@ -724,6 +771,9 @@ class SandboxBlindMLState:
                 sample_weight=np.array([sample_w], dtype=np.float64),
             )
         self.trained_samples += 1
+        self.pair_rolling_r.append(float(net_r))
+        if net_r >= 0.35:
+            self.win_r_samples.append(float(net_r))
         if won == 1:
             self.pos_samples += 1
         else:
@@ -767,6 +817,18 @@ class SandboxBlindMLState:
             else:
                 self.regime_score_adj[r_code] = 0.0
 
+    def empirical_payoff_b(self, planned_net_rr: float = 2.2) -> float:
+        if len(self.win_r_samples) >= 3:
+            emp = sum(self.win_r_samples[-20:]) / len(self.win_r_samples[-20:])
+            return max(1.45, min(3.40, 0.55 * emp + 0.45 * min(3.20, planned_net_rr * 0.80)))
+        return max(1.55, min(3.20, planned_net_rr * 0.82))
+
+    def causal_rolling_expectancy(self) -> tuple[float, int]:
+        if not self.pair_rolling_r:
+            return 0.0, 0
+        rec = self.pair_rolling_r[-8:]
+        return sum(rec) / len(rec), len(rec)
+
     def predict_prob_pct(
         self,
         x_vec: np.ndarray,
@@ -774,20 +836,30 @@ class SandboxBlindMLState:
         reg_code: int,
         utc_hour: int = 12,
     ) -> tuple[float, float]:
-        """Returns `(ml_prob_pct, calibrated_confluence_score)`."""
+        """Returns `(meta_prob_pct, calibrated_confluence_score)` from the 20-feature Qlib vector."""
         if self.mode == "RAW_NO_AI_BASELINE":
             return 50.0, base_score
 
-        htf_term = float(x_vec[7]) * 6.0
-        trend_term = max(-7.0, min(7.0, float(x_vec[8]) * 3.4))
-        chop_pen = -7.0 if float(x_vec[2]) > 0.50 else (3.5 if float(x_vec[2]) < 0.44 else 0.0)
-        adx_term = 4.0 if float(x_vec[1]) >= 0.42 else (-4.0 if float(x_vec[1]) < 0.34 else 0.0)
-        prior_prob = max(25.0, min(88.0, 50.0 + htf_term + trend_term + chop_pen + adx_term))
+        hurst_v = float(x_vec[0])
+        er_v = float(x_vec[1])
+        rvol_v = float(x_vec[3])
+        slope_v = float(x_vec[11])
+        mtf_v = float(x_vec[12])
+        adx_n = float(x_vec[14])
+        cost_atr = float(x_vec[15])
+        roll_exp = float(x_vec[19])
+
+        regime_edge = 5.5 if (hurst_v > 0.54 and er_v > 0.32) else (4.5 if hurst_v < 0.46 else -4.0)
+        mtf_term = mtf_v * 5.0 + max(-4.0, min(4.0, slope_v * 2.5))
+        vol_term = min(4.0, max(-2.5, (rvol_v - 1.0) * 2.5)) + max(-3.0, min(3.5, adx_n * 2.2))
+        cost_pen = -max(0.0, (cost_atr - 0.22) * 14.0)
+        exp_term = max(-5.0, min(5.0, roll_exp * 4.0))
+        prior_prob = max(25.0, min(88.0, 52.0 + regime_edge + mtf_term + vol_term + cost_pen + exp_term))
 
         if self.trained_samples >= 5:
             try:
                 raw_p = float(self.clf.predict_proba(x_vec.reshape(1, -1))[0][1]) * 100.0
-                weight_ml = min(0.60, self.trained_samples / 40.0)
+                weight_ml = min(0.58, self.trained_samples / 42.0)
                 prob = (1.0 - weight_ml) * prior_prob + weight_ml * raw_p
             except Exception:
                 prob = prior_prob
@@ -824,13 +896,13 @@ def _compute_sl_tp_distances(
         sl_dist = max(min_sl, ref_price * (cfg.sl_fixed_pct / 100.0))
     elif cfg.sl_model == "SWING_OB":
         if direction == 1:
-            sw = float(feat["swing_low_20"][idx]) - 0.25 * atr_v
-            sl_dist = max(min_sl, min(atr_v * 3.0, ref_price - sw)) if sw < ref_price else atr_v * eff_sl_mult
+            sw = float(feat["swing_low_20"][idx]) - 0.30 * atr_v
+            sl_dist = max(1.20 * atr_v, min(2.20 * atr_v, ref_price - sw)) if sw < ref_price else max(1.20 * atr_v, min(2.20 * atr_v, atr_v * eff_sl_mult))
         else:
-            sw = float(feat["swing_high_20"][idx]) + 0.25 * atr_v
-            sl_dist = max(min_sl, min(atr_v * 3.0, sw - ref_price)) if sw > ref_price else atr_v * eff_sl_mult
+            sw = float(feat["swing_high_20"][idx]) + 0.30 * atr_v
+            sl_dist = max(1.20 * atr_v, min(2.20 * atr_v, sw - ref_price)) if sw > ref_price else max(1.20 * atr_v, min(2.20 * atr_v, atr_v * eff_sl_mult))
     else:
-        sl_dist = max(min_sl, atr_v * eff_sl_mult)
+        sl_dist = max(min_sl, max(1.20 * atr_v, min(2.20 * atr_v, atr_v * eff_sl_mult)))
 
     eff_tp2_rr = max(cfg.min_rr, cfg.tp2_rr)
     eff_tp1_rr = min(eff_tp2_rr * 0.85, max(0.5, cfg.tp1_rr))
@@ -871,10 +943,23 @@ def _evaluate_bar_signal(
             if kz.zone_key in ("DEAD_CHOP", "ASIAN_ROLLOVER"):
                 return None
 
+    from app.quant.alpha_v9 import (
+        QUANT_CODE_TO_REGIME,
+        QUANT_REGIME_LABELS_TR,
+        evaluate_ev_and_quarter_kelly,
+        evaluate_primary_alpha_v9_at,
+    )
+
     adx_v = float(feat["adx14"][idx])
     chop_v = float(feat["chop14"][idx])
-    if enforce_gates:
-        # Block chop (`CHOP > max_chop`, default 50) & weak ADX (`< min_adx`, default 18) unless confirmed Squeeze release
+    hurst_v = float(feat["hurst_proxy"][idx])
+    er_v = float(feat["kaufman_er_20"][idx])
+    q_reg_code = int(feat["quant_regime_code"][idx])
+    q_reg_name = QUANT_CODE_TO_REGIME.get(q_reg_code, "NO_TRADE_NOISE_ZONE")
+    q_reg_tr = QUANT_REGIME_LABELS_TR.get(q_reg_name, "Trend Kırılım")
+    is_quant_v9_active = enforce_gates and ml_state.mode != "RAW_NO_AI_BASELINE"
+
+    if enforce_gates and not is_quant_v9_active:
         if chop_v > cfg.max_chop:
             return None
         if adx_v < cfg.min_adx and not (sq_rel_any and adx_v >= max(14.0, cfg.min_adx - 3.5)):
@@ -892,7 +977,7 @@ def _evaluate_bar_signal(
     htf_d = float(feat["htf_trend"][idx])
     htf_warm_idx = HTF_MULTIPLIER.get(cfg.timeframe, 4) * 2
 
-    # Minimum Expected Move vs Fee Gate (`1.0 * ATR(14) >= 2.2 * roundtrip_cost`)
+    # Minimum Expected Move vs Fee Gate (`1.0 * ATR(14) >= 3.0 * roundtrip_cost` in Quant v9)
     half_sp_est, slip_est, fee_rate_est = _compute_execution_friction(
         spec=spec,
         raw_price=c,
@@ -903,6 +988,93 @@ def _evaluate_bar_signal(
     roundtrip_cost_px = 2.0 * (half_sp_est + slip_est) + (c * fee_rate_est)
     if enforce_gates and cfg.enforce_fee_coverage_gate and cfg.cost_profile != "ZERO_COST":
         if atr_now < ml_state.fee_atr_mult * roundtrip_cost_px:
+            return None
+
+    # Institutional Quant v9 Regime Switcher:
+    # 1. `NO_TRADE_NOISE_ZONE` -> FLAT / SKIP (0 orders, 0 fee bleed!)
+    if is_quant_v9_active and q_reg_name == "NO_TRADE_NOISE_ZONE" and not sq_rel_any:
+        return None
+
+    roll_exp_r, roll_cnt = ml_state.causal_rolling_expectancy()
+
+    # 2. `MEAN_REVERSION_RANGE` (`H < 0.46`): Breakouts strictly FORBIDDEN! Activate ONLY Liquidity-Sweep / VWAP reversal!
+    if is_quant_v9_active and (q_reg_name == "MEAN_REVERSION_RANGE" or hurst_v < 0.46):
+        mr_cand = evaluate_primary_alpha_v9_at(
+            idx=idx,
+            opens=feat["opens"],
+            highs=feat["highs"],
+            lows=feat["lows"],
+            closes=feat["closes"],
+            q9=feat,
+            roundtrip_cost_px=roundtrip_cost_px,
+            htf_trend_sign=htf_d,
+        )
+        if mr_cand is None or mr_cand["quant_regime"] != "MEAN_REVERSION_RANGE":
+            return None
+        d_mr = int(mr_cand["dir_int"])
+        if cfg.direction_filter == "BUY_ONLY" and d_mr != 1:
+            return None
+        if cfg.direction_filter == "SELL_ONLY" and d_mr != -1:
+            return None
+        sl_dist = float(mr_cand["sl_dist"])
+        tp1_dist = float(mr_cand["tp1_dist"])
+        tp2_dist = float(mr_cand["tp2_dist"])
+        net_rr_mr = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
+        x_vec = _feature_vector_at(
+            idx, feat, d_mr, roundtrip_cost_px=roundtrip_cost_px, planned_net_rr=net_rr_mr, utc_hour=utc_hr, pair_rolling_expectancy_r=roll_exp_r
+        )
+        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, float(mr_cand["base_score"]), reg_code, utc_hour=utc_hr)
+        if final_score < cfg.min_confluence_score or ml_prob < cfg.min_ml_prob_pct:
+            return None
+        ev_pack = evaluate_ev_and_quarter_kelly(
+            meta_prob_pct=ml_prob,
+            expected_net_win_r=ml_state.empirical_payoff_b(net_rr_mr),
+            cost_r=roundtrip_cost_px / max(sl_dist, 1e-9),
+            base_stake_usd=float(cfg.stake_usd),
+            max_stake_usd=float(cfg.stake_usd) * 1.5,
+            pair_rolling_expectancy_r=roll_exp_r,
+            pair_rolling_trades=roll_cnt,
+            min_ev_r=max(0.18, float(cfg.min_ev_r)),
+        )
+        if not ev_pack["approved"]:
+            return None
+        return {
+            "bar_idx": idx,
+            "bar_time": ts,
+            "direction": str(mr_cand["direction"]),
+            "dir_int": d_mr,
+            "engine": "LIQ_SWEEP_VWAP_REV",
+            "base_score": float(mr_cand["base_score"]),
+            "confluence_score": round(final_score, 2),
+            "ml_prob_pct": round(ml_prob, 2),
+            "expected_value_r": round(float(ev_pack["ev_r"]), 3),
+            "kelly_mult": round(float(ev_pack["kelly_mult"]), 3),
+            "quant_regime": "MEAN_REVERSION_RANGE",
+            "quant_regime_tr": QUANT_REGIME_LABELS_TR["MEAN_REVERSION_RANGE"],
+            "hurst_proxy": round(hurst_v, 4),
+            "kaufman_er": round(er_v, 4),
+            "tp1_partial_override": 60.0,
+            "entry_ref": round(c, spec.decimals),
+            "stop_loss_ref": round(c - d_mr * sl_dist, spec.decimals),
+            "tp1_ref": round(c + d_mr * tp1_dist, spec.decimals),
+            "tp2_ref": round(c + d_mr * tp2_dist, spec.decimals),
+            "sl_dist": sl_dist,
+            "tp1_dist": tp1_dist,
+            "tp2_dist": tp2_dist,
+            "regime_code": reg_code,
+            "regime": "MEAN_REVERSION_RANGE",
+            "regime_tr": QUANT_REGIME_LABELS_TR["MEAN_REVERSION_RANGE"],
+            "session": sess_key,
+            "session_tr": sess_label,
+            "utc_hour": utc_hr,
+            "x_vec": x_vec,
+        }
+
+    # Enforce CHOP / ADX gates on Trend Expansion candidates
+    if enforce_gates:
+        if chop_v > cfg.max_chop and not sq_rel_any:
+            return None
+        if adx_v < cfg.min_adx and not (sq_rel_any and adx_v >= max(14.0, cfg.min_adx - 3.5)):
             return None
 
     engines = set(cfg.engines_enabled or ["SQUEEZE_VOL", "SMC_ICT", "ORB_EMA_ADX"])
@@ -996,30 +1168,60 @@ def _evaluate_bar_signal(
         if htf_d * dir_int > 0:
             base_score += 4.5
 
-        x_vec = _feature_vector_at(idx, feat, dir_int)
-        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, base_score, reg_code, utc_hour=utc_hr)
-
-        if enforce_gates:
-            if final_score < cfg.min_confluence_score:
-                continue
-            if ml_state.mode != "RAW_NO_AI_BASELINE" and ml_prob < cfg.min_ml_prob_pct:
-                continue
-
         sl_dist, tp1_dist, tp2_dist = _compute_sl_tp_distances(
             idx, dir_int, c, feat, spec, cfg, sl_atr_bonus=ml_state.sl_atr_bonus
         )
 
         # Fee-Adjusted Expected Move & Net R:R >= min_rr (1.75) Gate
+        net_rr_est = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
         if enforce_gates and cfg.enforce_fee_coverage_gate and cfg.cost_profile != "ZERO_COST":
             if tp1_dist < 4.5 * roundtrip_cost_px:
                 continue
-            net_rr_est = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
             if net_rr_est < cfg.min_rr:
                 req_tp2 = cfg.min_rr * (sl_dist + roundtrip_cost_px) + roundtrip_cost_px
-                if adx_v >= 20.0 and req_tp2 <= sl_dist * max(3.4, cfg.tp2_rr * 1.2):
+                if adx_v >= 20.0 and req_tp2 <= sl_dist * max(3.6, cfg.tp2_rr * 1.2):
                     tp2_dist = req_tp2
+                    net_rr_est = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
                 else:
                     continue
+
+        x_vec = _feature_vector_at(
+            idx,
+            feat,
+            dir_int,
+            roundtrip_cost_px=roundtrip_cost_px,
+            planned_net_rr=net_rr_est,
+            utc_hour=utc_hr,
+            pair_rolling_expectancy_r=roll_exp_r,
+        )
+        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, base_score, reg_code, utc_hour=utc_hr)
+
+        ev_r_cand = 0.0
+        kelly_mult_cand = 1.0
+        if enforce_gates:
+            if final_score < cfg.min_confluence_score:
+                continue
+            if ml_state.mode != "RAW_NO_AI_BASELINE":
+                if ml_prob < cfg.min_ml_prob_pct:
+                    continue
+                # Forbid counter-trend entries against linear-regression slope in TREND_EXPANSION
+                slope_dir = float(feat["linreg_slope_atr"][idx]) * dir_int
+                if slope_dir < -0.04:
+                    continue
+                ev_pack = evaluate_ev_and_quarter_kelly(
+                    meta_prob_pct=ml_prob,
+                    expected_net_win_r=ml_state.empirical_payoff_b(net_rr_est),
+                    cost_r=(roundtrip_cost_px / max(sl_dist, 1e-9)) if cfg.cost_profile != "ZERO_COST" else 0.0,
+                    base_stake_usd=float(cfg.stake_usd),
+                    max_stake_usd=float(cfg.stake_usd) * 1.5,
+                    pair_rolling_expectancy_r=roll_exp_r,
+                    pair_rolling_trades=roll_cnt,
+                    min_ev_r=max(0.18, float(cfg.min_ev_r)),
+                )
+                if not ev_pack["approved"]:
+                    continue
+                ev_r_cand = float(ev_pack["ev_r"])
+                kelly_mult_cand = float(ev_pack["kelly_mult"])
 
         stop_px = round(c - dir_int * sl_dist, spec.decimals)
         tp1_px = round(c + dir_int * tp1_dist, spec.decimals)
@@ -1034,6 +1236,13 @@ def _evaluate_bar_signal(
             "base_score": round(base_score, 2),
             "confluence_score": round(final_score, 2),
             "ml_prob_pct": round(ml_prob, 2),
+            "expected_value_r": round(ev_r_cand, 3),
+            "kelly_mult": round(kelly_mult_cand, 3),
+            "quant_regime": "TREND_EXPANSION" if is_quant_v9_active else q_reg_name,
+            "quant_regime_tr": QUANT_REGIME_LABELS_TR["TREND_EXPANSION"] if is_quant_v9_active else q_reg_tr,
+            "hurst_proxy": round(hurst_v, 4),
+            "kaufman_er": round(er_v, 4),
+            "tp1_partial_override": None,
             "entry_ref": round(c, spec.decimals),
             "stop_loss_ref": stop_px,
             "tp1_ref": tp1_px,
@@ -1099,25 +1308,38 @@ def _train_prior_on_pre_split_bars(
         tp_px = entry_px + d * float(cand["tp1_dist"])
 
         outcome: Optional[int] = None
+        net_r_pre = 0.0
         max_k = min(blind_start_idx - 1, i + 1 + cfg.max_hold_bars)
-        # Only label trades that fully resolve BEFORE `blind_start_idx`!
-        for k in range(i + 1, max_k + 1):
-            hit_sl = (float(lows[k]) <= sl_px) if d == 1 else (float(highs[k]) >= sl_px)
-            hit_tp = (float(highs[k]) >= tp_px) if d == 1 else (float(lows[k]) <= tp_px)
-            if hit_sl and hit_tp:
-                outcome = 0  # Conservative SL-first label
-                break
-            if hit_sl:
-                outcome = 0
-                break
-            if hit_tp:
-                outcome = 1
-                break
+        # Triple-Barrier Ground-Truth Label strictly BEFORE `blind_start_idx` (`meta_target = 1` iff `net_r >= +0.35R`)!
+        from app.brain.triple_barrier import simulate_triple_barrier_outcome
+
+        if max_k > i + 1:
+            tb_pre = simulate_triple_barrier_outcome(
+                entry_idx=i + 1,
+                side=d,
+                opens=opens[:blind_start_idx],
+                highs=highs[:blind_start_idx],
+                lows=lows[:blind_start_idx],
+                closes=feat["closes"][:blind_start_idx],
+                atr14=feat["atr14"][:blind_start_idx],
+                er20=feat["kaufman_er_20"][:blind_start_idx],
+                sl_dist=float(cand["sl_dist"]),
+                tp1_dist=float(cand["tp1_dist"]),
+                tp2_dist=float(cand["tp2_dist"]),
+                max_hold_bars=min(cfg.max_hold_bars, (blind_start_idx - 1) - (i + 1)),
+                roundtrip_fee_rate=0.0008 if spec.asset_class == "CRYPTO" else 0.00010,
+                regime_mode=str(cand.get("quant_regime", "TREND_EXPANSION")),
+            )
+            if int(tb_pre["exit_idx"]) < blind_start_idx - 1:
+                outcome = int(tb_pre["meta_target"])
+                net_r_pre = float(tb_pre["net_realized_r"])
 
         if outcome is not None:
             x_rows.append(cand["x_vec"])
             y_rows.append(outcome)
             reg_rows.append(int(cand["regime_code"]))
+            if net_r_pre >= 0.35:
+                ml_state.win_r_samples.append(net_r_pre)
             i += 3
         else:
             i += 1
@@ -1397,8 +1619,10 @@ def run_blind_backtest_pair(
         close_reason = "TIME_STOP"
         close_reason_tr = "Zaman Kilidi (Max Mum)"
 
-        partial_frac = max(0.0, min(0.90, cfg.tp1_partial_pct / 100.0))
+        eff_pct = float(sig["tp1_partial_override"]) if sig.get("tp1_partial_override") is not None else float(cfg.tp1_partial_pct)
+        partial_frac = max(0.0, min(0.90, eff_pct / 100.0))
         be_trig_r = max(0.50, float(cfg.breakeven_trigger_r))
+        is_v9_run = cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" and not cfg.half_risk_lock_enabled
 
         for k in range(entry_idx, min(n, entry_idx + cfg.max_hold_bars + 1)):
             b_o = float(opens[k])
@@ -1458,9 +1682,9 @@ def run_blind_backtest_pair(
                         close_reason = "TAKE_PROFIT_2"
                         close_reason_tr = "TP2 Ana Hedef"
                         break
-                    # Arm breakeven + commission lock starting for subsequent bars `k + 1 ..`
+                    # Arm SL -> Entry + 0.20R (covers all fees + locked profit) starting for subsequent bars `k + 1 ..`
                     if cfg.breakeven_lock_enabled:
-                        be_offset = est_exit_friction_px + 0.12 * risk_px
+                        be_offset = est_exit_friction_px + 0.20 * risk_px
                         be_sl = entry_fill + d * be_offset
                         active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                         be_locked = True
@@ -1498,22 +1722,34 @@ def run_blind_backtest_pair(
                     close_reason_tr = "TP2 Ana Hedef"
                     break
 
+            # Vertical Time Barrier (`Stagnation Exit`): if trade fails to reach +0.45R within 16 bars & ER < 0.18, exit near scratch!
+            bars_in_trade = k - entry_idx + 1
+            if is_v9_run and (not tp1_done) and bars_in_trade >= 16 and mfe_r < 0.45 and float(feat["kaufman_er_20"][k]) < 0.18:
+                exit_idx = k
+                stag_fill = b_c - d * (half_sp + 0.5 * slip_px)
+                exit_px = stag_fill
+                leg_r = ((stag_fill - entry_fill) * d) / risk_px
+                realized_gross_r += rem_weight * leg_r
+                rem_weight = 0.0
+                close_reason = "VERTICAL_STAGNATION"
+                close_reason_tr = "Dikey Zaman Bariyeri (16 Mum Ivmesiz Scratch)"
+                break
+
             # End-of-bar `k` causal dynamic stop management (applies starting on bar `k + 1`!)
-            # WINNER PROTECTION: Never choke winners before `+1.15R` candle close; when TP1 partial is active,
-            # let structural SL hold until TP1 (>=1.50R) or strong `+1.45R` close, then trail 75% runner with 2.6x ATR!
+            # ASYMMETRIC TRIPLE-BARRIER RUNNER: 0% premature tightening below +1.40R!
             close_r = ((b_c - entry_fill) * d) / risk_px
             if cfg.half_risk_lock_enabled and not half_locked and not be_locked and close_r >= 0.55:
                 tight_sl = entry_fill - d * (0.45 * risk_px)
                 active_sl = max(active_sl, tight_sl) if d == 1 else min(active_sl, tight_sl)
                 half_locked = True
 
-            eff_be_close_gate = be_trig_r if partial_frac <= 0.0 else max(be_trig_r, min(cfg.tp1_rr, 1.45))
+            eff_be_close_gate = be_trig_r if partial_frac <= 0.0 else max(be_trig_r, min(cfg.tp1_rr, 1.40))
             if cfg.breakeven_lock_enabled and not be_locked and close_r >= eff_be_close_gate:
-                be_sl = entry_fill + d * (est_exit_friction_px + 0.15 * risk_px)
+                be_sl = entry_fill + d * (est_exit_friction_px + 0.20 * risk_px)
                 active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                 be_locked = True
 
-            if cfg.trailing_atr_mult > 0.0 and (tp1_done or close_r >= 1.65):
+            if cfg.trailing_atr_mult > 0.0 and (tp1_done or close_r >= 1.50):
                 trail_dist = float(atr14[k]) * cfg.trailing_atr_mult
                 cand_trail = (b_h - trail_dist) if d == 1 else (b_l + trail_dist)
                 active_sl = max(active_sl, cand_trail) if d == 1 else min(active_sl, cand_trail)
@@ -1547,16 +1783,24 @@ def run_blind_backtest_pair(
         fee_r = (entry_fill * fee_rate) / risk_px
         net_r = realized_gross_r - fee_r
 
-        # Queue causal ML + Bandit + Pair Circuit-Breaker commit strictly at `t >= exit_idx`!
+        # Queue causal ML + Bandit + Pair Circuit-Breaker commit strictly at `t >= exit_idx` (`meta_target = 1` iff `net_r >= +0.35R`)!
         pending_wf_commit = {
             "exit_idx": exit_idx,
             "x_vec": sig["x_vec"],
-            "won": 1 if net_r > 0.0 else 0,
+            "won": 1 if net_r >= 0.35 else 0,
             "reg_code": int(sig["regime_code"]),
             "utc_hour": int(sig["utc_hour"]),
             "net_r": net_r,
             "mfe_r": mfe_r,
             "fee_r": fee_r,
+        }
+
+        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+        qlib_dict = {
+            name: round(float(sig["x_vec"][idx_f]), 5)
+            for idx_f, name in enumerate(QUANT_V9_FEATURE_NAMES)
+            if idx_f < len(sig["x_vec"])
         }
 
         trades.append(
@@ -1569,6 +1813,13 @@ def run_blind_backtest_pair(
                 "engine": sig["engine"],
                 "confluence_score": sig["confluence_score"],
                 "ml_prob_pct": sig["ml_prob_pct"],
+                "expected_value_r": float(sig.get("expected_value_r", 0.22)),
+                "kelly_mult": float(sig.get("kelly_mult", 1.0)),
+                "quant_regime": str(sig.get("quant_regime", "TREND_EXPANSION")),
+                "quant_regime_tr": str(sig.get("quant_regime_tr", "Trend Kırılım")),
+                "hurst_proxy": float(sig.get("hurst_proxy", 0.54)),
+                "kaufman_er": float(sig.get("kaufman_er", 0.35)),
+                "qlib_features": qlib_dict,
                 "signal_bar_idx": t,
                 "entry_bar_idx": entry_idx,
                 "exit_bar_idx": exit_idx,
@@ -1829,8 +2080,9 @@ def _size_trade_usd(
             raw_risk = raw_risk / max(entry_px, 100.0)
         risk_usd = max(0.20, min(equity * 0.25, raw_risk))
     else:
-        # FIXED_USD: e.g. $25 stake out of $100 account at `cfg.leverage` (default 3x)
-        stake = min(float(cfg.stake_usd), max(1.0, equity * 0.95))
+        # FIXED_USD: e.g. $25 stake out of $100 account scaled by Quarter-Kelly (`0.6x .. 1.4x`)
+        kelly_m = float(tr.get("kelly_mult", 1.0) or 1.0) if (cfg.ai_dynamic_sizing and cfg.ml_blind_mode != "RAW_NO_AI_BASELINE") else 1.0
+        stake = min(float(cfg.stake_usd) * kelly_m, max(1.0, equity * 0.95))
         if spec.asset_class == "CRYPTO":
             notional = stake * float(cfg.leverage)
         elif spec.asset_class in ("COMMODITIES", "INDICES"):
@@ -2058,10 +2310,19 @@ def _aggregate_portfolio_ledger(
         "SQUEEZE_VOL": "Sikisma + Hacim Patlamasi (Squeeze)",
         "SMC_ICT": "Kurumsal SMC / ICT Likidite & FVG",
         "ORB_EMA_ADX": "Acilis Araligi (ORB) + EMA + ADX",
+        "LIQ_SWEEP_VWAP_REV": "Likidite Supurmesi + VWAP +-2.2sigma Bant Donusu",
+        "TREND_VOL_BREAKOUT": "Hurst/ER Volatilite Trend Kirilimi",
+        "HTF_PULLBACK_CONT": "HTF Trend Geri Cekilme Devami",
     }
     by_regime = _group_stats(ledger, lambda r: (r["regime"], r["regime_tr"]))
     by_engine = _group_stats(ledger, lambda r: (r["engine"], engine_names_tr.get(r["engine"], r["engine"])))
     by_session = _group_stats(ledger, lambda r: (r["session"], r["session_tr"]))
+
+    avg_meta_prob = round(sum(float(r.get("ml_prob_pct", 55.0)) for r in ledger) / total_trades, 1) if total_trades > 0 else 55.0
+    avg_ev_r = round(sum(float(r.get("expected_value_r", expectancy_r)) for r in ledger) / total_trades, 3) if total_trades > 0 else 0.0
+    avg_hurst = round(sum(float(r.get("hurst_proxy", 0.54)) for r in ledger) / total_trades, 3) if total_trades > 0 else 0.54
+    avg_er = round(sum(float(r.get("kaufman_er", 0.35)) for r in ledger) / total_trades, 3) if total_trades > 0 else 0.35
+    dom_reg_tr = str(ledger[-1].get("quant_regime_tr", "Trend Kırılım")) if ledger else "🛑 Gürültü Filtresi"
 
     return {
         "summary": {
@@ -2082,6 +2343,11 @@ def _aggregate_portfolio_ledger(
             "realized_rr": realized_rr,
             "profit_factor": pf,
             "expectancy_r": expectancy_r,
+            "avg_meta_prob_pct": avg_meta_prob,
+            "avg_ev_r": avg_ev_r,
+            "avg_hurst": avg_hurst,
+            "avg_kaufman_er": avg_er,
+            "active_quant_regime_tr": dom_reg_tr,
             "max_drawdown_pct": round(max_dd_pct, 2),
             "max_drawdown_usd": round(max_dd_usd, 2),
             "pairs_evaluated": len(pair_outputs),
@@ -2124,6 +2390,8 @@ def _build_legacy_uncalibrated_cfg(base_cfg: BlindBacktestConfig) -> BlindBackte
             "block_dead_hours": False,
             "enforce_fee_coverage_gate": False,
             "enable_pair_circuit_breaker": False,
+            "ai_dynamic_sizing": False,
+            "min_ev_r": -1.0,
             "muted_symbols": [],
             "blocked_utc_hours": [],
             "sl_atr_bonus_by_symbol": {},
@@ -2209,11 +2477,14 @@ def _synthesize_learned_rules_and_lessons(
                 "news_sentiment": 0.0,
                 "utc_hour": hr,
                 "htf_alignment": 1.0 if r_val > 0 else 0.0,
-                "outcome": 1 if r_val > 0.0 else 0,
+                "outcome": 1 if r_val >= 0.35 else 0,
+                "meta_target": 1 if r_val >= 0.35 else 0,
                 "sample_weight": 0.9,
                 "source": "BLIND_WALK_FORWARD",
                 "trade_source": "HISTORICAL_REPLAY",
                 "created_at": now_iso,
+                **(tr.get("qlib_features") if isinstance(tr.get("qlib_features"), dict) else {}),
+                "features": tr.get("qlib_features") if isinstance(tr.get("qlib_features"), dict) else {},
             }
         )
 
@@ -2550,6 +2821,7 @@ async def train_and_verify_blind_mistakes(
     progress_cb: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
     allow_network: bool = True,
     persist_to_brain: bool = True,
+    extra_tb_lessons: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """
     2-Stage Strict Causal Blind Mistake Learning & Out-of-Sample Proof (`%60 Keşif & Eğitim -> %40 Saf Kör Kanıt`):
@@ -2622,7 +2894,10 @@ async def train_and_verify_blind_mistakes(
         cfg=cfg,
     )
 
-    # Build the Stage-1-Trained Calibrated Configuration for Stage 2 Unseen Verification
+    if extra_tb_lessons:
+        lessons_for_brain = [*extra_tb_lessons[-140:], *lessons_for_brain]
+
+    # Build the Stage-1-Trained Institutional Quant v9 Configuration for Stage 2 Unseen Verification
     trained_cfg = cfg.model_copy(
         update={
             "ml_blind_mode": "EXPANDING_WALK_FORWARD",
@@ -2633,16 +2908,18 @@ async def train_and_verify_blind_mistakes(
             "require_mtf_alignment": True,
             "cooldown_bars": max(6, int(cfg.cooldown_bars)),
             "min_rr": max(1.75, float(cfg.min_rr)),
-            "tp1_rr": max(1.55, float(cfg.tp1_rr)),
-            "tp1_partial_pct": min(25.0, float(cfg.tp1_partial_pct) if cfg.tp1_partial_pct > 0 else 25.0),
+            "tp1_rr": max(1.50, float(cfg.tp1_rr)),
+            "tp1_partial_pct": 30.0,
             "half_risk_lock_enabled": False,
             "breakeven_lock_enabled": True,
-            "breakeven_trigger_r": max(1.15, float(cfg.breakeven_trigger_r)),
-            "tp2_rr": max(2.85, float(cfg.tp2_rr)),
-            "trailing_atr_mult": max(2.6, float(cfg.trailing_atr_mult)),
+            "breakeven_trigger_r": max(1.40, float(cfg.breakeven_trigger_r)),
+            "tp2_rr": max(3.40, float(cfg.tp2_rr)),
+            "trailing_atr_mult": max(2.8, float(cfg.trailing_atr_mult)),
             "block_dead_hours": True,
             "enforce_fee_coverage_gate": True,
             "enable_pair_circuit_breaker": True,
+            "ai_dynamic_sizing": True,
+            "min_ev_r": 0.18,
             "muted_symbols": list(diag["muted_pairs"]),
             "blocked_utc_hours": list(diag["blocked_hours"]),
             "sl_atr_bonus_by_symbol": dict(diag["sl_atr_bonus_by_symbol"]),

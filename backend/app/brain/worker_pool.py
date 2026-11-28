@@ -16,21 +16,9 @@ import pandas as pd
 logger = logging.getLogger("quantum_edge.brain.worker_pool")
 
 
-FEATURE_NAMES = [
-    "symbol_id",
-    "style_id",
-    "atr_ratio",
-    "adx",
-    "chop",
-    "ewo",
-    "rsi4",
-    "vwap_dist",
-    "relative_vol",
-    "spread_ratio",
-    "news_sentiment",
-    "utc_hour",
-    "htf_alignment",
-]
+from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+FEATURE_NAMES = list(QUANT_V9_FEATURE_NAMES)
 
 
 def _noop_ping() -> int:
@@ -180,168 +168,14 @@ def _apply_cost_settings(cost_settings_dict: dict[str, Any] | None) -> None:
 
 def worker_fit_meta_filter(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     """
-    Subprocess Zero-GIL training of source-weighted HistGradientBoosting / OnlineSGDClassifier with a
-    purged time-series OOS gate + Platt calibration:
-      1. sort lessons chronologically (`created_at`), train on the oldest 80%, purge 5 trades, test on newest 20%
-      2. true OOS `oos_auc` (roc_auc_score; None for single-class test) + `brier_score` of calibrated probs
-      3. only when `oos_auc >= 0.53` refit the final calibrated model on the full clean set and ship it;
-         otherwise ship NO model -> live probability falls back to the neutral 0.55 prior.
+    Subprocess Zero-GIL training of De Prado Triple-Barrier + Qlib 20-Feature `HistGradientBoostingClassifier`
+    with Sample Concurrency Uniqueness (`1/c_bar`), 21-Day Exponential Time Decay, Platt Calibration,
+    and a Purged + 10-Bar Embargoed Out-of-Sample Expectancy Gate (`E[R]_meta > E[R]_raw` & `E[R]_meta > 0`).
     Returns picklable primitives / bytes only (ProcessPoolExecutor spawn-safe).
     """
-    from app.brain.storage import LIVE_FORWARD_SOURCES, compute_lesson_weight, normalize_trade_source
+    from app.brain.triple_barrier import DEFAULT_EMBARGO_BARS, fit_purged_embargo_meta_labeler
 
-    try:
-        from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
-        from sklearn.linear_model import SGDClassifier  # type: ignore
-        from sklearn.metrics import brier_score_loss, roc_auc_score  # type: ignore
-        from sklearn.preprocessing import StandardScaler  # type: ignore
-    except ImportError:
-        HistGradientBoostingClassifier = None
-        SGDClassifier = None
-        StandardScaler = None
-
-    from app.market.instruments import INSTRUMENTS
-
-    symbol_order = list(INSTRUMENTS.keys())
-    symbol_map = {sym: float(i) for i, sym in enumerate(symbol_order)}
-    style_map = {"SCALP": 0.0, "INTRADAY": 1.0, "SWING": 2.0}
-
-    valid_raw = [r for r in lessons if r.get("symbol") in symbol_map]
-    valid = [valid_raw[i] for i in _chronological_order(valid_raw)]
-    src_counts = {
-        "HISTORICAL_REPLAY": 0,
-        "SHADOW_LIVE": 0,
-        "PAPER_LIVE_FORWARD": 0,
-        "REAL_LIVE": 0,
-    }
-    gate_defaults: dict[str, Any] = {
-        "calibrator_bytes": None,
-        "calibration": "NONE",
-        "oos_auc": None,
-        "brier_score": None,
-        "oos_gate_passed": False,
-        "oos_gate_threshold": OOS_AUC_GATE,
-        "neutral_prior_prob": NEUTRAL_PRIOR_PROB,
-        "oos_train_samples": 0,
-        "oos_test_samples": 0,
-        "purge_trades": OOS_PURGE_TRADES,
-    }
-    now_ts = time.time()
-    rows_x: list[list[float]] = []
-    rows_y: list[int] = []
-    rows_w: list[float] = []
-    for r in valid:
-        ts = normalize_trade_source(r.get("trade_source"), r.get("source"))
-        src_counts[ts] = src_counts.get(ts, 0) + 1
-        rows_x.append(
-            [
-                symbol_map.get(str(r.get("symbol", "")), 0.0),
-                style_map.get(str(r.get("style", "INTRADAY")).upper(), 1.0),
-                float(r.get("atr_ratio", 1.0)),
-                float(r.get("adx", 22.0)),
-                float(r.get("chop", 48.0)),
-                float(r.get("ewo", 0.0)),
-                float(r.get("rsi4", 50.0)),
-                float(r.get("vwap_dist", 0.0)),
-                float(r.get("relative_vol", r.get("volume_ratio", 1.0))),
-                float(r.get("spread_ratio", 0.4)),
-                float(r.get("news_sentiment", 0.0)),
-                float(r.get("utc_hour", 12)),
-                float(r.get("htf_alignment", 1.0)),
-            ]
-        )
-        rows_y.append(int(r.get("outcome", 1 if float(r.get("pnl_r", 0.0)) > 0 else 0)))
-        rows_w.append(compute_lesson_weight(r, now_ts=now_ts))
-
-    if len(valid) < 12 or SGDClassifier is None or StandardScaler is None:
-        return {
-            "kind": "CALIBRATED_PRIOR",
-            "samples": len(valid),
-            "model_bytes": None,
-            "scaler_bytes": None,
-            "source_counts": src_counts,
-            "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
-            **gate_defaults,
-        }
-
-    X = np.nan_to_num(np.array(rows_x, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
-    y = np.array(rows_y, dtype=int)
-    w = np.nan_to_num(np.array(rows_w, dtype=float), nan=1.0, posinf=1.0, neginf=1.0)
-    stds = np.std(X, axis=0)
-    active_indices = [idx for idx, s in enumerate(stds) if float(s) >= 1e-9]
-    dropped_features = [FEATURE_NAMES[idx] for idx, s in enumerate(stds) if float(s) < 1e-9]
-    if len(np.unique(y)) < 2 or not active_indices:
-        return {
-            "kind": "CALIBRATED_PRIOR",
-            "samples": len(valid),
-            "model_bytes": None,
-            "scaler_bytes": None,
-            "source_counts": src_counts,
-            "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
-            "active_indices": active_indices,
-            "dropped_features": dropped_features,
-            **gate_defaults,
-        }
-
-    X_active = X[:, active_indices]
-    n = len(valid)
-    kind = "HistGradientBoosting" if (n >= 40 and HistGradientBoostingClassifier is not None) else "OnlineSGDLogLoss"
-
-    # ---- 1-2. Purged chronological OOS evaluation (train oldest 80% | purge 5 | test newest 20%)
-    n_test = max(int(round(n * OOS_TEST_FRACTION)), 1)
-    train_end = n - n_test - OOS_PURGE_TRADES
-    oos_auc: float | None = None
-    brier: float | None = None
-    oos_train = 0
-    oos_test = 0
-    if train_end >= MIN_OOS_TRAIN and n_test >= MIN_OOS_TEST:
-        X_tr, y_tr, w_tr = X_active[:train_end], y[:train_end], w[:train_end]
-        X_te, y_te = X_active[n - n_test:], y[n - n_test:]
-        oos_train, oos_test = int(train_end), int(n_test)
-        if len(np.unique(y_tr)) >= 2:
-            try:
-                clf_tr, sc_tr = _fit_base_model(kind, X_tr, y_tr, w_tr)
-                cal_tr = _fit_platt_calibrator(kind, X_tr, y_tr, w_tr)
-                p_te = apply_platt_calibration(cal_tr, _raw_proba(clf_tr, sc_tr, X_te))
-                brier = round(float(brier_score_loss(y_te, p_te)), 4)
-                if len(np.unique(y_te)) >= 2:
-                    oos_auc = round(float(roc_auc_score(y_te, p_te)), 4)
-            except Exception:
-                logger.exception("Purged OOS meta-filter evaluation failed; gate stays closed")
-                oos_auc, brier = None, None
-    gate_passed = bool(oos_auc is not None and oos_auc >= OOS_AUC_GATE)
-
-    # ---- 3. Final calibrated refit on the full clean set ONLY when the OOS gate passed
-    model_bytes: bytes | None = None
-    scaler_bytes: bytes | None = None
-    calibrator_bytes: bytes | None = None
-    calibration = "NONE"
-    if gate_passed:
-        clf, scaler = _fit_base_model(kind, X_active, y, w)
-        cal = _fit_platt_calibrator(kind, X_active, y, w)
-        model_bytes = pickle.dumps(clf)
-        scaler_bytes = pickle.dumps(scaler) if scaler is not None else None
-        calibrator_bytes = pickle.dumps(cal) if cal is not None else None
-        calibration = "PLATT_SIGMOID_PURGED_TS_OOF" if cal is not None else "NONE"
-
-    return {
-        "kind": kind,
-        "samples": n,
-        "model_bytes": model_bytes,
-        "scaler_bytes": scaler_bytes,
-        "source_counts": src_counts,
-        "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
-        "active_indices": active_indices,
-        "dropped_features": dropped_features,
-        **gate_defaults,
-        "calibrator_bytes": calibrator_bytes,
-        "calibration": calibration,
-        "oos_auc": oos_auc,
-        "brier_score": brier,
-        "oos_gate_passed": gate_passed,
-        "oos_train_samples": oos_train,
-        "oos_test_samples": oos_test,
-    }
+    return fit_purged_embargo_meta_labeler(lessons, embargo_bars=DEFAULT_EMBARGO_BARS)
 
 
 def worker_run_vectorized_replay(

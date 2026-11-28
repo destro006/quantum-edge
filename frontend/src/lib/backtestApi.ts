@@ -66,6 +66,8 @@ export interface BlindBacktestConfig {
   trailing_atr_mult: number;
   max_hold_bars: number;
   exit_on_opposite_signal: boolean;
+  ai_dynamic_sizing?: boolean;
+  min_ev_r?: number;
 
   sessions_enabled: string[];
   block_dead_hours: boolean;
@@ -108,6 +110,11 @@ export interface BlindBacktestSummary {
   realized_rr: number;
   profit_factor: number;
   expectancy_r: number;
+  avg_meta_prob_pct?: number;
+  avg_ev_r?: number;
+  avg_hurst?: number;
+  avg_kaufman_er?: number;
+  active_quant_regime_tr?: string;
   max_drawdown_pct: number;
   max_drawdown_usd: number;
   pairs_evaluated: number;
@@ -159,6 +166,12 @@ export interface BlindTradeRecord {
   engine: string;
   confluence_score: number;
   ml_prob_pct: number;
+  expected_value_r?: number;
+  kelly_mult?: number;
+  quant_regime?: string;
+  quant_regime_tr?: string;
+  hurst_proxy?: number;
+  kaufman_er?: number;
   signal_bar_idx: number;
   entry_bar_idx: number;
   exit_bar_idx: number;
@@ -291,6 +304,21 @@ export interface BlindBacktestResult {
   ab_comparison: BlindAbComparison | null;
   learned_rules?: BlindLearnedRuleCard[];
   two_stage_evolution?: BlindTwoStageEvolution | null;
+  quant_v9_meta_report?: {
+    framework: string;
+    feature_count: number;
+    embargo_bars: number;
+    triple_barrier_events: number;
+    meta_model_kind: string;
+    oos_gate_passed: boolean;
+    oos_auc?: number | null;
+    oos_raw_expectancy_r: number;
+    oos_meta_expectancy_r: number;
+    oos_raw_pf: number;
+    oos_meta_pf: number;
+    empirical_win_b: number;
+    retrained_at: string;
+  } | null;
   replay: BlindReplayPayload;
   available_replay_symbols: string[];
 }
@@ -344,15 +372,17 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   sl_atr_mult: 1.35,
   sl_fixed_pct: 0.65,
   min_rr: 1.75,
-  tp1_rr: 1.6,
-  tp1_partial_pct: 25,
+  tp1_rr: 1.5,
+  tp1_partial_pct: 30,
   half_risk_lock_enabled: false,
   breakeven_lock_enabled: true,
-  breakeven_trigger_r: 1.25,
-  tp2_rr: 3.0,
-  trailing_atr_mult: 2.6,
+  breakeven_trigger_r: 1.4,
+  tp2_rr: 3.5,
+  trailing_atr_mult: 2.8,
   max_hold_bars: 56,
   exit_on_opposite_signal: true,
+  ai_dynamic_sizing: true,
+  min_ev_r: 0.18,
 
   sessions_enabled: ["ASIA", "LONDON", "NEW_YORK", "WEEKEND_CRYPTO"],
   block_dead_hours: true,
@@ -387,6 +417,12 @@ export const backtestApi = {
 
   trainAndVerify: (cfg: BlindBacktestConfig, wait: boolean = false) =>
     reqJson<BlindJobEnvelope>(`/api/backtest/train-and-verify?wait=${wait ? "true" : "false"}`, {
+      method: "POST",
+      body: JSON.stringify({ ...cfg, ml_blind_mode: "TRAIN_AND_VERIFY_2STAGE" }),
+    }),
+
+  retrainQuantV9: (cfg: BlindBacktestConfig, wait: boolean = false) =>
+    reqJson<BlindJobEnvelope>(`/api/backtest/retrain-quant-v9?wait=${wait ? "true" : "false"}`, {
       method: "POST",
       body: JSON.stringify({ ...cfg, ml_blind_mode: "TRAIN_AND_VERIFY_2STAGE" }),
     }),

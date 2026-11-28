@@ -268,6 +268,21 @@ def evaluate_symbol_causal_blind_sync(
     notional_usd = STAKE_USD_DEFAULT * LEVERAGE_DEFAULT  # $75 notional on $25 stake @ 3x
     half_spread_frac = max(0.00005, (spread_bps / 10000.0) * 0.5)
 
+    from app.quant.alpha_v9 import compute_causal_quant_v9_arrays, evaluate_primary_alpha_v9_at
+
+    cost_arr_px = closes * fee_rate
+    q9 = compute_causal_quant_v9_arrays(
+        times=times,
+        opens=opens,
+        highs=highs,
+        lows=lows,
+        closes=closes,
+        volumes=vols,
+        roundtrip_cost_px_arr=cost_arr_px,
+        asset_class=spec.asset_class,
+        block_dead_hours=False,
+    )
+
     family_results: dict[str, dict[str, Any]] = {}
 
     families_to_run = (
@@ -292,43 +307,61 @@ def evaluate_symbol_causal_blind_sync(
             adx_t = float(adx14[t])
             chop_t = float(chop14[t])
             rsi_t = float(rsi14[t])
-            v_ratio = float(vols[t] / max(vol_ema[t], 1e-9)) if vol_ema[t] > 0 else 1.0
+            h_t = float(q9["hurst_proxy"][t])
+            er_t = float(q9["kaufman_er_20"][t])
+            q_reg = int(q9["quant_regime_code"][t])
+            if q_reg == 0:  # NO_TRADE_NOISE_ZONE -> 0 orders, 0 fee bleed
+                continue
 
             sig_dir: str | None = None
-            if fam_key == "SQUEEZE_BREAKOUT":
-                prev_high = float(np.max(highs[max(0, t - 12) : t]))
-                prev_low = float(np.min(lows[max(0, t - 12) : t]))
-                if c_t > prev_high and ema9[t] > ema21[t] and adx_t >= 16.5 and chop_t <= 61.5 and rsi_t <= 74.0:
-                    sig_dir = "BUY"
-                elif c_t < prev_low and ema9[t] < ema21[t] and adx_t >= 16.5 and chop_t <= 61.5 and rsi_t >= 26.0:
-                    sig_dir = "SELL"
-            elif fam_key == "SMC_TREND_LOCK":
-                st_flip_up = st_dir[t] > 0 and (st_dir[t - 1] <= 0 or (c_t > ema21[t] > ema55[t] and closes[t - 1] <= ema21[t - 1]))
-                st_flip_dn = st_dir[t] < 0 and (st_dir[t - 1] >= 0 or (c_t < ema21[t] < ema55[t] and closes[t - 1] >= ema21[t - 1]))
-                if st_flip_up and chop_t <= 62.0 and 38.0 <= rsi_t <= 72.0:
-                    sig_dir = "BUY"
-                elif st_flip_dn and chop_t <= 62.0 and 28.0 <= rsi_t <= 62.0:
-                    sig_dir = "SELL"
-            else:  # EMA_RIBBON_PULLBACK
-                bull_ribbon = ema9[t] > ema21[t] > ema55[t]
-                bear_ribbon = ema9[t] < ema21[t] < ema55[t]
-                if bull_ribbon and lows[t] <= ema21[t] * 1.0015 and c_t > ema9[t] and 42.0 <= rsi_t <= 68.0:
-                    sig_dir = "BUY"
-                elif bear_ribbon and highs[t] >= ema21[t] * 0.9985 and c_t < ema9[t] and 32.0 <= rsi_t <= 58.0:
-                    sig_dir = "SELL"
+            is_mean_rev_entry = False
+            if q_reg == 2 or h_t < 0.46:
+                # MEAN_REVERSION_RANGE: Breakouts strictly FORBIDDEN! Activate Liquidity-Sweep / VWAP reversal only!
+                if fam_key == "SQUEEZE_BREAKOUT":
+                    continue
+                mr_cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=float(cost_arr_px[t]))
+                if mr_cand is not None and mr_cand["quant_regime"] == "MEAN_REVERSION_RANGE":
+                    sig_dir = str(mr_cand["direction"])
+                    is_mean_rev_entry = True
+            else:
+                if fam_key == "SQUEEZE_BREAKOUT":
+                    prev_high = float(np.max(highs[max(0, t - 12) : t]))
+                    prev_low = float(np.min(lows[max(0, t - 12) : t]))
+                    if c_t > prev_high and ema9[t] > ema21[t] >= ema55[t] * 0.999 and h_t > 0.54 and er_t > 0.32 and rsi_t <= 74.0:
+                        sig_dir = "BUY"
+                    elif c_t < prev_low and ema9[t] < ema21[t] <= ema55[t] * 1.001 and h_t > 0.54 and er_t > 0.32 and rsi_t >= 26.0:
+                        sig_dir = "SELL"
+                elif fam_key == "SMC_TREND_LOCK":
+                    st_flip_up = st_dir[t] > 0 and (st_dir[t - 1] <= 0 or (c_t > ema21[t] > ema55[t] and closes[t - 1] <= ema21[t - 1]))
+                    st_flip_dn = st_dir[t] < 0 and (st_dir[t - 1] >= 0 or (c_t < ema21[t] < ema55[t] and closes[t - 1] >= ema21[t - 1]))
+                    if st_flip_up and h_t >= 0.52 and er_t >= 0.30 and 42.0 <= rsi_t <= 72.0:
+                        sig_dir = "BUY"
+                    elif st_flip_dn and h_t >= 0.52 and er_t >= 0.30 and 28.0 <= rsi_t <= 58.0:
+                        sig_dir = "SELL"
+                else:  # EMA_RIBBON_PULLBACK
+                    bull_ribbon = ema9[t] > ema21[t] > ema55[t]
+                    bear_ribbon = ema9[t] < ema21[t] < ema55[t]
+                    if bull_ribbon and lows[t] <= ema21[t] * 1.0015 and c_t > ema9[t] and h_t >= 0.52 and 44.0 <= rsi_t <= 68.0:
+                        sig_dir = "BUY"
+                    elif bear_ribbon and highs[t] >= ema21[t] * 0.9985 and c_t < ema9[t] and h_t >= 0.52 and 32.0 <= rsi_t <= 56.0:
+                        sig_dir = "SELL"
 
             if sig_dir is None:
                 continue
 
-            # Next-bar open fill (`t + 1`) — ZERO LOOKAHEAD!
+            # Next-bar open fill (`t + 1`) — ZERO LOOKAHEAD + Asymmetric Triple-Barrier Physics!
             raw_open_next = float(opens[t + 1])
-            d_sign = 1.0 if sig_dir == "BUY" else -1.0
+            d_int = 1 if sig_dir == "BUY" else -1
+            d_sign = float(d_int)
             entry_px = round(raw_open_next * (1.0 + d_sign * half_spread_frac), spec.decimals)
-            sl_dist = max(atr_t * 1.35, entry_px * 0.0012, spec.pip_size * 5.0)
+            sl_dist = max(min(atr_t * 2.20, atr_t * 1.40), entry_px * 0.0012, spec.pip_size * 5.0)
             init_sl = round(max(spec.pip_size, entry_px - d_sign * sl_dist), spec.decimals)
             cur_sl = init_sl
-            tp1_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * 1.15), spec.decimals)
-            tp2_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * 2.35), spec.decimals)
+            tp1_mult = 1.60 if is_mean_rev_entry else 1.45
+            tp2_mult = 2.65 if is_mean_rev_entry else 3.40
+            part_frac = 0.60 if is_mean_rev_entry else 0.30
+            tp1_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * tp1_mult), spec.decimals)
+            tp2_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * tp2_mult), spec.decimals)
 
             risk_usd = max(0.35, notional_usd * (sl_dist / max(entry_px, 1e-9)))
             fee_usd = round(notional_usd * fee_rate, 4)
@@ -340,11 +373,11 @@ def evaluate_symbol_causal_blind_sync(
             realized_r_parts = 0.0
             mfe_r = 0.0
             mae_r = 0.0  # strictly positive magnitude!
-            exit_idx = min(n - 1, t + 1 + 36)
+            exit_idx = min(n - 1, t + 1 + 42)
             exit_px = float(closes[exit_idx])
             close_reason = "TIME_EXIT"
 
-            for k in range(t + 1, min(n, t + 1 + 37)):
+            for k in range(t + 1, min(n, t + 1 + 43)):
                 hi_k = float(highs[k])
                 lo_k = float(lows[k])
                 op_k = float(opens[k])
@@ -360,7 +393,7 @@ def evaluate_symbol_causal_blind_sync(
 
                 target_now = tp2_px if tp1_hit else tp1_px
                 hit = _resolve_intrabar_hit(
-                    sig_dir,
+                    d_int,
                     op_k,
                     hi_k,
                     lo_k,
@@ -373,10 +406,8 @@ def evaluate_symbol_causal_blind_sync(
                     exit_px = cur_sl
                     step_r = d_sign * (exit_px - entry_px) / sl_dist
                     realized_r_parts += rem_weight * step_r
-                    if tp1_hit and step_r >= -0.05:
-                        close_reason = "ATR_TRAIL" if step_r > 0.25 else "BREAKEVEN_LOCK"
-                    elif half_locked and not tp1_hit:
-                        close_reason = "HALF_RISK_SL"
+                    if tp1_hit and step_r >= 0.0:
+                        close_reason = "ATR_TRAIL" if step_r > 0.30 else "BREAKEVEN_LOCK"
                     else:
                         close_reason = "STOP_LOSS"
                     rem_weight = 0.0
@@ -386,40 +417,40 @@ def evaluate_symbol_causal_blind_sync(
                     if not tp1_hit:
                         tp1_hit = True
                         be_armed = True
-                        realized_r_parts += 0.30 * 1.15
-                        rem_weight = 0.70
-                        # Move SL to breakeven + fee buffer
-                        be_offset = sl_dist * 0.08
-                        cur_sl = round(entry_px + d_sign * be_offset, spec.decimals)
-                        # Check if same bar also reached TP2 conservatively after TP1 without touching new SL
-                        if (sig_dir == "BUY" and hi_k >= tp2_px and lo_k > cur_sl) or (
-                            sig_dir == "SELL" and lo_k <= tp2_px and hi_k < cur_sl
-                        ):
+                        realized_r_parts += part_frac * tp1_mult
+                        rem_weight = 1.0 - part_frac
+                        # Lock SL -> Entry + 0.20R (covers fees + locked profit) starting bar k + 1
+                        cur_sl = round(entry_px + d_sign * (sl_dist * 0.20), spec.decimals)
+                        if (sig_dir == "BUY" and hi_k >= tp2_px) or (sig_dir == "SELL" and lo_k <= tp2_px):
                             exit_idx = k
                             exit_px = tp2_px
-                            realized_r_parts += rem_weight * 2.35
+                            realized_r_parts += rem_weight * tp2_mult
                             rem_weight = 0.0
                             close_reason = "TP2_HIT"
                             break
                     else:
                         exit_idx = k
                         exit_px = tp2_px
-                        realized_r_parts += rem_weight * 2.35
+                        realized_r_parts += rem_weight * tp2_mult
                         rem_weight = 0.0
                         close_reason = "TP2_HIT"
                         break
 
-                # End-of-bar causal lifecycle management (`+0.45R` half-risk lock & Chandelier ATR trail)
-                if not tp1_hit and not half_locked and mfe_r >= 0.45:
-                    half_locked = True
-                    tight_sl = round(entry_px - d_sign * (sl_dist * 0.45), spec.decimals)
-                    cur_sl = max(cur_sl, tight_sl) if sig_dir == "BUY" else min(cur_sl, tight_sl)
+                # Vertical Stagnation Barrier: failed to reach +0.45R in 16 bars & ER < 0.18 -> exit near scratch!
+                if (not tp1_hit) and (k - (t + 1) + 1) >= 16 and mfe_r < 0.45 and float(q9["kaufman_er_20"][k]) < 0.18:
+                    exit_idx = k
+                    exit_px = cl_k
+                    realized_r_parts += rem_weight * (d_sign * (exit_px - entry_px) / sl_dist)
+                    rem_weight = 0.0
+                    close_reason = "VERTICAL_STAGNATION"
+                    break
 
+                # Wide 2.8x ATR Chandelier runner trail (0% premature tightening below +1.40R!)
                 if tp1_hit:
                     trail_cand = (
-                        round(cl_k - atr_k * 1.85, spec.decimals)
+                        round(hi_k - atr_k * 2.8, spec.decimals)
                         if sig_dir == "BUY"
-                        else round(cl_k + atr_k * 1.85, spec.decimals)
+                        else round(lo_k + atr_k * 2.8, spec.decimals)
                     )
                     if sig_dir == "BUY" and trail_cand > cur_sl:
                         cur_sl = trail_cand
