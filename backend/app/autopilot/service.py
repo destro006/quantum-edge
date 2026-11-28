@@ -173,6 +173,7 @@ class AIAutopilotController:
             return
         conn = await aiosqlite.connect(str(db_path), timeout=15.0)
         try:
+            await conn.execute("PRAGMA busy_timeout=15000;")
             await conn.execute("PRAGMA journal_mode=WAL;")
             await conn.execute(
                 """
@@ -183,6 +184,12 @@ class AIAutopilotController:
                 )
                 """
             )
+            cur = await conn.execute("PRAGMA table_info(ai_autopilot_configs)")
+            cols = {str(r[1]) for r in await cur.fetchall()}
+            if "updated_at" not in cols:
+                await conn.execute(
+                    "ALTER TABLE ai_autopilot_configs ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"
+                )
             await conn.commit()
             self._db_initialized_path = db_path
         finally:

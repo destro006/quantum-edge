@@ -1,6 +1,6 @@
 /** Typed Frontend Client for True Blind (`Zero-Lookahead`) Backtest Studio v3 (`/api/backtest/*`). */
 
-import { getApiBase } from "@/lib/api";
+import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type { TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
 
 export type BlindModeUi = "EASY" | "ADVANCED";
@@ -309,7 +309,7 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
 };
 
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",

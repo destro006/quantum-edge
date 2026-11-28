@@ -1,6 +1,6 @@
 /** Frontend API client & types for `/test` (`🧪 Test & Simülasyon`) Workspace. */
 
-import { getApiBase } from "@/lib/api";
+import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type {
   PersonalSignalsResponse,
   PersonalTestRun,
@@ -191,7 +191,7 @@ export interface TestWorkspaceBacktestResponse {
 }
 
 async function reqTestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",

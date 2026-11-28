@@ -104,54 +104,120 @@ from app.veteran.service import background_veteran_loop, veteran_service
 from app.news import background_impact_learner_loop, background_x_stream_loop, news_intel_service
 
 
+import logging
+
+_startup_logger = logging.getLogger("quantum_edge.startup")
+_WARMUP_STATE: dict[str, Any] = {
+    "ready": False,
+    "stage": "BOOTING",
+    "started_ts": 0.0,
+    "completed_ts": 0.0,
+    "errors": [],
+}
+
+
+async def _run_guarded_step(label: str, coro: Any) -> None:
+    _WARMUP_STATE["stage"] = label
+    try:
+        await coro
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _startup_logger.exception("[StartupWarmup] Step '%s' failed cleanly (server stays online): %s", label, exc)
+        errs: list[str] = _WARMUP_STATE["errors"]
+        if len(errs) < 12:
+            errs.append(f"{label}: {type(exc).__name__}: {exc}")
+
+
+async def _deferred_startup_warmup() -> None:
+    """
+    Runs all heavy network, historical candle, ML Brain, Veteran, and Simulation hydration
+    asynchronously AFTER Uvicorn binds `:8000` so FastAPI passes `/api/health` in `< 0.5s`
+    and zero transient feed/data errors can ever abort server startup!
+    """
+    _WARMUP_STATE["started_ts"] = time.time()
+    _WARMUP_STATE["ready"] = False
+    await _run_guarded_step("quant_pool.start", quant_pool.start())
+    await _run_guarded_step("brain_service.initialize", brain_service.initialize())
+    await _run_guarded_step("signal_learner.initialize", signal_learner.initialize())
+    await _run_guarded_step("paper_broker.sync_open_forward_count", paper_broker.sync_open_forward_count())
+    await _run_guarded_step("sim_service.load", sim_service.load())
+    await _run_guarded_step("market_feed.warm_all", market_feed.warm_all())
+    await _run_guarded_step("market_feed.wait_for_quotes", market_feed.wait_for_quotes(timeout=6.0))
+    await _run_guarded_step("refresh_calendar", refresh_calendar(force=True))
+    await _run_guarded_step("ai_intelligence.refresh_news", ai_intelligence.refresh_news())
+    await _run_guarded_step("veteran_service.load", veteran_service.load())
+    if not veteran_service.receipts:
+        await _run_guarded_step(
+            "veteran_service.startup_audit",
+            veteran_service.run_portfolio_audit(
+                styles=("SCALP", "INTRADAY", "SWING"),
+                trigger="STARTUP_AUDIT",
+                max_new_fixes=4,
+            ),
+        )
+    await _run_guarded_step("run_full_scan", run_full_scan(timeframe="15m", dispatch_alerts=False))
+    await _run_guarded_step("refresh_style_signals_cache", refresh_style_signals_cache())
+    try:
+        auto_stream.seed_from_cache()
+    except Exception:
+        _startup_logger.exception("[StartupWarmup] auto_stream.seed_from_cache failed")
+    await _run_guarded_step(
+        "auto_stream.evaluate_styles",
+        auto_stream.evaluate_styles(("SCALP", "INTRADAY", "SWING"), dispatch_alerts=False),
+    )
+    await _run_guarded_step(
+        "compute_alpha_opportunities",
+        compute_alpha_opportunities(trigger_auto_forward=False),
+    )
+    await _run_guarded_step("sim_service.refresh_after_warm", sim_service.load())
+    _WARMUP_STATE["stage"] = "READY"
+    _WARMUP_STATE["ready"] = True
+    _WARMUP_STATE["completed_ts"] = time.time()
+
+
+async def _supervised_loop(name: str, loop_fn: Any) -> None:
+    """Supervises a background async loop so unexpected exceptions auto-recover instead of dying."""
+    while True:
+        try:
+            await loop_fn()
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _startup_logger.exception("[LoopSupervisor] Background loop '%s' crashed (%s); restarting in 2s", name, exc)
+            await asyncio.sleep(2.0)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await init_db()
-    # Real feeds only: bootstrap real candle history, then start the live WebSocket / polling loops
-    await market_feed.warm_all()
-    market_feed.start()
-    await market_feed.wait_for_quotes(timeout=8.0)
-    await refresh_calendar(force=True)
-    await ai_intelligence.refresh_news()
-    # Pre-warm true Zero-GIL ProcessPoolExecutor off-loop before steady-state ticks begin
-    await quant_pool.start()
-    # Hydrate 24/7 Persistent AI Brain BEFORE seeding signals (zero reset across deploys/restarts)
-    await brain_service.initialize()
-    await signal_learner.initialize()
-    await paper_broker.sync_open_forward_count()
-    # Load Veteran Master profiles & run quick startup self-diagnosis before seeding signals
-    await veteran_service.load()
-    if not veteran_service.receipts:
-        await veteran_service.run_portfolio_audit(
-            styles=("SCALP", "INTRADAY", "SWING"),
-            trigger="STARTUP_AUDIT",
-            max_new_fixes=4,
-        )
-    # Seed initial signal scan & alpha ranking immediately so dashboard & SignalSimulator open populated
-    await run_full_scan(timeframe="15m", dispatch_alerts=False)
-    await refresh_style_signals_cache()
-    auto_stream.seed_from_cache()
-    await auto_stream.evaluate_styles(("SCALP", "INTRADAY", "SWING"), dispatch_alerts=False)
-    await compute_alpha_opportunities(trigger_auto_forward=False)
-    await sim_service.load()
+    try:
+        await init_db()
+    except Exception:
+        _startup_logger.exception("Primary init_db warning during boot; continuing with degraded guard")
+    try:
+        market_feed.start()
+    except Exception:
+        _startup_logger.exception("market_feed.start warning during boot")
 
     tasks = [
-        asyncio.create_task(event_loop_monitor.run()),
-        asyncio.create_task(background_fast_tick_delta_loop()),
-        asyncio.create_task(background_tick_loop()),
-        asyncio.create_task(background_signal_writer_loop()),
-        asyncio.create_task(background_scalp_stream_loop()),
-        asyncio.create_task(background_htf_stream_loop()),
-        asyncio.create_task(background_news_loop()),
-        asyncio.create_task(background_sim_loop()),
-        asyncio.create_task(background_veteran_loop()),
-        asyncio.create_task(background_brain_loop()),
-        asyncio.create_task(background_storage_maintenance_loop()),
-        asyncio.create_task(background_personal_loop()),
-        asyncio.create_task(background_test_workspace_loop()),
-        asyncio.create_task(background_autopilot_loop()),
-        asyncio.create_task(background_x_stream_loop()),
-        asyncio.create_task(background_impact_learner_loop()),
+        asyncio.create_task(_deferred_startup_warmup()),
+        asyncio.create_task(_supervised_loop("event_loop_monitor", event_loop_monitor.run)),
+        asyncio.create_task(_supervised_loop("fast_tick_delta", background_fast_tick_delta_loop)),
+        asyncio.create_task(_supervised_loop("tick_loop", background_tick_loop)),
+        asyncio.create_task(_supervised_loop("signal_writer", background_signal_writer_loop)),
+        asyncio.create_task(_supervised_loop("scalp_stream", background_scalp_stream_loop)),
+        asyncio.create_task(_supervised_loop("htf_stream", background_htf_stream_loop)),
+        asyncio.create_task(_supervised_loop("news_loop", background_news_loop)),
+        asyncio.create_task(_supervised_loop("sim_loop", background_sim_loop)),
+        asyncio.create_task(_supervised_loop("veteran_loop", background_veteran_loop)),
+        asyncio.create_task(_supervised_loop("brain_loop", background_brain_loop)),
+        asyncio.create_task(_supervised_loop("storage_maintenance", background_storage_maintenance_loop)),
+        asyncio.create_task(_supervised_loop("personal_loop", background_personal_loop)),
+        asyncio.create_task(_supervised_loop("test_workspace_loop", background_test_workspace_loop)),
+        asyncio.create_task(_supervised_loop("autopilot_loop", background_autopilot_loop)),
+        asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
+        asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
     ]
     try:
         yield
@@ -159,7 +225,10 @@ async def lifespan(_app: FastAPI):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await market_feed.stop()
+        try:
+            await market_feed.stop()
+        except Exception:
+            pass
         try:
             await flush_signal_write_queue()
         except Exception:
@@ -238,8 +307,27 @@ REQUIRED_NATIVE_CORE_VERSION = 2
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    db_ok = True
+    try:
+        async def _ping_sqlite() -> bool:
+            conn = await get_db()
+            try:
+                cur = await conn.execute("SELECT 1")
+                await cur.fetchone()
+                return True
+            finally:
+                await conn.close()
+
+        db_ok = await asyncio.wait_for(_ping_sqlite(), timeout=1.5)
+    except Exception:
+        db_ok = False
+
     return {
         "ok": True,
+        "status": "ok",
+        "db_ok": db_ok,
+        "warmup_ready": bool(_WARMUP_STATE.get("ready", False)),
+        "warmup_stage": str(_WARMUP_STATE.get("stage", "READY")),
         "service": "quantum-edge-backend",
         "release_sha": RELEASE_SHA,
         "native_core_version": REQUIRED_NATIVE_CORE_VERSION,
@@ -252,6 +340,18 @@ async def health() -> dict[str, Any]:
         ),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
+    }
+
+
+@app.get("/api/system/source-zip-info")
+async def get_source_zip_info() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "archive_name": "QUANTUM_EDGE_SON_SURUM.zip",
+        "github_zip_url": "https://github.com/destro006/quantum-edge/archive/refs/heads/main.zip",
+        "github_repo_url": "https://github.com/destro006/quantum-edge",
+        "release_sha": RELEASE_SHA,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 

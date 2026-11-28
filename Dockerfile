@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gettext-base \
     curl \
     ca-certificates \
+    tzdata \
+    procps \
     git \
     && rm -rf /var/lib/apt/lists/*
 

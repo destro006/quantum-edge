@@ -227,7 +227,8 @@ class MarketDataFeed:
             # If an in-memory unit test stamped a synthetic live quote_ts >10m after Friday close without
             # passing `now_ts`, treat it as an open-session test fixture; real providers clamp `quote_ts`
             # to Friday close (`<= closed_since_ts`), so real weekend feeds always stay `MARKET_CLOSED`.
-            if q is not None and sched.closed_since_ts > 0 and float(q.quote_ts) > (sched.closed_since_ts + 600.0):
+            q_ts = float(getattr(q, "quote_ts", 0.0) or 0.0) if q is not None else 0.0
+            if q is not None and sched.closed_since_ts > 0 and q_ts > (sched.closed_since_ts + 600.0):
                 return MarketScheduleInfo(
                     symbol=spec.symbol,
                     asset_class=spec.asset_class,
@@ -281,11 +282,13 @@ class MarketDataFeed:
         if q is None:
             return "DISCONNECTED", None
 
-        age = max(0.0, now - q.quote_ts)
+        q_ts = float(getattr(q, "quote_ts", 0.0) or 0.0)
+        age = max(0.0, now - q_ts)
         if not sched.market_open:
             return "MARKET_CLOSED", age
 
-        recv_age = max(0.0, now - q.received_ts) if q.received_ts > 0 else age
+        q_recv = float(getattr(q, "received_ts", 0.0) or 0.0)
+        recv_age = max(0.0, now - q_recv) if q_recv > 0 else age
         # When market is open and provider is live (`is_fallback == False`), HTTP/TLS RTT (150ms-2500ms)
         # or quiet interbank BBO seconds NEVER mark a freshly polled quote as DELAYED.
         eff_age = min(age, recv_age) if (not q.is_fallback and q.provider in ("spot", "mt5", "binance")) else age
@@ -434,7 +437,7 @@ class MarketDataFeed:
         q = self.quotes.get(spec.symbol)
         if q is None or self.quote_status(spec.symbol)[0] == "DISCONNECTED":
             return "DISCONNECTED"
-        return q.provider_label
+        return str(getattr(q, "provider_label", "") or "DISCONNECTED")
 
     def is_tradeable(self, symbol: str, allow_delayed: bool = True) -> tuple[bool, str]:
         spec = get_instrument(symbol)

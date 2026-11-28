@@ -31,6 +31,7 @@ import {
   type ImmutableSignalRecord,
   type SignalsHistoryResponse,
 } from "@/lib/chartDeepApi";
+import { readCachedCandles, writeCachedCandles } from "@/lib/candleCache";
 import type { Mt5MarginLeverage } from "@/lib/lots";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
 import type { ChartZoneOverlay } from "@/lib/types";
@@ -136,6 +137,7 @@ export const PersonalChart = memo(function PersonalChart({
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [usingCachedCandles, setUsingCachedCandles] = useState<boolean>(false);
   const [hoveredImmutable, setHoveredImmutable] = useState<ImmutableSignalRecord | null>(null);
   const [hoveredLegacyMarker, setHoveredLegacyMarker] = useState<PersonalChartMarker | null>(null);
 
@@ -400,7 +402,49 @@ export const PersonalChart = memo(function PersonalChart({
   useEffect(() => {
     const cs = candleRef.current;
     const chart = chartRef.current;
-    if (!cs || !chart || !data || data.candles.length === 0) return;
+    if (!cs || !chart) return;
+
+    if (!data || data.candles.length === 0) {
+      const cachedBars = readCachedCandles(sym, tf);
+      if (cachedBars.length > 0) {
+        cs.applyOptions({
+          priceFormat: {
+            type: "price",
+            precision: dec,
+            minMove: Number((1 / Math.pow(10, Math.min(dec, 5))).toFixed(Math.min(dec, 5))),
+          },
+        });
+        cs.setData(
+          cachedBars.map((c) => ({
+            time: c.time as unknown as Time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          }))
+        );
+        const cTail = cachedBars[cachedBars.length - 1];
+        lastBarRef.current = {
+          time: cTail.time,
+          open: cTail.open,
+          high: cTail.high,
+          low: cTail.low,
+          close: cTail.close,
+        };
+        const cacheKey = `cached:${sym}:${tf}`;
+        if (lastKeyRef.current !== cacheKey) {
+          lastKeyRef.current = cacheKey;
+          chart.timeScale().fitContent();
+        }
+        setUsingCachedCandles(true);
+      } else {
+        setUsingCachedCandles(false);
+      }
+      return;
+    }
+
+    setUsingCachedCandles(false);
+    writeCachedCandles(data.symbol, data.timeframe, data.candles);
 
     const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === data.symbol && deepHistory.candles.length > 0;
     const sourceCandles = useDeep ? deepHistory.candles : data.candles;
@@ -931,6 +975,17 @@ export const PersonalChart = memo(function PersonalChart({
         className="relative flex-1 min-h-[260px] overflow-hidden"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
+
+        {usingCachedCandles && (
+          <div
+            data-chart-ui="true"
+            data-testid="personal-chart-cached-sync-chip"
+            className="pointer-events-none absolute top-2.5 left-3 z-20 px-2.5 py-1 rounded-lg bg-[#0B101A]/90 border border-gold/45 text-[11px] font-mono text-gold flex items-center gap-1.5 shadow-lg"
+          >
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            <span>🔄 Canlı senkronize ediliyor...</span>
+          </div>
+        )}
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
         {data?.symbol && onLotChange && onExecuteSide && (

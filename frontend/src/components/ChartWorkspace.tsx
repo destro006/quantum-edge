@@ -22,6 +22,7 @@ import {
   type ImmutableSignalRecord,
   type SignalsHistoryResponse,
 } from "@/lib/chartDeepApi";
+import { readCachedCandles, writeCachedCandles } from "@/lib/candleCache";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
 import { DEFAULT_TRADE_USD, getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
@@ -121,6 +122,7 @@ export function ChartWorkspace() {
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutableSignals, setImmutableSignals] = useState<SignalsHistoryResponse | null>(null);
   const [hoveredSignal, setHoveredSignal] = useState<ImmutableSignalRecord | null>(null);
+  const [usingCachedCandles, setUsingCachedCandles] = useState<boolean>(false);
   const immutableMapRef = useRef<Map<number, ImmutableSignalRecord>>(new Map());
 
   useEffect(() => {
@@ -234,7 +236,44 @@ export function ChartWorkspace() {
   useEffect(() => {
     const cs = candleSeriesRef.current;
     const chart = chartRef.current;
-    if (!cs || !chart || !analysis) return;
+    if (!cs || !chart) return;
+
+    if (!analysis) {
+      const cachedBars = readCachedCandles(selectedSymbol, timeframe);
+      if (cachedBars.length > 0) {
+        cs.applyOptions({
+          priceFormat: {
+            type: "price",
+            precision: dec,
+            minMove: Number((1 / Math.pow(10, dec)).toFixed(dec)),
+          },
+        });
+        cs.setData(
+          cachedBars.map((c) => ({
+            time: c.time as unknown as Time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          }))
+        );
+        lastCandleRef.current = { ...cachedBars[cachedBars.length - 1] };
+        const cacheKey = `cached:${selectedSymbol}:${timeframe}`;
+        if (lastSymbolTfRef.current !== cacheKey) {
+          lastSymbolTfRef.current = cacheKey;
+          chart.timeScale().fitContent();
+        }
+        setUsingCachedCandles(true);
+      } else {
+        setUsingCachedCandles(false);
+      }
+      return;
+    }
+
+    setUsingCachedCandles(false);
+    if (analysis.candles.length > 0) {
+      writeCachedCandles(analysis.symbol, analysis.timeframe, analysis.candles);
+    }
 
     const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === analysis.symbol && deepHistory.candles.length > 0;
     const srcCandles = useDeep ? deepHistory.candles : analysis.candles;
@@ -376,7 +415,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -695,7 +734,16 @@ export function ChartWorkspace() {
             onExecuteSide={(side, lotVal, usdVal) => void executeManualLotOrder(selectedSymbol, side, lotVal, usdVal)}
           />
         </div>
-        {!analysis && analysisError && (
+        {usingCachedCandles && (
+          <div
+            data-testid="chart-cached-sync-chip"
+            className="pointer-events-none absolute top-2.5 left-3 z-20 px-2.5 py-1 rounded-lg bg-[#0B101A]/90 border border-gold/45 text-[11px] font-mono text-gold flex items-center gap-1.5 shadow-lg"
+          >
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            <span>{isTr ? "🔄 Canlı senkronize ediliyor..." : "🔄 Syncing live feed..."}</span>
+          </div>
+        )}
+        {!analysis && !usingCachedCandles && analysisError && (
           <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="w-10 h-10 rounded-full bg-short/15 border border-short/40 flex items-center justify-center">
               <WifiOff className="w-5 h-5 text-short" />

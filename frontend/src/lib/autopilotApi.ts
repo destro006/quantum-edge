@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getApiBase } from "@/lib/api";
+import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 
 export type AutopilotScope = "PRO" | "PERSONAL" | "TEST";
 export type AutopilotPreset = "CONSERVATIVE" | "BALANCED" | "ACTIVE" | "CUSTOM";
@@ -115,7 +115,7 @@ export function openRightSideAiAutopilotTab(scope: AutopilotScope): void {
 }
 
 async function reqAutopilot<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",

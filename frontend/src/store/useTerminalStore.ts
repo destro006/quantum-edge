@@ -997,7 +997,22 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     });
   },
 
-  setWsConnected: (connected) => set({ wsConnected: connected }),
+  setWsConnected: (connected) => {
+    const prev = get();
+    const clearErrToast =
+      connected && prev.toast?.tone === "err" ? null : prev.toast;
+    set({
+      wsConnected: connected,
+      ...(connected ? { analysisError: null, toast: clearErrToast } : {}),
+    });
+    if (connected) {
+      if (prev.instruments.length === 0) {
+        void get().bootstrap();
+      } else if (!prev.analysis) {
+        void get().fetchAnalysis(prev.selectedSymbol, prev.timeframe, prev.activeAnalysisStyle);
+      }
+    }
+  },
 
   setAlphaData: (alphaData) => set({ alphaData }),
 
@@ -1354,3 +1369,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== "undefined") {
+  window.addEventListener("qe:api-recovered", () => {
+    const s = useTerminalStore.getState();
+    const clearToast = s.toast?.tone === "err" ? null : s.toast;
+    if (s.analysisError || s.toast?.tone === "err") {
+      useTerminalStore.setState({ analysisError: null, toast: clearToast });
+    }
+    if (s.instruments.length === 0) {
+      void s.bootstrap();
+    } else if (!s.analysis && !s.loadingAnalysis) {
+      void s.fetchAnalysis(s.selectedSymbol, s.timeframe, s.activeAnalysisStyle);
+    }
+  });
+}

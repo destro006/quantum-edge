@@ -357,8 +357,9 @@ async def apply_sqlite_turbo_pragmas(conn: aiosqlite.Connection) -> None:
 async def get_db() -> aiosqlite.Connection:
     db_path = Path(settings.database_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = await aiosqlite.connect(str(db_path))
+    conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     conn.row_factory = aiosqlite.Row
+    await conn.execute("PRAGMA busy_timeout=15000;")
     await apply_sqlite_turbo_pragmas(conn)
     return conn
 

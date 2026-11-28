@@ -182,9 +182,62 @@ export function isRealBrokerRequiredError(err: unknown): err is RealBrokerRequir
   );
 }
 
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+const SILENT_RETRY_BACKOFF_MS = [500, 1200, 2500] as const;
+let _hadTransientGatewayIssue = false;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Resilient fetch wrapper that silently absorbs transient rolling-deploy / watchdog
+ * restarts (`HTTP 502 / 503 / 504` and network `TypeError: Failed to fetch`) with up
+ * to 3 automatic retries (`500ms -> 1200ms -> 2500ms`) BEFORE surfacing any error.
+ * Emits `qe:api-recovered` the moment connectivity recovers so stale banners clear.
+ */
+export async function fetchWithSilentRetry(
+  url: string,
+  init?: RequestInit,
+  maxRetries: number = SILENT_RETRY_BACKOFF_MS.length
+): Promise<Response> {
+  let lastNetworkErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (TRANSIENT_GATEWAY_STATUSES.has(res.status)) {
+        _hadTransientGatewayIssue = true;
+        if (attempt < maxRetries) {
+          const delay = SILENT_RETRY_BACKOFF_MS[Math.min(attempt, SILENT_RETRY_BACKOFF_MS.length - 1)];
+          await sleepMs(delay);
+          continue;
+        }
+        return res;
+      }
+      if (res.ok && _hadTransientGatewayIssue) {
+        _hadTransientGatewayIssue = false;
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("qe:api-recovered"));
+        }
+      }
+      return res;
+    } catch (err) {
+      lastNetworkErr = err;
+      _hadTransientGatewayIssue = true;
+      if (attempt < maxRetries) {
+        const delay = SILENT_RETRY_BACKOFF_MS[Math.min(attempt, SILENT_RETRY_BACKOFF_MS.length - 1)];
+        await sleepMs(delay);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastNetworkErr instanceof Error ? lastNetworkErr : new Error("Network request failed");
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${getApiBase()}${appendLocale(path)}`;
-  const res = await fetch(url, {
+  const res = await fetchWithSilentRetry(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",

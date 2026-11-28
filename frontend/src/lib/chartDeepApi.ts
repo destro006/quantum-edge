@@ -1,6 +1,6 @@
 /** Typed API client & <5ms instant client-side quant preview for Deep History, Immutable Signals, Combo Scanner & Click-AI Trade. */
 
-import { getApiBase } from "@/lib/api";
+import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import { getLotSpec } from "@/lib/lots";
 
 export type ChartHistoryRangeKey = "1G" | "1H" | "1A" | "3A";
@@ -271,7 +271,7 @@ export function buildInstantClickedAiLevels(params: {
 }
 
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",

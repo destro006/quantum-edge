@@ -208,11 +208,23 @@ class AutonomousTrialEngine:
         spec = get_instrument(sym)
         feed_st = market_feed.quote_status(sym)[0]
         q = market_feed.quotes.get(sym)
-        px = float(getattr(q, "price", 0.0) or 0.0) if q else 0.0
-        if q is not None and hasattr(q, "spread_pips"):
-            spr = float(getattr(q, "spread_pips", 0.0) or 0.0)
-        elif q is not None and hasattr(q, "ask") and hasattr(q, "bid"):
-            spr = round(max(0.0, abs(float(q.ask) - float(q.bid)) / max(spec.pip_size, 1e-9)), 2)
+        try:
+            px = float(getattr(q, "price", 0.0) or 0.0) if q is not None else 0.0
+        except (TypeError, ValueError):
+            px = 0.0
+        q_spr = getattr(q, "spread_pips", None) if q is not None else None
+        q_ask = getattr(q, "ask", None) if q is not None else None
+        q_bid = getattr(q, "bid", None) if q is not None else None
+        if q_spr is not None:
+            try:
+                spr = float(q_spr)
+            except (TypeError, ValueError):
+                spr = 0.0
+        elif q_ask is not None and q_bid is not None:
+            try:
+                spr = round(max(0.0, abs(float(q_ask) - float(q_bid)) / max(spec.pip_size, 1e-9)), 2)
+            except (TypeError, ValueError):
+                spr = 0.0
         else:
             spr = 0.0
         sched = market_feed.effective_schedule(sym)

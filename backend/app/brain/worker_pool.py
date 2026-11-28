@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
+from concurrent.futures import ThreadPoolExecutor
 import logging
-import multiprocessing
 import os
 import pickle
 import time
@@ -471,12 +469,13 @@ def worker_audit_pair_style(
 
 class QuantWorkerPool:
     """
-    Persistent ProcessPoolExecutor (spawn context) isolating CPU-heavy quant math
-    completely from the main FastAPI asyncio loop so Python GIL contention cannot spike latency.
+    Bounded ThreadPoolExecutor isolating CPU-heavy NumPy / Pandas / Scikit-Learn Cython math
+    from the main FastAPI asyncio loop while sharing memory in-process so cloud containers
+    (Railway / Docker) NEVER duplicate 250MB+ Python interpreter heaps or suffer OOM SIGKILLs.
     """
 
     def __init__(self) -> None:
-        self._pool: ProcessPoolExecutor | None = None
+        self._pool: ThreadPoolExecutor | None = None
         self._max_workers: int = self._compute_worker_count()
         self._prewarmed: bool = False
         self._tasks_completed: int = 0
@@ -490,31 +489,19 @@ class QuantWorkerPool:
                 return max(1, min(4, int(raw_env)))
             except ValueError:
                 pass
-        cpu = os.cpu_count() or 1
-        # On containerized hosts (Railway / Fly.io), host os.cpu_count() can over-report quota vCPUs:
-        # cap strictly to 1 worker so subprocesses never starve the main asyncio event loop.
-        if (
-            cpu <= 2
-            or os.environ.get("FLY_ALLOC_ID")
-            or os.environ.get("RAILWAY_ENVIRONMENT")
-            or os.environ.get("RAILWAY_PROJECT_ID")
-        ):
-            return 1
-        return min(2, max(1, cpu - 1))
+        return 2
 
     def _start_and_prewarm_sync(self) -> None:
         if self._pool is None:
-            ctx = multiprocessing.get_context("spawn")
-            self._pool = ProcessPoolExecutor(max_workers=self._max_workers, mp_context=ctx)
-        # Pre-spawn subprocess outside the event loop so first steady-state submit incurs zero fork/spawn stall
+            self._pool = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="qe-quant")
         fut = self._pool.submit(_noop_ping)
-        fut.result(timeout=30.0)
+        fut.result(timeout=10.0)
         self._prewarmed = True
 
     async def start(self) -> None:
         try:
             await asyncio.to_thread(self._start_and_prewarm_sync)
-            logger.info("QuantWorkerPool started (spawn, max_workers=%s, prewarmed=%s)", self._max_workers, self._prewarmed)
+            logger.info("QuantWorkerPool started (thread_pool, max_workers=%s, prewarmed=%s)", self._max_workers, self._prewarmed)
         except Exception:
             logger.exception("QuantWorkerPool prewarm failed; will retry lazily on demand")
 
@@ -537,8 +524,8 @@ class QuantWorkerPool:
         t0 = time.perf_counter()
         try:
             res = await loop.run_in_executor(self._pool, fn, *args)
-        except BrokenProcessPool:
-            logger.warning("BrokenProcessPool detected; recycling QuantWorkerPool once")
+        except RuntimeError:
+            logger.warning("QuantWorkerPool executor closed; recycling once")
             await self.shutdown()
             await self.start()
             res = await loop.run_in_executor(self._pool, fn, *args)
@@ -548,7 +535,7 @@ class QuantWorkerPool:
 
     def status(self) -> dict[str, Any]:
         return {
-            "mode": "PROCESS_POOL_SPAWN",
+            "mode": "BOUNDED_THREAD_POOL",
             "max_workers": self._max_workers,
             "active": self._pool is not None,
             "prewarmed": self._prewarmed,

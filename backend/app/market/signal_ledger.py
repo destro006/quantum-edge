@@ -62,6 +62,7 @@ async def ensure_signal_ledger_table() -> None:
         return
     conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
+        await conn.execute("PRAGMA busy_timeout=15000;")
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute(
             """
@@ -86,6 +87,18 @@ async def ensure_signal_ledger_table() -> None:
             )
             """
         )
+        cur = await conn.execute("PRAGMA table_info(signal_history_ledger)")
+        cols = {str(r[1]) for r in await cur.fetchall()}
+        for col_name, col_ddl in (
+            ("tp2_price", "REAL NOT NULL DEFAULT 0.0"),
+            ("combo_label_tr", "TEXT NOT NULL DEFAULT ''"),
+            ("outcome", "TEXT NOT NULL DEFAULT 'OPEN'"),
+            ("realized_r", "REAL NOT NULL DEFAULT 0.0"),
+            ("resolved_ts", "INTEGER"),
+            ("created_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_name not in cols:
+                await conn.execute(f"ALTER TABLE signal_history_ledger ADD COLUMN {col_name} {col_ddl}")
         await conn.commit()
         _ledger_ready_path = db_path
     finally:

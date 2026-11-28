@@ -91,6 +91,7 @@ async def ensure_ohlcv_cache_table() -> None:
         return
     conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
+        await conn.execute("PRAGMA busy_timeout=15000;")
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute(
             """
@@ -107,6 +108,10 @@ async def ensure_ohlcv_cache_table() -> None:
             )
             """
         )
+        cur = await conn.execute("PRAGMA table_info(ohlcv_cache)")
+        cols = {str(r[1]) for r in await cur.fetchall()}
+        if "volume" not in cols:
+            await conn.execute("ALTER TABLE ohlcv_cache ADD COLUMN volume REAL NOT NULL DEFAULT 0.0")
         await conn.commit()
         _cache_table_ready_path = db_path
     finally:

@@ -1,6 +1,6 @@
 /** Isolated Personal Client Workspace (`/ozel`) frontend API client & types. */
 
-import { getApiBase, type RealBrokerRequiredErrorShape } from "@/lib/api";
+import { fetchWithSilentRetry, getApiBase, type RealBrokerRequiredErrorShape } from "@/lib/api";
 
 export type PersonalIndicatorType =
   | "EMA"
@@ -368,7 +368,7 @@ export interface PersonalSignalsResponse {
 }
 
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",
