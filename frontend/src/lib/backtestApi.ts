@@ -4,9 +4,17 @@ import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type { TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
 
 export type BlindModeUi = "EASY" | "ADVANCED";
-export type BlindScopePreset = "SELECTED_PAIR" | "CRYPTO_6" | "METAL_FX_9" | "ALL_17" | "CUSTOM";
+export type BlindScopePreset =
+  | "SELECTED_PAIR"
+  | "CRYPTO_6"
+  | "METAL_FX_9"
+  | "ALL_17"
+  | "ALL_80"
+  | "CHAMPIONS"
+  | "CUSTOM";
 export type BlindStrategySource = "PRO_BRAIN" | "PERSONAL" | "AB_COMPARE" | "CUSTOM_RULES";
 export type MlBlindMode =
+  | "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF"
   | "STRICT_FROZEN_PRIOR"
   | "EXPANDING_WALK_FORWARD"
   | "RAW_NO_AI_BASELINE"
@@ -25,6 +33,7 @@ export interface BlindBacktestConfig {
   compare_ab: boolean;
   timeframe: "1m" | "5m" | "10m" | "15m" | "30m" | "1h" | "4h" | "1d";
   lookback_days: number;
+  window_offset_days?: number;
   ml_blind_mode: MlBlindMode;
   train_split_pct: number;
 
@@ -279,12 +288,79 @@ export interface BlindTwoStageEvolution {
   };
 }
 
+export interface BlindOosProofBanner {
+  enabled: boolean;
+  brain_generation: number;
+  brain_generation_label: string;
+  v9_bootcamp_completed?: boolean;
+  window_offset_days: number;
+  t_oos_cutoff?: number;
+  raw_summary: BlindBacktestSummary;
+  ai_summary: BlindBacktestSummary;
+  blocked_bad_trades: number;
+  net_improvement_usd: number;
+  pf_delta: number;
+  ev_r_delta: number;
+}
+
+export interface BootcampStatusResponse {
+  status: "IDLE" | "RUNNING" | "COMPLETED" | "STOPPED" | "FAILED";
+  phase: string;
+  phase_tr: string;
+  progress_pct: number;
+  pairs_scanned: number;
+  total_pairs: number;
+  bars_scanned: number;
+  lessons_generated: number;
+  target_lessons: number;
+  batches_completed: number;
+  batch_size: number;
+  t_oos_cutoff: number;
+  oos_holdout_days: number;
+  brain_version: number;
+  brain_generation: number;
+  brain_generation_label: string;
+  v9_bootcamp_completed: boolean;
+  v9_bootcamp_samples: number;
+  active_rules_count: number;
+  champion_symbols: string[];
+  shadow_watch_symbols: string[];
+  oos_exam_summary?: {
+    pairs_examined?: number;
+    raw_trades?: number;
+    raw_net_r?: number;
+    raw_ev_r?: number;
+    ai_trades?: number;
+    ai_net_r?: number;
+    ai_ev_r?: number;
+    blocked_bad_trades?: number;
+    champions_promoted?: number;
+    quarantined_shadow_watch?: number;
+    completed_at?: string;
+  };
+  started_at?: string | null;
+  completed_at?: string | null;
+  error?: string | null;
+}
+
 export interface BlindBacktestResult {
   job_id: string;
   status: string;
   completed_at: string;
   elapsed_ms: number;
   config: BlindBacktestConfig;
+  brain_signature?: {
+    brain_version: number;
+    brain_generation: number;
+    brain_generation_label: string;
+    total_lessons: number;
+    ml_samples: number;
+    active_rules_count: number;
+    v9_bootcamp_completed: boolean;
+    champions_count: number;
+    shadow_watch_count: number;
+  };
+  oos_proof_banner?: BlindOosProofBanner | null;
   audit_seal: {
     zero_lookahead_verified: boolean;
     next_bar_open_fill: boolean;
@@ -292,6 +368,8 @@ export interface BlindBacktestResult {
     intrabar_tie_breaker: IntrabarTieBreaker;
     ml_blind_mode: MlBlindMode;
     cost_profile: CostProfile;
+    brain_generation_label?: string;
+    window_offset_days?: number;
     verified_at: string;
   };
   summary: BlindBacktestSummary;
@@ -340,7 +418,8 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   compare_ab: true,
   timeframe: "15m",
   lookback_days: 30,
-  ml_blind_mode: "EXPANDING_WALK_FORWARD",
+  window_offset_days: 0,
+  ml_blind_mode: "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
   train_split_pct: 35,
 
   engines_enabled: ["SQUEEZE_VOL", "SMC_ICT", "ORB_EMA_ADX"],
@@ -459,4 +538,16 @@ export const backtestApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+};
+
+export const bootcampApi = {
+  getStatus: () => reqJson<BootcampStatusResponse>("/api/brain/bootcamp/status"),
+
+  start: (targetMinSamples: number = 2000) =>
+    reqJson<BootcampStatusResponse>(
+      `/api/brain/bootcamp/start?target_min_samples=${encodeURIComponent(String(targetMinSamples))}`,
+      { method: "POST" }
+    ),
+
+  stop: () => reqJson<BootcampStatusResponse>("/api/brain/bootcamp/stop", { method: "POST" }),
 };

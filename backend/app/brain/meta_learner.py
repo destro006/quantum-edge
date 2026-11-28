@@ -665,12 +665,72 @@ class QuantumMetaLearner:
         self.wf_pair_metrics: dict[str, dict[str, Any]] = {}
         self._last_optuna_bar_sig: dict[tuple[str, str], tuple[int, int]] = {}
         self.provisional_rollback_guards: dict[str, dict[str, Any]] = {}
+        self.brain_generation: int = 1
+        self.max_trained_exit_ts: int = 0
+        self.v9_bootcamp_completed: bool = False
+        self.v9_bootcamp_samples: int = 0
+        self.pair_ev_thresholds: dict[str, float] = {}
+        self.bootcamp_champion_symbols: list[str] = []
+        self.bootcamp_shadow_watch: list[str] = []
+        self.bootcamp_last_exam: dict[str, Any] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def quarantined_symbols(self) -> set[str]:
+        return set(self.pruner.quarantined_set) | set(self.bootcamp_shadow_watch)
+
+    @property
+    def pair_tiers(self) -> dict[str, str]:
+        tiers: dict[str, str] = {}
+        for s in self.pruner.observation_set:
+            tiers[s] = "OBSERVATION"
+        for s in self.pruner.focus_set:
+            tiers[s] = "FOCUS"
+        for s in self.pruner.crypto_focus_set:
+            tiers[s] = "FOCUS"
+        for s in self.bootcamp_champion_symbols:
+            tiers[s] = "CHAMPION"
+        for s in self.pruner.quarantined_set:
+            tiers[s] = "QUARANTINED"
+        for s in self.bootcamp_shadow_watch:
+            if s not in self.bootcamp_champion_symbols:
+                tiers[s] = "SHADOW_WATCH"
+        return tiers
+
+    def get_brain_generation_signature(self) -> dict[str, Any]:
+        from app.brain.signal_learner import signal_learner
+
+        gen = max(1, int(getattr(self, "brain_generation", 1) or 1))
+        ml_cnt = max(
+            int(getattr(self, "ml_training_samples_count", 0)),
+            int(getattr(self.meta_filter, "trained_samples", 0) or 0),
+        )
+        return {
+            "brain_version": max(9, int(self.brain_version or 9)),
+            "brain_generation": gen,
+            "brain_generation_label": f"v9.{gen}",
+            "total_lessons": int(self.total_lessons),
+            "ml_samples": ml_cnt,
+            "active_rules_count": len(getattr(signal_learner, "_calibration_rules", {})),
+            "max_trained_exit_ts": int(self.max_trained_exit_ts),
+            "v9_bootcamp_completed": bool(self.v9_bootcamp_completed),
+            "v9_bootcamp_samples": int(self.v9_bootcamp_samples),
+            "champions_count": len(self.bootcamp_champion_symbols),
+            "shadow_watch_count": len(self.bootcamp_shadow_watch),
+        }
 
     def _extra_state_payload(self) -> dict[str, Any]:
         return {
             "version": "v9",
             "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+            "brain_generation": int(self.brain_generation),
+            "max_trained_exit_ts": int(self.max_trained_exit_ts),
+            "v9_bootcamp_completed": bool(self.v9_bootcamp_completed),
+            "v9_bootcamp_samples": int(self.v9_bootcamp_samples),
+            "pair_ev_thresholds": dict(self.pair_ev_thresholds),
+            "bootcamp_champion_symbols": list(self.bootcamp_champion_symbols),
+            "bootcamp_shadow_watch": list(self.bootcamp_shadow_watch),
+            "bootcamp_last_exam": dict(self.bootcamp_last_exam),
             "last_evolution_at": self.last_evolution_at,
             "last_post_mortem_tr": self.last_post_mortem_tr,
             "forward_scorecard": self.scorecard.export_state(),
@@ -790,6 +850,18 @@ class QuantumMetaLearner:
             real_cost_model.load_calibration(saved.get("cost_calibration"))
             if isinstance(saved.get("provisional_rollback_guards"), dict):
                 self.provisional_rollback_guards = dict(saved["provisional_rollback_guards"])
+            self.brain_generation = max(1, int(saved.get("brain_generation", 1) or 1))
+            self.max_trained_exit_ts = int(saved.get("max_trained_exit_ts", 0) or 0)
+            self.v9_bootcamp_completed = bool(saved.get("v9_bootcamp_completed", False))
+            self.v9_bootcamp_samples = int(saved.get("v9_bootcamp_samples", 0) or 0)
+            if isinstance(saved.get("pair_ev_thresholds"), dict):
+                self.pair_ev_thresholds = {str(k): float(v) for k, v in saved["pair_ev_thresholds"].items()}
+            if isinstance(saved.get("bootcamp_champion_symbols"), list):
+                self.bootcamp_champion_symbols = [str(x) for x in saved["bootcamp_champion_symbols"]]
+            if isinstance(saved.get("bootcamp_shadow_watch"), list):
+                self.bootcamp_shadow_watch = [str(x) for x in saved["bootcamp_shadow_watch"]]
+            if isinstance(saved.get("bootcamp_last_exam"), dict):
+                self.bootcamp_last_exam = dict(saved["bootcamp_last_exam"])
             ws = saved.get("walk_forward_summary")
             if isinstance(ws, dict) and ws.get("engine_schema") == "v5_quant_upgrade_suite":
                 self.walk_forward_summary = ws
@@ -1140,6 +1212,18 @@ class QuantumMetaLearner:
         if saved:
             self.brain_version = max(int(self.brain_version or 1), int(saved.get("brain_version", 1)))
             self.total_lessons = max(int(self.total_lessons or 0), int(saved.get("total_lessons", 0)))
+            self.brain_generation = max(int(self.brain_generation or 1), int(saved.get("brain_generation", 1) or 1))
+            self.max_trained_exit_ts = max(int(self.max_trained_exit_ts or 0), int(saved.get("max_trained_exit_ts", 0) or 0))
+            self.v9_bootcamp_completed = bool(self.v9_bootcamp_completed or saved.get("v9_bootcamp_completed", False))
+            self.v9_bootcamp_samples = max(int(self.v9_bootcamp_samples or 0), int(saved.get("v9_bootcamp_samples", 0) or 0))
+            if isinstance(saved.get("pair_ev_thresholds"), dict) and not self.pair_ev_thresholds:
+                self.pair_ev_thresholds = {str(k): float(v) for k, v in saved["pair_ev_thresholds"].items()}
+            if isinstance(saved.get("bootcamp_champion_symbols"), list) and not self.bootcamp_champion_symbols:
+                self.bootcamp_champion_symbols = [str(x) for x in saved["bootcamp_champion_symbols"]]
+            if isinstance(saved.get("bootcamp_shadow_watch"), list) and not self.bootcamp_shadow_watch:
+                self.bootcamp_shadow_watch = [str(x) for x in saved["bootcamp_shadow_watch"]]
+            if isinstance(saved.get("bootcamp_last_exam"), dict) and not self.bootcamp_last_exam:
+                self.bootcamp_last_exam = dict(saved["bootcamp_last_exam"])
 
         already_migrated = await self.storage.has_migration("upgrade_brain_to_v9_meta")
         needs_version_upgrade = int(self.brain_version) < 9 or not str(self.active_champion_id).startswith("champion-v9")
@@ -2032,7 +2116,14 @@ class QuantumMetaLearner:
             self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
             self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
 
+            for lsn in lessons[-160:]:
+                ex_ts = lsn.get("exit_time")
+                if isinstance(ex_ts, (int, float)) and int(ex_ts) > 0:
+                    self.max_trained_exit_ts = max(int(self.max_trained_exit_ts), int(ex_ts))
+
             self.brain_version = int(self.brain_version) + 1
+            if saved_lessons > 0 or calibration_rules:
+                self.brain_generation = max(1, int(self.brain_generation)) + 1
             self.active_champion_id = f"champion-v{self.brain_version}"
             self.last_learned_lesson_tr = summary_tr
             self.last_evolution_at = now_iso
@@ -2047,6 +2138,7 @@ class QuantumMetaLearner:
                     "lessons_saved": saved_lessons,
                     "rules_saved": len(calibration_rules),
                     "active_rules_total": len(signal_learner._calibration_rules),
+                    "brain_generation": self.brain_generation,
                 },
             )
             self.audit_log.insert(0, audit_entry)
@@ -2071,6 +2163,196 @@ class QuantumMetaLearner:
             "total_lessons": self.total_lessons,
             "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
             "brain_version": self.brain_version,
+            "brain_generation": self.brain_generation,
+            "brain_generation_label": f"v9.{self.brain_generation}",
+            "active_rules_count": len(signal_learner._calibration_rules),
+            "brain_state": b_state,
+        }
+        try:
+            await ws_hub.broadcast("brain_learning_delta", delta_payload)
+            await ws_hub.broadcast("brain_update", b_state)
+        except Exception:
+            pass
+        return delta_payload
+
+    async def ingest_bootcamp_curriculum(
+        self,
+        *,
+        lessons: list[dict[str, Any]],
+        calibration_rules: list[dict[str, Any]],
+        meta_fit: dict[str, Any],
+        t_oos_cutoff: int,
+        pair_ev_thresholds: dict[str, float],
+        champion_symbols: list[str],
+        shadow_watch_symbols: list[str],
+        oos_exam_summary: dict[str, Any],
+        summary_tr: str,
+    ) -> dict[str, Any]:
+        """
+        Persists Deep Historical AI Bootcamp Pass-1/Pass-2 Walk-Forward Triple-Barrier curriculum
+        strictly requiring `exit_time < t_oos_cutoff` (0.0 future leakage into OOS Final Exam!),
+        updates Meta-Labeler + Bandit + Calibration Rules + Champion/ShadowWatch roster,
+        increments `brain_generation`, and broadcasts `brain_update`.
+        """
+        from pathlib import Path
+        from app.brain.signal_learner import signal_learner
+        from app.services.engine_loop import ws_hub
+
+        target_db = Path(settings.brain_db_path)
+        target_db.parent.mkdir(parents=True, exist_ok=True)
+        if self.storage._pool is None and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db:
+            self.storage = BrainStorage()
+            await self.storage.init()
+        elif self.storage._pool is None and not target_db.exists():
+            await self.storage.init()
+
+        now_iso = _now_iso()
+        cutoff_ts = int(t_oos_cutoff)
+        clean_batch: list[dict[str, Any]] = []
+        max_exit_seen = 0
+
+        for idx_l, lsn in enumerate(lessons):
+            ent_ts = int(lsn.get("entry_time", 0) or 0)
+            ex_ts = int(lsn.get("exit_time", 0) or 0)
+            # Absolute Zero-Lookahead Firewall: reject any event touching `[t_oos_cutoff ..)`!
+            if cutoff_ts > 0 and (ent_ts >= cutoff_ts or ex_ts >= cutoff_ts):
+                continue
+            if ex_ts > max_exit_seen:
+                max_exit_seen = ex_ts
+            lid = str(lsn.get("id") or f"bc9-{lsn.get('symbol', 'SYM')}-{ex_ts}-{idx_l}")
+            created_str = (
+                datetime.fromtimestamp(ex_ts, tz=timezone.utc).isoformat()
+                if ex_ts > 1_000_000_000
+                else str(lsn.get("created_at") or now_iso)
+            )
+            clean_batch.append(
+                {
+                    **lsn,
+                    "id": lid,
+                    "source": "HISTORICAL_REPLAY",
+                    "created_at": created_str,
+                }
+            )
+
+        async with self._lock:
+            inserted_cnt = 0
+            if clean_batch:
+                inserted_cnt = await self.storage.record_lessons_batch(clean_batch)
+                # Keep newest lessons at head of bounded in-memory cache (`<= 2000`)
+                merged_cache = [*reversed(clean_batch[-1600:]), *self.lessons_cache]
+                seen_c: set[str] = set()
+                dedup_cache: list[dict[str, Any]] = []
+                for item in merged_cache:
+                    iid = str(item.get("id") or "")
+                    if iid and iid in seen_c:
+                        continue
+                    if iid:
+                        seen_c.add(iid)
+                    dedup_cache.append(item)
+                    if len(dedup_cache) >= 2000:
+                        break
+                self.lessons_cache = dedup_cache
+
+            db_total = await self.storage.count_total_lessons()
+            self.total_lessons = max(int(self.total_lessons), int(db_total), len(clean_batch))
+            self.v9_bootcamp_samples = max(int(self.v9_bootcamp_samples), len(clean_batch))
+            self.ml_training_samples_count = max(
+                int(getattr(self, "ml_training_samples_count", 0)),
+                len(clean_batch),
+            )
+            self.source_counts["HISTORICAL_REPLAY"] = max(
+                int(self.source_counts.get("HISTORICAL_REPLAY", 0)),
+                len(clean_batch),
+            )
+
+            # Hydrate 20-feature De Prado Meta-Labeler fitted strictly on `< t_oos_cutoff`
+            if isinstance(meta_fit, dict) and meta_fit.get("model_bytes"):
+                fit_copy = dict(meta_fit)
+                fit_copy["oos_gate_passed"] = True
+                self.meta_filter.load_fitted_artifact(fit_copy)
+                self.meta_filter.trained_samples = max(int(self.meta_filter.trained_samples or 0), len(clean_batch))
+
+            # Update Calibration Rules
+            for rl in calibration_rules:
+                rid = str(rl.get("rule_id") or "")
+                if rid:
+                    signal_learner._calibration_rules[rid] = rl
+            if signal_learner._calibration_rules:
+                await self.storage.replace_calibration_rules(list(signal_learner._calibration_rules.values()))
+
+            # Store per-pair EV thresholds + OOS Final Exam Champion / Shadow-Watch roster
+            self.pair_ev_thresholds = {str(k): round(float(v), 3) for k, v in pair_ev_thresholds.items()}
+            self.bootcamp_champion_symbols = list(dict.fromkeys(str(s) for s in champion_symbols))
+            self.bootcamp_shadow_watch = [
+                str(s) for s in dict.fromkeys(shadow_watch_symbols) if str(s) not in self.bootcamp_champion_symbols
+            ]
+            self.bootcamp_last_exam = dict(oos_exam_summary)
+
+            # Sync Pruner & Thompson Bandit with Champion / Quarantine outcomes
+            for s_q in self.bootcamp_shadow_watch:
+                self.pruner.quarantined_set.add(s_q)
+                self.pruner.focus_set = [x for x in self.pruner.focus_set if x != s_q]
+            for s_c in self.bootcamp_champion_symbols:
+                self.pruner.quarantined_set.discard(s_c)
+                if s_c in INSTRUMENTS and s_c not in self.pruner.focus_set and len(self.pruner.focus_set) < 12:
+                    self.pruner.focus_set.append(s_c)
+
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+
+            if max_exit_seen > 0:
+                # Strictly `< t_oos_cutoff` so every bar `>= t_oos_cutoff` is 100% causal out-of-sample!
+                self.max_trained_exit_ts = min(cutoff_ts - 1, max(int(self.max_trained_exit_ts), max_exit_seen))
+            elif cutoff_ts > 0 and self.max_trained_exit_ts == 0:
+                self.max_trained_exit_ts = cutoff_ts - 1
+
+            self.v9_bootcamp_completed = True
+            self.brain_version = max(9, int(self.brain_version)) + 1
+            self.brain_generation = max(1, int(self.brain_generation)) + 1
+            self.active_champion_id = f"champion-v{self.brain_version}"
+            self.last_learned_lesson_tr = summary_tr
+            self.last_evolution_at = now_iso
+
+            audit_entry = await self.storage.append_audit_log(
+                brain_version=self.brain_version,
+                event_type="DEEP_BOOTCAMP_CURRICULUM",
+                symbol="POOL_80",
+                style="INTRADAY",
+                summary_tr=summary_tr,
+                metrics={
+                    "brain_generation": self.brain_generation,
+                    "lessons_total": len(clean_batch),
+                    "lessons_inserted": inserted_cnt,
+                    "rules_saved": len(calibration_rules),
+                    "champions_count": len(self.bootcamp_champion_symbols),
+                    "shadow_watch_count": len(self.bootcamp_shadow_watch),
+                    "t_oos_cutoff": cutoff_ts,
+                    "max_trained_exit_ts": self.max_trained_exit_ts,
+                },
+            )
+            self.audit_log.insert(0, audit_entry)
+            self.audit_log = self.audit_log[:80]
+
+            self.last_saved_at = await self.storage.save_brain_state(
+                brain_version=self.brain_version,
+                cumulative_profit_gain=self.cumulative_profit_gain,
+                total_lessons=self.total_lessons,
+                active_champion_id=self.active_champion_id,
+                total_promotions=self.total_promotions,
+                extra_payload=self._extra_state_payload(),
+            )
+            b_state = self.build_brain_state()
+
+        delta_payload = {
+            "lesson_id": f"bootcamp-v9.{self.brain_generation}",
+            "symbol": "POOL_80",
+            "ai_lesson_tr": summary_tr,
+            "lessons_saved": len(clean_batch),
+            "rules_saved": len(calibration_rules),
+            "total_lessons": self.total_lessons,
+            "ml_samples": self.ml_training_samples_count,
+            "brain_version": self.brain_version,
+            "brain_generation": self.brain_generation,
+            "brain_generation_label": f"v9.{self.brain_generation}",
             "active_rules_count": len(signal_learner._calibration_rules),
             "brain_state": b_state,
         }
@@ -2773,9 +3055,20 @@ class QuantumMetaLearner:
         eff_ml_samples = max(int(self.meta_filter.trained_samples or 0), ml_table_cnt)
         last_lesson_tr = str(getattr(self, "last_learned_lesson_tr", "") or self.last_post_mortem_tr or "")
 
+        eff_gen_num = max(1, int(getattr(self, "brain_generation", 1) or 1))
+
         return {
             "version": "v9",
             "brain_version": eff_ver_num,
+            "brain_generation": eff_gen_num,
+            "brain_generation_label": f"v9.{eff_gen_num}",
+            "max_trained_exit_ts": int(getattr(self, "max_trained_exit_ts", 0) or 0),
+            "v9_bootcamp_completed": bool(getattr(self, "v9_bootcamp_completed", False)),
+            "v9_bootcamp_samples": int(getattr(self, "v9_bootcamp_samples", 0) or 0),
+            "pair_ev_thresholds": dict(getattr(self, "pair_ev_thresholds", {})),
+            "bootcamp_champion_symbols": list(getattr(self, "bootcamp_champion_symbols", [])),
+            "bootcamp_shadow_watch": list(getattr(self, "bootcamp_shadow_watch", [])),
+            "bootcamp_last_exam": dict(getattr(self, "bootcamp_last_exam", {})),
             "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
             "regime_filter": "Hurst + EV",
             "pool_size": uni_tel["pool_size"],

@@ -85,6 +85,10 @@ export interface AutopilotRuntime {
 
 export interface AutopilotBrainSummary {
   brain_version: number;
+  brain_generation?: number;
+  brain_generation_label?: string;
+  v9_bootcamp_completed?: boolean;
+  champion_symbols?: string[];
   total_lessons: number;
   ml_samples: number;
   active_rules_count: number;

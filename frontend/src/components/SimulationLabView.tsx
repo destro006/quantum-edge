@@ -516,7 +516,7 @@ export function SimulationLabView() {
         )}
       </div>
 
-      {/* Always-On Approved Signal Simulator & Brain v8 Learning Report */}
+      {/* Always-On Approved Signal Simulator & Brain v9 Learning Report */}
       <SignalSimulatorReportPanel />
 
       {/* Trial control + 3-Mode Live Equity Curve */}

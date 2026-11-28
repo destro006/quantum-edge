@@ -392,9 +392,14 @@ class AIAutopilotController:
 
         uni_tel = get_pool80_universe_telemetry()
         qv9 = self._last_quant_telemetry.get(scope, {})
+        gen = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
         return {
             "version": "v9",
             "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "brain_generation": gen,
+            "brain_generation_label": f"v9.{gen}",
+            "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
+            "champion_symbols": list(getattr(brain_service, "bootcamp_champion_symbols", [])[:12]),
             "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],
@@ -631,12 +636,24 @@ class AIAutopilotController:
             valid = [s for s in cfg.allowed_symbols if s in INSTRUMENTS]
             return valid or all_syms
         if cfg.universe_mode == "BRAIN_FOCUS":
+            champ_syms = [
+                s for s in getattr(brain_service, "bootcamp_champion_symbols", []) if s in INSTRUMENTS
+            ]
+            shadow_set = set(getattr(brain_service, "bootcamp_shadow_watch", []))
             focus = [
                 s
                 for s, tier in getattr(brain_service, "pair_tiers", {}).items()
-                if s in INSTRUMENTS and str(tier).upper() in ("FOCUS", "CHAMPION", "ELITE", "ACTIVE")
+                if s in INSTRUMENTS
+                and s not in shadow_set
+                and str(tier).upper() in ("FOCUS", "CHAMPION", "ELITE", "ACTIVE")
             ]
-            return focus or ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"]
+            merged = list(dict.fromkeys([*champ_syms, *focus]))
+            return merged or ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"]
+        shadow_watch = set(getattr(brain_service, "bootcamp_shadow_watch", []))
+        if shadow_watch:
+            filtered = [s for s in all_syms if s not in shadow_watch]
+            if filtered:
+                return filtered
         return all_syms
 
     async def _manage_open_test_positions(self, cfg: AIAutopilotConfig, now_ts: float) -> None:

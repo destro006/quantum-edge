@@ -37,11 +37,13 @@ import {
 import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
   backtestApi,
+  bootcampApi,
   type BlindBacktestConfig,
   type BlindBacktestProgress,
   type BlindBacktestResult,
   type BlindReplayPayload,
   type BlindTradeRecord,
+  type BootcampStatusResponse,
   DEFAULT_BLIND_CONFIG,
 } from "@/lib/backtestApi";
 import { formatLotLabel, formatUsdAmount, normalizeLot, usdBudgetToLotsAndUnits } from "@/lib/lots";
@@ -83,6 +85,19 @@ const DURATION_PILLS = [
   { days: 30, label: "30 Gün" },
   { days: 60, label: "60 Gün" },
   { days: 90, label: "90 Gün" },
+];
+
+const SHIFTED_WINDOW_PILLS: {
+  id: string;
+  label: string;
+  lookbackDays: number;
+  offsetDays: number | "RANDOM";
+}[] = [
+  { id: "LAST_14D", label: "Son 14G", lookbackDays: 14, offsetDays: 0 },
+  { id: "AGO_15_30D", label: "15–30G Önce", lookbackDays: 15, offsetDays: 15 },
+  { id: "AGO_30_60D", label: "30–60G Önce", lookbackDays: 30, offsetDays: 30 },
+  { id: "AGO_60_90D", label: "60–90G Önce", lookbackDays: 30, offsetDays: 60 },
+  { id: "RANDOM_WINDOW", label: "🎲 Rastgele Dönem", lookbackDays: 21, offsetDays: "RANDOM" },
 ];
 
 function fmtUtcShort(sec: number): string {
@@ -134,6 +149,8 @@ export function BacktestLabView({
   const [progress, setProgress] = useState<BlindBacktestProgress | null>(null);
   const [result, setResult] = useState<BlindBacktestResult | null>(null);
   const [applyBusy, setApplyBusy] = useState(false);
+  const [bootcampStatus, setBootcampStatus] = useState<BootcampStatusResponse | null>(null);
+  const [bootcampBusy, setBootcampBusy] = useState(false);
 
   // Ledger filters
   const [ledgerPairFilter, setLedgerPairFilter] = useState<string>("ALL");
@@ -205,10 +222,56 @@ export function BacktestLabView({
       .catch(() => {
         // ignore initial fetch error
       });
+    void bootcampApi
+      .getStatus()
+      .then((st) => {
+        if (mounted) setBootcampStatus(st);
+      })
+      .catch(() => {
+        // ignore initial bootcamp status error
+      });
     return () => {
       mounted = false;
     };
   }, [hydrateResult, selectedSymbol]);
+
+  // Listen to WebSocket `bootcamp_progress` & `bootcamp_complete`
+  useEffect(() => {
+    const onBootcampWs = (ev: Event) => {
+      const msg = (ev as CustomEvent<{ type: string; data?: BootcampStatusResponse }>).detail;
+      if (!msg?.data) return;
+      setBootcampStatus(msg.data);
+      if (msg.type === "bootcamp_complete") {
+        setBootcampBusy(false);
+        toast(
+          `🚀 Derin Geçmiş AI Eğitim Kampı tamamlandı (${msg.data.brain_generation_label} · ⭐ ${
+            msg.data.champion_symbols?.length ?? 0
+          } Şampiyon Parite)!`
+        );
+      }
+    };
+    window.addEventListener("qe:bootcamp-ws", onBootcampWs);
+    return () => window.removeEventListener("qe:bootcamp-ws", onBootcampWs);
+  }, [toast]);
+
+  // Fallback poller while Bootcamp is RUNNING
+  useEffect(() => {
+    if (bootcampStatus?.status !== "RUNNING") return;
+    const tId = window.setInterval(() => {
+      void bootcampApi
+        .getStatus()
+        .then((st) => {
+          setBootcampStatus(st);
+          if (st.status !== "RUNNING") {
+            setBootcampBusy(false);
+          }
+        })
+        .catch(() => {
+          // ignore transient poll
+        });
+    }, 1500);
+    return () => window.clearInterval(tId);
+  }, [bootcampStatus?.status]);
 
   // Listen to WebSocket `backtest_progress` & `backtest_complete` forwarded from TestSimulationWorkspaceView
   useEffect(() => {
@@ -269,26 +332,39 @@ export function BacktestLabView({
     return () => window.clearInterval(timer);
   }, [running, activeJobId, hydrateResult, toast]);
 
-  const handleRunBlindBacktest = async () => {
+  const handleRunBlindBacktest = async (overrideCfg?: Partial<BlindBacktestConfig>) => {
     if (running) return;
     setIsPlaying(false);
     setRunning(true);
 
-    const payload: BlindBacktestConfig = {
+    const mergedCfg: BlindBacktestConfig = {
       ...cfg,
+      ...(overrideCfg || {}),
+    };
+    const payload: BlindBacktestConfig = {
+      ...mergedCfg,
       mode_ui: topMode === "ADVANCED" ? "ADVANCED" : "EASY",
-      selected_symbol: selectedSymbol || cfg.selected_symbol || "XAUUSD",
+      selected_symbol: selectedSymbol || mergedCfg.selected_symbol || "XAUUSD",
       compare_ab:
         topMode === "ADVANCED"
-          ? cfg.compare_ab
-          : cfg.strategy_source === "AB_COMPARE" || cfg.compare_ab,
+          ? mergedCfg.compare_ab
+          : mergedCfg.strategy_source === "AB_COMPARE" || mergedCfg.compare_ab,
     };
 
     setProgress({
       progress_pct: 4,
       current_symbol: payload.selected_symbol,
       completed_pairs: 0,
-      total_pairs: payload.scope_preset === "ALL_17" ? 17 : payload.scope_preset === "METAL_FX_9" ? 9 : payload.scope_preset === "CRYPTO_6" ? 6 : 1,
+      total_pairs:
+        payload.scope_preset === "ALL_80"
+          ? 80
+          : payload.scope_preset === "ALL_17"
+          ? 17
+          : payload.scope_preset === "METAL_FX_9"
+          ? 9
+          : payload.scope_preset === "CRYPTO_6"
+          ? 6
+          : 1,
       bars_scanned: 0,
       trades_found: 0,
       elapsed_ms: 0,
@@ -306,6 +382,41 @@ export function BacktestLabView({
       setRunning(false);
       toast(err instanceof Error ? err.message : "Kör test başlatılamadı", "err");
     }
+  };
+
+  const handleStartDeepBootcamp = async () => {
+    if (bootcampBusy || bootcampStatus?.status === "RUNNING") return;
+    setBootcampBusy(true);
+    try {
+      const st = await bootcampApi.start(2000);
+      setBootcampStatus(st);
+      toast("🚀 90–180 Gün × 80 Parite Derin Geçmiş AI Eğitim Kampı arka planda başlatıldı!");
+    } catch (err) {
+      setBootcampBusy(false);
+      toast(err instanceof Error ? err.message : "Derin eğitim kampı başlatılamadı", "err");
+    }
+  };
+
+  const handleStopDeepBootcamp = async () => {
+    try {
+      const st = await bootcampApi.stop();
+      setBootcampStatus(st);
+      setBootcampBusy(false);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Durdurma isteği gönderilemedi", "err");
+    }
+  };
+
+  const handleShiftedPeriodTest = (lookbackDays: number, offsetSpec: number | "RANDOM") => {
+    const resolvedOffset =
+      offsetSpec === "RANDOM" ? 10 + Math.floor(Math.random() * 95) : offsetSpec;
+    const patch: Partial<BlindBacktestConfig> = {
+      lookback_days: lookbackDays,
+      window_offset_days: resolvedOffset,
+      ml_blind_mode: "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
+    };
+    setCfg((p) => ({ ...p, ...patch }));
+    void handleRunBlindBacktest(patch);
   };
 
   const handleTrainAndVerifyEvolution = async () => {
@@ -773,6 +884,135 @@ export function BacktestLabView({
       className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 space-y-4 bg-canvas pb-[calc(20px+var(--qe-safe-bottom))]"
     >
       {/* ===================================================================== */}
+      {/* AUTOMATED DEEP HISTORICAL AI BOOTCAMP CARD (`90-180D` × `80 PAIRS`)   */}
+      {/* ===================================================================== */}
+      <section
+        data-testid="deep-bootcamp-card"
+        className="rounded-2xl bg-gradient-to-r from-[#0C1422] via-[#0F1826] to-[#0B1717] border border-emerald-400/35 p-3.5 sm:p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 font-mono text-[10.5px] font-bold text-emerald-300">
+                Beyin Nesli:{" "}
+                {result?.brain_signature?.brain_generation_label ||
+                  bootcampStatus?.brain_generation_label ||
+                  "v9.1"}
+              </span>
+              <h2 className="text-xs sm:text-sm font-bold text-ink">
+                🚀 Derin Geçmiş AI Eğitim Kampı (90–180 Gün · 80 Parite Kör Öğrenme)
+              </h2>
+            </div>
+            <p className="text-[11px] text-muted">
+              {bootcampStatus?.phase_tr ||
+                "Binance / OKX / Bybit + Emtia/FX çok-aylık mumlarında 2.000+ Triple-Barrier kör ders üretir; son 14 gün OOS sınavıyla Şampiyon pariteleri seçer."}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {bootcampStatus?.status === "RUNNING" ? (
+              <button
+                type="button"
+                data-testid="stop-bootcamp-btn"
+                onClick={() => void handleStopDeepBootcamp()}
+                className="h-8 px-3 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short text-[11px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>⏹️ Eğitimi Durdur</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="start-bootcamp-btn"
+                disabled={bootcampBusy}
+                onClick={() => void handleStartDeepBootcamp()}
+                className="h-8 px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-md shadow-emerald-500/10 disabled:opacity-55"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>🚀 Tam Kapasite Geçmiş Eğitimi Başlat / Yenile</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Bootcamp Telemetry & Live Progress Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px] tabular-nums">
+          <div className="p-2 rounded-xl bg-[#080C12] border border-[#1B2638]">
+            <span className="text-[10px] text-muted block font-sans">Taranan Parite (5&apos;li Parti)</span>
+            <strong className="text-[#38BDF8]">
+              {bootcampStatus?.pairs_scanned ?? 0} / {bootcampStatus?.total_pairs ?? 80}
+            </strong>
+          </div>
+          <div className="p-2 rounded-xl bg-[#080C12] border border-[#1B2638]">
+            <span className="text-[10px] text-muted block font-sans">Taranan Geçmiş Mum</span>
+            <strong className="text-ink">
+              {(bootcampStatus?.bars_scanned ?? 0).toLocaleString("tr-TR")}
+            </strong>
+          </div>
+          <div className="p-2 rounded-xl bg-[#080C12] border border-[#1B2638]">
+            <span className="text-[10px] text-muted block font-sans">Üretilen Kör Ders</span>
+            <strong className="text-emerald-300">
+              {(bootcampStatus?.lessons_generated ?? bootcampStatus?.v9_bootcamp_samples ?? 0).toLocaleString("tr-TR")} /{" "}
+              {(bootcampStatus?.target_lessons ?? 2000).toLocaleString("tr-TR")}+
+            </strong>
+          </div>
+          <div className="p-2 rounded-xl bg-[#080C12] border border-[#1B2638]">
+            <span className="text-[10px] text-muted block font-sans">OOS Sınav Sonucu</span>
+            <strong className="text-gold">
+              ⭐ {bootcampStatus?.champion_symbols?.length ?? 0} Şampiyon · 🛡️{" "}
+              {bootcampStatus?.shadow_watch_symbols?.length ?? 0} Karantina
+            </strong>
+          </div>
+        </div>
+
+        {(bootcampStatus?.status === "RUNNING" || (bootcampStatus?.progress_pct ?? 0) > 0) && (
+          <div className="h-2 rounded-full bg-[#111926] overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-400 via-[#38BDF8] to-gold transition-all duration-300"
+              style={{ width: `${Math.max(3, Math.min(100, bootcampStatus?.progress_pct ?? 0))}%` }}
+            />
+          </div>
+        )}
+
+        {/* 1-Tap Shifted Historical Window Switcher */}
+        <div className="pt-2 border-t border-[#1C283B] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="text-muted font-medium">
+            🎲 Farklı Dönemde Kör Test Yap{" "}
+            {(cfg.window_offset_days ?? 0) > 0 && (
+              <strong className="text-gold font-mono">
+                (Aktif Kaydırma: {cfg.window_offset_days}G Önce · {cfg.lookback_days}G Pencere)
+              </strong>
+            )}
+            :
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SHIFTED_WINDOW_PILLS.map((pill) => {
+              const isSelected =
+                pill.offsetDays !== "RANDOM" &&
+                (cfg.window_offset_days ?? 0) === pill.offsetDays &&
+                cfg.lookback_days === pill.lookbackDays;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  data-testid={`bt-shift-${pill.id}`}
+                  disabled={running}
+                  onClick={() => handleShiftedPeriodTest(pill.lookbackDays, pill.offsetDays)}
+                  className={`h-7 px-2.5 rounded-lg border font-mono text-[10.5px] font-semibold transition-colors disabled:opacity-50 ${
+                    isSelected
+                      ? "bg-gold/20 border-gold/70 text-gold"
+                      : "bg-[#080B0F] border-[#1F2B3E] text-ink hover:border-[#38BDF8]/60"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
       {/* STUDIO HEADER & 3-WAY MODE SWITCHER                                   */}
       {/* ===================================================================== */}
       <section className="rounded-2xl bg-[#0F141C] border border-[#1E2636] p-3.5 sm:p-4 space-y-3.5">
@@ -848,13 +1088,15 @@ export function BacktestLabView({
               {/* 1. Scope Pills */}
               <div className="lg:col-span-6 space-y-1.5">
                 <span className="text-[11px] font-semibold text-muted block">1. Test Kapsamı (Parite Havuzu)</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-1.5">
                   {(
                     [
                       ["SELECTED_PAIR", `🎯 ${selectedSymbol || "XAUUSD"}`],
+                      ["CHAMPIONS", "⭐ Şampiyonlar"],
                       ["CRYPTO_6", "🔥 Kriptolar (6)"],
                       ["METAL_FX_9", "🥇 Altın & FX (9)"],
-                      ["ALL_17", "🌍 Tüm 17 Parite"],
+                      ["ALL_17", "🌍 Ana 17 Parite"],
+                      ["ALL_80", "🌐 80 Havuz"],
                     ] as [BlindBacktestConfig["scope_preset"], string][]
                   ).map(([presetId, label]) => (
                     <button
@@ -1274,7 +1516,10 @@ export function BacktestLabView({
                         }
                         className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] text-ink"
                       >
-                        <option value="EXPANDING_WALK_FORWARD">🔄 Yürüyen Kör Öğrenme &amp; Evrim (Varsayılan)</option>
+                        <option value="EVOLVING_WALK_FORWARD_WITH_OOS_PROOF">
+                          🧬 Yürüyen Kör Öğrenme + %30 Dokunulmamış OOS Kanıt (Varsayılan)
+                        </option>
+                        <option value="EXPANDING_WALK_FORWARD">🔄 Yürüyen Kör Öğrenme (Tam Pencere)</option>
                         <option value="TRAIN_AND_VERIFY_2STAGE">🧬 2-Aşamalı Evrim (%60 Eğit → %40 Saf Kör Kanıt)</option>
                         <option value="STRICT_FROZEN_PRIOR">%100 Dondurulmuş Önceki Model</option>
                         <option value="RAW_NO_AI_BASELINE">Saf Kural Testi (AI/ML Kapalı)</option>
@@ -1803,6 +2048,58 @@ export function BacktestLabView({
       {/* ===================================================================== */}
       {result && s && (
         <>
+          {result.oos_proof_banner?.enabled && (
+            <div
+              data-testid="bt-oos-side-by-side-banner"
+              className="p-3.5 rounded-2xl bg-gradient-to-r from-[#121722] via-[#0E1A24] to-[#0B1D19] border border-[#38BDF8]/45 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs font-mono tabular-nums"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-[#1A2333] border border-[#2C3B55] text-muted">
+                  📐 Eğitimsiz Ham Strateji:{" "}
+                  <strong
+                    className={
+                      result.oos_proof_banner.raw_summary.net_profit_usd >= 0 ? "text-ink" : "text-short"
+                    }
+                  >
+                    {result.oos_proof_banner.raw_summary.net_profit_usd >= 0 ? "+" : ""}$
+                    {result.oos_proof_banner.raw_summary.net_profit_usd.toFixed(2)}
+                  </strong>{" "}
+                  (PF {result.oos_proof_banner.raw_summary.profit_factor.toFixed(2)} ·{" "}
+                  {result.oos_proof_banner.raw_summary.total_trades} İşlem)
+                </span>
+                <span className="text-[#38BDF8] font-bold">➔</span>
+                <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/50 text-emerald-200">
+                  🧬 Beyin {result.oos_proof_banner.brain_generation_label} Filtresi Sonrası:{" "}
+                  <strong
+                    className={
+                      result.oos_proof_banner.ai_summary.net_profit_usd >= 0
+                        ? "text-emerald-300"
+                        : "text-short"
+                    }
+                  >
+                    {result.oos_proof_banner.ai_summary.net_profit_usd >= 0 ? "+" : ""}$
+                    {result.oos_proof_banner.ai_summary.net_profit_usd.toFixed(2)}
+                  </strong>{" "}
+                  (PF {result.oos_proof_banner.ai_summary.profit_factor.toFixed(2)} ·{" "}
+                  {result.oos_proof_banner.ai_summary.total_trades} Seçkin İşlem · Engellenen Zararlı Sinyal:{" "}
+                  <strong className="text-gold">{result.oos_proof_banner.blocked_bad_trades} Adet</strong>)
+                </span>
+              </div>
+              <div className="text-[11px] font-semibold">
+                <span
+                  className={
+                    result.oos_proof_banner.net_improvement_usd >= 0 ? "text-emerald-300" : "text-amber-300"
+                  }
+                >
+                  Net AI Katkısı: {result.oos_proof_banner.net_improvement_usd >= 0 ? "+" : ""}$
+                  {result.oos_proof_banner.net_improvement_usd.toFixed(2)} (EV{" "}
+                  {result.oos_proof_banner.ev_r_delta >= 0 ? "+" : ""}
+                  {result.oos_proof_banner.ev_r_delta.toFixed(2)}R)
+                </span>
+              </div>
+            </div>
+          )}
+
           <div
             data-testid="bt-zero-lookahead-seal"
             className="px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-2 text-[11px]"

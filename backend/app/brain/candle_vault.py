@@ -114,8 +114,9 @@ class HistoricalCandleVault:
                 """,
                 rows,
             )
-            # Bound per-(symbol, timeframe) retention to 32 days + passive WAL checkpoint so 500MB volumes never fill up
-            cutoff_ts = int(last_bar_ts - 32 * 86400)
+            # Keep 190-day deep history for 15m/30m/1h/4h/1d Bootcamp & Walk-Forward; bound 1m/5m to 45d for disk safety
+            retention_days = 45 if timeframe in ("1m", "5m") else 190
+            cutoff_ts = int(last_bar_ts - retention_days * 86400)
             conn.execute(
                 "DELETE FROM vault_candles WHERE symbol = ? AND timeframe = ? AND ts < ?",
                 (symbol, timeframe, cutoff_ts),
@@ -229,14 +230,14 @@ class HistoricalCandleVault:
         pair = binance_pair(symbol)
         end_ms = int(time.time() * 1000)
         start_ms = end_ms - days * 86400 * 1000
-        tf_ms = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(tf, 900_000)
+        tf_ms = {"5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}.get(tf, 900_000)
         bases = BINANCE_VENUES[0]["rest"] + BINANCE_VENUES[1]["rest"]
 
         for base in bases:
             try:
                 cursor = start_ms
                 collected: dict[int, dict[str, Any]] = {}
-                for _ in range(12):  # Max 12 pages * 1000 = 12,000 bars (~41d @ 5m, 90d @ 15m/1h)
+                for _ in range(16):  # Up to 16 pages * 1000 = 16,000 bars (~166d @ 15m, 180d+ @ 1h/4h)
                     r = await client.get(
                         f"{base}/api/v3/klines",
                         params={"symbol": pair, "interval": tf, "startTime": cursor, "endTime": end_ms, "limit": 1000},
@@ -276,10 +277,12 @@ class HistoricalCandleVault:
     ) -> tuple[list[dict[str, Any]], str]:
         if tf == "5m":
             interval, rng = "5m", "30d"
-        elif tf == "15m":
-            interval, rng = "15m", "60d"
+        elif tf in ("15m", "30m"):
+            interval, rng = tf, "60d"
+        elif tf in ("1h", "4h"):
+            interval, rng = "60m", "6mo"
         else:
-            interval, rng = "60m", "90d"
+            interval, rng = "1d", "1y"
         for base in ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"):
             try:
                 r = await client.get(

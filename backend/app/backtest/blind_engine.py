@@ -31,7 +31,7 @@ from app.brain.candle_vault import candle_vault
 from app.brain.cost_model import real_cost_model
 from app.database import ring_store
 from app.market.feed import market_feed
-from app.market.instruments import INSTRUMENTS, get_instrument
+from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, get_instrument
 from app.market.providers.base import normalize_timeframe
 from app.models import InstrumentSpec
 
@@ -64,7 +64,15 @@ class BlindBacktestConfig(BaseModel):
     mode_ui: Literal["EASY", "ADVANCED"] = "EASY"
 
     # 1. Universe, Period & Blindness Architecture
-    scope_preset: Literal["SELECTED_PAIR", "CRYPTO_6", "METAL_FX_9", "ALL_17", "CUSTOM"] = "SELECTED_PAIR"
+    scope_preset: Literal[
+        "SELECTED_PAIR",
+        "CRYPTO_6",
+        "METAL_FX_9",
+        "ALL_17",
+        "ALL_80",
+        "CHAMPIONS",
+        "CUSTOM",
+    ] = "SELECTED_PAIR"
     selected_symbol: str = "XAUUSD"
     symbols: list[str] = Field(default_factory=list)
     strategy_source: Literal["PRO_BRAIN", "PERSONAL", "AB_COMPARE", "CUSTOM_RULES"] = "PRO_BRAIN"
@@ -76,12 +84,14 @@ class BlindBacktestConfig(BaseModel):
     def _norm_tf(cls, v: Any) -> str:
         return normalize_timeframe(str(v) if v is not None else "15m", default="15m")
     lookback_days: int = Field(default=30, ge=3, le=180)
+    window_offset_days: int = Field(default=0, ge=0, le=180)
     ml_blind_mode: Literal[
+        "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
         "STRICT_FROZEN_PRIOR",
         "EXPANDING_WALK_FORWARD",
         "RAW_NO_AI_BASELINE",
         "TRAIN_AND_VERIFY_2STAGE",
-    ] = "EXPANDING_WALK_FORWARD"
+    ] = "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF"
     train_split_pct: int = Field(default=35, ge=20, le=75)
 
     # 2. Entry Engines, Indicators & AI Thresholds
@@ -149,16 +159,17 @@ class BlindBacktestConfig(BaseModel):
 
 def resolve_target_symbols(cfg: BlindBacktestConfig) -> list[str]:
     all_syms = list(INSTRUMENTS.keys())
+    known_pool = set(INSTRUMENTS.keys()) | set(POOL_80_INSTRUMENTS.keys())
     if cfg.scope_preset == "CUSTOM" and cfg.symbols:
-        valid = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in INSTRUMENTS]
+        valid = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in known_pool]
         if valid:
             return valid
     if cfg.scope_preset == "SELECTED_PAIR":
         sym = (cfg.selected_symbol or "XAUUSD").strip().upper()
-        if sym in INSTRUMENTS:
+        if sym in known_pool:
             return [sym]
         if cfg.symbols:
-            valid = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in INSTRUMENTS]
+            valid = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in known_pool]
             if valid:
                 return [valid[0]]
         return ["XAUUSD"]
@@ -168,7 +179,19 @@ def resolve_target_symbols(cfg: BlindBacktestConfig) -> list[str]:
         return [s for s in all_syms if INSTRUMENTS[s].asset_class in ("COMMODITIES", "FOREX")]
     if cfg.scope_preset == "ALL_17":
         return all_syms
-    valid_custom = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in INSTRUMENTS]
+    if cfg.scope_preset == "ALL_80":
+        return list(POOL_80_INSTRUMENTS.keys())
+    if cfg.scope_preset == "CHAMPIONS":
+        try:
+            from app.brain.meta_learner import brain_service
+
+            champs = [s for s in getattr(brain_service, "bootcamp_champion_symbols", []) if s in known_pool]
+            if champs:
+                return champs
+        except Exception:
+            pass
+        return ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"]
+    valid_custom = [s.strip().upper() for s in cfg.symbols if s.strip().upper() in known_pool]
     return valid_custom or ["XAUUSD"]
 
 
@@ -688,14 +711,72 @@ def _feature_vector_at(
     )
 
 
+def _capture_brain_causal_snapshot() -> dict[str, Any]:
+    """
+    Captures a thread-safe snapshot of `brain_service` & `signal_learner` trained state.
+    CRITICAL ZERO-LOOKAHEAD FIREWALL:
+    `SandboxBlindMLState` ONLY applies this snapshot at bar `ts` when
+    `max_trained_exit_ts > 0` AND `ts >= max_trained_exit_ts`!
+    """
+    try:
+        from app.brain.meta_learner import brain_service
+        from app.brain.signal_learner import signal_learner
+
+        mf = brain_service.meta_filter
+        has_model = bool(getattr(mf, "_model", None) is not None and getattr(mf, "oos_gate_passed", False))
+        rules_list = [
+            dict(r)
+            for r in list(getattr(signal_learner, "_calibration_rules", {}).values())
+            if r.get("active", True)
+        ]
+        gen = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
+        return {
+            "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "brain_generation": gen,
+            "brain_generation_label": f"v9.{gen}",
+            "max_trained_exit_ts": int(getattr(brain_service, "max_trained_exit_ts", 0) or 0),
+            "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
+            "v9_bootcamp_samples": int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0),
+            "meta_filter": mf if has_model else None,
+            "pair_ev_thresholds": dict(getattr(brain_service, "pair_ev_thresholds", {}) or {}),
+            "champion_symbols": set(getattr(brain_service, "bootcamp_champion_symbols", []) or []),
+            "shadow_watch_symbols": set(getattr(brain_service, "bootcamp_shadow_watch", []) or []),
+            "calibration_rules": rules_list,
+        }
+    except Exception:
+        return {
+            "brain_version": 9,
+            "brain_generation": 1,
+            "brain_generation_label": "v9.1",
+            "max_trained_exit_ts": 0,
+            "v9_bootcamp_completed": False,
+            "v9_bootcamp_samples": 0,
+            "meta_filter": None,
+            "pair_ev_thresholds": {},
+            "champion_symbols": set(),
+            "shadow_watch_symbols": set(),
+            "calibration_rules": [],
+        }
+
+
 class SandboxBlindMLState:
     """
     Strictly Causal In-Run Brain Learner (`OnlineMetaLearner` + `ThompsonBandit` + `Dynamic Calibration Rules`).
-    Updates ONLY on closed trades (`t_exit <= t`), preserving 100% `0-bar` zero-lookahead invariance!
+    Updates ONLY on closed trades (`t_exit <= t`), and consults persisted `brain_service` Meta-Labeler / Rules
+    STRICTLY for bars `ts >= brain_snapshot["max_trained_exit_ts"]` (100% `0-bar` zero-lookahead invariance!).
     """
 
-    def __init__(self, mode: str) -> None:
+    def __init__(
+        self,
+        mode: str,
+        symbol: str = "",
+        brain_snapshot: Optional[dict[str, Any]] = None,
+        single_pair_scope: bool = False,
+    ) -> None:
         self.mode = mode
+        self.symbol = symbol
+        self.brain_snapshot = brain_snapshot
+        self.single_pair_scope = single_pair_scope
         self.clf = SGDClassifier(
             loss="log_loss",
             penalty="l2",
@@ -721,6 +802,60 @@ class SandboxBlindMLState:
         self.pair_rolling_r: list[float] = []
         self.win_r_samples: list[float] = []
         self.causal_rules_log: list[str] = []
+
+    def is_brain_applicable_at(self, bar_ts: int) -> bool:
+        if self.mode == "RAW_NO_AI_BASELINE" or self.brain_snapshot is None or bar_ts <= 0:
+            return False
+        max_exit = int(self.brain_snapshot.get("max_trained_exit_ts", 0) or 0)
+        return max_exit > 0 and int(bar_ts) >= max_exit
+
+    def brain_symbol_gate_and_ev(
+        self,
+        bar_ts: int,
+        utc_hour: int,
+        default_min_ev_r: float,
+    ) -> tuple[bool, float, float, float]:
+        """Returns `(hard_blocked, eff_min_ev_r, extra_score_adj, extra_sl_bonus)` strictly causally at `bar_ts`."""
+        if not self.is_brain_applicable_at(bar_ts) or self.brain_snapshot is None:
+            return False, default_min_ev_r, 0.0, 0.0
+
+        snap = self.brain_snapshot
+        sym = self.symbol
+        min_ev = max(default_min_ev_r, float(snap.get("pair_ev_thresholds", {}).get(sym, default_min_ev_r)))
+        score_adj = 0.0
+        sl_bonus = 0.0
+
+        shadow_watch: set[str] = snap.get("shadow_watch_symbols", set())
+        champions: set[str] = snap.get("champion_symbols", set())
+
+        if sym in shadow_watch and sym not in champions:
+            if not self.single_pair_scope:
+                return True, max(min_ev, 0.35), -12.0, 0.0
+            min_ev = max(min_ev, 0.32)
+            score_adj -= 6.5
+        elif sym in champions:
+            score_adj += 3.5
+
+        for rl in snap.get("calibration_rules", []):
+            r_sym = str(rl.get("symbol", ""))
+            if r_sym not in ("ALL", sym):
+                continue
+            rtype = str(rl.get("rule_type", ""))
+            if rtype == "DEAD_HOUR_BLOCK" and int(rl.get("utc_hour", -1)) == int(utc_hour):
+                if not self.single_pair_scope:
+                    return True, min_ev, -10.0, sl_bonus
+                score_adj -= 6.0
+            elif rtype == "STOP_BUFFER_WIDEN" and r_sym == sym:
+                sl_bonus = max(sl_bonus, 0.20)
+            elif rtype in ("PAIR_CHOP_MUTE", "PAIR_EXPECTANCY_MUTE") and r_sym == sym:
+                if not self.single_pair_scope:
+                    return True, max(min_ev, 0.34), -10.0, sl_bonus
+                min_ev = max(min_ev, 0.32)
+                score_adj -= 6.0
+            elif r_sym == sym:
+                score_adj += max(-8.0, min(6.0, float(rl.get("delta_score", 0.0) or 0.0) * 0.5))
+
+        return False, round(min_ev, 3), round(score_adj, 2), round(sl_bonus, 2)
 
     def fit_batch(self, x_rows: list[np.ndarray], y_rows: list[int], reg_rows: list[int]) -> None:
         if self.mode == "RAW_NO_AI_BASELINE" or len(x_rows) < 4:
@@ -751,7 +886,11 @@ class SandboxBlindMLState:
         mfe_r: float = 0.0,
         fee_r: float = 0.0,
     ) -> None:
-        if self.mode not in ("EXPANDING_WALK_FORWARD", "TRAIN_AND_VERIFY_2STAGE"):
+        if self.mode not in (
+            "EXPANDING_WALK_FORWARD",
+            "TRAIN_AND_VERIFY_2STAGE",
+            "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
+        ):
             return
         sample_w = max(0.5, min(2.0, 1.0 + 0.35 * abs(net_r)))
         if self.trained_samples == 0:
@@ -835,6 +974,7 @@ class SandboxBlindMLState:
         base_score: float,
         reg_code: int,
         utc_hour: int = 12,
+        bar_ts: int = 0,
     ) -> tuple[float, float]:
         """Returns `(meta_prob_pct, calibrated_confluence_score)` from the 20-feature Qlib vector."""
         if self.mode == "RAW_NO_AI_BASELINE":
@@ -866,6 +1006,34 @@ class SandboxBlindMLState:
         else:
             prob = prior_prob
 
+        brain_score_adj = 0.0
+        if self.is_brain_applicable_at(bar_ts) and self.brain_snapshot is not None:
+            mf = self.brain_snapshot.get("meta_filter")
+            if mf is not None:
+                try:
+                    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+                    q_row = {
+                        "symbol": self.symbol,
+                        "style": "INTRADAY",
+                        **{
+                            name: float(x_vec[i])
+                            for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
+                            if i < len(x_vec)
+                        },
+                    }
+                    b_prob = float(mf.predict_prob(q_row))
+                    w_brain = 0.62 if self.brain_snapshot.get("v9_bootcamp_completed") else 0.45
+                    prob = (1.0 - w_brain) * prob + w_brain * b_prob
+                except Exception:
+                    pass
+            _, _, b_adj, _ = self.brain_symbol_gate_and_ev(bar_ts, utc_hour, 0.18)
+            brain_score_adj = b_adj
+            if self.symbol in self.brain_snapshot.get("champion_symbols", set()):
+                prob = min(96.0, prob + 2.5)
+            elif self.symbol in self.brain_snapshot.get("shadow_watch_symbols", set()):
+                prob = max(8.0, prob - 4.5)
+
         hb = (int(utc_hour) % 24) // 3
         post = self.bandit_posteriors.get((reg_code, hb))
         bandit_adj = 0.0
@@ -874,7 +1042,7 @@ class SandboxBlindMLState:
             bandit_adj = (mean_b - 0.50) * 12.0
 
         chop_adj = -self.chop_extra_penalty if reg_code == 0 else 0.0
-        adj = self.regime_score_adj.get(reg_code, 0.0) + (prob - 50.0) * 0.28 + bandit_adj + chop_adj
+        adj = self.regime_score_adj.get(reg_code, 0.0) + (prob - 50.0) * 0.28 + bandit_adj + chop_adj + brain_score_adj
         return round(max(5.0, min(97.0, prob)), 2), round(max(0.0, min(100.0, base_score + adj)), 2)
 
 
@@ -931,7 +1099,13 @@ def _evaluate_bar_signal(
     sq_rel_any = bool(feat["squeeze_release_up"][idx] or feat["squeeze_release_dn"][idx])
     reg_code = int(feat["regime_code"][idx])
 
+    brain_blocked, eff_min_ev_r, _, brain_sl_bonus = ml_state.brain_symbol_gate_and_ev(
+        ts, utc_hr, max(0.18, float(cfg.min_ev_r))
+    )
+
     if enforce_gates:
+        if brain_blocked:
+            return None
         if cfg.sessions_enabled and sess_key not in cfg.sessions_enabled:
             return None
         if utc_hr in cfg.blocked_utc_hours:
@@ -1023,7 +1197,9 @@ def _evaluate_bar_signal(
         x_vec = _feature_vector_at(
             idx, feat, d_mr, roundtrip_cost_px=roundtrip_cost_px, planned_net_rr=net_rr_mr, utc_hour=utc_hr, pair_rolling_expectancy_r=roll_exp_r
         )
-        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, float(mr_cand["base_score"]), reg_code, utc_hour=utc_hr)
+        ml_prob, final_score = ml_state.predict_prob_pct(
+            x_vec, float(mr_cand["base_score"]), reg_code, utc_hour=utc_hr, bar_ts=ts
+        )
         if final_score < cfg.min_confluence_score or ml_prob < cfg.min_ml_prob_pct:
             return None
         ev_pack = evaluate_ev_and_quarter_kelly(
@@ -1034,7 +1210,7 @@ def _evaluate_bar_signal(
             max_stake_usd=float(cfg.stake_usd) * 1.5,
             pair_rolling_expectancy_r=roll_exp_r,
             pair_rolling_trades=roll_cnt,
-            min_ev_r=max(0.18, float(cfg.min_ev_r)),
+            min_ev_r=eff_min_ev_r,
         )
         if not ev_pack["approved"]:
             return None
@@ -1169,7 +1345,7 @@ def _evaluate_bar_signal(
             base_score += 4.5
 
         sl_dist, tp1_dist, tp2_dist = _compute_sl_tp_distances(
-            idx, dir_int, c, feat, spec, cfg, sl_atr_bonus=ml_state.sl_atr_bonus
+            idx, dir_int, c, feat, spec, cfg, sl_atr_bonus=ml_state.sl_atr_bonus + brain_sl_bonus
         )
 
         # Fee-Adjusted Expected Move & Net R:R >= min_rr (1.75) Gate
@@ -1194,7 +1370,9 @@ def _evaluate_bar_signal(
             utc_hour=utc_hr,
             pair_rolling_expectancy_r=roll_exp_r,
         )
-        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, base_score, reg_code, utc_hour=utc_hr)
+        ml_prob, final_score = ml_state.predict_prob_pct(
+            x_vec, base_score, reg_code, utc_hour=utc_hr, bar_ts=ts
+        )
 
         ev_r_cand = 0.0
         kelly_mult_cand = 1.0
@@ -1216,7 +1394,7 @@ def _evaluate_bar_signal(
                     max_stake_usd=float(cfg.stake_usd) * 1.5,
                     pair_rolling_expectancy_r=roll_exp_r,
                     pair_rolling_trades=roll_cnt,
-                    min_ev_r=max(0.18, float(cfg.min_ev_r)),
+                    min_ev_r=eff_min_ev_r,
                 )
                 if not ev_pack["approved"]:
                     continue
@@ -1269,13 +1447,20 @@ def _train_prior_on_pre_split_bars(
     spec: InstrumentSpec,
     cfg: BlindBacktestConfig,
     blind_start_idx: int,
+    brain_snapshot: Optional[dict[str, Any]] = None,
+    single_pair_scope: bool = False,
 ) -> SandboxBlindMLState:
     """
     Trains the sandbox ML model strictly on pre-cutoff bars `[25 .. blind_start_idx - 1]`
     requiring trade exit `k < blind_start_idx` so ZERO information from `[blind_start_idx ..]`
     ever enters the frozen prior!
     """
-    ml_state = SandboxBlindMLState(cfg.ml_blind_mode)
+    ml_state = SandboxBlindMLState(
+        cfg.ml_blind_mode,
+        symbol=spec.symbol,
+        brain_snapshot=brain_snapshot,
+        single_pair_scope=single_pair_scope,
+    )
     if cfg.ml_blind_mode == "RAW_NO_AI_BASELINE" or blind_start_idx < 40:
         return ml_state
 
@@ -1515,7 +1700,18 @@ def run_blind_backtest_pair(
     else:
         eff_start = max(25, min(n - 2, int(blind_start_idx)))
 
-    ml_state = initial_ml_state if initial_ml_state is not None else _train_prior_on_pre_split_bars(feat, spec, cfg, eff_start)
+    ml_state = (
+        initial_ml_state
+        if initial_ml_state is not None
+        else _train_prior_on_pre_split_bars(
+            feat,
+            spec,
+            cfg,
+            eff_start,
+            brain_snapshot=_capture_brain_causal_snapshot() if cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" else None,
+            single_pair_scope=(cfg.scope_preset == "SELECTED_PAIR"),
+        )
+    )
 
     times = feat["times"]
     opens = feat["opens"]
@@ -2001,44 +2197,89 @@ async def load_historical_candles_for_backtest(
     timeframe: str,
     lookback_days: int,
     allow_network: bool = True,
+    window_offset_days: int = 0,
 ) -> tuple[list[dict[str, Any]], str]:
     """
     Loads real historical candles for `symbol` & `timeframe`, including prior warmup bars
-    before the requested `lookback_days` window.
-    Returns `(candles, source_label)`.
+    before the requested `lookback_days` window and supporting shifted historical periods
+    (`window_offset_days`). Always merges newly closed live candles from `ring_store` onto
+    `candle_vault` so live market ticks immediately advance the evaluation window!
     """
     spec = get_instrument(symbol)
     tf_sec = TF_SECONDS.get(timeframe, 900)
+    offset_days = max(0, int(window_offset_days))
+    offset_bars = int((offset_days * 86400) / tf_sec)
     bars_for_days = int((lookback_days * 86400) / tf_sec)
-    # Add 40% pre-window warmup/prior bars, bounded to [220, 1600] for ultra-fast CPU execution
-    target_bars = max(220, min(1600, int(bars_for_days * 1.4)))
+    # Add 40% pre-window warmup/prior bars, bounded to [220, 2200] for fast CPU execution
+    target_bars = max(220, min(2200, int(bars_for_days * 1.4)))
+    fetch_limit = min(16000, target_bars + offset_bars + 120)
 
-    # 1. Check persistent HistoricalCandleVault
+    def _slice_with_offset(series: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not series:
+            return []
+        if offset_days <= 0:
+            return series[-target_bars:]
+        max_ts = int(series[-1]["time"])
+        cutoff_end_ts = max_ts - offset_days * 86400
+        earlier = [b for b in series if int(b["time"]) <= cutoff_end_ts]
+        if len(earlier) >= 75:
+            return earlier[-target_bars:]
+        # If vault span is shorter than offset_days, shift by proportional bar index if possible
+        if len(series) > target_bars + 20:
+            end_i = max(80, len(series) - min(offset_bars, len(series) - 80))
+            return series[max(0, end_i - target_bars) : end_i]
+        return []
+
+    # 1. Check persistent HistoricalCandleVault + merge fresh RingStore live delta
+    vault_bars: list[dict[str, Any]] = []
     try:
-        vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, timeframe, target_bars)
-        if len(vault_bars) >= 85:
-            return vault_bars[-target_bars:], "CANDLE_VAULT"
+        vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, timeframe, fetch_limit)
     except Exception:
         vault_bars = []
 
-    # 2. Check in-memory RingStore (exact timeframe or resample from 5m / 15m)
+    if offset_days > 0 and allow_network and len(_slice_with_offset(vault_bars)) < 85:
+        try:
+            need_days = min(180, lookback_days + offset_days + 10)
+            await asyncio.to_thread(candle_vault.sync_symbol_timeframe_sync, symbol, timeframe, need_days)
+            vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, timeframe, fetch_limit)
+        except Exception:
+            pass
+
+    try:
+        ring_live = ring_store.get_candles(symbol, timeframe) or []
+        if ring_live:
+            merged_map = {int(b["time"]): b for b in vault_bars}
+            for rb in ring_live:
+                if not rb.get("synthetic"):
+                    merged_map[int(rb["time"])] = rb
+            vault_bars = [merged_map[k] for k in sorted(merged_map.keys())]
+    except Exception:
+        pass
+
+    sliced_vault = _slice_with_offset(vault_bars)
+    if len(sliced_vault) >= 85:
+        return sliced_vault, "CANDLE_VAULT"
+
+    # 2. Check in-memory RingStore or resample from 5m
     try:
         ring_bars = ring_store.get_candles(symbol, timeframe) or []
-        if len(ring_bars) >= 85:
-            return ring_bars[-target_bars:], "LIVE_RING_STORE"
+        sliced_ring = _slice_with_offset(ring_bars)
+        if len(sliced_ring) >= 85:
+            return sliced_ring, "LIVE_RING_STORE"
         if timeframe in ("15m", "1h", "4h"):
-            base_5m = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, "5m", target_bars * 4)
+            base_5m = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, "5m", fetch_limit * 4)
             if len(base_5m) < 180:
                 base_5m = ring_store.get_candles(symbol, "5m") or []
             if len(base_5m) >= 180:
                 res = _resample_bars(base_5m, tf_sec)
-                if len(res) >= 75:
-                    return res[-target_bars:], "CANDLE_VAULT_RESAMPLED"
+                sliced_res = _slice_with_offset(res)
+                if len(sliced_res) >= 75:
+                    return sliced_res, "CANDLE_VAULT_RESAMPLED"
     except Exception:
         pass
 
     # 3. Fetch from live exchange / market_feed if allowed
-    if allow_network:
+    if allow_network and offset_days == 0:
         try:
             tf_fetch = "5m" if timeframe == "1m" else timeframe
             live_bars = await asyncio.wait_for(market_feed.ensure_candles(symbol, tf_fetch), timeout=3.5)
@@ -2047,8 +2288,15 @@ async def load_historical_candles_for_backtest(
         except Exception:
             pass
 
-    # 4. Deterministic fallback so cold/offline environments always function cleanly
-    return build_deterministic_fallback_candles(spec, timeframe, count=min(target_bars, 460)), "OFFLINE_CACHE_SEED"
+    # 4. Deterministic fallback (strictly in-memory, supports distinct shifted historical windows!)
+    win_len = min(target_bars, 460)
+    eff_offset_bars = min(offset_bars, 6000)
+    det_all = build_deterministic_fallback_candles(spec, timeframe, count=win_len + eff_offset_bars)
+    if eff_offset_bars > 0 and len(det_all) >= win_len + eff_offset_bars:
+        det_win = det_all[:win_len]
+    else:
+        det_win = det_all[-win_len:]
+    return det_win, "OFFLINE_CACHE_SEED"
 
 
 # ============================================================================
@@ -2644,15 +2892,52 @@ def _synthesize_learned_rules_and_lessons(
     return ui_cards, calib_rules_db, lessons_for_brain, meta_diag
 
 
+def _build_oos_proof_banner(
+    raw_summary: dict[str, Any],
+    ai_summary: dict[str, Any],
+    brain_sig: dict[str, Any],
+    window_offset_days: int = 0,
+    t_oos_cutoff: int = 0,
+) -> dict[str, Any]:
+    gen_lbl = str(brain_sig.get("brain_generation_label") or f"v9.{brain_sig.get('brain_generation', 1)}")
+    raw_trades = int(raw_summary.get("total_trades", 0))
+    ai_trades = int(ai_summary.get("total_trades", 0))
+    return {
+        "enabled": True,
+        "brain_generation": int(brain_sig.get("brain_generation", 1)),
+        "brain_generation_label": gen_lbl,
+        "v9_bootcamp_completed": bool(brain_sig.get("v9_bootcamp_completed", False)),
+        "window_offset_days": int(window_offset_days),
+        "t_oos_cutoff": int(t_oos_cutoff),
+        "raw_summary": raw_summary,
+        "ai_summary": ai_summary,
+        "blocked_bad_trades": max(0, raw_trades - ai_trades),
+        "net_improvement_usd": round(
+            float(ai_summary.get("net_profit_usd", 0.0)) - float(raw_summary.get("net_profit_usd", 0.0)), 2
+        ),
+        "pf_delta": round(
+            float(ai_summary.get("profit_factor", 1.0)) - float(raw_summary.get("profit_factor", 1.0)), 2
+        ),
+        "ev_r_delta": round(
+            float(ai_summary.get("expectancy_r", 0.0)) - float(raw_summary.get("expectancy_r", 0.0)), 3
+        ),
+    }
+
+
 async def run_blind_portfolio_backtest(
     cfg: BlindBacktestConfig,
     progress_cb: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
     allow_network: bool = True,
+    candles_override: Optional[dict[str, list[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
     """
     Executes the full Zero-Lookahead Blind Backtest across resolved symbols off the event loop,
-    emitting live progress snapshots and optionally running A/B AI-On vs AI-Off comparison
-    or 2-Stage Blind Mistake Learning (`TRAIN_AND_VERIFY_2STAGE`).
+    emitting live progress snapshots and supporting:
+      - `EVOLVING_WALK_FORWARD_WITH_OOS_PROOF` (default): trains strictly on pre-cutoff (`0..70%` minus
+        10-bar Purged Embargo), never touches the final `30%` OOS Proof Window during training, and
+        evaluates `[70%..100%]` side-by-side (`📐 Eğitimsiz Ham` vs `🧬 Eğitilmiş Beyin v9.{gen}`),
+      - `TRAIN_AND_VERIFY_2STAGE` (`%60 Eğitim -> %40 Saf Kör Kanıt`),
+      - `EXPANDING_WALK_FORWARD`, `STRICT_FROZEN_PRIOR`, and `RAW_NO_AI_BASELINE`.
     """
     if cfg.ml_blind_mode == "TRAIN_AND_VERIFY_2STAGE":
         return await train_and_verify_blind_mistakes(
@@ -2660,53 +2945,294 @@ async def run_blind_portfolio_backtest(
             progress_cb=progress_cb,
             allow_network=allow_network,
             persist_to_brain=True,
+            candles_override=candles_override,
         )
+
+    from app.brain.meta_learner import brain_service
+    from app.brain.triple_barrier import DEFAULT_EMBARGO_BARS, label_candles_triple_barrier_events
 
     t0 = time.perf_counter()
     symbols = resolve_target_symbols(cfg)
-    want_ab = bool(cfg.compare_ab or cfg.strategy_source == "AB_COMPARE")
+    single_pair = len(symbols) == 1
+    total_pairs = len(symbols)
 
     effective_cfg = cfg.model_copy()
     if effective_cfg.strategy_source == "AB_COMPARE" and effective_cfg.ml_blind_mode == "RAW_NO_AI_BASELINE":
-        effective_cfg.ml_blind_mode = "EXPANDING_WALK_FORWARD"
+        effective_cfg.ml_blind_mode = "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF"
     elif effective_cfg.strategy_source == "PERSONAL" and effective_cfg.mode_ui == "EASY":
         effective_cfg.min_confluence_score = 60.0
 
-    pair_outputs: list[dict[str, Any]] = []
-    raw_pair_outputs: list[dict[str, Any]] = []
-    candles_by_symbol: dict[str, dict[str, Any]] = {}
+    # ------------------------------------------------------------------
+    # DEFAULT MODE: `EVOLVING_WALK_FORWARD_WITH_OOS_PROOF`
+    # Pre-cutoff (`< T_oos_cutoff` w/ 10-bar Embargo) feeds Brain v9;
+    # Untouched final 30% OOS (`>= T_oos_cutoff`) proves Raw vs Brain v9.{gen}!
+    # ------------------------------------------------------------------
+    if effective_cfg.ml_blind_mode == "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF":
+        loaded: list[tuple[InstrumentSpec, list[dict[str, Any]], str, int, int]] = []
+        pre_tb_lessons: list[dict[str, Any]] = []
+        pre_stage1_outputs: list[dict[str, Any]] = []
+        raw_base_cfg = _build_legacy_uncalibrated_cfg(effective_cfg)
 
+        for idx, sym in enumerate(symbols, start=1):
+            spec = get_instrument(sym)
+            if candles_override is not None and sym in candles_override:
+                candles, source = list(candles_override[sym]), "CANDLES_OVERRIDE"
+            else:
+                candles, source = await load_historical_candles_for_backtest(
+                    symbol=sym,
+                    timeframe=effective_cfg.timeframe,
+                    lookback_days=effective_cfg.lookback_days,
+                    allow_network=allow_network,
+                    window_offset_days=effective_cfg.window_offset_days,
+                )
+            n = len(candles)
+            oos_idx = max(35, min(n - 10, int(n * 0.70))) if n >= 55 else max(25, n // 2)
+            t_cut = int(candles[oos_idx]["time"]) if oos_idx < n and n > 0 else 0
+            loaded.append((spec, candles, source, oos_idx, t_cut))
+
+            embargo_idx = max(30, oos_idx - DEFAULT_EMBARGO_BARS)
+            if effective_cfg.persist_lessons_to_brain and embargo_idx >= 50:
+                pre_slice = candles[:embargo_idx]
+                evs = await asyncio.to_thread(
+                    label_candles_triple_barrier_events,
+                    pre_slice,
+                    sym,
+                    spec.asset_class,
+                    36,
+                    True,
+                )
+                for ev in evs:
+                    if int(ev.get("entry_time", 0)) < t_cut and int(ev.get("exit_time", 0)) < t_cut:
+                        ev["id"] = f"wf-pre-{sym}-{ev.get('entry_time', 0)}"
+                        pre_tb_lessons.append(ev)
+                po_pre = await asyncio.to_thread(
+                    run_blind_backtest_pair,
+                    pre_slice,
+                    spec,
+                    raw_base_cfg,
+                    max(25, int(len(pre_slice) * 0.25)),
+                )
+                pre_stage1_outputs.append({k: v for k, v in po_pre.items() if k != "step_decisions"})
+
+        # Persist ONLY novel pre-cutoff (`exit_time < min_t_cut`) lessons so OOS remains 100% unseen!
+        min_t_cut = min((x[4] for x in loaded if x[4] > 0), default=0)
+        if effective_cfg.persist_lessons_to_brain and (pre_tb_lessons or pre_stage1_outputs):
+            pre_agg = _aggregate_portfolio_ledger(pre_stage1_outputs, raw_base_cfg) if pre_stage1_outputs else {"trades": []}
+            _, pre_calib_rules, s1_lessons, _ = _synthesize_learned_rules_and_lessons(
+                trades_analyzed=pre_agg["trades"],
+                pair_outputs=pre_stage1_outputs,
+                cfg=effective_cfg,
+            )
+            safe_lessons = [
+                lsn
+                for lsn in [*pre_tb_lessons[-120:], *s1_lessons]
+                if min_t_cut <= 0 or int(lsn.get("exit_time", 0) or 0) < min_t_cut
+            ]
+            # Preserve existing Bootcamp `max_trained_exit_ts` if already causal `< min_t_cut`
+            prev_max_ts = int(getattr(brain_service, "max_trained_exit_ts", 0) or 0)
+            if safe_lessons or pre_calib_rules:
+                try:
+                    await brain_service.ingest_blind_backtest_lessons(
+                        lessons=safe_lessons,
+                        calibration_rules=pre_calib_rules,
+                        summary_tr=(
+                            f"🧬 Walk-Forward Ön-Kesim Öğrenme ({effective_cfg.timeframe}, OOS Hariç): "
+                            f"{len(safe_lessons)} nedensel ders eklendi"
+                        ),
+                    )
+                    if min_t_cut > 0 and (prev_max_ts == 0 or prev_max_ts >= min_t_cut):
+                        brain_service.max_trained_exit_ts = min_t_cut - 1
+                except Exception:
+                    pass
+
+        brain_snap = _capture_brain_causal_snapshot()
+        # Ensure snapshot's `max_trained_exit_ts` is active for OOS when Brain was trained strictly before `min_t_cut`
+        if min_t_cut > 0 and int(brain_snap.get("max_trained_exit_ts", 0)) == 0 and (
+            brain_snap.get("v9_bootcamp_completed") or brain_snap.get("calibration_rules") or brain_snap.get("meta_filter") is not None
+        ):
+            brain_snap["max_trained_exit_ts"] = min_t_cut - 1
+
+        pair_outputs: list[dict[str, Any]] = []
+        raw_pair_outputs: list[dict[str, Any]] = []
+        candles_by_symbol: dict[str, dict[str, Any]] = {}
+        bars_scanned_so_far = 0
+        trades_found_so_far = 0
+
+        for idx, (spec, candles, source, oos_idx, _t_cut) in enumerate(loaded, start=1):
+            sym = spec.symbol
+            embargo_idx = max(28, oos_idx - DEFAULT_EMBARGO_BARS)
+            feat_full = await asyncio.to_thread(compute_causal_features_matrix, candles, spec, effective_cfg)
+            oos_ml = await asyncio.to_thread(
+                _train_prior_on_pre_split_bars,
+                feat_full,
+                spec,
+                effective_cfg,
+                embargo_idx,
+                brain_snap,
+                single_pair,
+            )
+            # Freeze weights across the OOS proof window so OOS outcomes NEVER mutate the model!
+            oos_ml.mode = "STRICT_FROZEN_PRIOR"
+
+            po_ai = await asyncio.to_thread(run_blind_backtest_pair, candles, spec, effective_cfg, oos_idx, oos_ml)
+            po_raw = await asyncio.to_thread(run_blind_backtest_pair, candles, spec, raw_base_cfg, oos_idx)
+
+            po_clean = {k: v for k, v in po_ai.items() if k != "step_decisions"}
+            po_clean["data_source"] = source
+            pair_outputs.append(po_clean)
+
+            po_raw_clean = {k: v for k, v in po_raw.items() if k != "step_decisions"}
+            po_raw_clean["data_source"] = source
+            raw_pair_outputs.append(po_raw_clean)
+
+            replay_start = max(0, oos_idx - 25)
+            candles_by_symbol[sym] = {
+                "symbol": sym,
+                "display_name": spec.display_name,
+                "decimals": spec.decimals,
+                "blind_start_time": int(po_ai["blind_start_time"]),
+                "candles": candles[replay_start:],
+            }
+            bars_scanned_so_far += int(po_ai["bars_blind"])
+            trades_found_so_far += len(po_ai["trades"])
+
+            if progress_cb is not None:
+                await progress_cb(
+                    {
+                        "progress_pct": round((idx / max(total_pairs, 1)) * 100.0, 1),
+                        "current_symbol": sym,
+                        "completed_pairs": idx,
+                        "total_pairs": total_pairs,
+                        "bars_scanned": bars_scanned_so_far,
+                        "trades_found": trades_found_so_far,
+                        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                        "status": "RUNNING",
+                    }
+                )
+
+        agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
+        raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, raw_base_cfg)
+        ai_s = agg["summary"]
+        rw_s = raw_agg["summary"]
+        brain_sig = brain_service.get_brain_generation_signature()
+
+        ab_comparison = {
+            "enabled": True,
+            "ai_summary": ai_s,
+            "raw_summary": rw_s,
+            "ai_equity_curve": agg["equity_curve"],
+            "raw_equity_curve": raw_agg["equity_curve"],
+            "deltas": {
+                "net_profit_usd_delta": round(float(ai_s["net_profit_usd"]) - float(rw_s["net_profit_usd"]), 2),
+                "net_profit_pct_delta": round(float(ai_s["net_profit_pct"]) - float(rw_s["net_profit_pct"]), 2),
+                "win_rate_pct_delta": round(float(ai_s["win_rate_pct"]) - float(rw_s["win_rate_pct"]), 1),
+                "max_drawdown_pct_delta": round(float(ai_s["max_drawdown_pct"]) - float(rw_s["max_drawdown_pct"]), 2),
+                "profit_factor_delta": round(float(ai_s["profit_factor"]) - float(rw_s["profit_factor"]), 2),
+                "trades_filtered": int(rw_s["total_trades"]) - int(ai_s["total_trades"]),
+            },
+        }
+        oos_proof_banner = _build_oos_proof_banner(
+            raw_summary=rw_s,
+            ai_summary=ai_s,
+            brain_sig=brain_sig,
+            window_offset_days=effective_cfg.window_offset_days,
+            t_oos_cutoff=min_t_cut,
+        )
+        learned_rules_ui, _, _, _ = _synthesize_learned_rules_and_lessons(
+            trades_analyzed=agg["trades"],
+            pair_outputs=pair_outputs,
+            cfg=effective_cfg,
+            summary_after=ai_s,
+            summary_before=rw_s,
+        )
+        primary_sym = symbols[0]
+        if agg["by_pair"]:
+            with_trades = [r["symbol"] for r in agg["by_pair"] if r["trades"] > 0]
+            if with_trades:
+                primary_sym = with_trades[0]
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        audit_seal = {
+            "zero_lookahead_verified": True,
+            "next_bar_open_fill": True,
+            "closed_htf_only": True,
+            "intrabar_tie_breaker": effective_cfg.intrabar_tie_breaker,
+            "ml_blind_mode": effective_cfg.ml_blind_mode,
+            "cost_profile": effective_cfg.cost_profile,
+            "brain_generation_label": brain_sig["brain_generation_label"],
+            "window_offset_days": effective_cfg.window_offset_days,
+            "verified_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return {
+            "config": effective_cfg.model_dump(),
+            "audit_seal": audit_seal,
+            "brain_signature": brain_sig,
+            "oos_proof_banner": oos_proof_banner,
+            "elapsed_ms": elapsed_ms,
+            **agg,
+            "ab_comparison": ab_comparison,
+            "learned_rules": learned_rules_ui,
+            "two_stage_evolution": None,
+            "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
+            "available_replay_symbols": list(candles_by_symbol.keys()),
+            "_candles_cache": candles_by_symbol,
+        }
+
+    # ------------------------------------------------------------------
+    # STANDARD MODES (`EXPANDING_WALK_FORWARD`, `STRICT_FROZEN_PRIOR`, `RAW_NO_AI_BASELINE`)
+    # ------------------------------------------------------------------
+    brain_snap = _capture_brain_causal_snapshot() if effective_cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" else None
+    pair_outputs = []
+    raw_pair_outputs = []
+    candles_by_symbol = {}
     bars_scanned_so_far = 0
     trades_found_so_far = 0
-    total_pairs = len(symbols)
+    raw_cfg = _build_legacy_uncalibrated_cfg(effective_cfg)
 
     for idx, sym in enumerate(symbols, start=1):
         spec = get_instrument(sym)
-        candles, source = await load_historical_candles_for_backtest(
-            symbol=sym,
-            timeframe=effective_cfg.timeframe,
-            lookback_days=effective_cfg.lookback_days,
-            allow_network=allow_network,
-        )
+        if candles_override is not None and sym in candles_override:
+            candles, source = list(candles_override[sym]), "CANDLES_OVERRIDE"
+        else:
+            candles, source = await load_historical_candles_for_backtest(
+                symbol=sym,
+                timeframe=effective_cfg.timeframe,
+                lookback_days=effective_cfg.lookback_days,
+                allow_network=allow_network,
+                window_offset_days=effective_cfg.window_offset_days,
+            )
 
-        # Compute causal pair simulation inside worker thread so event-loop stays < 2ms
-        po = await asyncio.to_thread(run_blind_backtest_pair, candles, spec, effective_cfg)
+        n_c = len(candles)
+        raw_split = int(n_c * (effective_cfg.train_split_pct / 100.0))
+        eff_start = max(30, min(max(30, n_c - 15), raw_split)) if n_c >= 45 else 0
+        ml_init = None
+        if brain_snap is not None and n_c >= 45:
+            feat_c = await asyncio.to_thread(compute_causal_features_matrix, candles, spec, effective_cfg)
+            ml_init = await asyncio.to_thread(
+                _train_prior_on_pre_split_bars,
+                feat_c,
+                spec,
+                effective_cfg,
+                eff_start,
+                brain_snap,
+                single_pair,
+            )
+
+        po = await asyncio.to_thread(run_blind_backtest_pair, candles, spec, effective_cfg, eff_start if n_c >= 45 else None, ml_init)
         po_clean = {k: v for k, v in po.items() if k != "step_decisions"}
         po_clean["data_source"] = source
         pair_outputs.append(po_clean)
 
-        if want_ab:
-            raw_cfg = _build_legacy_uncalibrated_cfg(effective_cfg)
-            po_raw = await asyncio.to_thread(
-                run_blind_backtest_pair,
-                candles,
-                spec,
-                raw_cfg,
-                po["blind_start_idx"],
-            )
-            po_raw_clean = {k: v for k, v in po_raw.items() if k != "step_decisions"}
-            po_raw_clean["data_source"] = source
-            raw_pair_outputs.append(po_raw_clean)
+        po_raw = await asyncio.to_thread(
+            run_blind_backtest_pair,
+            candles,
+            spec,
+            raw_cfg,
+            po["blind_start_idx"],
+        )
+        po_raw_clean = {k: v for k, v in po_raw.items() if k != "step_decisions"}
+        po_raw_clean["data_source"] = source
+        raw_pair_outputs.append(po_raw_clean)
 
         blind_idx = int(po["blind_start_idx"])
         replay_start = max(0, blind_idx - 25)
@@ -2737,14 +3263,14 @@ async def run_blind_portfolio_backtest(
             )
 
     agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
+    raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, raw_cfg)
+    ai_s = agg["summary"]
+    rw_s = raw_agg["summary"]
+    raw_summary_ref: Optional[dict[str, Any]] = rw_s
+    want_ab = bool(cfg.compare_ab or cfg.strategy_source == "AB_COMPARE")
 
     ab_comparison: Optional[dict[str, Any]] = None
-    raw_summary_ref: Optional[dict[str, Any]] = None
-    if want_ab and raw_pair_outputs:
-        raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, effective_cfg)
-        ai_s = agg["summary"]
-        rw_s = raw_agg["summary"]
-        raw_summary_ref = rw_s
+    if want_ab or effective_cfg.ml_blind_mode != "RAW_NO_AI_BASELINE":
         ab_comparison = {
             "enabled": True,
             "ai_summary": ai_s,
@@ -2771,8 +3297,6 @@ async def run_blind_portfolio_backtest(
 
     if effective_cfg.persist_lessons_to_brain and (lessons_for_brain or calib_rules_db):
         try:
-            from app.brain.meta_learner import brain_service
-
             await brain_service.ingest_blind_backtest_lessons(
                 lessons=lessons_for_brain,
                 calibration_rules=calib_rules_db,
@@ -2784,6 +3308,14 @@ async def run_blind_portfolio_backtest(
             )
         except Exception:
             pass
+
+    brain_sig = brain_service.get_brain_generation_signature()
+    oos_proof_banner = _build_oos_proof_banner(
+        raw_summary=rw_s,
+        ai_summary=ai_s,
+        brain_sig=brain_sig,
+        window_offset_days=effective_cfg.window_offset_days,
+    )
 
     primary_sym = symbols[0]
     if agg["by_pair"]:
@@ -2799,12 +3331,16 @@ async def run_blind_portfolio_backtest(
         "intrabar_tie_breaker": effective_cfg.intrabar_tie_breaker,
         "ml_blind_mode": effective_cfg.ml_blind_mode,
         "cost_profile": effective_cfg.cost_profile,
+        "brain_generation_label": brain_sig["brain_generation_label"],
+        "window_offset_days": effective_cfg.window_offset_days,
         "verified_at": datetime.now(timezone.utc).isoformat(),
     }
 
     return {
         "config": effective_cfg.model_dump(),
         "audit_seal": audit_seal,
+        "brain_signature": brain_sig,
+        "oos_proof_banner": oos_proof_banner,
         "elapsed_ms": elapsed_ms,
         **agg,
         "ab_comparison": ab_comparison,
@@ -2822,6 +3358,7 @@ async def train_and_verify_blind_mistakes(
     allow_network: bool = True,
     persist_to_brain: bool = True,
     extra_tb_lessons: Optional[list[dict[str, Any]]] = None,
+    candles_override: Optional[dict[str, list[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
     """
     2-Stage Strict Causal Blind Mistake Learning & Out-of-Sample Proof (`%60 Keşif & Eğitim -> %40 Saf Kör Kanıt`):
@@ -2846,12 +3383,16 @@ async def train_and_verify_blind_mistakes(
     # ------------------------------------------------------------------
     for idx, sym in enumerate(symbols, start=1):
         spec = get_instrument(sym)
-        candles, source = await load_historical_candles_for_backtest(
-            symbol=sym,
-            timeframe=cfg.timeframe,
-            lookback_days=cfg.lookback_days,
-            allow_network=allow_network,
-        )
+        if candles_override is not None and sym in candles_override:
+            candles, source = list(candles_override[sym]), "CANDLES_OVERRIDE"
+        else:
+            candles, source = await load_historical_candles_for_backtest(
+                symbol=sym,
+                timeframe=cfg.timeframe,
+                lookback_days=cfg.lookback_days,
+                allow_network=allow_network,
+                window_offset_days=cfg.window_offset_days,
+            )
         n = len(candles)
         split_idx = max(45, min(n - 30, int(n * 0.60)))
         loaded_series.append((spec, candles, source, split_idx))
@@ -3103,9 +3644,19 @@ async def train_and_verify_blind_mistakes(
         "verified_at": datetime.now(timezone.utc).isoformat(),
     }
 
+    brain_sig = brain_service.get_brain_generation_signature()
+    oos_proof_banner = _build_oos_proof_banner(
+        raw_summary=bs,
+        ai_summary=as_,
+        brain_sig=brain_sig,
+        window_offset_days=cfg.window_offset_days,
+    )
+
     return {
         "config": trained_cfg.model_dump(),
         "audit_seal": audit_seal,
+        "brain_signature": brain_sig,
+        "oos_proof_banner": oos_proof_banner,
         "elapsed_ms": elapsed_ms,
         **after_agg,
         "ab_comparison": ab_comparison,

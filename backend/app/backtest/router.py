@@ -105,7 +105,11 @@ async def start_blind_backtest(
     body: BlindBacktestConfig = BlindBacktestConfig(),
     wait: bool = Query(default=False),
 ) -> dict[str, Any]:
-    if body.ml_blind_mode in ("EXPANDING_WALK_FORWARD", "TRAIN_AND_VERIFY_2STAGE"):
+    if body.ml_blind_mode in (
+        "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
+        "EXPANDING_WALK_FORWARD",
+        "TRAIN_AND_VERIFY_2STAGE",
+    ):
         body = body.model_copy(update={"persist_lessons_to_brain": True})
     job_id = f"bt-{uuid.uuid4().hex[:10]}"
     _prune_old_jobs()
@@ -284,18 +288,41 @@ async def get_blind_backtest_result(job_id: str) -> dict[str, Any]:
     }
 
 
+def _is_job_signature_fresh(job: dict[str, Any]) -> bool:
+    """Invalidates cached `/latest` result whenever `brain_generation`, Bootcamp state, or rules evolve."""
+    res = job.get("result")
+    if not isinstance(res, dict):
+        return False
+    # Expire cached `/latest` snapshot after 180s so newly closed live candles are evaluated
+    if (time.time() - float(job.get("created_at", 0.0) or 0.0)) > 180.0:
+        return False
+    try:
+        from app.brain.meta_learner import brain_service
+
+        cur_sig = brain_service.get_brain_generation_signature()
+        prev_sig = res.get("brain_signature") or {}
+        if int(prev_sig.get("brain_generation", -1)) != int(cur_sig["brain_generation"]):
+            return False
+        if bool(prev_sig.get("v9_bootcamp_completed", False)) != bool(cur_sig["v9_bootcamp_completed"]):
+            return False
+        if int(prev_sig.get("active_rules_count", -1)) != int(cur_sig["active_rules_count"]):
+            return False
+    except Exception:
+        return True
+    return True
+
+
 @router.get("/latest")
 async def get_latest_blind_backtest(
     symbol: str = Query(default="XAUUSD"),
 ) -> dict[str, Any]:
     """
-    Returns the latest completed blind Walk-Forward run, or synthesizes an instant
-    zero-lookahead baseline across core pairs so cold-opening `/test` -> `📊 Geçmiş Strateji Testi`
-    NEVER displays `Değerlendirilen Parite: 0 · +0.00% · 1.00 · 0`!
+    Returns the latest completed blind Walk-Forward run ONLY if its `brain_signature` matches the
+    current `Beyin v9.{gen}` state; otherwise synthesizes a fresh zero-lookahead OOS proof run!
     """
     if _latest_completed_job_id and _latest_completed_job_id in _jobs:
         latest_job = _jobs[_latest_completed_job_id]
-        if latest_job.get("result") is not None:
+        if latest_job.get("result") is not None and _is_job_signature_fresh(latest_job):
             return {
                 "job_id": _latest_completed_job_id,
                 "status": "COMPLETED",
@@ -306,7 +333,7 @@ async def get_latest_blind_backtest(
     async with _cold_init_lock:
         if _latest_completed_job_id and _latest_completed_job_id in _jobs:
             latest_job = _jobs[_latest_completed_job_id]
-            if latest_job.get("result") is not None:
+            if latest_job.get("result") is not None and _is_job_signature_fresh(latest_job):
                 return {
                     "job_id": _latest_completed_job_id,
                     "status": "COMPLETED",
@@ -328,7 +355,7 @@ async def get_latest_blind_backtest(
             compare_ab=True,
             timeframe="15m",
             lookback_days=30,
-            ml_blind_mode="EXPANDING_WALK_FORWARD",
+            ml_blind_mode="EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
             starting_capital_usd=100.0,
             stake_usd=25.0,
             leverage=3,

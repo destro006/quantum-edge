@@ -655,6 +655,8 @@ export function TestSimulationWorkspaceView() {
             useTerminalStore.getState().setSignalSimReport(msg.data);
           } else if (msg.type === "backtest_progress" || msg.type === "backtest_complete") {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
+          } else if (msg.type === "bootcamp_progress" || msg.type === "bootcamp_complete") {
+            window.dispatchEvent(new CustomEvent("qe:bootcamp-ws", { detail: msg }));
           } else if (msg.type === "autopilot_delta" && msg.data) {
             dispatchAutopilotDelta(msg.data);
           } else if (msg.type === "pool_delta" && msg.data) {

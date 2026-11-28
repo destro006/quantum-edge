@@ -321,7 +321,7 @@ export function AIAutopilotDock({
             <div className="p-2 rounded-lg bg-[#080B0F] border border-[#1A2434] grid grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular-nums">
               <div>
                 <span className="text-[9.5px] text-muted block font-sans">Kurumsal Beyin</span>
-                <strong className="text-[#38BDF8]">v{br.brain_version}</strong>{" "}
+                <strong className="text-[#38BDF8]">{br.brain_generation_label || `v${br.brain_version}`}</strong>{" "}
                 <span className="text-emerald-300">({br.ml_samples} örn)</span>
               </div>
               <div>

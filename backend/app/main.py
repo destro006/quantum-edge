@@ -176,6 +176,29 @@ async def _deferred_startup_warmup() -> None:
     _WARMUP_STATE["ready"] = True
     _WARMUP_STATE["completed_ts"] = time.time()
 
+    # Auto-trigger Deep Historical AI Bootcamp once 5s after `/api/health` is warm if `< 1,500` v9 samples
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        async def _auto_bootcamp_after_ready() -> None:
+            try:
+                await asyncio.sleep(5.0)
+                from app.brain.deep_bootcamp import bootcamp_service
+
+                if (
+                    not getattr(brain_service, "v9_bootcamp_completed", False)
+                    and int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0) < 1500
+                ):
+                    _startup_logger.info(
+                        "[BootcampAutoStart] Starting background 90-180d Deep Historical AI Bootcamp (samples=%s)",
+                        getattr(brain_service, "v9_bootcamp_samples", 0),
+                    )
+                    await bootcamp_service.start_background(trigger="FIRST_BOOT_AUTO")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                _startup_logger.warning("[BootcampAutoStart] Non-fatal warning: %s", exc)
+
+        asyncio.create_task(_auto_bootcamp_after_ready())
+
 
 async def _supervised_loop(name: str, loop_fn: Any) -> None:
     """Supervises a background async loop so unexpected exceptions auto-recover instead of dying."""
@@ -1536,6 +1559,38 @@ async def update_runtime_settings(body: RuntimeSettingsUpdate) -> dict[str, Any]
 @app.get("/api/stream/status")
 async def get_auto_stream_status() -> dict[str, Any]:
     return auto_stream.status_summary()
+
+
+# ---------------------------------------------------------------------------
+# Automated Deep Historical AI Bootcamp (`90-180d` x `80 Pairs`)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/brain/bootcamp/status")
+async def get_brain_bootcamp_status() -> dict[str, Any]:
+    from app.brain.deep_bootcamp import bootcamp_service
+
+    return bootcamp_service.get_status()
+
+
+@app.post("/api/brain/bootcamp/start")
+async def start_brain_bootcamp(
+    target_min_samples: int = Query(default=2000, ge=200, le=10000),
+) -> dict[str, Any]:
+    from app.brain.deep_bootcamp import bootcamp_service
+
+    return await bootcamp_service.start_background(
+        trigger="MANUAL_UI",
+        target_min_samples=target_min_samples,
+        allow_network=True,
+    )
+
+
+@app.post("/api/brain/bootcamp/stop")
+async def stop_brain_bootcamp() -> dict[str, Any]:
+    from app.brain.deep_bootcamp import bootcamp_service
+
+    return bootcamp_service.request_stop()
 
 
 MOBILE_WAVE_LOCK_SEC = 2700.0
