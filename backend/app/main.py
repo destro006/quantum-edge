@@ -90,6 +90,7 @@ from app.personal.service import background_personal_loop
 from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
 from app.api.test_workspace import router as test_workspace_router
+from app.autopilot import autopilot_router, background_autopilot_loop
 from app.backtest.router import router as backtest_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
@@ -146,6 +147,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(background_storage_maintenance_loop()),
         asyncio.create_task(background_personal_loop()),
         asyncio.create_task(background_test_workspace_loop()),
+        asyncio.create_task(background_autopilot_loop()),
         asyncio.create_task(background_x_stream_loop()),
         asyncio.create_task(background_impact_learner_loop()),
     ]
@@ -184,6 +186,7 @@ app = FastAPI(
 app.include_router(accounts_router)
 app.include_router(personal_router)
 app.include_router(test_workspace_router)
+app.include_router(autopilot_router)
 app.include_router(backtest_router)
 app.include_router(assistant_router)
 specialist_registry.bind_app(app)

@@ -17,6 +17,7 @@ import {
   AiInstantExecutionBlock,
   type AiExecutionOutcome,
 } from "@/components/AiInstantExecutionBlock";
+import { AIAutopilotDock } from "@/components/autopilot/AIAutopilotDock";
 import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import { LocaleNumberInput } from "@/lib/num";
@@ -452,9 +453,55 @@ export function PersonalActionDock({
   };
 
   const levBadgeStr = lotSpec.assetClass === "CRYPTO" ? `${leverage}x` : `1:${mt5MarginLeverage}`;
+  const [dockTabMode, setDockTabMode] = useState<"manual" | "autopilot">("manual");
+
+  useEffect(() => {
+    const onOpenAp = (ev: Event) => {
+      const sc = (ev as CustomEvent<{ scope?: string }>).detail?.scope;
+      if (!sc || sc === "PERSONAL") setDockTabMode("autopilot");
+    };
+    window.addEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+    return () => window.removeEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+  }, []);
 
   const renderDockContent = () => (
-    <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      <div className="h-9 px-2 bg-[#090D14] border-b border-[#1E2636] grid grid-cols-2 gap-1 items-center shrink-0">
+        <button
+          type="button"
+          data-testid="personal-right-tab-manual"
+          onClick={() => setDockTabMode("manual")}
+          className={`h-7 rounded-md text-[11px] font-semibold transition-colors ${
+            dockTabMode === "manual"
+              ? "bg-[#151C28] border border-gold/55 text-gold"
+              : "text-muted hover:text-ink"
+          }`}
+        >
+          ⚡ Manuel İşlem
+        </button>
+        <button
+          type="button"
+          data-testid="personal-right-tab-ai-autopilot"
+          onClick={() => setDockTabMode("autopilot")}
+          className={`h-7 rounded-md text-[11px] font-bold transition-colors ${
+            dockTabMode === "autopilot"
+              ? "bg-emerald-500/20 border border-emerald-400/65 text-emerald-300"
+              : "text-[#38BDF8] hover:text-emerald-300"
+          }`}
+        >
+          🤖 AI İşlem
+        </button>
+      </div>
+
+      {dockTabMode === "autopilot" ? (
+        <AIAutopilotDock
+          scope="PERSONAL"
+          symbol={symbol}
+          timeframe={config.default_timeframe || "5m"}
+          onConnectBroker={onConnectBroker}
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
       {/* CARD 1: Hızlı İşlem & Seviye Kartı */}
       <section className="rounded-xl bg-[#0F141C] border border-[#1E2636] overflow-hidden">
         <button
@@ -1070,6 +1117,8 @@ export function PersonalActionDock({
             </div>
           )}
         </section>
+      )}
+        </div>
       )}
     </div>
   );

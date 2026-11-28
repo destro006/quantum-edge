@@ -18,8 +18,10 @@ import {
   WifiOff,
 } from "lucide-react";
 import { openMobileAppSettings, verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
+import { AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { SizeDisplayToggle } from "@/components/MT5LotPicker";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
+import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -180,8 +182,19 @@ export function TopBar({
           </div>
         )}
 
-        {/* RIGHT: Honest Live Balance / Connect + Size Toggle + Specialist + App Settings + Kill Switch */}
+        {/* RIGHT: Honest Live Balance / Connect + AI Autopilot + Size Toggle + Specialist + App Settings + Kill Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <AIAutopilotMasterButton
+            scope="PRO"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            compact
+            onOpenDock={() => {
+              if (activeTab !== "terminal") setActiveTab("terminal");
+              onSelectFoldablePane?.("confluence");
+              openRightSideAiAutopilotTab("PRO");
+            }}
+          />
           <button
             type="button"
             data-testid="pro-live-balance-badge"
@@ -294,6 +307,17 @@ export function TopBar({
             <Sparkles className="w-3.5 h-3.5" />
           </button>
 
+          <AIAutopilotMasterButton
+            scope="PRO"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            compact
+            onOpenDock={() => {
+              if (activeTab !== "terminal") setActiveTab("terminal");
+              setCompactDrawer("confluence");
+              openRightSideAiAutopilotTab("PRO");
+            }}
+          />
           <button
             type="button"
             data-testid="mobile-topbar-confluence-btn"
@@ -382,6 +406,19 @@ export function TopBar({
           <div className="hidden xl:block">
             <SizeDisplayToggle compact />
           </div>
+
+          <AIAutopilotMasterButton
+            scope="PRO"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            onOpenDock={() => {
+              if (activeTab !== "terminal") setActiveTab("terminal");
+              if (typeof window !== "undefined" && window.innerWidth < 1280) {
+                setCompactDrawer("confluence");
+              }
+              openRightSideAiAutopilotTab("PRO");
+            }}
+          />
 
           <button
             type="button"

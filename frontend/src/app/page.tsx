@@ -21,6 +21,7 @@ import { WhatsAppAlertsView } from "@/components/WhatsAppAlertsView";
 import { readSharedPairContext, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
+import { dispatchAutopilotDelta } from "@/lib/autopilotApi";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -214,6 +215,8 @@ export default function HomePage() {
             setBrainState(msg.data);
           } else if (msg.type === "brain_learning_delta" && msg.data?.brain_state) {
             setBrainState(msg.data.brain_state);
+          } else if (msg.type === "autopilot_delta" && msg.data) {
+            dispatchAutopilotDelta(msg.data);
           } else if (msg.type === "kill_switch_update" && msg.data) {
             const curExec = useTerminalStore.getState().execution;
             if (curExec) {

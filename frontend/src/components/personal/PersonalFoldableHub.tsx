@@ -24,6 +24,7 @@ import {
   AiInstantExecutionBlock,
   type AiExecutionOutcome,
 } from "@/components/AiInstantExecutionBlock";
+import { AIAutopilotDock } from "@/components/autopilot/AIAutopilotDock";
 import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
   normalizeOrderLevelsForDirection,
@@ -48,7 +49,7 @@ import type {
   PersonalSignalsResponse,
 } from "@/lib/personalApi";
 
-export type FoldableHubTab = "trade" | "ai" | "pairs" | "quick";
+export type FoldableHubTab = "trade" | "autopilot" | "ai" | "pairs" | "quick";
 
 export function PersonalFoldableHub({
   symbol,
@@ -144,6 +145,14 @@ export function PersonalFoldableHub({
     onTradeAmountUsdChange?.(clean);
   };
   const [hubTab, setHubTab] = useState<FoldableHubTab>("trade");
+  useEffect(() => {
+    const onOpenAp = (ev: Event) => {
+      const sc = (ev as CustomEvent<{ scope?: string }>).detail?.scope;
+      if (!sc || sc === "PERSONAL") setHubTab("autopilot");
+    };
+    window.addEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+    return () => window.removeEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+  }, []);
   const [budgetUsd, setBudgetUsd] = useState<number>(
     config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100
   );
@@ -371,14 +380,15 @@ export function PersonalFoldableHub({
       data-testid="foldable-magic-control-hub"
       className="w-[37%] min-w-[292px] max-w-[388px] shrink-0 bg-[#0B0F17] border-l border-[#1E2636] flex flex-col min-h-0 select-none"
     >
-      {/* 4-Tab Ergonomic Foldable Switcher */}
-      <div className="h-11 px-1.5 bg-[#090D14] border-b border-[#1E2636] grid grid-cols-4 gap-1 items-center shrink-0">
+      {/* 5-Tab Ergonomic Foldable Switcher */}
+      <div className="h-11 px-1.5 bg-[#090D14] border-b border-[#1E2636] grid grid-cols-5 gap-1 items-center shrink-0">
         {(
           [
             { id: "trade" as const, label: "İşlem", icon: Zap },
-            { id: "ai" as const, label: "AI Analiz", icon: Brain },
-            { id: "pairs" as const, label: "Pariteler", icon: ListTree },
-            { id: "quick" as const, label: "Ayarlar", icon: Settings },
+            { id: "autopilot" as const, label: "AI İşlem", icon: Sparkles },
+            { id: "ai" as const, label: "Analiz", icon: Brain },
+            { id: "pairs" as const, label: "Parite", icon: ListTree },
+            { id: "quick" as const, label: "Ayar", icon: Settings },
           ] as const
         ).map((t) => {
           const Icon = t.icon;
@@ -409,6 +419,14 @@ export function PersonalFoldableHub({
 
       {/* TAB CONTENT */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
+        {hubTab === "autopilot" && (
+          <AIAutopilotDock
+            scope="PERSONAL"
+            symbol={symbol}
+            timeframe={config.default_timeframe || "5m"}
+            onConnectBroker={() => onOpenDrawer("trades", "accounts")}
+          />
+        )}
         {hubTab === "trade" && (
           <>
             {/* Pre-Trade Danger Shield directly above BUY / SELL */}

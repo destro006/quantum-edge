@@ -40,7 +40,9 @@ import {
 } from "@/components/personal/PersonalActionDock";
 import { PersonalChart } from "@/components/personal/PersonalChart";
 import { SimulationLabView } from "@/components/SimulationLabView";
+import { AIAutopilotDock, AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { BacktestLabView } from "@/components/test/BacktestLabView";
+import { dispatchAutopilotDelta, openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import {
   OpenPositionDistressBadge,
   TradeRiskWarningBanner,
@@ -320,6 +322,10 @@ export function TestSimulationWorkspaceView() {
       const tabParam = qs.get("tab")?.trim().toLowerCase();
       if (tabParam === "autosim" || tabParam === "sim") setSubView("autosim");
       else if (tabParam === "backtest" || tabParam === "wf") setSubView("backtest");
+      if (qs.get("autopilot") === "1") {
+        setRightDockMode("autopilot");
+        if (window.innerWidth < 1024) setMobileTicketOpen(true);
+      }
 
       const shared = readSharedPairContext();
       const symParam = qs.get("symbol")?.trim().toUpperCase() || shared?.symbol;
@@ -458,6 +464,15 @@ export function TestSimulationWorkspaceView() {
   }, [selectedSymbol, timeframe]);
 
   // Listen to Quantum Specialist cross-route effects on `/test`
+  const [rightDockMode, setRightDockMode] = useState<"manual" | "autopilot">("manual");
+  useEffect(() => {
+    const onOpenAp = (ev: Event) => {
+      const sc = (ev as CustomEvent<{ scope?: string }>).detail?.scope;
+      if (!sc || sc === "TEST") setRightDockMode("autopilot");
+    };
+    window.addEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+    return () => window.removeEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+  }, []);
   useEffect(() => {
     const onEffects = (ev: Event) => {
       const eff = (ev as CustomEvent<{
@@ -634,6 +649,8 @@ export function TestSimulationWorkspaceView() {
             useTerminalStore.getState().setSignalSimReport(msg.data);
           } else if (msg.type === "backtest_progress" || msg.type === "backtest_complete") {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
+          } else if (msg.type === "autopilot_delta" && msg.data) {
+            dispatchAutopilotDelta(msg.data);
           }
         } catch {
           // ignore
@@ -2576,25 +2593,18 @@ export function TestSimulationWorkspaceView() {
             </span>
           )}
 
-          <button
-            type="button"
-            data-testid="test-topbar-autonomy-btn"
-            onClick={() =>
-              void handleUpdateTestConfig({
-                autonomous_enabled: !cfg.autonomous_enabled,
-                default_symbol: selectedSymbol,
-                default_timeframe: timeframe,
-              })
-            }
-            className={`hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-[10.5px] font-mono font-bold items-center gap-1 whitespace-nowrap transition-colors ${
-              cfg.autonomous_enabled
-                ? "bg-long/20 border-long/70 text-long"
-                : "bg-[#111824] border-[#243044] text-muted hover:text-ink"
-            }`}
-          >
-            <Bot className="w-3.5 h-3.5 shrink-0" />
-            <span>🤖 Otonom: {cfg.autonomous_enabled ? "AÇIK" : "KAPALI"}</span>
-          </button>
+          <AIAutopilotMasterButton
+            scope="TEST"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            onOpenDock={() => {
+              setSubView("live");
+              if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                setMobileTicketOpen(true);
+              }
+              openRightSideAiAutopilotTab("TEST");
+            }}
+          />
 
           <button
             type="button"
@@ -2892,7 +2902,7 @@ export function TestSimulationWorkspaceView() {
               </section>
             </div>
 
-            {/* Right Test Order Ticket (Desktop lg+ OR Foldable Unfolded 2-Pane Split) */}
+            {/* Right Test Order Ticket & 🤖 AI İşlem Control Dock (Desktop lg+ OR Foldable Unfolded 2-Pane Split) */}
             {(isFoldableUnfolded ? foldableSplitOpen : true) && (
               <aside
                 data-testid="test-order-ticket-aside"
@@ -2902,14 +2912,44 @@ export function TestSimulationWorkspaceView() {
                     : "hidden lg:flex w-[346px]"
                 } shrink-0 bg-[#0B0F17] border-l border-[#1E2636] flex-col min-h-0`}
               >
-                <div className="h-10 px-3 border-b border-[#1E2636] bg-[#090D14] flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#38BDF8] inline-flex items-center gap-1.5">
+                <div className="h-10 px-2 border-b border-[#1E2636] bg-[#090D14] grid grid-cols-2 gap-1 items-center shrink-0">
+                  <button
+                    type="button"
+                    data-testid="test-right-tab-manual"
+                    onClick={() => setRightDockMode("manual")}
+                    className={`h-7 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                      rightDockMode === "manual"
+                        ? "bg-[#151C28] border border-[#38BDF8]/60 text-[#38BDF8]"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
                     <FlaskConical className="w-3.5 h-3.5" />
-                    <span>Canlı Parite Test Emri ({selectedSymbol})</span>
-                  </span>
-                  <span className="text-[10px] font-mono text-gold">{levBadgeStr}</span>
+                    <span>Manuel Emir ({levBadgeStr})</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="test-right-tab-ai-autopilot"
+                    onClick={() => setRightDockMode("autopilot")}
+                    className={`h-7 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+                      rightDockMode === "autopilot"
+                        ? "bg-emerald-500/20 border border-emerald-400/65 text-emerald-300"
+                        : "text-[#38BDF8] hover:text-emerald-300"
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>🤖 AI İşlem</span>
+                  </button>
                 </div>
-                {renderOrderTicketContent()}
+                {rightDockMode === "autopilot" ? (
+                  <AIAutopilotDock
+                    scope="TEST"
+                    symbol={selectedSymbol}
+                    timeframe={timeframe}
+                    onToast={flashToast}
+                  />
+                ) : (
+                  renderOrderTicketContent()
+                )}
               </aside>
             )}
           </main>
@@ -2952,14 +2992,18 @@ export function TestSimulationWorkspaceView() {
 
               <button
                 type="button"
-                onClick={() => setMobileTicketOpen(true)}
-                className="h-11 rounded-xl bg-[#111824] border border-[#38BDF8]/50 text-[#38BDF8] flex flex-col items-center justify-center leading-tight"
+                data-testid="test-thumb-ai-autopilot-btn"
+                onClick={() => {
+                  setRightDockMode("autopilot");
+                  setMobileTicketOpen(true);
+                }}
+                className="h-11 rounded-xl bg-emerald-500/15 border border-emerald-400/55 text-emerald-300 flex flex-col items-center justify-center leading-tight"
               >
-                <span className="text-[11px] font-semibold inline-flex items-center gap-1">
-                  <Target className="w-3 h-3" />
-                  <span>{isLotMode ? "Bakiye/Lot" : "Tutar/Bakiye"}</span>
+                <span className="text-[11px] font-bold inline-flex items-center gap-1">
+                  <Bot className="w-3.5 h-3.5" />
+                  <span>🤖 AI İşlem</span>
                 </span>
-                <span className="text-[9.5px] font-mono text-ink">${liveEquityUsd.toFixed(0)}</span>
+                <span className="text-[9.5px] font-mono text-ink">${liveEquityUsd.toFixed(0)} Kasa</span>
               </button>
 
               <button
@@ -2989,10 +3033,27 @@ export function TestSimulationWorkspaceView() {
                 className="w-full max-h-[86dvh] rounded-t-2xl bg-[#0B0F17] border-t border-[#253044] pb-[var(--qe-safe-bottom)] flex flex-col shadow-2xl"
               >
                 <div className="w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
-                <div className="h-10 px-4 border-b border-[#1E2636] flex items-center justify-between shrink-0">
-                  <span className="text-xs font-semibold text-[#38BDF8]">
-                    🧪 Canlı Test Emri &amp; $100 Cüzdan ({selectedSymbol})
-                  </span>
+                <div className="h-10 px-3 border-b border-[#1E2636] flex items-center justify-between gap-2 shrink-0">
+                  <div className="inline-flex rounded-lg bg-[#080B0F] border border-[#1E2636] p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setRightDockMode("manual")}
+                      className={`h-7 px-2.5 rounded-md ${
+                        rightDockMode === "manual" ? "bg-[#151C28] text-[#38BDF8]" : "text-muted"
+                      }`}
+                    >
+                      ⚡ Manuel Emir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightDockMode("autopilot")}
+                      className={`h-7 px-2.5 rounded-md font-bold ${
+                        rightDockMode === "autopilot" ? "bg-emerald-500/20 text-emerald-300" : "text-[#38BDF8]"
+                      }`}
+                    >
+                      🤖 AI İşlem
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setMobileTicketOpen(false)}
@@ -3001,7 +3062,16 @@ export function TestSimulationWorkspaceView() {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                {renderOrderTicketContent()}
+                {rightDockMode === "autopilot" ? (
+                  <AIAutopilotDock
+                    scope="TEST"
+                    symbol={selectedSymbol}
+                    timeframe={timeframe}
+                    onToast={flashToast}
+                  />
+                ) : (
+                  renderOrderTicketContent()
+                )}
               </div>
             </div>
           )}

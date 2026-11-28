@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { motion } from "framer-motion";
 import { Crown, Play, Send, ShieldAlert, Volume2, VolumeX } from "lucide-react";
 import { AiInstantExecutionBlock } from "@/components/AiInstantExecutionBlock";
+import { AIAutopilotDock } from "@/components/autopilot/AIAutopilotDock";
 import { LeverageBadge, LeverageSelector } from "@/components/LeverageBadge";
 import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
@@ -117,12 +118,21 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
   const [proBudgetUsd, setProBudgetUsd] = useState<number>(execution?.balance?.equity ?? 100);
 
   const [mounted, setMounted] = useState(false);
+  const [rightDockMode, setRightDockMode] = useState<"manual" | "autopilot">("manual");
   const [nowMs, setNowMs] = useState<number>(0);
   useEffect(() => {
     setMounted(true);
     setNowMs(Date.now());
     const t = setInterval(() => setNowMs(Date.now()), 500);
-    return () => clearInterval(t);
+    const onOpenAp = (ev: Event) => {
+      const sc = (ev as CustomEvent<{ scope?: string }>).detail?.scope;
+      if (!sc || sc === "PRO") setRightDockMode("autopilot");
+    };
+    window.addEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("qe:open-ai-autopilot-tab", onOpenAp);
+    };
   }, []);
 
   const isTr = locale === "tr";
@@ -220,6 +230,47 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
 
   return (
     <aside className={`bg-panel border-l border-hairline flex flex-col shrink-0 min-h-0 ${className}`}>
+      {/* Right Sidebar Primary Mode Switcher: Sinyal & Manuel vs 🤖 AI İşlem */}
+      <div className="h-9 px-2 bg-[#090D14] border-b border-hairline grid grid-cols-2 gap-1 items-center shrink-0">
+        <button
+          type="button"
+          data-testid="pro-right-tab-manual"
+          onClick={() => setRightDockMode("manual")}
+          className={`h-7 rounded-md text-[11px] font-semibold transition-colors ${
+            rightDockMode === "manual"
+              ? "bg-[#151C28] border border-gold/55 text-gold"
+              : "text-muted hover:text-ink"
+          }`}
+        >
+          🎯 Sinyal &amp; Emir
+        </button>
+        <button
+          type="button"
+          data-testid="pro-right-tab-ai-autopilot"
+          onClick={() => setRightDockMode("autopilot")}
+          className={`h-7 rounded-md text-[11px] font-bold transition-colors ${
+            rightDockMode === "autopilot"
+              ? "bg-emerald-500/20 border border-emerald-400/65 text-emerald-300"
+              : "text-[#38BDF8] hover:text-emerald-300"
+          }`}
+        >
+          🤖 AI İşlem
+        </button>
+      </div>
+
+      {rightDockMode === "autopilot" ? (
+        <AIAutopilotDock
+          scope="PRO"
+          symbol={activeSym}
+          timeframe={analysis?.timeframe ?? "15m"}
+          onConnectBroker={() => {
+            setCompactDrawer("none");
+            setActiveTab("execution");
+          }}
+          onToast={(msg, tone) => useTerminalStore.getState().showToast(msg, tone === "err" ? "err" : "ok")}
+        />
+      ) : (
+        <>
       {/* 4-Pillar Confluence Section */}
       <div className="p-3 border-b border-hairline space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -722,6 +773,8 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
           })
         )}
       </div>
+        </>
+      )}
     </aside>
   );
 }

@@ -26,9 +26,11 @@ import {
   Zap,
 } from "lucide-react";
 import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
+import { AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { SizeDisplayToggle } from "@/components/MT5LotPicker";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
+import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import type { PersonalConfig } from "@/lib/personalApi";
 
 const TF_OPTIONS = [
@@ -323,6 +325,16 @@ export function PersonalTopBar({
               <span>🛑 ACİL DURDUR</span>
             </span>
           )}
+          <AIAutopilotMasterButton
+            scope="PERSONAL"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            compact
+            onOpenDock={() => {
+              if (!foldableSplitOpen) onToggleFoldableSplit?.();
+              openRightSideAiAutopilotTab("PERSONAL");
+            }}
+          />
           <button
             type="button"
             data-testid="ozel-live-balance-badge"
@@ -529,6 +541,19 @@ export function PersonalTopBar({
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden xl:inline">Uzman</span>
           </button>
+
+          <AIAutopilotMasterButton
+            scope="PERSONAL"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            compact
+            onOpenDock={() => {
+              if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                onToggleMobileAction();
+              }
+              openRightSideAiAutopilotTab("PERSONAL");
+            }}
+          />
 
           <button
             type="button"
