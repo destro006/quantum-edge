@@ -142,14 +142,14 @@ def check_safety_spotlight_gate(prompt: str, workspace: str = "PRO", active_symb
     ws = "PERSONAL" if ws_up == "PERSONAL" else ("TEST" if ws_up == "TEST" else "PRO")
     broker_ws = "PERSONAL" if ws == "PERSONAL" else "PRO"
 
-    # 1A. AI / LLM Runtime Keys (`Groq`, `Gemini`, `Yapay Zeka API Anahtarı`)
+    # 1A. AI / LLM Runtime Keys (`Groq`, `Gemini`, `xAI Grok`, `Yapay Zeka API Anahtarı`)
     if (
-        any(k in norm for k in ("groq", "gemini", "llm key", "llm anahtar", "yapay zeka anahtar", "yapay zeka api"))
+        any(k in norm for k in ("groq", "gemini", "grok", "xai", "llm key", "llm anahtar", "yapay zeka anahtar", "yapay zeka api", "twitter api", "x api"))
         and any(w in norm for w in ("key", "anahtar", "api", "bagla", "ekle", "gir", "nere", "nasil", "ayar"))
     ):
         return build_spotlight_directive(
             "runtime-keys-panel",
-            "Groq ve Gemini yapay zeka API anahtar panelini sizin için açtım ve işaretledim. Anahtarınızı buradan güvenle kaydedebilirsiniz.",
+            "Groq, Google Gemini ve opsiyonel xAI Grok / X takip listesi panelini sizin için açtım ve işaretledim. Anahtarınızı buradan güvenle kaydedebilirsiniz.",
             workspace="PRO",
         )
 
@@ -402,9 +402,35 @@ def detect_qna_query(prompt: str, active_symbol: str = "XAUUSD", active_timefram
             "timeframe": active_timeframe,
         }
 
-    # 3C. Pair / Market Intelligence ("Altın ne durumda?", "BTC nasıl görünüyor?", "Şu an girilir mi?")
+    # 3B-bis. Live X (Twitter), Breaking Macro News & Why-Moving Causality Q&A
     syms = extract_all_symbols(prompt)
     tf = extract_timeframe_token(prompt) or active_timeframe
+    news_qna_phrases = (
+        "tweet",
+        "twit",
+        "x te ne",
+        "x akisi",
+        "son dakika",
+        "haber",
+        "makro",
+        "neden dusuyor",
+        "neden yukseliyor",
+        "niye dusuyor",
+        "niye yukseliyor",
+        "sok dalga",
+        "fiyatlandi mi",
+        "fed ne",
+        "powell ne",
+        "ekonomik takvim",
+    )
+    if any(p in norm for p in news_qna_phrases) and not re.search(r"\b(?:sekme\w*|ekran\w*)\s+(?:ac|gec)\b", norm):
+        return {
+            "qna_kind": "NEWS_INTEL",
+            "symbol": syms[0] if syms else active_symbol,
+            "timeframe": tf,
+        }
+
+    # 3C. Pair / Market Intelligence ("Altın ne durumda?", "BTC nasıl görünüyor?", "Şu an girilir mi?")
     pair_qna_phrases = (
         "ne durumda",
         "durumu ne",
@@ -1050,7 +1076,7 @@ class SpecialistNLUEngine:
             "Kurallar:\n"
             "1. Borsa/API bağlama, şifre, WhatsApp QR, yedek, rapor, APK, bildirim sıklığı, acil durdur sorularında intent='SPOTLIGHT' ve spotlight_target şu listeden biri olsun: "
             f"[{ui_target_keys}].\n"
-            "2. Parite/fiyat/sinyal/bakiye sorularında intent='QNA' ve qna_kind='PAIR_STATUS'|'PORTFOLIO_STATUS'|'BEST_SIGNALS' döndür.\n"
+            "2. Parite/fiyat/sinyal/bakiye/haber/tweet sorularında intent='QNA' ve qna_kind='PAIR_STATUS'|'PORTFOLIO_STATUS'|'BEST_SIGNALS'|'NEWS_INTEL' döndür.\n"
             "3. Doğrudan işlem/görünüm emirlerinde intent='EXECUTE' ve steps dizisini doldur:\n"
             '- {"action":"switch_chart_view","workspace":"PRO"|"PERSONAL"|"TEST","symbol":"XAUUSD","timeframe":"5m"}\n'
             '- {"action":"set_lot_and_size_view","size_mode":"LOT"|"USD"|"AUTO","lot_size":0.02,"symbol":"XAUUSD"}\n'

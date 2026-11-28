@@ -168,6 +168,16 @@ export default function HomePage() {
             setVeteranState(msg.data);
           } else if (msg.type === "brain_update") {
             setBrainState(msg.data);
+          } else if (msg.type === "news_item" && msg.data?.id) {
+            const curNews = useTerminalStore.getState().news;
+            if (!curNews.some((n) => n.id === msg.data.id)) {
+              useTerminalStore.setState({ news: [msg.data, ...curNews].slice(0, 60) });
+            }
+          } else if (msg.type === "news_shockwave" && msg.data?.title) {
+            const stNow = useTerminalStore.getState();
+            if (Array.isArray(msg.data.assets) && msg.data.assets.includes(stNow.selectedSymbol)) {
+              stNow.showToast(`🚨 Son Dakika 𝕏/Makro Şoku (${stNow.selectedSymbol}): ${msg.data.title}`, "err");
+            }
           } else if (msg.type === "signal_alert") {
             if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
             alertRefreshTimer = setTimeout(() => {

@@ -415,6 +415,10 @@ export function PersonalActionDock({
         costErosionPct: ai?.cost_erosion_pct ?? null,
         liveRsi: liveAiView?.liveRsi ?? signalData?.overlays?.latest_rsi ?? null,
         trendBias: signalData?.overlays?.latest_trend ?? null,
+        pricedIn: Boolean(ai?.priced_in),
+        pricedInNoteTr: ai?.priced_in_note_tr,
+        shockwaveActive: Boolean(ai?.shockwave_active),
+        shockwaveNoteTr: ai?.shockwave_note_tr,
       }),
     [
       symbol,
@@ -871,6 +875,59 @@ export function PersonalActionDock({
                     ))}
                   </div>
 
+                  {/* Live 𝕏 / Haber Özeti Micro-Strip */}
+                  {(liveAiView.news_catalyst ||
+                    liveAiView.causal_chain_tr ||
+                    liveAiView.shockwave_active ||
+                    liveAiView.priced_in) && (
+                    <div
+                      data-testid="ai-news-catalyst-strip"
+                      className={`p-2 rounded-lg border space-y-1 text-[10px] leading-snug ${
+                        liveAiView.shockwave_active
+                          ? "bg-short/10 border-short/45"
+                          : liveAiView.priced_in
+                            ? "bg-amber-500/10 border-amber-400/45"
+                            : "bg-[#080C14] border-[#1D283A]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[#38BDF8]">
+                          <span>
+                            {liveAiView.news_catalyst?.source_type === "X_TWEET"
+                              ? "𝕏 Canlı Tweet"
+                              : "𝕏 / Makro Özeti"}
+                          </span>
+                          {liveAiView.news_catalyst && (
+                            <span className="text-muted font-normal">
+                              · {liveAiView.news_catalyst.source_handle || liveAiView.news_catalyst.source_name} (🎯 %
+                              {liveAiView.news_catalyst.reliability_pct})
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {liveAiView.shockwave_active && (
+                            <span className="px-1.5 py-0.2 rounded bg-short/20 border border-short/45 text-[9px] font-mono font-bold text-short">
+                              🚨 Şok Dalga
+                            </span>
+                          )}
+                          {liveAiView.priced_in && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/45 text-[9px] font-mono font-bold text-amber-300">
+                              ⚠️ Fiyatlandı
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {liveAiView.news_catalyst?.title_tr && (
+                        <div className="text-ink font-medium">{liveAiView.news_catalyst.title_tr}</div>
+                      )}
+                      {(liveAiView.causal_chain_tr || liveAiView.news_catalyst?.causal_chain_tr) && (
+                        <div className="text-muted">
+                          🧭 {liveAiView.causal_chain_tr || liveAiView.news_catalyst?.causal_chain_tr}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Plain-Turkish Explanation + Actionable Local S/R with Live Distance */}
                   <div className="p-2.5 rounded-lg bg-[#080B0F] border border-[#1A2230] space-y-1">
                     <div className="text-[11px] font-semibold text-gold">{liveAiView.headline_tr}</div>
@@ -907,6 +964,10 @@ export function PersonalActionDock({
                     aiSl={liveAiView.recommended_sl}
                     aiTp1={liveAiView.recommended_tp1}
                     aiTp2={liveAiView.recommended_tp2}
+                    pricedIn={Boolean(liveAiView.priced_in)}
+                    pricedInNoteTr={liveAiView.priced_in_note_tr}
+                    shockwaveActive={Boolean(liveAiView.shockwave_active)}
+                    shockwaveNoteTr={liveAiView.shockwave_note_tr}
                     askPrice={ask ?? basePrice}
                     bidPrice={bid ?? basePrice}
                     midPrice={basePrice}

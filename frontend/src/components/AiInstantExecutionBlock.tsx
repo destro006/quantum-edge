@@ -130,6 +130,10 @@ export function AiInstantExecutionBlock({
   riskSpreadScore,
   costErosionPct,
   liveRsi,
+  pricedIn,
+  pricedInNoteTr,
+  shockwaveActive,
+  shockwaveNoteTr,
   ordering = false,
   onLotChange,
   onTradeAmountUsdChange,
@@ -163,6 +167,10 @@ export function AiInstantExecutionBlock({
   riskSpreadScore?: number | null;
   costErosionPct?: number | null;
   liveRsi?: number | null;
+  pricedIn?: boolean;
+  pricedInNoteTr?: string;
+  shockwaveActive?: boolean;
+  shockwaveNoteTr?: string;
   ordering?: boolean;
   onLotChange: (nextLot: number) => void;
   onTradeAmountUsdChange?: (nextUsd: number) => void;
@@ -318,6 +326,10 @@ export function AiInstantExecutionBlock({
         riskSpreadScore: riskSpreadScore ?? null,
         costErosionPct: costErosionPct ?? null,
         liveRsi: liveRsi ?? null,
+        pricedIn: Boolean(pricedIn),
+        pricedInNoteTr,
+        shockwaveActive: Boolean(shockwaveActive),
+        shockwaveNoteTr,
       }),
     [
       activeLevels.entry,
@@ -331,21 +343,27 @@ export function AiInstantExecutionBlock({
       liveRsi,
       mt5MarginLeverage,
       previewSide,
+      pricedIn,
+      pricedInNoteTr,
       riskSpreadScore,
       safeBalance,
+      shockwaveActive,
+      shockwaveNoteTr,
       symbol,
       usedMarginUsd,
       verdict,
     ]
   );
 
-  // Surface critical margin/liquidation/R:R danger + 1-tap safe lot right above buttons
+  // Surface critical margin/liquidation/R:R/shockwave danger + 1-tap safe lot right above buttons
   const criticalWarning = useMemo(() => {
     const crit = warnings.find(
       (w) =>
         w.severity === "critical" ||
         w.id === "OVERSIZED_LOT" ||
-        w.id === "POOR_RR_OR_SPREAD"
+        w.id === "POOR_RR_OR_SPREAD" ||
+        w.id === "NEWS_SHOCKWAVE" ||
+        w.id === "NEWS_PRICED_IN"
     );
     if (crit) return crit;
     if (freeMarginUsd > 0 && liveMetrics.marginUsedUsd > freeMarginUsd * 0.95) {

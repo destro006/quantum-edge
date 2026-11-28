@@ -1105,6 +1105,7 @@ def _build_personal_ai_insight(
     ai_sentiment: float = 0.0,
     ai_provider: str = "—",
     news_guard_active: bool = False,
+    news_intel: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build honest local 4-Pillar (40/25/20/15) Turkish AI Decision & Level Recommendation when toggled ON."""
     latest_setup = overlays.get("latest_setup")
@@ -1328,6 +1329,13 @@ def _build_personal_ai_insight(
         "recommended_tp2": tp2,
         "rr_ratio": rr,
         "cost_erosion_pct": cost_erosion_pct,
+        "news_catalyst": (news_intel or {}).get("top_catalyst"),
+        "causal_chain_tr": str((news_intel or {}).get("causal_chain_tr") or ""),
+        "priced_in": bool((news_intel or {}).get("priced_in", False)),
+        "priced_in_note_tr": str((news_intel or {}).get("priced_in_note_tr") or ""),
+        "shockwave_active": bool((news_intel or {}).get("shockwave_active", False)),
+        "shockwave_direction": str((news_intel or {}).get("shockwave_direction") or "NEUTRAL"),
+        "shockwave_note_tr": str((news_intel or {}).get("shockwave_note_tr") or ""),
     }
 
 
@@ -1821,16 +1829,26 @@ class PersonalWorkspaceService:
         want_ai = bool(cfg.get("ai_support_enabled", False) or ai_sig_mode) if include_ai is None else bool(include_ai)
         ai_insight = None
         if want_ai:
-            ai_sent, _, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+            from app.news.service import news_intel_service
+
+            style_for_news = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
+            pair_news_intel = await news_intel_service.get_pair_intelligence(
+                spec.symbol,
+                style=style_for_news,
+                live_price=tick.price if tick else None,
+                atr_val=float(overlays.get("latest_atr") or 0.0) or None,
+                rsi_val=float(overlays.get("latest_rsi") or 50.0),
+            )
             ai_insight = _build_personal_ai_insight(
                 spec=spec,
                 tick=tick,
                 bars=bars,
                 overlays=overlays,
                 strategy_params=cfg.get("strategy_params") or default_strategy_params(),
-                ai_sentiment=ai_sent,
-                ai_provider=ai_provider,
-                news_guard_active=news_guard_active,
+                ai_sentiment=float(pair_news_intel["sentiment"]),
+                ai_provider=str(pair_news_intel["provider"]),
+                news_guard_active=bool(pair_news_intel["news_guard_active"]),
+                news_intel=pair_news_intel,
             )
 
         from app.brain.meta_learner import brain_service

@@ -188,6 +188,10 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             aiConfidencePct: sig.confidence,
             riskSpreadScore: sig.pillars?.rr_spread_score ?? null,
             costErosionPct: sig.cost_to_tp1_pct ?? null,
+            pricedIn: Boolean(sig.priced_in_warning),
+            pricedInNoteTr: sig.priced_in_note_tr,
+            shockwaveActive: Boolean(sig.shockwave_active),
+            shockwaveNoteTr: sig.shockwave_note_tr,
           });
     return { liveEntry, liveSl, liveTp1, liveTp2, metrics, warnings };
   }, [sig, liveTk, activeLot, activeTradeUsd, isLotMode, simEquity, usedMarginTotal, numCryptoLev, mt5Lev]);
@@ -353,6 +357,43 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
 
+            {(sig.top_news_catalyst_tr || sig.causal_chain_tr || sig.shockwave_active || sig.priced_in_warning) && (
+              <div
+                data-testid="pro-news-catalyst-strip"
+                className={`p-2 rounded-lg border space-y-1 text-[10.5px] leading-snug ${
+                  sig.shockwave_active
+                    ? "bg-short/10 border-short/45"
+                    : sig.priced_in_warning
+                      ? "bg-amber-500/10 border-amber-400/45"
+                      : "bg-[#0B111B] border-[#1E2A3D]"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1 font-mono font-bold text-[#38BDF8]">
+                    <span>𝕏 / Haber Özeti</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {sig.shockwave_active && (
+                      <span className="px-1.5 py-0.2 rounded bg-short/20 border border-short/45 text-[9.5px] font-mono font-bold text-short">
+                        🚨 Şok Dalga
+                      </span>
+                    )}
+                    {sig.priced_in_warning && (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/45 text-[9.5px] font-mono font-bold text-amber-300">
+                        ⚠️ Fiyatlandı
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {sig.top_news_catalyst_tr && (
+                  <div className="text-ink font-medium">{sig.top_news_catalyst_tr}</div>
+                )}
+                {sig.causal_chain_tr && (
+                  <div className="text-muted text-[10px]">🧭 {sig.causal_chain_tr}</div>
+                )}
+              </div>
+            )}
+
             {/* 1-Tap Instant AI-Level Execution Block inside Pro Confluence Card */}
             <AiInstantExecutionBlock
               workspace="PRO"
@@ -377,6 +418,10 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               mt5MarginLeverage={mt5Lev}
               riskSpreadScore={sig.pillars?.rr_spread_score ?? null}
               costErosionPct={sig.cost_to_tp1_pct ?? null}
+              pricedIn={Boolean(sig.priced_in_warning)}
+              pricedInNoteTr={sig.priced_in_note_tr}
+              shockwaveActive={Boolean(sig.shockwave_active)}
+              shockwaveNoteTr={sig.shockwave_note_tr}
               onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
               onTradeAmountUsdChange={(nextUsd) => setSelectedUsd(sig.symbol, nextUsd)}
               onBudgetChange={(nextBal) => setProBudgetUsd(nextBal)}

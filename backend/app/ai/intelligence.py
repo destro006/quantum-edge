@@ -161,101 +161,30 @@ class AIIntelligenceService:
         return None
 
     async def refresh_news(self) -> list[NewsItem]:
+        from app.news.service import news_intel_service
+
         self._refresh_attempted = True
-        raw_items = await fetch_raw_headlines(limit=24)
-        provider = "Local-FinLexicon"
-        llm_scores: dict[str, tuple[float, str]] = {}
-
-        if settings.groq_api_key or settings.gemini_api_key:
-            lines = "\n".join(f"{it['id']}: {it['title']}" for it in raw_items[:8])
-            prompt = (
-                "Score each financial headline sentiment from -1.0 (very bearish) to +1.0 (very bullish) "
-                "and give a <=10 word macro takeaway. Return ONLY valid JSON array of "
-                'objects: [{"id":"...","score":0.4,"summary":"..."}].\n' + lines
-            )
-            raw_reply = await self._call_groq(prompt, max_tokens=450)
-            if raw_reply:
-                provider = f"Groq ({settings.groq_model})"
-            else:
-                raw_reply = await self._call_gemini(prompt)
-                if raw_reply:
-                    provider = f"Gemini ({settings.gemini_model})"
-
-            if raw_reply:
-                match = re.search(r"\[.*\]", raw_reply, re.DOTALL)
-                if match:
-                    try:
-                        parsed = json.loads(match.group(0))
-                        for row in parsed:
-                            llm_scores[str(row["id"])] = (
-                                max(-1.0, min(1.0, float(row.get("score", 0.0)))),
-                                str(row.get("summary", ""))[:120],
-                            )
-                    except Exception:
-                        pass
-
-        items: list[NewsItem] = []
-        for raw in raw_items:
-            if raw["id"] in llm_scores:
-                s_val, s_text = llm_scores[raw["id"]]
-                item_provider = provider
-            else:
-                s_val, s_text = local_finlexicon_score(raw["title"])
-                item_provider = "Local-FinLexicon"
-            items.append(
-                NewsItem(
-                    id=raw["id"],
-                    title=raw["title"],
-                    source=raw["source"],
-                    published_at=raw["published_at"],
-                    assets=raw["assets"],
-                    sentiment_score=s_val,
-                    impact=raw["impact"],
-                    ai_summary=s_text,
-                    provider=item_provider,
-                )
-            )
+        items = await news_intel_service.refresh_all()
         self._cached_news = items
         return items
 
     async def get_news(self) -> list[NewsItem]:
-        # Only the first call fetches inline; afterwards the 60s background loop keeps the cache fresh
-        if not getattr(self, "_refresh_attempted", False):
-            return await self.refresh_news()
-        return self._cached_news
+        from app.news.service import news_intel_service
 
-    async def get_asset_sentiment(self, symbol: str) -> tuple[float, str, str, bool]:
-        news = await self.get_news()
-        calendar = get_economic_calendar()
-        news_guard_active = any(ev.guard_active for ev in calendar)
+        items = await news_intel_service.get_news_items()
+        self._cached_news = items
+        return items
 
-        relevant = [n for n in news if symbol in n.assets]
-        if not relevant:
-            summary = (
-                "HIGH-IMPACT RED-FOLDER NEWS <15m (News Guard Active)"
-                if news_guard_active
-                else "Nötr (Veri Yok · 50)"
-            )
-            return 0.0, summary, "—", news_guard_active
+    async def get_asset_sentiment(self, symbol: str, style: str = "INTRADAY") -> tuple[float, str, str, bool]:
+        from app.news.service import news_intel_service
 
-        avg_score = round(sum(n.sentiment_score for n in relevant) / len(relevant), 2)
-        top = relevant[0]
-        provider = top.provider
-
-        if news_guard_active:
-            summary = "Yüksek Etkili Haber Kalkanı Aktif (<15dk)"
-        else:
-            tone_tr = "Yükseliş" if avg_score >= 0.1 else ("Düşüş" if avg_score <= -0.1 else "Nötr")
-            base_sum = top.ai_summary.strip().rstrip(".")
-            low_sum = base_sum.lower()
-            if "neutral macro flow" in low_sum or ("red-folder" in low_sum and avg_score > -0.1 and avg_score < 0.1):
-                summary = "Nötr — Kritik Haber Çakışması Yok (50)"
-            elif symbol in ("XAUUSD", "XAGUSD") and "red-folder" not in low_sum and "haber" not in low_sum:
-                summary = f"{base_sum} — Kritik Haber Çakışması Yok ({tone_tr})"
-            else:
-                summary = f"{base_sum} ({tone_tr})"
-
-        return avg_score, summary, provider, news_guard_active
+        intel = await news_intel_service.get_pair_intelligence(symbol, style=style)
+        return (
+            float(intel["sentiment"]),
+            str(intel["summary_tr"]),
+            str(intel["provider"]),
+            bool(intel["news_guard_active"]),
+        )
 
     async def generate_pair_brief(
         self,

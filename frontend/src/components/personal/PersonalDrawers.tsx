@@ -311,6 +311,17 @@ export function PersonalDrawers({
                       bestPrice: t.best_price,
                       breakevenArmed: t.breakeven_armed,
                       liveTrendOrSignalDir: liveDir,
+                      shockwaveActive: Boolean(
+                        t.symbol === signalData?.symbol && signalData?.ai_insight?.shockwave_active
+                      ),
+                      shockwaveDirection:
+                        t.symbol === signalData?.symbol
+                          ? signalData?.ai_insight?.shockwave_direction ?? null
+                          : null,
+                      shockwaveNoteTr:
+                        t.symbol === signalData?.symbol
+                          ? signalData?.ai_insight?.shockwave_note_tr
+                          : undefined,
                     });
                     const sizeText = formatSizeByDisplayMode(
                       t.symbol,

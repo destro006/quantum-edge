@@ -683,6 +683,10 @@ export function TestSimulationWorkspaceView() {
         costErosionPct: ai?.cost_erosion_pct ?? null,
         liveRsi: signalData?.overlays?.latest_rsi ?? null,
         trendBias: signalData?.overlays?.latest_trend ?? null,
+        pricedIn: Boolean(ai?.priced_in),
+        pricedInNoteTr: ai?.priced_in_note_tr,
+        shockwaveActive: Boolean(ai?.shockwave_active),
+        shockwaveNoteTr: ai?.shockwave_note_tr,
       }),
     [
       activeSide,
@@ -1536,6 +1540,49 @@ export function TestSimulationWorkspaceView() {
           </div>
           <p className="text-[10.5px] text-muted leading-relaxed">{ai.headline_tr}</p>
 
+          {(ai.news_catalyst || ai.causal_chain_tr || ai.shockwave_active || ai.priced_in) && (
+            <div
+              data-testid="test-news-catalyst-strip"
+              className={`p-2 rounded-lg border space-y-1 text-[10px] leading-snug ${
+                ai.shockwave_active
+                  ? "bg-short/10 border-short/45"
+                  : ai.priced_in
+                    ? "bg-amber-500/10 border-amber-400/45"
+                    : "bg-[#080C14] border-[#1D283A]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="inline-flex items-center gap-1 font-mono font-bold text-[#38BDF8]">
+                  <span>{ai.news_catalyst?.source_type === "X_TWEET" ? "𝕏 Canlı Tweet" : "𝕏 / Makro Özeti"}</span>
+                  {ai.news_catalyst && (
+                    <span className="text-muted font-normal">
+                      · {ai.news_catalyst.source_handle || ai.news_catalyst.source_name} (🎯 %
+                      {ai.news_catalyst.reliability_pct})
+                    </span>
+                  )}
+                </span>
+                <div className="flex items-center gap-1">
+                  {ai.shockwave_active && (
+                    <span className="px-1.5 py-0.2 rounded bg-short/20 border border-short/45 text-[9px] font-mono font-bold text-short">
+                      🚨 Şok Dalga
+                    </span>
+                  )}
+                  {ai.priced_in && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/45 text-[9px] font-mono font-bold text-amber-300">
+                      ⚠️ Fiyatlandı
+                    </span>
+                  )}
+                </div>
+              </div>
+              {ai.news_catalyst?.title_tr && (
+                <div className="text-ink font-medium">{ai.news_catalyst.title_tr}</div>
+              )}
+              {(ai.causal_chain_tr || ai.news_catalyst?.causal_chain_tr) && (
+                <div className="text-muted">🧭 {ai.causal_chain_tr || ai.news_catalyst?.causal_chain_tr}</div>
+              )}
+            </div>
+          )}
+
           <AiInstantExecutionBlock
             workspace="TEST"
             symbol={selectedSymbol}
@@ -1547,6 +1594,10 @@ export function TestSimulationWorkspaceView() {
             aiSl={ai.recommended_sl}
             aiTp1={ai.recommended_tp1}
             aiTp2={ai.recommended_tp2}
+            pricedIn={Boolean(ai.priced_in)}
+            pricedInNoteTr={ai.priced_in_note_tr}
+            shockwaveActive={Boolean(ai.shockwave_active)}
+            shockwaveNoteTr={ai.shockwave_note_tr}
             askPrice={curAsk}
             bidPrice={curBid}
             midPrice={curPrice}
@@ -1610,6 +1661,9 @@ export function TestSimulationWorkspaceView() {
               breakevenArmed: t.breakeven_armed,
               liveTrendOrSignalDir:
                 t.symbol === selectedSymbol ? ai?.bias ?? signalData?.overlays?.latest_trend ?? null : null,
+              shockwaveActive: Boolean(t.symbol === selectedSymbol && ai?.shockwave_active),
+              shockwaveDirection: t.symbol === selectedSymbol ? ai?.shockwave_direction ?? null : null,
+              shockwaveNoteTr: t.symbol === selectedSymbol ? ai?.shockwave_note_tr : undefined,
             });
             const sizeText = formatSizeByDisplayMode(
               t.symbol,

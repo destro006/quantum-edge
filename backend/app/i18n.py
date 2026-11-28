@@ -185,8 +185,15 @@ def localize_alpha_response(snap: AlphaScannerResponse, locale: str = "tr") -> A
 
 def localize_news_item(item: NewsItem, locale: str = "tr") -> NewsItem:
     if locale == "en":
+        if item.original_title:
+            return item.model_copy(update={"title": item.original_title})
         return item
-    return item.model_copy(update={"ai_summary": _translate_text_tr(item.ai_summary)})
+    updates: dict[str, Any] = {}
+    if item.title_tr:
+        updates["title"] = item.title_tr
+    if not item.causal_chain_tr:
+        updates["ai_summary"] = _translate_text_tr(item.ai_summary)
+    return item.model_copy(update=updates) if updates else item
 
 
 _ENGINE_TR: dict[str, tuple[str, str]] = {

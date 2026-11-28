@@ -668,6 +668,11 @@ export function PersonalWorkspaceView() {
         bestPrice: t.best_price,
         breakevenArmed: t.breakeven_armed,
         liveTrendOrSignalDir: liveDir,
+        shockwaveActive: Boolean(t.symbol === selectedSymbol && signalData?.ai_insight?.shockwave_active),
+        shockwaveDirection:
+          t.symbol === selectedSymbol ? signalData?.ai_insight?.shockwave_direction ?? null : null,
+        shockwaveNoteTr:
+          t.symbol === selectedSymbol ? signalData?.ai_insight?.shockwave_note_tr : undefined,
       });
       if (d.primaryBadgeTr) {
         const alertKey = `${t.id}:${d.primaryBadgeTr}`;

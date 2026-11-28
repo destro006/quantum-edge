@@ -38,7 +38,9 @@ export type AlertCooldownMinutes = 15 | 45 | 120 | -1;
 export interface MobileAppPreferences {
   notifyQualifiedSignals: boolean;
   notifyTradeEvents: boolean;
+  notifyBreakingShocks: boolean;
   ongoingStatusBar: boolean;
+  hideOngoingWhenIdle: boolean;
   alertCooldownMinutes: AlertCooldownMinutes;
   keepScreenAwake: boolean;
   hapticsEnabled: boolean;
@@ -48,7 +50,9 @@ export interface MobileAppPreferences {
 const DEFAULT_PREFS: MobileAppPreferences = {
   notifyQualifiedSignals: true,
   notifyTradeEvents: true,
+  notifyBreakingShocks: true,
   ongoingStatusBar: true,
+  hideOngoingWhenIdle: true,
   alertCooldownMinutes: 45,
   keepScreenAwake: false,
   hapticsEnabled: true,
@@ -109,6 +113,16 @@ export function MobileAppSettingsSheet() {
     setServerInput(effectiveBase);
     const loadedPrefs = loadMobileAppPrefs();
     setPrefs(loadedPrefs);
+    if (isNativeAndroidRuntime()) {
+      void fetch(`${effectiveBase}/api/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mobile_hide_idle_bar: Boolean(loadedPrefs.hideOngoingWhenIdle || !loadedPrefs.ongoingStatusBar),
+          mobile_shock_alerts: Boolean(loadedPrefs.notifyBreakingShocks),
+        }),
+      }).catch(() => {});
+    }
     try {
       setPinInput(window.localStorage.getItem(PIN_LOCK_STORAGE_KEY) || "");
     } catch {
@@ -204,7 +218,10 @@ export function MobileAppSettingsSheet() {
         // ignore
       }
       const anyBgMonitor =
-        next.notifyQualifiedSignals || next.notifyTradeEvents || next.ongoingStatusBar;
+        next.notifyQualifiedSignals ||
+        next.notifyTradeEvents ||
+        next.notifyBreakingShocks ||
+        next.ongoingStatusBar;
       try {
         const bridge = getNativeAndroidBridge();
         bridge?.setMonitoringEnabled?.(anyBgMonitor);
@@ -214,6 +231,15 @@ export function MobileAppSettingsSheet() {
       } catch {
         // ignore
       }
+      const apiBase = getSavedServerUrl() || getApiBase() || DEFAULT_PRODUCTION_BACKEND;
+      void fetch(`${apiBase}/api/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mobile_hide_idle_bar: Boolean(next.hideOngoingWhenIdle || !next.ongoingStatusBar),
+          mobile_shock_alerts: Boolean(next.notifyBreakingShocks),
+        }),
+      }).catch(() => {});
       if ("keepScreenAwake" in patch) {
         void syncWakeLock(Boolean(next.keepScreenAwake));
       }
@@ -436,9 +462,19 @@ export function MobileAppSettingsSheet() {
                   "Kâr alma, başa baş (BE) ve stop olaylarını anında bildirir.",
                 ],
                 [
+                  "notifyBreakingShocks",
+                  "🚨 Son Dakika Piyasa Şoku (𝕏 / Makro 88+)",
+                  "Doğrulanmış yüksek aciliyetli X/Makro şoklarında 60dk kilitli uyarı gönderir.",
+                ],
+                [
                   "ongoingStatusBar",
                   "Canlı K/Z Durum Çubuğu (Foreground Servis)",
                   "Android bildirim çekmecesinde açık işlem ve günlük K/Z özetini canlı tutar.",
+                ],
+                [
+                  "hideOngoingWhenIdle",
+                  "Açık İşlem Yokken Sabit Bildirimi Gizle",
+                  "Açık işleminiz yokken 'Açık: 0 · Günlük K/Z: +$0.00' sabit çubuğunu sessize alır; işlem açıldığında gösterir.",
                 ],
               ] as [keyof MobileAppPreferences, string, string][]
             ).map(([key, title, desc]) => {

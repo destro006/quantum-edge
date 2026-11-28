@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     groq_model: str = "llama-3.3-70b-versatile"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    xai_api_key: str = ""
+    custom_x_watchlist: str = "@Tier10k, @WalterBloomberg, @WatcherGuru, @federalreserve, XAUUSD, Powell, CPI"
+    mobile_hide_idle_bar: bool = False
+    mobile_shock_alerts: bool = True
 
     # Optional Real-Time Spot FX / Metals / Indices APIs (Priority 2 before keyless Swissquote Spot)
     twelvedata_api_key: str = ""

@@ -193,6 +193,25 @@ export interface PersonalAiInsight {
   recommended_tp2: number;
   rr_ratio: number;
   cost_erosion_pct: number;
+  news_catalyst?: {
+    id: string;
+    title_tr: string;
+    causal_chain_tr?: string;
+    source_name: string;
+    source_handle?: string;
+    source_type?: string;
+    urgency_score?: number;
+    sentiment?: number;
+    corroboration_count?: number;
+    reliability_pct?: number;
+    published_at?: string;
+  } | null;
+  causal_chain_tr?: string;
+  priced_in?: boolean;
+  priced_in_note_tr?: string;
+  shockwave_active?: boolean;
+  shockwave_direction?: string;
+  shockwave_note_tr?: string;
 }
 
 export interface PersonalPaperSummary {

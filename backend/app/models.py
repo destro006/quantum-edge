@@ -154,6 +154,13 @@ class SignalRecord(BaseModel):
     can_execute: bool = False
     ai_news_has_data: bool = False
     news_guard_active: bool = False
+    shockwave_active: bool = False
+    shockwave_note_tr: str = ""
+    priced_in_warning: bool = False
+    priced_in_note_tr: str = ""
+    top_news_catalyst_tr: str = ""
+    causal_chain_tr: str = ""
+    news_source_type: str = ""
     created_at: str
 
 
@@ -173,13 +180,29 @@ class PairAnalysisResponse(BaseModel):
 class NewsItem(BaseModel):
     id: str
     title: str
+    title_tr: str = ""
+    original_title: str = ""
     source: str
+    source_type: Literal["X_TWEET", "MACRO_WIRE", "EXCHANGE_ALERT", "ECONOMIC_CALENDAR"] = "MACRO_WIRE"
+    source_handle: str = ""
+    credibility_tier: str = "TIER_2_VERIFIED_DESK"
+    corroboration_count: int = 1
     published_at: str
     assets: list[str]
     sentiment_score: float  # -1.0 to +1.0
+    urgency_score: int = 50
     impact: Literal["HIGH", "MEDIUM", "LOW"]
     ai_summary: str
+    summary_tr: str = ""
+    causal_chain_tr: str = ""
+    symbol_impacts: dict[str, float] = Field(default_factory=dict)
+    priced_in: bool = False
+    priced_in_note_tr: str = ""
+    shockwave_active: bool = False
+    learned_reliability_weight: float = 1.0
+    reliability_pct: int = 78
     provider: str
+    url: str = ""
 
 
 class EconomicEvent(BaseModel):
@@ -313,6 +336,10 @@ class RuntimeSettingsUpdate(BaseModel):
     groq_model: Optional[str] = None
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
+    xai_api_key: Optional[str] = None
+    custom_x_watchlist: Optional[str] = None
+    mobile_hide_idle_bar: Optional[bool] = None
+    mobile_shock_alerts: Optional[bool] = None
     meta_wa_token: Optional[str] = None
     meta_wa_phone_id: Optional[str] = None
     ccxt_exchange: Optional[str] = None

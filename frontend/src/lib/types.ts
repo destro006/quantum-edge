@@ -198,6 +198,13 @@ export interface SignalRecord {
   can_execute?: boolean;
   ai_news_has_data?: boolean;
   news_guard_active?: boolean;
+  shockwave_active?: boolean;
+  shockwave_note_tr?: string;
+  priced_in_warning?: boolean;
+  priced_in_note_tr?: string;
+  top_news_catalyst_tr?: string;
+  causal_chain_tr?: string;
+  news_source_type?: string;
   created_at: string;
 }
 
@@ -217,13 +224,29 @@ export interface PairAnalysisResponse {
 export interface NewsItem {
   id: string;
   title: string;
+  title_tr?: string;
+  original_title?: string;
   source: string;
+  source_type?: "X_TWEET" | "MACRO_WIRE" | "EXCHANGE_ALERT" | "ECONOMIC_CALENDAR";
+  source_handle?: string;
+  credibility_tier?: string;
+  corroboration_count?: number;
   published_at: string;
   assets: string[];
   sentiment_score: number;
+  urgency_score?: number;
   impact: "HIGH" | "MEDIUM" | "LOW";
   ai_summary: string;
+  summary_tr?: string;
+  causal_chain_tr?: string;
+  symbol_impacts?: Record<string, number>;
+  priced_in?: boolean;
+  priced_in_note_tr?: string;
+  shockwave_active?: boolean;
+  learned_reliability_weight?: number;
+  reliability_pct?: number;
   provider: string;
+  url?: string;
 }
 
 export interface EconomicEvent {

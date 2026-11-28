@@ -1007,6 +1007,47 @@ class CapabilityIntrospector:
                 "smart_chips": chips,
             }
 
+        if qna_kind == "NEWS_INTEL":
+            from app.news.service import news_intel_service
+
+            pair_intel = await news_intel_service.get_pair_intelligence(spec.symbol, style="INTRADAY")
+            all_items = await news_intel_service.get_news_items(limit=20)
+            sym_items = [it for it in all_items if spec.symbol in it.assets][:3]
+            top_feed = sym_items or all_items[:3]
+
+            lines = [f"𝕏 **Canlı X (Twitter) & Küresel Makro İstihbarat Özeti ({spec.symbol}):**"]
+            if pair_intel.get("shockwave_active"):
+                lines.append(f"• {pair_intel['shockwave_note_tr']}")
+            if pair_intel.get("priced_in"):
+                lines.append(f"• {pair_intel['priced_in_note_tr']}")
+            if pair_intel.get("causal_chain_tr"):
+                lines.append(f"• **Nedensellik Zinciri:** {pair_intel['causal_chain_tr']}")
+
+            if top_feed:
+                for idx, n_it in enumerate(top_feed, start=1):
+                    src_tag = "𝕏 Tweet" if n_it.source_type == "X_TWEET" else "Makro"
+                    s_lbl = "Pozitif ↑" if n_it.sentiment_score >= 0.12 else ("Negatif ↓" if n_it.sentiment_score <= -0.12 else "Nötr")
+                    pi_tag = " · ⚠️ Fiyatlandı" if n_it.priced_in else ""
+                    lines.append(
+                        f"{idx}. **[{src_tag} · {n_it.source_handle or n_it.source} · 🎯 %{n_it.reliability_pct} İsabet]** "
+                        f"{n_it.title_tr or n_it.title} (*{s_lbl}, Aciliyet {n_it.urgency_score}/100*{pi_tag})"
+                    )
+            else:
+                lines.append("• Şu an canlı X ve makro akışta sert yönlü çelişki yaratan bir son dakika haberi bulunmuyor.")
+
+            reply_tr = "\n".join(lines)
+            chips = [
+                {"label": f"📊 {spec.symbol} Teknik & AI Analizi", "prompt": f"{spec.symbol} ne durumda?", "kind": "qna"},
+                {"label": f"📈 {spec.symbol} Grafiğine Geç", "prompt": f"{spec.symbol} {tf} grafiğine geç", "kind": "action"},
+                {"label": "🎯 En Güçlü Sinyaller", "prompt": "En güçlü sinyal hangisi?", "kind": "qna"},
+                {"label": "🛡️ Açık İşlemleri Başabaşa Çek", "prompt": "Açık işlemleri başabaşa çek", "kind": "action"},
+            ]
+            return {
+                "reply_tr": reply_tr,
+                "spoken_reply_tr": f"{spec.symbol} için canlı X ve makro akış analiz edildi.",
+                "smart_chips": chips,
+            }
+
         if qna_kind == "BEST_SIGNALS":
             snap = await compute_alpha_opportunities(trigger_auto_forward=False)
             opps = list(snap.opportunities or [])
@@ -1120,10 +1161,21 @@ class CapabilityIntrospector:
             else "Momentum henüz teyit aşamasında; sıkı SL veya Test Alanı ile izlenmesi daha güvenli."
         )
 
+        news_line_tr = ""
+        if ai_ins.get("news_catalyst"):
+            nc = ai_ins["news_catalyst"]
+            nc_tag = "𝕏" if nc.get("source_type") == "X_TWEET" else "Makro"
+            pi_str = f" · {ai_ins['priced_in_note_tr']}" if ai_ins.get("priced_in") else ""
+            news_line_tr = (
+                f"• **Canlı {nc_tag} Katalizörü ({nc.get('source_handle') or nc.get('source_name')} · 🎯 %{nc.get('reliability_pct', 78)}):** "
+                f"{nc.get('title_tr')}{pi_str}\n"
+            )
+
         reply_tr = (
             f"📊 **{spec.symbol} ({spec.display_name} · {tf.upper()}) Canlı Piyasa & AI Analizi**\n"
             f"• **Anlık Fiyat:** `{px:.{dec}f}` (24s Değişim: **{chg_24h:+.2f}%** · Spread: {spread_p:.1f}p)\n"
             f"• **Yön & Güç:** **{dir_label_tr}** · 4-Ayaklı Skor: **%{pro_score}** ({pro_dir}) · AI Güven: **%{ai_conf}**\n"
+            f"{news_line_tr}"
             f"• **Teknik Yapı:** {rsi_str}Yakın Destek: `{support_px:.{dec}f}` · Yakın Direnç: `{resist_px:.{dec}f}`\n"
             f"• **AI İşlem Seviyeleri ({eff_dir}):** Giriş `{lv['entry']:.{dec}f}` · SL `{lv['sl']:.{dec}f}` · TP1 `{lv['tp1']:.{dec}f}` · TP2 `{lv['tp2']:.{dec}f}`\n"
             f"• **Uzman Notu:** {verdict_tr}"

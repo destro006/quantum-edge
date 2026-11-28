@@ -92,6 +92,7 @@ from app.simulation.models import QuickEnterRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
 from app.veteran.service import background_veteran_loop, veteran_service
+from app.news import background_impact_learner_loop, background_x_stream_loop, news_intel_service
 
 
 @asynccontextmanager
@@ -136,6 +137,8 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(background_storage_maintenance_loop()),
         asyncio.create_task(background_personal_loop()),
         asyncio.create_task(background_test_workspace_loop()),
+        asyncio.create_task(background_x_stream_loop()),
+        asyncio.create_task(background_impact_learner_loop()),
     ]
     try:
         yield
@@ -1038,10 +1041,18 @@ async def get_runtime_settings() -> dict[str, Any]:
             settings.groq_api_key = str(persisted_llm["groq_api_key"])
         if not settings.gemini_api_key and persisted_llm.get("gemini_api_key"):
             settings.gemini_api_key = str(persisted_llm["gemini_api_key"])
+        if not settings.xai_api_key and persisted_llm.get("xai_api_key"):
+            settings.xai_api_key = str(persisted_llm["xai_api_key"])
+        if persisted_llm.get("custom_x_watchlist"):
+            settings.custom_x_watchlist = str(persisted_llm["custom_x_watchlist"])
         if persisted_llm.get("groq_model"):
             settings.groq_model = str(persisted_llm["groq_model"])
         if persisted_llm.get("gemini_model"):
             settings.gemini_model = str(persisted_llm["gemini_model"])
+        if "mobile_hide_idle_bar" in persisted_llm:
+            settings.mobile_hide_idle_bar = bool(persisted_llm["mobile_hide_idle_bar"])
+        if "mobile_shock_alerts" in persisted_llm:
+            settings.mobile_shock_alerts = bool(persisted_llm["mobile_shock_alerts"])
     return {
         "groq_api_key_set": bool(settings.groq_api_key),
         "groq_api_key_masked": _mask(settings.groq_api_key),
@@ -1049,6 +1060,12 @@ async def get_runtime_settings() -> dict[str, Any]:
         "gemini_api_key_set": bool(settings.gemini_api_key),
         "gemini_api_key_masked": _mask(settings.gemini_api_key),
         "gemini_model": settings.gemini_model,
+        "xai_api_key_set": bool(settings.xai_api_key),
+        "xai_api_key_masked": _mask(settings.xai_api_key),
+        "custom_x_watchlist": settings.custom_x_watchlist,
+        "mobile_hide_idle_bar": settings.mobile_hide_idle_bar,
+        "mobile_shock_alerts": settings.mobile_shock_alerts,
+        "x_stream_connected": bool(news_intel_service.x_ws_status.get("connected")),
         "meta_wa_phone_id": settings.meta_wa_phone_id,
         "meta_wa_token_set": bool(settings.meta_wa_token),
         "ccxt_exchange": settings.ccxt_exchange,
@@ -1067,10 +1084,20 @@ async def update_runtime_settings(body: RuntimeSettingsUpdate) -> dict[str, Any]
     for field_name, val in changes.items():
         if hasattr(settings, field_name):
             setattr(settings, field_name, val)
-    if any(k in changes for k in ("groq_api_key", "groq_model", "gemini_api_key", "gemini_model")):
+    llm_keys_tuple = (
+        "groq_api_key",
+        "groq_model",
+        "gemini_api_key",
+        "gemini_model",
+        "xai_api_key",
+        "custom_x_watchlist",
+        "mobile_hide_idle_bar",
+        "mobile_shock_alerts",
+    )
+    if any(k in changes for k in llm_keys_tuple):
         existing_llm = await get_setting("runtime_llm_keys", {})
         merged_llm = dict(existing_llm) if isinstance(existing_llm, dict) else {}
-        for k in ("groq_api_key", "groq_model", "gemini_api_key", "gemini_model"):
+        for k in llm_keys_tuple:
             if k in changes and changes[k] is not None:
                 merged_llm[k] = changes[k]
         await set_setting("runtime_llm_keys", merged_llm)
@@ -1103,6 +1130,11 @@ _active_mobile_signal_slots: dict[str, int] = {}
 _recent_cancelled_slots: dict[int, float] = {}
 
 
+MOBILE_SHOCK_COOLDOWN_SEC = 3600.0
+# symbol -> (shock_event_uid, notified_at_ts)
+_mobile_shock_notified: dict[str, tuple[str, float]] = {}
+
+
 def mobile_signal_slot_id(symbol: str) -> int:
     return 20000 + (zlib.crc32(symbol.encode("utf-8")) & 0x3FFF)
 
@@ -1111,11 +1143,16 @@ def mobile_trade_slot_id(symbol: str) -> int:
     return 40000 + (zlib.crc32(symbol.encode("utf-8")) & 0x3FFF)
 
 
+def mobile_shock_slot_id(symbol: str) -> int:
+    return 60000 + (zlib.crc32(symbol.encode("utf-8")) & 0x3FFF)
+
+
 def reset_mobile_digest_dedup_state() -> None:
     _mobile_signal_notified.clear()
     _mobile_signal_last_seen.clear()
     _active_mobile_signal_slots.clear()
     _recent_cancelled_slots.clear()
+    _mobile_shock_notified.clear()
 
 
 def resolve_mobile_wave_alert_id(
@@ -1154,9 +1191,14 @@ async def get_mobile_digest(
     last_ack_cursor: str | None = Query(None),
     client_core_v: int | None = Query(None),
     cooldown_min: int | None = Query(None),
+    hide_idle_bar: bool | None = Query(None),
+    shock_alerts: bool | None = Query(None),
 ) -> dict[str, Any]:
     """100% Server-Driven Android OTA notification & live status digest (<2KB)."""
     from app.strategies.style_analyzers import sort_signals_strict
+
+    eff_hide_idle = settings.mobile_hide_idle_bar if hide_idle_bar is None else bool(hide_idle_bar)
+    eff_shock_alerts = settings.mobile_shock_alerts if shock_alerts is None else bool(shock_alerts)
 
     now_ts = float(now_override_ts) if now_override_ts is not None else datetime.now(timezone.utc).timestamp()
     eff_lock_sec = (
@@ -1318,10 +1360,81 @@ async def get_mobile_digest(
     open_total = len(pro_open) + len(pers_open)
     daily_pnl_val = round(float(bal.get("daily_pnl", 0.0)), 2)
     pnl_sign = "+" if daily_pnl_val >= 0 else ""
+
+    # Deduplicated Breaking Market Shock Push (`urgency_score >= 88`, 60-min per-symbol cooldown)
+    if eff_shock_alerts and len(push_cards) < 3:
+        watch_syms: set[str] = set(brain_service.pruner.focus_set or set())
+        for p in all_broker_open:
+            watch_syms.add(str(p.symbol))
+        for t in [*raw_pers_open, *test_ws_open]:
+            if isinstance(t, dict) and t.get("symbol"):
+                watch_syms.add(str(t["symbol"]))
+        try:
+            from app.personal.service import personal_service
+
+            pers_cfg = await personal_service.get_config()
+            for s_en in pers_cfg.get("enabled_pairs") or []:
+                watch_syms.add(str(s_en))
+        except Exception:
+            pass
+        if not watch_syms:
+            watch_syms = {"XAUUSD", "BTC/USDT", "EURUSD"}
+
+        shocks = news_intel_service.get_recent_breaking_shocks(
+            min_urgency=88,
+            max_age_sec=1800.0,
+            watch_symbols=watch_syms,
+            now_ts=now_ts,
+        )
+        for sh in shocks:
+            if len(push_cards) >= 3:
+                break
+            primary_sym = next((s for s in sh.affected_symbols if s in watch_syms), sh.affected_symbols[0] if sh.affected_symbols else "XAUUSD")
+            prev_sh = _mobile_shock_notified.get(primary_sym)
+            if prev_sh is not None:
+                prev_uid, prev_ts = prev_sh
+                if (now_ts - prev_ts) < MOBILE_SHOCK_COOLDOWN_SEC:
+                    shock_uid = prev_uid
+                else:
+                    shock_uid = f"SHOCK-{primary_sym}-{sh.id}"
+                    _mobile_shock_notified[primary_sym] = (shock_uid, now_ts)
+            else:
+                shock_uid = f"SHOCK-{primary_sym}-{sh.id}"
+                _mobile_shock_notified[primary_sym] = (shock_uid, now_ts)
+
+            if shock_uid not in ack_set and (prev_sh is None or prev_sh[0] == f"SHOCK-{primary_sym}-{sh.id}"):
+                # Only emit once per cooldown window unless client has not acked this exact shock_uid
+                if prev_sh is not None and prev_sh[0] != f"SHOCK-{primary_sym}-{sh.id}" and (now_ts - prev_sh[1]) < MOBILE_SHOCK_COOLDOWN_SEC:
+                    continue
+                src_badge = "𝕏" if sh.source_type == "X_TWEET" else "Makro"
+                push_cards.append(
+                    {
+                        "event_uid": shock_uid,
+                        "kind": "SHOCK",
+                        "symbol": primary_sym,
+                        "direction": "BUY" if sh.sentiment >= 0 else "SELL",
+                        "slot_id": mobile_shock_slot_id(primary_sym),
+                        "group": "QUANTUM_SHOCKS",
+                        "importance": "HIGH",
+                        "only_alert_once": True,
+                        "vibrate": True,
+                        "title": f"🚨 Son Dakika Piyasa Şoku ({src_badge} · {primary_sym})",
+                        "body": f"{sh.title_tr[:120]}",
+                        "deep_link": f"/?symbol={primary_sym}",
+                    }
+                )
+                break
+
+    show_ongoing_bar = bool(open_total > 0 or not eff_hide_idle)
     ongoing_bar = {
         "title": "⚡ QUANTUM EDGE",
-        "body": f"Açık: {open_total} · Günlük K/Z: {pnl_sign}${daily_pnl_val:.2f}",
-        "enabled": True,
+        "body": (
+            f"Açık: {open_total} · Günlük K/Z: {pnl_sign}${daily_pnl_val:.2f}"
+            if show_ongoing_bar
+            else "Arka Plan Sinyal & Piyasa Radarı Aktif"
+        ),
+        "enabled": show_ongoing_bar,
+        "quiet_when_idle": bool(eff_hide_idle and open_total == 0),
     }
     cancel_slot_ids = sorted(_recent_cancelled_slots.keys())
 

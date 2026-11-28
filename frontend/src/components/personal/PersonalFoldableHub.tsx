@@ -317,6 +317,10 @@ export function PersonalFoldableHub({
         costErosionPct: ai?.cost_erosion_pct ?? null,
         liveRsi,
         trendBias: signalData?.overlays?.latest_trend ?? null,
+        pricedIn: Boolean(ai?.priced_in),
+        pricedInNoteTr: ai?.priced_in_note_tr,
+        shockwaveActive: Boolean(ai?.shockwave_active),
+        shockwaveNoteTr: ai?.shockwave_note_tr,
       }),
     [
       symbol,
@@ -811,6 +815,53 @@ export function PersonalFoldableHub({
                     </div>
                   </div>
 
+                  {(ai.news_catalyst || ai.causal_chain_tr || ai.shockwave_active || ai.priced_in) && (
+                    <div
+                      data-testid="foldable-news-catalyst-strip"
+                      className={`p-2 rounded-lg border space-y-1 text-[10px] leading-snug ${
+                        ai.shockwave_active
+                          ? "bg-short/10 border-short/45"
+                          : ai.priced_in
+                            ? "bg-amber-500/10 border-amber-400/45"
+                            : "bg-[#080C14] border-[#1D283A]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[#38BDF8]">
+                          <span>
+                            {ai.news_catalyst?.source_type === "X_TWEET" ? "𝕏 Canlı Tweet" : "𝕏 / Makro Özeti"}
+                          </span>
+                          {ai.news_catalyst && (
+                            <span className="text-muted font-normal">
+                              · {ai.news_catalyst.source_handle || ai.news_catalyst.source_name} (🎯 %
+                              {ai.news_catalyst.reliability_pct})
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {ai.shockwave_active && (
+                            <span className="px-1.5 py-0.2 rounded bg-short/20 border border-short/45 text-[9px] font-mono font-bold text-short">
+                              🚨 Şok Dalga
+                            </span>
+                          )}
+                          {ai.priced_in && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/45 text-[9px] font-mono font-bold text-amber-300">
+                              ⚠️ Fiyatlandı
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {ai.news_catalyst?.title_tr && (
+                        <div className="text-ink font-medium">{ai.news_catalyst.title_tr}</div>
+                      )}
+                      {(ai.causal_chain_tr || ai.news_catalyst?.causal_chain_tr) && (
+                        <div className="text-muted">
+                          🧭 {ai.causal_chain_tr || ai.news_catalyst?.causal_chain_tr}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="space-y-1 text-[11px]">
                     <div className="font-semibold text-gold">{ai.headline_tr}</div>
                     <p className="text-muted leading-relaxed">{ai.explanation_tr}</p>
@@ -852,6 +903,10 @@ export function PersonalFoldableHub({
                     riskSpreadScore={ai.pillars.risk_spread}
                     costErosionPct={ai.cost_erosion_pct}
                     liveRsi={liveRsi}
+                    pricedIn={Boolean(ai.priced_in)}
+                    pricedInNoteTr={ai.priced_in_note_tr}
+                    shockwaveActive={Boolean(ai.shockwave_active)}
+                    shockwaveNoteTr={ai.shockwave_note_tr}
                     ordering={ordering}
                     onLotChange={onLotChange}
                     onTradeAmountUsdChange={handleTradeUsdChange}

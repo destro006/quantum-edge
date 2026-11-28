@@ -122,7 +122,21 @@ async def analyze_pair(
 
     effective_tf = STYLE_TIMEFRAMES[style_norm] if style_norm else timeframe
     tick = await market_feed.get_latest_tick(spec.symbol)
-    ai_sent, ai_summary, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+    from app.news.service import news_intel_service
+
+    eff_style_for_news = (
+        style_norm
+        or ("SCALP" if effective_tf.lower() in ("1m", "5m") else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY"))
+    )
+    pair_news_intel = await news_intel_service.get_pair_intelligence(
+        spec.symbol,
+        style=eff_style_for_news,
+        live_price=tick.price,
+    )
+    ai_sent = float(pair_news_intel["sentiment"])
+    ai_summary = str(pair_news_intel["summary_tr"])
+    ai_provider = str(pair_news_intel["provider"])
+    news_guard_active = bool(pair_news_intel["news_guard_active"])
 
     if style_norm == "SCALP":
         bars_5m, bars_15m, bars_1h = await asyncio.gather(
@@ -224,6 +238,18 @@ async def analyze_pair(
             ml_win_prob=ml_prob,
             active_regime=active_regime,
             pair_tier=brain_service.pruner.tier_for(spec.symbol),
+        )
+        top_cat = pair_news_intel.get("top_catalyst") or {}
+        signal = signal.model_copy(
+            update={
+                "shockwave_active": bool(pair_news_intel.get("shockwave_active", False)),
+                "shockwave_note_tr": str(pair_news_intel.get("shockwave_note_tr") or ""),
+                "priced_in_warning": bool(pair_news_intel.get("priced_in", False)),
+                "priced_in_note_tr": str(pair_news_intel.get("priced_in_note_tr") or ""),
+                "top_news_catalyst_tr": str(top_cat.get("title_tr") or ""),
+                "causal_chain_tr": str(pair_news_intel.get("causal_chain_tr") or ""),
+                "news_source_type": str(pair_news_intel.get("source_type") or ""),
+            }
         )
         indicators = build_indicator_series(df_ltf, spec.decimals) if include_chart_data else {}
         return strat, signal, indicators
@@ -608,7 +634,17 @@ async def _score_single_alpha(
         market_feed.ensure_candles(spec.symbol, "4h"),
     )
     tick = await market_feed.get_latest_tick(spec.symbol)
-    ai_sent, ai_summary, ai_provider, news_guard_active = await ai_intelligence.get_asset_sentiment(spec.symbol)
+    from app.news.service import news_intel_service
+
+    pair_news_intel = await news_intel_service.get_pair_intelligence(
+        spec.symbol,
+        style=str(cfg.timeframe_scope or "INTRADAY"),
+        live_price=tick.price,
+    )
+    ai_sent = float(pair_news_intel["sentiment"])
+    ai_summary = str(pair_news_intel["summary_tr"])
+    ai_provider = str(pair_news_intel["provider"])
+    news_guard_active = bool(pair_news_intel["news_guard_active"])
     last_sent = _alpha_cooldowns.get(spec.symbol, 0.0)
     cooldown_sec = cfg.cooldown_minutes * 60
     remaining = max(0, int(cooldown_sec - (now_ts - last_sent))) if last_sent > 0 else 0
@@ -668,6 +704,18 @@ async def _score_single_alpha(
             ml_win_prob=ml_prob,
             active_regime=active_regime,
             pair_tier=brain_service.pruner.tier_for(spec.symbol),
+        )
+        top_cat = pair_news_intel.get("top_catalyst") or {}
+        signal = signal.model_copy(
+            update={
+                "shockwave_active": bool(pair_news_intel.get("shockwave_active", False)),
+                "shockwave_note_tr": str(pair_news_intel.get("shockwave_note_tr") or ""),
+                "priced_in_warning": bool(pair_news_intel.get("priced_in", False)),
+                "priced_in_note_tr": str(pair_news_intel.get("priced_in_note_tr") or ""),
+                "top_news_catalyst_tr": str(top_cat.get("title_tr") or ""),
+                "causal_chain_tr": str(pair_news_intel.get("causal_chain_tr") or ""),
+                "news_source_type": str(pair_news_intel.get("source_type") or ""),
+            }
         )
         opp = alpha_scorer.score_opportunity(
             spec=spec,

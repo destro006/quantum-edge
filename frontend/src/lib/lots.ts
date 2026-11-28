@@ -524,7 +524,13 @@ export function formatSizeByDisplayMode(
 // ---------------------------------------------------------------------------
 
 export interface PreTradeDangerItem {
-  id: "OVERSIZED_LOT" | "COUNTER_TREND" | "POOR_RR_OR_SPREAD" | "RSI_EXHAUSTION";
+  id:
+    | "OVERSIZED_LOT"
+    | "COUNTER_TREND"
+    | "POOR_RR_OR_SPREAD"
+    | "RSI_EXHAUSTION"
+    | "NEWS_SHOCKWAVE"
+    | "NEWS_PRICED_IN";
   severity: "critical" | "warn";
   titleTr: string;
   detailTr: string;
@@ -549,9 +555,37 @@ export function evaluatePreTradeDangers(input: {
   costErosionPct?: number | null;
   liveRsi?: number | null;
   trendBias?: string | null;
+  pricedIn?: boolean;
+  pricedInNoteTr?: string | null;
+  shockwaveActive?: boolean;
+  shockwaveNoteTr?: string | null;
 }): PreTradeDangerItem[] {
   const warnings: PreTradeDangerItem[] = [];
   if (input.entryPrice <= 0) return warnings;
+
+  // 0. Breaking X / Macro Shockwave 5-Minute Whipsaw Shield
+  if (input.shockwaveActive) {
+    warnings.push({
+      id: "NEWS_SHOCKWAVE",
+      severity: "critical",
+      titleTr: "🚨 Son Dakika 𝕏 / Makro Şok Dalgası (5dk Volatilite Kalkanı)",
+      detailTr:
+        input.shockwaveNoteTr ||
+        "Son 5 dakika içinde yüksek aciliyetli son dakika haberi düştü — çift yönlü iğne (whipsaw) ve ani spread açılmasına karşı dikkatli olun.",
+    });
+  }
+
+  // 0b. "Already Priced-In" (`Fiyatlandı`) Late-Entry Exhaustion Warning
+  if (input.pricedIn) {
+    warnings.push({
+      id: "NEWS_PRICED_IN",
+      severity: "warn",
+      titleTr: "⚠️ Haber Zaten Fiyatlandı — Geç Giriş Riski",
+      detailTr:
+        input.pricedInNoteTr ||
+        "Haber etkisi fiyata ≥1.8 ATR yansıdı — tepeden/dipten geç giriş ters düzeltme riski taşır.",
+    });
+  }
 
   const safeBal = Math.max(1, input.balanceUsd || 100);
   const freeMargin = Math.max(0, safeBal - (input.usedMarginUsd ?? 0));
@@ -697,6 +731,9 @@ export function evaluateOpenPositionDistress(params: {
   mfeR?: number;
   breakevenArmed?: boolean;
   liveTrendOrSignalDir?: string | null;
+  shockwaveActive?: boolean;
+  shockwaveDirection?: string | null;
+  shockwaveNoteTr?: string | null;
 }): OpenPositionDistress {
   const isBuy = params.direction === "BUY";
   const ep = params.entryPrice;
@@ -705,6 +742,24 @@ export function evaluateOpenPositionDistress(params: {
   const initSl = params.initialStopLoss && params.initialStopLoss > 0 ? params.initialStopLoss : sl;
   const isAlreadyBe =
     Boolean(params.breakevenArmed) || (isBuy ? sl >= ep : sl <= ep);
+
+  // 0. Breaking X / Macro Shockwave opposing open position
+  const swDir = params.shockwaveDirection?.toUpperCase() ?? null;
+  const shockOpposes =
+    Boolean(params.shockwaveActive) &&
+    ((isBuy && swDir === "SELL") || (!isBuy && swDir === "BUY") || swDir === "NEUTRAL");
+  if (shockOpposes) {
+    return {
+      nearStop: false,
+      profitEroding: false,
+      trendFlipped: true,
+      canMoveBreakeven: !isAlreadyBe,
+      primaryBadgeTr:
+        params.shockwaveNoteTr ||
+        "🚨 Son Dakika 𝕏/Makro Şoku — Açık pozisyonunuz için SL/Başabaş korumasını kontrol edin!",
+      severity: "critical",
+    };
+  }
 
   // 1. >= 75% of distance toward SL
   const slSpan = isBuy ? ep - sl : sl - ep;

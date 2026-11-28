@@ -21,6 +21,10 @@ export function ExecutionSettingsView() {
 
   const [groqKey, setGroqKey] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
+  const [xaiKey, setXaiKey] = useState("");
+  const [customXWatchlist, setCustomXWatchlist] = useState(
+    "@Tier10k, @WalterBloomberg, @WatcherGuru, @federalreserve, XAUUSD, Powell, CPI"
+  );
   const [mt5Login, setMt5Login] = useState("");
   const [mt5Password, setMt5Password] = useState("");
   const [mt5Server, setMt5Server] = useState("XMGlobal-MT5 2");
@@ -30,6 +34,9 @@ export function ExecutionSettingsView() {
   const [keyStatus, setKeyStatus] = useState<{
     groq_api_key_set?: boolean;
     gemini_api_key_set?: boolean;
+    xai_api_key_set?: boolean;
+    custom_x_watchlist?: string;
+    x_stream_connected?: boolean;
     mt5_password_set?: boolean;
     ccxt_api_key_set?: boolean;
   }>({});
@@ -55,6 +62,9 @@ export function ExecutionSettingsView() {
       .get<{
         groq_api_key_set: boolean;
         gemini_api_key_set: boolean;
+        xai_api_key_set?: boolean;
+        custom_x_watchlist?: string;
+        x_stream_connected?: boolean;
         mt5_login: string;
         mt5_password_set: boolean;
         mt5_server: string;
@@ -66,6 +76,9 @@ export function ExecutionSettingsView() {
         if (s.mt5_login) setMt5Login(s.mt5_login);
         if (s.mt5_server) setMt5Server(s.mt5_server);
         if (s.ccxt_exchange) setCcxtExchange(s.ccxt_exchange);
+        if (typeof s.custom_x_watchlist === "string" && s.custom_x_watchlist.trim()) {
+          setCustomXWatchlist(s.custom_x_watchlist);
+        }
       })
       .catch(() => {});
   }, []);
@@ -84,9 +97,11 @@ export function ExecutionSettingsView() {
         mt5_login: mt5Login,
         mt5_server: mt5Server,
         ccxt_exchange: ccxtExchange,
+        custom_x_watchlist: customXWatchlist,
       };
       if (groqKey) payload.groq_api_key = groqKey;
       if (geminiKey) payload.gemini_api_key = geminiKey;
+      if (xaiKey) payload.xai_api_key = xaiKey;
       if (mt5Password) payload.mt5_password = mt5Password;
       if (ccxtKey) payload.ccxt_api_key = ccxtKey;
       if (ccxtSecret) payload.ccxt_api_secret = ccxtSecret;
@@ -95,6 +110,7 @@ export function ExecutionSettingsView() {
       setKeyStatus(updated);
       setGroqKey("");
       setGeminiKey("");
+      setXaiKey("");
       setMt5Password("");
       setCcxtKey("");
       setCcxtSecret("");
@@ -498,6 +514,35 @@ export function ExecutionSettingsView() {
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
                 placeholder={isTr ? "AIza... (opsiyonel)" : "AIza... (optional)"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "xAI Grok / X API Anahtarı (Opsiyonel)" : "xAI Grok / X API Key (Optional)"}</span>
+                {keyStatus.xai_api_key_set && <CheckCircle2 className="w-3.5 h-3.5 text-long" />}
+              </span>
+              <input
+                type="password"
+                data-testid="xai-api-key-input"
+                value={xaiKey}
+                onChange={(e) => setXaiKey(e.target.value)}
+                placeholder={isTr ? "xai-... (dahili canlı X akışına ek)" : "xai-... (optional extra X layer)"}
+                className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted flex justify-between">
+                <span>{isTr ? "Takip Edilen Özel X Hesapları & Kelimeler" : "Custom X Handles & Keywords"}</span>
+                <span className="text-[10px] font-mono text-long">𝕏 Canlı</span>
+              </span>
+              <input
+                data-testid="custom-x-watchlist-input"
+                value={customXWatchlist}
+                onChange={(e) => setCustomXWatchlist(e.target.value)}
+                placeholder="@elonmusk, @federalreserve, XAUUSD, Powell, CPI..."
                 className="w-full h-8 px-2.5 rounded bg-canvas border border-hairline font-mono text-ink"
               />
             </label>
