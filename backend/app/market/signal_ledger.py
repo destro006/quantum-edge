@@ -501,10 +501,13 @@ async def get_immutable_signals_history(
     range_key: str = Query("1H", alias="range"),
     mode: Literal["PRO", "PERSONAL"] = Query("PERSONAL"),
 ) -> dict[str, Any]:
+    from app.market.providers.base import normalize_timeframe
+
+    norm_tf = normalize_timeframe(timeframe, default="15m")
     spec = get_instrument(symbol)
     hist_pack = await load_deep_chart_history(
         symbol=spec.symbol,
-        timeframe=timeframe,
+        timeframe=norm_tf,
         range_key=range_key,
         allow_network=True,
     )

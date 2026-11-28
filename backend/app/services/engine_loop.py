@@ -130,18 +130,24 @@ async def analyze_pair(
     style: str | None = None,
     include_chart_data: bool = True,
 ) -> PairAnalysisResponse:
+    from app.market.providers.base import normalize_timeframe
+
     spec = get_instrument(symbol)
     style_norm = style.upper() if style else None
     if style_norm not in ("SCALP", "INTRADAY", "SWING"):
         style_norm = None
 
-    effective_tf = STYLE_TIMEFRAMES[style_norm] if style_norm else timeframe
+    effective_tf = STYLE_TIMEFRAMES[style_norm] if style_norm else normalize_timeframe(timeframe, default="15m")
     tick = await market_feed.get_latest_tick(spec.symbol)
     from app.news.service import news_intel_service
 
     eff_style_for_news = (
         style_norm
-        or ("SCALP" if effective_tf.lower() in ("1m", "5m") else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY"))
+        or (
+            "SCALP"
+            if effective_tf.lower() in ("1m", "5m", "10m")
+            else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY")
+        )
     )
     pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
         spec.symbol,
@@ -207,7 +213,11 @@ async def analyze_pair(
             )
             inferred_style = (
                 style_norm
-                or ("SCALP" if effective_tf.lower() in ("1m", "5m") else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY"))
+                or (
+                    "SCALP"
+                    if effective_tf.lower() in ("1m", "5m", "10m")
+                    else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY")
+                )
             )
             strat.style = inferred_style
 

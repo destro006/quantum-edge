@@ -186,8 +186,11 @@ async def _build_capital_normalized_replay(
     ai_mode: bool = True,
 ) -> dict[str, Any]:
     """Build exact $100 (or $1+) capital equity curve & Giriş -> Çıkış trade ledger with fees/slippage."""
-    tf_eff = "5m" if timeframe == "1m" else ("4h" if timeframe == "1d" else timeframe)
-    style = "SCALP" if timeframe in ("1m", "5m") else ("SWING" if timeframe in ("4h", "1d") else "INTRADAY")
+    from app.market.providers.base import normalize_timeframe
+
+    norm_tf = normalize_timeframe(timeframe, default="15m")
+    tf_eff = "5m" if norm_tf in ("1m", "10m") else ("15m" if norm_tf == "30m" else ("4h" if norm_tf == "1d" else norm_tf))
+    style = "SCALP" if norm_tf in ("1m", "5m", "10m") else ("SWING" if norm_tf in ("4h", "1d") else "INTRADAY")
     cost_cfg = asdict(real_cost_model.settings)
     if not include_fees:
         cost_cfg = {

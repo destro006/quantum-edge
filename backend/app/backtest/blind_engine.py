@@ -24,7 +24,7 @@ import time
 from typing import Any, Awaitable, Callable, Literal, Optional
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sklearn.linear_model import SGDClassifier
 
 from app.brain.candle_vault import candle_vault
@@ -32,12 +32,15 @@ from app.brain.cost_model import real_cost_model
 from app.database import ring_store
 from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS, get_instrument
+from app.market.providers.base import normalize_timeframe
 from app.models import InstrumentSpec
 
 TF_SECONDS: dict[str, int] = {
     "1m": 60,
     "5m": 300,
+    "10m": 600,
     "15m": 900,
+    "30m": 1800,
     "1h": 3600,
     "4h": 14400,
     "1d": 86400,
@@ -46,7 +49,9 @@ TF_SECONDS: dict[str, int] = {
 HTF_MULTIPLIER: dict[str, int] = {
     "1m": 5,
     "5m": 3,
+    "10m": 3,
     "15m": 4,
+    "30m": 2,
     "1h": 4,
     "4h": 6,
     "1d": 3,
@@ -64,7 +69,12 @@ class BlindBacktestConfig(BaseModel):
     symbols: list[str] = Field(default_factory=list)
     strategy_source: Literal["PRO_BRAIN", "PERSONAL", "AB_COMPARE", "CUSTOM_RULES"] = "PRO_BRAIN"
     compare_ab: bool = False
-    timeframe: Literal["1m", "5m", "15m", "1h", "4h", "1d"] = "15m"
+    timeframe: Literal["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"] = "15m"
+
+    @field_validator("timeframe", mode="before")
+    @classmethod
+    def _norm_tf(cls, v: Any) -> str:
+        return normalize_timeframe(str(v) if v is not None else "15m", default="15m")
     lookback_days: int = Field(default=30, ge=3, le=180)
     ml_blind_mode: Literal["STRICT_FROZEN_PRIOR", "EXPANDING_WALK_FORWARD", "RAW_NO_AI_BASELINE"] = (
         "STRICT_FROZEN_PRIOR"

@@ -37,6 +37,7 @@ from app.market.instruments import (
     get_instrument,
     get_pool_routing,
 )
+from app.market.providers.base import aggregate_bars, normalize_timeframe, resample_5m_to_10m
 from app.market.schedule import evaluate_market_schedule
 
 logger = logging.getLogger("quantum_edge.pool.collector")
@@ -460,18 +461,37 @@ class MultiExchangePoolCollector:
         """
         spec = get_instrument(symbol)
         sym = spec.symbol
-        tf = timeframe if timeframe in ("5m", "15m", "1h", "4h", "1d") else "15m"
+        tf = normalize_timeframe(timeframe, default="15m")
+
+        if tf == "10m":
+            vault_10m = await asyncio.to_thread(candle_vault.get_bars_sync, sym, "10m", limit)
+            sched_10m = evaluate_market_schedule(sym)
+            now_10m = time.time()
+            if len(vault_10m) >= 80:
+                age_10m = now_10m - float(vault_10m[-1]["time"])
+                if not allow_network or (not sched_10m.market_open) or age_10m <= 540:
+                    return vault_10m[-limit:], "VAULT_REAL"
+            bars_5m, src_5m = await self.fetch_real_pool_candles(
+                sym, "5m", limit=min(1000, limit * 2 + 6), allow_network=allow_network
+            )
+            real_5m = [b for b in bars_5m if not b.get("synthetic")]
+            bars_10m = resample_5m_to_10m(real_5m)
+            if len(bars_10m) >= 25:
+                await asyncio.to_thread(candle_vault.store_bars_sync, sym, "10m", bars_10m, f"{src_5m}_2X5M")
+                return bars_10m[-limit:], f"{src_5m}_2X5M"
+            return (vault_10m or bars_10m)[-limit:], "VAULT_REAL" if (vault_10m or bars_10m) else "UNAVAILABLE"
 
         vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf, limit)
         sched = evaluate_market_schedule(sym)
         now = time.time()
-        if len(vault_bars) >= 80:
+        fresh_ttl = 180 if tf == "1m" else (480 if tf == "5m" else (1500 if tf == "30m" else 2700))
+        if len(vault_bars) >= (30 if tf == "1m" else 80):
             age_sec = now - float(vault_bars[-1]["time"])
-            if not allow_network or (not sched.market_open) or age_sec <= 2700:
+            if not allow_network or (not sched.market_open) or age_sec <= fresh_ttl:
                 return vault_bars[-limit:], "VAULT_REAL"
 
         ring_bars = ring_store.get_candles(sym, tf)
-        if len(ring_bars) >= 80 and not allow_network:
+        if len(ring_bars) >= (30 if tf == "1m" else 80) and not allow_network:
             return ring_bars[-limit:], "RING_REAL"
 
         if not allow_network:
@@ -511,7 +531,7 @@ class MultiExchangePoolCollector:
     ) -> tuple[list[dict[str, Any]], str]:
         bsym = str(route.get("binance_symbol") or sym.replace("/", ""))
         capped = min(1000, max(100, limit))
-        # 1. Binance Vision / Global Spot Klines
+        # 1. Binance Vision / Global Spot Klines (`1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d` native)
         for base_url in BINANCE_KLINES_URLS:
             try:
                 r = await client.get(base_url, params={"symbol": bsym, "interval": tf, "limit": capped})
@@ -536,8 +556,16 @@ class MultiExchangePoolCollector:
             except Exception:
                 continue
 
-        # 2. OKX Candles Fallback
-        okx_bar_map = {"5m": "5m", "15m": "15m", "1h": "1H", "4h": "4H", "1d": "1Dutc"}
+        # 2. OKX Candles Fallback (`1m`, `5m`, `15m`, `30m`, `1H`, `4H`, `1Dutc` native)
+        okx_bar_map = {
+            "1m": "1m",
+            "5m": "5m",
+            "15m": "15m",
+            "30m": "30m",
+            "1h": "1H",
+            "4h": "4H",
+            "1d": "1Dutc",
+        }
         okx_id = str(route.get("okx_inst_id") or f"{sym.split('/')[0]}-USDT-SWAP")
         try:
             r = await client.get(
@@ -565,8 +593,16 @@ class MultiExchangePoolCollector:
         except Exception:
             pass
 
-        # 3. Bybit Linear Klines Fallback
-        byb_tf_map = {"5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
+        # 3. Bybit Linear Klines Fallback (`1`, `5`, `15`, `30`, `60`, `240`, `D` native)
+        byb_tf_map = {
+            "1m": "1",
+            "5m": "5",
+            "15m": "15",
+            "30m": "30",
+            "1h": "60",
+            "4h": "240",
+            "1d": "D",
+        }
         byb_sym = str(route.get("bybit_symbol") or bsym)
         div = float(route.get("bybit_divisor", 1.0) or 1.0)
         try:
@@ -611,8 +647,18 @@ class MultiExchangePoolCollector:
         limit: int,
     ) -> tuple[list[dict[str, Any]], str]:
         ysym = str(route.get("yahoo_symbol") or sym)
-        interval = "15m" if tf in ("5m", "15m") else ("60m" if tf in ("1h", "4h") else "1d")
-        rng = "1mo" if interval == "15m" else ("3mo" if interval == "60m" else "1y")
+        if tf == "1m":
+            interval, rng = "1m", "7d"
+        elif tf == "5m":
+            interval, rng = "5m", "1mo"
+        elif tf == "15m":
+            interval, rng = "15m", "1mo"
+        elif tf == "30m":
+            interval, rng = "30m", "1mo"
+        elif tf in ("1h", "4h"):
+            interval, rng = "60m", "3mo"
+        else:
+            interval, rng = "1d", "1y"
         try:
             url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}"
             r = await client.get(url, params={"range": rng, "interval": interval, "includePrePost": "false"})
@@ -647,6 +693,8 @@ class MultiExchangePoolCollector:
                 seen_ts.add(t_int)
                 bars.append({"time": t_int, "open": op, "high": hi, "low": lo, "close": cl, "volume": vl})
             bars.sort(key=lambda b: b["time"])
+            if tf == "4h" and bars:
+                bars = aggregate_bars(bars, 14400)
             if len(bars) >= 25:
                 self.exchanges_online.add("TRADFI")
                 return bars[-limit:], "TRADFI"

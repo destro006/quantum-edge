@@ -232,7 +232,7 @@ export function PersonalWorkspaceView() {
         requestedInitialSymRef.current = targetSym;
         setSelectedSymbol(targetSym);
       }
-      if (targetTf && ["1m", "5m", "15m", "1h", "4h", "1d"].includes(targetTf)) {
+      if (targetTf && ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"].includes(targetTf)) {
         setTimeframe(targetTf);
       }
     } catch {
@@ -926,6 +926,11 @@ export function PersonalWorkspaceView() {
             ordering={ordering}
             workspaceScope="PERSONAL"
             liveBrokerConnected={personalLiveConnected}
+            activeTimeframe={timeframe}
+            onSelectTimeframe={(nextTf) => {
+              setTimeframe(nextTf);
+              void personalApi.updateConfig({ default_timeframe: nextTf }).catch(() => {});
+            }}
             onLotChange={setActiveLot}
             onTradeAmountUsdChange={setActiveTradeUsd}
             onLevelsChange={(lv) => {

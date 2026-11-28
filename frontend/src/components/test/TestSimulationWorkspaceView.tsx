@@ -87,13 +87,17 @@ import { useTerminalStore } from "@/store/useTerminalStore";
 export type TestSubViewId = "live" | "autosim" | "backtest" | "pool";
 
 const TF_OPTIONS = [
-  { id: "1m", label: "1D" },
-  { id: "5m", label: "5D" },
-  { id: "15m", label: "15D" },
-  { id: "1h", label: "1S" },
-  { id: "4h", label: "4S" },
-  { id: "1d", label: "1G" },
+  { id: "1m", label: "1dk" },
+  { id: "5m", label: "5dk" },
+  { id: "10m", label: "10dk" },
+  { id: "15m", label: "15dk" },
+  { id: "30m", label: "30dk" },
+  { id: "1h", label: "1sa" },
+  { id: "4h", label: "4sa" },
+  { id: "1d", label: "1gün" },
 ];
+
+const VALID_TIMEFRAME_IDS = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"];
 
 const PAIR_GROUPS: { key: string; title: string; match: (ac: string) => boolean }[] = [
   { key: "CRYPTO", title: "Kripto", match: (c) => c === "CRYPTO" },
@@ -337,7 +341,7 @@ export function TestSimulationWorkspaceView() {
         hasExplicitSymbolRef.current = true;
         setSelectedSymbol(symParam);
       }
-      if (tfParam && ["1m", "5m", "15m", "1h", "4h", "1d"].includes(tfParam)) {
+      if (tfParam && VALID_TIMEFRAME_IDS.includes(tfParam)) {
         setTimeframe(tfParam);
       }
 
@@ -355,7 +359,7 @@ export function TestSimulationWorkspaceView() {
       if (sideParam === "BUY" || sideParam === "SELL") {
         setActiveSide(sideParam);
         const targetS = symParam || "XAUUSD";
-        const targetTf = tfParam && ["1m", "5m", "15m", "1h", "4h", "1d"].includes(tfParam) ? tfParam : "5m";
+        const targetTf = tfParam && VALID_TIMEFRAME_IDS.includes(tfParam) ? tfParam : "5m";
         const normLotParam =
           Number.isFinite(lotParam) && lotParam > 0
             ? normalizeLot(targetS, lotParam, true)
@@ -2931,6 +2935,11 @@ export function TestSimulationWorkspaceView() {
                 ordering={ordering}
                 workspaceScope="TEST"
                 liveBrokerConnected
+                activeTimeframe={timeframe}
+                onSelectTimeframe={(nextTf) => {
+                  setTimeframe(nextTf);
+                  void testWorkspaceApi.updateConfig({ default_timeframe: nextTf }).catch(() => {});
+                }}
                 onLotChange={setActiveLot}
                 onTradeAmountUsdChange={setActiveTradeUsd}
                 onLevelsChange={(lv) => {

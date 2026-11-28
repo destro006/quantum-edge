@@ -33,6 +33,7 @@ from app.backtest.blind_engine import (
 from app.market.feed import market_feed
 from app.market.history import load_deep_chart_history
 from app.market.instruments import INSTRUMENTS, get_instrument
+from app.market.providers.base import normalize_timeframe
 from app.market.schedule import evaluate_market_schedule
 from app.models import InstrumentSpec
 
@@ -427,12 +428,13 @@ async def run_personal_combo_synthesizer_scan(
     combos = _build_synergistic_combos(role_a, role_b, role_c)
     ticks_map = {t.symbol: t for t in market_feed.latest_ticks()}
 
+    norm_tf = normalize_timeframe(timeframe, default="15m")
     rows: list[dict[str, Any]] = []
     for sym, spec in INSTRUMENTS.items():
         hist = await load_deep_chart_history(
             symbol=sym,
-            timeframe=timeframe if timeframe in ("5m", "15m", "1h", "4h") else "15m",
-            range_key="1A",
+            timeframe=norm_tf,
+            range_key="1H" if norm_tf in ("1m", "5m", "10m") else "1A",
             allow_network=False,
         )
         real_candles = [c for c in hist["candles"] if not c.get("synthetic")]

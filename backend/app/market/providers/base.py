@@ -19,7 +19,57 @@ TIMEFRAME_SECONDS: dict[str, int] = {
     "4h": 14400,
     "1d": 86400,
 }
+
+CANONICAL_TIMEFRAMES: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d")
+
+ALL_TIMEFRAME_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "5m": 300,
+    "10m": 600,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+TIMEFRAME_ALIASES: dict[str, str] = {
+    "1m": "1m",
+    "1dk": "1m",
+    "5m": "5m",
+    "5dk": "5m",
+    "10m": "10m",
+    "10dk": "10m",
+    "15m": "15m",
+    "15dk": "15m",
+    "30m": "30m",
+    "30dk": "30m",
+    "1h": "1h",
+    "1sa": "1h",
+    "1s": "1h",
+    "60m": "1h",
+    "4h": "4h",
+    "4sa": "4h",
+    "4s": "4h",
+    "240m": "4h",
+    "1d": "1d",
+    "1gün": "1d",
+    "1gun": "1d",
+    "1g": "1d",
+    "24h": "1d",
+}
+
 MIN_HISTORY_BARS = 60
+
+
+def normalize_timeframe(tf: str | None, default: str = "15m") -> str:
+    """Normalize canonical (`1m..1d`) and Turkish (`1dk..1gün`) timeframe strings."""
+    if not tf:
+        return default
+    key = str(tf).strip().lower()
+    if key in CANONICAL_TIMEFRAMES:
+        return key
+    return TIMEFRAME_ALIASES.get(key, default)
 
 
 @dataclass
@@ -77,24 +127,40 @@ class ProviderHealth:
 
 def aggregate_bars(bars: list[dict[str, Any]], step_sec: int) -> list[dict[str, Any]]:
     """Aggregate real lower-timeframe OHLCV bars into UTC-aligned higher-timeframe bars."""
-    out: list[dict[str, Any]] = []
+    if not bars or step_sec <= 0:
+        return []
+    dedup: dict[int, dict[str, Any]] = {}
     for b in bars:
-        bucket = (int(b["time"]) // step_sec) * step_sec
+        ts = int(b["time"])
+        dedup[ts] = b
+    out: list[dict[str, Any]] = []
+    for ts in sorted(dedup):
+        b = dedup[ts]
+        bucket = (ts // step_sec) * step_sec
+        is_synth = bool(b.get("synthetic"))
         if out and out[-1]["time"] == bucket:
             cur = out[-1]
-            cur["high"] = max(cur["high"], b["high"])
-            cur["low"] = min(cur["low"], b["low"])
-            cur["close"] = b["close"]
-            cur["volume"] = cur["volume"] + b["volume"]
+            cur["high"] = max(float(cur["high"]), float(b["high"]))
+            cur["low"] = min(float(cur["low"]), float(b["low"]))
+            cur["close"] = float(b["close"])
+            cur["volume"] = float(cur["volume"]) + float(b.get("volume", 0.0) or 0.0)
+            if is_synth:
+                cur["synthetic"] = True
         else:
-            out.append(
-                {
-                    "time": bucket,
-                    "open": b["open"],
-                    "high": b["high"],
-                    "low": b["low"],
-                    "close": b["close"],
-                    "volume": b["volume"],
-                }
-            )
+            item: dict[str, Any] = {
+                "time": bucket,
+                "open": float(b["open"]),
+                "high": float(b["high"]),
+                "low": float(b["low"]),
+                "close": float(b["close"]),
+                "volume": float(b.get("volume", 0.0) or 0.0),
+            }
+            if is_synth:
+                item["synthetic"] = True
+            out.append(item)
     return out
+
+
+def resample_5m_to_10m(bars_5m: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically resample real `5m` OHLCV candles into strict 600s UTC `10m` buckets (`synthetic=False`)."""
+    return aggregate_bars(bars_5m, 600)

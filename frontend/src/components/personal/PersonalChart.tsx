@@ -39,11 +39,24 @@ import type { ChartZoneOverlay } from "@/lib/types";
 const TF_SEC: Record<string, number> = {
   "1m": 60,
   "5m": 300,
+  "10m": 600,
   "15m": 900,
+  "30m": 1800,
   "1h": 3600,
   "4h": 14400,
   "1d": 86400,
 };
+
+export const CHART_TIMEFRAME_PILLS: { id: string; label: string; title: string }[] = [
+  { id: "1m", label: "1dk", title: "1 Dakikalık Mumlar" },
+  { id: "5m", label: "5dk", title: "5 Dakikalık Mumlar" },
+  { id: "10m", label: "10dk", title: "10 Dakikalık Mumlar (2×5dk Gerçek OHLCV)" },
+  { id: "15m", label: "15dk", title: "15 Dakikalık Mumlar" },
+  { id: "30m", label: "30dk", title: "30 Dakikalık Mumlar" },
+  { id: "1h", label: "1sa", title: "1 Saatlik Mumlar" },
+  { id: "4h", label: "4sa", title: "4 Saatlik Mumlar" },
+  { id: "1d", label: "1gün", title: "1 Günlük Mumlar" },
+];
 
 const RANGE_PILLS: { key: ChartHistoryRangeKey; label: string; title: string }[] = [
   { key: "1G", label: "1G", title: "Son 24 Saat" },
@@ -81,6 +94,8 @@ export const PersonalChart = memo(function PersonalChart({
   ordering = false,
   workspaceScope = "PERSONAL",
   liveBrokerConnected = false,
+  activeTimeframe,
+  onSelectTimeframe,
   onLotChange,
   onTradeAmountUsdChange,
   onLevelsChange,
@@ -101,6 +116,8 @@ export const PersonalChart = memo(function PersonalChart({
   ordering?: boolean;
   workspaceScope?: "PERSONAL" | "TEST";
   liveBrokerConnected?: boolean;
+  activeTimeframe?: string;
+  onSelectTimeframe?: (tf: string) => void;
   onLotChange?: (nextLot: number) => void;
   onTradeAmountUsdChange?: (nextUsd: number) => void;
   onLevelsChange?: (lv: EditableOrderLevels | null) => void;
@@ -155,7 +172,7 @@ export const PersonalChart = memo(function PersonalChart({
   const [activeOscTab, setActiveOscTab] = useState<OscKey>("stoch_rsi");
 
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
-  const tf = data?.timeframe || config.default_timeframe || "5m";
+  const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
   const ask = liveTick?.ask ?? data?.tick?.ask;
@@ -908,8 +925,40 @@ export const PersonalChart = memo(function PersonalChart({
         data-testid="personal-chart-history-bar"
         className="px-2.5 py-1 bg-[#0A0E15] border-b border-[#1E2636] flex flex-wrap items-center justify-between gap-1.5 text-[11px] shrink-0"
       >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center rounded-lg bg-[#070A10] border border-[#1E2636] p-0.5 font-mono">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+          {/* Always-Visible Candle Timeframe Selector Strip (`1dk .. 1gün`) */}
+          <div
+            data-testid="chart-timeframe-strip"
+            className="flex flex-nowrap items-center gap-0.5 rounded-lg bg-[#070A10] border border-[#1E2636] p-0.5 font-mono overflow-x-auto no-scrollbar max-w-full shrink-0"
+          >
+            {CHART_TIMEFRAME_PILLS.map((tp) => (
+              <button
+                key={tp.id}
+                type="button"
+                data-testid={`chart-tf-pill-${tp.id}`}
+                title={tp.title}
+                onClick={() => onSelectTimeframe?.(tp.id)}
+                className={`h-6 px-1.5 sm:px-2 rounded text-[10.5px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  tf === tp.id
+                    ? workspaceScope === "TEST"
+                      ? "bg-[#152236] text-[#38BDF8] border border-[#38BDF8]/55"
+                      : "bg-[#19150A] text-gold border border-gold/55"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {tp.label}
+              </button>
+            ))}
+            <span
+              data-testid="chart-candle-countdown"
+              title="Mevcut mum kapanış geri sayımı"
+              className="hidden sm:inline-flex items-center px-1.5 text-[10px] text-muted tabular-nums whitespace-nowrap border-l border-[#1E2636] ml-0.5"
+            >
+              ⏱ {countdown}
+            </span>
+          </div>
+
+          <div className="inline-flex items-center rounded-lg bg-[#070A10] border border-[#1E2636] p-0.5 font-mono shrink-0">
             {RANGE_PILLS.map((rp) => (
               <button
                 key={rp.key}
@@ -932,7 +981,7 @@ export const PersonalChart = memo(function PersonalChart({
             type="button"
             data-testid="toggle-immutable-signals-btn"
             onClick={() => setShowImmutableSignals((v) => !v)}
-            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 ${
+            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
               showImmutableSignals
                 ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
                 : "bg-[#070A10] border-[#1E2636] text-muted"

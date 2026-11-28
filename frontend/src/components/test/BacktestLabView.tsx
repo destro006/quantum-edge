@@ -68,12 +68,14 @@ interface SavedRulePreset {
 const PRESETS_STORAGE_KEY = "qe_blind_backtest_presets_v3";
 
 const TF_PILLS: { id: BlindBacktestConfig["timeframe"]; label: string; desc: string }[] = [
-  { id: "1m", label: "1D", desc: "Ultra Scalp" },
-  { id: "5m", label: "5D", desc: "Hızlı Scalp" },
-  { id: "15m", label: "15D", desc: "Gün İçi" },
-  { id: "1h", label: "1S", desc: "Trend" },
-  { id: "4h", label: "4S", desc: "Swing" },
-  { id: "1d", label: "1G", desc: "Pozisyon" },
+  { id: "1m", label: "1dk", desc: "Ultra Scalp" },
+  { id: "5m", label: "5dk", desc: "Hızlı Scalp" },
+  { id: "10m", label: "10dk", desc: "Ara Scalp" },
+  { id: "15m", label: "15dk", desc: "Gün İçi" },
+  { id: "30m", label: "30dk", desc: "Seans İçi" },
+  { id: "1h", label: "1sa", desc: "Trend" },
+  { id: "4h", label: "4sa", desc: "Swing" },
+  { id: "1d", label: "1gün", desc: "Pozisyon" },
 ];
 
 const DURATION_PILLS = [

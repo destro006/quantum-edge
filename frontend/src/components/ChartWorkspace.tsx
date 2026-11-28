@@ -29,18 +29,22 @@ import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore"
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 
 const TIMEFRAMES = [
-  { id: "1m", tr: "1D", en: "1M" },
-  { id: "5m", tr: "5D", en: "5M" },
-  { id: "15m", tr: "15D", en: "15M" },
-  { id: "1h", tr: "1S", en: "1H" },
-  { id: "4h", tr: "4S", en: "4H" },
-  { id: "1d", tr: "1G", en: "1D" },
+  { id: "1m", tr: "1dk", en: "1m" },
+  { id: "5m", tr: "5dk", en: "5m" },
+  { id: "10m", tr: "10dk", en: "10m" },
+  { id: "15m", tr: "15dk", en: "15m" },
+  { id: "30m", tr: "30dk", en: "30m" },
+  { id: "1h", tr: "1sa", en: "1h" },
+  { id: "4h", tr: "4sa", en: "4h" },
+  { id: "1d", tr: "1gün", en: "1d" },
 ];
 
 const TF_SECONDS_MAP: Record<string, number> = {
   "1m": 60,
   "5m": 300,
+  "10m": 600,
   "15m": 900,
+  "30m": 1800,
   "1h": 3600,
   "4h": 14400,
   "1d": 86400,
@@ -569,15 +573,20 @@ export function ChartWorkspace() {
         )}
       </div>
 
-      {/* Single-Row Timeframes + Desktop Chips / Mobile Katmanlar (N) Popover */}
-      <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-nowrap items-center justify-between gap-1.5 shrink-0">
-        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
-          <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 shrink-0">
+      {/* Always-Visible Scrollable 8-Timeframe Strip + Range Pills + Desktop Chips / Mobile Popover */}
+      <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0 max-w-full">
+          <div
+            data-testid="pro-chart-timeframe-strip"
+            className="flex flex-nowrap items-center gap-0.5 bg-canvas rounded-lg border border-hairline p-0.5 overflow-x-auto no-scrollbar max-w-full shrink-0"
+          >
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf.id}
+                type="button"
+                data-testid={`pro-tf-pill-${tf.id}`}
                 onClick={() => setTimeframe(tf.id)}
-                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono transition-colors ${
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono whitespace-nowrap shrink-0 transition-colors ${
                   timeframe === tf.id
                     ? "bg-elevated text-gold font-semibold"
                     : "text-muted hover:text-ink"

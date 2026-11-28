@@ -66,13 +66,14 @@ from app.market.indicators import (
     sma,
 )
 from app.market.instruments import INSTRUMENTS, InstrumentSpec, get_instrument
+from app.market.providers.base import ALL_TIMEFRAME_SECONDS, normalize_timeframe
 from app.models import TickSnapshot
 from app.veteran.models import PairStyleProfile
 
 logger = logging.getLogger("quantum_edge.personal")
 
 DEFAULT_PERSONAL_PAIRS = ["XAUUSD", "ETH/USDT", "BTC/USDT"]
-ALLOWED_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+ALLOWED_TIMEFRAMES = ("1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d")
 ALLOWED_INDICATOR_TYPES = {
     "EMA",
     "SMA",
@@ -1389,8 +1390,8 @@ class PersonalWorkspaceService:
         base["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
         if base["default_symbol"] not in base["enabled_pairs"]:
             base["default_symbol"] = base["enabled_pairs"][0]
-        if base.get("default_timeframe") not in ALLOWED_TIMEFRAMES:
-            base["default_timeframe"] = "5m"
+        norm_def_tf = normalize_timeframe(str(base.get("default_timeframe") or "5m"), default="5m")
+        base["default_timeframe"] = norm_def_tf if norm_def_tf in ALLOWED_TIMEFRAMES else "5m"
         base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
         base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
         base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 1.0, 1000000.0, 100.0), 2)
@@ -1703,7 +1704,8 @@ class PersonalWorkspaceService:
         }
 
     async def _ensure_tf_bars(self, symbol: str, timeframe: str) -> list[dict[str, Any]]:
-        tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "5m"
+        norm_tf = normalize_timeframe(timeframe, default="5m")
+        tf = norm_tf if norm_tf in ALLOWED_TIMEFRAMES else "5m"
         try:
             bars = await market_feed.ensure_candles(symbol, tf)
             if bars:
@@ -1727,7 +1729,8 @@ class PersonalWorkspaceService:
         include_ai: bool | None = None,
     ) -> dict[str, Any]:
         spec = get_instrument(symbol)
-        tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "5m"
+        norm_tf = normalize_timeframe(timeframe, default="5m")
+        tf = norm_tf if norm_tf in ALLOWED_TIMEFRAMES else "5m"
         st = self._storage()
         cfg = await self.get_config()
 
@@ -1735,7 +1738,7 @@ class PersonalWorkspaceService:
         tick = await market_feed.get_latest_tick(spec.symbol)
         bs_settings = cfg.get("buy_sell_settings") or default_buy_sell_settings()
         ai_sig_mode = bool(cfg.get("buy_sell_ai_mode", False))
-        tf_sec = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(tf, 300)
+        tf_sec = ALL_TIMEFRAME_SECONDS.get(tf, 300)
         min_gap_bars = max(3, int(bs_settings.get("min_signal_gap_bars", 8)))
 
         overlays, trans_pack = await asyncio.gather(
@@ -1872,7 +1875,7 @@ class PersonalWorkspaceService:
         if want_ai:
             from app.news.service import news_intel_service
 
-            style_for_news = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
+            style_for_news = "SCALP" if tf in ("1m", "5m", "10m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
             pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
                 spec.symbol,
                 style=style_for_news,
@@ -2604,7 +2607,8 @@ class PersonalWorkspaceService:
         """Run isolated Walk-Forward test strictly ONLY across the user's enabled personal pairs."""
         async with self._lock:
             cfg = await self.get_config()
-            tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "15m"
+            norm_tf = normalize_timeframe(timeframe, default="15m")
+            tf = norm_tf if norm_tf in ALLOWED_TIMEFRAMES else "15m"
             sp = cfg.get("strategy_params") or default_strategy_params()
             target_pairs = [s for s in cfg["enabled_pairs"] if s in INSTRUMENTS]
             cost_cfg = asdict(real_cost_model.settings)
@@ -2617,14 +2621,14 @@ class PersonalWorkspaceService:
 
             for sym in target_pairs:
                 spec = get_instrument(sym)
-                style = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
+                style = "SCALP" if tf in ("1m", "5m", "10m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
                 prof = PairStyleProfile(
                     symbol=sym,
                     style=style,  # type: ignore[arg-type]
                     sl_atr_mult=sl_mult,
                     tp_ext_mult=tp_ext,
                 )
-                vault_tf = "5m" if tf == "1m" else ("4h" if tf == "1d" else tf)
+                vault_tf = "5m" if tf in ("1m", "10m") else ("15m" if tf == "30m" else ("4h" if tf == "1d" else tf))
                 v_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, vault_tf, 6000)
                 if isinstance(v_col, np.ndarray) and len(v_col) >= 180:
                     bars_payload: Any = v_col

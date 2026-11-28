@@ -34,15 +34,17 @@ import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import type { PersonalConfig } from "@/lib/personalApi";
 
 const TF_OPTIONS = [
-  { id: "1m", label: "1D" },
-  { id: "5m", label: "5D" },
-  { id: "15m", label: "15D" },
-  { id: "1h", label: "1S" },
-  { id: "4h", label: "4S" },
-  { id: "1d", label: "1G" },
+  { id: "1m", label: "1dk" },
+  { id: "5m", label: "5dk" },
+  { id: "10m", label: "10dk" },
+  { id: "15m", label: "15dk" },
+  { id: "30m", label: "30dk" },
+  { id: "1h", label: "1sa" },
+  { id: "4h", label: "4sa" },
+  { id: "1d", label: "1gün" },
 ];
 
-const FOLDABLE_TF_OPTIONS = TF_OPTIONS.slice(0, 5);
+const FOLDABLE_TF_OPTIONS = TF_OPTIONS;
 
 const PAIR_GROUPS: { key: string; title: string; match: (ac: string) => boolean }[] = [
   { key: "CRYPTO", title: "Kripto", match: (c) => c === "CRYPTO" },

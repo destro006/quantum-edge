@@ -453,11 +453,69 @@ class MarketDataFeed:
 
     # ------------------------------------------------------------------ Public Data & Parity API
     async def ensure_candles(self, symbol: str, timeframe: str = "15m") -> list[dict[str, Any]]:
-        from app.market.providers.base import aggregate_bars
+        from app.market.providers.base import aggregate_bars, normalize_timeframe, resample_5m_to_10m
 
         spec = get_instrument(symbol)
-        tf = timeframe.lower()
+        tf = normalize_timeframe(timeframe, default="15m")
         bars = ring_store.get_candles(spec.symbol, tf)
+
+        # Deterministic real-candle `10m` (`2 × 5m` UTC-aligned resampling — zero synthetic data!)
+        if tf == "10m":
+            src_5m = ring_store.get_candles(spec.symbol, "5m")
+            if src_5m and len(src_5m) >= 12:
+                resampled_10m = resample_5m_to_10m(src_5m)
+                if len(resampled_10m) >= max(len(bars), 6):
+                    ring_store.set_candles(spec.symbol, "10m", resampled_10m)
+                    bars = resampled_10m
+
+        # Native `30m` on-demand hydration (with real `15m` / `5m` UTC aggregation fallback when offline)
+        if tf == "30m" and len(bars) < MIN_HISTORY_BARS:
+            try:
+                from app.market.multi_exchange_collector import multi_exchange_collector
+
+                pool_30m, _ = await multi_exchange_collector.fetch_real_pool_candles(
+                    spec.symbol, "30m", limit=320, allow_network=True
+                )
+                if len(pool_30m) >= 25:
+                    ring_store.set_candles(spec.symbol, "30m", pool_30m)
+                    bars = pool_30m
+            except Exception:
+                pass
+            if len(bars) < MIN_HISTORY_BARS:
+                src_ltf = ring_store.get_candles(spec.symbol, "15m") or ring_store.get_candles(spec.symbol, "5m")
+                if src_ltf:
+                    agg_30m = aggregate_bars(src_ltf, 1800)
+                    if len(agg_30m) >= max(len(bars), 6):
+                        ring_store.set_candles(spec.symbol, "30m", agg_30m)
+                        bars = agg_30m
+        elif tf == "30m" and bars:
+            # Keep forming 30m tail candle synchronized with latest live quote
+            q_live = self.quotes.get(spec.symbol)
+            if q_live and q_live.price and q_live.price > 0:
+                now_bucket = (int(q_live.quote_ts or time.time()) // 1800) * 1800
+                tail = dict(bars[-1])
+                if now_bucket == int(tail["time"]):
+                    px = float(q_live.price)
+                    tail["high"] = max(float(tail["high"]), px)
+                    tail["low"] = min(float(tail["low"]), px)
+                    tail["close"] = px
+                    bars = [*bars[:-1], tail]
+                    ring_store.set_candles(spec.symbol, "30m", bars)
+                elif now_bucket > int(tail["time"]):
+                    px = float(q_live.price)
+                    bars = [
+                        *bars,
+                        {
+                            "time": now_bucket,
+                            "open": float(tail["close"]),
+                            "high": max(float(tail["close"]), px),
+                            "low": min(float(tail["close"]), px),
+                            "close": px,
+                            "volume": 0.0,
+                        },
+                    ][-500:]
+                    ring_store.set_candles(spec.symbol, "30m", bars)
+
         if tf == "1d" and len(bars) < 5:
             src = ring_store.get_candles(spec.symbol, "1h") or ring_store.get_candles(spec.symbol, "4h")
             if src:
@@ -465,15 +523,16 @@ class MarketDataFeed:
                 if len(daily) >= 3:
                     ring_store.set_candles(spec.symbol, "1d", daily)
                     return daily
-        if len(bars) < MIN_HISTORY_BARS and spec.symbol not in INSTRUMENTS:
-            # On-demand hydration for extended 80-Pair Pool instruments when user clicks `[📈 Grafiği Aç]`
+
+        if len(bars) < MIN_HISTORY_BARS and (spec.symbol not in INSTRUMENTS or tf in ("10m", "30m", "1m")):
+            # On-demand hydration for extended 80-Pair Pool instruments & intraday timeframes
             try:
                 from app.market.multi_exchange_collector import multi_exchange_collector
 
                 pool_bars, src_tag = await multi_exchange_collector.fetch_real_pool_candles(
-                    spec.symbol, tf if tf in ("5m", "15m", "1h", "4h", "1d") else "15m", limit=320, allow_network=True
+                    spec.symbol, tf, limit=320, allow_network=True
                 )
-                if len(pool_bars) >= MIN_HISTORY_BARS:
+                if len(pool_bars) >= (25 if tf in ("1m", "10m", "30m") else MIN_HISTORY_BARS):
                     ring_store.set_candles(spec.symbol, tf, pool_bars)
                     self.owner.setdefault(spec.symbol, "binance" if spec.asset_class == "CRYPTO" else "spot")
                     if spec.symbol not in self.quotes and pool_bars:
@@ -497,9 +556,9 @@ class MarketDataFeed:
                     return pool_bars
             except Exception:
                 pass
-        if len(bars) < MIN_HISTORY_BARS and not (tf in ("1m", "1d") and len(bars) >= 5):
+        if len(bars) < MIN_HISTORY_BARS and not (tf in ("1m", "10m", "30m", "1d") and len(bars) >= 5):
             raise FeedUnavailableError(
-                f"VERİ AKIŞI BAĞLI DEĞİL — {spec.symbol} için yeterli gerçek {timeframe} mum geçmişi yok "
+                f"VERİ AKIŞI BAĞLI DEĞİL — {spec.symbol} için yeterli gerçek {tf} mum geçmişi yok "
                 f"({self.owner.get(spec.symbol, '?')} kaynağından {len(bars)} mum)"
             )
         return bars

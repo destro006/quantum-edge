@@ -29,6 +29,7 @@ from app.config import settings
 from app.database import ring_store
 from app.market.feed import market_feed
 from app.market.instruments import POOL_80_EXCHANGE_ROUTING, get_instrument
+from app.market.providers.base import aggregate_bars, normalize_timeframe, resample_5m_to_10m
 from app.market.schedule import evaluate_market_schedule
 
 logger = logging.getLogger("quantum_edge.market.history")
@@ -140,8 +141,8 @@ def resolve_effective_timeframe(requested_tf: str, range_key: str) -> tuple[str,
     """
     rk = (range_key or "1G").strip().upper()
     days = RANGE_DAYS_MAP.get(rk, 7)
-    tf = requested_tf if requested_tf in TF_SECONDS else "15m"
-    ordered_tfs = ["1m", "5m", "15m", "1h", "4h", "1d"]
+    tf = normalize_timeframe(requested_tf, default="15m")
+    ordered_tfs = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"]
 
     raw_bars = (days * 86400) // TF_SECONDS[tf]
     if raw_bars <= MAX_CANDLES_CAP:
@@ -153,7 +154,16 @@ def resolve_effective_timeframe(requested_tf: str, range_key: str) -> tuple[str,
             eff_tf = cand_tf
             break
 
-    tf_labels = {"1m": "1D", "5m": "5D", "15m": "15D", "1h": "1S", "4h": "4S", "1d": "1G"}
+    tf_labels = {
+        "1m": "1dk",
+        "5m": "5dk",
+        "10m": "10dk",
+        "15m": "15dk",
+        "30m": "30dk",
+        "1h": "1sa",
+        "4h": "4sa",
+        "1d": "1gün",
+    }
     note = (
         f"⚡ {days} günlük derin geçmişte 6.000 mum sınırını aşmamak için çözünürlük "
         f"otomatik olarak {tf_labels.get(tf, tf)} → {tf_labels.get(eff_tf, eff_tf)} olarak uyarlandı."
@@ -287,6 +297,8 @@ async def _fetch_yahoo_deep(symbol: str, tf: str, days: int) -> list[dict[str, A
         y_interval, y_range = "5m", ("1mo" if days <= 30 else "60d")
     elif tf == "15m":
         y_interval, y_range = "15m", ("1mo" if days <= 30 else "60d")
+    elif tf == "30m":
+        y_interval, y_range = "30m", ("1mo" if days <= 30 else "60d")
     elif tf in ("1h", "4h"):
         y_interval, y_range = "60m", ("1mo" if days <= 25 else ("3mo" if days <= 90 else "6mo"))
     else:
@@ -395,7 +407,8 @@ async def load_deep_chart_history(
     resolution_note_tr, source, candles, warmup_candles }`.
     """
     spec = get_instrument(symbol)
-    eff_tf, days, res_note = resolve_effective_timeframe(timeframe, range_key)
+    req_tf = normalize_timeframe(timeframe, default="15m")
+    eff_tf, days, res_note = resolve_effective_timeframe(req_tf, range_key)
     step = TF_SECONDS.get(eff_tf, 900)
 
     sched = evaluate_market_schedule(spec.symbol)
@@ -415,20 +428,93 @@ async def load_deep_chart_history(
     try:
         vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, spec.symbol, eff_tf, MAX_CANDLES_CAP)
         for b in vault_bars:
-            if int(b["time"]) >= fetch_start_ts:
+            if int(b["time"]) >= fetch_start_ts and not b.get("synthetic"):
                 t_a = (int(b["time"]) // step) * step
                 merged[t_a] = {**b, "time": t_a}
     except Exception:
         pass
 
     for b in ring_store.get_candles(spec.symbol, eff_tf) or []:
-        if int(b["time"]) >= fetch_start_ts:
+        if int(b["time"]) >= fetch_start_ts and not b.get("synthetic"):
             t_a = (int(b["time"]) // step) * step
             merged[t_a] = {**b, "time": t_a}
 
+    # 1b. Exact `2 × 5m` Real OHLCV Resampling for `10m` (`10dk`) + real `15m -> 30m` seed
+    if eff_tf == "10m":
+        merged_5m: dict[int, dict[str, Any]] = {}
+        for b5 in await _read_cached_bars(spec.symbol, "5m", fetch_start_ts):
+            merged_5m[(int(b5["time"]) // 300) * 300] = b5
+        try:
+            for b5 in await asyncio.to_thread(candle_vault.get_bars_sync, spec.symbol, "5m", MAX_CANDLES_CAP * 2):
+                if int(b5["time"]) >= fetch_start_ts and not b5.get("synthetic"):
+                    t5 = (int(b5["time"]) // 300) * 300
+                    merged_5m[t5] = {**b5, "time": t5}
+        except Exception:
+            pass
+        for b5 in ring_store.get_candles(spec.symbol, "5m") or []:
+            if int(b5["time"]) >= fetch_start_ts and not b5.get("synthetic"):
+                t5 = (int(b5["time"]) // 300) * 300
+                merged_5m[t5] = {**b5, "time": t5}
+
+        earliest_5m = min(merged_5m.keys()) if merged_5m else end_ts
+        latest_5m = max(merged_5m.keys()) if merged_5m else 0
+        need_more_5m = (
+            earliest_5m > (window_start_ts + max(600 * 8, int(days * 86400 * 0.15)))
+            or latest_5m < (end_ts - 600 * 8)
+        )
+        if need_more_5m and allow_network:
+            fetched_5m: list[dict[str, Any]] = []
+            if spec.asset_class == "CRYPTO":
+                fetched_5m = await _fetch_binance_paginated(spec.symbol, "5m", fetch_start_ts, end_ts + 600)
+                if fetched_5m:
+                    source = "BINANCE_VISION_2X5M_RESAMPLED"
+            else:
+                fetched_5m = await _fetch_yahoo_deep(spec.symbol, "5m", days + 5)
+                if fetched_5m:
+                    q = market_feed.quotes.get(spec.symbol)
+                    if q and q.price and q.price > 0 and fetched_5m[-1]["close"] > 0:
+                        ratio = float(q.price) / float(fetched_5m[-1]["close"])
+                        if 0.85 <= ratio <= 1.15:
+                            fetched_5m = [
+                                {
+                                    **fb,
+                                    "open": round(float(fb["open"]) * ratio, spec.decimals),
+                                    "high": round(float(fb["high"]) * ratio, spec.decimals),
+                                    "low": round(float(fb["low"]) * ratio, spec.decimals),
+                                    "close": round(float(fb["close"]) * ratio, spec.decimals),
+                                }
+                                for fb in fetched_5m
+                            ]
+                    source = "TRADFI_2X5M_RESAMPLED"
+            if fetched_5m:
+                await _write_cached_bars(spec.symbol, "5m", fetched_5m)
+                for fb5 in fetched_5m:
+                    if int(fb5["time"]) >= fetch_start_ts:
+                        t5 = (int(fb5["time"]) // 300) * 300
+                        merged_5m[t5] = {**fb5, "time": t5}
+
+        if merged_5m:
+            resampled_10m = resample_5m_to_10m([merged_5m[t] for t in sorted(merged_5m)])
+            if resampled_10m:
+                await _write_cached_bars(spec.symbol, "10m", resampled_10m)
+                for r10 in resampled_10m:
+                    if int(r10["time"]) >= fetch_start_ts:
+                        merged[int(r10["time"])] = r10
+                if source == "SQLITE_OHLCV_CACHE" and not cached:
+                    source = "REAL_5M_RESAMPLED_10M"
+    elif eff_tf == "30m" and not merged:
+        src_15m = [
+            b
+            for b in (ring_store.get_candles(spec.symbol, "15m") or [])
+            if int(b["time"]) >= fetch_start_ts and not b.get("synthetic")
+        ]
+        if src_15m:
+            for r30 in aggregate_bars(src_15m, 1800):
+                merged[int(r30["time"])] = r30
+
     earliest_have = min(merged.keys()) if merged else end_ts
     latest_have = max(merged.keys()) if merged else 0
-    need_more = (
+    need_more = eff_tf != "10m" and (
         earliest_have > (window_start_ts + max(step * 8, int(days * 86400 * 0.15)))
         or latest_have < (end_ts - step * 8)
     )

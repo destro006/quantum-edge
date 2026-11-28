@@ -31,6 +31,7 @@ from app.database import ring_store
 from app.market.feed import market_feed
 from app.market.history import load_deep_chart_history
 from app.market.instruments import get_instrument
+from app.market.providers.base import normalize_timeframe
 
 
 async def compute_clicked_chart_ai_levels(
@@ -42,11 +43,17 @@ async def compute_clicked_chart_ai_levels(
     leverage: int = 3,
 ) -> dict[str, Any]:
     spec = get_instrument(symbol)
+    tf = normalize_timeframe(timeframe, default="5m")
     entry_px = round(max(float(clicked_entry_price), spec.pip_size), spec.decimals)
 
-    bars = ring_store.get_candles(spec.symbol, timeframe) or []
+    bars = ring_store.get_candles(spec.symbol, tf) or []
     if len(bars) < 25:
-        pack = await load_deep_chart_history(spec.symbol, timeframe=timeframe, range_key="1H", allow_network=False)
+        try:
+            bars = await market_feed.ensure_candles(spec.symbol, tf)
+        except Exception:
+            bars = []
+    if len(bars) < 25:
+        pack = await load_deep_chart_history(spec.symbol, timeframe=tf, range_key="1H", allow_network=False)
         real_bars = [b for b in pack["candles"] if not b.get("synthetic")]
         bars = real_bars if len(real_bars) >= 25 else pack["candles"]
 
