@@ -107,6 +107,7 @@ export function ChartWorkspace() {
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastSymbolTfRef = useRef<string>("");
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
+  const tickRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -348,11 +349,23 @@ export function ChartWorkspace() {
       low: updated.low,
       close: updated.close,
     };
-    try {
-      cs.update(updated);
-    } catch {
-      // ignore if series unmounted or bar time rotated
+    if (tickRafRef.current !== null) {
+      window.cancelAnimationFrame(tickRafRef.current);
     }
+    tickRafRef.current = window.requestAnimationFrame(() => {
+      tickRafRef.current = null;
+      try {
+        candleSeriesRef.current?.update(updated);
+      } catch {
+        // ignore if series unmounted or bar time rotated
+      }
+    });
+    return () => {
+      if (tickRafRef.current !== null) {
+        window.cancelAnimationFrame(tickRafRef.current);
+        tickRafRef.current = null;
+      }
+    };
   }, [liveTick, selectedSymbol, timeframe]);
 
   const tick = liveTick ?? analysis?.tick;

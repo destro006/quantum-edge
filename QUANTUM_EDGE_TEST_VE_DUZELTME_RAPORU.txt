@@ -4,33 +4,33 @@ QUANTUM EDGE — TAM SİSTEM TEŞHİS, KÂR OPTİMİZASYONU VE DÜZELTME RAPORU
 
 1. GENEL SİSTEM SAĞLIK ÖZETİ
 --------------------------------------------------------------------------------
-Tarih / Saat            : 2026-11-27 20:05:45 TRT (UTC+3) | 2026-11-27 17:05:45 UTC
+Tarih / Saat            : 2026-11-28 06:47:07 TRT (UTC+3) | 2026-11-28 03:47:07 UTC
 Test Edilen Modüller    : Canlı Veri Akışı, Trend Kilidi & Geçerlilik Kalkanı,
                           3 Günlük Kör Tekrar, Kaldıraç/Risk Motoru, Kalıcı AI Beyni,
                           Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon
 Genel Durum             : BAŞARILI / DÜZELTİLDİ (Olay Döngüsü p50: 0.4 ms)
 Aktif Sinyal Akışı     : 0 aktif kurulum | 0 geçersiz sinyal temizlendi
-Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Kalıcı Disk (/data WAL)
+Aktif Kalıcı AI Beyni   : v1 | Kalıcı Hafıza: Yerel SQLite (WAL)
 
 2. CANLI VERİ & TRADINGVIEW EŞLEŞME TESTİ
 --------------------------------------------------------------------------------
-  BTC/USDT   | Kaynak: BINANCE WS     | Fiyat: 60011.93     | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  ETH/USDT   | Kaynak: BINANCE WS     | Fiyat: 1671.51      | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  SOL/USDT   | Kaynak: BINANCE WS     | Fiyat: 72.19        | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 552.75       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.9501       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.05769      | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
-  XAUUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 3632.255     | Yaş: 0.4sn    | Geçmiş: Hazır | Durum: LIVE
-  XAGUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 43.49005     | Yaş: 0.4sn    | Geçmiş: Hazır | Durum: LIVE
-  EURUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.093835     | Yaş: 0.9sn    | Geçmiş: Hazır | Durum: LIVE
-  GBPUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.310225     | Yaş: 1.0sn    | Geçmiş: Hazır | Durum: LIVE
-  USDJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 159.4885     | Yaş: 0.6sn    | Geçmiş: Hazır | Durum: LIVE
-  GBPJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 208.966      | Yaş: 0.4sn    | Geçmiş: Hazır | Durum: LIVE
-  AUDUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.66439      | Yaş: 0.4sn    | Geçmiş: Hazır | Durum: LIVE
-  USDCAD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.42359      | Yaş: 0.9sn    | Geçmiş: Hazır | Durum: LIVE
-  EURJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 174.4555     | Yaş: 0.5sn    | Geçmiş: Hazır | Durum: LIVE
-  NAS100     | Kaynak: YEDEK VERİ (GECİKMELİ) | Fiyat: 26535.355    | Yaş: 8.2sn    | Geçmiş: Hazır | Durum: DELAYED
-  US30       | Kaynak: YEDEK VERİ (GECİKMELİ) | Fiyat: 50729.8      | Yaş: 6.2sn    | Geçmiş: Hazır | Durum: DELAYED
+  BTC/USDT   | Kaynak: BINANCE WS     | Fiyat: 59946.375    | Yaş: 0.2sn    | Geçmiş: Hazır | Durum: LIVE
+  ETH/USDT   | Kaynak: BINANCE WS     | Fiyat: 1664.105     | Yaş: 0.5sn    | Geçmiş: Hazır | Durum: LIVE
+  SOL/USDT   | Kaynak: BINANCE WS     | Fiyat: 71.66        | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  BNB/USDT   | Kaynak: BINANCE WS     | Fiyat: 554.57       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  XRP/USDT   | Kaynak: BINANCE WS     | Fiyat: 0.9484       | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  DOGE/USDT  | Kaynak: BINANCE WS     | Fiyat: 0.05757      | Yaş: 0.0sn    | Geçmiş: Hazır | Durum: LIVE
+  XAUUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 3653.495     | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  XAGUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 43.75255     | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  EURUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.09325      | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  GBPUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.3095150000000002 | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  USDJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 159.57150000000001 | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  GBPJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 208.972      | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  AUDUSD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 0.6647799999999999 | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  USDCAD     | Kaynak: SWISSQUOTE SPOT | Fiyat: 1.42502      | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  EURJPY     | Kaynak: SWISSQUOTE SPOT | Fiyat: 174.4515     | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  NAS100     | Kaynak: TRADINGVIEW CANLI CFD | Fiyat: 26726.3882   | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
+  US30       | Kaynak: TRADINGVIEW CANLI CFD | Fiyat: 50814.85     | Yaş: 20827.6sn | Geçmiş: Hazır | Durum: MARKET_CLOSED
   * Not: Kripto Binance WS ile anlık (<1sn), Forex/Emtia ise Swissquote Spot / Frankfurter / TwelveData Spot
     akışlarıyla canlıdır; piyasa kapalı saatlerde veya yedek akışta sistem dürüstçe STALE/DELAYED raporlar.
 

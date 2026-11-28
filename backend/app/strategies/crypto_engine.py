@@ -40,22 +40,28 @@ class CryptoEngine(StrategyEngine):
         timeframe: str,
         news_guard_active: bool = False,
     ) -> StrategyResult:
-        close = float(df_ltf["close"].iloc[-1])
-        ema20_ltf = float(ema(df_ltf["close"], 20).iloc[-1])
-        ema50_ltf = float(ema(df_ltf["close"], 50).iloc[-1])
-        ema200_ltf = float(ema(df_ltf["close"], 200).iloc[-1])
+        closes_ltf = df_ltf.__dict__.get("_qe_close_s")
+        if closes_ltf is None:
+            closes_ltf = df_ltf["close"]
+        closes_htf = df_htf.__dict__.get("_qe_close_s")
+        if closes_htf is None:
+            closes_htf = df_htf["close"]
+        close = float(closes_ltf.iat[-1])
+        ema20_ltf = float(ema(closes_ltf, 20).iat[-1])
+        ema50_ltf = float(ema(closes_ltf, 50).iat[-1])
+        ema200_ltf = float(ema(closes_ltf, 200).iat[-1])
 
-        ema20_htf = float(ema(df_htf["close"], 20).iloc[-1])
-        ema50_htf = float(ema(df_htf["close"], 50).iloc[-1])
-        htf_close = float(df_htf["close"].iloc[-1])
+        ema20_htf = float(ema(closes_htf, 20).iat[-1])
+        ema50_htf = float(ema(closes_htf, 50).iat[-1])
+        htf_close = float(closes_htf.iat[-1])
 
         htf_bull = htf_close > ema20_htf and ema20_htf >= ema50_htf * 0.998
         htf_bear = htf_close < ema20_htf and ema20_htf <= ema50_htf * 1.002
         htf_bias = "HTF 4H Bullish" if htf_bull else ("HTF 4H Bearish" if htf_bear else "HTF 4H Neutral")
 
-        vwap_val = float(anchored_vwap(df_ltf).iloc[-1])
-        rsi_val = float(rsi(df_ltf["close"], 14).iloc[-1])
-        atr_val = float(atr(df_ltf, 14).iloc[-1] or close * 0.006)
+        vwap_val = float(anchored_vwap(df_ltf).iat[-1])
+        rsi_val = float(rsi(closes_ltf, 14).iat[-1])
+        atr_val = float(atr(df_ltf, 14).iat[-1] or close * 0.006)
         squeeze = detect_volatility_squeeze(df_ltf)
         vol_stats = volume_delta_zscore(df_ltf)
 

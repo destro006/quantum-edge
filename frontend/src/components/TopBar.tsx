@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useShallow } from "zustand/react/shallow";
 import {
   ChevronDown,
   Columns2,
@@ -40,7 +41,7 @@ export function TopBar({
     selectedSymbol,
     timeframe,
     instruments,
-    latestTicks,
+    selectedLiveTick,
     analysis,
     activeTab,
     compactDrawer,
@@ -50,7 +51,27 @@ export function TopBar({
     setLocale,
     updateGuardrails,
     setActiveTab,
-  } = useTerminalStore();
+  } = useTerminalStore(
+    useShallow((s) => ({
+      wsConnected: s.wsConnected,
+      wsLatencyMs: s.wsLatencyMs,
+      feedStatus: s.feedStatus,
+      execution: s.execution,
+      selectedSymbol: s.selectedSymbol,
+      timeframe: s.timeframe,
+      instruments: s.instruments,
+      selectedLiveTick: s.latestTicks[s.selectedSymbol],
+      analysis: s.analysis,
+      activeTab: s.activeTab,
+      compactDrawer: s.compactDrawer,
+      setCompactDrawer: s.setCompactDrawer,
+      lastSignalHeartbeatMs: s.lastSignalHeartbeatMs,
+      locale: s.locale,
+      setLocale: s.setLocale,
+      updateGuardrails: s.updateGuardrails,
+      setActiveTab: s.setActiveTab,
+    }))
+  );
 
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
@@ -63,7 +84,7 @@ export function TopBar({
 
   const isTr = locale === "tr";
   const activeInst = instruments.find((i) => i.symbol === selectedSymbol);
-  const liveTick = latestTicks[selectedSymbol] ?? activeInst?.tick ?? analysis?.tick;
+  const liveTick = selectedLiveTick ?? activeInst?.tick ?? analysis?.tick;
   const dec = activeInst?.decimals ?? 2;
   const sigConf = analysis?.signal?.confidence ?? 0;
   const groups = feedStatus?.groups ?? [];

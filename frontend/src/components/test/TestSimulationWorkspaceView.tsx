@@ -137,16 +137,47 @@ function formatShortTime(iso: string | null | undefined): string {
   }
 }
 
+let _cachedTestState: TestWorkspaceStateResponse | null = null;
+const _testSignalsLru = new Map<string, TestWorkspaceSignalsResponse>();
+const MAX_TEST_LRU = 12;
+
+function getTestSignalsLru(key: string): TestWorkspaceSignalsResponse | undefined {
+  const hit = _testSignalsLru.get(key);
+  if (hit) {
+    _testSignalsLru.delete(key);
+    _testSignalsLru.set(key, hit);
+  }
+  return hit;
+}
+
+function setTestSignalsLru(key: string, val: TestWorkspaceSignalsResponse): void {
+  if (_testSignalsLru.has(key)) {
+    _testSignalsLru.delete(key);
+  } else if (_testSignalsLru.size >= MAX_TEST_LRU) {
+    const oldest = _testSignalsLru.keys().next().value;
+    if (oldest !== undefined) _testSignalsLru.delete(oldest);
+  }
+  _testSignalsLru.set(key, val);
+}
+
 export function TestSimulationWorkspaceView() {
   const { isFoldableUnfolded } = useFoldableCockpit();
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
 
   const [subView, setSubView] = useState<TestSubViewId>("live");
-  const [state, setState] = useState<TestWorkspaceStateResponse | null>(null);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>("XAUUSD");
-  const [timeframe, setTimeframe] = useState<string>("5m");
-  const [signalData, setSignalData] = useState<TestWorkspaceSignalsResponse | null>(null);
+  const [state, setState] = useState<TestWorkspaceStateResponse | null>(() => _cachedTestState);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(
+    () => readSharedPairContext()?.symbol || _cachedTestState?.config.default_symbol || "XAUUSD"
+  );
+  const [timeframe, setTimeframe] = useState<string>(
+    () => readSharedPairContext()?.timeframe || _cachedTestState?.config.default_timeframe || "5m"
+  );
+  const [signalData, setSignalData] = useState<TestWorkspaceSignalsResponse | null>(() => {
+    const initSym = readSharedPairContext()?.symbol || _cachedTestState?.config.default_symbol || "XAUUSD";
+    const initTf = readSharedPairContext()?.timeframe || _cachedTestState?.config.default_timeframe || "5m";
+    return getTestSignalsLru(`${initSym}:${initTf}`) ?? null;
+  });
 
   const [pairPopoverOpen, setPairPopoverOpen] = useState(false);
   const [pairQuery, setPairQuery] = useState("");
@@ -216,6 +247,7 @@ export function TestSimulationWorkspaceView() {
   const refreshState = useCallback(async () => {
     try {
       const s = await testWorkspaceApi.getState();
+      _cachedTestState = s;
       setState(s);
       if (s.latest_backtest && !personalBtResult) {
         setPersonalBtResult(s.latest_backtest);
@@ -232,8 +264,14 @@ export function TestSimulationWorkspaceView() {
   }, [personalBtResult, testBalFocused]);
 
   const refreshSignals = useCallback(async (sym: string, tf: string) => {
+    const lruKey = `${sym}:${tf}`;
+    const cached = getTestSignalsLru(lruKey);
+    if (cached) {
+      setSignalData((prev) => (prev?.symbol === sym && prev?.timeframe === tf ? prev : cached));
+    }
     try {
       const sigs = await testWorkspaceApi.getSignals(sym, tf);
+      setTestSignalsLru(lruKey, sigs);
       setSignalData(sigs);
     } catch {
       // ignore transient error
@@ -456,7 +494,27 @@ export function TestSimulationWorkspaceView() {
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
-          if (msg.type === "tick_batch" && Array.isArray(msg.data?.ticks)) {
+          if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
+            if (msg.type === "ticks_delta") {
+              setLiveTicks((prev) => {
+                const next = { ...prev };
+                for (const tk of msg.data.ticks) {
+                  next[tk.symbol] = {
+                    price: Number(tk.price),
+                    bid: Number(tk.bid),
+                    ask: Number(tk.ask),
+                    timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
+                    change_24h_pct: Number(tk.change_24h_pct ?? 0),
+                    status: tk.status ? String(tk.status) : undefined,
+                    market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
+                    reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
+                    is_fallback: Boolean(tk.is_fallback),
+                  };
+                }
+                return next;
+              });
+              return;
+            }
             const next: Record<
               string,
               {

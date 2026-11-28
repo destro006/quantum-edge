@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FlaskConical, Gem, Zap } from "lucide-react";
 
 export type ActiveWorkspaceId = "pro" | "personal" | "test";
@@ -108,9 +110,20 @@ export function WorkspaceSwitcher({
   timeframe?: string;
   isTr?: boolean;
 }) {
+  const router = useRouter();
   const proHref = buildWorkspaceHref("/", symbol, timeframe);
   const ozelHref = buildWorkspaceHref("/ozel", symbol, timeframe);
   const testHref = buildWorkspaceHref("/test", symbol, timeframe);
+
+  useEffect(() => {
+    try {
+      router.prefetch("/");
+      router.prefetch("/ozel");
+      router.prefetch("/test");
+    } catch {
+      // ignore in non-router test contexts
+    }
+  }, [router]);
 
   const onPersist = () => {
     saveSharedPairContext(symbol, timeframe);

@@ -237,6 +237,7 @@ def test_settings_keep_groq_gemini_intact_and_mobile_digest_shock_dedup() -> Non
     orig_watch = settings.custom_x_watchlist
     orig_hide_idle = settings.mobile_hide_idle_bar
     orig_shocks = settings.mobile_shock_alerts
+    orig_clusters = list(news_intel_service._clusters)
 
     try:
         with TestClient(app) as client:
@@ -265,6 +266,7 @@ def test_settings_keep_groq_gemini_intact_and_mobile_digest_shock_dedup() -> Non
             _mobile_shock_notified.clear()
             news_intel_service._hydrated_from_db = True
             news_intel_service._refresh_attempted = True
+            news_intel_service._clusters = []
 
             import asyncio
 
@@ -301,6 +303,9 @@ def test_settings_keep_groq_gemini_intact_and_mobile_digest_shock_dedup() -> Non
             assert "XAUUSD" in uzman_body["reply_tr"]
 
             # /api/mobile/digest: quiet ongoing_bar when open_count == 0 (via mobile_hide_idle_bar=True) + emits 1 deduplicated SHOCK push card
+            news_intel_service._clusters = [
+                c for c in news_intel_service._clusters if c.id in ("live-shock-xau-1", "live-shock-xau-2")
+            ]
             dig1 = client.get(f"/api/mobile/digest?now_override_ts={now_ts}").json()
             if dig1["open_count"] == 0:
                 assert dig1["ongoing_bar"]["enabled"] is False
@@ -332,6 +337,9 @@ def test_settings_keep_groq_gemini_intact_and_mobile_digest_shock_dedup() -> Non
             finally:
                 loop2.close()
 
+            news_intel_service._clusters = [
+                c for c in news_intel_service._clusters if c.id in ("live-shock-xau-1", "live-shock-xau-2")
+            ]
             dig2 = client.get(
                 f"/api/mobile/digest?now_override_ts={now_ts + 60.0}&last_ack_cursor={shock_uid}"
             ).json()
@@ -344,7 +352,5 @@ def test_settings_keep_groq_gemini_intact_and_mobile_digest_shock_dedup() -> Non
         settings.custom_x_watchlist = orig_watch
         settings.mobile_hide_idle_bar = orig_hide_idle
         settings.mobile_shock_alerts = orig_shocks
-        news_intel_service._clusters = [
-            c for c in news_intel_service._clusters if c.id not in ("live-shock-xau-1", "live-shock-xau-2")
-        ]
+        news_intel_service._clusters = orig_clusters
         _mobile_shock_notified.clear()

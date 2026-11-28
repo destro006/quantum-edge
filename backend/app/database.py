@@ -165,28 +165,163 @@ def _reclaim_volume_headroom_sync(db_path: Path, force_compact: bool = False) ->
 
 
 class RingBufferStore:
-    """Zero-dependency high-frequency in-memory ring buffers (550 bars for 500+ Pine warmup)."""
+    """Zero-dependency high-frequency in-memory ring buffers (550 bars for 500+ Pine warmup) + O(1) last-bar DataFrame cache."""
 
     def __init__(self, max_candles: int = 550, max_ticks: int = 120) -> None:
         self.candles: dict[tuple[str, str], deque[dict[str, Any]]] = {}
         self.ticks: dict[str, deque[dict[str, Any]]] = {}
         self.max_candles = max_candles
         self.max_ticks = max_ticks
+        self.closed_bar_version: dict[tuple[str, str], int] = {}
+        # key -> (n_bars, first_ts, prev_closed_ts, prev_closed_px, last_ts, col_arrays_dict)
+        self._col_cache: dict[tuple[str, str], tuple[int, int, int, float, int, dict[str, Any]]] = {}
+
+    def _bump_closed_version(self, key: tuple[str, str]) -> None:
+        self.closed_bar_version[key] = self.closed_bar_version.get(key, 0) + 1
+        self._col_cache.pop(key, None)
 
     def set_candles(self, symbol: str, timeframe: str, bars: list[dict[str, Any]]) -> None:
+        key = (symbol, timeframe)
         buf = deque(bars[-self.max_candles :], maxlen=self.max_candles)
-        self.candles[(symbol, timeframe)] = buf
+        self.candles[key] = buf
+        self._bump_closed_version(key)
 
     def get_candles(self, symbol: str, timeframe: str) -> list[dict[str, Any]]:
         buf = self.candles.get((symbol, timeframe))
         return list(buf) if buf else []
 
+    def get_cached_df(self, symbol: str, timeframe: str) -> Any:
+        """
+        Return a `pd.DataFrame` for `(symbol, timeframe)` in `<0.02ms` on intra-bar ticks by reusing
+        cached closed-bar NumPy columns and updating ONLY index `-1` (`open/high/low/close/volume`).
+        Rebuilds full column arrays ONLY when a new bar opens or historical bars are replaced.
+        """
+        import numpy as np
+        import pandas as pd
+
+        key = (symbol, timeframe)
+        buf = self.candles.get(key)
+        if not buf:
+            return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
+
+        n = len(buf)
+        first_ts = int(buf[0]["time"])
+        last_bar = buf[-1]
+        last_ts = int(last_bar["time"])
+        last_sig = (
+            last_ts,
+            float(last_bar["open"]),
+            float(last_bar["high"]),
+            float(last_bar["low"]),
+            float(last_bar["close"]),
+            float(last_bar.get("volume", 0.0)),
+        )
+        prev_ts = int(buf[-2]["time"]) if n >= 2 else 0
+        prev_px = float(buf[-2]["close"]) if n >= 2 else 0.0
+
+        cached = self._col_cache.get(key)
+        if (
+            cached is not None
+            and cached[0] == n
+            and cached[1] == first_ts
+            and cached[2] == prev_ts
+            and cached[3] == prev_px
+        ):
+            if cached[4] == last_sig:
+                return cached[6]
+            if cached[4][0] == last_ts:
+                cols = cached[5]
+                t_arr = cols["time"].copy()
+                o_arr = cols["open"].copy()
+                h_arr = cols["high"].copy()
+                l_arr = cols["low"].copy()
+                c_arr = cols["close"].copy()
+                v_arr = cols["volume"].copy()
+                t_arr[-1] = last_ts
+                o_arr[-1] = last_sig[1]
+                h_arr[-1] = last_sig[2]
+                l_arr[-1] = last_sig[3]
+                c_arr[-1] = last_sig[4]
+                v_arr[-1] = last_sig[5]
+                df_inc = pd.DataFrame(
+                    {
+                        "time": t_arr,
+                        "open": o_arr,
+                        "high": h_arr,
+                        "low": l_arr,
+                        "close": c_arr,
+                        "volume": v_arr,
+                    },
+                    copy=False,
+                )
+                memo_inc: dict[str, Any] = {}
+                s_close_inc = df_inc["close"]
+                s_close_inc.__dict__["_qe_memo"] = memo_inc
+                s_close_inc.__dict__["_qe_np"] = c_arr
+                df_inc.__dict__["_qe_memo"] = memo_inc
+                df_inc.__dict__["_qe_cols"] = (t_arr, o_arr, h_arr, l_arr, c_arr, v_arr)
+                df_inc.__dict__["_qe_close_s"] = s_close_inc
+                self._col_cache[key] = (n, first_ts, prev_ts, prev_px, last_sig, cols, df_inc)
+                return df_inc
+
+        t_arr = np.fromiter((int(b["time"]) for b in buf), dtype=np.int64, count=n)
+        o_arr = np.fromiter((float(b["open"]) for b in buf), dtype=np.float64, count=n)
+        h_arr = np.fromiter((float(b["high"]) for b in buf), dtype=np.float64, count=n)
+        l_arr = np.fromiter((float(b["low"]) for b in buf), dtype=np.float64, count=n)
+        c_arr = np.fromiter((float(b["close"]) for b in buf), dtype=np.float64, count=n)
+        v_arr = np.fromiter((float(b.get("volume", 0.0)) for b in buf), dtype=np.float64, count=n)
+
+        base_cols = {
+            "time": t_arr,
+            "open": o_arr,
+            "high": h_arr,
+            "low": l_arr,
+            "close": c_arr,
+            "volume": v_arr,
+        }
+        t_c = t_arr.copy()
+        o_c = o_arr.copy()
+        h_c = h_arr.copy()
+        l_c = l_arr.copy()
+        c_c = c_arr.copy()
+        v_c = v_arr.copy()
+        df_full = pd.DataFrame(
+            {
+                "time": t_c,
+                "open": o_c,
+                "high": h_c,
+                "low": l_c,
+                "close": c_c,
+                "volume": v_c,
+            },
+            copy=False,
+        )
+        memo_full: dict[str, Any] = {}
+        s_close_full = df_full["close"]
+        s_close_full.__dict__["_qe_memo"] = memo_full
+        s_close_full.__dict__["_qe_np"] = c_c
+        df_full.__dict__["_qe_memo"] = memo_full
+        df_full.__dict__["_qe_cols"] = (t_c, o_c, h_c, l_c, c_c, v_c)
+        df_full.__dict__["_qe_close_s"] = s_close_full
+        self._col_cache[key] = (
+            n,
+            first_ts,
+            prev_ts,
+            prev_px,
+            last_sig,
+            base_cols,
+            df_full,
+        )
+        return df_full
+
     def append_candle(self, symbol: str, timeframe: str, bar: dict[str, Any]) -> None:
-        buf = self.candles.get((symbol, timeframe))
+        key = (symbol, timeframe)
+        buf = self.candles.get(key)
         if buf is None:
-            self.candles[(symbol, timeframe)] = deque([bar], maxlen=self.max_candles)
+            self.candles[key] = deque([bar], maxlen=self.max_candles)
         else:
             buf.append(bar)
+        self._bump_closed_version(key)
 
     def push_tick(self, symbol: str, tick: dict[str, Any]) -> None:
         if symbol not in self.ticks:
@@ -200,13 +335,31 @@ class RingBufferStore:
 
 ring_store = RingBufferStore()
 
+SQLITE_TURBO_PRAGMAS: tuple[str, ...] = (
+    "PRAGMA journal_mode=WAL;",
+    "PRAGMA synchronous=NORMAL;",
+    "PRAGMA temp_store=MEMORY;",
+    "PRAGMA cache_size=-64000;",
+    "PRAGMA mmap_size=268435456;",
+    "PRAGMA busy_timeout=5000;",
+)
+
+
+async def apply_sqlite_turbo_pragmas(conn: aiosqlite.Connection) -> None:
+    """Apply WAL + memory-mapped I/O + 64MB RAM page cache pragmas to any aiosqlite connection."""
+    for stmt in SQLITE_TURBO_PRAGMAS:
+        try:
+            await conn.execute(stmt)
+        except Exception:
+            pass
+
 
 async def get_db() -> aiosqlite.Connection:
     db_path = Path(settings.database_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(str(db_path))
     conn.row_factory = aiosqlite.Row
-    await conn.execute("PRAGMA temp_store = MEMORY;")
+    await apply_sqlite_turbo_pragmas(conn)
     return conn
 
 

@@ -33,6 +33,7 @@ export default function HomePage() {
     setSelectedSymbol,
     setTimeframe,
     bootstrap,
+    applyTicksDelta,
     applyTickBatch,
     applySignalStream,
     setWsConnected,
@@ -55,6 +56,7 @@ export default function HomePage() {
       setSelectedSymbol: s.setSelectedSymbol,
       setTimeframe: s.setTimeframe,
       bootstrap: s.bootstrap,
+      applyTicksDelta: s.applyTicksDelta,
       applyTickBatch: s.applyTickBatch,
       applySignalStream: s.applySignalStream,
       setWsConnected: s.setWsConnected,
@@ -102,7 +104,10 @@ export default function HomePage() {
     let tickFlushTimer: ReturnType<typeof setTimeout> | null = null;
     let bootstrapRetryTimer: ReturnType<typeof setInterval> | null = null;
     let rafId: number | null = null;
+    let deltaRafId: number | null = null;
     let pendingTickBatch: Parameters<typeof applyTickBatch>[0] | null = null;
+    let pendingDeltaTicks: Map<string, Parameters<typeof applyTicksDelta>[0]["ticks"][number]> = new Map();
+    let pendingDeltaLatency = 1;
     let alive = true;
 
     bootstrapRetryTimer = setInterval(() => {
@@ -148,17 +153,35 @@ export default function HomePage() {
         try {
           const msg = JSON.parse(evt.data);
           const latencyMs = Math.max(1, Date.now() - Number(msg.server_ts_ms || Date.now()));
-          if (msg.type === "tick_batch") {
+          if (msg.type === "ticks_delta" && Array.isArray(msg.data?.ticks)) {
+            for (const tk of msg.data.ticks) {
+              if (tk?.symbol) pendingDeltaTicks.set(tk.symbol, tk);
+            }
+            pendingDeltaLatency = latencyMs;
+            if (deltaRafId === null) {
+              deltaRafId = window.requestAnimationFrame(() => {
+                deltaRafId = null;
+                if (!alive || pendingDeltaTicks.size === 0) return;
+                const ticks = Array.from(pendingDeltaTicks.values());
+                pendingDeltaTicks.clear();
+                applyTicksDelta({ ticks, latencyMs: pendingDeltaLatency });
+              });
+            }
+          } else if (msg.type === "tick_batch") {
             pendingTickBatch = { ...msg.data, latencyMs };
             if (!tickFlushTimer) {
               tickFlushTimer = setTimeout(() => {
                 tickFlushTimer = null;
                 flushPendingTicks();
-              }, 180);
+              }, 160);
             }
-          } else if (msg.type === "signal_hydration" || msg.type === "signal_delta") {
+          } else if (
+            msg.type === "signal_hydration" ||
+            msg.type === "signal_delta" ||
+            msg.type === "styles_delta"
+          ) {
             applySignalStream(msg.data);
-          } else if (msg.type === "alpha_update") {
+          } else if (msg.type === "alpha_update" || msg.type === "alpha_delta") {
             setAlphaData(msg.data);
           } else if (msg.type === "sim_update") {
             applySimUpdate(msg.data);
@@ -215,10 +238,12 @@ export default function HomePage() {
       if (tickFlushTimer) clearTimeout(tickFlushTimer);
       if (bootstrapRetryTimer) clearInterval(bootstrapRetryTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (deltaRafId !== null) window.cancelAnimationFrame(deltaRafId);
       ws?.close();
     };
   }, [
     bootstrap,
+    applyTicksDelta,
     applyTickBatch,
     applySignalStream,
     setWsConnected,

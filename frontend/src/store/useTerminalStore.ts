@@ -85,6 +85,28 @@ function migrateLegacyGuardrailsStorage(): void {
   }
 }
 
+const _analysisLruCache = new Map<string, PairAnalysisResponse>();
+const MAX_ANALYSIS_LRU = 12;
+
+function getAnalysisLru(key: string): PairAnalysisResponse | undefined {
+  const hit = _analysisLruCache.get(key);
+  if (hit) {
+    _analysisLruCache.delete(key);
+    _analysisLruCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setAnalysisLru(key: string, val: PairAnalysisResponse): void {
+  if (_analysisLruCache.has(key)) {
+    _analysisLruCache.delete(key);
+  } else if (_analysisLruCache.size >= MAX_ANALYSIS_LRU) {
+    const oldest = _analysisLruCache.keys().next().value;
+    if (oldest !== undefined) _analysisLruCache.delete(oldest);
+  }
+  _analysisLruCache.set(key, val);
+}
+
 interface TerminalState {
   activeTab: NavTab;
   selectedSymbol: string;
@@ -103,6 +125,7 @@ interface TerminalState {
   signalsByStyle: Partial<Record<TradingStyle, SignalRecord[]>>;
   styleCounts: Record<string, number>;
   lastSignalHeartbeatMs: number;
+  lastSignalCycleMs: number;
   autoScanCycles: number;
   chimeEnabled: boolean;
   flashingSignals: Record<string, "BUY" | "SELL" | "NEUTRAL">;
@@ -217,6 +240,7 @@ interface TerminalState {
   toggleChime: () => void;
   applySignalStream: (payload: {
     heartbeat_ts_ms: number;
+    cycle_ms?: number;
     cycles: number;
     counts?: Record<string, number>;
     signals_by_style?: Partial<Record<TradingStyle, SignalRecord[]>>;
@@ -233,6 +257,8 @@ interface TerminalState {
     veteran_state?: VeteranStateResponse;
     signal_sim_report?: SignalSimulatorReport;
   }) => void;
+
+  applyTicksDelta: (payload: { ticks: TickSnapshot[]; latencyMs?: number }) => void;
 
   applyTickBatch: (payload: {
     ticks: TickSnapshot[];
@@ -262,6 +288,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   signalsByStyle: {},
   styleCounts: { ALL: 0, SCALP: 0, INTRADAY: 0, SWING: 0 },
   lastSignalHeartbeatMs: Date.now(),
+  lastSignalCycleMs: 4.2,
   autoScanCycles: 0,
   chimeEnabled: true,
   flashingSignals: {},
@@ -387,8 +414,9 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         feedStatus,
         instruments,
         latestTicks,
-        signals: signals.slice(0, 60),
-        styleSignals: styleResp.signals.slice(0, 60),
+        signals: signals.slice(0, 80),
+        styleSignals: styleResp.signals.slice(0, 80),
+        signalsByStyle: { ...get().signalsByStyle, ALL: styleResp.signals },
         styleCounts: styleResp.counts,
         news: news.slice(0, 60),
         calendar: calendar.slice(0, 40),
@@ -413,18 +441,33 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const sym = symbol || get().selectedSymbol;
     const timeframe = tf || get().timeframe;
     const styleParam = style !== undefined ? style : get().activeAnalysisStyle;
-    set({ loadingAnalysis: true, analysisError: null });
+    const lruKey = `${sym}:${timeframe}:${styleParam || "DEFAULT"}`;
+    const cached = getAnalysisLru(lruKey);
+    if (cached) {
+      set({ analysis: cached, analysisError: null, loadingAnalysis: false });
+    } else {
+      set({ loadingAnalysis: true, analysisError: null });
+    }
     try {
       const encoded = encodeURIComponent(sym);
       const styleQ = styleParam ? `&style=${encodeURIComponent(styleParam)}` : "";
       const data = await api.get<PairAnalysisResponse>(
         `/api/market/${encoded}/analysis?timeframe=${timeframe}${styleQ}`
       );
-      set({ analysis: data, analysisError: null, loadingAnalysis: false });
+      setAnalysisLru(lruKey, data);
+      if (get().selectedSymbol === sym && get().timeframe === timeframe) {
+        set({ analysis: data, analysisError: null, loadingAnalysis: false });
+      } else {
+        set({ loadingAnalysis: false });
+      }
     } catch (err) {
       const msg = (err as Error).message;
-      set({ analysis: null, analysisError: msg, loadingAnalysis: false });
-      get().showToast(`Analiz hatası: ${msg}`, "err");
+      if (!cached) {
+        set({ analysis: null, analysisError: msg, loadingAnalysis: false });
+        get().showToast(`Analiz hatası: ${msg}`, "err");
+      } else {
+        set({ loadingAnalysis: false });
+      }
     }
   },
 
@@ -488,10 +531,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     if (Object.keys(newFlash).length > 0) {
       set((s) => ({
         signalsByStyle: { ...s.signalsByStyle, ...byStyle },
-        styleSignals: nextList.slice(0, 60),
-        signals: allList.slice(0, 60),
+        styleSignals: nextList.slice(0, 80),
+        signals: allList.slice(0, 80),
         styleCounts: payload.counts ?? s.styleCounts,
         lastSignalHeartbeatMs: payload.heartbeat_ts_ms || Date.now(),
+        lastSignalCycleMs:
+          typeof payload.cycle_ms === "number" && payload.cycle_ms > 0 ? payload.cycle_ms : s.lastSignalCycleMs,
         autoScanCycles: payload.cycles ?? s.autoScanCycles,
         feedStatus: payload.feeds ?? s.feedStatus,
         veteranState: payload.veteran_state ?? s.veteranState,
@@ -513,10 +558,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     } else {
       set((s) => ({
         signalsByStyle: { ...s.signalsByStyle, ...byStyle },
-        styleSignals: nextList.slice(0, 60),
-        signals: allList.slice(0, 60),
+        styleSignals: nextList.slice(0, 80),
+        signals: allList.slice(0, 80),
         styleCounts: payload.counts ?? s.styleCounts,
         lastSignalHeartbeatMs: payload.heartbeat_ts_ms || Date.now(),
+        lastSignalCycleMs:
+          typeof payload.cycle_ms === "number" && payload.cycle_ms > 0 ? payload.cycle_ms : s.lastSignalCycleMs,
         autoScanCycles: payload.cycles ?? s.autoScanCycles,
         feedStatus: payload.feeds ?? s.feedStatus,
         veteranState: payload.veteran_state ?? s.veteranState,
@@ -873,6 +920,40 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     ]);
   },
 
+  applyTicksDelta: ({ ticks, latencyMs }) => {
+    if (!ticks || ticks.length === 0) return;
+    set((s) => {
+      let changedAny = false;
+      const latestTicks: Record<string, TickSnapshot> = { ...s.latestTicks };
+      const deltaMap = new Map<string, TickSnapshot>();
+      for (const t of ticks) {
+        const prev = s.latestTicks[t.symbol];
+        if (
+          !prev ||
+          prev.price !== t.price ||
+          prev.bid !== t.bid ||
+          prev.ask !== t.ask ||
+          prev.status !== t.status ||
+          prev.change_24h_pct !== t.change_24h_pct
+        ) {
+          latestTicks[t.symbol] = t;
+          deltaMap.set(t.symbol, t);
+          changedAny = true;
+        }
+      }
+      if (!changedAny) return s;
+      const instruments = s.instruments.map((inst) => {
+        const nextTick = deltaMap.get(inst.symbol);
+        return nextTick ? { ...inst, tick: nextTick } : inst;
+      });
+      return {
+        latestTicks,
+        instruments,
+        wsLatencyMs: latencyMs ?? s.wsLatencyMs,
+      };
+    });
+  },
+
   applyTickBatch: ({ ticks, open_positions, balance, feeds, latencyMs }) => {
     const tickMap = new Map(ticks.map((t) => [t.symbol, t]));
     set((s) => {
@@ -883,6 +964,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const instruments = s.instruments.map((inst) => {
         const nextTick = tickMap.get(inst.symbol);
         const nextFeed = nextFeedStatus?.symbols?.[inst.symbol] ?? inst.feed;
+        const prevTick = inst.tick;
+        const tickUnchanged =
+          (!nextTick ||
+            (prevTick &&
+              prevTick.price === nextTick.price &&
+              prevTick.bid === nextTick.bid &&
+              prevTick.ask === nextTick.ask &&
+              prevTick.status === nextTick.status &&
+              prevTick.change_24h_pct === nextTick.change_24h_pct)) &&
+          nextFeed === inst.feed;
+        if (tickUnchanged) return inst;
         return {
           ...inst,
           tick: nextTick ?? inst.tick,

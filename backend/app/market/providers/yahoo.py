@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Optional
 import httpx
 
 from app.market.providers.base import MIN_HISTORY_BARS, ProviderHealth, Quote, aggregate_bars
+from app.utils.fast_json import create_shared_http_client
 
 if TYPE_CHECKING:
     from app.market.feed import MarketDataFeed
@@ -63,6 +64,22 @@ class YahooProvider:
         self._last_candle_refresh = 0.0
         self._last_hourly_refresh = 0.0
         self._last_dxy = 0.0
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_shared_client(self, timeout: float = 3.5) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = create_shared_http_client(
+                timeout=timeout,
+                max_keepalive_connections=20,
+                max_connections=40,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     def owned_symbols(self) -> list[str]:
         return [s for s in YAHOO_SYMBOLS if self.feed.owner.get(s) == "yahoo"]
@@ -148,24 +165,24 @@ class YahooProvider:
         symbols = self.owned_symbols()
         if not symbols:
             return
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            await asyncio.gather(
-                *(self._load_history(client, s, YAHOO_SYMBOLS[s], f"YFINANCE {YAHOO_SYMBOLS[s]}") for s in symbols),
-                return_exceptions=True,
-            )
-            await self.poll_quotes_once(client)
+        client = self._get_shared_client(timeout=5.0)
+        await asyncio.gather(
+            *(self._load_history(client, s, YAHOO_SYMBOLS[s], f"YFINANCE {YAHOO_SYMBOLS[s]}") for s in symbols),
+            return_exceptions=True,
+        )
+        await self.poll_quotes_once(client)
         self._last_candle_refresh = self._last_hourly_refresh = time.time()
 
     async def bootstrap_crypto_history(self, symbols: list[str]) -> None:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            await asyncio.gather(
-                *(
-                    self._load_history(client, s, YAHOO_CRYPTO_HISTORY[s], f"YFINANCE {YAHOO_CRYPTO_HISTORY[s]} (history)")
-                    for s in symbols
-                    if s in YAHOO_CRYPTO_HISTORY
-                ),
-                return_exceptions=True,
-            )
+        client = self._get_shared_client(timeout=5.0)
+        await asyncio.gather(
+            *(
+                self._load_history(client, s, YAHOO_CRYPTO_HISTORY[s], f"YFINANCE {YAHOO_CRYPTO_HISTORY[s]} (history)")
+                for s in symbols
+                if s in YAHOO_CRYPTO_HISTORY
+            ),
+            return_exceptions=True,
+        )
 
     async def _quote(self, client: httpx.AsyncClient, symbol: str) -> bool:
         ysym = YAHOO_SYMBOLS[symbol]
@@ -247,20 +264,22 @@ class YahooProvider:
                         self.feed.upsert_candle(symbol, "4h", bar)
 
     async def run(self) -> None:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            while True:
-                started = time.time()
-                try:
-                    await self.poll_quotes_once(client)
-                    now = time.time()
-                    if now - self._last_candle_refresh >= CANDLE_REFRESH_SEC:
-                        hourly = now - self._last_hourly_refresh >= HOURLY_REFRESH_SEC
-                        await self._refresh_recent_candles(client, hourly)
-                        self._last_candle_refresh = now
-                        if hourly:
-                            self._last_hourly_refresh = now
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    self.health.mark_error(f"poll loop: {type(exc).__name__}")
-                await asyncio.sleep(max(0.5, QUOTE_INTERVAL_SEC - (time.time() - started)))
+        client = self._get_shared_client(timeout=3.5)
+        while True:
+            started = time.time()
+            try:
+                if client.is_closed:
+                    client = self._get_shared_client(timeout=3.5)
+                await self.poll_quotes_once(client)
+                now = time.time()
+                if now - self._last_candle_refresh >= CANDLE_REFRESH_SEC:
+                    hourly = now - self._last_hourly_refresh >= HOURLY_REFRESH_SEC
+                    await self._refresh_recent_candles(client, hourly)
+                    self._last_candle_refresh = now
+                    if hourly:
+                        self._last_hourly_refresh = now
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.health.mark_error(f"poll loop: {type(exc).__name__}")
+            await asyncio.sleep(max(0.5, QUOTE_INTERVAL_SEC - (time.time() - started)))

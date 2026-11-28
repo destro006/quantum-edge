@@ -53,18 +53,35 @@ def sort_signals_strict(signals: list[SignalRecord]) -> list[SignalRecord]:
 
 
 def _ema_trend(df: pd.DataFrame) -> Direction:
-    close = float(df["close"].iloc[-1])
-    e20 = ema(df["close"], 20)
-    e50 = ema(df["close"], 50)
-    e20_now = float(e20.iloc[-1])
-    e20_prev = float(e20.iloc[-4]) if len(e20) >= 4 else float(e20.iloc[0])
-    e50_now = float(e50.iloc[-1])
+    icache = df.__dict__.get("_qe_memo")
+    if icache is not None:
+        hit = icache.get(("ema_trend",))
+        if hit is not None:
+            return hit
+    closes_s = df.__dict__.get("_qe_close_s")
+    if closes_s is None:
+        closes_s = df["close"]
+    close = float(closes_s.__dict__["_qe_np"][-1] if "_qe_np" in closes_s.__dict__ else closes_s.iat[-1])
+    e20 = ema(closes_s, 20)
+    e50 = ema(closes_s, 50)
+    e20_arr = e20.__dict__.get("_qe_np")
+    if e20_arr is not None:
+        e20_now = float(e20_arr[-1])
+        e20_prev = float(e20_arr[-4]) if len(e20_arr) >= 4 else float(e20_arr[0])
+    else:
+        e20_now = float(e20.iat[-1])
+        e20_prev = float(e20.iat[-4]) if len(e20) >= 4 else float(e20.iat[0])
+    e50_now = float(e50.__dict__["_qe_np"][-1] if "_qe_np" in e50.__dict__ else e50.iat[-1])
 
     if close > e20_now and e20_now >= e50_now * 0.9985 and e20_now >= e20_prev * 0.9995:
-        return "BUY"
-    if close < e20_now and e20_now <= e50_now * 1.0015 and e20_now <= e20_prev * 1.0005:
-        return "SELL"
-    return "NEUTRAL"
+        res: Direction = "BUY"
+    elif close < e20_now and e20_now <= e50_now * 1.0015 and e20_now <= e20_prev * 1.0005:
+        res = "SELL"
+    else:
+        res = "NEUTRAL"
+    if icache is not None:
+        icache[("ema_trend",)] = res
+    return res
 
 
 class ScalpAnalyzer:
@@ -89,23 +106,31 @@ class ScalpAnalyzer:
         news_guard_active: bool = False,
     ) -> StrategyResult:
         dec = spec.decimals
-        closes = df_5m["close"]
+        closes = df_5m.__dict__.get("_qe_close_s")
+        if closes is None:
+            closes = df_5m["close"]
         e9 = ema(closes, 9)
         e21 = ema(closes, 21)
-        e9_now = float(e9.iloc[-1])
-        e9_prev = float(e9.iloc[-3]) if len(e9) >= 3 else float(e9.iloc[0])
-        e21_now = float(e21.iloc[-1])
-        atr_val = float(atr(df_5m, 14).iloc[-1] or max(tick.price * 0.002, spec.pip_size * 5))
-        rsi_val = float(rsi(closes, 14).iloc[-1])
-        rsi4_val = float(rsi(closes, 4).iloc[-1])
-        vwap_now = float(anchored_vwap(df_5m).iloc[-1])
+        e9_now = float(e9.iat[-1])
+        e9_prev = float(e9.iat[-3]) if len(e9) >= 3 else float(e9.iat[0])
+        e21_now = float(e21.iat[-1])
+        atr_val = float(atr(df_5m, 14).iat[-1] or max(tick.price * 0.002, spec.pip_size * 5))
+        rsi_val = float(rsi(closes, 14).iat[-1])
+        rsi4_val = float(rsi(closes, 4).iat[-1])
+        vwap_now = float(anchored_vwap(df_5m).iat[-1])
         vol = volume_delta_zscore(df_5m, lookback=24)
 
         dir_15m = _ema_trend(df_15m)
         dir_1h = _ema_trend(df_1h)
-        last_close = float(closes.iloc[-1])
-        micro_high = float(df_5m["high"].iloc[-16:].max())
-        micro_low = float(df_5m["low"].iloc[-16:].min())
+        qcols_5m = df_5m.__dict__.get("_qe_cols")
+        if qcols_5m is not None:
+            last_close = float(qcols_5m[4][-1])
+            micro_high = float(qcols_5m[2][-16:].max())
+            micro_low = float(qcols_5m[3][-16:].min())
+        else:
+            last_close = float(closes.iat[-1])
+            micro_high = float(df_5m["high"].iloc[-16:].max())
+            micro_low = float(df_5m["low"].iloc[-16:].min())
 
         # Strict Hard Trend-Lock: require aligned 15m AND 1H market structure before any Scalp entry
         bull_lock = dir_15m == "BUY" and dir_1h == "BUY"
@@ -347,11 +372,13 @@ class IntradayAnalyzer:
             timeframe=timeframe,
             news_guard_active=news_guard_active,
         )
-        closes_15m = df_15m["close"]
-        atr_15m = float(atr(df_15m, 14).iloc[-1] or max(tick.price * 0.002, spec.pip_size * 5))
-        rsi4_val = float(rsi(closes_15m, 4).iloc[-1])
-        vwap_now = float(anchored_vwap(df_15m).iloc[-1])
-        e9_now = float(ema(closes_15m, 9).iloc[-1])
+        closes_15m = df_15m.__dict__.get("_qe_close_s")
+        if closes_15m is None:
+            closes_15m = df_15m["close"]
+        atr_15m = float(atr(df_15m, 14).iat[-1] or max(tick.price * 0.002, spec.pip_size * 5))
+        rsi4_val = float(rsi(closes_15m, 4).iat[-1])
+        vwap_now = float(anchored_vwap(df_15m).iat[-1])
+        e9_now = float(ema(closes_15m, 9).iat[-1])
         vwap_dist_atr = (tick.price - vwap_now) / max(atr_15m, 1e-9)
         ema9_dist_atr = (tick.price - e9_now) / max(atr_15m, 1e-9)
         cost_info = real_cost_model.evaluate_trade_cost(
@@ -431,22 +458,34 @@ class SwingAnalyzer:
         news_guard_active: bool = False,
     ) -> StrategyResult:
         dec = spec.decimals
-        closes = df_4h["close"]
+        closes = df_4h.__dict__.get("_qe_close_s")
+        if closes is None:
+            closes = df_4h["close"]
         e50 = ema(closes, 50)
         e200 = ema(closes, 200)
-        e50_now = float(e50.iloc[-1])
-        e50_prev = float(e50.iloc[-6]) if len(e50) >= 6 else float(e50.iloc[0])
-        e200_now = float(e200.iloc[-1])
-        atr_4h = float(atr(df_4h, 14).iloc[-1] or max(tick.price * 0.008, spec.pip_size * 20))
-        adx_4h = float(adx(df_4h, 14).iloc[-1])
-        rsi_4h = float(rsi(closes, 14).iloc[-1])
+        e50_now = float(e50.iat[-1])
+        e50_prev = float(e50.iat[-6]) if len(e50) >= 6 else float(e50.iat[0])
+        e200_now = float(e200.iat[-1])
+        atr_4h = float(atr(df_4h, 14).iat[-1] or max(tick.price * 0.008, spec.pip_size * 20))
+        adx_4h = float(adx(df_4h, 14).iat[-1])
+        rsi_4h = float(rsi(closes, 14).iat[-1])
 
         # Derive multi-day S/R from 4H bars (60 bars = 10 days, 180 bars = 30 days)
-        macro_slice = df_4h.iloc[-min(len(df_4h), 120):]
-        daily_high = float(df_4h["high"].iloc[-18:].max())
-        daily_low = float(df_4h["low"].iloc[-18:].min())
-        macro_high = float(macro_slice["high"].max())
-        macro_low = float(macro_slice["low"].min())
+        qcols_4h = df_4h.__dict__.get("_qe_cols")
+        if qcols_4h is not None:
+            h_4h = qcols_4h[2]
+            l_4h = qcols_4h[3]
+            daily_high = float(h_4h[-18:].max())
+            daily_low = float(l_4h[-18:].min())
+            w_macro = min(len(h_4h), 120)
+            macro_high = float(h_4h[-w_macro:].max())
+            macro_low = float(l_4h[-w_macro:].min())
+        else:
+            macro_slice = df_4h.iloc[-min(len(df_4h), 120):]
+            daily_high = float(df_4h["high"].iloc[-18:].max())
+            daily_low = float(df_4h["low"].iloc[-18:].min())
+            macro_high = float(macro_slice["high"].max())
+            macro_low = float(macro_slice["low"].min())
         macro_range = max(macro_high - macro_low, atr_4h)
 
         # Deep 0.50-0.618 retracement zones

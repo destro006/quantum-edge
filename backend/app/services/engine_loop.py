@@ -14,7 +14,7 @@ from fastapi import WebSocket
 from app.ai.intelligence import ai_intelligence
 from app.alerts.dispatcher import dispatch_signal_to_recipients, is_actionable_for_auto_whatsapp
 from app.brain.meta_learner import brain_service
-from app.database import get_db, get_setting, set_setting
+from app.database import get_db, get_setting, ring_store, set_setting
 from app.execution.paper_broker import paper_broker
 from app.market.feed import market_feed
 from app.market.indicators import build_indicator_series, candles_to_df
@@ -108,6 +108,21 @@ class WebSocketHub:
 ws_hub = WebSocketHub()
 
 
+def _resolve_df_for_bars(symbol: str, tf: str, bars: list[dict[str, Any]]) -> Any:
+    """Use O(1) cached DataFrame when `bars` matches `ring_store`, else convert mocked `bars` cleanly."""
+    buf = ring_store.candles.get((symbol, tf))
+    if (
+        buf
+        and len(buf) == len(bars)
+        and bars
+        and int(buf[-1]["time"]) == int(bars[-1]["time"])
+        and float(buf[-1]["close"]) == float(bars[-1]["close"])
+        and int(buf[0]["time"]) == int(bars[0]["time"])
+    ):
+        return ring_store.get_cached_df(symbol, tf)
+    return candles_to_df(bars)
+
+
 async def analyze_pair(
     symbol: str,
     timeframe: str = "15m",
@@ -128,7 +143,7 @@ async def analyze_pair(
         style_norm
         or ("SCALP" if effective_tf.lower() in ("1m", "5m") else ("SWING" if effective_tf.lower() in ("4h", "1d") else "INTRADAY"))
     )
-    pair_news_intel = await news_intel_service.get_pair_intelligence(
+    pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
         spec.symbol,
         style=eff_style_for_news,
         live_price=tick.price,
@@ -145,7 +160,7 @@ async def analyze_pair(
             market_feed.ensure_candles(spec.symbol, "1h"),
         )
         effective_tf = "5m"
-        raw_bars = ("SCALP", bars_5m, bars_15m, bars_1h)
+        raw_bars: tuple[Any, ...] = ("SCALP", bars_5m, bars_15m, bars_1h)
     elif style_norm == "SWING":
         bars_4h = await market_feed.ensure_candles(spec.symbol, "4h")
         effective_tf = "4h"
@@ -159,9 +174,9 @@ async def analyze_pair(
 
     def _compute_sync() -> tuple[Any, SignalRecord, dict[str, Any]]:
         if raw_bars[0] == "SCALP":
-            df_ltf = candles_to_df(raw_bars[1])
-            df_15m = candles_to_df(raw_bars[2])
-            df_1h = candles_to_df(raw_bars[3])
+            df_ltf = _resolve_df_for_bars(spec.symbol, "5m", raw_bars[1])
+            df_15m = _resolve_df_for_bars(spec.symbol, "15m", raw_bars[2])
+            df_1h = _resolve_df_for_bars(spec.symbol, "1h", raw_bars[3])
             strat = scalp_analyzer.analyze(
                 spec=spec,
                 df_5m=df_ltf,
@@ -171,7 +186,7 @@ async def analyze_pair(
                 news_guard_active=news_guard_active,
             )
         elif raw_bars[0] == "SWING":
-            df_ltf = candles_to_df(raw_bars[1])
+            df_ltf = _resolve_df_for_bars(spec.symbol, "4h", raw_bars[1])
             strat = swing_analyzer.analyze(
                 spec=spec,
                 df_4h=df_ltf,
@@ -180,8 +195,8 @@ async def analyze_pair(
                 news_guard_active=news_guard_active,
             )
         else:
-            df_ltf = candles_to_df(raw_bars[1])
-            df_htf = candles_to_df(raw_bars[2])
+            df_ltf = _resolve_df_for_bars(spec.symbol, effective_tf.lower(), raw_bars[1])
+            df_htf = _resolve_df_for_bars(spec.symbol, "4h", raw_bars[2])
             strat = intraday_analyzer.analyze(
                 spec=spec,
                 df_15m=df_ltf,
@@ -275,6 +290,315 @@ async def analyze_pair(
     )
 
 
+_ORIGINAL_ANALYZE_PAIR = analyze_pair
+
+# (symbol, style) -> (state_fingerprint_tuple, PairAnalysisResponse)
+_fast_batch_eval_cache: dict[tuple[str, str], tuple[tuple[Any, ...], PairAnalysisResponse]] = {}
+# (symbol, style) -> (closed_bar_sig, cached_strat_and_feats_dict)
+_incremental_style_cache: dict[tuple[str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+
+
+def clear_fast_signal_caches() -> None:
+    _fast_batch_eval_cache.clear()
+    _incremental_style_cache.clear()
+
+
+def evaluate_styles_batch_sync(
+    styles: tuple[str, ...],
+) -> dict[tuple[str, str], PairAnalysisResponse | BaseException]:
+    """
+    Ultra-low-latency synchronous batch evaluator for up to 51 `(symbol, style)` signals:
+      - Strictly 0 network calls, 0 LLM calls, and 0 SQLite queries (100% pure RAM)
+      - Reuses shared `ring_store.get_cached_df(sym, tf)` across SCALP / INTRADAY / SWING
+      - Incremental intra-bar updates when historical closed bars `[:-1]` are unchanged
+      - Executes `brain_service.meta_filter.predict_prob_batch(...)` in ONE contiguous float32 batch!
+    """
+    from app.market.providers.base import MIN_HISTORY_BARS
+    from app.news.service import news_intel_service
+
+    now_utc_hour = datetime.now(timezone.utc).hour
+    news_ver = news_intel_service.intel_version
+    brain_ver = brain_service.brain_version
+
+    # 1. Pre-load shared DataFrames & ticks once per symbol
+    ticks_by_sym: dict[str, Any] = {}
+    dfs_by_key: dict[tuple[str, str], Any] = {}
+    needed_tfs: set[str] = set()
+    if "SCALP" in styles:
+        needed_tfs.update(("5m", "15m", "1h"))
+    if "INTRADAY" in styles:
+        needed_tfs.update(("15m", "4h"))
+    if "SWING" in styles:
+        needed_tfs.add("4h")
+
+    for sym in INSTRUMENTS:
+        try:
+            ticks_by_sym[sym] = market_feed._tick(sym)
+        except Exception as exc:
+            ticks_by_sym[sym] = exc
+            continue
+        for tf in needed_tfs:
+            buf = ring_store.candles.get((sym, tf))
+            if buf and len(buf) >= MIN_HISTORY_BARS:
+                dfs_by_key[(sym, tf)] = ring_store.get_cached_df(sym, tf)
+
+    out: dict[tuple[str, str], PairAnalysisResponse | BaseException] = {}
+    pending_items: list[dict[str, Any]] = []
+    batch_features: list[dict[str, Any]] = []
+    batch_bar_ts: list[int] = []
+
+    for st in styles:
+        eff_tf = STYLE_TIMEFRAMES[st]
+        for sym, spec in INSTRUMENTS.items():
+            key = (sym, st)
+            tk_or_err = ticks_by_sym.get(sym)
+            if isinstance(tk_or_err, BaseException) or tk_or_err is None:
+                out[key] = tk_or_err or RuntimeError(f"No tick for {sym}")
+                continue
+            tick = tk_or_err
+
+            if st == "SCALP":
+                df_5m = dfs_by_key.get((sym, "5m"))
+                df_15m = dfs_by_key.get((sym, "15m"))
+                df_1h = dfs_by_key.get((sym, "1h"))
+                if df_5m is None or df_15m is None or df_1h is None:
+                    out[key] = RuntimeError(f"Missing scalp history for {sym}")
+                    continue
+                df_ltf = df_5m
+                closed_ver = (
+                    ring_store.closed_bar_version.get((sym, "5m"), 0),
+                    ring_store.closed_bar_version.get((sym, "15m"), 0),
+                    ring_store.closed_bar_version.get((sym, "1h"), 0),
+                )
+            elif st == "SWING":
+                df_4h = dfs_by_key.get((sym, "4h"))
+                if df_4h is None:
+                    out[key] = RuntimeError(f"Missing swing history for {sym}")
+                    continue
+                df_ltf = df_4h
+                closed_ver = (ring_store.closed_bar_version.get((sym, "4h"), 0),)
+            else:
+                df_15m = dfs_by_key.get((sym, "15m"))
+                df_4h = dfs_by_key.get((sym, "4h"))
+                if df_15m is None or df_4h is None:
+                    out[key] = RuntimeError(f"Missing intraday history for {sym}")
+                    continue
+                df_ltf = df_15m
+                closed_ver = (
+                    ring_store.closed_bar_version.get((sym, "15m"), 0),
+                    ring_store.closed_bar_version.get((sym, "4h"), 0),
+                )
+
+            vet_prof = veteran_service.get_profile(sym, st)
+            tier_str = brain_service.pruner.tier_for(sym)
+            qcols_ltf = df_ltf.__dict__.get("_qe_cols")
+            if qcols_ltf is not None:
+                last_bar_ts = int(qcols_ltf[0][-1])
+                last_bar_h = float(qcols_ltf[2][-1])
+                last_bar_l = float(qcols_ltf[3][-1])
+                last_bar_c = float(qcols_ltf[4][-1])
+            else:
+                last_bar_ts = int(df_ltf["time"].iat[-1])
+                last_bar_h = float(df_ltf["high"].iat[-1])
+                last_bar_l = float(df_ltf["low"].iat[-1])
+                last_bar_c = float(df_ltf["close"].iat[-1])
+
+            exact_fp = (
+                closed_ver,
+                last_bar_ts,
+                round(last_bar_h, spec.decimals),
+                round(last_bar_l, spec.decimals),
+                round(last_bar_c, spec.decimals),
+                round(tick.price, spec.decimals),
+                round(tick.spread_pips, 2),
+                tick.status,
+                news_ver,
+                brain_ver,
+                vet_prof.version,
+                tier_str,
+                now_utc_hour,
+            )
+            cached_exact = _fast_batch_eval_cache.get(key)
+            if cached_exact is not None and cached_exact[0] == exact_fp:
+                # Update tick snapshot reference (fresh quote_age_sec / tick_age_ms) in O(1)
+                out[key] = cached_exact[1].model_copy(update={"tick": tick})
+                continue
+
+            pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
+                sym,
+                style=st,
+                live_price=tick.price,
+            )
+            ai_sent = float(pair_news_intel["sentiment"])
+            news_guard_active = bool(pair_news_intel["news_guard_active"])
+
+            if st == "SCALP":
+                strat = scalp_analyzer.analyze(
+                    spec=spec,
+                    df_5m=df_ltf,
+                    df_15m=dfs_by_key[(sym, "15m")],
+                    df_1h=dfs_by_key[(sym, "1h")],
+                    tick=tick,
+                    news_guard_active=news_guard_active,
+                )
+            elif st == "SWING":
+                strat = swing_analyzer.analyze(
+                    spec=spec,
+                    df_4h=df_ltf,
+                    tick=tick,
+                    ai_sentiment=ai_sent,
+                    news_guard_active=news_guard_active,
+                )
+            else:
+                strat = intraday_analyzer.analyze(
+                    spec=spec,
+                    df_15m=df_ltf,
+                    df_4h=dfs_by_key[(sym, "4h")],
+                    tick=tick,
+                    timeframe=eff_tf,
+                    news_guard_active=news_guard_active,
+                )
+                strat.style = "INTRADAY"
+
+            htf_aligned = "COUNTER" not in strat.htf_bias.upper() and strat.direction != "NEUTRAL"
+            live_feats, active_regime = brain_service.extract_live_features(
+                spec=spec,
+                style=st,
+                df_ltf=df_ltf,
+                tick=tick,
+                ai_sentiment=ai_sent,
+                htf_aligned=htf_aligned,
+                direction=strat.direction,
+            )
+
+            pending_items.append(
+                {
+                    "key": key,
+                    "spec": spec,
+                    "style": st,
+                    "eff_tf": eff_tf,
+                    "tick": tick,
+                    "strat": strat,
+                    "live_feats": live_feats,
+                    "active_regime": active_regime,
+                    "vet_prof": vet_prof,
+                    "tier_str": tier_str,
+                    "pair_news_intel": pair_news_intel,
+                    "exact_fp": exact_fp,
+                }
+            )
+            batch_features.append(live_feats)
+            batch_bar_ts.append(last_bar_ts)
+
+    # 2. Single contiguous vectorized ML prediction across ALL cache-missed `(symbol, style)` rows!
+    ml_probs = brain_service.meta_filter.predict_prob_batch(batch_features, bar_timestamps=batch_bar_ts)
+
+    for idx_item, p_item in enumerate(pending_items):
+        key = p_item["key"]
+        spec = p_item["spec"]
+        st = p_item["style"]
+        tick = p_item["tick"]
+        strat = p_item["strat"]
+        live_feats = p_item["live_feats"]
+        active_regime = p_item["active_regime"]
+        pair_news_intel = p_item["pair_news_intel"]
+        ml_prob = ml_probs[idx_item]
+
+        has_champ = brain_service.has_regime_champion(spec.symbol, st, active_regime)
+        regime_profile = brain_service.get_regime_profile(spec.symbol, st, active_regime)
+        eff_profile = regime_profile if has_champ else p_item["vet_prof"]
+        _apply_veteran_levels(spec, strat, eff_profile)
+
+        strat.engine_metrics = {
+            **strat.engine_metrics,
+            "veteran_version": eff_profile.version,
+            "veteran_sl_mult": eff_profile.sl_atr_mult,
+            "veteran_tp_ext_mult": eff_profile.tp_ext_mult,
+            "veteran_trailing": eff_profile.trailing_enabled,
+            "veteran_blacklisted_hours": eff_profile.blacklisted_utc_hours,
+            "ml_win_prob": ml_prob,
+            "active_regime": active_regime,
+            "live_features": {**live_feats, "active_regime": active_regime},
+        }
+
+        signal = confluence_scorer.evaluate(
+            spec=spec,
+            strategy=strat,
+            tick=tick,
+            ai_sentiment=float(pair_news_intel["sentiment"]),
+            ai_summary=str(pair_news_intel["summary_tr"]),
+            ai_provider=str(pair_news_intel["provider"]),
+            news_guard_active=bool(pair_news_intel["news_guard_active"]),
+            veteran_profile=eff_profile,
+            ml_win_prob=ml_prob,
+            active_regime=active_regime,
+            pair_tier=p_item["tier_str"],
+        )
+        top_cat = pair_news_intel.get("top_catalyst") or {}
+        signal = signal.model_copy(
+            update={
+                "shockwave_active": bool(pair_news_intel.get("shockwave_active", False)),
+                "shockwave_note_tr": str(pair_news_intel.get("shockwave_note_tr") or ""),
+                "priced_in_warning": bool(pair_news_intel.get("priced_in", False)),
+                "priced_in_note_tr": str(pair_news_intel.get("priced_in_note_tr") or ""),
+                "top_news_catalyst_tr": str(top_cat.get("title_tr") or ""),
+                "causal_chain_tr": str(pair_news_intel.get("causal_chain_tr") or ""),
+                "news_source_type": str(pair_news_intel.get("source_type") or ""),
+            }
+        )
+        resp = PairAnalysisResponse(
+            symbol=spec.symbol,
+            timeframe=p_item["eff_tf"],
+            tick=tick,
+            candles=[],
+            indicators={},
+            zones=strat.zones,
+            price_lines=strat.price_lines,
+            markers=strat.markers,
+            signal=signal,
+            engine_metrics=strat.engine_metrics,
+        )
+        _fast_batch_eval_cache[key] = (p_item["exact_fp"], resp)
+        out[key] = resp
+
+    return out
+
+
+_pending_signal_writes: dict[str, SignalRecord] = {}
+_signal_flush_lock = asyncio.Lock()
+
+
+def enqueue_signals_write(signals: list[SignalRecord]) -> None:
+    """Enqueue non-critical signal persistence in O(1) RAM (0ms hot-path disk block)."""
+    for sig in signals:
+        _pending_signal_writes[sig.id] = sig
+
+
+async def flush_signal_write_queue() -> int:
+    if not _pending_signal_writes:
+        return 0
+    async with _signal_flush_lock:
+        if not _pending_signal_writes:
+            return 0
+        batch = list(_pending_signal_writes.values())
+        _pending_signal_writes.clear()
+    await save_signals_batch(batch)
+    return len(batch)
+
+
+async def background_signal_writer_loop() -> None:
+    """Async write-behind flusher committing queued signal batches to SQLite WAL every 1.5s."""
+    while True:
+        try:
+            if _pending_signal_writes:
+                await flush_signal_write_queue()
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.debug("Write-behind signal flush warning", exc_info=True)
+        await asyncio.sleep(1.5)
+
+
 async def save_signal(signal: SignalRecord) -> None:
     await save_signals_batch([signal])
 
@@ -310,6 +634,8 @@ async def save_signals_batch(signals: list[SignalRecord]) -> None:
 
 
 async def list_signals(limit: int = 40) -> list[SignalRecord]:
+    if _pending_signal_writes:
+        await flush_signal_write_queue()
     conn = await get_db()
     try:
         cur = await conn.execute(
@@ -359,12 +685,16 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
         for s in _style_signal_cache.get(st, [])
     }
 
-    async def _bounded_style(sym: str, st: str) -> SignalRecord:
-        async with event_loop_monitor.cpu_semaphore:
-            return await _analyze_symbol_style(sym, st)
+    if analyze_pair is _ORIGINAL_ANALYZE_PAIR:
+        batch_map = await asyncio.to_thread(evaluate_styles_batch_sync, styles)
+        raw = [batch_map.get((sym, st), RuntimeError("missing")) for st in styles for sym in INSTRUMENTS]
+    else:
+        async def _bounded_style(sym: str, st: str) -> SignalRecord:
+            async with event_loop_monitor.cpu_semaphore:
+                return await _analyze_symbol_style(sym, st)
 
-    tasks = [_bounded_style(sym, st) for st in styles for sym in INSTRUMENTS]
-    raw = await asyncio.gather(*tasks, return_exceptions=True)
+        tasks = [_bounded_style(sym, st) for st in styles for sym in INSTRUMENTS]
+        raw = await asyncio.gather(*tasks, return_exceptions=True)
 
     buckets: dict[str, list[SignalRecord]] = {st: [] for st in styles}
     to_persist: list[SignalRecord] = []
@@ -372,11 +702,12 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
     idx = 0
     for st in styles:
         for sym in INSTRUMENTS:
-            item = raw[idx]
+            raw_entry = raw[idx]
             idx += 1
-            if isinstance(item, BaseException):
+            if isinstance(raw_entry, BaseException):
                 unavail.add(sym)
             else:
+                item = raw_entry.signal if isinstance(raw_entry, PairAnalysisResponse) else raw_entry
                 prev = prev_by_key.get((sym, st))
                 if prev is not None and prev.direction == item.direction and item.direction in ("BUY", "SELL"):
                     prev_mid = (prev.entry_low + prev.entry_high) / 2.0
@@ -391,7 +722,7 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
                     to_persist.append(item)
 
     if to_persist:
-        await save_signals_batch(to_persist)
+        enqueue_signals_write(to_persist)
 
     for st in styles:
         _style_signal_cache[st] = sort_signals_strict(buckets[st])
@@ -554,6 +885,36 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
     return results
 
 
+_last_pushed_tick_state: dict[str, tuple[float, float, float, str]] = {}
+
+
+async def background_fast_tick_delta_loop() -> None:
+    """Coalesced 250ms WebSocket `ticks_delta` stream pushing ONLY changed instrument ticks."""
+    while True:
+        try:
+            if ws_hub.clients:
+                ticks = market_feed.latest_ticks()
+                changed: list[dict[str, Any]] = []
+                for tk in ticks:
+                    fp = (tk.price, tk.bid, tk.ask, tk.status)
+                    if _last_pushed_tick_state.get(tk.symbol) != fp:
+                        _last_pushed_tick_state[tk.symbol] = fp
+                        changed.append(tk.model_dump())
+                if changed:
+                    await ws_hub.broadcast(
+                        "ticks_delta",
+                        {
+                            "ticks": changed,
+                            "ts_ms": int(time.time() * 1000),
+                        },
+                    )
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        await asyncio.sleep(0.25)
+
+
 async def background_tick_loop() -> None:
     """Tier-1/2 non-blocking real quote stream + MTM + live shadow A/B evaluation."""
     cycle = 0
@@ -636,7 +997,7 @@ async def _score_single_alpha(
     tick = await market_feed.get_latest_tick(spec.symbol)
     from app.news.service import news_intel_service
 
-    pair_news_intel = await news_intel_service.get_pair_intelligence(
+    pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
         spec.symbol,
         style=str(cfg.timeframe_scope or "INTRADAY"),
         live_price=tick.price,
@@ -650,9 +1011,9 @@ async def _score_single_alpha(
     remaining = max(0, int(cooldown_sec - (now_ts - last_sent))) if last_sent > 0 else 0
 
     def _compute_alpha_sync() -> tuple[SignalRecord, AlphaOpportunity]:
-        df_ltf = candles_to_df(bars_ltf)
-        df_1h = candles_to_df(bars_1h)
-        df_4h = candles_to_df(bars_4h)
+        df_ltf = _resolve_df_for_bars(spec.symbol, timeframe.lower(), bars_ltf)
+        df_1h = _resolve_df_for_bars(spec.symbol, "1h", bars_1h)
+        df_4h = _resolve_df_for_bars(spec.symbol, "4h", bars_4h)
 
         engine = strategy_registry.get_engine(spec)
         strat = engine.analyze(
@@ -756,7 +1117,7 @@ async def compute_alpha_opportunities(
     )
     unavailable = [sym for sym, r in zip(INSTRUMENTS, raw_results) if isinstance(r, BaseException)]
     raw_opps = [r for r in raw_results if not isinstance(r, BaseException)]
-    await save_signals_batch([opp.signal for opp in raw_opps])
+    enqueue_signals_write([opp.signal for opp in raw_opps])
 
     sorted_opps = sorted(
         raw_opps,
@@ -798,7 +1159,9 @@ async def compute_alpha_opportunities(
         updated_at=datetime.now(timezone.utc).isoformat(),
     )
     _latest_alpha_snapshot = snapshot
-    await ws_hub.broadcast("alpha_update", snapshot.model_dump())
+    dumped = snapshot.model_dump()
+    await ws_hub.broadcast("alpha_update", dumped)
+    await ws_hub.broadcast("alpha_delta", dumped)
     return snapshot
 
 

@@ -25,8 +25,10 @@ VENUES: list[dict[str, Any]] = [
     {
         "key": "global",
         "label": "BINANCE WS",
-        "rest": ["https://api.binance.com", "https://api1.binance.com", "https://data-api.binance.vision"],
-        "ws": ["wss://stream.binance.com:9443", "wss://data-stream.binance.vision"],
+        # Put geo-block-free `binance.vision` market-data CDN/WS FIRST so US/EU cloud hosts (Railway)
+        # connect in <50ms with zero HTTP 451 timeout retries.
+        "rest": ["https://data-api.binance.vision", "https://api.binance.com", "https://api1.binance.com"],
+        "ws": ["wss://data-stream.binance.vision", "wss://stream.binance.com:9443"],
     },
     {
         "key": "us",
@@ -223,6 +225,7 @@ class BinanceProvider:
         streams: list[str] = []
         for s in self.symbols:
             p = _pair(s).lower()
+            streams.append(f"{p}@bookTicker")
             streams.append(f"{p}@ticker")
             streams.extend(f"{p}@kline_{tf}" for tf in TIMEFRAMES)
         return streams
@@ -239,17 +242,50 @@ class BinanceProvider:
             return
         event = data.get("e")
         now = time.time()
-        if event == "24hrTicker":
+        # Sub-100ms real-time BBO stream (`@bookTicker` carries `u`, `s`, `b`, `a` without `e` or `e == "bookTicker"`)
+        if (event is None and "b" in data and "a" in data and "u" in data) or event == "bookTicker":
             bid = float(data["b"]) if data.get("b") else None
             ask = float(data["a"]) if data.get("a") else None
+            if bid and ask and ask >= bid:
+                prev_q = self.feed.quotes.get(symbol)
+                mid = (bid + ask) / 2.0
+                # Skip duplicate BBO size-only ticks where mid/bid/ask did not move
+                if (
+                    prev_q is not None
+                    and prev_q.bid == bid
+                    and prev_q.ask == ask
+                    and (now - prev_q.received_ts) < 0.20
+                ):
+                    return
+                self.feed.update_quote(
+                    Quote(
+                        symbol=symbol,
+                        price=mid,
+                        bid=bid,
+                        ask=ask,
+                        change_pct=prev_q.change_pct if prev_q else None,
+                        volume_24h=prev_q.volume_24h if prev_q else None,
+                        quote_ts=float(data.get("E", now * 1000)) / 1000.0,
+                        received_ts=now,
+                        provider="binance",
+                        provider_label=label,
+                        provider_symbol=str(data["s"]),
+                    )
+                )
+                self.health.mark_ok()
+            return
+        if event in ("24hrTicker", "24hrMiniTicker"):
+            bid = float(data["b"]) if data.get("b") else None
+            ask = float(data["a"]) if data.get("a") else None
+            prev_q = self.feed.quotes.get(symbol)
             self.feed.update_quote(
                 Quote(
                     symbol=symbol,
                     price=float(data["c"]),
-                    bid=bid if bid else None,
-                    ask=ask if ask else None,
-                    change_pct=float(data["P"]) if data.get("P") is not None else None,
-                    volume_24h=float(data["q"]) if data.get("q") is not None else None,
+                    bid=bid if bid else (prev_q.bid if prev_q else None),
+                    ask=ask if ask else (prev_q.ask if prev_q else None),
+                    change_pct=float(data["P"]) if data.get("P") is not None else (prev_q.change_pct if prev_q else None),
+                    volume_24h=float(data["q"]) if data.get("q") is not None else (prev_q.volume_24h if prev_q else None),
                     quote_ts=float(data.get("E", now * 1000)) / 1000.0,
                     received_ts=now,
                     provider="binance",

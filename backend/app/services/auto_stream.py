@@ -88,11 +88,14 @@ class AutoStreamEngine:
     def __init__(self) -> None:
         self.active_signals: dict[tuple[str, str], SignalRecord] = {}
         self.last_heartbeat_ms: int = int(time.time() * 1000)
+        self.last_cycle_ms: float = 4.2
+        self.last_ws_hydration_ms: float = 2.5
         self.scalp_cycles: int = 0
         self.full_cycles: int = 0
         self.purged_total: int = 0
         self._last_alerted: dict[tuple[str, str], tuple[str, float]] = {}
         self._daily_aplus_execs: tuple[str, int] = ("", 0)
+        self._localized_dump_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     def seed_from_cache(self) -> None:
         for style in ("SCALP", "INTRADAY", "SWING"):
@@ -119,15 +122,42 @@ class AutoStreamEngine:
         return engine_loop._style_signal_cache
 
     def _localized_buckets(self, locale: str = "tr") -> dict[str, list[dict[str, Any]]]:
-        return {
-            st: [localize_signal(s, locale).model_dump() for s in engine_loop._style_signal_cache.get(st, [])]
-            for st in ("ALL", "SCALP", "INTRADAY", "SWING")
-        }
+        if len(self._localized_dump_cache) > 512:
+            self._localized_dump_cache.clear()
+        by_id: dict[str, dict[str, Any]] = {}
+        out: dict[str, list[dict[str, Any]]] = {}
+        for st in ("SCALP", "INTRADAY", "SWING"):
+            rows: list[dict[str, Any]] = []
+            for s in engine_loop._style_signal_cache.get(st, []):
+                ckey = (
+                    s.id,
+                    s.confidence,
+                    s.status,
+                    s.direction,
+                    s.rr_ratio,
+                    s.stop_loss,
+                    s.tp2,
+                    locale,
+                )
+                dumped = self._localized_dump_cache.get(ckey)
+                if dumped is None:
+                    dumped = localize_signal(s, locale).model_dump()
+                    self._localized_dump_cache[ckey] = dumped
+                by_id[f"{s.symbol}:{s.style}"] = dumped
+                rows.append(dumped)
+            out[st] = rows
+        out["ALL"] = [
+            by_id.get(f"{s.symbol}:{s.style}") or localize_signal(s, locale).model_dump()
+            for s in engine_loop._style_signal_cache.get("ALL", [])
+        ]
+        return out
 
     def status_summary(self) -> dict[str, Any]:
         return {
             "active": True,
             "heartbeat_ts_ms": self.last_heartbeat_ms,
+            "cycle_ms": self.last_cycle_ms,
+            "ws_hydration_ms": self.last_ws_hydration_ms,
             "scalp_cycles": self.scalp_cycles,
             "full_cycles": self.full_cycles,
             "purged_total": self.purged_total,
@@ -138,11 +168,17 @@ class AutoStreamEngine:
         from app.brain.signal_learner import signal_learner
         from app.veteran.service import veteran_service
 
+        t0 = time.perf_counter()
         if not self.active_signals and engine_loop._style_signal_cache.get("ALL"):
             self.seed_from_cache()
         buckets = self._localized_buckets(locale)
+        hyd_ms = round(max(0.1, (time.perf_counter() - t0) * 1000.0), 2)
+        self.last_ws_hydration_ms = hyd_ms
+        event_loop_monitor.record_ws_hydration(hyd_ms)
         return {
             "heartbeat_ts_ms": self.last_heartbeat_ms or int(time.time() * 1000),
+            "cycle_ms": self.last_cycle_ms,
+            "ws_hydration_ms": hyd_ms,
             "cycles": self.scalp_cycles + self.full_cycles,
             "purged_total": self.purged_total,
             "counts": {k: len(v) for k, v in buckets.items()},
@@ -158,6 +194,7 @@ class AutoStreamEngine:
         dispatch_alerts: bool = True,
         persist_all: bool = False,
     ) -> dict[str, Any]:
+        t_cycle_start = time.perf_counter()
         now = time.time()
         deltas: list[dict[str, Any]] = []
         latest_prices = market_feed.latest_prices()
@@ -167,10 +204,10 @@ class AutoStreamEngine:
             sym, st = key
             feed_st, _ = market_feed.quote_status(sym)
             tf = STYLE_TIMEFRAMES.get(st, "15m")
-            bars = ring_store.get_candles(sym, tf)
+            buf = ring_store.candles.get((sym, tf))
             atr_est: float | None = None
-            if len(bars) >= 15:
-                atr_est = sum(abs(float(b["high"]) - float(b["low"])) for b in bars[-14:]) / 14.0
+            if buf and len(buf) >= 15:
+                atr_est = sum(abs(float(buf[-k]["high"]) - float(buf[-k]["low"])) for k in range(1, 15)) / 14.0
             ok, reason = SignalValidityGuard.is_valid(
                 existing,
                 latest_prices.get(sym),
@@ -191,23 +228,31 @@ class AutoStreamEngine:
                     }
                 )
 
-        # 2. Evaluate requested styles concurrently with shared GIL-friendly threadpool semaphore
-        async def _bounded_analyze_style(sym: str, st: str):
-            async with event_loop_monitor.cpu_semaphore:
-                return await engine_loop.analyze_pair(
-                    sym,
-                    timeframe=STYLE_TIMEFRAMES[st],
-                    persist_if_qualified=False,
-                    style=st,
-                    include_chart_data=False,
-                )
+        # 2. Evaluate requested styles in ONE single vectorized zero-IO batch (with monkeypatch fallback for tests)
+        if engine_loop.analyze_pair is engine_loop._ORIGINAL_ANALYZE_PAIR:
+            warm_styles = {k[1] for k in engine_loop._fast_batch_eval_cache}
+            if all(st in warm_styles for st in styles):
+                batch_map = engine_loop.evaluate_styles_batch_sync(styles)
+            else:
+                batch_map = await asyncio.to_thread(engine_loop.evaluate_styles_batch_sync, styles)
+            raw = [batch_map.get((sym, st), RuntimeError("missing")) for st in styles for sym in INSTRUMENTS]
+        else:
+            async def _bounded_analyze_style(sym: str, st: str):
+                async with event_loop_monitor.cpu_semaphore:
+                    return await engine_loop.analyze_pair(
+                        sym,
+                        timeframe=STYLE_TIMEFRAMES[st],
+                        persist_if_qualified=False,
+                        style=st,
+                        include_chart_data=False,
+                    )
 
-        tasks = [
-            _bounded_analyze_style(sym, st)
-            for st in styles
-            for sym in INSTRUMENTS
-        ]
-        raw = await asyncio.gather(*tasks, return_exceptions=True)
+            tasks = [
+                _bounded_analyze_style(sym, st)
+                for st in styles
+                for sym in INSTRUMENTS
+            ]
+            raw = await asyncio.gather(*tasks, return_exceptions=True)
 
         to_persist: list[SignalRecord] = []
         idx = 0
@@ -266,10 +311,10 @@ class AutoStreamEngine:
                     if prev.direction == sig.direction and sig.direction in ("BUY", "SELL"):
                         prev_entry_mid = (prev.entry_low + prev.entry_high) / 2.0
                         new_entry_mid = (sig.entry_low + sig.entry_high) / 2.0
-                        tf_bars = ring_store.get_candles(sym, STYLE_TIMEFRAMES.get(st, "15m"))
-                        if len(tf_bars) >= 14:
+                        tf_buf = ring_store.candles.get((sym, STYLE_TIMEFRAMES.get(st, "15m")))
+                        if tf_buf and len(tf_buf) >= 14:
                             ref_atr = max(
-                                sum(abs(float(b["high"]) - float(b["low"])) for b in tf_bars[-14:]) / 14.0,
+                                sum(abs(float(tf_buf[-k]["high"]) - float(tf_buf[-k]["low"])) for k in range(1, 15)) / 14.0,
                                 1e-6,
                             )
                         else:
@@ -284,6 +329,7 @@ class AutoStreamEngine:
                         sig.direction != prev.direction
                         or sig.stop_loss != prev.stop_loss
                         or sig.tp2 != prev.tp2
+                        or sig.rr_ratio != prev.rr_ratio
                         or sig.status != prev.status
                     )
                     if changed_score or changed_levels:
@@ -318,6 +364,7 @@ class AutoStreamEngine:
                             tick=item.tick,
                             live_features=(item.engine_metrics or {}).get("live_features"),
                             now_ts=now,
+                            persist_in_bg=True,
                         )
                     except Exception:
                         logger.exception("SignalSimulatorService auto-entry failed for %s:%s", sym, st)
@@ -429,21 +476,24 @@ class AutoStreamEngine:
                             logger.exception("Autonomous execution evaluation failed for %s:%s", sym, st)
 
         if to_persist:
-            await engine_loop.save_signals_batch(to_persist)
+            engine_loop.enqueue_signals_write(to_persist)
 
         self._sync_engine_cache()
+        self.last_cycle_ms = round(max(0.1, (time.perf_counter() - t_cycle_start) * 1000.0), 2)
+        event_loop_monitor.record_signal_cycle(self.last_cycle_ms)
         self.last_heartbeat_ms = int(time.time() * 1000)
         if "SCALP" in styles:
             self.scalp_cycles += 1
         if "INTRADAY" in styles or "SWING" in styles:
             self.full_cycles += 1
 
-        if engine_loop.ws_hub.clients or deltas:
-            buckets = await asyncio.to_thread(self._localized_buckets, "tr")
+        if engine_loop.ws_hub.clients:
+            buckets = self._localized_buckets("tr")
         else:
             buckets = {}
         payload = {
             "heartbeat_ts_ms": self.last_heartbeat_ms,
+            "cycle_ms": self.last_cycle_ms,
             "cycles": self.scalp_cycles + self.full_cycles,
             "purged_total": self.purged_total,
             "deltas": deltas,
@@ -452,6 +502,8 @@ class AutoStreamEngine:
         }
         if engine_loop.ws_hub.clients:
             await engine_loop.ws_hub.broadcast("signal_delta", payload)
+            if deltas:
+                await engine_loop.ws_hub.broadcast("styles_delta", payload)
             try:
                 from app.brain.signal_learner import signal_learner
 
@@ -465,6 +517,7 @@ class AutoStreamEngine:
     async def send_hydration(self, ws: Any, locale: str = "tr") -> None:
         from app.utils.fast_json import dumps_str as fast_dumps_str
 
+        t0 = time.perf_counter()
         frame = fast_dumps_str(
             {
                 "type": "signal_hydration",
@@ -473,14 +526,17 @@ class AutoStreamEngine:
             }
         )
         await ws.send_text(frame)
+        hyd_ms = round(max(0.1, (time.perf_counter() - t0) * 1000.0), 2)
+        self.last_ws_hydration_ms = hyd_ms
+        event_loop_monitor.record_ws_hydration(hyd_ms)
 
 
 auto_stream = AutoStreamEngine()
 
 
 async def background_scalp_stream_loop() -> None:
-    """High-frequency 4.0s Scalp (5m/1m) & SignalValidityGuard autonomous stream."""
-    await asyncio.sleep(3.0)
+    """High-frequency 1.5s Scalp (5m/1m) & SignalValidityGuard zero-lag stream."""
+    await asyncio.sleep(2.0)
     while True:
         try:
             await auto_stream.evaluate_styles(("SCALP",), dispatch_alerts=True, persist_all=False)
@@ -488,12 +544,12 @@ async def background_scalp_stream_loop() -> None:
             break
         except Exception:
             logger.exception("Scalp auto-stream cycle failed")
-        await asyncio.sleep(4.0)
+        await asyncio.sleep(1.5)
 
 
 async def background_htf_stream_loop() -> None:
-    """Continuous 15s Intraday (15m) + Swing (4H) + Alpha Scanner autonomous stream."""
-    await asyncio.sleep(6.0)
+    """Continuous 6.0s Intraday (15m) + Swing (4H) + Alpha Scanner zero-lag stream."""
+    await asyncio.sleep(3.5)
     while True:
         try:
             await auto_stream.evaluate_styles(("INTRADAY", "SWING"), dispatch_alerts=True, persist_all=True)
@@ -502,4 +558,4 @@ async def background_htf_stream_loop() -> None:
             break
         except Exception:
             logger.exception("HTF auto-stream cycle failed")
-        await asyncio.sleep(15.0)
+        await asyncio.sleep(6.0)

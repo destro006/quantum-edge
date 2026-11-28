@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   ArrowDownRight,
   ArrowUpDown,
@@ -129,11 +130,64 @@ function MiniSparkline({ data, positive }: { data: number[]; positive: boolean }
   );
 }
 
+const AlphaLivePriceBadge = memo(function AlphaLivePriceBadge({
+  symbol,
+  decimals,
+}: {
+  symbol: string;
+  decimals: number;
+}) {
+  const tick = useTerminalStore((s) => s.latestTicks[symbol]);
+  const prevRef = useRef<number | null>(null);
+  const [flash, setFlash] = useState<"up" | "down" | null>(null);
+
+  const px = tick?.price;
+  const chg = tick?.change_24h_pct ?? 0;
+  const isClosed = tick?.status === "MARKET_CLOSED" || tick?.market_open === false;
+
+  useEffect(() => {
+    if (!px || px <= 0) return;
+    const prev = prevRef.current;
+    prevRef.current = px;
+    if (prev !== null && prev !== px) {
+      setFlash(px > prev ? "up" : "down");
+      const timer = window.setTimeout(() => setFlash(null), 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [px]);
+
+  if (!px || px <= 0) return null;
+
+  return (
+    <span
+      data-testid={`alpha-live-price-${symbol}`}
+      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums transition-colors duration-200 ${
+        flash === "up"
+          ? "bg-long/20 text-long"
+          : flash === "down"
+            ? "bg-short/20 text-short"
+            : "bg-canvas text-ink"
+      }`}
+    >
+      <span className="font-semibold">{px.toFixed(decimals)}</span>
+      {isClosed ? (
+        <span className="text-[9px] text-indigo-300">🌙</span>
+      ) : (
+        <span className={`text-[10px] ${chg >= 0 ? "text-long" : "text-short"}`}>
+          {chg >= 0 ? "+" : ""}
+          {chg.toFixed(2)}%
+        </span>
+      )}
+    </span>
+  );
+});
+
 export function AlphaScannerView() {
   const {
     alphaData,
     loadingAlpha,
     locale,
+    instruments,
     selectedLotBySymbol,
     selectedUsdBySymbol,
     setSelectedLot,
@@ -143,7 +197,40 @@ export function AlphaScannerView() {
     inspectOpportunity,
     executeSignalOrder,
     dispatchSignalWhatsApp,
-  } = useTerminalStore();
+  } = useTerminalStore(
+    useShallow((s) => ({
+      alphaData: s.alphaData,
+      loadingAlpha: s.loadingAlpha,
+      locale: s.locale,
+      instruments: s.instruments,
+      selectedLotBySymbol: s.selectedLotBySymbol,
+      selectedUsdBySymbol: s.selectedUsdBySymbol,
+      setSelectedLot: s.setSelectedLot,
+      setSelectedUsd: s.setSelectedUsd,
+      updateAlphaFilter: s.updateAlphaFilter,
+      scanAlphaNow: s.scanAlphaNow,
+      inspectOpportunity: s.inspectOpportunity,
+      executeSignalOrder: s.executeSignalOrder,
+      dispatchSignalWhatsApp: s.dispatchSignalWhatsApp,
+    }))
+  );
+
+  const closedAlphaKey = useTerminalStore((s) =>
+    Object.values(s.latestTicks)
+      .filter((t) => t.status === "MARKET_CLOSED" || t.market_open === false)
+      .map((t) => t.symbol)
+      .sort()
+      .join(",")
+  );
+  const closedAlphaSet = useMemo(
+    () => new Set(closedAlphaKey ? closedAlphaKey.split(",") : []),
+    [closedAlphaKey]
+  );
+  const decimalsBySym = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const inst of instruments) m[inst.symbol] = inst.decimals;
+    return m;
+  }, [instruments]);
 
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
@@ -208,6 +295,11 @@ export function AlphaScannerView() {
     const list = alphaData?.opportunities ?? [];
     const base = showFilteredOut ? list : list.filter((o) => o.passes_filter);
     return [...base].sort((a, b) => {
+      if (sortKey === "alpha_score" && !sortAsc) {
+        const aOpen = closedAlphaSet.has(a.symbol) ? 0 : 1;
+        const bOpen = closedAlphaSet.has(b.symbol) ? 0 : 1;
+        if (bOpen !== aOpen) return bOpen - aOpen;
+      }
       const av = Number(a[sortKey]);
       const bv = Number(b[sortKey]);
       if (av !== bv) return sortAsc ? av - bv : bv - av;
@@ -215,7 +307,7 @@ export function AlphaScannerView() {
       if (b.rr_ratio !== a.rr_ratio) return b.rr_ratio - a.rr_ratio;
       return Date.parse(b.signal.created_at) - Date.parse(a.signal.created_at);
     });
-  }, [alphaData?.opportunities, showFilteredOut, sortKey, sortAsc]);
+  }, [alphaData?.opportunities, showFilteredOut, sortKey, sortAsc, closedAlphaSet]);
 
   const top3 = useMemo(() => {
     return [...(alphaData?.top3 ?? [])].sort((a, b) => {
@@ -466,8 +558,9 @@ export function AlphaScannerView() {
                             {formatDirection(opp.direction, locale)}
                           </span>
                         </div>
-                        <div className="text-[11px] text-muted mt-0.5">
-                          {opp.display_name} · {opp.timeframe}
+                        <div className="text-[11px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
+                          <span>{opp.display_name} · {opp.timeframe}</span>
+                          <AlphaLivePriceBadge symbol={opp.symbol} decimals={decimalsBySym[opp.symbol] ?? 2} />
                         </div>
                       </div>
 
@@ -996,8 +1089,9 @@ export function AlphaScannerView() {
                 >
                   <td className="py-2 px-3 font-mono text-muted tabular-nums">#{opp.rank}</td>
                   <td className="py-2 px-3">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-mono font-semibold text-ink">{opp.symbol}</span>
+                      <AlphaLivePriceBadge symbol={opp.symbol} decimals={decimalsBySym[opp.symbol] ?? 2} />
                       <span className="text-[10px] px-1 rounded bg-elevated text-muted">
                         {formatAssetClass(opp.asset_class, locale)}
                       </span>

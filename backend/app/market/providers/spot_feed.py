@@ -26,6 +26,7 @@ from app.config import settings
 from app.database import ring_store
 from app.market.providers.base import MIN_HISTORY_BARS, TIMEFRAME_SECONDS, ProviderHealth, Quote, aggregate_bars
 from app.market.schedule import evaluate_market_schedule, is_us_regular_equity_session
+from app.utils.fast_json import create_shared_http_client
 
 if TYPE_CHECKING:
     from app.market.feed import MarketDataFeed
@@ -362,10 +363,26 @@ class SpotFeedProvider:
     def __init__(self, feed: "MarketDataFeed") -> None:
         self.feed = feed
         self.health = ProviderHealth(key="spot", label="SWISSQUOTE SPOT")
-        self._sem = asyncio.Semaphore(8)
+        self._sem = asyncio.Semaphore(10)
         self._last_hist_refresh: float = 0.0
         self._last_closed_poll_ts: dict[str, float] = {}
         self._active_index_scale_source: dict[str, str] = {}
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_shared_client(self, timeout: float = 2.5) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = create_shared_http_client(
+                timeout=timeout,
+                max_keepalive_connections=30,
+                max_connections=60,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     def owned_symbols(self) -> list[str]:
         return [s for s, owner in self.feed.owner.items() if owner == "spot"]
@@ -732,16 +749,16 @@ class SpotFeedProvider:
         symbols = self.owned_symbols()
         if not symbols:
             return
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            await self.poll_once(client)
-            await asyncio.gather(
-                *(self._load_spot_history_for_symbol(client, s) for s in symbols),
-                return_exceptions=True,
-            )
-            for s in symbols:
-                if s in INDEX_SYMBOLS and s in self.feed.quotes:
-                    self._active_index_scale_source[s] = self.feed.quotes[s].provider_symbol
-                self.feed.resolve_daily_open(s)
+        client = self._get_shared_client(timeout=4.0)
+        await self.poll_once(client)
+        await asyncio.gather(
+            *(self._load_spot_history_for_symbol(client, s) for s in symbols),
+            return_exceptions=True,
+        )
+        for s in symbols:
+            if s in INDEX_SYMBOLS and s in self.feed.quotes:
+                self._active_index_scale_source[s] = self.feed.quotes[s].provider_symbol
+            self.feed.resolve_daily_open(s)
         self._last_hist_refresh = time.time()
 
     async def _run_finnhub_ws(self) -> None:
@@ -799,20 +816,22 @@ class SpotFeedProvider:
         if settings.finnhub_api_key.strip():
             finnhub_task = asyncio.create_task(self._run_finnhub_ws())
         try:
-            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
-                while True:
-                    started = time.time()
-                    try:
-                        await self.poll_once(client)
-                        if time.time() - self._last_hist_refresh >= 180.0:
-                            self._last_hist_refresh = time.time()
-                            for s in self.owned_symbols():
-                                self.feed.resolve_daily_open(s)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        self.health.mark_error(f"spot loop: {type(exc).__name__}")
-                    await asyncio.sleep(max(0.3, SWISSQUOTE_INTERVAL_SEC - (time.time() - started)))
+            client = self._get_shared_client(timeout=2.5)
+            while True:
+                started = time.time()
+                try:
+                    if client.is_closed:
+                        client = self._get_shared_client(timeout=2.5)
+                    await self.poll_once(client)
+                    if time.time() - self._last_hist_refresh >= 180.0:
+                        self._last_hist_refresh = time.time()
+                        for s in self.owned_symbols():
+                            self.feed.resolve_daily_open(s)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.health.mark_error(f"spot loop: {type(exc).__name__}")
+                await asyncio.sleep(max(0.3, SWISSQUOTE_INTERVAL_SEC - (time.time() - started)))
         finally:
             if finnhub_task is not None:
                 finnhub_task.cancel()

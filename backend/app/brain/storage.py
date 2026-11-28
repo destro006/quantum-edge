@@ -973,7 +973,10 @@ class BrainStorage:
         async with aiosqlite.connect(self._sqlite_path) as conn:
             await conn.execute("PRAGMA journal_mode=WAL;")
             await conn.execute("PRAGMA synchronous=NORMAL;")
-            await conn.execute("PRAGMA busy_timeout=10000;")
+            await conn.execute("PRAGMA temp_store=MEMORY;")
+            await conn.execute("PRAGMA cache_size=-64000;")
+            await conn.execute("PRAGMA mmap_size=268435456;")
+            await conn.execute("PRAGMA busy_timeout=5000;")
             await conn.execute("PRAGMA foreign_keys=ON;")
             await conn.executescript(SQLITE_DDL)
             await self._run_sqlite_migrations(conn)
@@ -1092,7 +1095,10 @@ class BrainStorage:
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute("PRAGMA busy_timeout=10000;")
+        await conn.execute("PRAGMA temp_store=MEMORY;")
+        await conn.execute("PRAGMA cache_size=-64000;")
+        await conn.execute("PRAGMA mmap_size=268435456;")
+        await conn.execute("PRAGMA busy_timeout=5000;")
         await conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 

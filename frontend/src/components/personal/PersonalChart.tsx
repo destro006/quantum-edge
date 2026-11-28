@@ -89,6 +89,7 @@ export const PersonalChart = memo(function PersonalChart({
 
   const lastBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const lastKeyRef = useRef<string>("");
+  const tickRafRef = useRef<number | null>(null);
 
   const [hoveredMarker, setHoveredMarker] = useState<PersonalChartMarker | null>(null);
   const [countdown, setCountdown] = useState<string>("00:00");
@@ -526,11 +527,23 @@ export const PersonalChart = memo(function PersonalChart({
             close: liveTick.price,
           };
     lastBarRef.current = { time: tickTs, open: upd.open, high: upd.high, low: upd.low, close: upd.close };
-    try {
-      cs.update(upd);
-    } catch {
-      // ignore unmount
+    if (tickRafRef.current !== null) {
+      window.cancelAnimationFrame(tickRafRef.current);
     }
+    tickRafRef.current = window.requestAnimationFrame(() => {
+      tickRafRef.current = null;
+      try {
+        candleRef.current?.update(upd);
+      } catch {
+        // ignore unmount
+      }
+    });
+    return () => {
+      if (tickRafRef.current !== null) {
+        window.cancelAnimationFrame(tickRafRef.current);
+        tickRafRef.current = null;
+      }
+    };
   }, [liveTick, data]);
 
   const dec = data?.decimals ?? 2;

@@ -1001,6 +1001,9 @@ export interface BrainStateResponse {
 }
 
 export interface PerfMetricsResponse {
+  event_loop_lag_ms?: number;
+  ws_hydration_ms?: number;
+  signal_cycle_ms?: number;
   event_loop: {
     p50_lag_ms: number;
     p95_lag_ms: number;
@@ -1009,7 +1012,21 @@ export interface PerfMetricsResponse {
     samples: number;
     order_avg_ms?: number;
     order_p95_ms?: number;
+    signal_cycle_last_ms?: number;
+    signal_cycle_avg_ms?: number;
+    ws_hydration_last_ms?: number;
+    ws_hydration_avg_ms?: number;
     uptime_sec: number;
+  };
+  stream?: {
+    active?: boolean;
+    heartbeat_ts_ms?: number;
+    cycle_ms?: number;
+    ws_hydration_ms?: number;
+    scalp_cycles?: number;
+    full_cycles?: number;
+    purged_total?: number;
+    counts?: Record<string, number>;
   };
   storage: BrainStorageStatus;
   worker_pool?: {

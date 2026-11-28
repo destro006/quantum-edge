@@ -320,40 +320,70 @@ def evaluate_live_entry_filters(
     if direction not in ("BUY", "SELL") or len(df) < 30:
         return out
 
-    closes = df["close"].astype(float)
-    c = float(price) if price is not None else float(closes.iloc[-1])
-    hi = float(df["high"].iloc[-1])
-    lo = float(df["low"].iloc[-1])
+    closes = df.__dict__.get("_qe_close_s")
+    if closes is None:
+        closes = df["close"]
+    qcols = df.__dict__.get("_qe_cols")
+    if qcols is not None:
+        _, _, h_arr, l_arr, c_arr, vols = qcols
+    else:
+        c_arr = closes.to_numpy(dtype=np.float64, copy=False)
+        h_arr = df["high"].to_numpy(dtype=np.float64, copy=False)
+        l_arr = df["low"].to_numpy(dtype=np.float64, copy=False)
+        vols = df["volume"].to_numpy(dtype=np.float64, copy=False)
+    n = len(c_arr)
+
+    c = float(price) if price is not None else float(c_arr[-1])
+    hi = float(h_arr[-1])
+    lo = float(l_arr[-1])
     atr_s = pine_atr(df, 14)
-    atr_v = max(float(atr_s.iloc[-1] or 0.0), c * 0.0004, pip_size * 4.0, 1e-9)
+    atr_arr = atr_s.to_numpy(dtype=np.float64, copy=False)
+    atr_v = max(float(atr_arr[-1] or 0.0), c * 0.0004, pip_size * 4.0, 1e-9)
     style_u = style.upper()
     e9 = pine_ema(closes, 9)
     e21 = pine_ema(closes, 21)
     e_fast = e9 if style_u == "SCALP" else pine_ema(closes, 20)
     e_slow = e21 if style_u == "SCALP" else pine_ema(closes, 50)
-    e_macro_s = pine_ema(closes, MACRO_EMA_PERIOD) if len(df) >= 50 else e_slow
-    e_macro = float(e_macro_s.iloc[-1])
-    e_macro_prev = float(e_macro_s.iloc[-1 - MACRO_SLOPE_BARS]) if len(e_macro_s) > MACRO_SLOPE_BARS else e_macro
-    vwap = float(pine_session_vwap(df).iloc[-1])
-    chop = float(choppiness_index(df, 14).iloc[-1])
-    adx_v = float(_adx(df, 14).iloc[-1])
+    e_macro_s = pine_ema(closes, MACRO_EMA_PERIOD) if n >= 50 else e_slow
+    e_macro_arr = e_macro_s.to_numpy(dtype=np.float64, copy=False)
+    e_macro = float(e_macro_arr[-1])
+    e_macro_prev = float(e_macro_arr[-1 - MACRO_SLOPE_BARS]) if len(e_macro_arr) > MACRO_SLOPE_BARS else e_macro
+    vwap = float(pine_session_vwap(df).iat[-1])
+    chop = float(choppiness_index(df, 14).iat[-1])
+    adx_v = float(_adx(df, 14).iat[-1])
 
-    vols = df["volume"].astype(float).to_numpy()
-    has_vol = bool((vols > 0.0).sum() >= max(10, len(vols) // 5))
+    has_vol = bool(np.count_nonzero(vols > 0.0) >= max(10, n // 5))
     if has_vol:
-        vsma = float(pd.Series(vols).rolling(20, min_periods=1).mean().iloc[-1])
+        vsma = float(vols[-min(n, 20) :].mean())
         vr = float(vols[-1] / vsma) if vsma > 0 else 1.0
     else:
-        rng = np.maximum(df["high"].to_numpy(float) - df["low"].to_numpy(float), 1e-9)
-        vr = float(rng[-1] / max(float(pd.Series(rng).rolling(20, min_periods=1).mean().iloc[-1]), 1e-9))
-    _, sq_rel, sq_ctx = squeeze_arrays(df)
-    release = bool(sq_rel[-1])
+        rng = np.maximum(h_arr - l_arr, 1e-9)
+        vr = float(rng[-1] / max(float(rng[-min(n, 20) :].mean()), 1e-9))
 
-    raw = float(htf_alignment_raw(c, e_macro, float(e_fast.iloc[-1]), float(e_slow.iloc[-1]), atr_v))
+    # Tail-exact BB(20,2) inside KC(20,1.5) squeeze over the last 6 bars (`on[-6:]`)
+    kc_mid_tail = pine_ema(closes, 20).to_numpy(dtype=np.float64, copy=False)[-6:]
+    kc_band_tail = pine_atr(df, 20).to_numpy(dtype=np.float64, copy=False)[-6:] * 1.5
+    tail_len = len(kc_mid_tail)
+    on_tail = np.zeros(tail_len, dtype=bool)
+    for idx_t in range(tail_len):
+        end_pos = n - tail_len + idx_t + 1
+        win = c_arr[max(0, end_pos - 20) : end_pos]
+        m_w = float(win.mean())
+        s_w = float(np.std(win, ddof=1)) if len(win) > 1 else 0.0
+        bb_u_t, bb_l_t = m_w + 2.0 * s_w, m_w - 2.0 * s_w
+        kc_u_t, kc_l_t = kc_mid_tail[idx_t] + kc_band_tail[idx_t], kc_mid_tail[idx_t] - kc_band_tail[idx_t]
+        on_tail[idx_t] = (bb_u_t < kc_u_t) and (bb_l_t > kc_l_t)
+    prior5_any = bool(on_tail[:-1].any()) if tail_len > 1 else False
+    release = bool(prior5_any and not on_tail[-1])
+    sq_ctx_last = bool(on_tail.any() or release)
+
+    e9_now = float(e9.iat[-1])
+    e21_now = float(e21.iat[-1])
+    raw = float(htf_alignment_raw(c, e_macro, float(e_fast.iat[-1]), float(e_slow.iat[-1]), atr_v))
     htf_dir = float(directional_htf_alignment(raw, direction))
     zone_d = zones_distance_atr(c, atr_v, zones or [], direction)
     rng_atr = (hi - lo) / atr_v
-    e9_dist = abs(c - float(e9.iloc[-1])) / atr_v
+    e9_dist = abs(c - e9_now) / atr_v
 
     out["metrics"] = {
         "chop": round(chop, 1),
@@ -378,44 +408,66 @@ def evaluate_live_entry_filters(
             else (htf_dir >= HTF_ALIGN_MIN and c < e_macro and e_macro <= e_macro_prev + 0.03 * atr_v)
         )
         chop_pass = bool(chop_gate_ok(chop, release, vr)) or (adx_v >= 18.0)
-        band_lo = min(float(e9.iloc[-1]), float(e21.iloc[-1]))
-        band_hi = max(float(e9.iloc[-1]), float(e21.iloc[-1]))
+        band_lo = min(e9_now, e21_now)
+        band_hi = max(e9_now, e21_now)
         band_gap = max(band_lo - c, c - band_hi, 0.0) / max(atr_v, 1e-9)
-        vz_pass = bool(value_zone_ok(c, float(e9.iloc[-1]), float(e21.iloc[-1]), vwap, atr_v, zone_d)) or (band_gap <= 1.15)
+        vz_pass = bool(value_zone_ok(c, e9_now, e21_now, vwap, atr_v, zone_d)) or (band_gap <= 1.15)
     else:
         htf_ok = htf_gate_ok(direction, c, e_macro, e_macro_prev, htf_dir)
         chop_pass = bool(chop_gate_ok(chop, release, vr))
-        vz_pass = bool(value_zone_ok(c, float(e9.iloc[-1]), float(e21.iloc[-1]), vwap, atr_v, zone_d))
+        vz_pass = bool(value_zone_ok(c, e9_now, e21_now, vwap, atr_v, zone_d))
 
     if not chop_pass:
         return _veto("CHOP", chop=chop)
     if not htf_ok:
         return _veto("HTF", htf=htf_dir)
-    if bool(is_climax_bar(hi, lo, c, float(e9.iloc[-1]), atr_v)):
+    if bool(is_climax_bar(hi, lo, c, e9_now, atr_v)):
         return _veto("CLIMAX", rng=rng_atr, dist=e9_dist)
     if not vz_pass:
         return _veto("VALUE_ZONE")
 
     ac = (asset_class or "").upper()
     if ac == "CRYPTO":
-        sd = float(signed_volume_delta(df)[-1])
+        w3 = min(n, 3)
+        r3 = h_arr[-w3:] - l_arr[-w3:]
+        br3 = np.where(r3 != 0.0, (c_arr[-w3:] - l_arr[-w3:]) / np.where(r3 != 0.0, r3, 1.0), 0.5)
+        sd = float(np.sum(vols[-w3:] * (2.0 * br3 - 1.0)))
         dir_sd = sd if direction == "BUY" else -sd
-        if not bool(crypto_flow_ok(bool(sq_ctx[-1]), dir_sd, vr)):
+        if not bool(crypto_flow_ok(sq_ctx_last, dir_sd, vr)):
             return _veto("CRYPTO_FLOW")
     elif ac in ("COMMODITIES", "INDICES"):
-        h_arr, l_arr, c_arr = df["high"].to_numpy(float), df["low"].to_numpy(float), closes.to_numpy(float)
-        bull_sw, bear_sw = liquidity_sweep_arrays(h_arr, l_arr, c_arr)
-        bull_dp, bear_dp = displacement_arrays(df["open"].to_numpy(float), c_arr, atr_s.to_numpy(float))
-        conf = bool(bull_sw[-1] or bull_dp[-1]) if direction == "BUY" else bool(bear_sw[-1] or bear_dp[-1])
+        o_arr = df["open"].to_numpy(dtype=np.float64, copy=False)
+        rec_d = min(n, DISPLACEMENT_RECENT_BARS)
+        body_tail = c_arr[-rec_d:] - o_arr[-rec_d:]
+        atr_tail = np.maximum(atr_arr[-rec_d:], 1e-9)
+        disp_hit = bool((body_tail > DISPLACEMENT_BODY_ATR * atr_tail).any()) if direction == "BUY" else bool((-body_tail > DISPLACEMENT_BODY_ATR * atr_tail).any())
+        sw_hit = False
+        rec_s = min(n, SWEEP_RECENT_BARS)
+        for k_sw in range(n - rec_s, n):
+            if k_sw >= SWEEP_SWING_LOOKBACK:
+                if direction == "BUY":
+                    rl = float(l_arr[k_sw - SWEEP_SWING_LOOKBACK : k_sw].min())
+                    if l_arr[k_sw] < rl and c_arr[k_sw] > rl:
+                        sw_hit = True
+                        break
+                else:
+                    rh = float(h_arr[k_sw - SWEEP_SWING_LOOKBACK : k_sw].max())
+                    if h_arr[k_sw] > rh and c_arr[k_sw] < rh:
+                        sw_hit = True
+                        break
+        conf = bool(sw_hit or disp_hit)
         hour = int(utc_hour) if utc_hour is not None else _utc_hour_now()
         kz_now = bool(in_killzone(hour))
         smc_ok = bool(smc_confirm_ok(kz_now, conf, adx_v)) or (style_u == "SCALP" and kz_now and adx_v >= 16.0)
         if not smc_ok:
             return _veto("SMC_CONFIRM")
     elif ac == "FOREX":
-        h_arr, l_arr, c_arr = df["high"].to_numpy(float), df["low"].to_numpy(float), closes.to_numpy(float)
-        up_bo, dn_bo = donchian_breakout_arrays(h_arr, l_arr, c_arr)
-        bo = bool(up_bo[-1]) if direction == "BUY" else bool(dn_bo[-1])
+        bo = False
+        if n > DONCHIAN_BARS:
+            if direction == "BUY":
+                bo = bool(c_arr[-1] > float(h_arr[-1 - DONCHIAN_BARS : -1].max()))
+            else:
+                bo = bool(c_arr[-1] < float(l_arr[-1 - DONCHIAN_BARS : -1].min()))
         hour = int(utc_hour) if utc_hour is not None else _utc_hour_now()
         if not bool(forex_session_ok(hour, adx_v, bo)):
             return _veto("FX_SESSION", hour=hour)

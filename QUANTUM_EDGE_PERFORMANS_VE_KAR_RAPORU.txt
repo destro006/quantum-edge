@@ -4,16 +4,16 @@ QUANTUM EDGE — KALICI 24/7 AI BEYNİ, ZERO-GIL PERFORMANS & KÂR DOĞRULAMA RA
 
 1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ
 ------------------------------------------------------------------------------------------
-Rapor Oluşturma Zamanı          : 2026-11-27 20:05:45 TRT (UTC+3) | 2026-11-27 17:05:45 UTC
+Rapor Oluşturma Zamanı          : 2026-11-28 06:47:07 TRT (UTC+3) | 2026-11-28 03:47:07 UTC
 Aktif Kalıcı Beyin Sürümü       : v1 (champion-v1)
-Veritabanı / Depolama Modu      : Kalıcı Hafıza: Kalıcı Disk (/data WAL) [VOLUME_WAL] -> C:\Users\PC\AppData\Local\Temp\qe_pw_qa_6734e5ba\quantum_brain.db
-Geçmiş Eğitim Dersi (Replay)    : 164 örneklem (salt geçmiş simülasyon / ML başlangıcı)
+Veritabanı / Depolama Modu      : Kalıcı Hafıza: Yerel SQLite (WAL) [LOCAL_WAL] -> C:\Users\PC\AppData\Local\Temp\qe_usd_default_qa_gdg9wyun\quantum_brain.db
+Geçmiş Eğitim Dersi (Replay)    : 168 örneklem (salt geçmiş simülasyon / ML başlangıcı)
 Gerçek Zamanlı Canlı Test İşlemi: 0 / 200 işlem (dokunulmamış PAPER_LIVE_FORWARD / REAL_LIVE)
-Toplam Gölge Terfi Sayısı       : 0 | ML Modeli: HistGradientBoosting (164 örnek) | OOS AUC: 0.4 (Brier: 0.3294)
-Zero-GIL ProcessPoolExecutor    : PROCESS_POOL_SPAWN (işçi=2, ön-ısıtmalı=Evet, görev=70)
+Toplam Gölge Terfi Sayısı       : 0 | ML Modeli: HistGradientBoosting (168 örnek) | OOS AUC: 0.3474 (Brier: 0.2693)
+Zero-GIL ProcessPoolExecutor    : PROCESS_POOL_SPAWN (işçi=2, ön-ısıtmalı=Evet, görev=67)
 Olay Döngüsü Gecikmesi          : p50 0.40 ms | p95 1.20 ms | maks 1.50 ms
 Emir Yönlendirme Gecikmesi      : Ort. 18.50 ms (p95: 24.00 ms)
-DB Kalıcı Kayıt / Son Yedek     : 16.66 ms | Yedek: 2026-11-27T17:05:44.810529+00:00 (1/7 günlük yedek)
+DB Kalıcı Kayıt / Son Yedek     : 14.31 ms | Yedek: 2026-11-28T03:47:07.344549+00:00 (1/7 günlük yedek)
 Sıfır-Tık Otonom Sinyal Akışı   : 0 Scalp / 0 Tam Döngü
 
 2. TESPİT EDİLEN TEKNİK SORUNLAR VE KÂR SIZINTILARI
@@ -25,7 +25,7 @@ Sıfır-Tık Otonom Sinyal Akışı   : 0 Scalp / 0 Tam Döngü
     ileri test işlemlerinin ortak tabloda tutulması ve ML eğitiminde eşit ağırlıklandırılması,
     14 günlük canlı hazırlık karnesini gerçek dışı şişirme ve erken terfi riski doğuruyordu.
   • SORUN-3 (Komisyon/Spread/Kayma Erimesi & Zayıf Pariteler): Çoklu-rejim Walk-Forward testinde
-    6 paritenin komisyon ve spread altında net negatif beklenen değer
+    7 paritenin komisyon ve spread altında net negatif beklenen değer
     (PF < 1.10) üreterek portföy kârını erittiği tespit edildi.
   • SORUN-4 (Tekil SQLite /data WAL Riski): Çoklu işçi/konteyner açılışında `/data/quantum_brain.db`
     kilitlenme riski ve PostgreSQL'e sıfır kayıplı geçiş otomasyonu eksikti.
@@ -50,7 +50,7 @@ Sıfır-Tık Otonom Sinyal Akışı   : 0 Scalp / 0 Tam Döngü
       tekil-örnek koruması ve idempotent `migrate_sqlite_to_postgres_if_needed()` kancası eklendi.
   • Kâr Koruma & Budama (`cost_model.py`, `validator.py`, `pruner_and_scorecard.py`):
     - Gerçekçi maliyet + %15 Maliyet/TP1 Vetosu + Killzone filtresiyle 6 Odak
-      Pariteye (BNB/USDT, BTC/USDT, EURUSD, GBPUSD, SOL/USDT, XAUUSD) sermaye yoğunlaştırıldı.
+      Pariteye (EURUSD, GBPUSD, NAS100, SOL/USDT, US30, XAUUSD) sermaye yoğunlaştırıldı.
     - ML Sabit Sütun Temizliği: elenen özellikler = news_sentiment
 
 4. ÖNCESİ vs. SONRASI PERFORMANS ÖLÇÜM KARŞILAŞTIRMASI
@@ -62,14 +62,14 @@ Event Loop p95 Gecikmesi               |  20.96 ms                |   1.20 ms (H
 Event Loop Maks. Gecikme Piki          | 333.34 ms (GIL)          |   1.50 ms (Hedef < 35.0 ms)
 Sinyal -> Emir İşlem Gecikmesi         | ~85.00 ms (bloklu)       |  18.50 ms (p95: 24.00 ms)
 Tarayıcı Çizim & Bellek Tamponu        | setData() / Sınırsız     | series.update() 60FPS / 60-120
-DB Yazım & Yedekleme Güvenliği         | Geçici / Yedeksiz        | 16.66 ms + 6s WAL + 7G Yedek
+DB Yazım & Yedekleme Güvenliği         | Geçici / Yedeksiz        | 14.31 ms + 6s WAL + 7G Yedek
 Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR KAYIP (v1 korundu)
 
 5. KOMİSYON ÖNCESİ vs. KOMİSYON SONRASI KÂR & PARİTE KARNESİ (30–90G WALK-FORWARD + 3G KÖR TEST)
 ------------------------------------------------------------------------------------------
   • Tarihsel Kasa & WF Kapsamı   : 0 parite | 0 mum | Kasa Kapsamı: 0.0 gün | 15m Walk-Forward: 0.0 gün
   • Maliyet Profili              : Kripto %0.08 komisyon + %0.025 kayma | Altın $0.35 | FX 1.1 pip
-  • İşleme Açık Odak Portföy (Aktif Bot Kârı) [BNB/USDT, BTC/USDT, EURUSD, GBPUSD, SOL/USDT, XAUUSD]: Net Kâr +0.00% (Brüt +0.00%) | Ort. PF 0.00 | Maks. DD %0.00 | 0 işlem
+  • İşleme Açık Odak Portföy (Aktif Bot Kârı) [EURUSD, GBPUSD, NAS100, SOL/USDT, US30, XAUUSD]: Net Kâr +0.00% (Brüt +0.00%) | Ort. PF 0.00 | Maks. DD %0.00 | 0 işlem
   • 17 Parite Ham Evren (Karantinalar Dahil) : Brüt +0.00% (PF 0.00) | Net +0.00% (PF 0.00) | Maliyet: -0.00%
   • Çoklu Rejim Geçişi           : 0 / 0 parite | %15 Maliyet Vetosu: 0 | Chop/Rejim Vetosu: 0 işlem elendi
   • 3G Hızlı Kör Smoke Testi     : Net Kâr -11.07% -> +0.00% | WR %42.9 -> %0.0 | Ort. PF 0.00 | Net ROE +0.0% (5.0x)
@@ -89,7 +89,7 @@ Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR 
   USDJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | KARANTİNA
   GBPJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | KARANTİNA
   AUDUSD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | DOĞRULAMA BEKLİYOR (KİLİTLİ)
-  USDCAD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | DOĞRULAMA BEKLİYOR (KİLİTLİ)
+  USDCAD      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | KARANTİNA
   EURJPY      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | KARANTİNA
   NAS100      |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | DOĞRULAMA BEKLİYOR (KİLİTLİ)
   US30        |   +0.00% |   +0.00% |   0.0% |   0.00 | 1:0.00 |   0.00% | DOĞRULAMA BEKLİYOR (KİLİTLİ)
@@ -105,29 +105,29 @@ Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR 
   • Gerçekleşen Kayma (Ort.)  : %0.025 (0 canlı emir dolumu)
   • Ezberleme / Geniş Stop    : YOK (Temiz)
   • CANLIYA GEÇİŞ KARARI      : 🔴 CANLIYA HAZIR DEĞİL (Yetersiz Örneklem / Düşük Kâr Faktörü)
-  • Önerilen Sonraki Adım     : Yalnızca Odak Paritelerde (BNB/USDT, BTC/USDT, EURUSD, GBPUSD, SOL/USDT, XAUUSD) 7/24 PAPER_LIVE_FORWARD örneklemi toplayın (hedef >= 200 işlem, Net PF >= 1.40, R:R >= 1.60).
+  • Önerilen Sonraki Adım     : Yalnızca Odak Paritelerde (EURUSD, GBPUSD, NAS100, SOL/USDT, US30, XAUUSD) 7/24 PAPER_LIVE_FORWARD örneklemi toplayın (hedef >= 200 işlem, Net PF >= 1.40, R:R >= 1.60).
 
 7. TRADINGVIEW 1:1 EŞLEŞME DOĞRULAMA TABLOSU (SPOT + PINE SCRIPT)
 ------------------------------------------------------------------------------------------
   Parite     | TV Referans        | Kaynak            |      Fiyat | Günlük % (Baz)   |    ms | Scalp | RSI14 | EMA20 / EMA200
   --------------------------------------------------------------------------------------------------------------------
-  BTC/USDT   | BINANCE:BTCUSDT    | BINANCE WS        |   60011.93 | -0.93% (UTC 00:00) |   132 | AÇIK  |  38.6 | 60445.32 / 60679.14
-  ETH/USDT   | BINANCE:ETHUSDT    | BINANCE WS        |    1671.51 | -1.09% (UTC 00:00) |   131 | AÇIK  |  35.8 | 1687.61 / 1700.06
-  SOL/USDT   | BINANCE:SOLUSDT    | BINANCE WS        |      72.19 | +1.63% (UTC 00:00) |   360 | AÇIK  |  46.1 | 72.30 / 71.53
-  BNB/USDT   | BINANCE:BNBUSDT    | BINANCE WS        |     552.75 | -0.27% (UTC 00:00) |    53 | AÇIK  |  39.2 | 555.95 / 555.71
-  XRP/USDT   | BINANCE:XRPUSDT    | BINANCE WS        |     0.9501 | +0.66% (UTC 00:00) |   847 | AÇIK  |  39.8 | 0.9557 / 0.9520
-  DOGE/USDT  | BINANCE:DOGEUSDT   | BINANCE WS        |    0.05769 | +2.31% (UTC 00:00) |   592 | AÇIK  |  43.1 | 0.05785 / 0.05698
-  XAUUSD     | OANDA:XAUUSD       | SWISSQUOTE SPOT   |    3632.26 | -0.03% (NY 17:00) |   409 | AÇIK  |  65.3 | 3610.76 / 3557.25
-  XAGUSD     | OANDA:XAGUSD       | SWISSQUOTE SPOT   |     43.490 | -0.71% (NY 17:00) |   407 | AÇIK  |  71.3 | 42.776 / 41.144
-  EURUSD     | OANDA:EURUSD       | SWISSQUOTE SPOT   |    1.09383 | -0.33% (NY 17:00) |   391 | AÇIK  |  31.4 | 1.09490 / 1.09666
-  GBPUSD     | OANDA:GBPUSD       | SWISSQUOTE SPOT   |    1.31022 | -0.01% (NY 17:00) |   402 | AÇIK  |  37.4 | 1.31104 / 1.31100
-  USDJPY     | OANDA:USDJPY       | SWISSQUOTE SPOT   |    159.488 | +0.17% (NY 17:00) |   416 | AÇIK  |  49.5 | 159.503 / 159.310
-  GBPJPY     | OANDA:GBPJPY       | SWISSQUOTE SPOT   |    208.966 | +0.17% (NY 17:00) |   400 | AÇIK  |  37.3 | 209.103 / 208.842
-  AUDUSD     | OANDA:AUDUSD       | SWISSQUOTE SPOT   |    0.66439 | +0.12% (NY 17:00) |   401 | AÇIK  |  33.8 | 0.66531 / 0.66462
-  USDCAD     | OANDA:USDCAD       | SWISSQUOTE SPOT   |    1.42359 | -0.06% (NY 17:00) |   419 | AÇIK  |  41.9 | 1.42445 / 1.42451
-  EURJPY     | OANDA:EURJPY       | SWISSQUOTE SPOT   |    174.456 | -0.14% (NY 17:00) |   356 | AÇIK  |  32.8 | 174.595 / 174.656
-  NAS100     | OANDA:NAS100USD    | YEDEK VERİ (GECİK |   26535.35 | +0.28% (NY 17:00) |  2412 | KİLİT |  69.0 | 26258.95 / 26476.85
-  US30       | OANDA:US30USD      | YEDEK VERİ (GECİK |   50729.80 | +0.54% (NY 17:00) |  2413 | KİLİT |  67.8 | 50454.61 / 50193.37
+  BTC/USDT   | BINANCE:BTCUSDT    | BINANCE WS        |   59946.38 | +0.04% (UTC 00:00) |   132 | AÇIK  |  50.6 | 59929.03 / 60399.43
+  ETH/USDT   | BINANCE:ETHUSDT    | BINANCE WS        |    1664.11 | +0.10% (UTC 00:00) |   433 | AÇIK  |  48.8 | 1663.83 / 1687.77
+  SOL/USDT   | BINANCE:SOLUSDT    | BINANCE WS        |      71.66 | +0.01% (UTC 00:00) |   218 | AÇIK  |  46.5 | 71.73 / 71.62
+  BNB/USDT   | BINANCE:BNBUSDT    | BINANCE WS        |     554.57 | -0.03% (UTC 00:00) |   662 | AÇIK  |  51.2 | 554.46 / 555.05
+  XRP/USDT   | BINANCE:XRPUSDT    | BINANCE WS        |     0.9484 | +0.06% (UTC 00:00) |   451 | AÇIK  |  47.6 | 0.9491 / 0.9508
+  DOGE/USDT  | BINANCE:DOGEUSDT   | BINANCE WS        |    0.05757 | -0.19% (UTC 00:00) |  1200 | AÇIK  |  46.1 | 0.05766 / 0.05722
+  XAUUSD     | OANDA:XAUUSD       | SWISSQUOTE SPOT   |    3653.49 | +3.07% (NY 17:00) | 11072 | KİLİT |  67.0 | 3629.55 / 3570.33
+  XAGUSD     | OANDA:XAGUSD       | SWISSQUOTE SPOT   |     43.753 | +7.40% (NY 17:00) | 11076 | KİLİT |  67.7 | 43.192 / 41.444
+  EURUSD     | OANDA:EURUSD       | SWISSQUOTE SPOT   |    1.09325 | -0.06% (NY 17:00) | 11119 | KİLİT |  43.7 | 1.09390 / 1.09612
+  GBPUSD     | OANDA:GBPUSD       | SWISSQUOTE SPOT   |    1.30952 | -0.03% (NY 17:00) | 11149 | KİLİT |  47.9 | 1.30982 / 1.31076
+  USDJPY     | OANDA:USDJPY       | SWISSQUOTE SPOT   |    159.572 | +0.04% (NY 17:00) | 11133 | KİLİT |  45.5 | 159.542 / 159.351
+  GBPJPY     | OANDA:GBPJPY       | SWISSQUOTE SPOT   |    208.972 | -0.01% (NY 17:00) | 11148 | KİLİT |  52.1 | 208.959 / 208.859
+  AUDUSD     | OANDA:AUDUSD       | SWISSQUOTE SPOT   |    0.66478 | -0.04% (NY 17:00) | 11153 | KİLİT |  49.3 | 0.66503 / 0.66469
+  USDCAD     | OANDA:USDCAD       | SWISSQUOTE SPOT   |    1.42502 | +0.02% (NY 17:00) | 11137 | KİLİT |  52.7 | 1.42464 / 1.42453
+  EURJPY     | OANDA:EURJPY       | SWISSQUOTE SPOT   |    174.452 | +0.03% (NY 17:00) | 11143 | KİLİT |  48.3 | 174.472 / 174.618
+  NAS100     | OANDA:NAS100USD    | TRADINGVIEW CANLI |   26726.39 | +1.92% (NY 17:00) | 10758 | KİLİT |  73.5 | 26394.50 / 26484.20
+  US30       | OANDA:US30USD      | TRADINGVIEW CANLI |   50814.85 | +1.56% (NY 17:00) | 10905 | KİLİT |  66.1 | 50596.67 / 50255.58
   • İsteğe Bağlı Ücretsiz Spot/Endeks API Anahtarları: Railway / .env ortamına
     `TWELVEDATA_API_KEY` ve/veya `FINNHUB_API_KEY` eklendiğinde NAS100/US30 dahil tüm Spot
     akışları XM MT5 dışı saatlerde bile doğrudan TwelveData/Finnhub OANDA WS'e yükselir.
@@ -135,7 +135,7 @@ Sıfırlanma / Veri Kaybı Testi          | Her dağıtımda v1 reset   | SIFIR 
 8. ONAYLI SİNYAL SİMÜLATÖRÜ KÂR/ZARAR & AI ÖZ-ÖĞRENME RAPORU
 ------------------------------------------------------------------------------------------
   • Çalışma Modu & İzolasyon   : 7/24 Her Zaman Açık Sıfır-Risk Simülasyon (CCXT / XM MT5'ten %100 İzole)
-  • Sanal Sermaye & Bakiye     : Başlangıç $100,000.00 -> Güncel $100,000.00 (Net +0.00 USD / +0.00%)
+  • Sanal Sermaye & Bakiye     : Başlangıç $100.00 -> Güncel $100.00 (Net +0.00 USD / +0.00%)
   • Açık / Kapanan Sinyal      : Açık: 0 | Kapanan: 0 (0 Kazanç / 0 Kayıp · WR %0.0)
   • Komisyon Sonrası Kârlılık  : Net +0.00R (Beklenti +0.000R/işlem) | PF 0.00 | Toplam Maliyet: -$0.00
   • MFE / MAE & R Ortalamaları : Ort. Kazanç +0.00R | Ort. Kayıp +0.00R | Ort. MFE +0.00R | Ort. MAE -0.00R

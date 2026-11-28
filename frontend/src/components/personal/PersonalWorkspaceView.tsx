@@ -75,15 +75,46 @@ const FALLBACK_CONFIG: PersonalConfig = {
   },
 };
 
+let _cachedPersonalState: PersonalStateResponse | null = null;
+const _personalSignalsLru = new Map<string, PersonalSignalsResponse>();
+const MAX_PERSONAL_LRU = 12;
+
+function getPersonalSignalsLru(key: string): PersonalSignalsResponse | undefined {
+  const hit = _personalSignalsLru.get(key);
+  if (hit) {
+    _personalSignalsLru.delete(key);
+    _personalSignalsLru.set(key, hit);
+  }
+  return hit;
+}
+
+function setPersonalSignalsLru(key: string, val: PersonalSignalsResponse): void {
+  if (_personalSignalsLru.has(key)) {
+    _personalSignalsLru.delete(key);
+  } else if (_personalSignalsLru.size >= MAX_PERSONAL_LRU) {
+    const oldest = _personalSignalsLru.keys().next().value;
+    if (oldest !== undefined) _personalSignalsLru.delete(oldest);
+  }
+  _personalSignalsLru.set(key, val);
+}
+
 export function PersonalWorkspaceView() {
   const { isFoldableUnfolded } = useFoldableCockpit();
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
 
-  const [state, setState] = useState<PersonalStateResponse | null>(null);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>("XAUUSD");
-  const [timeframe, setTimeframe] = useState<string>("5m");
-  const [signalData, setSignalData] = useState<PersonalSignalsResponse | null>(null);
+  const [state, setState] = useState<PersonalStateResponse | null>(() => _cachedPersonalState);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(
+    () => readSharedPairContext()?.symbol || _cachedPersonalState?.config.default_symbol || "XAUUSD"
+  );
+  const [timeframe, setTimeframe] = useState<string>(
+    () => readSharedPairContext()?.timeframe || _cachedPersonalState?.config.default_timeframe || "5m"
+  );
+  const [signalData, setSignalData] = useState<PersonalSignalsResponse | null>(() => {
+    const initSym = readSharedPairContext()?.symbol || _cachedPersonalState?.config.default_symbol || "XAUUSD";
+    const initTf = readSharedPairContext()?.timeframe || _cachedPersonalState?.config.default_timeframe || "5m";
+    return getPersonalSignalsLru(`${initSym}:${initTf}`) ?? null;
+  });
 
   const [drawer, setDrawer] = useState<PersonalDrawerTab>("none");
   const [drawerSubTab, setDrawerSubTab] = useState<"positions" | "accounts">("accounts");
@@ -157,6 +188,7 @@ export function PersonalWorkspaceView() {
         return;
       }
       requestedInitialSymRef.current = null;
+      _cachedPersonalState = s;
       setState(s);
       setSelectedSymbol((prev) =>
         s.config.enabled_pairs.includes(prev) || s.all_pairs.some((p) => p.symbol === prev)
@@ -170,8 +202,14 @@ export function PersonalWorkspaceView() {
 
   const refreshChart = useCallback(
     async (sym: string, tf: string, includeAi?: boolean) => {
+      const lruKey = `${sym}:${tf}`;
+      const cached = getPersonalSignalsLru(lruKey);
+      if (cached) {
+        setSignalData((prev) => (prev?.symbol === sym && prev?.timeframe === tf ? prev : cached));
+      }
       try {
         const sigs = await personalApi.getSignals(sym, tf, includeAi);
+        setPersonalSignalsLru(lruKey, sigs);
         setSignalData(sigs);
       } catch {
         // ignore transient fetch errors
@@ -298,7 +336,27 @@ export function PersonalWorkspaceView() {
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
-          if (msg.type === "tick_batch" && Array.isArray(msg.data?.ticks)) {
+          if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
+            if (msg.type === "ticks_delta") {
+              setLiveTicks((prev) => {
+                const next = { ...prev };
+                for (const tk of msg.data.ticks) {
+                  next[tk.symbol] = {
+                    price: Number(tk.price),
+                    bid: Number(tk.bid),
+                    ask: Number(tk.ask),
+                    timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
+                    change_24h_pct: Number(tk.change_24h_pct ?? 0),
+                    status: tk.status ? String(tk.status) : undefined,
+                    market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
+                    reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
+                    is_fallback: Boolean(tk.is_fallback),
+                  };
+                }
+                return next;
+              });
+              return;
+            }
             const next: Record<
               string,
               {

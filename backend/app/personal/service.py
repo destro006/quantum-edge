@@ -1852,7 +1852,7 @@ class PersonalWorkspaceService:
             from app.news.service import news_intel_service
 
             style_for_news = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
-            pair_news_intel = await news_intel_service.get_pair_intelligence(
+            pair_news_intel = news_intel_service.get_cached_pair_intel_sync(
                 spec.symbol,
                 style=style_for_news,
                 live_price=tick.price if tick else None,

@@ -150,10 +150,12 @@ class MarketDataFeed:
             buf[-1] = aligned
         elif t > last_time:
             buf.append(aligned)
+            ring_store._bump_closed_version((symbol, tf))
         else:
             for i in range(len(buf) - 1, max(-1, len(buf) - 40), -1):
                 if int(buf[i]["time"]) == t:
                     buf[i] = aligned
+                    ring_store._bump_closed_version((symbol, tf))
                     break
 
     def _apply_price_to_candles(self, q: Quote) -> None:
@@ -186,17 +188,20 @@ class MarketDataFeed:
                         "volume": 0.0,
                     }
                 )
+                ring_store._bump_closed_version((q.symbol, tf))
 
     def update_quote(self, q: Quote) -> None:
         if self.owner.get(q.symbol) != q.provider:
             return
+        prev_q = self.quotes.get(q.symbol)
         prev_fp = self._quote_repeat_count.get(q.symbol)
         if prev_fp and abs(prev_fp[0] - float(q.price)) <= 1e-9 and abs(prev_fp[1] - float(q.quote_ts)) <= 1e-6:
             self._quote_repeat_count[q.symbol] = (float(q.price), float(q.quote_ts), prev_fp[2] + 1)
         else:
             self._quote_repeat_count[q.symbol] = (float(q.price), float(q.quote_ts), 1)
         self.quotes[q.symbol] = q
-        if q.provider != "binance":
+        # Fold real-time ticks (including sub-100ms Binance @bookTicker) into forming candles whenever price moves
+        if prev_q is None or abs(float(prev_q.price) - float(q.price)) > 1e-12:
             self._apply_price_to_candles(q)
 
     def is_quote_frozen(self, symbol: str) -> bool:
@@ -725,6 +730,7 @@ class MarketDataFeed:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        await asyncio.gather(self.spot.close(), self.yahoo.close(), return_exceptions=True)
 
     async def reconfigure_mt5(self) -> bool:
         """Re-route gold / FX / indices after MT5 credentials change (MT5 first, Spot second, Cash fallback)."""

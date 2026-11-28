@@ -99,13 +99,23 @@ class NewsImpactLearner:
             return self._explicit_db_path
         return settings.brain_db_path
 
+    async def _open_conn(self) -> aiosqlite.Connection:
+        conn = await aiosqlite.connect(self._db_path())
+        await conn.execute("PRAGMA journal_mode=WAL;")
+        await conn.execute("PRAGMA synchronous=NORMAL;")
+        await conn.execute("PRAGMA temp_store=MEMORY;")
+        await conn.execute("PRAGMA cache_size=-64000;")
+        await conn.execute("PRAGMA mmap_size=268435456;")
+        await conn.execute("PRAGMA busy_timeout=5000;")
+        return conn
+
     async def ensure_schema(self) -> None:
         db_p = self._db_path()
         if self._initialized_path == db_p and Path(db_p).exists():
             return
         Path(db_p).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(db_p) as conn:
-            await conn.execute("PRAGMA journal_mode=WAL;")
+        conn = await self._open_conn()
+        try:
             await conn.executescript(NEWS_DDL)
             await conn.commit()
             conn.row_factory = aiosqlite.Row
@@ -116,6 +126,8 @@ class NewsImpactLearner:
                     float(r["learned_weight"]),
                     int(round(float(r["hit_rate_pct"]))),
                 )
+        finally:
+            await conn.close()
         self._initialized_path = db_p
 
     def get_source_reliability(self, source_name: str, source_handle: str = "", tier: str = "TIER_2_VERIFIED_DESK") -> tuple[float, int]:
@@ -129,7 +141,8 @@ class NewsImpactLearner:
 
     async def save_cluster(self, cluster: NewsEventCluster) -> None:
         await self.ensure_schema()
-        async with aiosqlite.connect(self._db_path()) as conn:
+        conn = await self._open_conn()
+        try:
             await conn.execute(
                 """
                 INSERT OR REPLACE INTO news_event_clusters (
@@ -165,16 +178,21 @@ class NewsImpactLearner:
                 ),
             )
             await conn.commit()
+        finally:
+            await conn.close()
 
     async def load_recent_clusters(self, limit: int = 80) -> list[NewsEventCluster]:
         await self.ensure_schema()
-        async with aiosqlite.connect(self._db_path()) as conn:
+        conn = await self._open_conn()
+        try:
             conn.row_factory = aiosqlite.Row
             cur = await conn.execute(
                 "SELECT * FROM news_event_clusters ORDER BY published_ts DESC LIMIT ?",
                 (limit,),
             )
             rows = await cur.fetchall()
+        finally:
+            await conn.close()
         out: list[NewsEventCluster] = []
         for r in rows:
             title_en = str(r["title_en"])

@@ -431,6 +431,7 @@ class SignalSelfLearningEngine:
         tick: TickSnapshot,
         live_features: dict[str, Any] | None = None,
         now_ts: float | None = None,
+        persist_in_bg: bool = False,
     ) -> dict[str, Any] | None:
         """Auto-open a persistent simulated position on any QUALIFIED + can_execute + LIVE signal."""
         if sig.status != "QUALIFIED" or not sig.can_execute:
@@ -571,7 +572,14 @@ class SignalSelfLearningEngine:
 
             self._open_by_key[key] = trade_row
             if brain_service.storage._pool is not None or bool(brain_service.storage._sqlite_path):
-                await brain_service.storage.upsert_simulated_signal_trade(trade_row)
+                if persist_in_bg:
+                    bg_t = asyncio.create_task(
+                        brain_service.storage.upsert_simulated_signal_trade(dict(trade_row))
+                    )
+                    self._bg_tasks.add(bg_t)
+                    bg_t.add_done_callback(self._bg_tasks.discard)
+                else:
+                    await brain_service.storage.upsert_simulated_signal_trade(trade_row)
             self.dirty_ws = True
             return dict(trade_row)
 

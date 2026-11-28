@@ -68,10 +68,13 @@ from app.services.auto_stream import (
 )
 from app.services.engine_loop import (
     analyze_pair,
+    background_fast_tick_delta_loop,
     background_news_loop,
+    background_signal_writer_loop,
     background_tick_loop,
     compute_alpha_opportunities,
     find_signal_by_id,
+    flush_signal_write_queue,
     get_alpha_filter_config,
     get_signals_by_style,
     list_signals,
@@ -81,6 +84,7 @@ from app.services.engine_loop import (
     ws_hub,
 )
 from app.services.perf_monitor import event_loop_monitor
+from app.utils.fast_json import SafeORJSONResponse
 from app.personal.service import background_personal_loop
 from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
@@ -127,7 +131,9 @@ async def lifespan(_app: FastAPI):
 
     tasks = [
         asyncio.create_task(event_loop_monitor.run()),
+        asyncio.create_task(background_fast_tick_delta_loop()),
         asyncio.create_task(background_tick_loop()),
+        asyncio.create_task(background_signal_writer_loop()),
         asyncio.create_task(background_scalp_stream_loop()),
         asyncio.create_task(background_htf_stream_loop()),
         asyncio.create_task(background_news_loop()),
@@ -148,6 +154,10 @@ async def lifespan(_app: FastAPI):
         await asyncio.gather(*tasks, return_exceptions=True)
         await market_feed.stop()
         try:
+            await flush_signal_write_queue()
+        except Exception:
+            pass
+        try:
             await sim_service.save()
         except Exception:
             pass
@@ -166,6 +176,7 @@ app = FastAPI(
     title="QUANTUM EDGE Quantitative Trading & Signal API",
     version="1.0.0",
     lifespan=lifespan,
+    default_response_class=SafeORJSONResponse,
 )
 app.include_router(accounts_router)
 app.include_router(personal_router)
@@ -538,12 +549,17 @@ async def api_brain_restore(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/perf/metrics")
 async def api_perf_metrics() -> dict[str, Any]:
+    loop_m = event_loop_monitor.metrics()
+    stream_m = auto_stream.status_summary()
     return {
-        "event_loop": event_loop_monitor.metrics(),
+        "event_loop_lag_ms": float(loop_m.get("last_lag_ms", 0.0)),
+        "signal_cycle_ms": float(stream_m.get("cycle_ms", loop_m.get("signal_cycle_ms", 0.0))),
+        "ws_hydration_ms": float(stream_m.get("ws_hydration_ms", loop_m.get("ws_hydration_ms", 0.0))),
+        "event_loop": loop_m,
         "storage": brain_service.storage.storage_status(),
         "worker_pool": quant_pool.status(),
         "ws_clients": len(ws_hub.clients),
-        "stream": auto_stream.status_summary(),
+        "stream": stream_m,
     }
 
 
