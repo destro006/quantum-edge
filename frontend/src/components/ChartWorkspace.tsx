@@ -13,8 +13,15 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { Check, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
+import { Check, Eye, EyeOff, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
+import {
+  chartDeepApi,
+  type ChartHistoryRangeKey,
+  type DeepMarketHistoryResponse,
+  type ImmutableSignalRecord,
+  type SignalsHistoryResponse,
+} from "@/lib/chartDeepApi";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
 import { DEFAULT_TRADE_USD, getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
@@ -109,6 +116,33 @@ export function ChartWorkspace() {
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const tickRafRef = useRef<number | null>(null);
 
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
+  const [showPastSignals, setShowPastSignals] = useState<boolean>(true);
+  const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
+  const [immutableSignals, setImmutableSignals] = useState<SignalsHistoryResponse | null>(null);
+  const [hoveredSignal, setHoveredSignal] = useState<ImmutableSignalRecord | null>(null);
+  const immutableMapRef = useRef<Map<number, ImmutableSignalRecord>>(new Map());
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(selectedSymbol, timeframe, rangeKey),
+      chartDeepApi.getSignalsHistory(selectedSymbol, timeframe, rangeKey, "PRO"),
+    ])
+      .then(([hRes, sRes]) => {
+        if (!alive) return;
+        setDeepHistory(hRes);
+        setImmutableSignals(sRes);
+        const nextMap = new Map<number, ImmutableSignalRecord>();
+        for (const item of sRes.signals) nextMap.set(item.bar_ts, item);
+        immutableMapRef.current = nextMap;
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [selectedSymbol, timeframe, rangeKey]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -171,6 +205,14 @@ export function ChartWorkspace() {
     vwapRef.current = vwap;
     zonePrimitiveRef.current = zonePrimitive;
 
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || typeof param.time !== "number") {
+        setHoveredSignal(null);
+        return;
+      }
+      setHoveredSignal(immutableMapRef.current.get(param.time) ?? null);
+    });
+
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.floor(entry.contentRect.width);
@@ -194,7 +236,9 @@ export function ChartWorkspace() {
     const chart = chartRef.current;
     if (!cs || !chart || !analysis) return;
 
-    const candleData = analysis.candles.map((c) => ({
+    const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === analysis.symbol && deepHistory.candles.length > 0;
+    const srcCandles = useDeep ? deepHistory.candles : analysis.candles;
+    const candleData = srcCandles.map((c) => ({
       time: c.time as unknown as Time,
       open: c.open,
       high: c.high,
@@ -202,7 +246,7 @@ export function ChartWorkspace() {
       close: c.close,
     }));
 
-    const key = `${analysis.symbol}:${analysis.timeframe}`;
+    const key = `${analysis.symbol}:${analysis.timeframe}:${rangeKey}`;
     const isNewInstrument = lastSymbolTfRef.current !== key;
 
     if (isNewInstrument || candleData.length > 0) {
@@ -214,7 +258,7 @@ export function ChartWorkspace() {
         },
       });
       cs.setData(candleData);
-      lastCandleRef.current = candleData.length > 0 ? { ...analysis.candles[analysis.candles.length - 1] } : null;
+      lastCandleRef.current = candleData.length > 0 ? { ...srcCandles[srcCandles.length - 1] } : null;
     }
 
     ema20Ref.current?.setData(
@@ -254,6 +298,24 @@ export function ChartWorkspace() {
           text: m.text,
         }))
       : [];
+    if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
+      for (const s of immutableSignals.signals) {
+        const isBuy = s.direction === "BUY";
+        markers.push({
+          time: s.bar_ts as unknown as Time,
+          position: isBuy ? "belowBar" : "aboveBar",
+          color: s.outcome === "SL_HIT" ? "#F59E0B" : isBuy ? "#00C896" : "#38BDF8",
+          shape: isBuy ? "arrowUp" : "arrowDown",
+          text:
+            s.outcome === "TP_HIT"
+              ? `${s.direction} ✅`
+              : s.outcome === "SL_HIT"
+              ? `${s.direction} ❌ (SL)`
+              : `${s.direction} ⏳`,
+        });
+      }
+      markers.sort((a, b) => Number(a.time) - Number(b.time));
+    }
     cs.setMarkers(markers);
 
     for (const pl of priceLinesRef.current) {
@@ -314,7 +376,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -470,20 +532,53 @@ export function ChartWorkspace() {
 
       {/* Single-Row Timeframes + Desktop Chips / Mobile Katmanlar (N) Popover */}
       <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-nowrap items-center justify-between gap-1.5 shrink-0">
-        <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 shrink-0">
-          {TIMEFRAMES.map((tf) => (
-            <button
-              key={tf.id}
-              onClick={() => setTimeframe(tf.id)}
-              className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono transition-colors ${
-                timeframe === tf.id
-                  ? "bg-elevated text-gold font-semibold"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              {isTr ? tf.tr : tf.en}
-            </button>
-          ))}
+        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 shrink-0">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf.id}
+                onClick={() => setTimeframe(tf.id)}
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono transition-colors ${
+                  timeframe === tf.id
+                    ? "bg-elevated text-gold font-semibold"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {isTr ? tf.tr : tf.en}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 font-mono shrink-0">
+            {(["1G", "1H", "1A", "3A"] as ChartHistoryRangeKey[]).map((rk) => (
+              <button
+                key={rk}
+                type="button"
+                data-testid={`pro-range-pill-${rk}`}
+                onClick={() => setRangeKey(rk)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                  rangeKey === rk
+                    ? "bg-[#152236] text-[#38BDF8] border border-[#38BDF8]/50"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {rk}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowPastSignals((v) => !v)}
+            className={`hidden sm:inline-flex px-2 py-0.5 rounded text-[10.5px] border items-center gap-1 ${
+              showPastSignals
+                ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
+                : "bg-canvas border-hairline text-muted"
+            }`}
+          >
+            {showPastSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+            <span>{immutableSignals ? `${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%{immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "Sinyaller"}</span>
+          </button>
         </div>
 
         <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
@@ -559,6 +654,23 @@ export function ChartWorkspace() {
       {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
       <div className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden">
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+        {hoveredSignal && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-md px-3 py-2 rounded-xl bg-[#0B101A]/95 border border-gold/55 shadow-2xl text-xs font-mono space-y-0.5">
+            <div className="flex items-center gap-2">
+              <span className={hoveredSignal.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                {hoveredSignal.direction} (%{hoveredSignal.score.toFixed(0)})
+              </span>
+              <span className={hoveredSignal.outcome === "TP_HIT" ? "text-long font-bold" : "text-amber-300 font-bold"}>
+                {hoveredSignal.outcome_label_tr}
+              </span>
+            </div>
+            <div className="text-[10.5px] font-sans text-emerald-200">{hoveredSignal.combo_label_tr}</div>
+            <div className="text-[11px] text-ink">
+              Giriş: {hoveredSignal.entry_price} · SL: {hoveredSignal.sl_price} · TP1: {hoveredSignal.tp1_price}
+            </div>
+          </div>
+        )}
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
         <div className="hidden sm:block">

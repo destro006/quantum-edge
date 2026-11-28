@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -14,9 +14,23 @@ import {
   type Time,
   type WhitespaceData,
 } from "lightweight-charts";
+import { Eye, EyeOff, RefreshCw, X, Zap } from "lucide-react";
 import type { EditableOrderLevels } from "@/components/personal/PersonalActionDock";
+import {
+  QuickChartTradePopover,
+  type QuickChartOrderSubmission,
+} from "@/components/personal/QuickChartTradePopover";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
+import {
+  buildInstantClickedAiLevels,
+  chartDeepApi,
+  type ChartHistoryRangeKey,
+  type ClickedChartAiLevelsResponse,
+  type DeepMarketHistoryResponse,
+  type ImmutableSignalRecord,
+  type SignalsHistoryResponse,
+} from "@/lib/chartDeepApi";
 import type { Mt5MarginLeverage } from "@/lib/lots";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
 import type { ChartZoneOverlay } from "@/lib/types";
@@ -30,13 +44,26 @@ const TF_SEC: Record<string, number> = {
   "1d": 86400,
 };
 
+const RANGE_PILLS: { key: ChartHistoryRangeKey; label: string; title: string }[] = [
+  { key: "1G", label: "1G", title: "Son 24 Saat" },
+  { key: "1H", label: "1H", title: "1 Haftalık Derin Mum & Sinyal Geçmişi" },
+  { key: "1A", label: "1A", title: "1 Aylık Derin Mum & Sinyal Geçmişi" },
+  { key: "3A", label: "3A", title: "3 Aylık Derin Mum & Sinyal Geçmişi" },
+];
+
 type OscKey = "rsi" | "macd" | "stoch_rsi" | "atr";
 
-function statusLabelTr(status: string, outcomeR: number): string {
-  if (status === "TP2_HIT" || status === "TP1_HIT") return `Kâr Al (+${outcomeR.toFixed(1)}R)`;
-  if (status === "SL_HIT") return "Zarar Durdur (-1.0R)";
-  if (status === "ACTIVE") return "Aktif Sinyal";
-  return `Tamamlandı (${outcomeR >= 0 ? "+" : ""}${outcomeR.toFixed(1)}R)`;
+function fmtSignalTsTr(sec: number): string {
+  try {
+    return new Date(sec * 1000).toLocaleString("tr-TR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
 }
 
 export const PersonalChart = memo(function PersonalChart({
@@ -51,9 +78,14 @@ export const PersonalChart = memo(function PersonalChart({
   usedMarginUsd = 0,
   mt5MarginLeverage = 200,
   ordering = false,
+  workspaceScope = "PERSONAL",
+  liveBrokerConnected = false,
   onLotChange,
   onTradeAmountUsdChange,
+  onLevelsChange,
   onExecuteSide,
+  onQuickChartOrder,
+  onFlashToast,
 }: {
   data: PersonalSignalsResponse | null;
   config: PersonalConfig;
@@ -66,11 +98,17 @@ export const PersonalChart = memo(function PersonalChart({
   usedMarginUsd?: number;
   mt5MarginLeverage?: Mt5MarginLeverage;
   ordering?: boolean;
+  workspaceScope?: "PERSONAL" | "TEST";
+  liveBrokerConnected?: boolean;
   onLotChange?: (nextLot: number) => void;
   onTradeAmountUsdChange?: (nextUsd: number) => void;
+  onLevelsChange?: (lv: EditableOrderLevels | null) => void;
   onExecuteSide?: (side: "BUY" | "SELL", lotSize?: number, budgetUsd?: number) => void;
+  onQuickChartOrder?: (order: QuickChartOrderSubmission) => Promise<void> | void;
+  onFlashToast?: (msg: string, tone?: "ok" | "err") => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const stUpRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -80,6 +118,7 @@ export const PersonalChart = memo(function PersonalChart({
   const customLinesRef = useRef<Map<string, ISeriesApi<"Line">>>(new Map());
   const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const clickedLinesRef = useRef<IPriceLine[]>([]);
 
   const oscWrapRef = useRef<HTMLDivElement | null>(null);
   const oscChartRef = useRef<IChartApi | null>(null);
@@ -91,9 +130,87 @@ export const PersonalChart = memo(function PersonalChart({
   const lastKeyRef = useRef<string>("");
   const tickRafRef = useRef<number | null>(null);
 
-  const [hoveredMarker, setHoveredMarker] = useState<PersonalChartMarker | null>(null);
+  // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
+  const [showImmutableSignals, setShowImmutableSignals] = useState<boolean>(true);
+  const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
+  const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [hoveredImmutable, setHoveredImmutable] = useState<ImmutableSignalRecord | null>(null);
+  const [hoveredLegacyMarker, setHoveredLegacyMarker] = useState<PersonalChartMarker | null>(null);
+
+  // Single-Click AI TP/SL & Double-Click Quick Trade Popover State
+  const [clickedAiPack, setClickedAiPack] = useState<ClickedChartAiLevelsResponse | null>(null);
+  const [quickPopover, setQuickPopover] = useState<{ open: boolean; x: number; y: number }>({
+    open: false,
+    x: 120,
+    y: 120,
+  });
+  const pointerDownRef = useRef<{ x: number; y: number; ts: number } | null>(null);
+  const lastTapRef = useRef<{ ts: number; x: number; y: number; price: number } | null>(null);
+
   const [countdown, setCountdown] = useState<string>("00:00");
   const [activeOscTab, setActiveOscTab] = useState<OscKey>("stoch_rsi");
+
+  const sym = data?.symbol || config.default_symbol || "XAUUSD";
+  const tf = data?.timeframe || config.default_timeframe || "5m";
+  const dec = data?.decimals ?? 2;
+  const bid = liveTick?.bid ?? data?.tick?.bid;
+  const ask = liveTick?.ask ?? data?.tick?.ask;
+  const curLivePrice = liveTick?.price ?? data?.tick?.price ?? 0;
+
+  // Clear clicked draft when symbol changes
+  useEffect(() => {
+    setClickedAiPack(null);
+    setQuickPopover((p) => ({ ...p, open: false }));
+  }, [sym]);
+
+  // Fetch Deep OHLCV + Immutable Non-Repainting Signal Ledger
+  useEffect(() => {
+    let alive = true;
+    setHistoryLoading(true);
+    const sigMode = workspaceScope === "TEST" ? "PRO" : "PERSONAL";
+
+    Promise.all([
+      rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(sym, tf, rangeKey),
+      chartDeepApi.getSignalsHistory(sym, tf, rangeKey, sigMode),
+    ])
+      .then(([histRes, sigRes]) => {
+        if (!alive) return;
+        setDeepHistory(histRes);
+        setImmutablePack(sigRes);
+      })
+      .catch(() => {
+        if (!alive) return;
+      })
+      .finally(() => {
+        if (alive) setHistoryLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [sym, tf, rangeKey, workspaceScope]);
+
+  const immutableByTime = useMemo(() => {
+    const m = new Map<number, ImmutableSignalRecord>();
+    for (const s of immutablePack?.signals ?? []) {
+      m.set(s.bar_ts, s);
+    }
+    return m;
+  }, [immutablePack?.signals]);
+  const immutableByTimeRef = useRef(immutableByTime);
+  immutableByTimeRef.current = immutableByTime;
+
+  const legacyMarkerByTime = useMemo(() => {
+    const map = new Map<number, PersonalChartMarker>();
+    for (const m of data?.markers ?? []) {
+      map.set(m.trigger_time, m);
+    }
+    return map;
+  }, [data?.markers]);
+  const legacyMarkerByTimeRef = useRef(legacyMarkerByTime);
+  legacyMarkerByTimeRef.current = legacyMarkerByTime;
 
   const enabledOscillators = useMemo<OscKey[]>(() => {
     const osc = data?.overlays?.oscillators;
@@ -110,19 +227,8 @@ export const PersonalChart = memo(function PersonalChart({
     return enabledOscillators.includes(activeOscTab) ? activeOscTab : enabledOscillators[0];
   }, [enabledOscillators, activeOscTab]);
 
-  const markerByTime = useMemo(() => {
-    const map = new Map<number, PersonalChartMarker>();
-    for (const m of data?.markers ?? []) {
-      map.set(m.trigger_time, m);
-    }
-    return map;
-  }, [data?.markers]);
-  const markerByTimeRef = useRef(markerByTime);
-  markerByTimeRef.current = markerByTime;
-
-  // Candle countdown timer updated once per second
+  // Candle countdown timer
   useEffect(() => {
-    const tf = data?.timeframe || config.default_timeframe || "5m";
     const step = TF_SEC[tf] ?? 300;
     const updateClock = () => {
       const nowSec = Math.floor(Date.now() / 1000);
@@ -135,9 +241,9 @@ export const PersonalChart = memo(function PersonalChart({
     updateClock();
     const id = setInterval(updateClock, 1000);
     return () => clearInterval(id);
-  }, [data?.timeframe, config.default_timeframe]);
+  }, [tf]);
 
-  // Main Lightweight Charts setup + ResizeObserver
+  // Main Lightweight Charts setup
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -200,11 +306,13 @@ export const PersonalChart = memo(function PersonalChart({
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || typeof param.time !== "number") {
-        setHoveredMarker(null);
+        setHoveredImmutable(null);
+        setHoveredLegacyMarker(null);
         return;
       }
-      const match = markerByTimeRef.current.get(param.time) ?? null;
-      setHoveredMarker(match);
+      const imm = immutableByTimeRef.current.get(param.time) ?? null;
+      setHoveredImmutable(imm);
+      setHoveredLegacyMarker(imm ? null : legacyMarkerByTimeRef.current.get(param.time) ?? null);
     });
 
     chartRef.current = chart;
@@ -230,12 +338,14 @@ export const PersonalChart = memo(function PersonalChart({
     return () => {
       ro.disconnect();
       customMap.clear();
+      clickedLinesRef.current = [];
+      priceLinesRef.current = [];
       chart.remove();
       chartRef.current = null;
     };
   }, []);
 
-  // Collapsible Lower Oscillator Pane (RSI / MACD / Stoch RSI / ATR)
+  // Lower Oscillator Sub-Pane
   useEffect(() => {
     const el = oscWrapRef.current;
     if (!effectiveOsc || !el) {
@@ -286,16 +396,27 @@ export const PersonalChart = memo(function PersonalChart({
     };
   }, [effectiveOsc]);
 
-  // Apply candles, custom indicator instances, SMC zones, markers, and TP/SL lines
+  // Render candles (`1G` live data or `1H / 1A / 3A` deep history), overlays & immutable non-repainting markers
   useEffect(() => {
     const cs = candleRef.current;
     const chart = chartRef.current;
     if (!cs || !chart || !data || data.candles.length === 0) return;
 
-    const key = `${data.symbol}:${data.timeframe}`;
+    const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === data.symbol && deepHistory.candles.length > 0;
+    const sourceCandles = useDeep ? deepHistory.candles : data.candles;
+
+    const key = `${data.symbol}:${data.timeframe}:${rangeKey}:${useDeep ? deepHistory.effective_timeframe : "live"}`;
     const isNew = lastKeyRef.current !== key;
 
-    const candleData = data.candles.map((c) => ({
+    cs.applyOptions({
+      priceFormat: {
+        type: "price",
+        precision: dec,
+        minMove: Number((1 / Math.pow(10, Math.min(dec, 5))).toFixed(Math.min(dec, 5))),
+      },
+    });
+
+    const candleData = sourceCandles.map((c) => ({
       time: c.time as unknown as Time,
       open: c.open,
       high: c.high,
@@ -303,25 +424,53 @@ export const PersonalChart = memo(function PersonalChart({
       close: c.close,
     }));
     cs.setData(candleData);
-    const tail = data.candles[data.candles.length - 1];
+    const tail = sourceCandles[sourceCandles.length - 1];
     lastBarRef.current = { time: tail.time, open: tail.open, high: tail.high, low: tail.low, close: tail.close };
 
-    // Permanent non-deleting BUY/SELL transition markers + optional scoped test markers
+    // 100% Honest Non-Repainting Historical BUY/SELL Markers (`TP_HIT` = ✅, `SL_HIT` = ❌ kept permanently!)
     const markers: SeriesMarker<Time>[] = [];
-    const showBuySell = config.show_buy_sell_signals ?? config.show_past_markers;
-    const isAiSigMode = Boolean(config.buy_sell_ai_mode || data.buy_sell_ai_mode);
-    if (showBuySell) {
+    if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
+      for (const s of immutablePack.signals) {
+        const isBuy = s.direction === "BUY";
+        if (s.outcome === "TP_HIT") {
+          markers.push({
+            time: s.bar_ts as unknown as Time,
+            position: isBuy ? "belowBar" : "aboveBar",
+            color: isBuy ? "#00C896" : "#38BDF8",
+            shape: isBuy ? "arrowUp" : "arrowDown",
+            text: `${s.direction} ✅`,
+          });
+        } else if (s.outcome === "SL_HIT") {
+          // Failed signals remain permanently visible with distinct ❌ (SL) styling!
+          markers.push({
+            time: s.bar_ts as unknown as Time,
+            position: isBuy ? "belowBar" : "aboveBar",
+            color: "#F59E0B",
+            shape: isBuy ? "arrowUp" : "arrowDown",
+            text: `${s.direction} ❌ (SL)`,
+          });
+        } else {
+          markers.push({
+            time: s.bar_ts as unknown as Time,
+            position: isBuy ? "belowBar" : "aboveBar",
+            color: "#D4A84B",
+            shape: isBuy ? "arrowUp" : "arrowDown",
+            text: `${s.direction} ⏳`,
+          });
+        }
+      }
+    } else if (showImmutableSignals && (config.show_buy_sell_signals ?? config.show_past_markers)) {
       for (const m of data.markers) {
-        const showConf = (isAiSigMode || m.source === "AI") && m.confidence_pct && m.confidence_pct > 0;
         markers.push({
           time: m.trigger_time as unknown as Time,
           position: m.direction === "BUY" ? "belowBar" : "aboveBar",
-          color: m.direction === "BUY" ? "#00C896" : "#F2495C",
+          color: m.status === "SL_HIT" ? "#F59E0B" : m.direction === "BUY" ? "#00C896" : "#F2495C",
           shape: m.direction === "BUY" ? "arrowUp" : "arrowDown",
-          text: showConf ? `${m.direction} %${m.confidence_pct}` : m.direction,
+          text: m.status === "SL_HIT" ? `${m.direction} ❌ (SL)` : `${m.direction} ✅`,
         });
       }
     }
+
     for (const tm of extraTestMarkers) {
       markers.push({
         time: tm.time as unknown as Time,
@@ -334,21 +483,18 @@ export const PersonalChart = memo(function PersonalChart({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     cs.setMarkers(markers);
 
-    // Supertrend (emit whitespace on non-matching bars so Lightweight Charts never draws diagonal lines across candles)
-    if (config.show_supertrend && data.overlays?.supertrend?.length) {
+    // Overlays on 1G view (or when timeframe resolution was not coarsened)
+    const overlaysCompatible = !useDeep || deepHistory.effective_timeframe === data.timeframe;
+    if (overlaysCompatible && config.show_supertrend && data.overlays?.supertrend?.length) {
       const stPts = data.overlays.supertrend;
       stUpRef.current?.setData(
         stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
-          p.trend === "UP"
-            ? { time: p.time as unknown as Time, value: p.value }
-            : { time: p.time as unknown as Time }
+          p.trend === "UP" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
         )
       );
       stDownRef.current?.setData(
         stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
-          p.trend === "DOWN"
-            ? { time: p.time as unknown as Time, value: p.value }
-            : { time: p.time as unknown as Time }
+          p.trend === "DOWN" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
         )
       );
     } else {
@@ -356,8 +502,7 @@ export const PersonalChart = memo(function PersonalChart({
       stDownRef.current?.setData([]);
     }
 
-    // RSI Bands
-    if (config.show_rsi_bands && data.overlays?.rsi_upper?.length) {
+    if (overlaysCompatible && config.show_rsi_bands && data.overlays?.rsi_upper?.length) {
       rsiUpRef.current?.setData(data.overlays.rsi_upper.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
       rsiLoRef.current?.setData(data.overlays.rsi_lower.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
     } else {
@@ -365,8 +510,7 @@ export const PersonalChart = memo(function PersonalChart({
       rsiLoRef.current?.setData([]);
     }
 
-    // Dynamic Multi-Instance Line Overlays (EMA / SMA / VWAP / Bollinger)
-    const customLines = data.overlays?.custom_lines ?? [];
+    const customLines = overlaysCompatible ? data.overlays?.custom_lines ?? [] : [];
     const activeIds = new Set(customLines.map((l) => l.id));
     for (const [id, series] of Array.from(customLinesRef.current.entries())) {
       if (!activeIds.has(id)) {
@@ -384,8 +528,8 @@ export const PersonalChart = memo(function PersonalChart({
         line.line_style === "dashed"
           ? LineStyle.Dashed
           : line.line_style === "dotted"
-            ? LineStyle.Dotted
-            : LineStyle.Solid;
+          ? LineStyle.Dotted
+          : LineStyle.Solid;
       if (!s) {
         s = chart.addLineSeries({
           color: line.color,
@@ -401,11 +545,9 @@ export const PersonalChart = memo(function PersonalChart({
       s.setData(line.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
     }
 
-    // SMC Zones (Order Blocks + Fair Value Gaps)
-    const zones = (data.overlays?.smc_zones ?? []) as unknown as ChartZoneOverlay[];
+    const zones = (overlaysCompatible ? data.overlays?.smc_zones ?? [] : []) as unknown as ChartZoneOverlay[];
     zonePrimitiveRef.current?.setZones(zones);
 
-    // Oscillator sub-chart data
     if (effectiveOsc && oscLineARef.current && oscLineBRef.current && oscHistRef.current) {
       const osc = data.overlays?.oscillators;
       if (effectiveOsc === "rsi" && osc?.rsi?.points?.length) {
@@ -433,7 +575,7 @@ export const PersonalChart = memo(function PersonalChart({
       }
     }
 
-    // On-chart Giriş / TP / SL horizontal lines (synced live with ActionDock editable inputs!) + SMC Liquidity
+    // Standard ActionDock TP/SL lines (suppressed when `clickedAiPack` is actively drawn so lines stay crisp)
     for (const pl of priceLinesRef.current) {
       try {
         cs.removePriceLine(pl);
@@ -443,7 +585,7 @@ export const PersonalChart = memo(function PersonalChart({
     }
     priceLinesRef.current = [];
 
-    if (config.show_tp_sl_lines && (editableLevels || data.active_signal)) {
+    if (!clickedAiPack && config.show_tp_sl_lines && (editableLevels || data.active_signal)) {
       const lvSrc = editableLevels
         ? editableLevels
         : {
@@ -474,40 +616,82 @@ export const PersonalChart = memo(function PersonalChart({
       }
     }
 
-    if (data.overlays?.smc_liquidity) {
-      const liq = data.overlays.smc_liquidity;
-      priceLinesRef.current.push(
-        cs.createPriceLine({
-          price: liq.ref_high,
-          color: "#F2495C",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: "BSL",
-        }),
-        cs.createPriceLine({
-          price: liq.ref_low,
-          color: "#00C896",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: false,
-          title: "SSL",
-        })
-      );
-    }
-
     if (isNew) {
       lastKeyRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [data, config, extraTestMarkers, editableLevels, effectiveOsc]);
+  }, [
+    data,
+    config,
+    dec,
+    rangeKey,
+    deepHistory,
+    showImmutableSignals,
+    immutablePack,
+    extraTestMarkers,
+    editableLevels,
+    clickedAiPack,
+    effectiveOsc,
+  ]);
 
-  // 60fps imperative series.update()
+  // Draw Single-Click / Double-Click AI Structural `Giriş / SL / TP1 / TP2` Price Lines
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs) return;
+    for (const ln of clickedLinesRef.current) {
+      try {
+        cs.removePriceLine(ln);
+      } catch {
+        // ignore
+      }
+    }
+    clickedLinesRef.current = [];
+
+    if (!clickedAiPack) return;
+    const act = clickedAiPack.active;
+    clickedLinesRef.current.push(
+      cs.createPriceLine({
+        price: act.entry_price,
+        color: "#38BDF8",
+        lineWidth: 2,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: true,
+        title: `🎯 Giriş (${act.direction}): ${act.entry_price.toFixed(dec)}`,
+      }),
+      cs.createPriceLine({
+        price: act.sl_price,
+        color: "#F2495C",
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `🛑 AI SL (-$${act.risk_usd.toFixed(2)} · -1.0R)`,
+      }),
+      cs.createPriceLine({
+        price: act.tp1_price,
+        color: "#00C896",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `🎯 AI TP1 (+$${act.tp1_profit_usd.toFixed(2)} · +${act.tp1_rr}R)`,
+      }),
+      cs.createPriceLine({
+        price: act.tp2_price,
+        color: "#10B981",
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `🚀 AI TP2 (+$${act.tp2_profit_usd.toFixed(2)} · +${act.net_rr}R)`,
+      })
+    );
+  }, [clickedAiPack, dec]);
+
+  // 60fps imperative live candle update
   useEffect(() => {
     const cs = candleRef.current;
     const base = lastBarRef.current;
     if (!cs || !base || !liveTick || !data) return;
-    const step = TF_SEC[data.timeframe] ?? 300;
+    const effTf = rangeKey !== "1G" && deepHistory ? deepHistory.effective_timeframe : data.timeframe;
+    const step = TF_SEC[effTf] ?? 300;
     const tickTs = Math.floor((liveTick.timestamp || Math.floor(Date.now() / 1000)) / step) * step;
     if (tickTs < base.time) return;
     const upd =
@@ -544,40 +728,218 @@ export const PersonalChart = memo(function PersonalChart({
         tickRafRef.current = null;
       }
     };
-  }, [liveTick, data]);
+  }, [liveTick, data, rangeKey, deepHistory]);
 
-  const dec = data?.decimals ?? 2;
-  const bid = liveTick?.bid ?? data?.tick?.bid;
-  const ask = liveTick?.ask ?? data?.tick?.ask;
-  const activeLegends = useMemo(() => {
-    const seen = new Set<string>();
-    const out: { label: string; color: string }[] = [];
-    for (const l of data?.overlays?.custom_lines ?? []) {
-      const base = l.type === "BOLLINGER" ? "BB" : l.label;
-      if (!seen.has(base)) {
-        seen.add(base);
-        out.push({ label: base, color: l.color });
-      }
+  // Precision Single-Click (`AI TP/SL`) & Double-Click (`⚡ Hızlı Al-Sat Popover`) Handler
+  const triggerAiLevelsAtPrice = useCallback(
+    (clickedPx: number, preferredDir?: "BUY" | "SELL" | null) => {
+      const stake = Math.max(1, tradeAmountUsd ?? 25);
+      const lev = config.max_leverage || 3;
+      const instant = buildInstantClickedAiLevels({
+        symbol: sym,
+        decimals: dec,
+        timeframe: tf,
+        clickedEntryPrice: clickedPx,
+        livePrice: curLivePrice,
+        liveBid: bid,
+        liveAsk: ask,
+        atrHint: data?.overlays?.latest_atr,
+        aiBiasHint:
+          data?.ai_insight?.bias === "AL" || data?.ai_insight?.bias === "BUY"
+            ? "BUY"
+            : data?.ai_insight?.bias === "SAT" || data?.ai_insight?.bias === "SELL"
+            ? "SELL"
+            : null,
+        preferredDirection: preferredDir,
+        stakeUsd: stake,
+        leverage: lev,
+      });
+      setClickedAiPack(instant);
+      onLevelsChange?.({
+        entry: instant.active.entry_price,
+        sl: instant.active.sl_price,
+        tp1: instant.active.tp1_price,
+        tp2: instant.active.tp2_price,
+      });
+
+      // Async backend Brain v8 structural refinement
+      void chartDeepApi
+        .fetchClickedAiLevels({
+          symbol: sym,
+          timeframe: tf,
+          clicked_entry_price: clickedPx,
+          preferred_direction: preferredDir ?? undefined,
+          stake_usd: stake,
+          leverage: lev,
+        })
+        .then((refined) => {
+          setClickedAiPack((cur) => {
+            if (!cur || Math.abs(cur.clicked_entry_price - refined.clicked_entry_price) > 1e-9) return cur;
+            return refined;
+          });
+          onLevelsChange?.({
+            entry: refined.active.entry_price,
+            sl: refined.active.sl_price,
+            tp1: refined.active.tp1_price,
+            tp2: refined.active.tp2_price,
+          });
+        })
+        .catch(() => {
+          // keep instant client-side structural levels
+        });
+    },
+    [sym, dec, tf, curLivePrice, bid, ask, data?.overlays?.latest_atr, data?.ai_insight?.bias, tradeAmountUsd, config.max_leverage, onLevelsChange]
+  );
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-chart-ui]")) return;
+    pointerDownRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerDownRef.current;
+    pointerDownRef.current = null;
+    if (!start) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-chart-ui]")) return;
+
+    // Pan / drag > 5px -> ignore!
+    const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (dist > 5) return;
+
+    const box = canvasBoxRef.current;
+    const cs = candleRef.current;
+    if (!box || !cs) return;
+    const rect = box.getBoundingClientRect();
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+
+    // Ignore clicks on right price scale or bottom time axis
+    if (localX > rect.width - 66 || localY > rect.height - 28 || localY < 4) return;
+
+    const rawPrice = cs.coordinateToPrice(localY);
+    if (rawPrice === null || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
+    const clickedPx = Number(Number(rawPrice).toFixed(dec));
+
+    const now = Date.now();
+    const prevTap = lastTapRef.current;
+    const isDoubleClick =
+      prevTap !== null &&
+      now - prevTap.ts <= 330 &&
+      Math.hypot(localX - prevTap.x, localY - prevTap.y) <= 24;
+
+    if (isDoubleClick) {
+      lastTapRef.current = null;
+      const lockedPx = prevTap.price;
+      triggerAiLevelsAtPrice(lockedPx);
+      setQuickPopover({ open: true, x: localX, y: localY });
+      return;
     }
-    return out.slice(0, 6);
-  }, [data?.overlays?.custom_lines]);
+
+    lastTapRef.current = { ts: now, x: localX, y: localY, price: clickedPx };
+    triggerAiLevelsAtPrice(clickedPx);
+  };
+
+  const handleFlipClickedDirection = () => {
+    if (!clickedAiPack) return;
+    const nextDir = clickedAiPack.active.direction === "BUY" ? "SELL" : "BUY";
+    triggerAiLevelsAtPrice(clickedAiPack.clicked_entry_price, nextDir);
+  };
+
+  const scorecard = immutablePack?.scorecard;
+  const resolutionNote = rangeKey !== "1G" ? deepHistory?.resolution_note_tr || immutablePack?.resolution_note_tr : null;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden relative">
+      {/* =================================================================== */}
+      {/* DEEP HISTORY (`1G · 1H · 1A · 3A`) + IMMUTABLE HONESTY SCORECARD BAR */}
+      {/* =================================================================== */}
       <div
+        data-chart-ui="true"
+        data-testid="personal-chart-history-bar"
+        className="px-2.5 py-1 bg-[#0A0E15] border-b border-[#1E2636] flex flex-wrap items-center justify-between gap-1.5 text-[11px] shrink-0"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex items-center rounded-lg bg-[#070A10] border border-[#1E2636] p-0.5 font-mono">
+            {RANGE_PILLS.map((rp) => (
+              <button
+                key={rp.key}
+                type="button"
+                data-testid={`chart-range-pill-${rp.key}`}
+                title={rp.title}
+                onClick={() => setRangeKey(rp.key)}
+                className={`h-6 px-2 rounded text-[10.5px] font-bold transition-colors ${
+                  rangeKey === rp.key
+                    ? "bg-[#152236] text-[#38BDF8] border border-[#38BDF8]/55"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {rp.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-testid="toggle-immutable-signals-btn"
+            onClick={() => setShowImmutableSignals((v) => !v)}
+            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 ${
+              showImmutableSignals
+                ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
+                : "bg-[#070A10] border-[#1E2636] text-muted"
+            }`}
+          >
+            {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+            <span>Geçmiş Sinyaller: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
+          </button>
+
+          {historyLoading && <RefreshCw className="w-3 h-3 animate-spin text-[#38BDF8]" />}
+        </div>
+
+        {/* Period Signal Honesty Scorecard Strip */}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums">
+          {scorecard && (
+            <span data-testid="chart-signal-honesty-strip" className="text-muted">
+              📊 Dönem ({rangeKey}): <strong className="text-ink">{scorecard.total}</strong> Sinyal ·{" "}
+              <strong className="text-long">{scorecard.wins} Doğru (✅)</strong> ·{" "}
+              <strong className="text-amber-300">{scorecard.losses} Hatalı/Stop (❌)</strong> · Net İsabet:{" "}
+              <strong className="text-[#38BDF8]">%{scorecard.win_rate_pct.toFixed(1)}</strong>
+            </span>
+          )}
+          <span className="hidden xl:inline text-[10px] text-muted/80 font-sans">
+            💡 Tek Tık: AI TP/SL · Çift Tık: ⚡ Hızlı Al-Sat
+          </span>
+        </div>
+      </div>
+
+      {resolutionNote && (
+        <div className="px-2.5 py-0.5 bg-[#0D1420] border-b border-[#1E2636] text-[10px] text-[#38BDF8] font-mono truncate shrink-0">
+          {resolutionNote}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MAIN CANDLESTICK CANVAS + CLICK/DBLCLICK OVERLAYS                   */}
+      {/* =================================================================== */}
+      <div
+        ref={canvasBoxRef}
         data-testid="personal-chart-canvas"
+        onPointerDown={handleCanvasPointerDown}
+        onPointerUp={handleCanvasPointerUp}
         className="relative flex-1 min-h-[260px] overflow-hidden"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
 
-        {/* Classic MT5 One-Click Chart Lot Bar (sm+ so compact phone keeps full chart canvas) */}
+        {/* Classic MT5 One-Click Chart Lot Bar */}
         {data?.symbol && onLotChange && onExecuteSide && (
-          <div className="hidden sm:block">
+          <div data-chart-ui="true" className="hidden sm:block">
             <MT5LotQuickBar
               symbol={data.symbol}
               bid={bid}
               ask={ask}
-              price={liveTick?.price ?? data.tick?.price}
+              price={curLivePrice}
               decimals={dec}
               lotSize={lotSize}
               tradeAmountUsd={tradeAmountUsd}
@@ -585,8 +947,8 @@ export const PersonalChart = memo(function PersonalChart({
               usedMarginUsd={usedMarginUsd}
               cryptoLeverage={config.max_leverage || 3}
               mt5MarginLeverage={mt5MarginLeverage}
-              stopLoss={editableLevels?.sl ?? data.active_signal?.sl_price}
-              tp2Price={editableLevels?.tp2 ?? data.active_signal?.tp2_price}
+              stopLoss={clickedAiPack?.active.sl_price ?? editableLevels?.sl ?? data.active_signal?.sl_price}
+              tp2Price={clickedAiPack?.active.tp2_price ?? editableLevels?.tp2 ?? data.active_signal?.tp2_price}
               aiBias={data.ai_insight?.bias ?? null}
               aiConfidencePct={data.ai_insight?.confidence_pct ?? null}
               liveRsi={data.overlays?.latest_rsi ?? null}
@@ -598,47 +960,92 @@ export const PersonalChart = memo(function PersonalChart({
           </div>
         )}
 
-        {/* Subtle Active Indicators Legend + ✨ AI BUY/SELL Badge */}
-        {(activeLegends.length > 0 || config.buy_sell_ai_mode) && (
-          <>
-            <div className="sm:hidden pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono">
-              {config.buy_sell_ai_mode && (
-                <span
-                  data-testid="chart-ai-buysell-badge-mobile"
-                  className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 font-semibold"
-                >
-                  ✨ AI BUY/SELL
-                </span>
-              )}
-              {activeLegends.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-[#0B0F17]/90 border border-[#1E2636] text-gold">
-                  📈 {activeLegends.length} İndikatör
-                </span>
-              )}
-            </div>
-            <div className="hidden sm:flex pointer-events-none absolute top-2.5 left-3 z-10 flex-wrap items-center gap-1.5 text-[10px] font-mono">
-              {config.buy_sell_ai_mode && (
-                <span
-                  data-testid="chart-ai-buysell-badge"
-                  className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/65 text-emerald-300 font-semibold shadow-[0_0_12px_rgba(16,185,129,0.2)]"
-                >
-                  ✨ AI BUY/SELL Aktif
-                </span>
-              )}
-              {activeLegends.map((lg) => (
-                <span
-                  key={lg.label}
-                  className="px-1.5 py-0.5 rounded bg-[#0B0F17]/85 border border-[#1E2636]"
-                  style={{ color: lg.color }}
-                >
-                  {lg.label}
-                </span>
-              ))}
-            </div>
-          </>
+        {/* Single-Click AI TP/SL Floating Control Chip (`🔄 Yönü Çevir: BUY ↔ SELL` + `⚡ Hızlı Al-Sat`) */}
+        {clickedAiPack && !quickPopover.open && (
+          <div
+            data-chart-ui="true"
+            data-testid="clicked-ai-levels-chip"
+            className="absolute bottom-3 right-16 z-20 px-2.5 py-1.5 rounded-xl bg-[#0B101A]/95 border border-[#38BDF8]/65 shadow-xl flex flex-wrap items-center gap-2 text-[11px]"
+          >
+            <span className="font-mono font-bold text-[#38BDF8]">
+              🎯 {clickedAiPack.clicked_entry_price.toFixed(dec)} ({clickedAiPack.active.direction})
+            </span>
+            <button
+              type="button"
+              data-testid="flip-clicked-ai-dir-btn"
+              onClick={handleFlipClickedDirection}
+              className="px-2 py-0.5 rounded-lg bg-[#142033] hover:bg-[#1B2B44] border border-[#2C3E5A] text-ink font-semibold"
+            >
+              🔄 Yönü Çevir: BUY ↔ SELL
+            </button>
+            <button
+              type="button"
+              data-testid="open-quick-popover-from-chip-btn"
+              onClick={() => setQuickPopover({ open: true, x: 90, y: 110 })}
+              className="px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-300 font-bold inline-flex items-center gap-1"
+            >
+              <Zap className="w-3 h-3" />
+              <span>⚡ Hızlı Al-Sat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setClickedAiPack(null)}
+              className="p-0.5 rounded text-muted hover:text-ink"
+              aria-label="Seviyeleri Temizle"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
-        {/* Live Bid/Ask Price Pill (sm+ only; shown in mobile thumb buttons on < sm) + Candle Countdown */}
+        {/* Double-Click Floating Quick Trade Popover (`⚡ Hızlı Al-Sat`) */}
+        {clickedAiPack && (
+          <QuickChartTradePopover
+            open={quickPopover.open}
+            anchorX={quickPopover.x}
+            anchorY={quickPopover.y}
+            containerWidth={canvasBoxRef.current?.clientWidth ?? 820}
+            containerHeight={canvasBoxRef.current?.clientHeight ?? 480}
+            symbol={sym}
+            timeframe={tf}
+            decimals={dec}
+            aiPack={clickedAiPack}
+            livePrice={curLivePrice}
+            workspaceScope={workspaceScope}
+            liveBrokerConnected={liveBrokerConnected}
+            initialStakeUsd={tradeAmountUsd ?? 25}
+            initialLeverage={config.max_leverage || 3}
+            ordering={ordering}
+            onClose={() => setQuickPopover((p) => ({ ...p, open: false }))}
+            onLevelsDraftChange={(lv) => {
+              onLevelsChange?.(lv);
+              setClickedAiPack((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      active: {
+                        ...prev.active,
+                        entry_price: lv.entry,
+                        sl_price: lv.sl,
+                        tp1_price: lv.tp1,
+                        tp2_price: lv.tp2,
+                      },
+                    }
+                  : null
+              );
+            }}
+            onSubmitOrder={async (ord) => {
+              if (onQuickChartOrder) {
+                await onQuickChartOrder(ord);
+              } else if (onExecuteSide) {
+                onExecuteSide(ord.direction, ord.lotSize, ord.stakeUsd);
+              }
+            }}
+            onToast={onFlashToast}
+          />
+        )}
+
+        {/* Live Bid/Ask Price Pill + Candle Countdown */}
         <div className="pointer-events-none absolute top-2 sm:top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
           {ask !== undefined && (
             <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-long">
@@ -655,19 +1062,48 @@ export const PersonalChart = memo(function PersonalChart({
           </span>
         </div>
 
-        {/* Hover/Tap Tooltip for Historical Non-Deleting Buy/Sell Markers */}
-        {hoveredMarker && (
+        {/* Hover Proof Badge for Immutable Non-Repainting Historical Signals */}
+        {hoveredImmutable && (
+          <div
+            data-testid="immutable-signal-hover-proof"
+            className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-md px-3 py-2 rounded-xl bg-[#0B101A]/95 border border-gold/55 shadow-2xl text-xs font-mono space-y-1"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={hoveredImmutable.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                {hoveredImmutable.direction} (Skor %{hoveredImmutable.score.toFixed(0)})
+              </span>
+              <span className="text-muted">· {fmtSignalTsTr(hoveredImmutable.bar_ts)}</span>
+              <span
+                className={
+                  hoveredImmutable.outcome === "TP_HIT"
+                    ? "text-long font-bold"
+                    : hoveredImmutable.outcome === "SL_HIT"
+                    ? "text-amber-300 font-bold"
+                    : "text-gold"
+                }
+              >
+                {hoveredImmutable.outcome_label_tr}
+              </span>
+            </div>
+            <div className="text-[10.5px] font-sans text-emerald-200">{hoveredImmutable.combo_label_tr}</div>
+            <div className="text-[11px] text-ink tabular-nums">
+              Giriş: {hoveredImmutable.entry_price} · SL: {hoveredImmutable.sl_price} · TP1:{" "}
+              {hoveredImmutable.tp1_price}
+            </div>
+          </div>
+        )}
+
+        {!hoveredImmutable && hoveredLegacyMarker && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-2 rounded-lg bg-panel/95 border border-gold/40 shadow-xl text-xs font-mono space-y-0.5">
             <div className="flex items-center gap-2">
-              <span className={hoveredMarker.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                {hoveredMarker.direction}
-                {hoveredMarker.confidence_pct ? ` %${hoveredMarker.confidence_pct}` : ""}
+              <span className={hoveredLegacyMarker.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                {hoveredLegacyMarker.direction}
               </span>
-              <span className="text-muted">•</span>
-              <span className="text-gold">{statusLabelTr(hoveredMarker.status, hoveredMarker.outcome_r)}</span>
+              <span className="text-gold">{hoveredLegacyMarker.status}</span>
             </div>
             <div className="text-[11px] text-ink tabular-nums">
-              Giriş: {hoveredMarker.entry_price} • TP: {hoveredMarker.tp2_price} • SL: {hoveredMarker.sl_price}
+              Giriş: {hoveredLegacyMarker.entry_price} • TP: {hoveredLegacyMarker.tp2_price} • SL:{" "}
+              {hoveredLegacyMarker.sl_price}
             </div>
           </div>
         )}
@@ -676,6 +1112,7 @@ export const PersonalChart = memo(function PersonalChart({
       {/* Collapsible Bottom Oscillator Sub-Pane */}
       {effectiveOsc && (
         <div
+          data-chart-ui="true"
           data-testid="personal-oscillator-pane"
           className="h-[110px] border-t border-[#1E2636] bg-[#0B1017] relative shrink-0 overflow-hidden"
         >

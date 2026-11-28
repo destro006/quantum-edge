@@ -11,6 +11,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { PersonalStrategyScannerPanel } from "@/components/personal/PersonalStrategyScannerPanel";
 import type { PersonalInstrument } from "@/lib/personalApi";
 
 export interface WatchlistPairOption {
@@ -44,6 +45,8 @@ export function PersonalWatchlistRail({
   onTogglePair,
   onRemovePair,
   onReorderPairs,
+  timeframe = "15m",
+  onApplyAiLevelsFromScan,
 }: {
   instruments: PersonalInstrument[];
   allPairs: WatchlistPairOption[];
@@ -68,6 +71,8 @@ export function PersonalWatchlistRail({
   onTogglePair: (sym: string) => void;
   onRemovePair: (sym: string) => void;
   onReorderPairs: (nextOrder: string[]) => void;
+  timeframe?: string;
+  onApplyAiLevelsFromScan?: (lv: { entry: number; sl: number; tp1: number; tp2: number }) => void;
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -513,6 +518,17 @@ export function PersonalWatchlistRail({
               </button>
             </div>
           </div>
+          <div className="p-2 border-b border-[#1E2636] shrink-0">
+            <PersonalStrategyScannerPanel
+              timeframe={timeframe}
+              selectedSymbol={selectedSymbol}
+              onSelectPairAndLevels={(sym, lv) => {
+                if (!enabledPairs.includes(sym)) onTogglePair(sym);
+                onSelectSymbol(sym);
+                if (lv) onApplyAiLevelsFromScan?.(lv);
+              }}
+            />
+          </div>
           {renderInlinePicker()}
           {renderList(desktopListRef, false)}
         </aside>
@@ -553,6 +569,18 @@ export function PersonalWatchlistRail({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+            <div className="p-2 border-b border-[#1E2636] shrink-0">
+              <PersonalStrategyScannerPanel
+                timeframe={timeframe}
+                selectedSymbol={selectedSymbol}
+                onSelectPairAndLevels={(sym, lv) => {
+                  if (!enabledPairs.includes(sym)) onTogglePair(sym);
+                  onSelectSymbol(sym);
+                  if (lv) onApplyAiLevelsFromScan?.(lv);
+                  onCloseMobile();
+                }}
+              />
             </div>
             {renderInlinePicker()}
             {renderList(mobileListRef, true)}

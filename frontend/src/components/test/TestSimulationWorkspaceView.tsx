@@ -2828,8 +2828,34 @@ export function TestSimulationWorkspaceView() {
                 usedMarginUsd={summary.used_margin_usd}
                 mt5MarginLeverage={mt5MarginLeverage}
                 ordering={ordering}
+                workspaceScope="TEST"
+                liveBrokerConnected
                 onLotChange={setActiveLot}
                 onTradeAmountUsdChange={setActiveTradeUsd}
+                onLevelsChange={(lv) => {
+                  setLevelSyncMode("locked");
+                  setEditableLevels(lv);
+                }}
+                onFlashToast={flashToast}
+                onQuickChartOrder={async (ord) => {
+                  const tr = await testWorkspaceApi.placeOrder({
+                    symbol: selectedSymbol,
+                    direction: ord.direction,
+                    timeframe,
+                    entry_price: ord.entryPrice,
+                    stop_loss: ord.stopLoss,
+                    tp1: ord.tp1,
+                    tp2: ord.tp2,
+                    lot_size: ord.lotSize,
+                    budget_usd: ord.lotSize ? undefined : ord.stakeUsd,
+                    leverage: ord.leverage,
+                  });
+                  await refreshState();
+                  flashToast(
+                    `✅ ${tr.symbol} ${ord.direction} @ ${ord.entryPrice} AI TP/SL ile Test Kasasında açıldı!`,
+                    "ok"
+                  );
+                }}
                 onExecuteSide={(side, lotVal, usdVal) => void handleExecuteTestOrder(side, lotVal, usdVal)}
               />
 

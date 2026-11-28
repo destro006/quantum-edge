@@ -896,12 +896,17 @@ export function PersonalWorkspaceView() {
             liveTicks={liveTicks}
             collapsed={watchlistCollapsed}
             mobileOpen={mobileWatchlistOpen}
+            timeframe={timeframe}
             onToggleCollapse={() => setWatchlistCollapsed((v) => !v)}
             onCloseMobile={() => setMobileWatchlistOpen(false)}
             onSelectSymbol={setSelectedSymbol}
             onTogglePair={(sym) => void handleTogglePair(sym)}
             onRemovePair={(sym) => void handleRemovePair(sym)}
             onReorderPairs={(next) => void handleReorderPairs(next)}
+            onApplyAiLevelsFromScan={(lv) => {
+              setLevelSyncMode("locked");
+              setEditableLevels(lv);
+            }}
           />
         )}
 
@@ -919,8 +924,38 @@ export function PersonalWorkspaceView() {
             usedMarginUsd={state?.paper_summary?.used_margin_usd ?? 0}
             mt5MarginLeverage={mt5MarginLeverage}
             ordering={ordering}
+            workspaceScope="PERSONAL"
+            liveBrokerConnected={personalLiveConnected}
             onLotChange={setActiveLot}
             onTradeAmountUsdChange={setActiveTradeUsd}
+            onLevelsChange={(lv) => {
+              setLevelSyncMode("locked");
+              setEditableLevels(lv);
+            }}
+            onFlashToast={flashToast}
+            onQuickChartOrder={async (ord) => {
+              setLevelSyncMode("locked");
+              setEditableLevels({
+                entry: ord.entryPrice,
+                sl: ord.stopLoss,
+                tp1: ord.tp1,
+                tp2: ord.tp2,
+              });
+              await handleQuickOrder(ord.direction, {
+                lot_size: ord.lotSize,
+                budget_usd: ord.lotSize
+                  ? (state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100)
+                  : ord.stakeUsd,
+                risk_pct: ord.lotSize ? cfg.risk_pct || 1.0 : undefined,
+                leverage: ord.leverage,
+                mt5_margin_leverage: mt5MarginLeverage,
+                entry_price: ord.entryPrice,
+                stop_loss: ord.stopLoss,
+                tp1: ord.tp1,
+                tp2: ord.tp2,
+                ai_instant: true,
+              });
+            }}
             onExecuteSide={(side, lotVal, usdVal) => {
               const refPx = (side === "BUY" ? curAsk : curBid) ?? curPrice ?? 0;
               const norm = normalizeOrderLevelsForDirection(

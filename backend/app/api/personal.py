@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.personal.click_trade_ai import compute_clicked_chart_ai_levels
+from app.personal.combo_synthesizer import run_personal_combo_synthesizer_scan
 from app.personal.service import RealBrokerRequiredError, personal_service
 
 router = APIRouter(prefix="/api/personal", tags=["personal"])
@@ -145,3 +147,42 @@ async def run_personal_scoped_test(body: PersonalTestRequest = PersonalTestReque
 @router.post("/paper-reset")
 async def reset_personal_paper(body: PersonalPaperResetRequest = PersonalPaperResetRequest()) -> dict[str, Any]:
     return await personal_service.reset_paper_account(new_balance_usd=body.new_balance_usd)
+
+
+class PersonalSynthesizeScanRequest(BaseModel):
+    timeframe: str = "15m"
+    personal_config_override: Optional[dict[str, Any]] = None
+
+
+class PersonalClickedAiLevelsRequest(BaseModel):
+    symbol: str = "XAUUSD"
+    timeframe: str = "5m"
+    clicked_entry_price: float = Field(..., gt=0.0)
+    preferred_direction: Optional[Literal["BUY", "SELL"]] = None
+    stake_usd: float = Field(default=25.0, ge=1.0, le=1_000_000.0)
+    leverage: int = Field(default=3, ge=1, le=20)
+
+
+@router.post("/synthesize-scan")
+async def synthesize_and_scan_personal_combos(
+    body: PersonalSynthesizeScanRequest = PersonalSynthesizeScanRequest(),
+) -> dict[str, Any]:
+    return await run_personal_combo_synthesizer_scan(
+        timeframe=body.timeframe,
+        personal_config_override=body.personal_config_override,
+    )
+
+
+@router.post("/ai-levels")
+async def get_clicked_chart_ai_levels(body: PersonalClickedAiLevelsRequest) -> dict[str, Any]:
+    try:
+        return await compute_clicked_chart_ai_levels(
+            symbol=body.symbol,
+            clicked_entry_price=body.clicked_entry_price,
+            timeframe=body.timeframe,
+            preferred_direction=body.preferred_direction,
+            stake_usd=body.stake_usd,
+            leverage=body.leverage,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
