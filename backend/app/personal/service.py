@@ -1929,7 +1929,13 @@ class PersonalWorkspaceService:
                 tp1 = round(max(spec.pip_size * 2.0, entry_px - tp1_dist_g), spec.decimals)
                 tp2 = round(max(spec.pip_size, entry_px - tp2_dist_g), spec.decimals)
 
-        from app.market.lots import DEFAULT_MT5_MARGIN_LEVERAGE, get_lot_meta, normalize_lot, risk_usd_to_lot
+        from app.market.lots import (
+            DEFAULT_MT5_MARGIN_LEVERAGE,
+            get_lot_meta,
+            normalize_lot,
+            risk_usd_to_lot,
+            usd_budget_to_lots_and_units,
+        )
 
         lot_meta = get_lot_meta(spec.symbol)
         raw_lev = int(round(leverage_override)) if leverage_override is not None else int(cfg.get("max_leverage", 3))
@@ -1949,10 +1955,21 @@ class PersonalWorkspaceService:
             if (budget_usd is not None and budget_usd > 0)
             else max(1.0, float(cfg.get("order_budget_usd", 100.0)))
         )
-        if lot_size is not None and float(lot_size) > 0:
-            qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+        pure_usd_sizing: dict[str, float] | None = None
+        explicit_lot_passed = lot_size is not None and float(lot_size) > 0
+        if explicit_lot_passed:
+            qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)  # type: ignore[arg-type]
         elif quantity_override is not None and quantity_override > 0:
             qty = float(quantity_override)
+        elif budget_usd is not None and float(budget_usd) >= 1.0 and risk_pct_override is None and not is_auto:
+            pure_usd_sizing = usd_budget_to_lots_and_units(
+                spec.symbol,
+                float(budget_usd),
+                entry_px,
+                leverage=eff_lev,
+                for_live_mt5=False,
+            )
+            qty = pure_usd_sizing["lot_size"]
         else:
             qty = risk_usd_to_lot(
                 spec.symbol,
@@ -1965,7 +1982,7 @@ class PersonalWorkspaceService:
                 allow_micro_sim=True,
             )
 
-        use_mt5_margin = spec.asset_class != "CRYPTO" and (
+        use_mt5_margin = pure_usd_sizing is None and spec.asset_class != "CRYPTO" and (
             mt5_margin_leverage is not None
             or (leverage_override is not None and int(round(leverage_override)) >= 50)
             or lot_size is not None
@@ -1986,6 +2003,16 @@ class PersonalWorkspaceService:
             use_mt5_margin_leverage=use_mt5_margin,
             account_equity_usd=equity_basis,
         )
+        if pure_usd_sizing is not None:
+            tel = tel.model_copy(
+                update={
+                    "notional_size": pure_usd_sizing["notional_usd"],
+                    "margin_used": pure_usd_sizing["margin_usd"],
+                    "leverage": pure_usd_sizing["leverage"],
+                    "effective_leverage": pure_usd_sizing["leverage"],
+                    "broker_leverage_ratio": f"{int(pure_usd_sizing['leverage'])}x",
+                }
+            )
 
         exec_mode = "BROKER_API" if require_real_broker else str(cfg.get("execution_mode", "PAPER"))
         broker_label = broker_override or "PAPER"
@@ -2000,9 +2027,9 @@ class PersonalWorkspaceService:
                             "symbol": spec.symbol,
                             "direction": d,
                             "timeframe": timeframe,
-                            "lot_size": qty,
+                            "lot_size": qty if explicit_lot_passed else None,
                             "budget_usd": equity_basis,
-                            "risk_pct": risk_pct,
+                            "risk_pct": risk_pct_override,
                             "leverage": eff_lev,
                             "mt5_margin_leverage": eff_mt5_lev,
                             "entry_price": entry_px,
@@ -2044,9 +2071,9 @@ class PersonalWorkspaceService:
                     "symbol": spec.symbol,
                     "direction": d,
                     "timeframe": timeframe,
-                    "lot_size": qty,
+                    "lot_size": qty if explicit_lot_passed else None,
                     "budget_usd": equity_basis,
-                    "risk_pct": risk_pct,
+                    "risk_pct": risk_pct_override,
                     "leverage": eff_lev,
                     "mt5_margin_leverage": eff_mt5_lev,
                     "entry_price": entry_px,
@@ -2058,6 +2085,21 @@ class PersonalWorkspaceService:
 
         live_route: dict[str, Any] | None = None
         if live_orders_enabled() and not str(broker_label).upper().startswith("PAPER"):
+            if pure_usd_sizing is not None and broker_label == "XM_MT5":
+                mt5_pure = usd_budget_to_lots_and_units(
+                    spec.symbol,
+                    float(budget_usd or equity_basis),
+                    entry_px,
+                    leverage=eff_lev,
+                    for_live_mt5=True,
+                )
+                qty = mt5_pure["lot_size"]
+                tel = tel.model_copy(
+                    update={
+                        "notional_size": mt5_pure["notional_usd"],
+                        "margin_used": mt5_pure["margin_usd"],
+                    }
+                )
             live_route = await self._route_live_entry(
                 broker_label, spec, d, qty, float(stop_loss), float(tp2), float(tel.leverage), enc_creds
             )

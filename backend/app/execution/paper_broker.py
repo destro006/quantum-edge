@@ -561,13 +561,35 @@ class PaperBroker:
             and guardrails.live_executions_completed < 30
         )
         raw_entry = round(req.entry_price or live_price, spec.decimals)
+        atr_hint = resolve_live_atr(spec.symbol) or max(raw_entry * 0.0025, spec.pip_size * 15.0)
+        default_sl_dist = max(atr_hint * 1.35, spec.pip_size * 5.0)
+        eff_sl = (
+            float(req.stop_loss)
+            if (req.stop_loss is not None and req.stop_loss > 0)
+            else round(
+                max(spec.pip_size, raw_entry - default_sl_dist)
+                if req.direction == "BUY"
+                else raw_entry + default_sl_dist,
+                spec.decimals,
+            )
+        )
+        eff_tp1 = (
+            float(req.tp1)
+            if (req.tp1 is not None and req.tp1 > 0)
+            else round(
+                raw_entry + abs(raw_entry - eff_sl) * 1.65
+                if req.direction == "BUY"
+                else max(spec.pip_size, raw_entry - abs(raw_entry - eff_sl) * 1.65),
+                spec.decimals,
+            )
+        )
         cost_info = real_cost_model.evaluate_trade_cost(
             spec=spec,
             entry_price=live_price,
-            stop_loss=req.stop_loss,
-            tp1_price=req.tp1,
+            stop_loss=eff_sl,
+            tp1_price=eff_tp1,
             utc_hour=datetime.now(timezone.utc).hour,
-            atr_val=max(abs(raw_entry - req.stop_loss), spec.pip_size * 5.0),
+            atr_val=max(abs(raw_entry - eff_sl), spec.pip_size * 5.0),
         )
         if eff_broker == "PAPER":
             paper_slip = cost_info.spread_px * 0.5 + cost_info.slippage_px
@@ -583,23 +605,39 @@ class PaperBroker:
             min(guardrails.max_leverage, 5) if (in_live_ramp or not scorecard_approved) else guardrails.max_leverage
         )
 
-        from app.market.lots import get_lot_meta, normalize_lot
+        from app.market.lots import get_lot_meta, normalize_lot, usd_budget_to_lots_and_units
 
         lot_meta = get_lot_meta(spec.symbol)
+        pure_usd_sizing: dict[str, float] | None = None
         if req.lot_size is not None and req.lot_size > 0:
             qty = normalize_lot(spec.symbol, float(req.lot_size), allow_micro_sim=(eff_broker == "PAPER"))
         elif req.quantity_override is not None and req.quantity_override > 0:
             qty = float(req.quantity_override)
+        elif req.budget_usd is not None and req.budget_usd >= 1.0 and req.risk_pct is None:
+            for_live_mt5 = bool(eff_broker == "XM_MT5" and live_orders_enabled())
+            pure_lev = (
+                float(min(int(req.leverage), eff_max_lev))
+                if (req.leverage is not None and int(req.leverage) <= 20)
+                else float(min(eff_max_lev, 3))
+            )
+            pure_usd_sizing = usd_budget_to_lots_and_units(
+                spec.symbol,
+                float(req.budget_usd),
+                entry,
+                leverage=pure_lev,
+                for_live_mt5=for_live_mt5,
+            )
+            qty = pure_usd_sizing["lot_size"]
         else:
             qty = calculate_position_size(
                 symbol=spec.symbol,
-                equity=balance["equity"],
+                equity=float(req.budget_usd) if (req.budget_usd is not None and req.budget_usd >= 1.0) else balance["equity"],
                 risk_pct=eff_risk_pct,
                 entry_price=entry,
-                stop_loss=req.stop_loss,
+                stop_loss=eff_sl,
             )
 
-        risk = abs(entry - req.stop_loss)
+        risk = abs(entry - eff_sl)
         tp2 = req.tp2 or (round(entry + risk * 2.5, spec.decimals) if req.direction == "BUY" else round(entry - risk * 2.5, spec.decimals))
         tp3 = req.tp3 or (round(entry + risk * 4.0, spec.decimals) if req.direction == "BUY" else round(entry - risk * 4.0, spec.decimals))
         initial_pnl = self._compute_pnl(spec.symbol, req.direction, qty, entry, live_price)
@@ -619,7 +657,7 @@ class PaperBroker:
             spec=spec,
             direction=req.direction,
             entry_price=entry,
-            stop_loss=req.stop_loss,
+            stop_loss=eff_sl,
             tp2=tp2,
             qty=qty,
             pnl=initial_pnl,
@@ -627,9 +665,22 @@ class PaperBroker:
             requested_leverage=chosen_lev,
             broker_account_leverage=eff_mt5_lev,
             enforce_safe_buffer=(chosen_lev is None or is_auto),
-            use_mt5_margin_leverage=True,
+            use_mt5_margin_leverage=(pure_usd_sizing is None),
             account_equity_usd=balance["equity"],
         )
+        if pure_usd_sizing is not None and eff_broker == "PAPER":
+            from app.execution.leverage import compute_roe_pct
+
+            tel = tel.model_copy(
+                update={
+                    "notional_size": pure_usd_sizing["notional_usd"],
+                    "margin_used": pure_usd_sizing["margin_usd"],
+                    "leverage": pure_usd_sizing["leverage"],
+                    "effective_leverage": pure_usd_sizing["leverage"],
+                    "broker_leverage_ratio": f"{int(pure_usd_sizing['leverage'])}x",
+                    "roe_pct": compute_roe_pct(initial_pnl, pure_usd_sizing["margin_usd"]),
+                }
+            )
 
         # Log real measured execution latency and expected-vs-actual slippage into RealCostModel
         # Strip simulated half-spread from paper fill so live_slippage_pct does not double-count spread
@@ -661,14 +712,14 @@ class PaperBroker:
                     enc_creds = None
             if eff_broker == "XM_MT5":
                 live_res = await asyncio.to_thread(
-                    place_mt5_order, spec.symbol, req.direction, qty, req.stop_loss, tp2, enc_creds
+                    place_mt5_order, spec.symbol, req.direction, qty, eff_sl, tp2, enc_creds
                 )
             else:
                 live_res = await place_ccxt_order(
                     spec.symbol,
                     req.direction,
                     qty,
-                    stop_loss=req.stop_loss,
+                    stop_loss=eff_sl,
                     take_profit=tp2,
                     leverage=tel.leverage,
                     encrypted_credentials=enc_creds,
@@ -711,8 +762,8 @@ class PaperBroker:
             quantity=qty,
             entry_price=entry,
             current_price=live_price,
-            stop_loss=round(req.stop_loss, spec.decimals),
-            tp1=round(req.tp1, spec.decimals),
+            stop_loss=round(eff_sl, spec.decimals),
+            tp1=round(eff_tp1, spec.decimals),
             tp2=round(tp2, spec.decimals),
             tp3=round(tp3, spec.decimals),
             unrealized_pnl=initial_pnl,
@@ -728,7 +779,7 @@ class PaperBroker:
             roe_pct=tel.roe_pct,
             account_id=req.account_id,
             initial_quantity=qty,
-            initial_stop_loss=round(req.stop_loss, spec.decimals),
+            initial_stop_loss=round(eff_sl, spec.decimals),
             tp1_hit=False,
             breakeven_armed=False,
             best_price=entry,

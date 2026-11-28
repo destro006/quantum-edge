@@ -22,9 +22,11 @@ from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS, get_instrument
 from app.market.lots import (
     DEFAULT_MT5_MARGIN_LEVERAGE,
+    compute_margin_liquidation_price,
     get_lot_meta,
     normalize_lot,
     risk_usd_to_lot,
+    usd_budget_to_lots_and_units,
 )
 from app.personal.service import (
     ALLOWED_TIMEFRAMES,
@@ -317,8 +319,18 @@ class TestSimulationWorkspaceService:
             else max(1.0, float(cfg.get("order_budget_usd", 100.0)))
         )
 
+        pure_usd_sizing: dict[str, float] | None = None
         if lot_size is not None and float(lot_size) > 0:
             qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+        elif budget_usd is not None and float(budget_usd) >= 1.0 and risk_pct_override is None:
+            pure_usd_sizing = usd_budget_to_lots_and_units(
+                spec.symbol,
+                float(budget_usd),
+                entry_px,
+                leverage=eff_lev,
+                for_live_mt5=False,
+            )
+            qty = pure_usd_sizing["lot_size"]
         else:
             qty = risk_usd_to_lot(
                 spec.symbol,
@@ -343,9 +355,28 @@ class TestSimulationWorkspaceService:
             requested_leverage=eff_lev,
             broker_account_leverage=eff_mt5_lev,
             enforce_safe_buffer=True,
-            use_mt5_margin_leverage=(spec.asset_class != "CRYPTO"),
-            account_equity_usd=equity_basis,
+            use_mt5_margin_leverage=(pure_usd_sizing is None and spec.asset_class != "CRYPTO"),
+            account_equity_usd=float(cfg.get("starting_balance_usd", 100.0)),
         )
+        if pure_usd_sizing is not None:
+            liq_pure = compute_margin_liquidation_price(
+                spec.symbol,
+                d,
+                entry_px,
+                qty,
+                pure_usd_sizing["margin_usd"],
+                account_equity_usd=float(cfg.get("starting_balance_usd", 100.0)),
+            )
+            tel = tel.model_copy(
+                update={
+                    "notional_size": pure_usd_sizing["notional_usd"],
+                    "margin_used": pure_usd_sizing["margin_usd"],
+                    "leverage": pure_usd_sizing["leverage"],
+                    "effective_leverage": pure_usd_sizing["leverage"],
+                    "broker_leverage_ratio": f"{int(pure_usd_sizing['leverage'])}x",
+                    "liquidation_price": liq_pure,
+                }
+            )
 
         stop_r = round(float(stop_loss), spec.decimals)
         notional_val = round(float(tel.notional_size), 2)

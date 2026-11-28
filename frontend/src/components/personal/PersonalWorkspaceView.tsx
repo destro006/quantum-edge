@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart2, Brain } from "lucide-react";
+import { useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
   normalizeOrderLevelsForDirection,
   PersonalActionDock,
@@ -24,8 +25,10 @@ import {
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
 import {
+  DEFAULT_TRADE_USD,
   evaluateOpenPositionDistress,
   formatLotLabel,
+  formatUsdAmount,
   getLotSpec,
   normalizeLot,
   usdPerPriceUnitPerLot,
@@ -74,6 +77,8 @@ const FALLBACK_CONFIG: PersonalConfig = {
 
 export function PersonalWorkspaceView() {
   const { isFoldableUnfolded } = useFoldableCockpit();
+  const [sizeMode] = useSizeDisplayMode();
+  const isLotMode = sizeMode === "LOT";
 
   const [state, setState] = useState<PersonalStateResponse | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("XAUUSD");
@@ -96,6 +101,7 @@ export function PersonalWorkspaceView() {
   const [editableLevels, setEditableLevels] = useState<EditableOrderLevels | null>(null);
   const [levelSyncMode, setLevelSyncMode] = useState<"live" | "locked">("live");
   const [lotBySymbol, setLotBySymbol] = useState<Record<string, number>>({});
+  const [usdBySymbol, setUsdBySymbol] = useState<Record<string, number>>({});
   const [mt5MarginLeverage, setMt5MarginLeverage] = useState<Mt5MarginLeverage>(200);
   const [testRunning, setTestRunning] = useState(false);
   const [showTestMarkers, setShowTestMarkers] = useState(false);
@@ -486,7 +492,7 @@ export function PersonalWorkspaceView() {
     opts: {
       lot_size?: number;
       budget_usd: number;
-      risk_pct: number;
+      risk_pct?: number;
       leverage: number;
       mt5_margin_leverage?: number;
       entry_price?: number;
@@ -511,15 +517,18 @@ export function PersonalWorkspaceView() {
         timeframe,
         ...apiOpts,
       });
-      const lotStr = formatLotLabel(trade.symbol, trade.lot_size ?? trade.quantity);
+      const sizeStr =
+        opts.lot_size && opts.lot_size > 0
+          ? formatLotLabel(trade.symbol, trade.lot_size ?? trade.quantity)
+          : formatUsdAmount(trade.margin_used ?? opts.budget_usd);
       const levStr = trade.broker_leverage_ratio || `${Math.round(trade.leverage)}x`;
       if (ai_instant) {
         flashToast(
-          `✅ ${trade.symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
+          `✅ ${trade.symbol} ${direction} (${sizeStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
         );
       } else {
         flashToast(
-          `${trade.symbol} ${direction} ${lotStr} emri iletildi (${trade.broker} · ${levStr})`
+          `${trade.symbol} ${direction} ${sizeStr} emri iletildi (${trade.broker} · ${levStr})`
         );
       }
       await refreshState();
@@ -602,10 +611,18 @@ export function PersonalWorkspaceView() {
   const curChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
   const dec = signalData?.decimals ?? 2;
   const activeLot = lotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot;
+  const activeTradeUsd = usdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD;
   const setActiveLot = useCallback(
     (nextLot: number) => {
       const clean = normalizeLot(selectedSymbol, nextLot, true);
       setLotBySymbol((prev) => ({ ...prev, [selectedSymbol]: clean }));
+    },
+    [selectedSymbol]
+  );
+  const setActiveTradeUsd = useCallback(
+    (nextUsd: number) => {
+      const clean = Math.max(1, Number(nextUsd.toFixed(2)));
+      setUsdBySymbol((prev) => ({ ...prev, [selectedSymbol]: clean }));
     },
     [selectedSymbol]
   );
@@ -766,12 +783,14 @@ export function PersonalWorkspaceView() {
             extraTestMarkers={testMarks}
             editableLevels={editableLevels}
             lotSize={activeLot}
+            tradeAmountUsd={activeTradeUsd}
             balanceUsd={state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100}
             usedMarginUsd={state?.paper_summary?.used_margin_usd ?? 0}
             mt5MarginLeverage={mt5MarginLeverage}
             ordering={ordering}
             onLotChange={setActiveLot}
-            onExecuteSide={(side, lotVal) => {
+            onTradeAmountUsdChange={setActiveTradeUsd}
+            onExecuteSide={(side, lotVal, usdVal) => {
               const refPx = (side === "BUY" ? curAsk : curBid) ?? curPrice ?? 0;
               const norm = normalizeOrderLevelsForDirection(
                 side,
@@ -781,10 +800,13 @@ export function PersonalWorkspaceView() {
                 signalData?.overlays?.latest_atr
               );
               setEditableLevels(norm);
+              const useLot = lotVal !== undefined && lotVal > 0;
               void handleQuickOrder(side, {
-                lot_size: lotVal,
-                budget_usd: state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100,
-                risk_pct: cfg.risk_pct || 1.0,
+                lot_size: useLot ? lotVal : undefined,
+                budget_usd: useLot
+                  ? (state?.paper_summary?.equity_usd ?? cfg.order_budget_usd ?? 100)
+                  : (usdVal ?? activeTradeUsd),
+                risk_pct: useLot ? cfg.risk_pct || 1.0 : undefined,
                 leverage: cfg.max_leverage || 3,
                 mt5_margin_leverage: mt5MarginLeverage,
                 entry_price: norm.entry,
@@ -823,6 +845,7 @@ export function PersonalWorkspaceView() {
               bid={curBid}
               ask={curAsk}
               lotSize={activeLot}
+              tradeAmountUsd={activeTradeUsd}
               mt5MarginLeverage={mt5MarginLeverage}
               ordering={ordering}
               levels={editableLevels}
@@ -831,6 +854,7 @@ export function PersonalWorkspaceView() {
               openTradesCount={openTradesCount}
               testRunning={testRunning}
               onLotChange={setActiveLot}
+              onTradeAmountUsdChange={setActiveTradeUsd}
               onMt5MarginLeverageChange={setMt5MarginLeverage}
               onLevelsChange={setEditableLevels}
               onLevelSyncModeChange={setLevelSyncMode}
@@ -858,6 +882,7 @@ export function PersonalWorkspaceView() {
             bid={curBid}
             ask={curAsk}
             lotSize={activeLot}
+            tradeAmountUsd={activeTradeUsd}
             mt5MarginLeverage={mt5MarginLeverage}
             paperSummary={state?.paper_summary}
             ordering={ordering}
@@ -870,6 +895,7 @@ export function PersonalWorkspaceView() {
             levelSyncMode={levelSyncMode}
             liveOrderGuard={state?.live_order_guard ?? null}
             onLotChange={setActiveLot}
+            onTradeAmountUsdChange={setActiveTradeUsd}
             onMt5MarginLeverageChange={setMt5MarginLeverage}
             onResetPaper={(newBal) => void handleResetPaper(newBal)}
             onLevelsChange={setEditableLevels}
@@ -899,7 +925,9 @@ export function PersonalWorkspaceView() {
             onClick={() => openThumbTicket("BUY")}
             className="h-11 rounded-xl bg-long/20 hover:bg-long/30 border border-long/60 text-long flex flex-col items-center justify-center leading-tight"
           >
-            <span className="text-[11px] font-bold">🟢 BUY · {formatLotLabel(selectedSymbol, activeLot)}</span>
+            <span className="text-[11px] font-bold">
+              🟢 BUY · {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
+            </span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
               {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
             </span>
@@ -911,7 +939,9 @@ export function PersonalWorkspaceView() {
             onClick={() => openThumbTicket("SELL")}
             className="h-11 rounded-xl bg-short/20 hover:bg-short/30 border border-short/60 text-short flex flex-col items-center justify-center leading-tight"
           >
-            <span className="text-[11px] font-bold">🔴 SELL · {formatLotLabel(selectedSymbol, activeLot)}</span>
+            <span className="text-[11px] font-bold">
+              🔴 SELL · {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
+            </span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
               {curBid !== undefined ? curBid.toFixed(dec) : "—"}
             </span>

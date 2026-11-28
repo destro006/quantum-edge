@@ -686,7 +686,12 @@ class SpecialistExecutor:
                             stop_loss=round(sl, spec.decimals),
                             tp1=round(tp1, spec.decimals),
                             tp2=round(tp2, spec.decimals),
-                            risk_pct=float(raw_step.get("risk_pct") or 1.0),
+                            budget_usd=raw_step.get("budget_usd"),
+                            risk_pct=(
+                                float(raw_step["risk_pct"])
+                                if raw_step.get("risk_pct") is not None
+                                else (None if raw_step.get("budget_usd") else 1.0)
+                            ),
                             leverage=int(raw_step.get("leverage") or 3),
                             lot_size=raw_step.get("lot_size"),
                         ),

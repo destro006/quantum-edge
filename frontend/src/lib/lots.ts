@@ -24,26 +24,44 @@ export interface LotSpec {
 }
 
 const SIZE_MODE_KEY = "qe_size_display_mode";
+export const USD_DEFAULT_MIGRATION_KEY = "qe_default_usd_mode_v2";
+export const DEFAULT_TRADE_USD = 25;
 
 export function getSavedSizeDisplayMode(): SizeDisplayMode {
-  if (typeof window === "undefined") return "AUTO";
+  if (typeof window === "undefined") return "USD";
   try {
+    // One-time migration: reset stale cached "AUTO" or "LOT" to "USD" so Dollar is primary everywhere
+    const migrated = window.localStorage.getItem(USD_DEFAULT_MIGRATION_KEY);
+    if (migrated !== "1") {
+      window.localStorage.setItem(SIZE_MODE_KEY, "USD");
+      window.localStorage.setItem(USD_DEFAULT_MIGRATION_KEY, "1");
+      return "USD";
+    }
     const raw = window.localStorage.getItem(SIZE_MODE_KEY);
-    if (raw === "LOT" || raw === "USD" || raw === "AUTO") return raw;
+    if (raw === "LOT") return "LOT";
+    return "USD";
   } catch {
     // ignore storage errors
   }
-  return "AUTO";
+  return "USD";
 }
 
 export function setSavedSizeDisplayMode(mode: SizeDisplayMode): void {
   if (typeof window === "undefined") return;
+  const normalized: SizeDisplayMode = mode === "LOT" ? "LOT" : "USD";
   try {
-    window.localStorage.setItem(SIZE_MODE_KEY, mode);
-    window.dispatchEvent(new CustomEvent("qe:size-display-mode", { detail: mode }));
+    window.localStorage.setItem(USD_DEFAULT_MIGRATION_KEY, "1");
+    window.localStorage.setItem(SIZE_MODE_KEY, normalized);
+    window.dispatchEvent(new CustomEvent("qe:size-display-mode", { detail: normalized }));
   } catch {
     // ignore storage errors
   }
+}
+
+export function formatUsdAmount(usd: number | undefined | null): string {
+  const val = Number(usd ?? DEFAULT_TRADE_USD);
+  const clean = Number.isFinite(val) && val >= 1 ? val : DEFAULT_TRADE_USD;
+  return Number.isInteger(clean) ? `$${clean}` : `$${clean.toFixed(2)}`;
 }
 
 export function getLotSpec(rawSymbol: string): LotSpec {
@@ -356,6 +374,35 @@ export interface LiveLotOrderTelemetry {
   feeToTp1Pct: number;
 }
 
+export function usdBudgetToLotsAndUnits(
+  rawSymbol: string,
+  budgetUsd: number,
+  entryPrice: number,
+  leverage = 3
+): {
+  lotSize: number;
+  notionalUsd: number;
+  marginUsd: number;
+  baseUnits: number;
+  leverage: number;
+} {
+  const spec = getLotSpec(rawSymbol);
+  const cleanBudget = Math.max(1, Number.isFinite(budgetUsd) && budgetUsd > 0 ? budgetUsd : DEFAULT_TRADE_USD);
+  const effLev = Math.max(1, Math.min(500, Number.isFinite(leverage) && leverage >= 1 ? leverage : 3));
+  const px = Math.max(entryPrice, 1e-9);
+  const notionalUsd = Number((cleanBudget * effLev).toFixed(2));
+  const oneLotNotional = Math.max(lotToNotionalUsd(spec.symbol, 1, px), 1e-9);
+  const lotSize = Number(Math.max(1e-6, notionalUsd / oneLotNotional).toFixed(6));
+  const baseUnits = Number((notionalUsd / px).toFixed(6));
+  return {
+    lotSize,
+    notionalUsd,
+    marginUsd: Number(cleanBudget.toFixed(2)),
+    baseUnits,
+    leverage: effLev,
+  };
+}
+
 export function computeLiveLotOrderMetrics(params: {
   symbol: string;
   direction: "BUY" | "SELL";
@@ -368,32 +415,42 @@ export function computeLiveLotOrderMetrics(params: {
   cryptoLeverage?: number;
   mt5MarginLeverage?: number;
   decimals?: number;
+  allowSubMicroLot?: boolean;
+  directMarginUsd?: number;
 }): LiveLotOrderTelemetry {
   const spec = getLotSpec(params.symbol);
   const dec = params.decimals ?? 2;
   const ep = Math.max(params.entryPrice, 1e-9);
-  const lots = Math.max(spec.microMinLot, params.lotSize || spec.minLot);
+  const lots = params.allowSubMicroLot
+    ? Math.max(1e-6, params.lotSize || spec.minLot)
+    : Math.max(spec.microMinLot, params.lotSize || spec.minLot);
   const slDist = Math.abs(ep - params.stopLoss);
   const tp2Dist = Math.abs(params.tp2Price - ep);
   const tp1Dist = params.tp1Price ? Math.abs(params.tp1Price - ep) : tp2Dist * 0.6;
   const unitVal = usdPerPriceUnitPerLot(spec.symbol, ep);
 
   const notionalUsd = lotToNotionalUsd(spec.symbol, lots, ep);
-  const effLev = resolveEffectiveMarginLeverage(
-    spec.symbol,
-    params.cryptoLeverage ?? 3,
-    params.mt5MarginLeverage ?? 200
-  );
-  const marginUsedUsd = lotToMarginUsd(
-    spec.symbol,
-    lots,
-    ep,
-    params.cryptoLeverage ?? 3,
-    params.mt5MarginLeverage ?? 200
-  );
+  const effLev =
+    params.directMarginUsd && params.directMarginUsd > 0
+      ? Math.max(1, Number((notionalUsd / params.directMarginUsd).toFixed(1)))
+      : resolveEffectiveMarginLeverage(
+          spec.symbol,
+          params.cryptoLeverage ?? 3,
+          params.mt5MarginLeverage ?? 200
+        );
+  const marginUsedUsd =
+    params.directMarginUsd && params.directMarginUsd > 0
+      ? Number(params.directMarginUsd.toFixed(2))
+      : lotToMarginUsd(
+          spec.symbol,
+          lots,
+          ep,
+          params.cryptoLeverage ?? 3,
+          params.mt5MarginLeverage ?? 200
+        );
 
   const estFeeUsd =
-    spec.assetClass === "CRYPTO"
+    spec.assetClass === "CRYPTO" || params.allowSubMicroLot
       ? Math.max(0.01, notionalUsd * 0.0008)
       : Math.max(0.01, lots * 3.5);
 
@@ -447,7 +504,7 @@ export function formatSizeByDisplayMode(
   rawSymbol: string,
   quantityOrLot: number | undefined | null,
   priceOrNotionalUsd: number | undefined | null,
-  mode: SizeDisplayMode = "AUTO",
+  mode: SizeDisplayMode = "USD",
   isNotionalAlready = false
 ): string {
   const spec = getLotSpec(rawSymbol);
@@ -456,7 +513,7 @@ export function formatSizeByDisplayMode(
     ? Number(priceOrNotionalUsd ?? 0)
     : lotToNotionalUsd(spec.symbol, lots, Number(priceOrNotionalUsd ?? 0));
 
-  if (mode === "USD" && notional > 0) {
+  if (mode !== "LOT" && notional > 0) {
     return `$${notional.toLocaleString("en-US", { maximumFractionDigits: notional < 100 ? 2 : 0 })}`;
   }
   return formatLotLabel(spec.symbol, lots);

@@ -46,11 +46,13 @@ export const PersonalChart = memo(function PersonalChart({
   extraTestMarkers = [],
   editableLevels = null,
   lotSize = 0.01,
+  tradeAmountUsd,
   balanceUsd = 100,
   usedMarginUsd = 0,
   mt5MarginLeverage = 200,
   ordering = false,
   onLotChange,
+  onTradeAmountUsdChange,
   onExecuteSide,
 }: {
   data: PersonalSignalsResponse | null;
@@ -59,12 +61,14 @@ export const PersonalChart = memo(function PersonalChart({
   extraTestMarkers?: { time: number; direction: "BUY" | "SELL"; pnl_r: number; outcome: string }[];
   editableLevels?: EditableOrderLevels | null;
   lotSize?: number;
+  tradeAmountUsd?: number;
   balanceUsd?: number;
   usedMarginUsd?: number;
   mt5MarginLeverage?: Mt5MarginLeverage;
   ordering?: boolean;
   onLotChange?: (nextLot: number) => void;
-  onExecuteSide?: (side: "BUY" | "SELL", lotSize: number) => void;
+  onTradeAmountUsdChange?: (nextUsd: number) => void;
+  onExecuteSide?: (side: "BUY" | "SELL", lotSize?: number, budgetUsd?: number) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -563,6 +567,7 @@ export const PersonalChart = memo(function PersonalChart({
               price={liveTick?.price ?? data.tick?.price}
               decimals={dec}
               lotSize={lotSize}
+              tradeAmountUsd={tradeAmountUsd}
               balanceUsd={balanceUsd}
               usedMarginUsd={usedMarginUsd}
               cryptoLeverage={config.max_leverage || 3}
@@ -574,6 +579,7 @@ export const PersonalChart = memo(function PersonalChart({
               liveRsi={data.overlays?.latest_rsi ?? null}
               ordering={ordering}
               onLotChange={onLotChange}
+              onTradeAmountUsdChange={onTradeAmountUsdChange}
               onExecuteSide={onExecuteSide}
             />
           </div>

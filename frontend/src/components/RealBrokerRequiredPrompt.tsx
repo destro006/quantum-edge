@@ -7,7 +7,7 @@ import {
   saveSharedPairContext,
   type TestOrderDraftHandoff,
 } from "@/components/WorkspaceSwitcher";
-import { formatLotLabel } from "@/lib/lots";
+import { formatLotLabel, formatUsdAmount } from "@/lib/lots";
 
 export function RealBrokerRequiredPrompt({
   open,
@@ -29,7 +29,11 @@ export function RealBrokerRequiredPrompt({
 
   const side = draft.direction ?? "BUY";
   const lotText =
-    draft.lot_size && draft.lot_size > 0 ? formatLotLabel(draft.symbol, draft.lot_size) : "";
+    draft.lot_size && draft.lot_size > 0
+      ? formatLotLabel(draft.symbol, draft.lot_size)
+      : draft.budget_usd && draft.budget_usd > 0
+        ? formatUsdAmount(draft.budget_usd)
+        : "";
 
   const openInTestWorkspace = () => {
     saveSharedPairContext(draft.symbol, draft.timeframe || "5m");

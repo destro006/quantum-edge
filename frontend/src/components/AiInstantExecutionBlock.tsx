@@ -21,12 +21,14 @@ import {
 } from "@/components/WorkspaceSwitcher";
 import {
   computeLiveLotOrderMetrics,
+  DEFAULT_TRADE_USD,
   evaluatePreTradeDangers,
   formatLotLabel,
+  formatUsdAmount,
   getLotSpec,
   normalizeLot,
   riskUsdToLot,
-  usdPerPriceUnitPerLot,
+  usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
 
@@ -119,6 +121,7 @@ export function AiInstantExecutionBlock({
   midPrice,
   atrHint,
   lotSize,
+  tradeAmountUsd,
   budgetUsd,
   usedMarginUsd = 0,
   riskPct = 1.0,
@@ -129,6 +132,7 @@ export function AiInstantExecutionBlock({
   liveRsi,
   ordering = false,
   onLotChange,
+  onTradeAmountUsdChange,
   onBudgetChange,
   onSyncChartLevels,
   onApplyLevelsToForm,
@@ -150,6 +154,7 @@ export function AiInstantExecutionBlock({
   midPrice?: number;
   atrHint?: number;
   lotSize: number;
+  tradeAmountUsd?: number;
   budgetUsd: number;
   usedMarginUsd?: number;
   riskPct?: number;
@@ -160,6 +165,7 @@ export function AiInstantExecutionBlock({
   liveRsi?: number | null;
   ordering?: boolean;
   onLotChange: (nextLot: number) => void;
+  onTradeAmountUsdChange?: (nextUsd: number) => void;
   onBudgetChange?: (nextBudgetUsd: number) => void;
   onSyncChartLevels?: (levels: NormalizedAiOrderLevels, side: "BUY" | "SELL") => void;
   onApplyLevelsToForm?: (levels: NormalizedAiOrderLevels, side: "BUY" | "SELL") => void;
@@ -167,12 +173,27 @@ export function AiInstantExecutionBlock({
   onExecuteAiOrder: (
     direction: "BUY" | "SELL",
     levels: NormalizedAiOrderLevels,
-    lotSize: number
+    lotSize?: number,
+    budgetUsd?: number
   ) => Promise<AiExecutionOutcome | void>;
 }) {
   const router = useRouter();
   const [sizeMode] = useSizeDisplayMode();
+  const isLotMode = sizeMode === "LOT";
   const lotSpec = getLotSpec(symbol);
+  const [internalTradeUsd, setInternalTradeUsd] = useState<number>(DEFAULT_TRADE_USD);
+  const activeTradeUsd = Math.max(
+    1,
+    Number.isFinite(tradeAmountUsd) && (tradeAmountUsd ?? 0) > 0
+      ? (tradeAmountUsd as number)
+      : internalTradeUsd
+  );
+
+  const updateTradeUsd = (nextVal: number) => {
+    const clean = Math.max(1, Number(nextVal.toFixed(2)));
+    setInternalTradeUsd(clean);
+    onTradeAmountUsdChange?.(clean);
+  };
 
   const verdict: "BUY" | "SELL" | "WAIT" = useMemo(() => {
     const b = String(aiBias || "").toUpperCase();
@@ -236,12 +257,18 @@ export function AiInstantExecutionBlock({
   const safeBalance = Math.max(1, Number.isFinite(budgetUsd) && budgetUsd > 0 ? budgetUsd : 100);
   const freeMarginUsd = Math.max(0, safeBalance - Math.max(0, usedMarginUsd));
 
+  const usdSizing = useMemo(
+    () => usdBudgetToLotsAndUnits(symbol, activeTradeUsd, activeLevels.entry, cryptoLeverage || 3),
+    [symbol, activeTradeUsd, activeLevels.entry, cryptoLeverage]
+  );
+  const effectiveLotForCalc = isLotMode ? lotSize : usdSizing.lotSize;
+
   const liveMetrics = useMemo(
     () =>
       computeLiveLotOrderMetrics({
         symbol,
         direction: previewSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: activeLevels.entry,
         stopLoss: activeLevels.sl,
         tp1Price: activeLevels.tp1,
@@ -250,15 +277,19 @@ export function AiInstantExecutionBlock({
         cryptoLeverage,
         mt5MarginLeverage,
         decimals,
+        allowSubMicroLot: !isLotMode,
+        directMarginUsd: isLotMode ? undefined : activeTradeUsd,
       }),
     [
       activeLevels.entry,
       activeLevels.sl,
       activeLevels.tp1,
       activeLevels.tp2,
+      activeTradeUsd,
       cryptoLeverage,
       decimals,
-      lotSize,
+      effectiveLotForCalc,
+      isLotMode,
       mt5MarginLeverage,
       previewSide,
       safeBalance,
@@ -273,7 +304,7 @@ export function AiInstantExecutionBlock({
       evaluatePreTradeDangers({
         symbol,
         selectedSide: previewSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: activeLevels.entry,
         stopLoss: activeLevels.sl,
         tp1Price: activeLevels.tp1,
@@ -296,8 +327,8 @@ export function AiInstantExecutionBlock({
       aiConfidencePct,
       costErosionPct,
       cryptoLeverage,
+      effectiveLotForCalc,
       liveRsi,
-      lotSize,
       mt5MarginLeverage,
       previewSide,
       riskSpreadScore,
@@ -356,25 +387,10 @@ export function AiInstantExecutionBlock({
     onLotChange(next);
   };
 
-  const stepBudget = (deltaDir: -1 | 1) => {
-    if (!onBudgetChange) {
-      stepLot(deltaDir);
-      return;
-    }
-    const stepAmt = safeBalance < 25 ? 5 : safeBalance < 100 ? 10 : 25;
-    const nextBal = Math.max(1, Number((safeBalance + deltaDir * stepAmt).toFixed(2)));
-    onBudgetChange(nextBal);
-    const autoLot = riskUsdToLot(
-      symbol,
-      Math.max(0.02, (nextBal * (riskPct || 1)) / 100),
-      activeLevels.entry,
-      activeLevels.sl,
-      nextBal,
-      cryptoLeverage,
-      mt5MarginLeverage,
-      true
-    );
-    onLotChange(autoLot);
+  const stepTradeUsd = (deltaDir: -1 | 1) => {
+    const stepAmt = activeTradeUsd < 10 ? 1 : activeTradeUsd < 50 ? 5 : activeTradeUsd < 200 ? 10 : 25;
+    const nextUsd = Math.max(1, Number((activeTradeUsd + deltaDir * stepAmt).toFixed(2)));
+    updateTradeUsd(nextUsd);
   };
 
   const handleTapExecute = async (side: "BUY" | "SELL") => {
@@ -386,7 +402,12 @@ export function AiInstantExecutionBlock({
 
     setSubmittingSide(side);
     try {
-      const outcome = await onExecuteAiOrder(side, chosenLevels, lotSize);
+      const outcome = await onExecuteAiOrder(
+        side,
+        chosenLevels,
+        isLotMode ? lotSize : undefined,
+        isLotMode ? undefined : activeTradeUsd
+      );
       if (outcome && !outcome.ok && outcome.code === "REAL_BROKER_REQUIRED") {
         setInlineBrokerPrompt({
           messageTr: outcome.messageTr,
@@ -394,8 +415,8 @@ export function AiInstantExecutionBlock({
             symbol,
             timeframe,
             direction: side,
-            lot_size: lotSize,
-            budget_usd: safeBalance,
+            lot_size: isLotMode ? lotSize : undefined,
+            budget_usd: isLotMode ? safeBalance : activeTradeUsd,
             entry_price: chosenLevels.entry,
             stop_loss: chosenLevels.sl,
             tp1: chosenLevels.tp1,
@@ -429,7 +450,7 @@ export function AiInstantExecutionBlock({
 
   const isBusy = ordering || submittingSide !== null;
   const lotLabel = formatLotLabel(symbol, lotSize);
-  const showUsdStepper = sizeMode === "USD" && Boolean(onBudgetChange);
+  const sizeBadgeText = isLotMode ? lotLabel : formatUsdAmount(activeTradeUsd);
 
   return (
     <div
@@ -461,7 +482,7 @@ export function AiInstantExecutionBlock({
             type="button"
             data-testid="ai-mini-lot-minus"
             disabled={isBusy}
-            onClick={() => (showUsdStepper ? stepBudget(-1) : stepLot(-1))}
+            onClick={() => (isLotMode ? stepLot(-1) : stepTradeUsd(-1))}
             aria-label="Azalt"
             className="w-6 h-6 rounded-md bg-[#131B28] hover:bg-[#1B2638] text-ink inline-flex items-center justify-center disabled:opacity-40"
           >
@@ -471,13 +492,13 @@ export function AiInstantExecutionBlock({
             data-testid="ai-mini-lot-value"
             className="px-1.5 font-mono text-[11px] font-bold text-gold tabular-nums whitespace-nowrap"
           >
-            {showUsdStepper ? `$${safeBalance.toFixed(0)}` : lotLabel}
+            {sizeBadgeText}
           </span>
           <button
             type="button"
             data-testid="ai-mini-lot-plus"
             disabled={isBusy}
-            onClick={() => (showUsdStepper ? stepBudget(1) : stepLot(1))}
+            onClick={() => (isLotMode ? stepLot(1) : stepTradeUsd(1))}
             aria-label="Artır"
             className="w-6 h-6 rounded-md bg-[#131B28] hover:bg-[#1B2638] text-ink inline-flex items-center justify-center disabled:opacity-40"
           >
@@ -547,7 +568,7 @@ export function AiInstantExecutionBlock({
                 <>
                   <Zap className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                   <span>
-                    ⚡ AI Seviyeleriyle Hemen {workspace === "TEST" ? "TEST BUY" : "BUY"} ({lotLabel})
+                    ⚡ AI Seviyeleriyle Hemen {workspace === "TEST" ? "TEST BUY" : "BUY"} ({sizeBadgeText})
                   </span>
                   <span className="px-1.5 py-0.2 rounded-full bg-emerald-400/20 border border-emerald-300/50 text-[9px] text-emerald-100 font-semibold">
                     ⭐ AI Önerisi
@@ -616,7 +637,7 @@ export function AiInstantExecutionBlock({
                 <>
                   <Zap className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    ⚡ AI Seviyeleriyle Hemen {workspace === "TEST" ? "TEST SELL" : "SELL"} ({lotLabel})
+                    ⚡ AI Seviyeleriyle Hemen {workspace === "TEST" ? "TEST SELL" : "SELL"} ({sizeBadgeText})
                   </span>
                   <span className="px-1.5 py-0.2 rounded-full bg-short/25 border border-short/60 text-[9px] text-rose-100 font-semibold">
                     ⭐ AI Önerisi
@@ -691,7 +712,7 @@ export function AiInstantExecutionBlock({
               ) : (
                 <>
                   <span>⚡ AI Seviyeleriyle {workspace === "TEST" ? "TEST BUY" : "BUY"}</span>
-                  <span className="text-[9.5px] font-mono text-ink/90">{lotLabel}</span>
+                  <span className="text-[9.5px] font-mono text-ink/90">{sizeBadgeText}</span>
                 </>
               )}
             </button>
@@ -713,7 +734,7 @@ export function AiInstantExecutionBlock({
               ) : (
                 <>
                   <span>⚡ AI Seviyeleriyle {workspace === "TEST" ? "TEST SELL" : "SELL"}</span>
-                  <span className="text-[9.5px] font-mono text-ink/90">{lotLabel}</span>
+                  <span className="text-[9.5px] font-mono text-ink/90">{sizeBadgeText}</span>
                 </>
               )}
             </button>

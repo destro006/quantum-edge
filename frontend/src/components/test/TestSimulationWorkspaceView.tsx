@@ -50,12 +50,15 @@ import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import {
   computeLiveLotOrderMetrics,
+  DEFAULT_TRADE_USD,
   evaluateOpenPositionDistress,
   evaluatePreTradeDangers,
   formatLotLabel,
   formatSizeByDisplayMode,
+  formatUsdAmount,
   getLotSpec,
   normalizeLot,
+  usdBudgetToLotsAndUnits,
   usdPerPriceUnitPerLot,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
@@ -137,6 +140,7 @@ function formatShortTime(iso: string | null | undefined): string {
 export function TestSimulationWorkspaceView() {
   const { isFoldableUnfolded } = useFoldableCockpit();
   const [sizeMode] = useSizeDisplayMode();
+  const isLotMode = sizeMode === "LOT";
 
   const [subView, setSubView] = useState<TestSubViewId>("live");
   const [state, setState] = useState<TestWorkspaceStateResponse | null>(null);
@@ -150,6 +154,7 @@ export function TestSimulationWorkspaceView() {
 
   const [activeSide, setActiveSide] = useState<"BUY" | "SELL">("BUY");
   const [lotBySymbol, setLotBySymbol] = useState<Record<string, number>>({});
+  const [usdBySymbol, setUsdBySymbol] = useState<Record<string, number>>({});
   const [budgetUsd, setBudgetUsd] = useState<number>(100);
   const [riskPct, setRiskPct] = useState<number>(1.0);
   const [cryptoLeverage, setCryptoLeverage] = useState<number>(3);
@@ -270,7 +275,14 @@ export function TestSimulationWorkspaceView() {
           }));
         }
         if (Number.isFinite(budgetParam) && budgetParam >= 1) {
-          setBudgetUsd(budgetParam);
+          if (normLotParam) {
+            setBudgetUsd(budgetParam);
+          } else {
+            setUsdBySymbol((prev) => ({
+              ...prev,
+              [targetS]: Number(budgetParam.toFixed(2)),
+            }));
+          }
         }
         if (Number.isFinite(levParam) && levParam >= 1) {
           setCryptoLeverage(Math.min(20, Math.round(levParam)));
@@ -508,12 +520,24 @@ export function TestSimulationWorkspaceView() {
   const ai = signalData?.ai_insight;
   const lotSpec = getLotSpec(selectedSymbol);
   const activeLot = lotBySymbol[selectedSymbol] ?? lotSpec.minLot;
+  const activeTradeUsd = usdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD;
 
   const setActiveLot = useCallback(
     (nextLot: number) => {
       setLotBySymbol((prev) => ({
         ...prev,
         [selectedSymbol]: normalizeLot(selectedSymbol, nextLot, true),
+      }));
+    },
+    [selectedSymbol]
+  );
+
+  const setActiveTradeUsd = useCallback(
+    (nextUsd: number) => {
+      const clean = Math.max(1, Number(nextUsd.toFixed(2)));
+      setUsdBySymbol((prev) => ({
+        ...prev,
+        [selectedSymbol]: clean,
       }));
     },
     [selectedSymbol]
@@ -599,12 +623,18 @@ export function TestSimulationWorkspaceView() {
   const liveEquityUsd = Number((summary.current_balance_usd + liveUnrealizedSum).toFixed(2));
   const effectiveAccountBal = Math.max(1, budgetUsd || liveEquityUsd || 100);
 
+  const usdSizing = useMemo(
+    () => usdBudgetToLotsAndUnits(selectedSymbol, activeTradeUsd, effectiveEntry, cryptoLeverage),
+    [selectedSymbol, activeTradeUsd, effectiveEntry, cryptoLeverage]
+  );
+  const effectiveLotForCalc = isLotMode ? activeLot : usdSizing.lotSize;
+
   const metrics = useMemo(
     () =>
       computeLiveLotOrderMetrics({
         symbol: selectedSymbol,
         direction: activeSide,
-        lotSize: activeLot,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntry,
         stopLoss: normLevels.sl,
         tp1Price: normLevels.tp1,
@@ -613,14 +643,18 @@ export function TestSimulationWorkspaceView() {
         cryptoLeverage,
         mt5MarginLeverage,
         decimals: dec,
+        allowSubMicroLot: !isLotMode,
+        directMarginUsd: isLotMode ? undefined : activeTradeUsd,
       }),
     [
-      activeLot,
       activeSide,
+      activeTradeUsd,
       cryptoLeverage,
       dec,
       effectiveAccountBal,
       effectiveEntry,
+      effectiveLotForCalc,
+      isLotMode,
       mt5MarginLeverage,
       normLevels.sl,
       normLevels.tp1,
@@ -634,7 +668,7 @@ export function TestSimulationWorkspaceView() {
       evaluatePreTradeDangers({
         symbol: selectedSymbol,
         selectedSide: activeSide,
-        lotSize: activeLot,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntry,
         stopLoss: normLevels.sl,
         tp1Price: normLevels.tp1,
@@ -651,12 +685,12 @@ export function TestSimulationWorkspaceView() {
         trendBias: signalData?.overlays?.latest_trend ?? null,
       }),
     [
-      activeLot,
       activeSide,
       ai,
       cryptoLeverage,
       effectiveAccountBal,
       effectiveEntry,
+      effectiveLotForCalc,
       mt5MarginLeverage,
       normLevels.sl,
       normLevels.tp1,
@@ -726,7 +760,11 @@ export function TestSimulationWorkspaceView() {
     }
   };
 
-  const handleExecuteTestOrder = async (direction: "BUY" | "SELL", lotOverride?: number) => {
+  const handleExecuteTestOrder = async (
+    direction: "BUY" | "SELL",
+    lotOverride?: number,
+    usdOverride?: number
+  ) => {
     if (ordering) return;
     setOrdering(true);
     setActiveSide(direction);
@@ -740,7 +778,9 @@ export function TestSimulationWorkspaceView() {
         latestAtr
       );
       setEditableLevels(lv);
+      const useLot = lotOverride !== undefined || (usdOverride === undefined && isLotMode);
       const chosenLot = lotOverride ?? activeLot;
+      const chosenUsd = usdOverride ?? activeTradeUsd;
       const trade = await testWorkspaceApi.placeOrder({
         symbol: selectedSymbol,
         direction,
@@ -749,18 +789,25 @@ export function TestSimulationWorkspaceView() {
         stop_loss: lv.sl,
         tp1: lv.tp1,
         tp2: lv.tp2,
-        lot_size: chosenLot,
-        budget_usd: effectiveAccountBal,
-        risk_pct: riskPct,
+        ...(useLot
+          ? {
+              lot_size: chosenLot,
+              budget_usd: effectiveAccountBal,
+              risk_pct: riskPct,
+            }
+          : {
+              budget_usd: chosenUsd,
+            }),
         leverage: cryptoLeverage,
         mt5_margin_leverage: mt5MarginLeverage,
       });
       setHandoffBanner(null);
       setMobileTicketOpen(false);
       await refreshState();
-      flashToast(
-        `🧪 TEST ${trade.symbol} ${direction} ${formatLotLabel(trade.symbol, trade.lot_size ?? chosenLot)} @ ${trade.entry_price} açıldı`
-      );
+      const sizeStr = useLot
+        ? formatLotLabel(trade.symbol, trade.lot_size ?? chosenLot)
+        : formatUsdAmount(trade.margin_used ?? chosenUsd);
+      flashToast(`🧪 TEST ${trade.symbol} ${direction} ${sizeStr} @ ${trade.entry_price} açıldı`);
     } catch (err) {
       flashToast(err instanceof Error ? err.message : "Test emri açılamadı", "err");
     } finally {
@@ -771,7 +818,8 @@ export function TestSimulationWorkspaceView() {
   const handleExecuteAiTestOrder = async (
     direction: "BUY" | "SELL",
     levels: NormalizedAiOrderLevels,
-    chosenLot: number
+    chosenLot?: number,
+    chosenUsd?: number
   ) => {
     if (ordering) return { ok: false };
     setOrdering(true);
@@ -779,6 +827,8 @@ export function TestSimulationWorkspaceView() {
     setLevelSyncMode("locked");
     setEditableLevels(levels);
     try {
+      const useLot = chosenLot !== undefined && chosenLot > 0;
+      const effUsd = chosenUsd ?? activeTradeUsd;
       const trade = await testWorkspaceApi.placeOrder({
         symbol: selectedSymbol,
         direction,
@@ -787,18 +837,26 @@ export function TestSimulationWorkspaceView() {
         stop_loss: levels.sl,
         tp1: levels.tp1,
         tp2: levels.tp2,
-        lot_size: chosenLot,
-        budget_usd: effectiveAccountBal,
-        risk_pct: riskPct,
+        ...(useLot
+          ? {
+              lot_size: chosenLot,
+              budget_usd: effectiveAccountBal,
+              risk_pct: riskPct,
+            }
+          : {
+              budget_usd: effUsd,
+            }),
         leverage: cryptoLeverage,
         mt5_margin_leverage: mt5MarginLeverage,
       });
       setHandoffBanner(null);
       setMobileTicketOpen(false);
       await refreshState();
-      const lotStr = formatLotLabel(trade.symbol, trade.lot_size ?? chosenLot);
+      const sizeStr = useLot
+        ? formatLotLabel(trade.symbol, trade.lot_size ?? chosenLot!)
+        : formatUsdAmount(trade.margin_used ?? effUsd);
       flashToast(
-        `✅ ${trade.symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
+        `✅ ${trade.symbol} ${direction} (${sizeStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
       );
       return { ok: true };
     } catch (err) {
@@ -1161,7 +1219,7 @@ export function TestSimulationWorkspaceView() {
         >
           <span>🟢 TEST BUY {(curAsk ?? 0) > 0 ? (curAsk ?? 0).toFixed(dec) : ""}</span>
           <span className="text-[10px] font-mono text-ink/90">
-            {formatLotLabel(selectedSymbol, activeLot)} · {levBadgeStr}
+            {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
           </span>
         </button>
 
@@ -1178,16 +1236,17 @@ export function TestSimulationWorkspaceView() {
         >
           <span>🔴 TEST SELL {(curBid ?? 0) > 0 ? (curBid ?? 0).toFixed(dec) : ""}</span>
           <span className="text-[10px] font-mono text-ink/90">
-            {formatLotLabel(selectedSymbol, activeLot)} · {levBadgeStr}
+            {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
           </span>
         </button>
       </div>
 
-      {/* Universal MT5 Lot & Micro-Budget ($1+) Picker */}
+      {/* Universal Dollar ($ USD) Default & Optional MT5 Lot Picker */}
       <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2.5">
         <MT5LotPicker
           symbol={selectedSymbol}
           lotSize={activeLot}
+          tradeAmountUsd={activeTradeUsd}
           entryPrice={effectiveEntry}
           stopLoss={normLevels.sl}
           budgetUsd={budgetUsd}
@@ -1195,6 +1254,7 @@ export function TestSimulationWorkspaceView() {
           cryptoLeverage={cryptoLeverage}
           mt5MarginLeverage={mt5MarginLeverage}
           onLotChange={setActiveLot}
+          onTradeAmountUsdChange={setActiveTradeUsd}
           onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
           onBudgetCommit={(committed) => {
             setBudgetUsd(committed);
@@ -1492,6 +1552,7 @@ export function TestSimulationWorkspaceView() {
             midPrice={curPrice}
             atrHint={latestAtr}
             lotSize={activeLot}
+            tradeAmountUsd={activeTradeUsd}
             budgetUsd={effectiveAccountBal}
             usedMarginUsd={summary.used_margin_usd}
             riskPct={riskPct}
@@ -1502,6 +1563,7 @@ export function TestSimulationWorkspaceView() {
             liveRsi={signalData?.overlays?.latest_rsi ?? null}
             ordering={ordering}
             onLotChange={setActiveLot}
+            onTradeAmountUsdChange={setActiveTradeUsd}
             onBudgetChange={(nextBal) => {
               setBudgetUsd(nextBal);
               void handleUpdateTestConfig({ order_budget_usd: nextBal });
@@ -1516,7 +1578,9 @@ export function TestSimulationWorkspaceView() {
               setLevelSyncMode("locked");
               setEditableLevels(lv);
             }}
-            onExecuteAiOrder={(dir, lv, chosenLot) => handleExecuteAiTestOrder(dir, lv, chosenLot)}
+            onExecuteAiOrder={(dir, lv, chosenLot, chosenUsd) =>
+              handleExecuteAiTestOrder(dir, lv, chosenLot, chosenUsd)
+            }
           />
         </section>
       )}
@@ -1880,12 +1944,14 @@ export function TestSimulationWorkspaceView() {
                 liveTick={activeTick ?? null}
                 editableLevels={normLevels}
                 lotSize={activeLot}
+                tradeAmountUsd={activeTradeUsd}
                 balanceUsd={effectiveAccountBal}
                 usedMarginUsd={summary.used_margin_usd}
                 mt5MarginLeverage={mt5MarginLeverage}
                 ordering={ordering}
                 onLotChange={setActiveLot}
-                onExecuteSide={(side, lotVal) => void handleExecuteTestOrder(side, lotVal)}
+                onTradeAmountUsdChange={setActiveTradeUsd}
+                onExecuteSide={(side, lotVal, usdVal) => void handleExecuteTestOrder(side, lotVal, usdVal)}
               />
 
               {/* Desktop / Foldable Test Positions & Verified History Dock */}
@@ -1996,7 +2062,7 @@ export function TestSimulationWorkspaceView() {
               >
                 <span className="text-[11px] font-bold">🟢 TEST BUY</span>
                 <span className="text-[9.5px] font-mono text-ink">
-                  {formatLotLabel(selectedSymbol, activeLot)}
+                  {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
                 </span>
               </button>
 
@@ -2011,7 +2077,7 @@ export function TestSimulationWorkspaceView() {
               >
                 <span className="text-[11px] font-bold">🔴 TEST SELL</span>
                 <span className="text-[9.5px] font-mono text-ink">
-                  {formatLotLabel(selectedSymbol, activeLot)}
+                  {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
                 </span>
               </button>
 
@@ -2022,7 +2088,7 @@ export function TestSimulationWorkspaceView() {
               >
                 <span className="text-[11px] font-semibold inline-flex items-center gap-1">
                   <Target className="w-3 h-3" />
-                  <span>Bakiye/Lot</span>
+                  <span>{isLotMode ? "Bakiye/Lot" : "Tutar/Bakiye"}</span>
                 </span>
                 <span className="text-[9.5px] font-mono text-ink">${liveEquityUsd.toFixed(0)}</span>
               </button>

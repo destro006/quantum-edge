@@ -17,13 +17,16 @@ import {
   AiInstantExecutionBlock,
   type AiExecutionOutcome,
 } from "@/components/AiInstantExecutionBlock";
-import { MT5LotPicker } from "@/components/MT5LotPicker";
+import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import {
   computeLiveLotOrderMetrics,
+  DEFAULT_TRADE_USD,
   evaluatePreTradeDangers,
   formatLotLabel,
+  formatUsdAmount,
   getLotSpec,
+  usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
 import type {
@@ -86,6 +89,7 @@ export function PersonalActionDock({
   bid,
   ask,
   lotSize,
+  tradeAmountUsd,
   mt5MarginLeverage = 200,
   paperSummary,
   ordering,
@@ -98,6 +102,7 @@ export function PersonalActionDock({
   levelSyncMode = "live",
   liveOrderGuard,
   onLotChange,
+  onTradeAmountUsdChange,
   onMt5MarginLeverageChange,
   onResetPaper,
   onLevelsChange,
@@ -116,6 +121,7 @@ export function PersonalActionDock({
   bid?: number;
   ask?: number;
   lotSize: number;
+  tradeAmountUsd?: number;
   mt5MarginLeverage?: Mt5MarginLeverage;
   paperSummary?: PersonalPaperSummary;
   ordering: boolean;
@@ -132,6 +138,7 @@ export function PersonalActionDock({
     badge_tr: string;
   } | null;
   onLotChange: (nextLot: number) => void;
+  onTradeAmountUsdChange?: (nextUsd: number) => void;
   onMt5MarginLeverageChange?: (nextLev: Mt5MarginLeverage) => void;
   onResetPaper?: (newBal?: number) => void;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
@@ -143,9 +150,9 @@ export function PersonalActionDock({
   onQuickOrder: (
     direction: "BUY" | "SELL",
     opts: {
-      lot_size: number;
+      lot_size?: number;
       budget_usd: number;
-      risk_pct: number;
+      risk_pct?: number;
       leverage: number;
       mt5_margin_leverage?: number;
       entry_price?: number;
@@ -157,7 +164,16 @@ export function PersonalActionDock({
   ) => Promise<AiExecutionOutcome | void> | void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
 }) {
+  const [sizeMode] = useSizeDisplayMode();
+  const isLotMode = sizeMode === "LOT";
   const lotSpec = getLotSpec(symbol);
+  const [internalTradeUsd, setInternalTradeUsd] = useState<number>(DEFAULT_TRADE_USD);
+  const activeTradeUsd = Math.max(1, tradeAmountUsd ?? internalTradeUsd);
+  const handleTradeUsdChange = (nextUsd: number) => {
+    const clean = Math.max(1, Number(nextUsd.toFixed(2)));
+    setInternalTradeUsd(clean);
+    onTradeAmountUsdChange?.(clean);
+  };
   const [tradeCardOpen, setTradeCardOpen] = useState(true);
   const [aiCardOpen, setAiCardOpen] = useState(true);
   const [budgetUsd, setBudgetUsd] = useState<number>(
@@ -299,12 +315,18 @@ export function PersonalActionDock({
   const accountBalance = Math.max(1, budgetUsd || simAccountEquity || 100);
   const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
 
+  const usdSizing = useMemo(
+    () => usdBudgetToLotsAndUnits(symbol, activeTradeUsd, effectiveEntryForCalc, leverage),
+    [symbol, activeTradeUsd, effectiveEntryForCalc, leverage]
+  );
+  const effectiveLotForCalc = isLotMode ? lotSize : usdSizing.lotSize;
+
   const metrics = useMemo(
     () =>
       computeLiveLotOrderMetrics({
         symbol,
         direction: activeSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntryForCalc,
         stopLoss: activeNormLevels.sl,
         tp1Price: activeNormLevels.tp1,
@@ -313,11 +335,15 @@ export function PersonalActionDock({
         cryptoLeverage: leverage,
         mt5MarginLeverage,
         decimals: dec,
+        allowSubMicroLot: !isLotMode,
+        directMarginUsd: isLotMode ? undefined : activeTradeUsd,
       }),
     [
       symbol,
       activeSide,
-      lotSize,
+      activeTradeUsd,
+      effectiveLotForCalc,
+      isLotMode,
       effectiveEntryForCalc,
       activeNormLevels.sl,
       activeNormLevels.tp1,
@@ -374,7 +400,7 @@ export function PersonalActionDock({
       evaluatePreTradeDangers({
         symbol,
         selectedSide: activeSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntryForCalc,
         stopLoss: activeNormLevels.sl,
         tp1Price: activeNormLevels.tp1,
@@ -393,7 +419,7 @@ export function PersonalActionDock({
     [
       symbol,
       activeSide,
-      lotSize,
+      effectiveLotForCalc,
       effectiveEntryForCalc,
       activeNormLevels.sl,
       activeNormLevels.tp1,
@@ -431,7 +457,7 @@ export function PersonalActionDock({
           onClick={() => setTradeCardOpen((v) => !v)}
           className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-ink hover:bg-[#141B26]"
         >
-          <span>Hızlı İşlem &amp; MT5 Lot Kartı</span>
+          <span>{isLotMode ? "Hızlı İşlem & MT5 Lot Kartı" : "Hızlı İşlem & Tutar ($ USD) Kartı"}</span>
           <ChevronDown
             className={`w-4 h-4 text-muted transition-transform ${tradeCardOpen ? "rotate-180 text-gold" : ""}`}
           />
@@ -488,9 +514,9 @@ export function PersonalActionDock({
                   );
                   onLevelsChange(norm);
                   onQuickOrder("BUY", {
-                    lot_size: lotSize,
-                    budget_usd: accountBalance,
-                    risk_pct: riskPct,
+                    lot_size: isLotMode ? lotSize : undefined,
+                    budget_usd: isLotMode ? accountBalance : activeTradeUsd,
+                    risk_pct: isLotMode ? riskPct : undefined,
                     leverage,
                     mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
@@ -505,7 +531,7 @@ export function PersonalActionDock({
               >
                 <span>🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[9.5px] font-mono text-ink/90">
-                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
+                  {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
               </button>
 
@@ -527,9 +553,9 @@ export function PersonalActionDock({
                   );
                   onLevelsChange(norm);
                   onQuickOrder("SELL", {
-                    lot_size: lotSize,
-                    budget_usd: accountBalance,
-                    risk_pct: riskPct,
+                    lot_size: isLotMode ? lotSize : undefined,
+                    budget_usd: isLotMode ? accountBalance : activeTradeUsd,
+                    risk_pct: isLotMode ? riskPct : undefined,
                     leverage,
                     mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
@@ -544,15 +570,16 @@ export function PersonalActionDock({
               >
                 <span>🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[9.5px] font-mono text-ink/90">
-                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
+                  {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
               </button>
             </div>
 
-            {/* Universal MT5 Lot & Dual Risk Picker */}
+            {/* Universal Dollar ($ USD) Default & Optional MT5 Lot Picker */}
             <MT5LotPicker
               symbol={symbol}
               lotSize={lotSize}
+              tradeAmountUsd={activeTradeUsd}
               entryPrice={effectiveEntryForCalc}
               stopLoss={activeNormLevels.sl}
               budgetUsd={budgetUsd}
@@ -560,6 +587,7 @@ export function PersonalActionDock({
               cryptoLeverage={leverage}
               mt5MarginLeverage={mt5MarginLeverage}
               onLotChange={onLotChange}
+              onTradeAmountUsdChange={handleTradeUsdChange}
               onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
               onBudgetCommit={(committedBal) => {
                 setBudgetUsd(committedBal);
@@ -884,6 +912,7 @@ export function PersonalActionDock({
                     midPrice={basePrice}
                     atrHint={latestAtr}
                     lotSize={lotSize}
+                    tradeAmountUsd={activeTradeUsd}
                     budgetUsd={accountBalance}
                     usedMarginUsd={usedMarginUsd}
                     riskPct={riskPct}
@@ -894,6 +923,7 @@ export function PersonalActionDock({
                     liveRsi={liveAiView.liveRsi}
                     ordering={ordering}
                     onLotChange={onLotChange}
+                    onTradeAmountUsdChange={handleTradeUsdChange}
                     onBudgetChange={(nextBal) => {
                       setBudgetUsd(nextBal);
                       onUpdateConfig({ order_budget_usd: nextBal });
@@ -910,11 +940,11 @@ export function PersonalActionDock({
                       setTradeCardOpen(true);
                     }}
                     onConnectBroker={onConnectBroker}
-                    onExecuteAiOrder={async (dir, lv, chosenLot) => {
+                    onExecuteAiOrder={async (dir, lv, chosenLot, chosenUsd) => {
                       const res = await onQuickOrder(dir, {
                         lot_size: chosenLot,
-                        budget_usd: accountBalance,
-                        risk_pct: riskPct,
+                        budget_usd: chosenUsd ?? (chosenLot ? accountBalance : activeTradeUsd),
+                        risk_pct: chosenLot ? riskPct : undefined,
                         leverage,
                         mt5_margin_leverage: mt5MarginLeverage,
                         entry_price: lv.entry,

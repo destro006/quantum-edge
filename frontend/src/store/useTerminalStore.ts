@@ -4,7 +4,14 @@ import { create } from "zustand";
 import { api, isRealBrokerRequiredError, setApiLocale } from "@/lib/api";
 import { playSignalChime } from "@/lib/audioChime";
 import { DEFAULT_LOCALE, formatDirection, type Locale } from "@/lib/i18n";
-import { formatLotLabel, getLotSpec, normalizeLot } from "@/lib/lots";
+import {
+  DEFAULT_TRADE_USD,
+  formatLotLabel,
+  formatUsdAmount,
+  getLotSpec,
+  getSavedSizeDisplayMode,
+  normalizeLot,
+} from "@/lib/lots";
 import type { LeverageChoice } from "@/components/LeverageBadge";
 import { saveSharedPairContext, type TestOrderDraftHandoff } from "@/components/WorkspaceSwitcher";
 import type {
@@ -121,6 +128,7 @@ interface TerminalState {
   veteranLocale: Locale;
   selectedLeverage: LeverageChoice;
   selectedLotBySymbol: Record<string, number>;
+  selectedUsdBySymbol: Record<string, number>;
   receiptDrawerOpen: boolean;
   realBrokerPrompt: { messageTr?: string; draft: TestOrderDraftHandoff } | null;
   overlays: OverlayToggles;
@@ -169,6 +177,8 @@ interface TerminalState {
   setSelectedLeverage: (lev: LeverageChoice) => void;
   setSelectedLot: (symbol: string, lot: number) => void;
   getSelectedLot: (symbol: string) => number;
+  setSelectedUsd: (symbol: string, usd: number) => void;
+  getSelectedUsd: (symbol: string) => number;
   setReceiptDrawerOpen: (open: boolean) => void;
   runVeteranAudit: (symbol?: string, style?: string) => Promise<void>;
   runBlindScalpReplay: () => Promise<void>;
@@ -179,14 +189,25 @@ interface TerminalState {
   fetchDeliveries: () => Promise<void>;
   fetchExecution: () => Promise<void>;
   updateGuardrails: (cfg: GuardrailsConfig) => Promise<void>;
-  executeSignalOrder: (sig: SignalRecord, leverageOverride?: LeverageChoice, lotSizeOverride?: number) => Promise<void>;
+  executeSignalOrder: (
+    sig: SignalRecord,
+    leverageOverride?: LeverageChoice,
+    lotSizeOverride?: number,
+    budgetUsdOverride?: number
+  ) => Promise<void>;
   executeAiLevelsOrder: (
     symbol: string,
     direction: "BUY" | "SELL",
     levels: { entry: number; sl: number; tp1: number; tp2: number },
-    lotSize: number
+    lotSize?: number,
+    budgetUsd?: number
   ) => Promise<{ ok: boolean; code?: string; messageTr?: string; draft?: TestOrderDraftHandoff }>;
-  executeManualLotOrder: (symbol: string, direction: "BUY" | "SELL", lotSize: number) => Promise<void>;
+  executeManualLotOrder: (
+    symbol: string,
+    direction: "BUY" | "SELL",
+    lotSize?: number,
+    budgetUsd?: number
+  ) => Promise<void>;
   movePositionBreakeven: (id: string) => Promise<void>;
   resetPaperAccount: (newBalanceUsd?: number) => Promise<void>;
   closePosition: (id: string) => Promise<void>;
@@ -266,6 +287,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   veteranLocale: DEFAULT_LOCALE,
   selectedLeverage: "AUTO",
   selectedLotBySymbol: {},
+  selectedUsdBySymbol: {},
   receiptDrawerOpen: false,
   realBrokerPrompt: null,
   overlays: {
@@ -575,7 +597,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 
-  executeSignalOrder: async (sig, leverageOverride, lotSizeOverride) => {
+  executeSignalOrder: async (sig, leverageOverride, lotSizeOverride, budgetUsdOverride) => {
     if (!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED") {
       get().showToast(
         sig.block_reason || "Onaysız veya engellenmiş sinyal ile işleme girilemez",
@@ -584,8 +606,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return;
     }
     const chosen = leverageOverride ?? get().selectedLeverage;
-    const levPayload = chosen === "AUTO" ? null : chosen;
-    const lotVal = lotSizeOverride ?? get().selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot;
+    const levPayload = chosen === "AUTO" ? (sig.recommended_leverage || 3) : chosen;
+    const useUsdMode =
+      (budgetUsdOverride !== undefined && budgetUsdOverride >= 1) ||
+      (lotSizeOverride === undefined && getSavedSizeDisplayMode() !== "LOT");
+    const cleanUsd = Math.max(
+      1,
+      Number((budgetUsdOverride ?? get().getSelectedUsd(sig.symbol)).toFixed(2))
+    );
+    const lotVal = useUsdMode
+      ? undefined
+      : (lotSizeOverride ?? get().selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot);
     const midEntry = (sig.entry_low + sig.entry_high) / 2;
     try {
       const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
@@ -598,13 +629,15 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         tp3: sig.tp3,
         signal_id: sig.id,
         leverage: levPayload,
-        ...(lotVal && lotVal > 0 ? { lot_size: lotVal } : {}),
+        ...(useUsdMode ? { budget_usd: cleanUsd } : lotVal && lotVal > 0 ? { lot_size: lotVal } : {}),
       });
       await get().fetchExecution();
-      const lotStr = formatLotLabel(sig.symbol, pos.lot_size ?? pos.quantity);
+      const sizeStr = useUsdMode
+        ? formatUsdAmount(cleanUsd)
+        : formatLotLabel(sig.symbol, pos.lot_size ?? pos.quantity);
       const levStr = pos.broker_leverage_ratio || (pos.leverage ? `${Math.round(pos.leverage)}x` : "");
       get().showToast(
-        `${sig.symbol} ${formatDirection(sig.direction, get().locale)} ${lotStr} (${levStr}) işleme girildi (%${sig.confidence})`,
+        `${sig.symbol} ${formatDirection(sig.direction, get().locale)} ${sizeStr} (${levStr}) işleme girildi (%${sig.confidence})`,
         "ok"
       );
     } catch (err) {
@@ -616,12 +649,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
               symbol: sig.symbol,
               timeframe: get().timeframe,
               direction: sig.direction === "SELL" ? "SELL" : "BUY",
-              lot_size: lotVal,
+              ...(useUsdMode ? { budget_usd: cleanUsd } : { lot_size: lotVal }),
               entry_price: midEntry,
               stop_loss: sig.stop_loss,
               tp1: sig.tp1,
               tp2: sig.tp2,
-              leverage: typeof levPayload === "number" ? levPayload : undefined,
+              leverage: typeof levPayload === "number" ? levPayload : 3,
             },
           },
         });
@@ -631,10 +664,14 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 
-  executeAiLevelsOrder: async (symbol, direction, levels, lotSize) => {
-    const cleanLot = normalizeLot(symbol, lotSize, true);
+  executeAiLevelsOrder: async (symbol, direction, levels, lotSize, budgetUsd) => {
+    const useUsdMode =
+      (budgetUsd !== undefined && budgetUsd >= 1) &&
+      (lotSize === undefined || getSavedSizeDisplayMode() !== "LOT");
+    const cleanUsd = Math.max(1, Number((budgetUsd ?? get().getSelectedUsd(symbol)).toFixed(2)));
+    const cleanLot = lotSize !== undefined ? normalizeLot(symbol, lotSize, true) : undefined;
     const chosen = get().selectedLeverage;
-    const levPayload = chosen === "AUTO" ? null : chosen;
+    const levPayload = chosen === "AUTO" ? 3 : chosen;
     try {
       const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
         symbol,
@@ -643,13 +680,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         stop_loss: levels.sl,
         tp1: levels.tp1,
         tp2: levels.tp2,
-        lot_size: cleanLot,
+        ...(useUsdMode
+          ? { budget_usd: cleanUsd }
+          : { lot_size: cleanLot ?? getLotSpec(symbol).minLot }),
         leverage: levPayload,
       });
       await get().fetchExecution();
-      const lotStr = formatLotLabel(symbol, pos.lot_size ?? cleanLot);
+      const sizeStr = useUsdMode
+        ? formatUsdAmount(cleanUsd)
+        : formatLotLabel(symbol, pos.lot_size ?? cleanLot);
       get().showToast(
-        `✅ ${symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${pos.stop_loss} · TP1: ${pos.tp1}`,
+        `✅ ${symbol} ${direction} (${sizeStr}) AI seviyeleriyle açıldı · SL: ${pos.stop_loss} · TP1: ${pos.tp1}`,
         "ok"
       );
       return { ok: true };
@@ -663,12 +704,14 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             symbol,
             timeframe: get().timeframe,
             direction,
-            lot_size: cleanLot,
+            ...(useUsdMode
+              ? { budget_usd: cleanUsd }
+              : { lot_size: cleanLot ?? getLotSpec(symbol).minLot }),
             entry_price: levels.entry,
             stop_loss: levels.sl,
             tp1: levels.tp1,
             tp2: levels.tp2,
-            leverage: typeof levPayload === "number" ? levPayload : undefined,
+            leverage: typeof levPayload === "number" ? levPayload : 3,
             auto_execute: true,
           },
         };
@@ -678,8 +721,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 
-  executeManualLotOrder: async (symbol, direction, lotSize) => {
-    const cleanLot = normalizeLot(symbol, lotSize, true);
+  executeManualLotOrder: async (symbol, direction, lotSize, budgetUsd) => {
+    const useUsdMode =
+      (budgetUsd !== undefined && budgetUsd >= 1) ||
+      (lotSize === undefined && getSavedSizeDisplayMode() !== "LOT");
+    const cleanUsd = Math.max(1, Number((budgetUsd ?? get().getSelectedUsd(symbol)).toFixed(2)));
+    const cleanLot = lotSize !== undefined ? normalizeLot(symbol, lotSize, true) : getLotSpec(symbol).minLot;
     const liveTk = get().latestTicks[symbol];
     const sig = get().analysis?.symbol === symbol ? get().analysis?.signal : null;
     const rawPx =
@@ -702,7 +749,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const tp2 = Number((direction === "BUY" ? entry + dist * 2.6 : entry - dist * 2.6).toFixed(dec));
     const tp3 = Number((direction === "BUY" ? entry + dist * 3.5 : entry - dist * 3.5).toFixed(dec));
     const chosen = get().selectedLeverage;
-    const levPayload = chosen === "AUTO" ? null : chosen;
+    const levPayload = chosen === "AUTO" ? 3 : chosen;
     try {
       const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
         symbol,
@@ -712,12 +759,15 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         tp1,
         tp2,
         tp3,
-        lot_size: cleanLot,
+        ...(useUsdMode ? { budget_usd: cleanUsd } : { lot_size: cleanLot }),
         leverage: levPayload,
       });
       await get().fetchExecution();
+      const sizeStr = useUsdMode
+        ? formatUsdAmount(cleanUsd)
+        : formatLotLabel(symbol, pos.lot_size ?? cleanLot);
       get().showToast(
-        `${symbol} ${formatDirection(direction, get().locale)} ${formatLotLabel(symbol, pos.lot_size ?? cleanLot)} @ ${pos.entry_price} açıldı`,
+        `${symbol} ${formatDirection(direction, get().locale)} ${sizeStr} @ ${pos.entry_price} açıldı`,
         "ok"
       );
     } catch (err) {
@@ -729,12 +779,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
               symbol,
               timeframe: get().timeframe,
               direction,
-              lot_size: cleanLot,
+              ...(useUsdMode ? { budget_usd: cleanUsd } : { lot_size: cleanLot }),
               entry_price: entry,
               stop_loss: sl,
               tp1,
               tp2,
-              leverage: typeof levPayload === "number" ? levPayload : undefined,
+              leverage: typeof levPayload === "number" ? levPayload : 3,
             },
           },
         });
@@ -1096,6 +1146,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const saved = get().selectedLotBySymbol[symbol];
     if (saved && saved > 0) return saved;
     return getLotSpec(symbol).minLot;
+  },
+  setSelectedUsd: (symbol, usd) =>
+    set((s) => ({
+      selectedUsdBySymbol: {
+        ...s.selectedUsdBySymbol,
+        [symbol]: Math.max(1, Math.min(1_000_000, Number((Number.isFinite(usd) ? usd : DEFAULT_TRADE_USD).toFixed(2)))),
+      },
+    })),
+  getSelectedUsd: (symbol) => {
+    const saved = get().selectedUsdBySymbol[symbol];
+    if (saved && saved >= 1) return saved;
+    return DEFAULT_TRADE_USD;
   },
   setReceiptDrawerOpen: (receiptDrawerOpen) => set({ receiptDrawerOpen }),
 

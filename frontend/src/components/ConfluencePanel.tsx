@@ -11,10 +11,12 @@ import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import { formatDirection } from "@/lib/i18n";
 import {
   computeLiveLotOrderMetrics,
+  DEFAULT_TRADE_USD,
   evaluatePreTradeDangers,
   formatLotLabel,
-  formatSizeByDisplayMode,
+  formatUsdAmount,
   getLotSpec,
+  usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
 import type { SignalRecord, SignalStyle, TradingStyle } from "@/lib/types";
@@ -61,12 +63,14 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
     latestTicks,
     selectedLeverage,
     selectedLotBySymbol,
+    selectedUsdBySymbol,
     locale,
     setActiveSignalStyle,
     setActiveTab,
     setCompactDrawer,
     setSelectedLeverage,
     setSelectedLot,
+    setSelectedUsd,
     updateGuardrails,
     toggleChime,
     selectSignalCard,
@@ -87,12 +91,14 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
       latestTicks: s.latestTicks,
       selectedLeverage: s.selectedLeverage,
       selectedLotBySymbol: s.selectedLotBySymbol,
+      selectedUsdBySymbol: s.selectedUsdBySymbol,
       locale: s.locale,
       setActiveSignalStyle: s.setActiveSignalStyle,
       setActiveTab: s.setActiveTab,
       setCompactDrawer: s.setCompactDrawer,
       setSelectedLeverage: s.setSelectedLeverage,
       setSelectedLot: s.setSelectedLot,
+      setSelectedUsd: s.setSelectedUsd,
       updateGuardrails: s.updateGuardrails,
       toggleChime: s.toggleChime,
       selectSignalCard: s.selectSignalCard,
@@ -120,9 +126,11 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
   }, []);
 
   const isTr = locale === "tr";
+  const isLotMode = sizeMode === "LOT";
   const sig = analysis?.signal;
   const activeSym = sig?.symbol ?? analysis?.symbol ?? "XAUUSD";
   const activeLot = selectedLotBySymbol[activeSym] ?? getLotSpec(activeSym).minLot;
+  const activeTradeUsd = selectedUsdBySymbol[activeSym] ?? DEFAULT_TRADE_USD;
   const liveTk = latestTicks[activeSym] ?? analysis?.tick;
   const simEquity = execution?.balance?.equity ?? 100;
 
@@ -145,10 +153,12 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
     const liveSl = dir === "BUY" ? liveEntry - origSlDist : liveEntry + origSlDist;
     const liveTp1 = dir === "BUY" ? liveEntry + origTp1Dist : liveEntry - origTp1Dist;
     const liveTp2 = dir === "BUY" ? liveEntry + origTp2Dist : liveEntry - origTp2Dist;
+    const usdSizing = usdBudgetToLotsAndUnits(sig.symbol, activeTradeUsd, liveEntry, numCryptoLev);
+    const effLot = isLotMode ? activeLot : usdSizing.lotSize;
     const metrics = computeLiveLotOrderMetrics({
       symbol: sig.symbol,
       direction: dir,
-      lotSize: activeLot,
+      lotSize: effLot,
       entryPrice: liveEntry,
       stopLoss: liveSl,
       tp1Price: liveTp1,
@@ -156,6 +166,8 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
       balanceUsd: simEquity,
       cryptoLeverage: numCryptoLev,
       mt5MarginLeverage: mt5Lev,
+      allowSubMicroLot: !isLotMode,
+      directMarginUsd: isLotMode ? undefined : activeTradeUsd,
     });
     const warnings =
       sig.direction === "NEUTRAL"
@@ -163,7 +175,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
         : evaluatePreTradeDangers({
             symbol: sig.symbol,
             selectedSide: dir,
-            lotSize: activeLot,
+            lotSize: effLot,
             entryPrice: liveEntry,
             stopLoss: liveSl,
             tp1Price: liveTp1,
@@ -178,7 +190,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             costErosionPct: sig.cost_to_tp1_pct ?? null,
           });
     return { liveEntry, liveSl, liveTp1, liveTp2, metrics, warnings };
-  }, [sig, liveTk, activeLot, simEquity, usedMarginTotal, numCryptoLev, mt5Lev]);
+  }, [sig, liveTk, activeLot, activeTradeUsd, isLotMode, simEquity, usedMarginTotal, numCryptoLev, mt5Lev]);
   const pillars = sig?.pillars;
   const sigStyle: SignalStyle = sig?.style ?? "INTRADAY";
   const styleLabels = isTr ? STYLE_LABELS_TR : STYLE_LABELS_EN;
@@ -357,6 +369,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               bidPrice={liveTk?.bid ?? liveTk?.price}
               midPrice={liveTk?.price ?? (sig.entry_low + sig.entry_high) / 2}
               lotSize={activeLot}
+              tradeAmountUsd={activeTradeUsd}
               budgetUsd={proBudgetUsd}
               usedMarginUsd={usedMarginTotal}
               riskPct={riskPctDraft}
@@ -365,20 +378,22 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               riskSpreadScore={sig.pillars?.rr_spread_score ?? null}
               costErosionPct={sig.cost_to_tp1_pct ?? null}
               onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
+              onTradeAmountUsdChange={(nextUsd) => setSelectedUsd(sig.symbol, nextUsd)}
               onBudgetChange={(nextBal) => setProBudgetUsd(nextBal)}
               onConnectBroker={() => {
                 setCompactDrawer("none");
                 setActiveTab("execution");
               }}
-              onExecuteAiOrder={(dir, lv, chosenLot) =>
-                executeAiLevelsOrder(sig.symbol, dir, lv, chosenLot)
+              onExecuteAiOrder={(dir, lv, chosenLot, chosenUsd) =>
+                executeAiLevelsOrder(sig.symbol, dir, lv, chosenLot, chosenUsd)
               }
             />
 
-            {/* Universal MT5 Lot Picker in Pro Confluence */}
+            {/* Universal Dollar / MT5 Lot Picker in Pro Confluence */}
             <MT5LotPicker
               symbol={sig.symbol}
               lotSize={activeLot}
+              tradeAmountUsd={activeTradeUsd}
               entryPrice={liveSigTelemetry?.liveEntry ?? (sig.entry_low + sig.entry_high) / 2}
               stopLoss={sig.stop_loss}
               budgetUsd={proBudgetUsd}
@@ -387,6 +402,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               mt5MarginLeverage={mt5Lev}
               compact
               onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
+              onTradeAmountUsdChange={(nextUsd) => setSelectedUsd(sig.symbol, nextUsd)}
               onBudgetChange={(nextBal) => setProBudgetUsd(nextBal)}
               onRiskPctChange={(pct) => setRiskPctDraft(pct)}
               onCryptoLeverageChange={(lv) => {
@@ -419,7 +435,15 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             <div className="grid grid-cols-2 gap-2">
               <button
                 data-ai-target="pro-confluence-execute"
-                onClick={() => void executeSignalOrder(sig, undefined, activeLot)}
+                data-testid="pro-confluence-execute-btn"
+                onClick={() =>
+                  void executeSignalOrder(
+                    sig,
+                    undefined,
+                    isLotMode ? activeLot : undefined,
+                    isLotMode ? undefined : activeTradeUsd
+                  )
+                }
                 disabled={!sig.can_execute || sig.direction === "NEUTRAL" || sig.status === "BLOCKED"}
                 className="h-9 rounded bg-long/20 hover:bg-long/30 border border-long/40 text-long text-xs font-semibold flex flex-col items-center justify-center leading-tight disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
@@ -427,7 +451,9 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                   <Play className="w-3 h-3" />
                   <span>{isTr ? "İşleme Gir" : "Execute"}</span>
                 </span>
-                <span className="text-[9.5px] font-mono text-ink/90">{formatLotLabel(sig.symbol, activeLot)}</span>
+                <span className="text-[9.5px] font-mono text-ink/90">
+                  {isLotMode ? formatLotLabel(sig.symbol, activeLot) : formatUsdAmount(activeTradeUsd)}
+                </span>
               </button>
               <button
                 onClick={() => void dispatchSignalWhatsApp(sig.id)}
@@ -606,12 +632,12 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
 
                 <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
                   <span className="truncate">
-                    {formatSizeByDisplayMode(
-                      item.symbol,
-                      selectedLotBySymbol[item.symbol] ?? getLotSpec(item.symbol).minLot,
-                      (item.entry_low + item.entry_high) / 2,
-                      sizeMode
-                    )}{" "}
+                    {isLotMode
+                      ? formatLotLabel(
+                          item.symbol,
+                          selectedLotBySymbol[item.symbol] ?? getLotSpec(item.symbol).minLot
+                        )
+                      : formatUsdAmount(selectedUsdBySymbol[item.symbol] ?? DEFAULT_TRADE_USD)}{" "}
                     · {item.pattern_name}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">

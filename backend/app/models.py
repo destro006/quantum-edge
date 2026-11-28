@@ -289,8 +289,8 @@ class ManualOrderRequest(BaseModel):
     direction: Literal["BUY", "SELL"]
     broker: Optional[BrokerType] = None
     entry_price: Optional[float] = None
-    stop_loss: float
-    tp1: float
+    stop_loss: Optional[float] = None
+    tp1: Optional[float] = None
     tp2: Optional[float] = None
     tp3: Optional[float] = None
     signal_id: Optional[str] = None
@@ -298,6 +298,7 @@ class ManualOrderRequest(BaseModel):
     account_id: Optional[str] = None
     quantity_override: Optional[float] = None
     lot_size: Optional[float] = Field(default=None, gt=0.0)
+    budget_usd: Optional[float] = Field(default=None, ge=1.0, le=1_000_000.0)
     risk_pct: Optional[float] = Field(default=None, ge=0.1, le=25.0)
     bypass_legacy_auto_toggle: bool = False
     entry_snapshot_json: Optional[str] = None

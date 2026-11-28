@@ -24,7 +24,7 @@ import {
   AiInstantExecutionBlock,
   type AiExecutionOutcome,
 } from "@/components/AiInstantExecutionBlock";
-import { MT5LotPicker } from "@/components/MT5LotPicker";
+import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
   normalizeOrderLevelsForDirection,
   type EditableOrderLevels,
@@ -33,9 +33,12 @@ import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import {
   computeLiveLotOrderMetrics,
+  DEFAULT_TRADE_USD,
   evaluatePreTradeDangers,
   formatLotLabel,
+  formatUsdAmount,
   getLotSpec,
+  usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
 import type {
@@ -58,6 +61,7 @@ export function PersonalFoldableHub({
   bid,
   ask,
   lotSize,
+  tradeAmountUsd,
   mt5MarginLeverage = 200,
   ordering,
   levels,
@@ -66,6 +70,7 @@ export function PersonalFoldableHub({
   openTradesCount,
   testRunning,
   onLotChange,
+  onTradeAmountUsdChange,
   onMt5MarginLeverageChange,
   onLevelsChange,
   onLevelSyncModeChange,
@@ -90,6 +95,7 @@ export function PersonalFoldableHub({
   bid?: number;
   ask?: number;
   lotSize: number;
+  tradeAmountUsd?: number;
   mt5MarginLeverage?: Mt5MarginLeverage;
   ordering: boolean;
   levels: EditableOrderLevels | null;
@@ -98,6 +104,7 @@ export function PersonalFoldableHub({
   openTradesCount: number;
   testRunning: boolean;
   onLotChange: (nextLot: number) => void;
+  onTradeAmountUsdChange?: (nextUsd: number) => void;
   onMt5MarginLeverageChange?: (nextLev: Mt5MarginLeverage) => void;
   onLevelsChange: (lv: EditableOrderLevels | null) => void;
   onLevelSyncModeChange?: (mode: "live" | "locked") => void;
@@ -108,9 +115,9 @@ export function PersonalFoldableHub({
   onQuickOrder: (
     dir: "BUY" | "SELL",
     opts: {
-      lot_size: number;
+      lot_size?: number;
       budget_usd: number;
-      risk_pct: number;
+      risk_pct?: number;
       leverage: number;
       mt5_margin_leverage?: number;
       entry_price?: number;
@@ -126,7 +133,16 @@ export function PersonalFoldableHub({
   onOpenDrawer: (tab: "strategy" | "trades" | "settings", subTab?: "positions" | "accounts") => void;
   onOpenBuySellModal: () => void;
 }) {
+  const [sizeMode] = useSizeDisplayMode();
+  const isLotMode = sizeMode === "LOT";
   const lotSpec = getLotSpec(symbol);
+  const [internalTradeUsd, setInternalTradeUsd] = useState<number>(DEFAULT_TRADE_USD);
+  const activeTradeUsd = Math.max(1, tradeAmountUsd ?? internalTradeUsd);
+  const handleTradeUsdChange = (nextUsd: number) => {
+    const clean = Math.max(1, Number(nextUsd.toFixed(2)));
+    setInternalTradeUsd(clean);
+    onTradeAmountUsdChange?.(clean);
+  };
   const [hubTab, setHubTab] = useState<FoldableHubTab>("trade");
   const [budgetUsd, setBudgetUsd] = useState<number>(
     config.order_budget_usd ?? paperSummary?.current_balance_usd ?? 100
@@ -233,12 +249,18 @@ export function PersonalFoldableHub({
   const accountBalance = Math.max(1, budgetUsd || simAccountEquity || 100);
   const usedMarginUsd = paperSummary?.used_margin_usd ?? 0;
 
+  const usdSizing = useMemo(
+    () => usdBudgetToLotsAndUnits(symbol, activeTradeUsd, effectiveEntry, leverage),
+    [symbol, activeTradeUsd, effectiveEntry, leverage]
+  );
+  const effectiveLotForCalc = isLotMode ? lotSize : usdSizing.lotSize;
+
   const metrics = useMemo(
     () =>
       computeLiveLotOrderMetrics({
         symbol,
         direction: activeSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntry,
         stopLoss: activeNormLevels.sl,
         tp1Price: activeNormLevels.tp1,
@@ -247,11 +269,15 @@ export function PersonalFoldableHub({
         cryptoLeverage: leverage,
         mt5MarginLeverage,
         decimals: dec,
+        allowSubMicroLot: !isLotMode,
+        directMarginUsd: isLotMode ? undefined : activeTradeUsd,
       }),
     [
       symbol,
       activeSide,
-      lotSize,
+      activeTradeUsd,
+      effectiveLotForCalc,
+      isLotMode,
       effectiveEntry,
       activeNormLevels.sl,
       activeNormLevels.tp1,
@@ -276,7 +302,7 @@ export function PersonalFoldableHub({
       evaluatePreTradeDangers({
         symbol,
         selectedSide: activeSide,
-        lotSize,
+        lotSize: effectiveLotForCalc,
         entryPrice: effectiveEntry,
         stopLoss: activeNormLevels.sl,
         tp1Price: activeNormLevels.tp1,
@@ -295,7 +321,7 @@ export function PersonalFoldableHub({
     [
       symbol,
       activeSide,
-      lotSize,
+      effectiveLotForCalc,
       effectiveEntry,
       activeNormLevels.sl,
       activeNormLevels.tp1,
@@ -408,9 +434,9 @@ export function PersonalFoldableHub({
                   );
                   onLevelsChange(norm);
                   onQuickOrder("BUY", {
-                    lot_size: lotSize,
-                    budget_usd: accountBalance,
-                    risk_pct: riskPct,
+                    lot_size: isLotMode ? lotSize : undefined,
+                    budget_usd: isLotMode ? accountBalance : activeTradeUsd,
+                    risk_pct: isLotMode ? riskPct : undefined,
                     leverage,
                     mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
@@ -425,7 +451,7 @@ export function PersonalFoldableHub({
               >
                 <span className="text-xs">🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
-                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
+                  {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
               </button>
 
@@ -447,9 +473,9 @@ export function PersonalFoldableHub({
                   );
                   onLevelsChange(norm);
                   onQuickOrder("SELL", {
-                    lot_size: lotSize,
-                    budget_usd: accountBalance,
-                    risk_pct: riskPct,
+                    lot_size: isLotMode ? lotSize : undefined,
+                    budget_usd: isLotMode ? accountBalance : activeTradeUsd,
+                    risk_pct: isLotMode ? riskPct : undefined,
                     leverage,
                     mt5_margin_leverage: mt5MarginLeverage,
                     entry_price: norm.entry,
@@ -464,15 +490,16 @@ export function PersonalFoldableHub({
               >
                 <span className="text-xs">🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
-                  {formatLotLabel(symbol, lotSize)} · {levBadgeStr}
+                  {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
               </button>
             </div>
 
-            {/* Universal MT5 Lot Picker */}
+            {/* Universal Dollar ($ USD) Default & Optional MT5 Lot Picker */}
             <MT5LotPicker
               symbol={symbol}
               lotSize={lotSize}
+              tradeAmountUsd={activeTradeUsd}
               entryPrice={effectiveEntry}
               stopLoss={activeNormLevels.sl}
               budgetUsd={budgetUsd}
@@ -481,6 +508,7 @@ export function PersonalFoldableHub({
               mt5MarginLeverage={mt5MarginLeverage}
               compact
               onLotChange={onLotChange}
+              onTradeAmountUsdChange={handleTradeUsdChange}
               onBudgetChange={(nextBal) => setBudgetUsd(nextBal)}
               onBudgetCommit={(committedBal) => {
                 setBudgetUsd(committedBal);
@@ -815,6 +843,7 @@ export function PersonalFoldableHub({
                     midPrice={basePrice}
                     atrHint={latestAtr}
                     lotSize={lotSize}
+                    tradeAmountUsd={activeTradeUsd}
                     budgetUsd={accountBalance}
                     usedMarginUsd={usedMarginUsd}
                     riskPct={riskPct}
@@ -825,6 +854,7 @@ export function PersonalFoldableHub({
                     liveRsi={liveRsi}
                     ordering={ordering}
                     onLotChange={onLotChange}
+                    onTradeAmountUsdChange={handleTradeUsdChange}
                     onBudgetChange={(nextBal) => {
                       setBudgetUsd(nextBal);
                       onUpdateConfig({ order_budget_usd: nextBal });
@@ -841,11 +871,11 @@ export function PersonalFoldableHub({
                       setHubTab("trade");
                     }}
                     onConnectBroker={() => onOpenDrawer("trades", "accounts")}
-                    onExecuteAiOrder={async (dir, lv, chosenLot) => {
+                    onExecuteAiOrder={async (dir, lv, chosenLot, chosenUsd) => {
                       const res = await onQuickOrder(dir, {
                         lot_size: chosenLot,
-                        budget_usd: accountBalance,
-                        risk_pct: riskPct,
+                        budget_usd: chosenUsd ?? (chosenLot ? accountBalance : activeTradeUsd),
+                        risk_pct: chosenLot ? riskPct : undefined,
                         leverage,
                         mt5_margin_leverage: mt5MarginLeverage,
                         entry_price: lv.entry,

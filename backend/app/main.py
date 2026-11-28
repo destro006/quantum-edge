@@ -927,6 +927,7 @@ async def place_order(
                             "symbol": spec.symbol,
                             "direction": req.direction,
                             "lot_size": req.lot_size,
+                            "budget_usd": req.budget_usd,
                             "entry_price": req.entry_price or tick.price,
                             "stop_loss": req.stop_loss,
                             "tp1": req.tp1,

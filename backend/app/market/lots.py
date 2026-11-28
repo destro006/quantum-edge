@@ -406,4 +406,48 @@ def risk_usd_to_lot(
             max_affordable_lot = (float(equity_usd) * max_margin_utilization) / one_lot_margin
             raw_lot = min(raw_lot, max(min_l, max_affordable_lot))
 
-    return normalize_lot(spec.symbol, raw_lot, allow_micro_sim=allow_micro_sim)
+    return normalizeLot_res if False else normalize_lot(spec.symbol, raw_lot, allow_micro_sim=allow_micro_sim)
+
+
+def usd_budget_to_lots_and_units(
+    symbol: str,
+    budget_usd: float,
+    entry_price: float,
+    *,
+    leverage: float | int | None = 3.0,
+    for_live_mt5: bool = False,
+) -> dict[str, float]:
+    """
+    Pure-USD Order Sizing (`budget_usd >= $1.0` with `lot_size = None`):
+      - `notional_usd = budget_usd * leverage`
+      - `base_units = notional_usd / entry_price`
+      - `lot_size = notional_usd / one_lot_notional_usd`
+    Never blocks `$1`, `$5`, `$10`, `$25` Dollar trades on `0.01 Lot` minimums in Simulation/Test mode;
+    rounds cleanly to standard MT5 lots (`>= 0.01`) only when dispatching to live `XM_MT5`.
+    """
+    meta = get_lot_meta(symbol)
+    clean_budget = max(1.0, float(budget_usd or 1.0))
+    eff_lev = float(max(1.0, min(500.0, float(leverage if (leverage and float(leverage) >= 1.0) else 3.0))))
+    px = max(float(entry_price), 1e-9)
+    notional_usd = round(clean_budget * eff_lev, 2)
+    one_lot_notional = max(lot_to_notional_usd(meta.symbol, 1.0, px), 1e-9)
+    raw_lots = notional_usd / one_lot_notional
+
+    if for_live_mt5 and meta.asset_class != "CRYPTO":
+        lots = normalize_lot(meta.symbol, raw_lots, allow_micro_sim=False)
+        eff_notional = lot_to_notional_usd(meta.symbol, lots, px)
+        eff_margin = round(max(0.05, eff_notional / eff_lev), 2)
+    else:
+        lots = round(max(1e-6, raw_lots), 6)
+        eff_notional = notional_usd
+        eff_margin = round(clean_budget, 2)
+
+    base_units = round(eff_notional / px, 6)
+    return {
+        "lot_size": lots,
+        "quantity": lots,
+        "base_units": base_units,
+        "notional_usd": eff_notional,
+        "margin_usd": eff_margin,
+        "leverage": eff_lev,
+    }

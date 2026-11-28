@@ -16,7 +16,7 @@ import {
 import { Check, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
-import { getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
+import { DEFAULT_TRADE_USD, getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 
@@ -59,7 +59,9 @@ export function ChartWorkspace() {
     liveTick,
     execution,
     selectedLotBySymbol,
+    selectedUsdBySymbol,
     setSelectedLot,
+    setSelectedUsd,
     executeManualLotOrder,
     setTimeframe,
     overlays,
@@ -78,7 +80,9 @@ export function ChartWorkspace() {
       liveTick: s.latestTicks[s.selectedSymbol],
       execution: s.execution,
       selectedLotBySymbol: s.selectedLotBySymbol,
+      selectedUsdBySymbol: s.selectedUsdBySymbol,
       setSelectedLot: s.setSelectedLot,
+      setSelectedUsd: s.setSelectedUsd,
       executeManualLotOrder: s.executeManualLotOrder,
       setTimeframe: s.setTimeframe,
       overlays: s.overlays,
@@ -536,6 +540,7 @@ export function ChartWorkspace() {
             price={tick?.price}
             decimals={dec}
             lotSize={selectedLotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot}
+            tradeAmountUsd={selectedUsdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD}
             balanceUsd={execution?.balance?.equity ?? 100}
             usedMarginUsd={(execution?.open_positions ?? []).reduce((a, p) => a + (p.margin_used ?? 0), 0)}
             cryptoLeverage={execution?.guardrails.max_leverage ?? 3}
@@ -545,7 +550,8 @@ export function ChartWorkspace() {
             aiBias={sig?.direction ?? null}
             aiConfidencePct={sig?.confidence ?? null}
             onLotChange={(nextLot) => setSelectedLot(selectedSymbol, nextLot)}
-            onExecuteSide={(side, lotVal) => void executeManualLotOrder(selectedSymbol, side, lotVal)}
+            onTradeAmountUsdChange={(nextUsd) => setSelectedUsd(selectedSymbol, nextUsd)}
+            onExecuteSide={(side, lotVal, usdVal) => void executeManualLotOrder(selectedSymbol, side, lotVal, usdVal)}
           />
         </div>
         {!analysis && analysisError && (
