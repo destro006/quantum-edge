@@ -122,10 +122,11 @@ async def lifespan(_app: FastAPI):
             trigger="STARTUP_AUDIT",
             max_new_fixes=4,
         )
-    # Seed initial signal scan & alpha ranking immediately so dashboard opens populated
+    # Seed initial signal scan & alpha ranking immediately so dashboard & SignalSimulator open populated
     await run_full_scan(timeframe="15m", dispatch_alerts=False)
     await refresh_style_signals_cache()
     auto_stream.seed_from_cache()
+    await auto_stream.evaluate_styles(("SCALP", "INTRADAY", "SWING"), dispatch_alerts=False)
     await compute_alpha_opportunities(trigger_auto_forward=False)
     await sim_service.load()
 

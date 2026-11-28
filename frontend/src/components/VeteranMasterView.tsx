@@ -570,35 +570,41 @@ export function VeteranMasterView() {
         </section>
 
         <section className="xl:col-span-7 p-4 rounded bg-panel border border-hairline space-y-2.5 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-1.5">
             <span className="font-semibold text-ink">
-              {isTr ? "Otonom Parite Budama (⭐ Odak Pariteler & ⏸️ Karantina)" : "Pair Expectancy Pruner (Focus & Quarantine)"}
+              {isTr ? "Otonom Parite Budama (⭐ Odak · 🧪 Gözlem · ⏸️ Karantina)" : "Pair Expectancy Pruner (Focus · Observation · Quarantine)"}
             </span>
             <span className="text-[11px] font-mono text-muted">
-              {brainState?.focus_pairs?.length ?? 0} {isTr ? "Odak" : "Focus"} · {brainState?.quarantined_pairs?.length ?? 0} {isTr ? "Karantina" : "Quarantined"}
+              <strong className="text-gold">{brainState?.focus_pairs?.length ?? 0}</strong> {isTr ? "Odak" : "Focus"} ·{" "}
+              <strong className="text-ink">{brainState?.observation_pairs?.length ?? 0}</strong> {isTr ? "Gözlem" : "Obs"} ·{" "}
+              <strong className="text-short">{brainState?.quarantined_pairs?.length ?? 0}</strong> {isTr ? "Karantina" : "Quarantined"}
             </span>
           </div>
-          <div className="max-h-44 overflow-y-auto divide-y divide-hairline/60 font-mono tabular-nums">
-            {pairLeaderboard.slice(0, 10).map((item) => (
+          <div className="max-h-48 overflow-y-auto divide-y divide-hairline/60 font-mono tabular-nums">
+            {pairLeaderboard.slice(0, 12).map((item) => (
               <div key={item.symbol} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-bold text-ink">{item.symbol}</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-sans ${
-                      item.tier === "FOCUS"
-                        ? "bg-gold/15 text-gold"
-                        : item.tier === "FOCUS_FEED_LOCKED"
-                          ? "bg-gold/5 text-gold/80 border border-dashed border-gold/40"
-                          : item.tier === "QUARANTINED"
-                            ? "bg-short/15 text-short"
-                            : "bg-elevated text-muted"
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-sans truncate ${
+                      item.weekend_crypto_focus
+                        ? "bg-long/15 text-long border border-long/30"
+                        : item.tier === "FOCUS"
+                          ? "bg-gold/15 text-gold"
+                          : item.tier === "FOCUS_FEED_LOCKED"
+                            ? "bg-gold/5 text-gold/80 border border-dashed border-gold/40"
+                            : item.tier === "OBSERVATION"
+                              ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                              : item.tier === "QUARANTINED"
+                                ? "bg-short/15 text-short"
+                                : "bg-elevated text-muted"
                     }`}
                   >
                     {item.tier_label_tr || (item.tier === "FOCUS_FEED_LOCKED" ? "⭐ Odak Adayı — Veri Kilitli" : item.tier)}
                   </span>
                 </div>
                 <div className="flex items-center gap-3 text-muted shrink-0">
-                  <span>PF <strong className={item.post_fee_pf >= 1.15 ? "text-long" : "text-short"}>{item.post_fee_pf.toFixed(2)}</strong></span>
+                  <span>PF <strong className={item.post_fee_pf >= 1.15 ? "text-long" : item.post_fee_pf >= 0.85 ? "text-gold" : "text-short"}>{item.post_fee_pf.toFixed(2)}</strong></span>
                   <span>WR %{item.win_rate_pct.toFixed(0)}</span>
                   <span>R:R {item.avg_rr.toFixed(1)}</span>
                 </div>
@@ -629,10 +635,20 @@ export function VeteranMasterView() {
             ) : (
               <div className="space-y-2">
                 {brainState.recent_shadows.slice(0, 4).map((sh) => {
-                  const pct = Math.min(100, Math.round((sh.live_samples / Math.max(1, sh.min_live_samples ?? 8)) * 100));
+                  const minTarget = Math.max(1, sh.min_live_samples ?? 6);
+                  const pct = Math.min(100, Math.round((sh.live_samples / minTarget) * 100));
+                  const badgeText = sh.status_badge_tr
+                    ? sh.status_badge_tr
+                    : sh.status === "PROMOTED"
+                      ? isTr ? "🏆 ŞAMPİYON OLDU" : "PROMOTED"
+                      : sh.status === "RUNNING"
+                        ? sh.market_paused
+                          ? isTr ? "⏸️ Piyasa Açılışını Bekliyor" : "PAUSED (CLOSED)"
+                          : isTr ? `GÖLGE (${sh.live_samples}/${minTarget} · %${pct})` : `SHADOW (${pct}%)`
+                        : isTr ? "ELENDİ" : "REJECTED";
                   return (
                     <div key={sh.id} className="p-2.5 rounded bg-canvas border border-hairline space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2 font-mono">
                           <span className="font-bold text-ink">{sh.symbol}</span>
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-elevated text-gold">
@@ -645,15 +661,13 @@ export function VeteranMasterView() {
                             sh.status === "PROMOTED"
                               ? "bg-long/15 text-long"
                               : sh.status === "RUNNING"
-                                ? "bg-gold/15 text-gold"
+                                ? sh.market_paused
+                                  ? "bg-elevated text-muted border border-hairline"
+                                  : "bg-gold/15 text-gold"
                                 : "bg-short/15 text-short"
                           }`}
                         >
-                          {sh.status === "PROMOTED"
-                            ? isTr ? "ŞAMPİYON OLDU" : "PROMOTED"
-                            : sh.status === "RUNNING"
-                              ? isTr ? `GÖLGE (%${pct})` : `SHADOW (${pct}%)`
-                              : isTr ? "ELENDİ" : "REJECTED"}
+                          {badgeText}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-mono text-muted">

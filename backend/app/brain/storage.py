@@ -304,7 +304,29 @@ CREATE TABLE IF NOT EXISTS simulated_signal_trades (
     opened_at TEXT NOT NULL,
     opened_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     closed_at TEXT,
-    closed_ts DOUBLE PRECISION
+    closed_ts DOUBLE PRECISION,
+    mode TEXT NOT NULL DEFAULT 'LIVE_FORWARD'
+);
+
+CREATE TABLE IF NOT EXISTS calibration_rules (
+    rule_id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL,
+    symbol TEXT NOT NULL DEFAULT '',
+    asset_class TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL DEFAULT 'ALL',
+    regime TEXT NOT NULL DEFAULT 'ALL',
+    utc_hour INTEGER NOT NULL DEFAULT -1,
+    sample_size INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    expectancy_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    delta_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mfe_be_r DOUBLE PRECISION NOT NULL DEFAULT 0.55,
+    mfe_lock_r DOUBLE PRECISION NOT NULL DEFAULT 0.85,
+    active INTEGER NOT NULL DEFAULT 1,
+    source_kind TEXT NOT NULL DEFAULT 'HYBRID_LESSONS',
+    reason_tr TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS signal_calibration_memory (
@@ -642,7 +664,29 @@ CREATE TABLE IF NOT EXISTS simulated_signal_trades (
     opened_at TEXT NOT NULL,
     opened_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     closed_at TEXT,
-    closed_ts DOUBLE PRECISION
+    closed_ts DOUBLE PRECISION,
+    mode TEXT NOT NULL DEFAULT 'LIVE_FORWARD'
+);
+
+CREATE TABLE IF NOT EXISTS calibration_rules (
+    rule_id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL,
+    symbol TEXT NOT NULL DEFAULT '',
+    asset_class TEXT NOT NULL DEFAULT '',
+    style TEXT NOT NULL DEFAULT 'ALL',
+    regime TEXT NOT NULL DEFAULT 'ALL',
+    utc_hour INTEGER NOT NULL DEFAULT -1,
+    sample_size INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    expectancy_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    delta_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mfe_be_r DOUBLE PRECISION NOT NULL DEFAULT 0.55,
+    mfe_lock_r DOUBLE PRECISION NOT NULL DEFAULT 0.85,
+    active INTEGER NOT NULL DEFAULT 1,
+    source_kind TEXT NOT NULL DEFAULT 'HYBRID_LESSONS',
+    reason_tr TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS signal_calibration_memory (
@@ -786,6 +830,45 @@ PERSONAL_TRADE_EXIT_BACKFILL_SQL: tuple[str, ...] = (
 )
 
 
+def _stop_aiosqlite_quietly(raw: aiosqlite.Connection) -> None:
+    """Stop an aiosqlite worker thread cleanly without binding a Future to a closing event loop."""
+    try:
+        from aiosqlite.core import _STOP_RUNNING_SENTINEL  # type: ignore[attr-defined]
+
+        raw._running = False
+
+        def _close_and_stop() -> Any:
+            if getattr(raw, "_connection", None) is not None:
+                raw._connection.close()
+                raw._connection = None
+            return _STOP_RUNNING_SENTINEL
+
+        raw._tx.put_nowait((None, _close_and_stop))
+    except Exception:
+        try:
+            raw.stop()
+        except Exception:
+            pass
+
+
+class _PooledSqliteConn:
+    """Zero-spike reusable WAL SQLite connection wrapper; `close()` releases the async lock instead of tearing down worker threads."""
+
+    def __init__(self, raw: aiosqlite.Connection, lock: Any) -> None:
+        self._raw = raw
+        self._lock = lock
+        self._released = False
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._raw, item)
+
+    async def close(self) -> None:
+        if not self._released:
+            self._released = True
+            if self._lock.locked():
+                self._lock.release()
+
+
 class BrainStorage:
     """
     Zero-reset persistent storage for AI Brain state, regime profiles, trade lessons,
@@ -794,10 +877,20 @@ class BrainStorage:
     """
 
     def __init__(self, db_path: str | None = None, database_url: str | None = None) -> None:
+        import asyncio
+
         self._explicit_db_path = db_path
         self._explicit_db_url = database_url
         self._pool: Any = None
         self._sqlite_path: str = ""
+        self._shared_conn: aiosqlite.Connection | None = None
+        self._shared_conn_loop: Any = None
+        self._shared_conn_path: str = ""
+        self._sqlite_lock: asyncio.Lock | None = None
+        self._sqlite_lock_loop: Any = None
+        self._max_brain_version_seen: int = 1
+        self._pending_state_args: dict[str, Any] | None = None
+        self._bg_flush_task: Any = None
         self.backend_type: str = "LOCAL_WAL"
         self.is_persistent: bool = True
         self.status_label_tr: str = "Kalıcı Hafıza: Yerel SQLite (WAL)"
@@ -860,6 +953,9 @@ class BrainStorage:
             )
             await conn.execute(
                 "ALTER TABLE shadow_experiments ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
+            )
+            await conn.execute(
+                "ALTER TABLE simulated_signal_trades ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'LIVE_FORWARD';"
             )
             # Live TP1 scale-out / fee-plus BE / Chandelier trailing state on /ozel personal trades
             for col_name, col_def in PERSONAL_TRADE_EXIT_COLUMNS_PG.items():
@@ -944,6 +1040,13 @@ class BrainStorage:
         if "confidence_pct" not in pcs_cols:
             await conn.execute(
                 "ALTER TABLE personal_chart_signals ADD COLUMN confidence_pct INTEGER NOT NULL DEFAULT 0;"
+            )
+
+        cur_sst = await conn.execute("PRAGMA table_info(simulated_signal_trades);")
+        sst_cols = {str(r[1]) for r in await cur_sst.fetchall()}
+        if "mode" not in sst_cols:
+            await conn.execute(
+                "ALTER TABLE simulated_signal_trades ADD COLUMN mode TEXT NOT NULL DEFAULT 'LIVE_FORWARD';"
             )
 
     async def init(self) -> None:
@@ -1085,22 +1188,85 @@ class BrainStorage:
         except Exception:
             pass
 
+    async def _close_shared_sqlite(self) -> None:
+        import asyncio
+
+        if self._shared_conn is not None:
+            raw = self._shared_conn
+            conn_loop = self._shared_conn_loop
+            self._shared_conn = None
+            self._shared_conn_loop = None
+            self._shared_conn_path = ""
+            try:
+                cur_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                cur_loop = None
+            if conn_loop is not None and conn_loop is cur_loop and not cur_loop.is_closed():
+                try:
+                    await raw.close()
+                except Exception:
+                    _stop_aiosqlite_quietly(raw)
+            else:
+                _stop_aiosqlite_quietly(raw)
+
     async def close(self) -> None:
+        await self.flush_pending_brain_state()
+        await self._close_shared_sqlite()
         if self._pool is not None:
             await self._pool.close()
             self._pool = None
 
-    async def _sqlite_conn(self) -> aiosqlite.Connection:
-        conn = await aiosqlite.connect(self._sqlite_path or self._effective_sqlite_path())
-        conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA journal_mode=WAL;")
-        await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute("PRAGMA temp_store=MEMORY;")
-        await conn.execute("PRAGMA cache_size=-64000;")
-        await conn.execute("PRAGMA mmap_size=268435456;")
-        await conn.execute("PRAGMA busy_timeout=5000;")
-        await conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+    async def _sqlite_conn(self) -> Any:
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        target = self._sqlite_path or self._effective_sqlite_path()
+        if self._sqlite_lock is None or self._sqlite_lock_loop is not loop:
+            self._sqlite_lock = asyncio.Lock()
+            self._sqlite_lock_loop = loop
+
+        await self._sqlite_lock.acquire()
+        try:
+            needs_new = (
+                self._shared_conn is None
+                or self._shared_conn_loop is not loop
+                or self._shared_conn_path != target
+                or not getattr(self._shared_conn, "_running", False)
+            )
+            if needs_new:
+                if self._shared_conn is not None:
+                    old_raw = self._shared_conn
+                    old_loop = self._shared_conn_loop
+                    self._shared_conn = None
+                    self._shared_conn_loop = None
+                    self._shared_conn_path = ""
+                    if old_loop is loop and not loop.is_closed():
+                        try:
+                            await old_raw.close()
+                        except Exception:
+                            _stop_aiosqlite_quietly(old_raw)
+                    else:
+                        _stop_aiosqlite_quietly(old_raw)
+                raw_conn = aiosqlite.connect(target)
+                if hasattr(raw_conn, "_thread"):
+                    raw_conn._thread.daemon = True
+                conn = await raw_conn
+                conn.row_factory = aiosqlite.Row
+                await conn.execute("PRAGMA journal_mode=WAL;")
+                await conn.execute("PRAGMA synchronous=NORMAL;")
+                await conn.execute("PRAGMA temp_store=MEMORY;")
+                await conn.execute("PRAGMA cache_size=-64000;")
+                await conn.execute("PRAGMA mmap_size=268435456;")
+                await conn.execute("PRAGMA busy_timeout=5000;")
+                await conn.execute("PRAGMA foreign_keys=ON;")
+                self._shared_conn = conn
+                self._shared_conn_loop = loop
+                self._shared_conn_path = target
+            return _PooledSqliteConn(self._shared_conn, self._sqlite_lock)  # type: ignore[arg-type]
+        except BaseException:
+            if self._sqlite_lock.locked():
+                self._sqlite_lock.release()
+            raise
 
     def storage_status(self) -> dict[str, Any]:
         return {
@@ -1124,6 +1290,7 @@ class BrainStorage:
                     return None
                 payload = json.loads(row["payload_json"])
                 payload["brain_version"] = max(1, int(row["brain_version"]))
+                self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
                 payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
                 payload["total_lessons"] = int(row["total_lessons"])
                 payload["active_champion_id"] = str(row["active_champion_id"])
@@ -1139,6 +1306,7 @@ class BrainStorage:
                 return None
             payload = json.loads(row["payload_json"])
             payload["brain_version"] = max(1, int(row["brain_version"]))
+            self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
             payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
             payload["total_lessons"] = int(row["total_lessons"])
             payload["active_champion_id"] = str(row["active_champion_id"])
@@ -1147,6 +1315,42 @@ class BrainStorage:
             return payload
         finally:
             await conn.close()
+
+    def schedule_save_brain_state(
+        self,
+        brain_version: int,
+        cumulative_profit_gain: float,
+        total_lessons: int,
+        active_champion_id: str,
+        total_promotions: int,
+        extra_payload: dict[str, Any] | None = None,
+    ) -> str:
+        """Non-blocking O(1) RAM enqueue for hot-path callers; flushes asynchronously in background."""
+        import asyncio
+
+        now_iso = _now_iso()
+        self._pending_state_args = {
+            "brain_version": brain_version,
+            "cumulative_profit_gain": cumulative_profit_gain,
+            "total_lessons": total_lessons,
+            "active_champion_id": active_champion_id,
+            "total_promotions": total_promotions,
+            "extra_payload": extra_payload,
+        }
+        try:
+            loop = asyncio.get_running_loop()
+            if self._bg_flush_task is None or self._bg_flush_task.done():
+                self._bg_flush_task = loop.create_task(self.flush_pending_brain_state())
+        except RuntimeError:
+            pass
+        return now_iso
+
+    async def flush_pending_brain_state(self) -> None:
+        if self._pending_state_args is None:
+            return
+        args = self._pending_state_args
+        self._pending_state_args = None
+        await self.save_brain_state(**args)
 
     async def save_brain_state(
         self,
@@ -1158,8 +1362,12 @@ class BrainStorage:
         extra_payload: dict[str, Any] | None = None,
     ) -> str:
         t0 = time.perf_counter()
-        existing = await self.load_brain_state()
-        safe_version = max(1, int(brain_version), int((existing or {}).get("brain_version", 1)))
+        if self._max_brain_version_seen <= 1:
+            existing = await self.load_brain_state()
+            if existing:
+                self._max_brain_version_seen = max(self._max_brain_version_seen, int(existing.get("brain_version", 1)))
+        safe_version = max(1, int(brain_version), self._max_brain_version_seen)
+        self._max_brain_version_seen = safe_version
         now_iso = _now_iso()
         payload = {
             **(extra_payload or {}),
@@ -1525,65 +1733,88 @@ class BrainStorage:
 
     # ------------------------------------------------------------------ Shadow A/B Experiments
     async def upsert_shadow_experiment(self, exp: dict[str, Any]) -> None:
+        await self.upsert_shadow_experiments_batch([exp])
+
+    async def upsert_shadow_experiments_batch(self, exps: list[dict[str, Any]]) -> None:
+        if not exps:
+            return
+        t0 = time.perf_counter()
         now_iso = _now_iso()
-        t_source = normalize_trade_source(exp.get("trade_source"), "SHADOW_LIVE")
-        p_json = fast_dumps_str({**exp, "trade_source": t_source})
+        pg_tuples = []
+        sq_tuples = []
+        for exp in exps:
+            t_source = normalize_trade_source(exp.get("trade_source"), "SHADOW_LIVE")
+            p_json = fast_dumps_str({**exp, "trade_source": t_source})
+            row = (
+                str(exp["id"]),
+                str(exp["symbol"]),
+                str(exp["style"]),
+                str(exp["regime"]),
+                int(exp["champion_version"]),
+                int(exp["challenger_version"]),
+                str(exp["status"]),
+                t_source,
+                p_json,
+                str(exp.get("created_at") or now_iso),
+                str(exp.get("updated_at") or now_iso),
+            )
+            pg_tuples.append(row)
+            sq_tuples.append(row)
+
         if self._pool is not None:
             async with self._pool.acquire() as conn:
-                await conn.execute(
+                await conn.executemany(
                     """
                     INSERT INTO shadow_experiments
                         (id, symbol, style, regime, champion_version, challenger_version, status, trade_source, payload_json, created_at, updated_at)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                     ON CONFLICT (id) DO UPDATE SET
+                        champion_version = EXCLUDED.champion_version,
+                        challenger_version = EXCLUDED.challenger_version,
                         status = EXCLUDED.status,
                         trade_source = EXCLUDED.trade_source,
                         payload_json = EXCLUDED.payload_json,
                         updated_at = EXCLUDED.updated_at
                     """,
-                    str(exp["id"]),
-                    str(exp["symbol"]),
-                    str(exp["style"]),
-                    str(exp["regime"]),
-                    int(exp["champion_version"]),
-                    int(exp["challenger_version"]),
-                    str(exp["status"]),
-                    t_source,
-                    p_json,
-                    str(exp.get("created_at") or now_iso),
-                    now_iso,
+                    pg_tuples,
                 )
         else:
             conn = await self._sqlite_conn()
             try:
-                await conn.execute(
+                await conn.executemany(
                     """
                     INSERT INTO shadow_experiments
                         (id, symbol, style, regime, champion_version, challenger_version, status, trade_source, payload_json, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
+                        champion_version = excluded.champion_version,
+                        challenger_version = excluded.challenger_version,
                         status = excluded.status,
                         trade_source = excluded.trade_source,
                         payload_json = excluded.payload_json,
                         updated_at = excluded.updated_at
                     """,
-                    (
-                        str(exp["id"]),
-                        str(exp["symbol"]),
-                        str(exp["style"]),
-                        str(exp["regime"]),
-                        int(exp["champion_version"]),
-                        int(exp["challenger_version"]),
-                        str(exp["status"]),
-                        t_source,
-                        p_json,
-                        str(exp.get("created_at") or now_iso),
-                        now_iso,
-                    ),
+                    sq_tuples,
                 )
                 await conn.commit()
             finally:
                 await conn.close()
+        self.last_save_ms = (time.perf_counter() - t0) * 1000.0
+
+    async def delete_shadow_experiments_by_ids(self, exp_ids: list[str]) -> None:
+        if not exp_ids:
+            return
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute("DELETE FROM shadow_experiments WHERE id = ANY($1::text[])", [str(x) for x in exp_ids])
+            return
+        conn = await self._sqlite_conn()
+        try:
+            placeholders = ",".join("?" for _ in exp_ids)
+            await conn.execute(f"DELETE FROM shadow_experiments WHERE id IN ({placeholders})", tuple(str(x) for x in exp_ids))
+            await conn.commit()
+        finally:
+            await conn.close()
 
     async def load_shadow_experiments(self, limit: int = 50) -> list[dict[str, Any]]:
         if self._pool is not None:
@@ -1795,6 +2026,9 @@ class BrainStorage:
 
         sqlite_target = self._sqlite_path if (self._pool is None and self._sqlite_path) else ""
         if sqlite_target:
+            await self.flush_pending_brain_state()
+            await self._close_shared_sqlite()
+
             def _wal_ckpt_sync() -> None:
                 c = sqlite3.connect(sqlite_target, timeout=10.0)
                 try:
@@ -3257,6 +3491,7 @@ class BrainStorage:
                 float(r.get("opened_ts", time.time())),
                 str(r["closed_at"]) if r.get("closed_at") is not None else None,
                 float(r["closed_ts"]) if r.get("closed_ts") is not None else None,
+                str(r.get("mode") or "LIVE_FORWARD"),
             )
             for r in rows
         ]
@@ -3272,11 +3507,11 @@ class BrainStorage:
                         tp1_hit, tp2_hit, breakeven_armed, trailing_active, best_price,
                         mfe_r, mae_r, realized_pnl, unrealized_pnl, total_cost_usd,
                         pnl_r, pnl_pct, roe_pct, status, exit_reason, pathology,
-                        entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts
+                        entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts, mode
                     ) VALUES (
                         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
                         $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,
-                        $37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47
+                        $37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48
                     )
                     ON CONFLICT (id) DO UPDATE SET
                         current_price=EXCLUDED.current_price, stop_loss=EXCLUDED.stop_loss,
@@ -3288,7 +3523,7 @@ class BrainStorage:
                         pnl_pct=EXCLUDED.pnl_pct, roe_pct=EXCLUDED.roe_pct,
                         status=EXCLUDED.status, exit_reason=EXCLUDED.exit_reason,
                         pathology=EXCLUDED.pathology, closed_at=EXCLUDED.closed_at,
-                        closed_ts=EXCLUDED.closed_ts
+                        closed_ts=EXCLUDED.closed_ts, mode=EXCLUDED.mode
                     """,
                     tuples,
                 )
@@ -3305,11 +3540,11 @@ class BrainStorage:
                     tp1_hit, tp2_hit, breakeven_armed, trailing_active, best_price,
                     mfe_r, mae_r, realized_pnl, unrealized_pnl, total_cost_usd,
                     pnl_r, pnl_pct, roe_pct, status, exit_reason, pathology,
-                    entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts
+                    entry_snapshot_json, opened_at, opened_ts, closed_at, closed_ts, mode
                 ) VALUES (
                     ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
                     ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-                    ?,?,?,?,?,?,?,?,?,?,?
+                    ?,?,?,?,?,?,?,?,?,?,?,?
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     current_price=excluded.current_price, stop_loss=excluded.stop_loss,
@@ -3321,7 +3556,7 @@ class BrainStorage:
                     pnl_pct=excluded.pnl_pct, roe_pct=excluded.roe_pct,
                     status=excluded.status, exit_reason=excluded.exit_reason,
                     pathology=excluded.pathology, closed_at=excluded.closed_at,
-                    closed_ts=excluded.closed_ts
+                    closed_ts=excluded.closed_ts, mode=excluded.mode
                 """,
                 tuples,
             )
@@ -3452,6 +3687,103 @@ class BrainStorage:
             return [dict(r) for r in await cur.fetchall()]
         finally:
             await conn.close()
+
+    async def replace_calibration_rules(self, rows: list[dict[str, Any]]) -> None:
+        t0 = time.perf_counter()
+        now = _now_iso()
+        tuples = [
+            (
+                str(r["rule_id"]),
+                str(r["rule_type"]),
+                str(r.get("symbol") or ""),
+                str(r.get("asset_class") or ""),
+                str(r.get("style") or "ALL"),
+                str(r.get("regime") or "ALL"),
+                int(r.get("utc_hour", -1)),
+                int(r.get("sample_size", 0)),
+                float(r.get("win_rate_pct", 0.0)),
+                float(r.get("profit_factor", 0.0)),
+                float(r.get("expectancy_r", 0.0)),
+                float(r.get("delta_score", 0.0)),
+                float(r.get("mfe_be_r", 0.55)),
+                float(r.get("mfe_lock_r", 0.85)),
+                1 if bool(r.get("active", True)) else 0,
+                str(r.get("source_kind") or "HYBRID_LESSONS"),
+                str(r.get("reason_tr") or ""),
+                str(r.get("updated_at") or now),
+            )
+            for r in rows
+        ]
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute("DELETE FROM calibration_rules")
+                if tuples:
+                    await conn.executemany(
+                        """
+                        INSERT INTO calibration_rules (
+                            rule_id, rule_type, symbol, asset_class, style, regime, utc_hour,
+                            sample_size, win_rate_pct, profit_factor, expectancy_r, delta_score,
+                            mfe_be_r, mfe_lock_r, active, source_kind, reason_tr, updated_at
+                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+                        ON CONFLICT (rule_id) DO UPDATE SET
+                            sample_size=EXCLUDED.sample_size, win_rate_pct=EXCLUDED.win_rate_pct,
+                            profit_factor=EXCLUDED.profit_factor, expectancy_r=EXCLUDED.expectancy_r,
+                            delta_score=EXCLUDED.delta_score, mfe_be_r=EXCLUDED.mfe_be_r,
+                            mfe_lock_r=EXCLUDED.mfe_lock_r, active=EXCLUDED.active,
+                            source_kind=EXCLUDED.source_kind, reason_tr=EXCLUDED.reason_tr,
+                            updated_at=EXCLUDED.updated_at
+                        """,
+                        tuples,
+                    )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute("DELETE FROM calibration_rules")
+                if tuples:
+                    await conn.executemany(
+                        """
+                        INSERT INTO calibration_rules (
+                            rule_id, rule_type, symbol, asset_class, style, regime, utc_hour,
+                            sample_size, win_rate_pct, profit_factor, expectancy_r, delta_score,
+                            mfe_be_r, mfe_lock_r, active, source_kind, reason_tr, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        tuples,
+                    )
+                await conn.commit()
+            finally:
+                await conn.close()
+        self.last_save_ms = (time.perf_counter() - t0) * 1000.0
+
+    async def load_calibration_rules(self, active_only: bool = True) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if active_only:
+                    rows = await conn.fetch(
+                        "SELECT * FROM calibration_rules WHERE active = 1 ORDER BY ABS(delta_score) DESC, sample_size DESC"
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT * FROM calibration_rules ORDER BY ABS(delta_score) DESC, sample_size DESC"
+                    )
+                out = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                if active_only:
+                    cur = await conn.execute(
+                        "SELECT * FROM calibration_rules WHERE active = 1 ORDER BY ABS(delta_score) DESC, sample_size DESC"
+                    )
+                else:
+                    cur = await conn.execute(
+                        "SELECT * FROM calibration_rules ORDER BY ABS(delta_score) DESC, sample_size DESC"
+                    )
+                out = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        for item in out:
+            item["active"] = bool(item.get("active", 1))
+        return out
 
     async def save_signal_ai_review(self, row: dict[str, Any]) -> None:
         now = _now_iso()

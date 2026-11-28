@@ -46,13 +46,17 @@ from app.utils.fast_json import dumps_str as fast_dumps_str
 logger = logging.getLogger("quantum_edge.brain.signal_learner")
 
 VIRTUAL_STARTING_EQUITY = 100.0
-SIM_RISK_PCT = 0.50
+SIM_RISK_PCT = 1.00
 SIM_MAX_LEVERAGE = 5
 REENTRY_COOLDOWN_SEC = 900.0
 TP1_FRACTION = 0.35
 TP2_FRACTION = 0.35
 CALIB_MIN_TRADES = 5
 AI_REVIEW_EVERY_N = 5
+MFE_SOFT_TRIGGER_R = 0.55
+MFE_SOFT_STOP_R = 0.35
+MFE_LOCK_TRIGGER_R = 0.85
+MFE_LOCK_BE_R = 0.20
 
 STYLE_LABELS_TR: dict[str, str] = {
     "SCALP": "Scalp (5D/1D)",
@@ -334,6 +338,7 @@ class SignalSelfLearningEngine:
         self._closed_trades: list[dict[str, Any]] = []
         self._cooldowns: dict[tuple[str, str, str], float] = {}
         self._calibrations: dict[str, dict[str, Any]] = {}
+        self._calibration_rules: dict[str, dict[str, Any]] = {}
         self._ai_reviews: list[dict[str, Any]] = []
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._last_mtm_persist_ts: float = 0.0
@@ -346,6 +351,7 @@ class SignalSelfLearningEngine:
         self._closed_trades.clear()
         self._cooldowns.clear()
         self._calibrations.clear()
+        self._calibration_rules.clear()
         self._ai_reviews.clear()
         self.evolution_triggers_count = 0
         self.dirty_ws = False
@@ -358,6 +364,7 @@ class SignalSelfLearningEngine:
         open_rows = await brain_service.storage.load_simulated_signal_trades(status="OPEN", limit=200)
         closed_rows = await brain_service.storage.load_simulated_signal_trades(status="CLOSED", limit=1000)
         calib_rows = await brain_service.storage.load_signal_calibrations()
+        rule_rows = await brain_service.storage.load_calibration_rules(active_only=True)
         review_rows = await brain_service.storage.load_signal_ai_reviews(limit=25)
 
         for r in open_rows:
@@ -373,11 +380,210 @@ class SignalSelfLearningEngine:
 
         for c in calib_rows:
             self._calibrations[str(c["calib_key"])] = c
+        for rl in rule_rows:
+            self._calibration_rules[str(rl["rule_id"])] = rl
 
         self._ai_reviews = review_rows
         if self._closed_trades and not self._calibrations:
             await self._rebuild_and_persist_calibrations()
+        if len(brain_service.lessons_cache) >= 30:
+            await self.synthesize_calibration_rules(brain_service.lessons_cache)
         self._initialized = True
+
+    def rolling_pair_stats(self, window: int = 8) -> dict[str, dict[str, Any]]:
+        """Rolling last-N simulated signal stats per symbol (used to graduate OBSERVATION -> ACTIVE)."""
+        by_sym: dict[str, list[dict[str, Any]]] = {}
+        for tr in self._closed_trades:
+            sym = str(tr.get("symbol") or "")
+            if not sym:
+                continue
+            lst = by_sym.setdefault(sym, [])
+            if len(lst) < window:
+                lst.append(tr)
+        out: dict[str, dict[str, Any]] = {}
+        for sym, rows in by_sym.items():
+            rs = [float(x.get("pnl_r") or 0.0) for x in rows]
+            gw = sum(r for r in rs if r > 0)
+            gl = abs(sum(r for r in rs if r < 0))
+            pf = round(gw / gl, 2) if gl > 1e-6 else (9.99 if gw > 0 else 0.0)
+            wins = sum(1 for r in rs if r > 0)
+            out[sym] = {
+                "trades": len(rows),
+                "profit_factor": pf,
+                "win_rate_pct": round((wins / len(rows)) * 100.0, 1) if rows else 0.0,
+                "net_r": round(sum(rs), 3),
+            }
+        return out
+
+    async def synthesize_calibration_rules(self, lessons: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """
+        CalibrationRuleEngine: Mine replay + live/simulated lessons to synthesize active guard rules:
+          1. DEAD_HOUR_BLOCK: (symbol, utc_hour) with >= 8 samples, WR < 32%, expectancy_r < -0.10
+          2. CONFLUENCE_SHIFT: (symbol, style) threshold shift (-6.0..-2.5p penalty or +2.0p boost)
+          3. ADAPTIVE_MFE_LOCK: Asset-class profit-giveback shield (+0.50R tighten / +0.78R BE lock)
+        """
+        from app.brain.meta_learner import brain_service
+        from app.market.instruments import INSTRUMENTS
+
+        src_lessons = lessons if lessons is not None else brain_service.lessons_cache
+        if len(src_lessons) < 15 and len(self._closed_trades) < 5:
+            return []
+
+        now_iso = _now_iso()
+        synthesized: list[dict[str, Any]] = []
+
+        # 1. Dead-Hour Guard mining
+        hour_buckets: dict[tuple[str, int], list[float]] = {}
+        sym_style_buckets: dict[tuple[str, str], list[float]] = {}
+        ac_losses: dict[str, list[float]] = {}
+
+        for lsn in src_lessons:
+            sym = str(lsn.get("symbol") or "")
+            if sym not in INSTRUMENTS:
+                continue
+            st = str(lsn.get("style") or "INTRADAY").upper()
+            h = int(lsn.get("utc_hour", 12)) % 24
+            pr = float(lsn.get("pnl_r", 0.0))
+            mfe = float(lsn.get("mfe_r", 0.0))
+            hour_buckets.setdefault((sym, h), []).append(pr)
+            sym_style_buckets.setdefault((sym, st), []).append(pr)
+            if pr < 0:
+                ac = INSTRUMENTS[sym].asset_class
+                ac_losses.setdefault(ac, []).append(mfe)
+
+        dead_candidates: list[tuple[float, dict[str, Any]]] = []
+        for (sym, h), rs in hour_buckets.items():
+            cnt = len(rs)
+            if cnt < 8:
+                continue
+            wins = sum(1 for r in rs if r > 0)
+            wr = round((wins / cnt) * 100.0, 1)
+            net_r = round(sum(rs), 3)
+            exp_r = round(net_r / cnt, 3)
+            gw = sum(r for r in rs if r > 0)
+            gl = abs(sum(r for r in rs if r < 0))
+            pf = round(gw / gl, 2) if gl > 1e-6 else 0.0
+            if wr < 32.0 and exp_r < -0.10:
+                pen = round(max(-6.5, min(-3.0, -3.0 + exp_r * 3.0)), 2)
+                rid = f"RULE:DEAD_HOUR:{sym}:{h:02d}"
+                dead_candidates.append(
+                    (
+                        exp_r,
+                        {
+                            "rule_id": rid,
+                            "rule_type": "DEAD_HOUR_BLOCK",
+                            "symbol": sym,
+                            "style": "ALL",
+                            "regime": "ALL",
+                            "utc_hour": h,
+                            "delta_score": pen,
+                            "params": {"utc_hour": h, "hard_block_observation": True},
+                            "samples": cnt,
+                            "win_rate_pct": wr,
+                            "profit_factor": pf,
+                            "expectancy_r": exp_r,
+                            "active": True,
+                            "reason_tr": f"{sym} {h:02d}:00 UTC ölü seans kalkanı (WR %{wr:.0f}, {exp_r:+.2f}R/işl)",
+                            "updated_at": now_iso,
+                        },
+                    )
+                )
+        dead_candidates.sort(key=lambda kv: kv[0])
+        synthesized.extend(r for _, r in dead_candidates[:8])
+
+        # 2. Confluence Shift per (symbol, style)
+        shift_candidates: list[tuple[float, dict[str, Any]]] = []
+        for (sym, st), rs in sym_style_buckets.items():
+            cnt = len(rs)
+            if cnt < 10:
+                continue
+            wins = sum(1 for r in rs if r > 0)
+            wr = round((wins / cnt) * 100.0, 1)
+            net_r = round(sum(rs), 3)
+            exp_r = round(net_r / cnt, 3)
+            gw = sum(r for r in rs if r > 0)
+            gl = abs(sum(r for r in rs if r < 0))
+            pf = round(gw / gl, 2) if gl > 1e-6 else (9.99 if gw > 0 else 0.0)
+
+            if pf < 0.90 or (wr < 36.0 and exp_r < -0.05):
+                delta = round(max(-6.0, min(-3.0, -3.0 - max(0.0, (0.90 - pf) * 4.5))), 2)
+                reason_tr = f"Dinamik Eşik Kalkanı ({delta:+.1f}p · {cnt} ders, PF {pf:.2f}, WR %{wr:.0f})"
+            elif pf >= 1.75 and exp_r >= 0.35:
+                delta = 2.0
+                reason_tr = f"Yüksek Beklenti İvmesi (+2.0p · {cnt} ders, PF {pf:.2f}, +{exp_r:.2f}R/işl)"
+            else:
+                continue
+
+            rid = f"RULE:SHIFT:{sym}:{st}"
+            shift_candidates.append(
+                (
+                    abs(delta) * math.log1p(cnt),
+                    {
+                        "rule_id": rid,
+                        "rule_type": "CONFLUENCE_SHIFT",
+                        "symbol": sym,
+                        "style": st,
+                        "regime": "ALL",
+                        "utc_hour": -1,
+                        "delta_score": delta,
+                        "params": {"threshold_shift": -delta},
+                        "samples": cnt,
+                        "win_rate_pct": wr,
+                        "profit_factor": pf,
+                        "expectancy_r": exp_r,
+                        "active": True,
+                        "reason_tr": reason_tr,
+                        "updated_at": now_iso,
+                    },
+                )
+            )
+        shift_candidates.sort(key=lambda kv: kv[0], reverse=True)
+        synthesized.extend(r for _, r in shift_candidates[:10])
+
+        # 3. Adaptive MFE Giveback Protection per asset class
+        for ac, mfes in ac_losses.items():
+            if len(mfes) < 6:
+                continue
+            givebacks = sum(1 for m in mfes if m >= 0.60)
+            ratio = givebacks / len(mfes)
+            if ratio >= 0.18:
+                rid = f"RULE:MFE_LOCK:{ac}"
+                synthesized.append(
+                    {
+                        "rule_id": rid,
+                        "rule_type": "ADAPTIVE_MFE_LOCK",
+                        "symbol": ac,
+                        "style": "ALL",
+                        "regime": "ALL",
+                        "utc_hour": -1,
+                        "delta_score": 1.5,
+                        "params": {"soft_r": 0.50, "lock_r": 0.78, "be_r": 0.22},
+                        "samples": len(mfes),
+                        "win_rate_pct": round((1.0 - ratio) * 100.0, 1),
+                        "profit_factor": 1.35,
+                        "expectancy_r": 0.22,
+                        "active": True,
+                        "reason_tr": f"{ac} Kârdan Dönüş Kalkanı (%{ratio * 100:.0f} geri verme -> +0.50R daraltma / +0.78R BE kilidi)",
+                        "updated_at": now_iso,
+                    }
+                )
+
+        self._calibration_rules = {r["rule_id"]: r for r in synthesized}
+        if brain_service.storage._pool is not None or bool(brain_service.storage._sqlite_path):
+            await brain_service.storage.replace_calibration_rules(synthesized)
+        return synthesized
+
+    def get_mfe_lock_thresholds(self, asset_class: str) -> tuple[float, float, float]:
+        """Return (soft_trigger_r, lock_trigger_r, lock_be_r) with CalibrationRuleEngine override."""
+        rl = self._calibration_rules.get(f"RULE:MFE_LOCK:{asset_class}")
+        if rl and rl.get("active", True):
+            p = rl.get("params") or {}
+            return (
+                float(p.get("soft_r", MFE_SOFT_TRIGGER_R)),
+                float(p.get("lock_r", MFE_LOCK_TRIGGER_R)),
+                float(p.get("be_r", MFE_LOCK_BE_R)),
+            )
+        return MFE_SOFT_TRIGGER_R, MFE_LOCK_TRIGGER_R, MFE_LOCK_BE_R
 
     def current_virtual_equity(self) -> float:
         realized = sum(float(t.get("realized_pnl", 0.0)) for t in self._closed_trades) + sum(
@@ -392,6 +598,7 @@ class SignalSelfLearningEngine:
         symbol: str,
         style: str,
         regime: str,
+        utc_hour: int | None = None,
     ) -> tuple[float, str]:
         """Fast synchronous lookup used directly inside ConfluenceScorer.evaluate()."""
         st = (style or "INTRADAY").upper()
@@ -401,6 +608,28 @@ class SignalSelfLearningEngine:
 
         d_sym = float(sym_row["delta_score"]) if sym_row else 0.0
         d_eng = float(eng_row["delta_score"]) if eng_row else 0.0
+
+        # Fall back to synthesized CalibrationRuleEngine rules when empirical live bucket has < 5 trades
+        if abs(d_sym) < 1e-6 and abs(d_eng) < 1e-6 and self._calibration_rules:
+            rule_delta = 0.0
+            rule_reasons: list[str] = []
+            shift_rl = self._calibration_rules.get(f"RULE:SHIFT:{symbol}:{st}")
+            if shift_rl and shift_rl.get("active", True):
+                rule_delta += float(shift_rl.get("delta_score", 0.0))
+                rule_reasons.append(str(shift_rl.get("reason_tr") or ""))
+            if utc_hour is not None:
+                dh_rl = self._calibration_rules.get(f"RULE:DEAD_HOUR:{symbol}:{int(utc_hour) % 24:02d}")
+                if dh_rl and dh_rl.get("active", True):
+                    rule_delta += float(dh_rl.get("delta_score", 0.0))
+                    rule_reasons.append(str(dh_rl.get("reason_tr") or ""))
+            if abs(rule_delta) >= 0.1:
+                clamped = round(max(-10.0, min(5.0, rule_delta)), 2)
+                if -2.0 < clamped < 0.0:
+                    clamped = -2.0
+                elif 0.0 < clamped < 1.5:
+                    clamped = 1.5
+                return clamped, " · ".join(r for r in rule_reasons if r)
+            return 0.0, ""
 
         if abs(d_sym) < 1e-6 and abs(d_eng) < 1e-6:
             return 0.0, ""
@@ -432,14 +661,17 @@ class SignalSelfLearningEngine:
         live_features: dict[str, Any] | None = None,
         now_ts: float | None = None,
         persist_in_bg: bool = False,
+        mode: str | None = None,
     ) -> dict[str, Any] | None:
-        """Auto-open a persistent simulated position on any QUALIFIED + can_execute + LIVE signal."""
-        if sig.status != "QUALIFIED" or not sig.can_execute:
+        """Auto-open a persistent simulated position on any QUALIFIED (LIVE_FORWARD or OBSERVATION CALIBRATION) signal."""
+        is_obs_calib = sig.pair_tier == "OBSERVATION" or mode == "CALIBRATION"
+        if sig.status != "QUALIFIED" or (not sig.can_execute and not is_obs_calib):
             return None
         if sig.direction not in ("BUY", "SELL"):
             return None
-        if str(getattr(tick, "status", "")) != "LIVE" or tick.price <= 0:
+        if str(getattr(tick, "status", "")) != "LIVE" or not getattr(tick, "market_open", True) or tick.price <= 0:
             return None
+        eff_mode = "CALIBRATION" if is_obs_calib else "LIVE_FORWARD"
 
         now = now_ts if now_ts is not None else time.time()
         style = (sig.style or "INTRADAY").upper()
@@ -559,6 +791,7 @@ class SignalSelfLearningEngine:
                 "pnl_pct": 0.0,
                 "roe_pct": 0.0,
                 "status": "OPEN",
+                "mode": eff_mode,
                 "exit_reason": None,
                 "pathology": None,
                 "entry_snapshot_json": snap_json,
@@ -659,6 +892,40 @@ class SignalSelfLearningEngine:
                     continue
 
                 stage_changed = False
+
+                # 1b. Adaptive +0.55R / +0.85R MFE Giveback Protection (before TP1)
+                if (not tr.get("tp1_hit")) and (not tr.get("trailing_active")):
+                    soft_trig, lock_trig, lock_be_r = self.get_mfe_lock_thresholds(spec.asset_class)
+                    peak_mfe = float(tr.get("mfe_r") or 0.0)
+                    if peak_mfe >= lock_trig:
+                        be_cand = round(
+                            (entry + lock_be_r * risk_px) if is_buy else (entry - lock_be_r * risk_px),
+                            spec.decimals,
+                        )
+                        safe_be = (
+                            min(be_cand, round(px - spec.pip_size, spec.decimals))
+                            if is_buy
+                            else max(be_cand, round(px + spec.pip_size, spec.decimals))
+                        )
+                        new_sl = round(ratchet_stop(direction, float(tr["stop_loss"]), safe_be), spec.decimals)
+                        if abs(new_sl - float(tr["stop_loss"])) > 1e-12:
+                            tr["stop_loss"] = new_sl
+                            tr["breakeven_armed"] = True
+                            stage_changed = True
+                    elif peak_mfe >= soft_trig:
+                        soft_cand = round(
+                            (entry - MFE_SOFT_STOP_R * risk_px) if is_buy else (entry + MFE_SOFT_STOP_R * risk_px),
+                            spec.decimals,
+                        )
+                        safe_soft = (
+                            min(soft_cand, round(px - spec.pip_size, spec.decimals))
+                            if is_buy
+                            else max(soft_cand, round(px + spec.pip_size, spec.decimals))
+                        )
+                        new_sl = round(ratchet_stop(direction, float(tr["stop_loss"]), safe_soft), spec.decimals)
+                        if abs(new_sl - float(tr["stop_loss"])) > 1e-12:
+                            tr["stop_loss"] = new_sl
+                            stage_changed = True
 
                 # 2. TP1 -> 35% partial profit + fee-plus breakeven (entry ± 0.25R)
                 if (not tr.get("tp1_hit")) and tp1_touched(direction, px, float(tr["tp1"])):
@@ -811,6 +1078,7 @@ class SignalSelfLearningEngine:
             fallback_style=style,
             fallback_regime=str(tr.get("regime") or "LOW_VOL"),
         )
+        is_calib_mode = str(tr.get("mode") or "LIVE_FORWARD").upper() == "CALIBRATION"
         pnl_r = float(tr.get("pnl_r") or 0.0)
         lesson = {
             "id": f"sigsim-{tr['id']}",
@@ -838,15 +1106,17 @@ class SignalSelfLearningEngine:
             "close_reason": str(tr.get("exit_reason") or "CLOSED"),
             "pathology": str(tr.get("pathology") or "STANDARD_RISK_STOP"),
             "outcome": 1 if pnl_r > 0 else 0,
-            "source": "SIGNAL_SIM",
-            "trade_source": "PAPER_LIVE_FORWARD",
+            "source": "SIGNAL_SIM_CALIB" if is_calib_mode else "SIGNAL_SIM",
+            "trade_source": "SHADOW_LIVE" if is_calib_mode else "PAPER_LIVE_FORWARD",
             "created_at": str(tr.get("closed_at") or _now_iso(now_ts)),
         }
-        await brain_service.record_closed_trade_lesson(lesson, untouched_forward=True)
+        await brain_service.record_closed_trade_lesson(lesson, untouched_forward=not is_calib_mode)
         await self._rebuild_and_persist_calibrations()
 
         total_closed = len(self._closed_trades)
         if total_closed >= AI_REVIEW_EVERY_N and (total_closed % AI_REVIEW_EVERY_N == 0):
+            if len(brain_service.lessons_cache) >= 15:
+                await self.synthesize_calibration_rules(brain_service.lessons_cache)
             already = any(int(r.get("closed_milestone", 0)) == total_closed for r in self._ai_reviews)
             if not already:
                 await self._generate_milestone_review_and_evolve(
@@ -1179,10 +1449,52 @@ class SignalSelfLearningEngine:
                 }
             )
 
+        empirical_calibs = [dict(c) for c in self._calibrations.values()]
+        seen_sym_styles = {
+            (str(c.get("symbol")), str(c.get("style")))
+            for c in empirical_calibs
+            if abs(float(c.get("delta_score", 0.0))) >= 0.1
+        }
+        rule_calibs: list[dict[str, Any]] = []
+        for rl in self._calibration_rules.values():
+            if not rl.get("active", True):
+                continue
+            rt = str(rl.get("rule_type") or "")
+            sym_r = str(rl.get("symbol") or "")
+            st_r = str(rl.get("style") or "ALL")
+            if rt == "CONFLUENCE_SHIFT" and (sym_r, st_r) in seen_sym_styles:
+                continue
+            samples_n = int(rl.get("samples", 0))
+            wr_r = float(rl.get("win_rate_pct", 0.0))
+            wins_n = int(round(samples_n * wr_r / 100.0))
+            rule_calibs.append(
+                {
+                    "calib_key": str(rl["rule_id"]),
+                    "scope_type": rt if rt in ("DEAD_HOUR_BLOCK", "ADAPTIVE_MFE_LOCK") else "SYMBOL_STYLE",
+                    "engine_key": rt,
+                    "symbol": sym_r,
+                    "style": st_r if st_r != "ALL" else (f"{int(rl.get('utc_hour', 0)):02d}:00 UTC" if rt == "DEAD_HOUR_BLOCK" else "7/24"),
+                    "regime": str(rl.get("regime") or "ALL"),
+                    "closed_trades": samples_n,
+                    "wins": wins_n,
+                    "losses": max(0, samples_n - wins_n),
+                    "win_rate_pct": wr_r,
+                    "profit_factor": float(rl.get("profit_factor", 0.0)),
+                    "net_r": round(float(rl.get("expectancy_r", 0.0)) * samples_n, 2),
+                    "expectancy_r": float(rl.get("expectancy_r", 0.0)),
+                    "delta_score": float(rl.get("delta_score", 0.0)),
+                    "reason_tr": str(rl.get("reason_tr") or ""),
+                    "updated_at": str(rl.get("updated_at") or _now_iso()),
+                }
+            )
+
         active_calibs = sorted(
-            [dict(c) for c in self._calibrations.values()],
+            empirical_calibs + rule_calibs,
             key=lambda c: (abs(float(c.get("delta_score", 0.0))), int(c.get("closed_trades", 0))),
             reverse=True,
+        )
+        kpis["active_rules_count"] = sum(
+            1 for c in active_calibs if abs(float(c.get("delta_score", 0.0))) >= 0.1
         )
 
         recent_closed_out: list[dict[str, Any]] = []
@@ -1220,6 +1532,7 @@ class SignalSelfLearningEngine:
             "by_engine": by_engine[:20],
             "pathology_breakdown": pathology_breakdown,
             "active_calibrations": active_calibs,
+            "calibration_rules": list(self._calibration_rules.values()),
             "open_trades": open_list,
             "recent_closed": recent_closed_out,
             "ai_reviews": reviews_out,

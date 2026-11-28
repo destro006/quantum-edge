@@ -529,6 +529,13 @@ class PaperBroker:
             raise ValueError(q_msg)
 
         if is_auto:
+            if brain_service.pruner.is_observation(spec.symbol):
+                o_msg = (
+                    f"{spec.symbol} GÖZLEM & KALİBRASYON modunda — gerçek otonom emir kapalı, yalnızca sinyal simülatörü aktif."
+                    if (locale or "tr").lower().startswith("tr")
+                    else f"{spec.symbol} is in Observation & Calibration mode — real autonomous orders locked."
+                )
+                raise ValueError(o_msg)
             if brain_service.pruner.is_unverified(spec.symbol):
                 u_msg = (
                     f"{spec.symbol} henüz Walk-Forward doğrulamasından geçmedi (DOĞRULAMA BEKLİYOR) — otonom emir kilitli."
@@ -910,7 +917,11 @@ class PaperBroker:
 
                 if hit_sl or hit_tp2 or hit_tp3 or fully_scaled:
                     if hit_sl:
-                        reason = "TRAILING_STOP" if pos.tp1_hit else "STOP_LOSS"
+                        reason = (
+                            "TRAILING_STOP"
+                            if pos.tp1_hit
+                            else ("BREAKEVEN_STOP" if pos.breakeven_armed else "STOP_LOSS")
+                        )
                     elif hit_tp3:
                         reason = "TAKE_PROFIT_3"
                     elif hit_tp2:
@@ -944,13 +955,36 @@ class PaperBroker:
                     closed_events.append((pos, px, total_pnl, roe, reason))
                     continue
 
-                # 2. Post-TP1 runner: track best_price and ratchet a monotonic 2.2×ATR Chandelier stop
+                # 2. Pre-TP1 Adaptive +0.55R / +0.85R MFE Giveback Protection; Post-TP1 2.2×ATR Chandelier stop
                 if pos.tp1_hit:
                     pos.best_price = update_best_price(pos.direction, pos.best_price, px)
                     atr_val = resolve_live_atr(pos.symbol)
                     pos.stop_loss = chandelier_stop(
                         pos.direction, pos.stop_loss, pos.best_price, atr_val, spec.decimals
                     )
+                elif pos.mfe_r >= 0.85:
+                    be_cand = round(
+                        (pos.entry_price + 0.20 * risk_px) if is_buy else (pos.entry_price - 0.20 * risk_px),
+                        spec.decimals,
+                    )
+                    safe_be = (
+                        min(be_cand, round(px - spec.pip_size, spec.decimals))
+                        if is_buy
+                        else max(be_cand, round(px + spec.pip_size, spec.decimals))
+                    )
+                    pos.stop_loss = round(ratchet_stop(pos.direction, pos.stop_loss, safe_be), spec.decimals)
+                    pos.breakeven_armed = True
+                elif pos.mfe_r >= 0.55:
+                    soft_cand = round(
+                        (pos.entry_price - 0.35 * risk_px) if is_buy else (pos.entry_price + 0.35 * risk_px),
+                        spec.decimals,
+                    )
+                    safe_soft = (
+                        min(soft_cand, round(px - spec.pip_size, spec.decimals))
+                        if is_buy
+                        else max(soft_cand, round(px + spec.pip_size, spec.decimals))
+                    )
+                    pos.stop_loss = round(ratchet_stop(pos.direction, pos.stop_loss, safe_soft), spec.decimals)
 
                 roe = compute_roe_pct(runner_pnl, pos.margin_used)
                 pos.current_price = px

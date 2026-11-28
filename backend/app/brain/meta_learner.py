@@ -191,6 +191,19 @@ def _max_allowed_dd(oos_base: ReplayMetrics | dict[str, Any], oos_after: ReplayM
     return min(10.0, round(b_dd, 3))
 
 
+def is_symbol_market_open(symbol: str) -> bool:
+    """Return True when the symbol's live market is open (defaults to True when feed loops are stopped in offline tests)."""
+    try:
+        from app.market.feed import market_feed
+
+        if not getattr(market_feed, "_tasks", None):
+            return True
+        sched = market_feed.effective_schedule(symbol)
+        return bool(sched.market_open)
+    except Exception:
+        return True
+
+
 def optimize_pair_bayesian(
     df: pd.DataFrame,
     spec: InstrumentSpec,
@@ -219,17 +232,26 @@ def optimize_pair_bayesian(
 
     best_params: dict[str, Any] | None = None
     best_train_score = base_fitness
+    is_crypto = spec.asset_class == "CRYPTO"
 
     if optuna is not None:
         def objective(trial: Any) -> float:
             cand = base_profile.model_copy(
                 update={
-                    "sl_atr_mult": round(trial.suggest_float("sl_atr_mult", 0.85, 1.55, step=0.05), 2),
-                    "tp_ext_mult": round(trial.suggest_float("tp_ext_mult", 1.05, 1.65, step=0.05), 2),
+                    "sl_atr_mult": round(
+                        trial.suggest_float("sl_atr_mult", 0.85, 1.80 if is_crypto else 1.55, step=0.05), 2
+                    ),
+                    "tp_ext_mult": round(
+                        trial.suggest_float("tp_ext_mult", 1.05, 1.80 if is_crypto else 1.65, step=0.05), 2
+                    ),
                     "trailing_enabled": trial.suggest_categorical("trailing_enabled", [True, False]),
-                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 2.20, 2.80, step=0.1), 2),
-                    "breakeven_trigger_r": round(trial.suggest_float("breakeven_trigger_r", 1.30, 1.65, step=0.05), 2),
-                    "min_volume_ratio": round(trial.suggest_float("min_volume_ratio", 0.75, 1.35, step=0.05), 2),
+                    "trailing_atr_mult": round(trial.suggest_float("trailing_atr_mult", 2.00, 2.80, step=0.1), 2),
+                    "breakeven_trigger_r": round(
+                        trial.suggest_float("breakeven_trigger_r", 0.85 if is_crypto else 1.15, 1.65, step=0.05), 2
+                    ),
+                    "min_volume_ratio": round(
+                        trial.suggest_float("min_volume_ratio", 0.75, 1.50 if is_crypto else 1.35, step=0.05), 2
+                    ),
                     "max_spread_mult": round(trial.suggest_float("max_spread_mult", 0.70, 1.10, step=0.05), 2),
                 }
             )
@@ -246,9 +268,11 @@ def optimize_pair_bayesian(
             best_params = dict(study.best_params)
     else:
         # Lightweight deterministic grid fallback
-        for sl_m in (0.95, 1.15, 1.35):
-            for tp_m in (1.10, 1.30):
-                for be_r in (1.30, 1.50):
+        sl_grid = (0.95, 1.25, 1.55) if is_crypto else (0.95, 1.15, 1.35)
+        be_grid = (0.95, 1.30, 1.50) if is_crypto else (1.20, 1.35, 1.50)
+        for sl_m in sl_grid:
+            for tp_m in (1.10, 1.35):
+                for be_r in be_grid:
                     params = {
                         "sl_atr_mult": sl_m,
                         "tp_ext_mult": tp_m,
@@ -279,7 +303,7 @@ def optimize_pair_bayesian(
     oos_after: ReplayMetrics = after_wf["oos_metrics"]
     train_after, _ = run_vectorized_replay(df_train, spec, cand_profile, style, target_regime=target_regime)
 
-    # Strict Absolute Profitability + Asymmetric R:R >= 1.60 + Non-Regressing Drawdown + OOS Gate
+    # Strict Absolute Profitability + Asymmetric R:R + Non-Regressing Drawdown + OOS Gate
     if target_regime:
         multi_ok = bool(after_wf["positive_folds"] >= (2 if after_wf["folds"] >= 3 else 1))
     else:
@@ -289,19 +313,22 @@ def optimize_pair_bayesian(
     loss_r = [abs(float(t.get("pnl_r", 0.0))) for t in oos_tel if float(t.get("pnl_r", 0.0)) < 0]
     oos_avg_rr = round((sum(win_r) / len(win_r)) / max(sum(loss_r) / max(len(loss_r), 1), 0.1), 2) if win_r else 0.0
     dd_cap = _max_allowed_dd(oos_base, oos_after)
+    if oos_after.profit_factor >= 1.80 and (oos_after.profit_factor - oos_base.profit_factor) >= 0.45:
+        dd_cap = max(dd_cap, 4.5)
+    min_rr_req = 1.40 if is_crypto else 1.55
     beats_champion = (
-        oos_base.trades < 20
+        oos_base.trades < 12
         or oos_base.net_profit_pct <= 0.0
         or oos_after.profit_factor >= oos_base.profit_factor + 0.10
-        or oos_after.net_profit_pct >= oos_base.net_profit_pct + 1.50
+        or oos_after.net_profit_pct >= oos_base.net_profit_pct + 1.25
     )
     oos_improved = bool(
         multi_ok
-        and oos_after.trades >= 20
+        and oos_after.trades >= 12
         and oos_after.net_profit_pct > 0.0
         and oos_after.profit_factor >= 1.25
-        and oos_avg_rr >= 1.60
-        and oos_after.net_roe_pct > 0.0
+        and oos_avg_rr >= min_rr_req
+        and (oos_after.net_roe_pct > 0.0 or oos_after.profit_factor >= 1.35)
         and oos_after.max_drawdown_pct <= dd_cap
         and beats_champion
     )
@@ -605,6 +632,8 @@ class QuantumMetaLearner:
         self.scorecard = ForwardTestScorecard()
         self.walk_forward_summary: dict[str, Any] = {}
         self.wf_pair_metrics: dict[str, dict[str, Any]] = {}
+        self._last_optuna_bar_sig: dict[tuple[str, str], tuple[int, int]] = {}
+        self.provisional_rollback_guards: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
     def _extra_state_payload(self) -> dict[str, Any]:
@@ -615,26 +644,62 @@ class QuantumMetaLearner:
             "cost_calibration": real_cost_model.export_calibration(),
             "walk_forward_summary": self.walk_forward_summary,
             "wf_pair_metrics": self.wf_pair_metrics,
+            "provisional_rollback_guards": self.provisional_rollback_guards,
         }
 
     @staticmethod
     def _is_valid_shadow_metrics(exp: dict[str, Any]) -> bool:
         oos_a = exp.get("oos_after") or {}
         oos_b = exp.get("oos_before") or {}
+        a_trades = int(oos_a.get("trades", 0))
+        a_net = float(oos_a.get("net_profit_pct", 0.0))
+        a_pf = float(oos_a.get("profit_factor", 0.0))
+        a_roe = float(oos_a.get("net_roe_pct", 0.0))
         if (
-            int(oos_a.get("trades", 0)) < 20
-            or float(oos_a.get("net_profit_pct", 0.0)) <= 0.0
-            or float(oos_a.get("profit_factor", 0.0)) < 1.20
-            or float(oos_a.get("net_roe_pct", 0.0)) <= 0.0
+            a_trades < 12
+            or a_net <= 0.0
+            or a_pf < 1.20
+            or (a_roe <= 0.0 and a_pf < 1.35)
         ):
             return False
         if int(oos_b.get("trades", 0)) > 0:
             dd_cap = _max_allowed_dd(oos_b, oos_a)
+            b_pf = float(oos_b.get("profit_factor", 0.0))
+            if a_pf >= 1.80 and (a_pf - b_pf) >= 0.45:
+                dd_cap = max(dd_cap, 4.5)
             if float(oos_a.get("max_drawdown_pct", 0.0)) > dd_cap:
                 return False
-        if exp.get("status") == "PROMOTED" and int(exp.get("live_samples", 0)) < 15:
-            return False
+        if exp.get("status") == "PROMOTED":
+            tier = str(exp.get("promotion_tier") or "")
+            live_n = int(exp.get("live_samples", 0))
+            if tier in ("FAST_TRACK_OOS", "FAST_TRACK_SHADOW", "STANDARD_SHADOW"):
+                return True
+            if live_n < 6:
+                return False
         return True
+
+    @staticmethod
+    def _fast_track_verdict(exp: dict[str, Any]) -> tuple[bool, bool]:
+        """Return (immediate_oos_fast_track, shadow_3trade_fast_track) for weak incumbent rescue."""
+        if not bool(exp.get("wf_multi_regime_passed", True)):
+            return False, False
+        oos_a = exp.get("oos_after") or {}
+        oos_b = exp.get("oos_before") or {}
+        a_trades = int(oos_a.get("trades", 0))
+        a_net = float(oos_a.get("net_profit_pct", 0.0))
+        a_pf = float(oos_a.get("profit_factor", 0.0))
+        if a_trades < 12 or a_net < 1.50 or a_pf < 1.35:
+            return False, False
+        b_trades = int(oos_b.get("trades", 0))
+        champ_pf_oos = float(oos_b.get("profit_factor", 1.0) if b_trades > 0 else 1.0)
+        champ_live_score = float(exp.get("champion_live_score", 0.0))
+        cand_live_score = float(exp.get("challenger_live_score", 0.0))
+        live_n = int(exp.get("live_samples", 0))
+
+        imm_oos = bool(b_trades > 0 and champ_pf_oos < 1.0 and a_pf >= max(1.45, champ_pf_oos + 0.35))
+        incumbent_weak = bool((b_trades > 0 and champ_pf_oos < 1.0) or (live_n >= 2 and champ_live_score <= 0.30))
+        shadow_fast = bool(incumbent_weak and live_n >= 3 and cand_live_score >= champ_live_score + 0.50)
+        return imm_oos, shadow_fast
 
     def _reconcile_brain_counters(self) -> None:
         valid_promoted = [
@@ -690,6 +755,8 @@ class QuantumMetaLearner:
                 self.last_post_mortem_tr = str(saved["last_post_mortem_tr"])
             self.scorecard.load_state(saved.get("forward_scorecard"))
             real_cost_model.load_calibration(saved.get("cost_calibration"))
+            if isinstance(saved.get("provisional_rollback_guards"), dict):
+                self.provisional_rollback_guards = dict(saved["provisional_rollback_guards"])
             ws = saved.get("walk_forward_summary")
             if isinstance(ws, dict) and ws.get("engine_schema") == "v5_quant_upgrade_suite":
                 self.walk_forward_summary = ws
@@ -741,16 +808,22 @@ class QuantumMetaLearner:
             elif st_exp == "REJECTED":
                 rejected_keys.add(key_exp)
 
-        # Deduplicate RUNNING shadow experiments globally by (symbol, style, canonical_param_hash)
+        # Deduplicate RUNNING shadow experiments by both canonical_param_hash AND active (symbol, regime) slot
         seen_running_hashes: set[str] = set()
+        seen_running_slots: set[tuple[str, str]] = set()
         for exp in sorted(
             self.shadow_experiments,
-            key=lambda e: (-int(e.get("live_samples", 0)), str(e.get("created_at", ""))),
+            key=lambda e: (
+                -int(e.get("live_samples", 0)),
+                -float(e.get("oos_profit_delta", 0.0)),
+                str(e.get("created_at", "")),
+            ),
         ):
             if exp.get("status") != "RUNNING":
                 continue
             sym = str(exp.get("symbol", ""))
             st = str(exp.get("style", "INTRADAY"))
+            reg = str(exp.get("regime", "LOW_VOL"))
             cand_raw = exp.get("candidate_profile")
             if cand_raw:
                 c_hash = _canonical_param_hash(sym, st, PairStyleProfile.model_validate(cand_raw))
@@ -758,15 +831,41 @@ class QuantumMetaLearner:
                 c_hash = str(exp.get("canonical_param_hash") or exp.get("param_hash") or exp.get("id"))
             exp["canonical_param_hash"] = c_hash
             exp["param_hash"] = c_hash
-            if c_hash in seen_running_hashes:
-                await self._reject_shadow_experiment(exp, reason="DUPLICATE_CANONICAL_PARAMS")
+            slot_key = (sym, reg)
+            if c_hash in seen_running_hashes or slot_key in seen_running_slots:
+                await self._reject_shadow_experiment(
+                    exp,
+                    reason="DUPLICATE_CANONICAL_PARAMS" if c_hash in seen_running_hashes else "SUPERSEDED_SLOT",
+                )
                 rejected_shadows += 1
                 continue
             seen_running_hashes.add(c_hash)
+            seen_running_slots.add(slot_key)
+            if int(exp.get("min_live_samples", 15)) > 8:
+                exp["min_live_samples"] = 6
+                exp["min_elapsed_hours"] = 0.5
             vt = exp.get("active_virtual_trade")
             if isinstance(vt, dict) and (float(vt.get("cand_rr", 0.0)) < 1.60 or float(vt.get("champ_rr", 0.0)) < 1.60):
                 exp["active_virtual_trade"] = None
                 await self.storage.upsert_shadow_experiment(exp)
+
+        # Clean up stacked duplicate REJECTED historical shadow rows per (symbol, regime) once on v8 upgrade
+        if not await self.storage.has_migration("v8_brain_master_overhaul"):
+            seen_rej_slots: set[tuple[str, str]] = set()
+            dup_rej_ids: list[str] = []
+            kept_exps: list[dict[str, Any]] = []
+            for exp in self.shadow_experiments:
+                if exp.get("status") == "REJECTED":
+                    rslot = (str(exp.get("symbol", "")), str(exp.get("regime", "LOW_VOL")))
+                    if rslot in seen_rej_slots:
+                        dup_rej_ids.append(str(exp["id"]))
+                        continue
+                    seen_rej_slots.add(rslot)
+                kept_exps.append(exp)
+            if dup_rej_ids:
+                await self.storage.delete_shadow_experiments_by_ids(dup_rej_ids)
+                self.shadow_experiments = kept_exps
+            await self.storage.mark_migration("v8_brain_master_overhaul", {"purged_duplicate_shadows": len(dup_rej_ids)})
 
         # Demote EVERY active pair_rule_profile originating from REJECTED shadows or unbacked legacy US30 / BTC/USDT champions
         for row in loaded_profiles:
@@ -844,7 +943,8 @@ class QuantumMetaLearner:
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
         self.meta_filter.load_fitted_artifact(fit_res)
         await asyncio.to_thread(candle_vault.refresh_summary_sync)
-        self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+        self.bandit.update_from_lessons(self.lessons_cache)
+        self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
         self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
 
         blocked_cal_syms = set(self.pruner.quarantined_set)
@@ -878,6 +978,78 @@ class QuantumMetaLearner:
 
     async def close(self) -> None:
         await self.storage.close()
+
+    async def _check_provisional_rollback_guard(self, lesson: dict[str, Any]) -> None:
+        """Auto-revert fast-tracked champions if post-promotion live/sim PF drops below 0.90 over >= 6 trades."""
+        if not self.provisional_rollback_guards:
+            return
+        sym = str(lesson.get("symbol", ""))
+        st = str(lesson.get("style", "INTRADAY")).upper()
+        reg = str(lesson.get("regime", "LOW_VOL"))
+        gkey = f"{sym}|{st}|{reg}"
+        guard = self.provisional_rollback_guards.get(gkey)
+        if not isinstance(guard, dict) or not guard.get("active", True):
+            return
+        pnl_r = float(lesson.get("pnl_r", 0.0))
+        guard["trades"] = int(guard.get("trades", 0)) + 1
+        if pnl_r > 0:
+            guard["gross_win_r"] = round(float(guard.get("gross_win_r", 0.0)) + pnl_r, 4)
+        elif pnl_r < 0:
+            guard["gross_loss_r"] = round(float(guard.get("gross_loss_r", 0.0)) + abs(pnl_r), 4)
+        if guard["trades"] < 6:
+            return
+        gw = float(guard.get("gross_win_r", 0.0))
+        gl = float(guard.get("gross_loss_r", 0.0))
+        post_pf = (gw / gl) if gl > 1e-6 else (9.99 if gw > 0 else 0.0)
+        if post_pf >= 0.90:
+            # Passed provisional live validation -> graduate permanently
+            self.provisional_rollback_guards.pop(gkey, None)
+            return
+
+        prior_raw = guard.get("prior_profile")
+        self.provisional_rollback_guards.pop(gkey, None)
+        if prior_raw:
+            try:
+                prior_prof = PairStyleProfile.model_validate(prior_raw)
+                self.regime_profiles[(sym, st, reg)] = prior_prof
+                await self.storage.upsert_pair_profile(
+                    symbol=sym,
+                    style=st,
+                    regime=reg,
+                    version=prior_prof.version,
+                    payload=prior_prof.model_dump(),
+                    is_champion=True,
+                    status="ACTIVE",
+                )
+            except Exception:
+                self.regime_profiles.pop((sym, st, reg), None)
+                await self.storage.demote_pair_profile(sym, st, reg, status="ROLLED_BACK")
+        else:
+            self.regime_profiles.pop((sym, st, reg), None)
+            await self.storage.demote_pair_profile(sym, st, reg, status="ROLLED_BACK")
+
+        exp_id = str(guard.get("experiment_id", ""))
+        for s in self.shadow_experiments:
+            if s.get("id") == exp_id:
+                s["status"] = "REJECTED"
+                s["rejection_reason"] = f"SAFETY_ROLLBACK_PF_{post_pf:.2f}"
+                s["status_badge_tr"] = "↩️ Güvenlik Geri Alma"
+                await self.storage.upsert_shadow_experiment(s)
+                break
+        self._reconcile_brain_counters()
+        entry = await self.storage.append_audit_log(
+            brain_version=self.brain_version,
+            event_type="SAFETY_ROLLBACK_GUARD",
+            symbol=sym,
+            style=st,
+            summary_tr=(
+                f"Güvenlik Geri Alma Kalkanı ({sym} {st} [{reg}]): Hızlı terfi sonrası 6 işlemde PF {post_pf:.2f} < 0.90 "
+                "kaldığı için önceki kararlı Şampiyon profile otomatik dönüldü."
+            ),
+            metrics={"regime": reg, "post_pf": round(post_pf, 2), "trades": 6},
+        )
+        self.audit_log.insert(0, entry)
+        self.audit_log = self.audit_log[:80]
 
     def has_regime_champion(self, symbol: str, style: str, regime: str | None = None) -> bool:
         st = style.upper() if style.upper() in ("SCALP", "INTRADAY", "SWING") else "INTRADAY"
@@ -1090,8 +1262,12 @@ class QuantumMetaLearner:
             # Strict Hygiene: Forward Scorecard accepts ONLY PAPER_LIVE_FORWARD / REAL_LIVE trades
             if norm_ts in LIVE_FORWARD_SOURCES:
                 self.scorecard.record_trade(lesson_clean)
+                await self._check_provisional_rollback_guard(lesson_clean)
+            elif norm_ts == "SHADOW_LIVE":
+                await self._check_provisional_rollback_guard(lesson_clean)
 
-            self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+            self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
             self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
             fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
             self.meta_filter.load_fitted_artifact(fit_res)
@@ -1108,20 +1284,41 @@ class QuantumMetaLearner:
                 extra_payload=self._extra_state_payload(),
             )
 
-    async def evaluate_shadow_on_ticks(self, prices: dict[str, float]) -> None:
+    async def evaluate_shadow_on_ticks(self, prices: dict[str, float], now_ts: float | None = None) -> None:
         """
-        Live-Verified Gate 2: Track real virtual SL/TP trade resolution on live ticks.
-        NEVER counts raw price ticks as samples; promotes ONLY when:
-          - >= 15 live shadow trades resolved (hit SL or TP1 on live ticks)
-          - >= 6.0 hours elapsed since shadow start
-          - OOS gate strictly profitable (trades >= 20, net > 0, PF >= 1.20, net_roe > 0)
+        Market-Hours-Aware Live Shadow A/B Gate (Two-Tier Promotion + Closed-Market Pause):
+          - Pauses shadow clock & skips virtual trade mutation whenever `is_symbol_market_open(sym)` is False.
+          - Tier A (`🏆 Hızlı Terfi`): Weak incumbent + strong multi-regime OOS -> promotes after 3 shadow wins/samples.
+          - Tier B (`🏆 ŞAMPİYON OLDU`): >= 6 closed shadow trades OR >= 48 active open-market hours (with >= 4 trades)
+            when Challenger PF >= 1.25 and beats Champion by >= 10% PF or +0.50R score.
         """
-        changed = False
-        now_dt = datetime.now(timezone.utc)
+        now_sec = now_ts if now_ts is not None else time.time()
+        dirty_exps: list[dict[str, Any]] = []
+
         for exp in self.shadow_experiments:
             if exp.get("status") != "RUNNING":
                 continue
-            sym = exp["symbol"]
+            sym = str(exp["symbol"])
+
+            if not is_symbol_market_open(sym):
+                was_paused = bool(exp.get("market_paused"))
+                exp["market_paused"] = True
+                exp["status_badge_tr"] = "⏸️ Piyasa Açılışını Bekliyor"
+                exp["last_clock_ts"] = now_sec
+                if not was_paused:
+                    exp["updated_at"] = _now_iso()
+                    dirty_exps.append(exp)
+                continue
+
+            last_clk = float(exp.get("last_clock_ts") or now_sec)
+            dt_open = min(max(0.0, now_sec - last_clk), 300.0)
+            exp["active_market_seconds"] = round(float(exp.get("active_market_seconds") or 0.0) + dt_open, 1)
+            exp["last_clock_ts"] = now_sec
+            if exp.get("market_paused"):
+                exp["market_paused"] = False
+                exp["status_badge_tr"] = ""
+                dirty_exps.append(exp)
+
             px = prices.get(sym)
             if not px or px <= 0:
                 continue
@@ -1133,14 +1330,14 @@ class QuantumMetaLearner:
             # Reject immediately if experiment fails hard OOS or drawdown gate
             if not self._is_valid_shadow_metrics(exp):
                 await self._reject_shadow_experiment(exp, reason="INVALID_OOS_OR_DRAWDOWN")
-                changed = True
                 continue
 
+            exp_dirty = False
             vt = exp.get("active_virtual_trade")
             if isinstance(vt, dict) and (float(vt.get("cand_rr", 0.0)) < 1.60 or float(vt.get("champ_rr", 0.0)) < 1.60):
                 vt = None
                 exp["active_virtual_trade"] = None
-                changed = True
+                exp_dirty = True
 
             if not isinstance(vt, dict):
                 shadow_dir = str(exp.get("shadow_direction", "BUY"))
@@ -1167,7 +1364,7 @@ class QuantumMetaLearner:
                 }
                 exp["ref_price"] = px
                 exp["updated_at"] = _now_iso()
-                changed = True
+                dirty_exps.append(exp)
                 continue
 
             d = str(vt.get("direction", "BUY"))
@@ -1177,52 +1374,107 @@ class QuantumMetaLearner:
                 if (d == "BUY" and px >= float(vt["cand_tp"])) or (d == "SELL" and px <= float(vt["cand_tp"])):
                     vt["cand_closed"] = True
                     vt["cand_r"] = c_rr_val
-                    changed = True
+                    exp_dirty = True
                 elif (d == "BUY" and px <= float(vt["cand_sl"])) or (d == "SELL" and px >= float(vt["cand_sl"])):
                     vt["cand_closed"] = True
                     vt["cand_r"] = -1.0
-                    changed = True
+                    exp_dirty = True
             if not vt.get("champ_closed"):
                 if (d == "BUY" and px >= float(vt["champ_tp"])) or (d == "SELL" and px <= float(vt["champ_tp"])):
                     vt["champ_closed"] = True
                     vt["champ_r"] = b_rr_val
-                    changed = True
+                    exp_dirty = True
                 elif (d == "BUY" and px <= float(vt["champ_sl"])) or (d == "SELL" and px >= float(vt["champ_sl"])):
                     vt["champ_closed"] = True
                     vt["champ_r"] = -1.0
-                    changed = True
+                    exp_dirty = True
 
             # Only when a live virtual shadow trade has fully resolved does live_samples increment
             if vt.get("cand_closed") and vt.get("champ_closed"):
+                cand_r_res = float(vt.get("cand_r", 0.0))
+                champ_r_res = float(vt.get("champ_r", 0.0))
                 exp["live_samples"] = int(exp.get("live_samples", 0)) + 1
-                exp["challenger_live_score"] = round(float(exp.get("challenger_live_score", 0.0)) + float(vt.get("cand_r", 0.0)), 3)
-                exp["champion_live_score"] = round(float(exp.get("champion_live_score", 0.0)) + float(vt.get("champ_r", 0.0)), 3)
-                # Flip next virtual shadow setup relative to most recent momentum
+                exp["challenger_live_score"] = round(float(exp.get("challenger_live_score", 0.0)) + cand_r_res, 3)
+                exp["champion_live_score"] = round(float(exp.get("champion_live_score", 0.0)) + champ_r_res, 3)
+                if cand_r_res > 0:
+                    exp["challenger_win_r"] = round(float(exp.get("challenger_win_r", 0.0)) + cand_r_res, 3)
+                elif cand_r_res < 0:
+                    exp["challenger_loss_r"] = round(float(exp.get("challenger_loss_r", 0.0)) + abs(cand_r_res), 3)
+                if champ_r_res > 0:
+                    exp["champion_win_r"] = round(float(exp.get("champion_win_r", 0.0)) + champ_r_res, 3)
+                elif champ_r_res < 0:
+                    exp["champion_loss_r"] = round(float(exp.get("champion_loss_r", 0.0)) + abs(champ_r_res), 3)
+
                 exp["shadow_direction"] = "BUY" if px >= float(exp.get("ref_price") or px) else "SELL"
                 exp["active_virtual_trade"] = None
                 exp["ref_price"] = px
                 exp["updated_at"] = _now_iso()
-                changed = True
 
-                min_samples = max(15, int(exp.get("min_live_samples", 15)))
-                min_hours = max(6.0, float(exp.get("min_elapsed_hours", 6.0)))
+                # Check Tier A (3-trade Fast-Track for weak incumbent) first
+                _imm_fast, shadow_fast = self._fast_track_verdict(exp)
+                if shadow_fast:
+                    await self._promote_shadow_experiment(
+                        exp,
+                        promotion_tier="FAST_TRACK_SHADOW",
+                        badge_tr="🏆 Hızlı Terfi",
+                        provisional=True,
+                    )
+                    continue
+
+                # Check Tier B (Standard Shadow Gate: >= min_live_samples & elapsed_hours OR >= 48 open-market hours with >= 4 trades)
+                min_samples = max(4, int(exp.get("min_live_samples", 6)))
+                min_hours = max(0.0, float(exp.get("min_elapsed_hours", 0.5)))
                 try:
                     created_dt = datetime.fromisoformat(str(exp.get("created_at", _now_iso())).replace("Z", "+00:00"))
+                    now_dt = datetime.fromtimestamp(now_sec, tz=timezone.utc)
                     elapsed_h = max(0.0, (now_dt - created_dt).total_seconds() / 3600.0)
                 except Exception:
                     elapsed_h = 0.0
+                active_open_h = float(exp.get("active_market_seconds", 0.0)) / 3600.0
+                sample_ready = (exp["live_samples"] >= min_samples and elapsed_h >= min_hours) or (
+                    active_open_h >= 48.0 and exp["live_samples"] >= 4
+                )
                 wf_ok = bool(exp.get("wf_multi_regime_passed", True))
-                if exp["live_samples"] >= min_samples and elapsed_h >= min_hours:
-                    if wf_ok and float(exp["challenger_live_score"]) > float(exp["champion_live_score"]):
-                        await self._promote_shadow_experiment(exp)
+                if sample_ready:
+                    c_gw = float(exp.get("challenger_win_r", max(0.0, float(exp["challenger_live_score"]))))
+                    c_gl = float(exp.get("challenger_loss_r", 0.0))
+                    cand_pf = (c_gw / c_gl) if c_gl > 1e-6 else (9.99 if c_gw > 0 else 0.0)
+                    b_gw = float(exp.get("champion_win_r", max(0.0, float(exp["champion_live_score"]))))
+                    b_gl = float(exp.get("champion_loss_r", 0.0))
+                    champ_pf = (b_gw / b_gl) if b_gl > 1e-6 else (9.99 if b_gw > 0 else 0.0)
+
+                    beats_champ = (
+                        cand_pf >= 1.25
+                        and (
+                            cand_pf > champ_pf * 1.10
+                            or float(exp["challenger_live_score"]) >= float(exp["champion_live_score"]) + 0.50
+                        )
+                    )
+                    if wf_ok and beats_champ:
+                        await self._promote_shadow_experiment(
+                            exp,
+                            promotion_tier="STANDARD_SHADOW",
+                            badge_tr="🏆 ŞAMPİYON OLDU",
+                            provisional=False,
+                        )
                     else:
                         await self._reject_shadow_experiment(exp, reason="LOST_LIVE_SHADOW_AB")
+                    continue
+                exp_dirty = True
 
-        if changed:
-            for exp in self.shadow_experiments[:25]:
-                await self.storage.upsert_shadow_experiment(exp)
+            if exp_dirty and exp not in dirty_exps:
+                dirty_exps.append(exp)
 
-    async def _promote_shadow_experiment(self, exp: dict[str, Any]) -> None:
+        if dirty_exps:
+            await self.storage.upsert_shadow_experiments_batch(dirty_exps)
+
+    async def _promote_shadow_experiment(
+        self,
+        exp: dict[str, Any],
+        promotion_tier: str = "STANDARD_SHADOW",
+        badge_tr: str = "🏆 ŞAMPİYON OLDU",
+        provisional: bool = False,
+    ) -> None:
         cand_raw = exp.get("candidate_profile")
         if not cand_raw:
             await self._reject_shadow_experiment(exp, reason="MISSING_CANDIDATE_PROFILE")
@@ -1234,9 +1486,25 @@ class QuantumMetaLearner:
         if current_prof is not None and _canonical_param_hash(sym, st, current_prof) == c_hash:
             await self._reject_shadow_experiment(exp, reason="DUPLICATE_CHAMPION_PARAMS")
             return
+        exp["promotion_tier"] = promotion_tier
+        exp["status_badge_tr"] = badge_tr
+        exp["market_paused"] = False
         if not self._is_valid_shadow_metrics({**exp, "status": "PROMOTED"}):
             await self._reject_shadow_experiment(exp, reason="FAILED_PROMOTION_GATE")
             return
+
+        if provisional:
+            gkey = f"{sym}|{st}|{reg}"
+            self.provisional_rollback_guards[gkey] = {
+                "active": True,
+                "experiment_id": exp.get("id", ""),
+                "prior_profile": current_prof.model_dump() if current_prof is not None else exp.get("champion_profile"),
+                "trades": 0,
+                "gross_win_r": 0.0,
+                "gross_loss_r": 0.0,
+                "promoted_at": _now_iso(),
+            }
+
         self.brain_version += 1
         self.active_champion_id = f"champion-v{self.brain_version}"
         cand_prof = cand_prof.model_copy(update={"version": self.brain_version, "updated_at": _now_iso()})
@@ -1260,8 +1528,8 @@ class QuantumMetaLearner:
 
         reg_tr = REGIME_TR_LABELS.get(reg, reg)
         summary_tr = (
-            f"Gölge Testi Terfisi (v{self.brain_version}): {sym} {st} [{reg_tr}] adayı canlı gölgede Şampiyonu "
-            f"+%{float(exp.get('oos_profit_delta', 0.0)):.2f} OOS kâr farkıyla geçerek yeni Şampiyon oldu."
+            f"{badge_tr} (v{self.brain_version}): {sym} {st} [{reg_tr}] adayı "
+            f"+%{float(exp.get('oos_profit_delta', 0.0)):.2f} OOS kâr farkıyla yeni Şampiyon oldu."
         )
         entry = await self.storage.append_audit_log(
             brain_version=self.brain_version,
@@ -1271,6 +1539,7 @@ class QuantumMetaLearner:
             summary_tr=summary_tr,
             metrics={
                 "regime": reg,
+                "promotion_tier": promotion_tier,
                 "oos_profit_delta": exp.get("oos_profit_delta", 0.0),
                 "oos_pf_delta": exp.get("oos_pf_delta", 0.0),
             },
@@ -1326,14 +1595,27 @@ class QuantumMetaLearner:
         """Run 1 ProcessPoolExecutor Zero-GIL Bayesian TPE + Rolling Walk-Forward + Live Shadow A/B pass."""
         async with event_loop_monitor.cpu_semaphore:
             async with self._lock:
-                priority_seed = [s for s in ("XAUUSD", "XAGUSD", "GBPUSD", "AUDUSD") if s in INSTRUMENTS and not self.pruner.is_quarantined(s)]
+                crypto_open = [s for s in self.pruner.crypto_focus_set if s in INSTRUMENTS]
+                obs_rehab = [s for s in sorted(self.pruner.observation_set) if s in INSTRUMENTS and is_symbol_market_open(s)]
                 focus_first = [s for s in self.pruner.focus_set if s in INSTRUMENTS]
+                priority_seed = [s for s in ("XAUUSD", "XAGUSD", "GBPUSD", "AUDUSD", "BTC/USDT", "SOL/USDT") if s in INSTRUMENTS and not self.pruner.is_quarantined(s)]
                 non_quar = [r["symbol"] for r in self.bandit.top_rankings() if not self.pruner.is_quarantined(r["symbol"])]
-                target_syms = symbols or list(dict.fromkeys(focus_first + priority_seed + non_quar))
+                due_retest = self.pruner.due_for_quarantine_retest()
+                if symbols is not None:
+                    target_syms = list(symbols)
+                else:
+                    ordered = list(dict.fromkeys(crypto_open + obs_rehab + focus_first + priority_seed + non_quar + due_retest))
+                    # Prioritize open-market pairs first so 24/7 Crypto evolves continuously on weekends
+                    target_syms = [s for s in ordered if is_symbol_market_open(s)] + [s for s in ordered if not is_symbol_market_open(s)]
+
                 cost_cfg = asdict(real_cost_model.settings)
                 created_shadows = 0
-                for sym in target_syms[:max_pairs]:
+                evaluated_pairs = 0
+                for sym in target_syms:
+                    if evaluated_pairs >= max_pairs:
+                        break
                     await asyncio.sleep(0)
+                    mkt_open = is_symbol_market_open(sym)
                     spec = get_instrument(sym)
                     vault_col = await asyncio.to_thread(candle_vault.get_bars_columnar_sync, sym, "15m", 6000)
                     ev_style = "INTRADAY"
@@ -1346,6 +1628,7 @@ class QuantumMetaLearner:
                         bars_payload: Any = vault_col
                         last_close = float(vault_col[-1, 4])
                         prev_close = float(vault_col[-2, 4]) if len(vault_col) >= 2 else last_close
+                        bar_sig = (len(vault_col), int(vault_col[-1, 0]))
                     else:
                         ring_bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m")
                         if len(ring_bars) < 110:
@@ -1353,7 +1636,17 @@ class QuantumMetaLearner:
                         bars_payload = ring_bars
                         last_close = float(ring_bars[-1]["close"])
                         prev_close = float(ring_bars[-2]["close"]) if len(ring_bars) >= 2 else last_close
+                        bar_sig = (len(ring_bars), int(ring_bars[-1]["time"]))
                         ev_style = "SCALP"
+
+                    # Skip redundant closed-market / unchanged-bar Bayesian Optuna runs in autonomous loop
+                    sig_key = (sym, ev_style)
+                    if symbols is None and (not mkt_open) and self._last_optuna_bar_sig.get(sig_key) == bar_sig:
+                        continue
+                    self._last_optuna_bar_sig[sig_key] = bar_sig
+                    if sym in due_retest:
+                        self.pruner.quarantined_since_ts[sym] = time.time()
+                    evaluated_pairs += 1
 
                     reg = self.active_pair_regimes.get(sym, "LOW_VOL")
                     base_prof = self.get_regime_profile(sym, ev_style, reg)
@@ -1396,7 +1689,29 @@ class QuantumMetaLearner:
                     if dup_found:
                         continue
 
-                    exp = {
+                    # Enforce at most 1 active RUNNING Shadow A/B slot per (symbol, regime)
+                    existing_slot = next(
+                        (
+                            s
+                            for s in self.shadow_experiments
+                            if s.get("status") == "RUNNING" and s.get("symbol") == sym and s.get("regime") == reg
+                        ),
+                        None,
+                    )
+                    if existing_slot is not None:
+                        if int(existing_slot.get("live_samples", 0)) > 0:
+                            continue
+                        old_delta = float(existing_slot.get("oos_profit_delta", 0.0))
+                        new_delta = float(res["oos_profit_delta"])
+                        old_pf_d = float(existing_slot.get("oos_pf_delta", 0.0))
+                        new_pf_d = float(res["oos_pf_delta"])
+                        if new_delta <= old_delta and new_pf_d <= old_pf_d:
+                            continue
+                        # Replace pending 0-trade challenger in place without stacking dead rows
+                        self.shadow_experiments = [s for s in self.shadow_experiments if s.get("id") != existing_slot.get("id")]
+                        await self.storage.delete_shadow_experiments_by_ids([str(existing_slot["id"])])
+
+                    exp: dict[str, Any] = {
                         "id": uuid.uuid4().hex[:12],
                         "symbol": sym,
                         "style": ev_style,
@@ -1415,10 +1730,18 @@ class QuantumMetaLearner:
                         "champion_profile": base_prof.model_dump(),
                         "candidate_profile": res["candidate_profile"],
                         "live_samples": 0,
-                        "min_live_samples": 15,
-                        "min_elapsed_hours": 6.0,
+                        "min_live_samples": 6,
+                        "min_elapsed_hours": 0.5,
+                        "active_market_seconds": 0.0,
+                        "last_clock_ts": time.time(),
+                        "market_paused": not mkt_open,
+                        "status_badge_tr": "⏸️ Piyasa Açılışını Bekliyor" if not mkt_open else "",
                         "champion_live_score": 0.0,
                         "challenger_live_score": 0.0,
+                        "challenger_win_r": 0.0,
+                        "challenger_loss_r": 0.0,
+                        "champion_win_r": 0.0,
+                        "champion_loss_r": 0.0,
                         "shadow_direction": "BUY" if last_close >= prev_close else "SELL",
                         "ref_price": last_close,
                         "created_at": _now_iso(),
@@ -1426,8 +1749,19 @@ class QuantumMetaLearner:
                     }
                     self.shadow_experiments.insert(0, exp)
                     self.shadow_experiments = self.shadow_experiments[:40]
-                    await self.storage.upsert_shadow_experiment(exp)
                     created_shadows += 1
+
+                    imm_oos_fast, _ = self._fast_track_verdict(exp)
+                    if imm_oos_fast:
+                        await self._promote_shadow_experiment(
+                            exp,
+                            promotion_tier="FAST_TRACK_OOS",
+                            badge_tr="🏆 OOS Hızlı Terfi",
+                            provisional=True,
+                        )
+                        continue
+
+                    await self.storage.upsert_shadow_experiment(exp)
 
                     log_entry = await self.storage.append_audit_log(
                         brain_version=self.brain_version,
@@ -1436,20 +1770,24 @@ class QuantumMetaLearner:
                         style=ev_style,
                         summary_tr=(
                             f"Bayezyen Optuna OOS Doğrulama ({sym}): [{reg}] kör testte "
-                            f"+%{res['oos_profit_delta']:.2f} net kâr artışı -> Canlı Gölge A/B (15 işlem / 6s kapısı) başlatıldı."
+                            f"+%{res['oos_profit_delta']:.2f} net kâr artışı -> Canlı Gölge A/B (6 işlem kapısı) başlatıldı."
                         ),
                         metrics={"regime": reg, "oos_profit_delta": res["oos_profit_delta"], "oos_pf_delta": res["oos_pf_delta"]},
                     )
                     self.audit_log.insert(0, log_entry)
                     self.audit_log = self.audit_log[:80]
 
-                # Also advance any running shadow tests with current live prices
+                # Also advance any running shadow tests with current open-market live prices
                 from app.market.feed import market_feed
 
-                await self.evaluate_shadow_on_ticks(market_feed.latest_prices())
+                open_prices = {
+                    s: p for s, p in market_feed.latest_prices().items() if is_symbol_market_open(s)
+                }
+                await self.evaluate_shadow_on_ticks(open_prices)
                 fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
                 self.meta_filter.load_fitted_artifact(fit_res)
-                self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+                self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
                 self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
 
                 self.last_evolution_at = _now_iso()
@@ -1547,7 +1885,8 @@ class QuantumMetaLearner:
                     wf_map[sym] = row
 
                 self.wf_pair_metrics = wf_map
-                self.pruner.update(self.lessons_cache, self.wf_pair_metrics)
+                self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+                self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
                 self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
                 focus_syms = list(self.pruner.focus_set)
                 focus_rows = [wf_map[s] for s in focus_syms if s in wf_map and int(wf_map[s].get("trades", 0)) > 0]
@@ -1669,10 +2008,13 @@ class QuantumMetaLearner:
             "audit_log": self.audit_log[:30],
             "walk_forward_summary": self.walk_forward_summary,
             "pair_leaderboard": self.pruner.leaderboard(),
-            "focus_pairs": list(self.pruner.focus_set),
+            "focus_pairs": list(dict.fromkeys(list(self.pruner.focus_set) + list(self.pruner.crypto_focus_set))),
+            "crypto_focus_pairs": list(self.pruner.crypto_focus_set),
+            "observation_pairs": sorted(self.pruner.observation_set),
             "focus_feed_locked_pairs": list(self.pruner.feed_locked_focus),
             "max_focus_pairs": self.pruner.max_focus_pairs,
             "quarantined_pairs": sorted(self.pruner.quarantined_set),
+            "provisional_guards_count": len(self.provisional_rollback_guards),
             "forward_test_scorecard": self.scorecard.summary(),
             "cost_model": real_cost_model.summary(),
             "candle_vault": candle_vault.summary(),

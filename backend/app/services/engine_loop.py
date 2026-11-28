@@ -720,6 +720,25 @@ async def refresh_style_signals_cache() -> dict[str, list[SignalRecord]]:
                 _style_signal_by_id[item.id] = item
                 if item.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED" or item.id != prev.id):
                     to_persist.append(item)
+                if (
+                    isinstance(raw_entry, PairAnalysisResponse)
+                    and item.status == "QUALIFIED"
+                    and (item.can_execute or item.pair_tier == "OBSERVATION")
+                    and raw_entry.tick.status == "LIVE"
+                    and getattr(raw_entry.tick, "market_open", True)
+                ):
+                    try:
+                        from app.brain.signal_learner import signal_learner
+
+                        await signal_learner.on_qualified_signal(
+                            sig=item,
+                            tick=raw_entry.tick,
+                            live_features=(raw_entry.engine_metrics or {}).get("live_features"),
+                            persist_in_bg=False,
+                            mode="CALIBRATION" if item.pair_tier == "OBSERVATION" else "LIVE_FORWARD",
+                        )
+                    except Exception:
+                        logger.debug("refresh_style_signals_cache simulator ingest warning", exc_info=True)
 
     if to_persist:
         enqueue_signals_write(to_persist)
@@ -812,7 +831,7 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                         for a in pro_accounts
                         if a.get("is_autonomous_enabled") and str(a.get("exchange") or "").upper() != "PAPER"
                     ]
-                    is_quar = brain_service.pruner.is_quarantined(sig.symbol)
+                    is_quar = brain_service.pruner.is_autonomous_blocked(sig.symbol)
                     is_focus = brain_service.pruner.is_focus(sig.symbol)
                     parity_ok, _ = market_feed.can_autonomous_execute(sig.symbol)
 
@@ -925,12 +944,17 @@ async def background_tick_loop() -> None:
 
             ticks = market_feed.latest_ticks()
             price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED", "MARKET_CLOSED")}
+            live_open_prices = {
+                t.symbol: t.price
+                for t in ticks
+                if t.status == "LIVE" and getattr(t, "market_open", True)
+            }
             open_positions = await paper_broker.mark_to_market(price_map)
             pro_live_open = [p for p in open_positions if not is_simulated_broker_name(p.broker)]
-            if price_map:
-                await signal_learner.on_ticks(price_map)
-            if cycle % 5 == 0 and price_map:
-                await brain_service.evaluate_shadow_on_ticks(price_map)
+            if live_open_prices:
+                await signal_learner.on_ticks(live_open_prices)
+            if cycle % 5 == 0:
+                await brain_service.evaluate_shadow_on_ticks(live_open_prices)
             if signal_learner.dirty_ws or (cycle % 5 == 0 and signal_learner._open_by_key):
                 signal_learner.dirty_ws = False
                 if ws_hub.clients:

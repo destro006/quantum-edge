@@ -248,6 +248,8 @@ def generate_performance_report_text() -> str:
             tier_str = "ODAK ADAYI (VERİ KİLİTLİ)"
         elif sym in focus_pairs or lb_tier == "FOCUS":
             tier_str = "ODAK (VERİ KİLİTLİ)" if feed_locked else "ODAK PARİTE"
+        elif lb_tier == "OBSERVATION":
+            tier_str = "GÖZLEM & KALİBRASYON"
         elif sym in quarantined_pairs or lb_tier == "QUARANTINED":
             tier_str = "KARANTİNA"
         elif lb_tier == "UNVERIFIED":

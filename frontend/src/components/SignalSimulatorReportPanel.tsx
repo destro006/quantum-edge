@@ -34,6 +34,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
   const ve = rep?.virtual_equity;
   const latestReview = rep?.ai_reviews?.[0];
   const activeCalibs = (rep?.active_calibrations ?? []).filter((c) => Math.abs(c.delta_score) >= 0.1);
+  const activeRulesCount = k?.active_rules_count ?? activeCalibs.length;
 
   if (compact) {
     return (
@@ -80,7 +81,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
           <div className="p-2 rounded-lg bg-canvas border border-hairline">
             <div className="text-[10px] text-muted font-sans">{isTr ? "Aktif Kalibrasyon" : "Active Calib"}</div>
             <div className="text-sm font-bold text-long">
-              {activeCalibs.length} {isTr ? "kural" : "rules"}
+              {activeRulesCount} {isTr ? "kural" : "rules"}
             </div>
           </div>
         </div>
@@ -139,7 +140,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
           <div className="text-[10px] text-muted font-sans">{isTr ? "Sanal Portföy" : "Virtual Equity"}</div>
           <div className="text-sm font-bold text-ink">
-            ${(ve?.current_equity ?? 100000).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+            ${(ve?.current_equity ?? 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
           <div className={`text-[10px] ${pnlTone(k?.net_pnl_pct ?? 0)}`}>
             {(k?.net_pnl_pct ?? 0) >= 0 ? "+" : ""}%{(k?.net_pnl_pct ?? 0).toFixed(2)}
@@ -337,7 +338,11 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
                 const label =
                   c.scope_type === "SYMBOL_STYLE"
                     ? `${c.symbol} · ${c.style}`
-                    : `${c.engine_key} · ${c.style} · ${c.regime}`;
+                    : c.scope_type === "DEAD_HOUR_BLOCK"
+                      ? `⏰ ${c.symbol} · ${c.style}`
+                      : c.scope_type === "ADAPTIVE_MFE_LOCK"
+                        ? `🛡️ ${c.symbol} · MFE Kalkanı`
+                        : `${c.engine_key} · ${c.style} · ${c.regime}`;
                 return (
                   <div key={c.calib_key} className="p-3 rounded-xl bg-canvas border border-hairline space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2 font-mono">

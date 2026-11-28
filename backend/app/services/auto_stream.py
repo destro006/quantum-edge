@@ -353,9 +353,14 @@ class AutoStreamEngine:
                 if persist_all or (sig.status == "QUALIFIED" and (prev is None or prev.status != "QUALIFIED" or self.active_signals[key].id != prev.id)):
                     to_persist.append(self.active_signals[key])
 
-                # Always-On Approved Signal Simulator (strictly zero-risk simulation, runs even when Broker Auto-Trade is OFF)
+                # Always-On Approved Signal Simulator (strictly zero-risk simulation, runs for LIVE_FORWARD + OBSERVATION CALIBRATION)
                 active_sig = self.active_signals[key]
-                if active_sig.status == "QUALIFIED" and active_sig.can_execute and item.tick.status == "LIVE":
+                if (
+                    active_sig.status == "QUALIFIED"
+                    and (active_sig.can_execute or active_sig.pair_tier == "OBSERVATION")
+                    and item.tick.status == "LIVE"
+                    and getattr(item.tick, "market_open", True)
+                ):
                     try:
                         from app.brain.signal_learner import signal_learner
 
@@ -364,7 +369,8 @@ class AutoStreamEngine:
                             tick=item.tick,
                             live_features=(item.engine_metrics or {}).get("live_features"),
                             now_ts=now,
-                            persist_in_bg=True,
+                            persist_in_bg=False,
+                            mode="CALIBRATION" if active_sig.pair_tier == "OBSERVATION" else "LIVE_FORWARD",
                         )
                     except Exception:
                         logger.exception("SignalSimulatorService auto-entry failed for %s:%s", sym, st)
@@ -401,7 +407,7 @@ class AutoStreamEngine:
 
                             if enabled_accounts and live_orders_enabled() and active_sig.direction in ("BUY", "SELL"):
                                 open_pos_all = await paper_broker.list_positions("OPEN", scope="PRO")
-                                is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
+                                is_quar = brain_service.pruner.is_autonomous_blocked(active_sig.symbol)
                                 is_focus = brain_service.pruner.is_focus(active_sig.symbol)
                                 parity_ok, _ = market_feed.can_autonomous_execute(active_sig.symbol)
                                 if (not is_quar) and parity_ok:

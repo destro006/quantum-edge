@@ -835,6 +835,10 @@ export interface ShadowExperiment {
   champion_version: number;
   challenger_version: number;
   status: "RUNNING" | "PROMOTED" | "REJECTED";
+  promotion_tier?: string;
+  status_badge_tr?: string;
+  market_paused?: boolean;
+  active_market_seconds?: number;
   oos_profit_delta: number;
   oos_pf_delta: number;
   live_samples: number;
@@ -882,8 +886,11 @@ export interface ForwardTestScorecard {
   open_trades?: number;
   total_trades: number;
   target_trades: number;
+  scratches_saved?: number;
   win_rate_pct: number;
   avg_rr: number;
+  net_r?: number;
+  expectancy_r?: number;
   net_profit_factor: number;
   gross_profit_factor: number;
   max_drawdown_pct: number;
@@ -909,8 +916,10 @@ export interface PairLeaderboardItem {
   stop_hunt_pct: number;
   consec_losses: number;
   quarantined: boolean;
+  observation?: boolean;
+  weekend_crypto_focus?: boolean;
   score: number;
-  tier: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "QUARANTINED" | "UNVERIFIED";
+  tier: "FOCUS" | "FOCUS_FEED_LOCKED" | "ACTIVE" | "OBSERVATION" | "QUARANTINED" | "UNVERIFIED";
   tier_label_tr: string;
   feed_locked?: boolean;
 }
@@ -976,9 +985,12 @@ export interface BrainStateResponse {
   walk_forward_summary?: WalkForwardSummary;
   pair_leaderboard?: PairLeaderboardItem[];
   focus_pairs?: string[];
+  crypto_focus_pairs?: string[];
+  observation_pairs?: string[];
   focus_feed_locked_pairs?: string[];
   max_focus_pairs?: number;
   quarantined_pairs?: string[];
+  provisional_guards_count?: number;
   forward_test_scorecard?: ForwardTestScorecard;
   cost_model?: {
     settings: {
@@ -1064,6 +1076,7 @@ export interface SignalSimKpis {
   total_cost_usd: number;
   evolution_triggers?: number;
   next_review_in?: number;
+  active_rules_count?: number;
 }
 
 export interface SignalSimGroupRow extends SignalSimKpis {
@@ -1078,7 +1091,7 @@ export interface SignalSimGroupRow extends SignalSimKpis {
 
 export interface SignalSimCalibration {
   calib_key: string;
-  scope_type: "ENGINE_STYLE_REGIME" | "SYMBOL_STYLE";
+  scope_type: "ENGINE_STYLE_REGIME" | "SYMBOL_STYLE" | "DEAD_HOUR_BLOCK" | "ADAPTIVE_MFE_LOCK" | string;
   engine_key: string;
   symbol: string;
   style: string;
