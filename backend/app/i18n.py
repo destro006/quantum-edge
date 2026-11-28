@@ -264,10 +264,41 @@ def localize_sim_state(state: dict[str, Any], locale: str = "tr") -> dict[str, A
         for chk in sc.get("checks", []):
             chk["label"] = _CHECK_TR.get(chk.get("label", ""), chk.get("label", ""))
 
+    nm = state.get("news_meter")
+    if isinstance(nm, dict):
+        src_nm = str(nm.get("source") or "")
+        if "No positions or elite pairs yet" in src_nm:
+            nm["source"] = "Canlı 𝕏 & Makro Akışı · Açık piyasa pariteleri izleniyor"
+        elif "open simulated position" in src_nm:
+            nm["source"] = re.sub(r"(\d+) open simulated position\(s\)", r"\1 açık simülasyon pozisyonu izleniyor", src_nm)
+        elif "elite pair" in src_nm:
+            nm["source"] = re.sub(r"(\d+) elite pair\(s\) on watch", r"\1 kilitli elit parite izleniyor", src_nm)
+
+    for ev in state.get("events", []):
+        if isinstance(ev, dict) and ev.get("message"):
+            msg = str(ev["message"])
+            msg = msg.replace("$100,000 simulated capital", "$100.00 sanal sermayeyle")
+            msg = msg.replace("72H autonomous trial started on", "72 saatlik otonom deneme başlatıldı:")
+            msg = msg.replace("72H autonomous trial resumed", "72 saatlik otonom deneme kaldığı yerden devam ediyor")
+            msg = msg.replace(
+                "Trial paused — clock and new entries stopped; open positions stay protected",
+                "Deneme duraklatıldı — sayaç ve yeni girişler durdu; açık pozisyon korumaları aktif",
+            )
+            ev["message"] = _translate_text_tr(msg)
+
     for opp in state.get("opportunities", []):
         if "ai_catalyst" in opp:
             opp["ai_catalyst"] = _translate_text_tr(opp["ai_catalyst"])
+        if "news_headline" in opp:
+            opp["news_headline"] = _translate_text_tr(opp["news_headline"])
     for ep in state.get("elite_pairs", []):
         if "trend_lock_label" in ep:
             ep["trend_lock_label"] = _translate_text_tr(ep["trend_lock_label"])
+        if ep.get("reasons_tr"):
+            ep["reasons"] = list(ep["reasons_tr"])
+    for sp in state.get("standby_pairs", []):
+        if "trend_lock_label" in sp:
+            sp["trend_lock_label"] = _translate_text_tr(sp["trend_lock_label"])
+        if sp.get("reasons_tr"):
+            sp["reasons"] = list(sp["reasons_tr"])
     return state

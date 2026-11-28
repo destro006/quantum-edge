@@ -415,17 +415,9 @@ class SignalSelfLearningEngine:
             }
         return out
 
-    async def synthesize_calibration_rules(self, lessons: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """
-        CalibrationRuleEngine: Mine replay + live/simulated lessons to synthesize active guard rules:
-          1. DEAD_HOUR_BLOCK: (symbol, utc_hour) with >= 8 samples, WR < 32%, expectancy_r < -0.10
-          2. CONFLUENCE_SHIFT: (symbol, style) threshold shift (-6.0..-2.5p penalty or +2.0p boost)
-          3. ADAPTIVE_MFE_LOCK: Asset-class profit-giveback shield (+0.50R tighten / +0.78R BE lock)
-        """
-        from app.brain.meta_learner import brain_service
+    def _mine_calibration_rules_sync(self, src_lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
         from app.market.instruments import INSTRUMENTS
 
-        src_lessons = lessons if lessons is not None else brain_service.lessons_cache
         if len(src_lessons) < 15 and len(self._closed_trades) < 5:
             return []
 
@@ -567,7 +559,21 @@ class SignalSelfLearningEngine:
                         "updated_at": now_iso,
                     }
                 )
+        return synthesized
 
+    async def synthesize_calibration_rules(self, lessons: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """
+        CalibrationRuleEngine: Mine replay + live/simulated lessons to synthesize active guard rules:
+          1. DEAD_HOUR_BLOCK: (symbol, utc_hour) with >= 8 samples, WR < 32%, expectancy_r < -0.10
+          2. CONFLUENCE_SHIFT: (symbol, style) threshold shift (-6.0..-2.5p penalty or +2.0p boost)
+          3. ADAPTIVE_MFE_LOCK: Asset-class profit-giveback shield (+0.50R tighten / +0.78R BE lock)
+        """
+        from app.brain.meta_learner import brain_service
+
+        src_lessons = lessons if lessons is not None else brain_service.lessons_cache
+        synthesized = self._mine_calibration_rules_sync(src_lessons)
+        if not synthesized and len(src_lessons) < 15 and len(self._closed_trades) < 5:
+            return []
         self._calibration_rules = {r["rule_id"]: r for r in synthesized}
         if brain_service.storage._pool is not None or bool(brain_service.storage._sqlite_path):
             await brain_service.storage.replace_calibration_rules(synthesized)
@@ -1363,7 +1369,76 @@ class SignalSelfLearningEngine:
             "total_cost_usd": cost_usd,
         }
 
+    @staticmethod
+    def _format_brain_lesson_tr(lsn: dict[str, Any]) -> dict[str, Any]:
+        sym = str(lsn.get("symbol") or "—")
+        st = str(lsn.get("style") or "INTRADAY").upper()
+        reg = str(lsn.get("regime") or "LOW_VOL")
+        direction = str(lsn.get("direction") or "BUY")
+        side_tr = "AL" if direction == "BUY" else "SAT"
+        pnl_r = round(float(lsn.get("pnl_r") or 0.0), 2)
+        mfe_r = round(float(lsn.get("mfe_r") or 0.0), 2)
+        mae_r = round(float(lsn.get("mae_r") or 0.0), 2)
+        chop = round(float(lsn.get("chop") or 48.0), 1)
+        adx = round(float(lsn.get("adx") or 22.0), 1)
+        utc_h = int(lsn.get("utc_hour", 12)) % 24
+        raw_path = str(lsn.get("pathology") or "")
+        code = raw_path if raw_path in PATHOLOGY_LABELS_TR else classify_trade_pathology(
+            pnl_r=pnl_r,
+            mfe_r=mfe_r,
+            chop=chop,
+            relative_vol=float(lsn.get("relative_vol", 1.0)),
+        )
+        label_tr = PATHOLOGY_LABELS_TR.get(code, code)
+
+        if code == "CLEAN_TREND_CAPTURE":
+            insight_tr = (
+                f"{sym} ({STYLE_LABELS_TR.get(st, st)}) {side_tr} işlemi ADX {adx:.0f} / CHOP {chop:.0f} rejiminde "
+                f"+{mfe_r:.2f}R MFE üretip {pnl_r:+.2f}R net kârla kapandı."
+            )
+            fix_tr = "Yüksek beklenti deseni onaylandı; Confluence ve ML ağırlığı pozitif pekiştirildi."
+        elif code == "REVERSED_FROM_PROFIT":
+            insight_tr = (
+                f"{sym} {side_tr} işlemi +{mfe_r:.2f}R kâra ulaştıktan sonra ivme kaybıyla dönüp {pnl_r:+.2f}R kapandı."
+            )
+            fix_tr = "Adaptif MFE Kalkanı (+0.50R stop daraltma / +0.78R başa baş kilidi) devreye alındı."
+        elif code == "FALSE_BREAKOUT_CHOP":
+            insight_tr = (
+                f"{sym} {utc_h:02d}:00 UTC seansında CHOP {chop:.0f} yatay testerede sahte kırılıma yakalandı ({pnl_r:+.2f}R, MFE +{mfe_r:.2f}R)."
+            )
+            fix_tr = "Yatay/ölü seans Confluence eşiği yükseltildi; düşük hacimli kırılımlara negatif kalibrasyon uygulandı."
+        else:
+            insight_tr = (
+                f"{sym} ({STYLE_LABELS_TR.get(st, st)}) {side_tr} kurulumu ters yönlü akışla standart risk stopuna ulaştı ({pnl_r:+.2f}R, MAE -{mae_r:.2f}R)."
+            )
+            fix_tr = "13 öznitelikli ML modeli ve parite ATR stop profili bu örneklemle güncellendi."
+
+        return {
+            "id": str(lsn.get("id") or f"lsn-{sym}-{st}-{utc_h}"),
+            "symbol": sym,
+            "style": st,
+            "style_label_tr": STYLE_LABELS_TR.get(st, st),
+            "regime": reg,
+            "direction": direction,
+            "pnl_r": pnl_r,
+            "mfe_r": mfe_r,
+            "mae_r": mae_r,
+            "adx": adx,
+            "chop": chop,
+            "utc_hour": utc_h,
+            "pathology": code,
+            "pathology_label_tr": label_tr,
+            "lesson_tr": insight_tr,
+            "applied_fix_tr": fix_tr,
+            "source": str(lsn.get("trade_source") or lsn.get("source") or "BRAIN_V8"),
+            "created_at": str(lsn.get("created_at") or _now_iso()),
+        }
+
     def build_report(self) -> dict[str, Any]:
+        from app.brain.meta_learner import brain_service
+        from app.market.instruments import INSTRUMENTS
+
+        now_ts = time.time()
         open_list = sorted(
             [dict(v) for v in self._open_by_key.values()],
             key=lambda x: float(x.get("opened_ts") or 0.0),
@@ -1374,34 +1449,103 @@ class SignalSelfLearningEngine:
         kpis["evolution_triggers"] = self.evolution_triggers_count
         kpis["next_review_in"] = AI_REVIEW_EVERY_N - (len(closed_list) % AI_REVIEW_EVERY_N)
 
-        # Breakdown by Pair
-        all_syms = sorted({str(x["symbol"]) for x in open_list} | {str(x["symbol"]) for x in closed_list})
+        # Ensure calibration rules are populated in memory if Brain v8 already has lessons
+        lessons_src = list(getattr(brain_service, "lessons_cache", []) or [])
+        if not self._calibration_rules and len(lessons_src) >= 15:
+            mined = self._mine_calibration_rules_sync(lessons_src)
+            if mined:
+                self._calibration_rules = {r["rule_id"]: r for r in mined}
+
+        lessons_by_sym: dict[str, list[dict[str, Any]]] = {}
+        lessons_by_style: dict[str, list[dict[str, Any]]] = {}
+        for lsn in lessons_src:
+            ls_sym = str(lsn.get("symbol") or "")
+            ls_st = str(lsn.get("style") or "INTRADAY").upper()
+            if ls_sym:
+                lessons_by_sym.setdefault(ls_sym, []).append(lsn)
+            lessons_by_style.setdefault(ls_st, []).append(lsn)
+
+        wf_map: dict[str, Any] = getattr(brain_service, "wf_pair_metrics", {}) or {}
+        TIER_LABELS_TR = {"ACTIVE": "🟢 Odak", "OBSERVATION": "🟡 İzleme", "QUARANTINE": "🔴 Karantina"}
+
+        def _lesson_baseline(rows: list[dict[str, Any]]) -> tuple[int, float, float, float]:
+            if not rows:
+                return 0, 0.0, 0.0, 0.0
+            rs = [float(x.get("pnl_r") or 0.0) for x in rows]
+            cnt_b = len(rs)
+            wins_b = sum(1 for r in rs if r > 0)
+            wr_b = round((wins_b / cnt_b) * 100.0, 1)
+            gw_b = sum(r for r in rs if r > 0)
+            gl_b = abs(sum(r for r in rs if r < 0))
+            pf_b = round(gw_b / gl_b, 2) if gl_b > 1e-6 else (9.99 if gw_b > 0 else 0.0)
+            return cnt_b, wr_b, pf_b, round(sum(rs), 2)
+
+        # Breakdown by ALL 17 Canonical Pairs (Live Sim + Brain v8 Empirical Baseline)
         by_pair: list[dict[str, Any]] = []
-        for sym in all_syms:
-            spec = get_instrument(sym)
+        for sym, spec in INSTRUMENTS.items():
             p_closed = [x for x in closed_list if x["symbol"] == sym]
             p_open = [x for x in open_list if x["symbol"] == sym]
             m = self._group_metrics(p_closed, p_open)
+            has_live = (m["open_count"] + m["closed_count"]) > 0
+
+            wf_entry = wf_map.get(sym)
+            ls_cnt, ls_wr, ls_pf, ls_net_r = _lesson_baseline(lessons_by_sym.get(sym, []))
+            if isinstance(wf_entry, dict) and int(wf_entry.get("oos_trades", wf_entry.get("trades", 0)) or 0) > 0:
+                wfo_trades = int(wf_entry.get("oos_trades", wf_entry.get("trades", ls_cnt)) or ls_cnt)
+                wfo_wr = round(float(wf_entry.get("win_rate_pct", ls_wr) or ls_wr), 1)
+                wfo_pf = round(float(wf_entry.get("profit_factor", ls_pf) or ls_pf), 2)
+                wfo_net_r = round(float(wf_entry.get("net_r", ls_net_r) or ls_net_r), 2)
+            else:
+                wfo_trades, wfo_wr, wfo_pf, wfo_net_r = ls_cnt, ls_wr, ls_pf, ls_net_r
+
+            try:
+                tier = brain_service.pruner.get_tier(sym)
+            except Exception:
+                tier = "OBSERVATION"
+
             by_pair.append(
                 {
                     "symbol": sym,
                     "display_name": spec.display_name,
                     "asset_class": spec.asset_class,
+                    "has_live_sim": has_live,
+                    "tier": tier,
+                    "tier_label_tr": TIER_LABELS_TR.get(tier, "🟡 İzleme"),
+                    "wfo_trades": wfo_trades,
+                    "wfo_win_rate_pct": wfo_wr,
+                    "wfo_profit_factor": wfo_pf,
+                    "wfo_net_r": wfo_net_r,
                     **m,
                 }
             )
-        by_pair.sort(key=lambda r: (r["net_pnl_usd"], r["closed_count"]), reverse=True)
+        tier_rank = {"ACTIVE": 2, "OBSERVATION": 1, "QUARANTINE": 0}
+        by_pair.sort(
+            key=lambda r: (
+                1 if r["has_live_sim"] else 0,
+                r["open_count"],
+                r["net_pnl_usd"],
+                tier_rank.get(str(r.get("tier")), 1),
+                r["wfo_profit_factor"],
+            ),
+            reverse=True,
+        )
 
-        # Breakdown by Style (always include SCALP, INTRADAY, SWING)
+        # Breakdown by Style (always include SCALP, INTRADAY, SWING + Brain v8 baseline)
         by_style: list[dict[str, Any]] = []
         for st in ("SCALP", "INTRADAY", "SWING"):
             s_closed = [x for x in closed_list if str(x.get("style")).upper() == st]
             s_open = [x for x in open_list if str(x.get("style")).upper() == st]
             m = self._group_metrics(s_closed, s_open)
+            b_cnt, b_wr, b_pf, b_net_r = _lesson_baseline(lessons_by_style.get(st, []))
             by_style.append(
                 {
                     "style": st,
                     "style_label_tr": STYLE_LABELS_TR.get(st, st),
+                    "has_live_sim": (m["open_count"] + m["closed_count"]) > 0,
+                    "baseline_trades": b_cnt,
+                    "baseline_win_rate_pct": b_wr,
+                    "baseline_profit_factor": b_pf,
+                    "baseline_net_r": b_net_r,
                     **m,
                 }
             )
@@ -1433,18 +1577,35 @@ class SignalSelfLearningEngine:
             by_engine.append({"engine_key": ek, "pattern_name": pat, "style": st, **m})
         by_engine.sort(key=lambda r: (r["closed_count"], r["net_r"]), reverse=True)
 
-        # Pathology Breakdown
+        # Pathology Breakdown (live closed if present, else Brain v8 lesson pathologies)
+        pathology_src = closed_list if closed_list else lessons_src
         pathology_breakdown: list[dict[str, Any]] = []
         for code, label_tr in PATHOLOGY_LABELS_TR.items():
-            subset = [x for x in closed_list if str(x.get("pathology") or "") == code]
-            if not subset and closed_list:
+            subset = [
+                x
+                for x in pathology_src
+                if (
+                    str(x.get("pathology") or "") == code
+                    or (
+                        not x.get("pathology")
+                        and classify_trade_pathology(
+                            float(x.get("pnl_r") or 0.0),
+                            float(x.get("mfe_r") or 0.0),
+                            float(x.get("chop") or 48.0),
+                            float(x.get("relative_vol") or 1.0),
+                        )
+                        == code
+                    )
+                )
+            ]
+            if not subset and pathology_src:
                 continue
             pathology_breakdown.append(
                 {
                     "pathology": code,
                     "label_tr": label_tr,
                     "count": len(subset),
-                    "share_pct": round((len(subset) / len(closed_list)) * 100.0, 1) if closed_list else 0.0,
+                    "share_pct": round((len(subset) / len(pathology_src)) * 100.0, 1) if pathology_src else 0.0,
                     "net_r": round(sum(float(x.get("pnl_r") or 0.0) for x in subset), 2),
                 }
             )
@@ -1518,14 +1679,49 @@ class SignalSelfLearningEngine:
                 }
             )
 
+        # Structured Turkish AI lessons directly from Brain v8 memory
+        sorted_lessons = sorted(
+            lessons_src,
+            key=lambda x: str(x.get("created_at") or ""),
+            reverse=True,
+        )
+        ai_lessons_out = [self._format_brain_lesson_tr(lsn) for lsn in sorted_lessons[:30]]
+        total_lessons_count = max(
+            int(getattr(brain_service, "total_lessons", 0) or 0),
+            len(lessons_src),
+            len(closed_list),
+        )
+        kpis["total_lessons_count"] = total_lessons_count
+
+        # Build $100-normalized live equity curve for Oto-Sinyal ($100) mode
+        eq_curve: list[dict[str, Any]] = []
+        chron_closed = sorted(
+            closed_list,
+            key=lambda x: float(x.get("closed_ts") or x.get("opened_ts") or 0.0),
+        )
+        first_ts = (
+            int(float(chron_closed[0].get("opened_ts") or chron_closed[0].get("closed_ts") or (now_ts - 60))) - 60
+            if chron_closed
+            else int(now_ts) - 60
+        )
+        running_eq = VIRTUAL_STARTING_EQUITY
+        eq_curve.append({"t": first_ts, "equity": round(running_eq, 2)})
+        for c_tr in chron_closed:
+            running_eq += float(c_tr.get("realized_pnl") or 0.0)
+            c_ts = int(float(c_tr.get("closed_ts") or c_tr.get("opened_ts") or now_ts))
+            eq_curve.append({"t": max(first_ts + 1, c_ts), "equity": round(max(1.0, running_eq), 2)})
+        current_eq = round(max(1.0, VIRTUAL_STARTING_EQUITY + kpis["net_pnl_usd"]), 2)
+        eq_curve.append({"t": max(eq_curve[-1]["t"] + 1, int(now_ts)), "equity": current_eq})
+
         return {
             "updated_at": _now_iso(),
             "virtual_equity": {
                 "starting_equity": VIRTUAL_STARTING_EQUITY,
-                "current_equity": round(VIRTUAL_STARTING_EQUITY + kpis["net_pnl_usd"], 2),
+                "current_equity": current_eq,
                 "realized_pnl_usd": kpis["realized_pnl_usd"],
                 "unrealized_pnl_usd": kpis["unrealized_pnl_usd"],
             },
+            "equity_curve": eq_curve[-600:],
             "kpis": kpis,
             "by_pair": by_pair,
             "by_style": by_style,
@@ -1536,6 +1732,8 @@ class SignalSelfLearningEngine:
             "open_trades": open_list,
             "recent_closed": recent_closed_out,
             "ai_reviews": reviews_out,
+            "ai_lessons": ai_lessons_out,
+            "total_lessons_count": total_lessons_count,
         }
 
 

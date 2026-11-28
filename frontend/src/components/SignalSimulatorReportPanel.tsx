@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrainCircuit, RefreshCw, ShieldCheck, Sliders, Sparkles, Target, TrendingUp } from "lucide-react";
+import { BrainCircuit, RefreshCw, ShieldCheck, Sparkles, Target } from "lucide-react";
 import { formatShortDirection } from "@/lib/i18n";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -33,6 +33,8 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
   const k = rep?.kpis;
   const ve = rep?.virtual_equity;
   const latestReview = rep?.ai_reviews?.[0];
+  const aiLessons = rep?.ai_lessons ?? [];
+  const totalLessonsBadge = rep?.total_lessons_count ?? k?.total_lessons_count ?? (rep?.ai_reviews.length ?? 0) + aiLessons.length;
   const activeCalibs = (rep?.active_calibrations ?? []).filter((c) => Math.abs(c.delta_score) >= 0.1);
   const activeRulesCount = k?.active_rules_count ?? activeCalibs.length;
 
@@ -75,14 +77,14 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             </div>
           </div>
           <div className="p-2 rounded-lg bg-canvas border border-hairline">
-            <div className="text-[10px] text-muted font-sans">{isTr ? "Komisyon Sonrası PF" : "Post-Fee PF"}</div>
-            <div className="text-sm font-bold text-gold">{(k?.profit_factor ?? 0).toFixed(2)}</div>
-          </div>
-          <div className="p-2 rounded-lg bg-canvas border border-hairline">
             <div className="text-[10px] text-muted font-sans">{isTr ? "Aktif Kalibrasyon" : "Active Calib"}</div>
             <div className="text-sm font-bold text-long">
               {activeRulesCount} {isTr ? "kural" : "rules"}
             </div>
+          </div>
+          <div className="p-2 rounded-lg bg-canvas border border-hairline">
+            <div className="text-[10px] text-muted font-sans">{isTr ? "Brain v8 Dersleri" : "Brain Lessons"}</div>
+            <div className="text-sm font-bold text-gold">{totalLessonsBadge}</div>
           </div>
         </div>
 
@@ -110,18 +112,18 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             <Target className="w-4 h-4 text-gold shrink-0" />
             <h2 className="text-sm sm:text-base font-semibold text-ink">
               {isTr
-                ? "🎯 Onaylı Sinyal Simülatörü & AI Öğrenme Raporu"
-                : "🎯 Approved Signal Simulator & AI Learning Report"}
+                ? "🎯 Onaylı Sinyal Simülatörü & Brain v8 Öğrenme Raporu"
+                : "🎯 Approved Signal Simulator & Brain v8 Learning Report"}
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono text-long inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3" />
-              <span>{isTr ? "7/24 Otomatik · Gerçek Borsadan %100 İzole" : "24/7 Zero-Risk Isolated"}</span>
+              <span>{isTr ? "7/24 Otomatik · Brain v8 Senkron · %100 İzole" : "24/7 Zero-Risk Isolated"}</span>
             </span>
           </div>
           <p className="text-[11px] text-muted">
             {isTr
-              ? "Borsa oto-işlem kapalı olsa bile her ONAYLI (QUALIFIED) sinyali gerçek komisyon/spread, %35 TP1 (+0.25R BE), %35 TP2 ve 2.2x ATR Chandelier iz süren stopla simüle eder; her kapanışta AI Beynini ve Confluence puanlarını kalibre eder."
-              : "Auto-simulates every QUALIFIED signal with real spread/fees, 35% TP1 (+0.25R BE), 35% TP2, and 2.2x ATR Chandelier trailing, feeding closed lessons into AI calibration."}
+              ? "Her ONAYLI (QUALIFIED) sinyali $100 sanal portföyde (1R = $1.00) gerçek spread/komisyon, %35 TP1 (+0.25R BE), %35 TP2 ve 2.2x ATR iz süren stopla simüle eder; Brain v8 hafızasıyla birleşik çalışır."
+              : "Auto-simulates every QUALIFIED signal on a $100 normalized portfolio, unified with Brain v8 calibration & lessons."}
           </p>
         </div>
 
@@ -138,7 +140,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
       {/* KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs font-mono tabular-nums">
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
-          <div className="text-[10px] text-muted font-sans">{isTr ? "Sanal Portföy" : "Virtual Equity"}</div>
+          <div className="text-[10px] text-muted font-sans">{isTr ? "Sanal Portföy ($100 Baz)" : "Virtual Equity"}</div>
           <div className="text-sm font-bold text-ink">
             ${(ve?.current_equity ?? 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
@@ -148,7 +150,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
-          <div className="text-[10px] text-muted font-sans">{isTr ? "Net Kâr / Zarar" : "Net PnL"}</div>
+          <div className="text-[10px] text-muted font-sans">{isTr ? "Canlı Sim Net K/Z" : "Net PnL"}</div>
           <div className={`text-sm font-bold ${pnlTone(k?.net_pnl_usd ?? 0)}`}>
             {(k?.net_pnl_usd ?? 0) >= 0 ? "+" : ""}${(k?.net_pnl_usd ?? 0).toFixed(2)}
           </div>
@@ -169,19 +171,17 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
-          <div className="text-[10px] text-muted font-sans">{isTr ? "Net Kâr Faktörü" : "Post-Fee PF"}</div>
-          <div className={`text-sm font-bold ${(k?.profit_factor ?? 0) >= 1.2 ? "text-long" : "text-gold"}`}>
-            {(k?.profit_factor ?? 0).toFixed(2)}
+          <div className="text-[10px] text-muted font-sans">{isTr ? "Aktif Kalibrasyon" : "Active Rules"}</div>
+          <div className="text-sm font-bold text-long">
+            {activeRulesCount} {isTr ? "kural" : "rules"}
           </div>
-          <div className="text-[10px] text-muted">
-            +{k?.avg_win_r?.toFixed(2) ?? "0.00"}R / {k?.avg_loss_r?.toFixed(2) ?? "0.00"}R
-          </div>
+          <div className="text-[10px] text-muted">Confluence + MFE Kalkanı</div>
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
-          <div className="text-[10px] text-muted font-sans">{isTr ? "Ort. MFE / MAE" : "Avg MFE / MAE"}</div>
-          <div className="text-sm font-bold text-long">+{(k?.avg_mfe_r ?? 0).toFixed(2)}R</div>
-          <div className="text-[10px] text-short">-{(k?.avg_mae_r ?? 0).toFixed(2)}R ters sapma</div>
+          <div className="text-[10px] text-muted font-sans">{isTr ? "Brain v8 Hafızası" : "Brain Lessons"}</div>
+          <div className="text-sm font-bold text-gold">{totalLessonsBadge} ders</div>
+          <div className="text-[10px] text-muted">17 parite · 3 stil</div>
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
@@ -201,7 +201,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             <span className="font-semibold text-gold">
               {latestReview
                 ? `Son Türkçe AI Kök-Neden & Kural Ayarı (#${latestReview.closed_milestone} · ${latestReview.provider})`
-                : "AI Öz-Öğrenme Kök-Neden Analizi (Her 5 Kapanan Sinyalde Otomatik)"}
+                : `Brain v8 Öz-Öğrenme Aktif (${totalLessonsBadge} Kayıtlı İşlem Dersi · ${activeRulesCount} Aktif Kural)`}
             </span>
             {latestReview?.dominant_pathology_tr && (
               <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${pathologyTone(latestReview.dominant_pathology)}`}>
@@ -212,7 +212,9 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
           <p className="text-muted leading-relaxed">
             {latestReview
               ? latestReview.review_tr
-              : "Onaylı sinyaller canlı akışta açılıp kapandıkça 13 ML özniteliği, MFE/MAE sapması ve patoloji sınıfı kaydedilir; her 5 kapanışta kök-neden teşhisi üretilip Bayezyen evrim tetiklenir."}
+              : aiLessons[0]
+                ? `${aiLessons[0].lesson_tr} — ${aiLessons[0].applied_fix_tr}`
+                : "Onaylı sinyaller canlı akışta açılıp kapandıkça 13 ML özniteliği, MFE/MAE sapması ve patoloji sınıfı kaydedilir; her 5 kapanışta kök-neden teşhisi üretilip Bayezyen evrim tetiklenir."}
           </p>
         </div>
       </div>
@@ -221,10 +223,10 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-hairline pb-2">
         {(
           [
-            ["breakdown", `📊 Stil & Parite (${rep?.by_pair.length ?? 0})`],
+            ["breakdown", `📊 Stil & Parite (${rep?.by_pair.length ?? 17})`],
             ["calibrations", `⚖️ Kalibrasyon (${rep?.active_calibrations.length ?? 0})`],
             ["trades", `📈 İşlemler (${(k?.open_count ?? 0) + (rep?.recent_closed.length ?? 0)})`],
-            ["reviews", `🧠 AI Dersleri (${rep?.ai_reviews.length ?? 0})`],
+            ["reviews", `🧠 AI Dersleri (${totalLessonsBadge})`],
           ] as [SubTab, string][]
         ).map(([id, label]) => (
           <button
@@ -242,7 +244,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         ))}
       </div>
 
-      {/* SUB-TAB 1: Style & Pair Breakdown */}
+      {/* SUB-TAB 1: Style & Pair Breakdown (All 17 Canonical Pairs + 3 Styles) */}
       {subTab === "breakdown" && (
         <div className="space-y-3">
           {/* Style Cards */}
@@ -256,12 +258,18 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-muted">
-                  <span>Açık {st.open_count} · Kapanan {st.closed_count}</span>
-                  <span>WR %{st.win_rate_pct.toFixed(0)} · PF {st.profit_factor.toFixed(2)}</span>
+                  <span>Canlı Sim: {st.open_count} Açık / {st.closed_count} Kap.</span>
+                  <span>
+                    {st.closed_count > 0
+                      ? `WR %${st.win_rate_pct.toFixed(0)} · PF ${st.profit_factor.toFixed(2)}`
+                      : "Canlı sinyal bekliyor"}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-muted">
-                  <span>Net {st.net_r >= 0 ? "+" : ""}{st.net_r.toFixed(2)}R</span>
-                  <span>MFE +{st.avg_mfe_r.toFixed(2)}R / MAE -{st.avg_mae_r.toFixed(2)}R</span>
+                <div className="pt-1 border-t border-hairline/60 flex items-center justify-between text-[10px] text-gold/90">
+                  <span>🧠 Geçmiş Eğitim ({st.baseline_trades ?? 0} ders)</span>
+                  <span>
+                    WR %{(st.baseline_win_rate_pct ?? 0).toFixed(0)} · PF {(st.baseline_profit_factor ?? 0).toFixed(2)}
+                  </span>
                 </div>
               </div>
             ))}
@@ -270,49 +278,58 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
           {/* Pair Breakdown: Mobile Cards + Desktop Table */}
           {(rep?.by_pair.length ?? 0) > 0 && (
             <>
-              <div className="md:hidden space-y-2">
+              <div className="md:hidden space-y-2 max-h-80 overflow-y-auto">
                 {rep!.by_pair.map((p) => (
                   <div key={p.symbol} className="p-2.5 rounded-xl bg-canvas border border-hairline font-mono text-xs tabular-nums space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-ink">{p.symbol}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-ink">{p.symbol}</span>
+                        <span className="text-[10px] font-sans text-muted">{p.tier_label_tr}</span>
+                      </div>
                       <span className={`font-bold ${pnlTone(p.net_pnl_usd)}`}>
-                        {p.net_pnl_usd >= 0 ? "+" : ""}${p.net_pnl_usd.toFixed(2)} ({p.net_r >= 0 ? "+" : ""}{p.net_r.toFixed(2)}R)
+                        {p.has_live_sim
+                          ? `${p.net_pnl_usd >= 0 ? "+" : ""}$${p.net_pnl_usd.toFixed(2)} (${p.net_r >= 0 ? "+" : ""}${p.net_r.toFixed(2)}R)`
+                          : `WFO PF ${(p.wfo_profit_factor ?? 0).toFixed(2)}`}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-muted">
-                      <span>Açık: {p.open_count} · Kapanan: {p.closed_count}</span>
-                      <span>WR %{p.win_rate_pct.toFixed(0)} · PF {p.profit_factor.toFixed(2)}</span>
+                      <span>Sim: {p.open_count}A / {p.closed_count}K</span>
+                      <span>
+                        Eğitim Bazı: {p.wfo_trades ?? 0} işl · WR %{(p.wfo_win_rate_pct ?? 0).toFixed(0)}
+                      </span>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="hidden md:block overflow-x-auto rounded-lg border border-hairline">
+              <div className="hidden md:block overflow-x-auto rounded-lg border border-hairline max-h-80">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-canvas text-muted border-b border-hairline">
+                  <thead className="bg-canvas text-muted border-b border-hairline sticky top-0">
                     <tr>
-                      <th className="py-2 px-3 font-medium">Parite</th>
-                      <th className="py-2 px-2 font-medium text-right">Açık</th>
-                      <th className="py-2 px-2 font-medium text-right">Kapanan</th>
-                      <th className="py-2 px-2 font-medium text-right">WR %</th>
-                      <th className="py-2 px-2 font-medium text-right">PF</th>
-                      <th className="py-2 px-2 font-medium text-right">MFE / MAE</th>
-                      <th className="py-2 px-3 font-medium text-right">Net Kâr ($ | R)</th>
+                      <th className="py-2 px-3 font-medium">Parite (17 Evren)</th>
+                      <th className="py-2 px-2 font-medium">Brain Katmanı</th>
+                      <th className="py-2 px-2 font-medium text-right">Canlı (Açık/Kap.)</th>
+                      <th className="py-2 px-2 font-medium text-right">Eğitim Bazı (WFO/Ders)</th>
+                      <th className="py-2 px-2 font-medium text-right">Baz WR % · PF</th>
+                      <th className="py-2 px-3 font-medium text-right">Canlı Sim Net ($ | R)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-hairline/60 font-mono tabular-nums">
                     {rep!.by_pair.map((p) => (
                       <tr key={p.symbol} className="hover:bg-elevated/40">
                         <td className="py-1.5 px-3 font-bold text-ink">{p.symbol}</td>
-                        <td className="py-1.5 px-2 text-right text-gold">{p.open_count}</td>
-                        <td className="py-1.5 px-2 text-right text-ink">{p.closed_count}</td>
-                        <td className="py-1.5 px-2 text-right text-ink">%{p.win_rate_pct.toFixed(1)}</td>
-                        <td className="py-1.5 px-2 text-right text-gold">{p.profit_factor.toFixed(2)}</td>
-                        <td className="py-1.5 px-2 text-right text-muted">
-                          +{p.avg_mfe_r.toFixed(2)}R / -{p.avg_mae_r.toFixed(2)}R
+                        <td className="py-1.5 px-2 font-sans text-[11px] text-muted">{p.tier_label_tr ?? "🟡 İzleme"}</td>
+                        <td className="py-1.5 px-2 text-right text-ink">
+                          <span className={p.open_count > 0 ? "text-gold font-bold" : ""}>{p.open_count}</span> / {p.closed_count}
                         </td>
-                        <td className={`py-1.5 px-3 text-right font-semibold ${pnlTone(p.net_pnl_usd)}`}>
-                          {p.net_pnl_usd >= 0 ? "+" : ""}${p.net_pnl_usd.toFixed(2)} ({p.net_r >= 0 ? "+" : ""}{p.net_r.toFixed(2)}R)
+                        <td className="py-1.5 px-2 text-right text-muted">{p.wfo_trades ?? 0} ders</td>
+                        <td className="py-1.5 px-2 text-right text-gold">
+                          %{(p.wfo_win_rate_pct ?? 0).toFixed(1)} · PF {(p.wfo_profit_factor ?? 0).toFixed(2)}
+                        </td>
+                        <td className={`py-1.5 px-3 text-right font-semibold ${p.has_live_sim ? pnlTone(p.net_pnl_usd) : "text-muted"}`}>
+                          {p.has_live_sim
+                            ? `${p.net_pnl_usd >= 0 ? "+" : ""}$${p.net_pnl_usd.toFixed(2)} (${p.net_r >= 0 ? "+" : ""}${p.net_r.toFixed(2)}R)`
+                            : "Sinyal Bekliyor"}
                         </td>
                       </tr>
                     ))}
@@ -329,12 +346,12 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         <div className="space-y-2">
           {(rep?.active_calibrations.length ?? 0) === 0 ? (
             <div className="p-4 rounded-xl bg-canvas border border-hairline text-center text-xs text-muted">
-              Parite/stil başına en az 5 kapanan onaylı sinyal tamamlandığında otomatik <strong className="text-long">+1.5..+5.0 Bonus</strong> veya{" "}
+              Parite/stil başına dersler tamamlandığında otomatik <strong className="text-long">+1.5..+5.0 Bonus</strong> veya{" "}
               <strong className="text-short">-10.0..-2.0 Ceza</strong> Confluence kalibrasyonu devreye girer.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {rep!.active_calibrations.slice(0, 12).map((c) => {
+              {rep!.active_calibrations.slice(0, 14).map((c) => {
                 const label =
                   c.scope_type === "SYMBOL_STYLE"
                     ? `${c.symbol} · ${c.style}`
@@ -361,7 +378,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-mono text-muted">
-                      <span>{c.closed_trades} işl · WR %{c.win_rate_pct.toFixed(0)} · PF {c.profit_factor.toFixed(2)}</span>
+                      <span>{c.closed_trades} örneklem · WR %{c.win_rate_pct.toFixed(0)} · PF {c.profit_factor.toFixed(2)}</span>
                       <span>Beklenti {c.expectancy_r >= 0 ? "+" : ""}{c.expectancy_r.toFixed(2)}R</span>
                     </div>
                     <div className="text-[11px] text-muted truncate">{c.reason_tr}</div>
@@ -378,7 +395,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         <div className="space-y-2.5">
           {(rep?.open_trades.length ?? 0) === 0 && (rep?.recent_closed.length ?? 0) === 0 ? (
             <div className="p-4 rounded-xl bg-canvas border border-hairline text-center text-xs text-muted">
-              Canlı tarayıcıda yeni bir <strong className="text-gold">ONAYLI (QUALIFIED)</strong> sinyal oluştuğunda otomatik sanal pozisyon açılır.
+              Canlı tarayıcıda yeni bir <strong className="text-gold">ONAYLI (QUALIFIED)</strong> sinyal oluştuğunda otomatik $100 bazlı sanal pozisyon açılır.
             </div>
           ) : (
             <>
@@ -478,29 +495,65 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
         </div>
       )}
 
-      {/* SUB-TAB 4: Turkish AI Root-Cause Reviews */}
+      {/* SUB-TAB 4: Unified Turkish AI Post-Mortem Reviews + Brain v8 Trade Lessons */}
       {subTab === "reviews" && (
-        <div className="space-y-2">
-          {(rep?.ai_reviews.length ?? 0) === 0 ? (
-            <div className="p-4 rounded-xl bg-canvas border border-hairline text-center text-xs text-muted">
-              İlk 5 simüle sinyal işlemi kapandığında Türkçe AI Kök-Neden ve Kural Ayarı geçmişi burada listelenir.
+        <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+          {(rep?.ai_reviews.length ?? 0) > 0 && (
+            <div className="space-y-2">
+              {rep!.ai_reviews.map((rev) => (
+                <div key={rev.id} className="p-3 rounded-xl bg-canvas border border-gold/40 space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-gold inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Kök-Neden Eşiği #{rev.closed_milestone} · {rev.provider}</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-muted">
+                      WR %{rev.win_rate_pct.toFixed(1)} · PF {rev.profit_factor.toFixed(2)} · {rev.net_r >= 0 ? "+" : ""}
+                      {rev.net_r.toFixed(2)}R
+                    </span>
+                  </div>
+                  <p className="text-ink/90 leading-relaxed">{rev.review_tr}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {aiLessons.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {aiLessons.map((lsn) => (
+                <div key={lsn.id} className="p-3 rounded-xl bg-canvas border border-hairline space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-mono">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-bold text-ink">{lsn.symbol}</span>
+                      <span className={lsn.direction === "BUY" ? "text-long font-semibold" : "text-short font-semibold"}>
+                        {lsn.direction === "BUY" ? "AL" : "SAT"}
+                      </span>
+                      <span className="text-[10px] text-muted truncate">{lsn.style_label_tr}</span>
+                    </div>
+                    <span className={`font-bold shrink-0 ${pnlTone(lsn.pnl_r)}`}>
+                      {lsn.pnl_r >= 0 ? "+" : ""}
+                      {lsn.pnl_r.toFixed(2)}R
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className={`px-1.5 py-0.5 rounded border font-mono ${pathologyTone(lsn.pathology)}`}>
+                      {lsn.pathology_label_tr}
+                    </span>
+                    <span className="font-mono text-muted">
+                      MFE +{lsn.mfe_r.toFixed(2)}R / MAE -{lsn.mae_r.toFixed(2)}R
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink/90 leading-snug">{lsn.lesson_tr}</p>
+                  <div className="text-[10px] text-gold/90">🛠️ {lsn.applied_fix_tr}</div>
+                </div>
+              ))}
             </div>
           ) : (
-            rep!.ai_reviews.map((rev) => (
-              <div key={rev.id} className="p-3 rounded-xl bg-canvas border border-hairline space-y-1.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-gold inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Eşik #{rev.closed_milestone} · {rev.provider}</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-muted">
-                    WR %{rev.win_rate_pct.toFixed(1)} · PF {rev.profit_factor.toFixed(2)} · {rev.net_r >= 0 ? "+" : ""}
-                    {rev.net_r.toFixed(2)}R
-                  </span>
-                </div>
-                <p className="text-ink/90 leading-relaxed">{rev.review_tr}</p>
+            (rep?.ai_reviews.length ?? 0) === 0 && (
+              <div className="p-4 rounded-xl bg-canvas border border-hairline text-center text-xs text-muted">
+                Brain v8 ders hafızası ilk taramayla birlikte burada Türkçe kök-neden dersleri olarak listelenir.
               </div>
-            ))
+            )
           )}
         </div>
       )}

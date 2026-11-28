@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -163,8 +163,16 @@ class ElitePair(BaseModel):
     composite: float
     eligible: bool
     reasons: list[str] = Field(default_factory=list)
+    reasons_tr: list[str] = Field(default_factory=list)
     data_source: str = "SYNTHETIC"
     price: float = 0.0
+    market_open: bool = True
+    feed_status: str = "LIVE"
+    slot_type: str = "STANDBY_OPEN"
+    readiness_pct: int = 0
+    gate_checks: list[dict[str, Any]] = Field(default_factory=list)
+    trigger_note_tr: str = ""
+    nearest_direction: str = "BUY"
 
 
 class TrialState(BaseModel):
@@ -238,6 +246,7 @@ class NewsMeter(BaseModel):
     news_blocked_entries: int
     news_protected_pnl: float
     influence_share_pct: float
+    catalysts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SimOpportunity(BaseModel):
@@ -267,6 +276,11 @@ class SimOpportunity(BaseModel):
     projected_roe_pct: float = 0.0
     liquidation_price: float = 0.0
     broker_leverage_ratio: str = ""
+    is_near_breakout: bool = False
+    market_open: bool = True
+    trigger_price: float = 0.0
+    trigger_distance_pct: float = 0.0
+    missing_for_trigger_tr: str = ""
 
 
 class BookSummary(BaseModel):
@@ -303,8 +317,17 @@ class SimStateResponse(BaseModel):
     equity_curves: dict[str, list[EquityPoint]] = Field(default_factory=dict)
     recent_closed: list[SimPosition] = Field(default_factory=list)
     data_mode: Optional[DataMode] = None
+    universe_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class QuickEnterRequest(BaseModel):
     symbol: str = Field(..., min_length=3, max_length=20)
     leverage: Optional[int] = Field(default=None, ge=1, le=50)
+    budget_usd: Optional[float] = Field(default=25.0, ge=1.0, le=1_000_000.0)
+    lot_size: Optional[float] = Field(default=None, gt=0.0)
+    direction: Optional[Literal["BUY", "SELL"]] = Field(default=None)
+
+
+class SetSimCapitalRequest(BaseModel):
+    starting_equity: float = Field(default=100.0, ge=1.0, le=1_000_000.0)
+    book: Literal["ALL", "TRIAL", "MANUAL"] = "ALL"

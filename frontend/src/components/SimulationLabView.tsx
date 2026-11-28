@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BarChart2,
   CheckCircle2,
   FlaskConical,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   ShieldCheck,
   Timer,
@@ -30,6 +32,8 @@ import { EquityCurveChart } from "@/components/sim/EquityCurveChart";
 import { NewsImpactMeter } from "@/components/sim/NewsImpactMeter";
 import { OpportunityQuickTrade } from "@/components/sim/OpportunityQuickTrade";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
+
+type CurveMode = "SIGNAL_SIM" | "TRIAL" | "MANUAL";
 
 const STAGE_TEXT_TR: Record<SimPosition["stage"], string> = {
   INITIAL: "İlk Giriş",
@@ -70,56 +74,122 @@ function pnlClass(v: number): string {
   return v >= 0 ? "text-long" : "text-short";
 }
 
-function EliteSlot({
+function EliteOrCandidateSlot({
   pair,
   position,
+  manualOpen,
+  busy,
   isTr,
+  onQuickTest,
+  onInspectChart,
 }: {
   pair?: ElitePair;
   position?: SimPosition;
+  manualOpen: boolean;
+  busy: boolean;
   isTr: boolean;
+  onQuickTest: (pair: ElitePair) => void;
+  onInspectChart: (symbol: string) => void;
 }) {
   if (!pair) {
     return (
-      <div className="p-2.5 rounded border border-dashed border-hairline text-[11px] text-muted flex items-center justify-center min-h-[92px] text-center">
-        {isTr ? "Boş slot — tüm kapıları geçen parite bekleniyor" : "Open slot — waiting for a qualifying pair"}
+      <div className="p-3 rounded-xl border border-dashed border-hairline text-[11px] text-muted flex items-center justify-center min-h-[132px] text-center">
+        {isTr ? "Hafta sonu kapalı piyasa — açık pariteler üst sıralarda listeleniyor" : "Market closed slot"}
       </div>
     );
   }
-  const isBuy = pair.direction === "BUY";
+  const isLocked = pair.eligible || pair.slot_type === "LOCKED_ELITE";
+  const effDir = (pair.direction === "BUY" || pair.direction === "SELL" ? pair.direction : pair.nearest_direction || "BUY") as
+    | "BUY"
+    | "SELL";
+  const isBuy = effDir === "BUY";
+  const readiness = pair.readiness_pct ?? (isLocked ? 100 : 65);
+  const checks = pair.gate_checks ?? [];
+
   return (
-    <div className="p-2.5 rounded bg-canvas border border-hairline space-y-1.5 min-h-[92px]">
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-mono text-[10px] text-muted">#{pair.rank}</span>
-          <span className="font-mono text-xs font-bold text-ink truncate">{pair.symbol}</span>
+    <div
+      className={`p-3 rounded-xl bg-canvas border space-y-2 flex flex-col justify-between min-h-[146px] ${
+        isLocked ? "border-long/50" : "border-gold/35"
+      }`}
+    >
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-mono text-[10px] text-muted">#{pair.rank}</span>
+            <span className="font-mono text-xs font-bold text-ink truncate">{pair.symbol}</span>
+          </div>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border shrink-0 ${
+              isLocked
+                ? "bg-long/15 border-long/40 text-long"
+                : "bg-gold/15 border-gold/40 text-gold"
+            }`}
+          >
+            {isLocked ? "🔒 KİLİTLİ ELİT" : `📡 ADAY %${readiness}`}
+          </span>
         </div>
-        <span className={`font-mono text-[10px] font-bold ${isBuy ? "text-long" : "text-short"}`}>
-          {formatDirection(pair.direction, isTr ? "tr" : "en")}
-        </span>
+
+        <div className="flex items-center justify-between gap-1 font-mono text-[11px] tabular-nums">
+          <span className="text-ink font-semibold">
+            {pair.price > 0 ? fmtPx(pair.price, pair.decimals) : "—"}
+          </span>
+          <span className={`font-bold ${isBuy ? "text-long" : "text-short"}`}>
+            {formatDirection(effDir, isTr ? "tr" : "en")} · α{pair.alpha_score}
+          </span>
+        </div>
+
+        {checks.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {checks.slice(0, 4).map((g) => (
+              <span
+                key={g.key}
+                className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
+                  g.passed
+                    ? "bg-long/10 border-long/35 text-long"
+                    : "bg-elevated border-hairline text-muted"
+                }`}
+              >
+                {g.passed ? "✅" : "⏳"} {g.label_tr}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums text-muted">
+            <span>ADX {pair.adx.toFixed(0)}</span>
+            <span>CHOP {pair.chop.toFixed(0)}</span>
+            <span>1:{pair.rr_ratio.toFixed(1)}</span>
+          </div>
+        )}
+
+        {pair.trigger_note_tr && (
+          <p className="text-[10px] text-muted leading-snug line-clamp-2">{pair.trigger_note_tr}</p>
+        )}
       </div>
-      <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums text-muted">
-        <span>
-          α <span className="text-gold font-semibold">{pair.alpha_score}</span>
-        </span>
-        <span>
-          ADX <span className="text-ink">{pair.adx.toFixed(0)}</span>
-        </span>
-        <span>
-          CHOP <span className="text-ink">{pair.chop.toFixed(0)}</span>
-        </span>
-      </div>
-      <div className="flex items-center justify-between gap-1">
-        <span className={`px-1.5 rounded border text-[10px] ${newsToneClass(pair.news_label)}`}>
-          {newsLabelText(pair.news_label, isTr ? "tr" : "en")}
-        </span>
+
+      <div className="pt-1 border-t border-hairline/60 flex items-center justify-between gap-1.5">
         {position ? (
           <span className={`font-mono text-[11px] font-semibold tabular-nums ${pnlClass(position.unrealized_pnl + position.realized_pnl)}`}>
-            {fmtUsd(position.unrealized_pnl + position.realized_pnl, true)}
+            72S Açık: {fmtUsd(position.unrealized_pnl + position.realized_pnl, true)}
           </span>
         ) : (
-          <span className="font-mono text-[10px] text-muted">1:{pair.rr_ratio.toFixed(1)}</span>
+          <button
+            type="button"
+            disabled={busy || manualOpen || pair.market_open === false}
+            onClick={() => onQuickTest(pair)}
+            className="flex-1 h-7 px-2 rounded bg-gold/15 hover:bg-gold/25 border border-gold/40 text-[10px] font-semibold text-gold disabled:opacity-45 truncate"
+          >
+            {manualOpen ? "Test Açık ✓" : busy ? "Açılıyor…" : "🧪 $25 Test Aç"}
+          </button>
         )}
+        <button
+          type="button"
+          onClick={() => onInspectChart(pair.symbol)}
+          title="Grafikte İncele"
+          className="h-7 px-2 rounded bg-elevated hover:bg-hairline border border-hairline text-[10px] text-ink inline-flex items-center gap-1 shrink-0"
+        >
+          <BarChart2 className="w-3 h-3 text-gold" />
+          <span>Grafik</span>
+        </button>
       </div>
     </div>
   );
@@ -149,33 +219,52 @@ function EventRow({ ev, isTr }: { ev: SimEvent; isTr: boolean }) {
 export function SimulationLabView() {
   const {
     simState,
+    signalSimReport,
     simReceivedAt,
     simBusy,
+    wsConnected,
     locale,
     fetchSimState,
+    fetchSignalSimReport,
     startTrial,
     pauseTrial,
     resetTrial,
+    setSimCapital,
     quickEnterSim,
     closeSimPosition,
     resetManualSim,
+    inspectOpportunity,
   } = useTerminalStore();
 
   const isTr = locale === "tr";
   const [nowMs, setNowMs] = useState<number>(0);
-  const [curveBook, setCurveBook] = useState<SimBookName>("TRIAL");
+  const [curveMode, setCurveMode] = useState<CurveMode>("SIGNAL_SIM");
+  const [capitalInput, setCapitalInput] = useState<string>("100");
   const [positionFilter, setPositionFilter] = useState<"ALL" | SimBookName>("ALL");
 
   useEffect(() => {
     setNowMs(Date.now());
     void fetchSimState();
-    const poll = setInterval(() => void fetchSimState(), 10000);
+    void fetchSignalSimReport();
+    const poll = setInterval(() => void fetchSimState(), 12000);
     const clock = setInterval(() => setNowMs(Date.now()), 1000);
     return () => {
       clearInterval(poll);
       clearInterval(clock);
     };
-  }, [fetchSimState]);
+  }, [fetchSimState, fetchSignalSimReport]);
+
+  useEffect(() => {
+    if (simState?.books?.TRIAL?.starting_equity) {
+      setCapitalInput(String(simState.books.TRIAL.starting_equity));
+    }
+  }, [simState?.books?.TRIAL?.starting_equity]);
+
+  useEffect(() => {
+    if (simState?.trial?.status === "RUNNING") {
+      setCurveMode("TRIAL");
+    }
+  }, [simState?.trial?.status]);
 
   const trial = simState?.trial;
   const elapsed = useMemo(() => {
@@ -209,15 +298,49 @@ export function SimulationLabView() {
   const progress = Math.min(100, (elapsed / duration) * 100);
   const trialBook = simState.books.TRIAL;
   const manualBook = simState.books.MANUAL;
-  const curveSummary = curveBook === "TRIAL" ? trialBook : manualBook;
-  const curvePoints = simState.equity_curves[curveBook] ?? [];
+
+  // 3-Mode Equity Curve Resolution
+  const sigVe = signalSimReport?.virtual_equity;
+  const sigKpis = signalSimReport?.kpis;
+  const curveSummary =
+    curveMode === "SIGNAL_SIM"
+      ? {
+          starting_equity: sigVe?.starting_equity ?? 100,
+          equity: sigVe?.current_equity ?? 100,
+          return_pct: sigKpis?.net_pnl_pct ?? 0,
+          unrealized_pnl: sigVe?.unrealized_pnl_usd ?? 0,
+        }
+      : curveMode === "TRIAL"
+        ? trialBook
+        : manualBook;
+
+  const curvePoints =
+    curveMode === "SIGNAL_SIM"
+      ? signalSimReport?.equity_curve ?? []
+      : simState.equity_curves[curveMode] ?? [];
+
   const scorecard = simState.scorecard;
   const verdict = scorecard ? VERDICT_STYLE[scorecard.verdict] : VERDICT_STYLE.NOT_STARTED;
   const noLiveFeeds = (simState.data_mode?.live_symbols.length ?? 0) === 0;
   const stageText = isTr ? STAGE_TEXT_TR : STAGE_TEXT_EN;
 
   const filteredPositions = openPositions.filter((p) => positionFilter === "ALL" || p.book === positionFilter);
-  const eliteSlots = Array.from({ length: 10 }, (_, i) => simState.elite_pairs[i]);
+
+  // Fill Top-10 Grid: Locked Elites first, then Open-Market Near Candidates (zero dead empty slots!)
+  const openCandidates = simState.standby_pairs.filter(
+    (p) => p.market_open !== false && p.slot_type === "NEAR_CANDIDATE"
+  );
+  const openWaitingPairs = simState.standby_pairs.filter(
+    (p) => p.market_open !== false && p.slot_type !== "NEAR_CANDIDATE"
+  );
+  const weekendClosedPairs = simState.standby_pairs.filter(
+    (p) => p.market_open === false || p.slot_type === "MARKET_CLOSED"
+  );
+  const top10DisplayPairs: (ElitePair | undefined)[] = [
+    ...simState.elite_pairs,
+    ...openCandidates,
+  ].slice(0, 10);
+  const totalUniverseCount = simState.elite_pairs.length + simState.standby_pairs.length;
 
   const trialStatusLabel = (st: string) => {
     if (!isTr) return st.charAt(0) + st.slice(1).toLowerCase();
@@ -229,8 +352,8 @@ export function SimulationLabView() {
 
   const confirmReset = () => {
     const msg = isTr
-      ? "72S deneme sıfırlansın mı? Deneme defteri, sermaye eğrisi ve skor kartı temizlenir."
-      : "Reset the 72H trial? This clears the trial book, equity curve and scorecard.";
+      ? `72S deneme ${fmtUsd(trialBook.starting_equity)} başlangıç sermayesine sıfırlansın mı? Deneme defteri, sermaye eğrisi ve karne temizlenir.`
+      : `Reset the 72H trial to ${fmtUsd(trialBook.starting_equity)}?`;
     if (window.confirm(msg)) {
       void resetTrial();
     }
@@ -240,15 +363,27 @@ export function SimulationLabView() {
     <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 bg-canvas">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-base sm:text-lg font-semibold text-ink flex items-center gap-2">
-            <FlaskConical className="w-5 h-5 text-gold shrink-0" />
-            <span>{isTr ? "Simülasyon & 72S Otonom Laboratuvarı" : "Simulation Lab & 72H Autonomous Trial"}</span>
-          </h1>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-base sm:text-lg font-semibold text-ink flex items-center gap-2">
+              <FlaskConical className="w-5 h-5 text-gold shrink-0" />
+              <span>{isTr ? "Simülasyon & 72S Otonom Laboratuvarı" : "Simulation Lab & 72H Autonomous Trial"}</span>
+            </h1>
+            <span
+              className={`px-2 py-0.5 rounded-full border text-[10px] font-mono inline-flex items-center gap-1 ${
+                wsConnected
+                  ? "bg-long/10 border-long/40 text-long"
+                  : "bg-elevated border-hairline text-muted"
+              }`}
+            >
+              <Radio className="w-3 h-3" />
+              <span>{wsConnected ? "🟢 Canlı WS Senkron" : "Yeniden Bağlanıyor…"}</span>
+            </span>
+          </div>
           <p className="text-xs text-muted max-w-2xl">
             {isTr
-              ? "Gerçek canlı fiyat akışı üzerinde sıfır riskli işlem simülasyonu. Her giriş, tutma ve çıkış kararı teknik onay ve anlık haber analiziyle birleştirilir."
-              : "Zero-risk trading on the live price stream. Every entry, hold and exit is fused with technical confluence and real-time news analysis."}
+              ? "Gerçek canlı fiyat akışı üzerinde %100 izole test ve 72 saatlik otonom deneme. Pro ve Kişisel Alan gerçek hesaplarınıza hiçbir sanal işlem karışmaz."
+              : "Zero-risk isolated simulation on the live price stream."}
           </p>
         </div>
         {simState.data_mode && (
@@ -263,12 +398,12 @@ export function SimulationLabView() {
         )}
       </div>
 
-      {/* Always-On Approved Signal Simulator & AI Self-Learning Report */}
+      {/* Always-On Approved Signal Simulator & Brain v8 Learning Report */}
       <SignalSimulatorReportPanel />
 
-      {/* Trial control + equity curve */}
+      {/* Trial control + 3-Mode Live Equity Curve */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <section className="xl:col-span-5 p-4 rounded bg-panel border border-hairline space-y-4">
+        <section className="xl:col-span-5 p-4 rounded bg-panel border border-hairline space-y-3.5">
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
@@ -277,12 +412,12 @@ export function SimulationLabView() {
               </h2>
               <p className="text-[11px] text-muted">
                 {isTr
-                  ? "En iyi 10 elit pariteye kilitlenir ve $100,000 sanal sermayeyle işlem yapar."
-                  : "Locks onto the Top 10 elite pairs and trades them on $100,000 simulated capital."}
+                  ? `İlk 10 kurumsal elit pariteye kilitlenir ve ${fmtUsd(trialBook.starting_equity)} sanal sermayeyle işlem yapar.`
+                  : `Locks onto the Top 10 elite pairs and trades them on ${fmtUsd(trialBook.starting_equity)} simulated capital.`}
               </p>
             </div>
             <span
-              className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+              className={`px-2 py-0.5 rounded border font-mono text-[11px] shrink-0 ${
                 trial.status === "RUNNING"
                   ? "border-long/50 text-long"
                   : trial.status === "PAUSED"
@@ -303,7 +438,7 @@ export function SimulationLabView() {
             <div className="flex items-end justify-between gap-2">
               <div>
                 <div className="text-[11px] text-muted">{isTr ? "Kalan Süre" : "Time remaining"}</div>
-                <div className="font-mono text-4xl font-bold tabular-nums text-ink leading-none tracking-tight">
+                <div className="font-mono text-3xl sm:text-4xl font-bold tabular-nums text-ink leading-none tracking-tight">
                   {fmtClock(remaining)}
                 </div>
               </div>
@@ -333,6 +468,35 @@ export function SimulationLabView() {
                 <div className={`font-mono text-sm font-semibold tabular-nums ${m.tone ?? "text-ink"}`}>{m.value}</div>
               </div>
             ))}
+          </div>
+
+          {/* Editable Starting Test Capital ($1 min, $100 default) */}
+          <div className="p-2.5 rounded-lg bg-canvas border border-hairline flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-muted">
+              {isTr ? "Test Başlangıç Sermayesi ($1 min):" : "Starting Sim Capital ($1 min):"}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <div className="relative">
+                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-mono text-muted">$</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={10}
+                  value={capitalInput}
+                  onChange={(e) => setCapitalInput(e.target.value)}
+                  className="w-24 h-7 pl-5 pr-2 rounded bg-panel border border-hairline font-mono text-xs text-ink"
+                  aria-label="Test başlangıç sermayesi"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={simBusy === "capital"}
+                onClick={() => void setSimCapital(Math.max(1, Number(capitalInput) || 100), "ALL")}
+                className="h-7 px-2.5 rounded bg-gold/15 hover:bg-gold/25 border border-gold/40 text-[11px] font-semibold text-gold disabled:opacity-50"
+              >
+                {isTr ? "Uygula" : "Set"}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -370,41 +534,40 @@ export function SimulationLabView() {
               {isTr ? "Sıfırla" : "Reset"}
             </button>
           </div>
-          <p className="text-[11px] text-muted leading-relaxed">
-            {isTr
-              ? "Duraklatma sayacı ve yeni girişleri durdurur. Açık pozisyonlarda stop, iz süren ve haber çıkışları aktif kalır."
-              : "Pausing stops the clock and new entries. Open positions keep their stops, trailing and news exits."}
-          </p>
         </section>
 
         <section className="xl:col-span-7 p-4 rounded bg-panel border border-hairline space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-ink">
-                {isTr ? "Canlı Sermaye Eğrisi" : "Live equity curve"}
+                {isTr ? "Canlı Sermaye Eğrisi (Anlık Mark-to-Market)" : "Live equity curve"}
               </h2>
               <p className="text-[11px] text-muted font-mono tabular-nums">
                 {fmtUsd(curveSummary.equity)} ·{" "}
                 <span className={pnlClass(curveSummary.return_pct)}>
                   {curveSummary.return_pct >= 0 ? "+" : ""}%{curveSummary.return_pct.toFixed(2)}
                 </span>{" "}
-                · {isTr ? "açık" : "unrealized"} {fmtUsd(curveSummary.unrealized_pnl, true)}
+                · {isTr ? "açık K/Z" : "unrealized"} {fmtUsd(curveSummary.unrealized_pnl, true)}
               </p>
             </div>
             <div className="flex bg-canvas rounded border border-hairline p-0.5" role="tablist">
-              {(["TRIAL", "MANUAL"] as SimBookName[]).map((b) => (
+              {(
+                [
+                  ["SIGNAL_SIM", isTr ? "Oto-Sinyal ($100)" : "Auto-Signal ($100)"],
+                  ["TRIAL", isTr ? "72S Deneme" : "72H Trial"],
+                  ["MANUAL", isTr ? "Manuel Test" : "Manual Test"],
+                ] as [CurveMode, string][]
+              ).map(([mKey, mLabel]) => (
                 <button
-                  key={b}
+                  key={mKey}
                   role="tab"
-                  aria-selected={curveBook === b}
-                  onClick={() => setCurveBook(b)}
-                  className={`px-2.5 py-1 rounded text-[11px] ${
-                    curveBook === b ? "bg-elevated text-gold font-semibold" : "text-muted hover:text-ink"
+                  aria-selected={curveMode === mKey}
+                  onClick={() => setCurveMode(mKey)}
+                  className={`px-2.5 py-1 rounded text-[11px] whitespace-nowrap ${
+                    curveMode === mKey ? "bg-elevated text-gold font-semibold" : "text-muted hover:text-ink"
                   }`}
                 >
-                  {b === "TRIAL"
-                    ? isTr ? "72S Deneme" : "72H trial"
-                    : isTr ? "Manuel Sim" : "Manual sim"}
+                  {mLabel}
                 </button>
               ))}
             </div>
@@ -412,70 +575,94 @@ export function SimulationLabView() {
           <EquityCurveChart
             points={curvePoints}
             baseline={curveSummary.starting_equity}
-            emptyText={
-              curveBook === "TRIAL"
-                ? isTr
-                  ? "Deneme başlatıldığında dakikada bir nokta çizilir."
-                  : "The curve plots one point per minute once the trial is running."
-                : isTr
-                  ? "Manuel sermaye eğrisi dakikada bir nokta çizer."
-                  : "The manual curve plots one point per minute."
-            }
+            emptyText={isTr ? "Canlı sermaye eğrisi hazırlanıyor…" : "Initializing live equity curve…"}
           />
         </section>
       </div>
 
-      {/* Elite pairs + news meter */}
+      {/* Top 10 Elite + Active Near Candidates (Full 17-Pair Accounting) + News Meter */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <section className="xl:col-span-8 p-4 rounded bg-panel border border-hairline space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-long" />
-                {isTr
-                  ? `İlk 10 Elit Parite (${simState.elite_pairs.length}/10 Kilitli)`
-                  : `Top 10 Elite Pairs (${simState.elite_pairs.length}/10 Locked)`}
+              <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5 flex-wrap">
+                <ShieldCheck className="w-4 h-4 text-long shrink-0" />
+                <span>
+                  {isTr
+                    ? `İlk 10 Elit Parite & Yakın Adaylar (${simState.elite_pairs.length} Kilitli Elit · ${openCandidates.length} Yakın Aday)`
+                    : `Top 10 Elite & Near Candidates (${simState.elite_pairs.length}/10 Locked)`}
+                </span>
               </h2>
               <p className="text-[11px] text-muted">
                 {isTr
-                  ? "Kapılar: Trend Kilidi · ADX > 22 · CHOP < 45 · Spread Limiti · R:R ≥ 1:2 · Haber Çelişkisi Yok"
-                  : "Gates: Hard Trend-Lock · ADX > 22 · CHOP < 45 · Spread Limit · R:R ≥ 1:2 · Aligned News"}
+                  ? "Kurumsal Kapılar: Açık Piyasa (CANLI) · Trend Uyumu · ADX ≥ 18 (veya Sıkışma) · CHOP ≤ 52 · R:R ≥ 1:1.60 · Spread · Haber > −0.25"
+                  : "Institutional Gates: Live Market · Trend · ADX ≥ 18 · CHOP ≤ 52 · R:R ≥ 1:1.60 · Spread · News > −0.25"}
               </p>
             </div>
-            {trial.last_selection_at && (
-              <span className="text-[11px] font-mono text-muted">
-                {isTr ? "Yeniden Sıralandı:" : "Re-ranked"}{" "}
-                {new Date(trial.last_selection_at).toLocaleTimeString()}
-              </span>
-            )}
+            <span className="px-2 py-0.5 rounded bg-canvas border border-hairline text-[10px] font-mono text-gold">
+              {totalUniverseCount}/17 Evren Aktif
+            </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            {eliteSlots.map((pair, i) => (
-              <EliteSlot
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {top10DisplayPairs.map((pair, i) => (
+              <EliteOrCandidateSlot
                 key={pair?.symbol ?? `slot-${i}`}
                 pair={pair}
                 position={pair ? trialPosBySymbol.get(pair.symbol) : undefined}
+                manualOpen={pair ? manualOpenSymbols.has(pair.symbol) : false}
+                busy={pair ? simBusy === pair.symbol : false}
                 isTr={isTr}
+                onQuickTest={(p) =>
+                  void quickEnterSim(
+                    p.symbol,
+                    undefined,
+                    25,
+                    null,
+                    p.direction === "BUY" || p.direction === "SELL"
+                      ? p.direction
+                      : (p.nearest_direction as "BUY" | "SELL") || "BUY"
+                  )
+                }
+                onInspectChart={(sym) => void inspectOpportunity(sym, "15m")}
               />
             ))}
           </div>
-          {simState.standby_pairs.length > 0 && (
-            <details className="group">
-              <summary className="cursor-pointer text-[11px] text-muted hover:text-ink select-none">
-                {isTr
-                  ? `Beklemede (${simState.standby_pairs.length}) — bu pariteler neden işleme girmiyor`
-                  : `Standby (${simState.standby_pairs.length}) — why these pairs are not trading`}
-              </summary>
-              <ul className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
-                {simState.standby_pairs.map((p) => (
-                  <li key={p.symbol} className="text-[11px] flex gap-2">
-                    <span className="font-mono text-ink w-20 shrink-0">{p.symbol}</span>
-                    <span className="text-muted">{p.reasons.join(" · ")}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+
+          {/* Collapsible Open-Market Waiting vs Weekend Market Closed */}
+          <div className="space-y-1.5 pt-1">
+            {openWaitingPairs.length > 0 && (
+              <details className="rounded-lg bg-canvas border border-hairline px-3 py-2">
+                <summary className="cursor-pointer text-[11px] font-medium text-ink select-none">
+                  ⏳ Açık Piyasa — Eşik Bekleyenler ({openWaitingPairs.length})
+                </summary>
+                <ul className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+                  {openWaitingPairs.map((p) => (
+                    <li key={p.symbol} className="text-[11px] flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-ink shrink-0">{p.symbol}</span>
+                      <span className="text-muted truncate">{(p.reasons_tr ?? p.reasons).join(" · ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
+            {weekendClosedPairs.length > 0 && (
+              <details className="rounded-lg bg-canvas border border-hairline px-3 py-2">
+                <summary className="cursor-pointer text-[11px] font-medium text-muted hover:text-ink select-none">
+                  🌙 Hafta Sonu Piyasa Kapalı Pariteler ({weekendClosedPairs.length})
+                </summary>
+                <ul className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+                  {weekendClosedPairs.map((p) => (
+                    <li key={p.symbol} className="text-[11px] flex items-center justify-between gap-2">
+                      <span className="font-mono text-ink shrink-0">{p.symbol}</span>
+                      <span className="text-muted truncate">{p.trigger_note_tr || (p.reasons_tr ?? p.reasons).join(" · ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
         </section>
 
         <div className="xl:col-span-4">
@@ -494,19 +681,19 @@ export function SimulationLabView() {
               </h2>
               <p className="text-[11px] text-muted">
                 {isTr
-                  ? "Fırsat Tarayıcısı ile eşzamanlı. Hızlı işlem bileti için üzerine gelin."
-                  : "Synced with Alpha Scanner. Hover a pair for the quick trade ticket."}
+                  ? "Fırsat Tarayıcısı v2 ile eşzamanlı · 1-Tıkla Manuel Test Cüzdanında Aç."
+                  : "Synced with Alpha Scanner v2."}
               </p>
             </div>
-            <span className="font-mono text-[11px] text-muted shrink-0">
-              {simState.opportunities.length} {isTr ? "kurulum" : "setups"}
+            <span className="font-mono text-[11px] text-gold shrink-0">
+              {simState.opportunities.length} {isTr ? "canlı kurulum" : "setups"}
             </span>
           </div>
           <OpportunityQuickTrade
             opportunities={simState.opportunities}
             openSymbols={manualOpenSymbols}
             busySymbol={simBusy}
-            onQuickEnter={(s, lev) => void quickEnterSim(s, lev)}
+            onQuickEnter={(s, lev, usd, lot, dir) => void quickEnterSim(s, lev, usd, lot, dir)}
           />
         </section>
 
@@ -517,7 +704,7 @@ export function SimulationLabView() {
                 {isTr ? "Açık Simülasyon Pozisyonları" : "Open Simulated Positions"}
               </h2>
               <p className="text-[11px] text-muted font-mono tabular-nums">
-                {isTr ? "Manuel Cüzdan" : "Manual wallet"} {fmtUsd(manualBook.equity)} (
+                {isTr ? "Manuel Test Cüzdanı" : "Manual wallet"} {fmtUsd(manualBook.equity)} (
                 {manualBook.return_pct >= 0 ? "+" : ""}%{manualBook.return_pct.toFixed(2)})
               </p>
             </div>
@@ -542,8 +729,8 @@ export function SimulationLabView() {
               <button
                 onClick={() => {
                   const msg = isTr
-                    ? "Manuel simülasyon cüzdanı $100,000'a sıfırlansın mı? Açık manuel pozisyonlar kapanır."
-                    : "Reset the manual simulation wallet to $100,000? Open manual positions are discarded.";
+                    ? `Manuel simülasyon cüzdanı ${fmtUsd(manualBook.starting_equity)} seviyesine sıfırlansın mı? Açık manuel pozisyonlar kapanır.`
+                    : `Reset the manual simulation wallet to ${fmtUsd(manualBook.starting_equity)}?`;
                   if (window.confirm(msg)) {
                     void resetManualSim();
                   }
@@ -558,7 +745,7 @@ export function SimulationLabView() {
             {filteredPositions.length === 0 ? (
               <div className="p-6 text-center text-xs text-muted">
                 {isTr
-                  ? "Açık simülasyon pozisyonu yok. 72S denemeyi başlatın veya bir fırsata hızlı giriş yapın."
+                  ? "Açık simülasyon pozisyonu yok. Sol listeden '⚡ $25 Simülasyonda Aç' ile tek tıkla test işlemi açabilir veya 72S denemeyi başlatabilirsiniz."
                   : "No open simulated positions. Start the 72H trial or quick-enter a live opportunity."}
               </div>
             ) : (
@@ -637,108 +824,108 @@ export function SimulationLabView() {
                   })}
                 </div>
                 <table className="hidden md:table w-full text-left border-collapse text-xs">
-                <thead className="bg-canvas text-muted border-b border-hairline">
-                  <tr>
-                    <th className="py-2 px-3 font-medium">{isTr ? "Parite" : "Pair"}</th>
-                    <th className="py-2 px-2 font-medium">{isTr ? "Kaldıraç" : "Leverage"}</th>
-                    <th className="py-2 px-2 font-medium">{isTr ? "Aşama" : "Stage"}</th>
-                    <th className="py-2 px-2 font-medium text-right">{isTr ? "Giriş → Güncel" : "Entry → live"}</th>
-                    <th className="py-2 px-2 font-medium text-right">{isTr ? "SL / Likidasyon" : "SL / Liq."}</th>
-                    <th className="py-2 px-2 font-medium text-right">{isTr ? "Kalan" : "Left"}</th>
-                    <th className="py-2 px-2 font-medium text-right">{isTr ? "Kâr/Zarar ($ | % ROE)" : "PnL ($ | % ROE)"}</th>
-                    <th className="py-2 px-2 font-medium">{isTr ? "Haber" : "News"}</th>
-                    <th className="py-2 px-3 font-medium text-right">{isTr ? "Kapat" : "Close"}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-hairline/60 font-mono tabular-nums">
-                  {filteredPositions.map((p) => {
-                    const total = p.realized_pnl + p.unrealized_pnl;
-                    const left = (p.remaining_qty / Math.max(p.initial_qty, 1e-12)) * 100;
-                    const hold = (nowMs / 1000 - p.opened_ts) / 60;
-                    const roe = p.roe_pct ?? 0;
-                    return (
-                      <tr key={p.id} className="hover:bg-elevated/40">
-                        <td className="py-2 px-3">
-                          <div className="font-semibold text-ink">
-                            {p.symbol}{" "}
-                            <span className={p.direction === "BUY" ? "text-long" : "text-short"}>
-                              {p.direction === "BUY" ? (isTr ? "AL" : "L") : isTr ? "SAT" : "S"}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-muted font-sans">
-                            {p.book === "TRIAL" ? "72S" : isTr ? "Manuel" : "Manual"} · {fmtHold(hold, locale)} · risk %{p.risk_pct}
-                          </div>
-                        </td>
-                        <td className="py-2 px-2">
-                          <LeverageBadge
-                            leverage={p.leverage}
-                            brokerRatio={p.broker_leverage_ratio}
-                            locale={locale}
-                          />
-                          {p.margin_used ? (
-                            <div className="text-[10px] text-muted mt-0.5">
-                              {isTr ? "Teminat" : "Margin"} ${Math.round(p.margin_used).toLocaleString()}
+                  <thead className="bg-canvas text-muted border-b border-hairline">
+                    <tr>
+                      <th className="py-2 px-3 font-medium">{isTr ? "Parite" : "Pair"}</th>
+                      <th className="py-2 px-2 font-medium">{isTr ? "Kaldıraç" : "Leverage"}</th>
+                      <th className="py-2 px-2 font-medium">{isTr ? "Aşama" : "Stage"}</th>
+                      <th className="py-2 px-2 font-medium text-right">{isTr ? "Giriş → Güncel" : "Entry → live"}</th>
+                      <th className="py-2 px-2 font-medium text-right">{isTr ? "SL / Likidasyon" : "SL / Liq."}</th>
+                      <th className="py-2 px-2 font-medium text-right">{isTr ? "Kalan" : "Left"}</th>
+                      <th className="py-2 px-2 font-medium text-right">{isTr ? "Kâr/Zarar ($ | % ROE)" : "PnL ($ | % ROE)"}</th>
+                      <th className="py-2 px-2 font-medium">{isTr ? "Haber" : "News"}</th>
+                      <th className="py-2 px-3 font-medium text-right">{isTr ? "Kapat" : "Close"}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline/60 font-mono tabular-nums">
+                    {filteredPositions.map((p) => {
+                      const total = p.realized_pnl + p.unrealized_pnl;
+                      const left = (p.remaining_qty / Math.max(p.initial_qty, 1e-12)) * 100;
+                      const hold = (nowMs / 1000 - p.opened_ts) / 60;
+                      const roe = p.roe_pct ?? 0;
+                      return (
+                        <tr key={p.id} className="hover:bg-elevated/40">
+                          <td className="py-2 px-3">
+                            <div className="font-semibold text-ink">
+                              {p.symbol}{" "}
+                              <span className={p.direction === "BUY" ? "text-long" : "text-short"}>
+                                {p.direction === "BUY" ? (isTr ? "AL" : "L") : isTr ? "SAT" : "S"}
+                              </span>
                             </div>
-                          ) : null}
-                        </td>
-                        <td className="py-2 px-2">
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-sans ${
-                              p.stage === "INITIAL" ? "bg-elevated text-muted" : "bg-long/15 text-long"
-                            }`}
-                          >
-                            {stageText[p.stage]}
-                          </span>
-                        </td>
-                        <td className="py-2 px-2 text-right text-ink">
-                          {fmtPx(p.entry_price, p.decimals)}
-                          <div className="text-[10px] text-muted">{fmtPx(p.current_price, p.decimals)}</div>
-                        </td>
-                        <td className="py-2 px-2 text-right">
-                          <span className={p.trailing_active ? "text-gold" : p.breakeven_active ? "text-long" : "text-short"}>
-                            {fmtPx(p.stop_loss, p.decimals)}
-                          </span>
-                          <div className="text-[10px] text-muted font-sans">
-                            {p.trailing_active
-                              ? isTr ? "iz süren" : "trailing"
-                              : p.news_tightened
-                                ? isTr ? "haber-sıkı" : "news-tight"
-                                : p.breakeven_active
-                                  ? isTr ? "başa baş (BE)" : "breakeven"
-                                  : isTr ? "başlangıç" : "initial"}
-                            {p.liquidation_price ? ` · Liq ${fmtPx(p.liquidation_price, p.decimals)}` : ""}
-                          </div>
-                        </td>
-                        <td className="py-2 px-2 text-right text-ink">%{left.toFixed(0)}</td>
-                        <td className={`py-2 px-2 text-right font-semibold ${pnlClass(total)}`}>
-                          {fmtUsd(total, true)}
-                          <div className="text-[10px] font-normal">
-                            <span className={roe >= 0 ? "text-long" : "text-short"}>
-                              {roe >= 0 ? "+" : ""}%{roe.toFixed(1)} ROE
-                            </span>{" "}
-                            <span className="text-muted">· {p.r_multiple >= 0 ? "+" : ""}{p.r_multiple.toFixed(2)}R</span>
-                          </div>
-                        </td>
-                        <td className="py-2 px-2">
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded border font-sans ${newsToneClass(p.news_label_current)}`}>
-                            {newsLabelText(p.news_label_current, locale)}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-right">
-                          <button
-                            onClick={() => void closeSimPosition(p.id)}
-                            aria-label={`${p.symbol} pozisyonunu kapat`}
-                            className="p-1.5 rounded border border-hairline text-muted hover:text-short hover:border-short/40"
-                            title={isTr ? "Pozisyonu Kapat" : "Close position"}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            <div className="text-[10px] text-muted font-sans">
+                              {p.book === "TRIAL" ? "72S" : isTr ? "Manuel" : "Manual"} · {fmtHold(hold, locale)} · risk %{p.risk_pct}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2">
+                            <LeverageBadge
+                              leverage={p.leverage}
+                              brokerRatio={p.broker_leverage_ratio}
+                              locale={locale}
+                            />
+                            {p.margin_used ? (
+                              <div className="text-[10px] text-muted mt-0.5">
+                                {isTr ? "Teminat" : "Margin"} ${p.margin_used.toFixed(2)}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="py-2 px-2">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-sans ${
+                                p.stage === "INITIAL" ? "bg-elevated text-muted" : "bg-long/15 text-long"
+                              }`}
+                            >
+                              {stageText[p.stage]}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-right text-ink">
+                            {fmtPx(p.entry_price, p.decimals)}
+                            <div className="text-[10px] text-muted">{fmtPx(p.current_price, p.decimals)}</div>
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            <span className={p.trailing_active ? "text-gold" : p.breakeven_active ? "text-long" : "text-short"}>
+                              {fmtPx(p.stop_loss, p.decimals)}
+                            </span>
+                            <div className="text-[10px] text-muted font-sans">
+                              {p.trailing_active
+                                ? isTr ? "iz süren" : "trailing"
+                                : p.news_tightened
+                                  ? isTr ? "haber-sıkı" : "news-tight"
+                                  : p.breakeven_active
+                                    ? isTr ? "başa baş (BE)" : "breakeven"
+                                    : isTr ? "başlangıç" : "initial"}
+                              {p.liquidation_price ? ` · Liq ${fmtPx(p.liquidation_price, p.decimals)}` : ""}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2 text-right text-ink">%{left.toFixed(0)}</td>
+                          <td className={`py-2 px-2 text-right font-semibold ${pnlClass(total)}`}>
+                            {fmtUsd(total, true)}
+                            <div className="text-[10px] font-normal">
+                              <span className={roe >= 0 ? "text-long" : "text-short"}>
+                                {roe >= 0 ? "+" : ""}%{roe.toFixed(1)} ROE
+                              </span>{" "}
+                              <span className="text-muted">· {p.r_multiple >= 0 ? "+" : ""}{p.r_multiple.toFixed(2)}R</span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-2">
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded border font-sans ${newsToneClass(p.news_label_current)}`}>
+                              {newsLabelText(p.news_label_current, locale)}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <button
+                              onClick={() => void closeSimPosition(p.id)}
+                              aria-label={`${p.symbol} pozisyonunu kapat`}
+                              className="p-1.5 rounded border border-hairline text-muted hover:text-short hover:border-short/40"
+                              title={isTr ? "Pozisyonu Kapat" : "Close position"}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </>
             )}
           </div>
@@ -820,7 +1007,7 @@ export function SimulationLabView() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-ink">
-                          {ps.symbol === "TOTAL" && isTr ? "TOPLAM" : ps.symbol}
+                          {(ps.symbol === "TOTAL" || ps.symbol === "ALL PAIRS") && isTr ? "TOPLAM" : ps.symbol}
                           {ps.open_positions > 0 && !isTotal && (
                             <span className="ml-1.5 text-[10px] font-sans text-gold">{isTr ? "açık" : "open"}</span>
                           )}
@@ -876,7 +1063,7 @@ export function SimulationLabView() {
                   return (
                     <tr key={ps.symbol} className={isTotal ? "bg-elevated/60 font-semibold" : "hover:bg-elevated/40"}>
                       <td className="py-2 px-3 text-ink">
-                        {ps.symbol === "TOTAL" && isTr ? "TOPLAM" : ps.symbol}
+                        {(ps.symbol === "TOTAL" || ps.symbol === "ALL PAIRS") && isTr ? "TOPLAM" : ps.symbol}
                         {ps.open_positions > 0 && !isTotal && (
                           <span className="ml-1.5 text-[10px] font-sans text-gold">
                             {isTr ? "açık" : "open"}

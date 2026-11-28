@@ -21,8 +21,16 @@ interface QuickTradeProps {
   opportunities: SimOpportunity[];
   openSymbols: Set<string>;
   busySymbol: string | null;
-  onQuickEnter: (symbol: string, leverage?: LeverageChoice) => void;
+  onQuickEnter: (
+    symbol: string,
+    leverage?: LeverageChoice,
+    budgetUsd?: number | null,
+    lotSize?: number | null,
+    direction?: "BUY" | "SELL" | null
+  ) => void;
 }
+
+const USD_PRESETS = [10, 25, 50, 100];
 
 function slPct(o: SimOpportunity): number {
   const mid = (o.entry_low + o.entry_high) / 2;
@@ -47,18 +55,18 @@ function QuickEnterButton({
   opp,
   busy,
   alreadyOpen,
-  onQuickEnter,
+  onTrigger,
   locale,
+  sizeBadge,
   compact = false,
-  leverageChoice,
 }: {
   opp: SimOpportunity;
   busy: boolean;
   alreadyOpen: boolean;
-  onQuickEnter: (symbol: string, leverage?: LeverageChoice) => void;
+  onTrigger: () => void;
   locale: Locale;
+  sizeBadge: string;
   compact?: boolean;
-  leverageChoice?: LeverageChoice;
 }) {
   const isTr = locale === "tr";
   const disabled = busy || alreadyOpen || opp.news_label === "CONTRADICTION";
@@ -68,25 +76,25 @@ function QuickEnterButton({
       ? isTr ? "Haberle Engellendi" : "Blocked by news"
       : busy
         ? isTr ? "İşleme Giriliyor…" : "Entering…"
-        : isTr ? "Hızlı İşleme Gir" : "Quick enter trade";
+        : isTr ? `${sizeBadge} Simülasyonda Aç` : `Open ${sizeBadge} Sim`;
   return (
     <button
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        onQuickEnter(opp.symbol, leverageChoice);
+        onTrigger();
       }}
       disabled={disabled}
       aria-label={`${label}: ${sideLabel(opp.direction, locale)} ${opp.symbol}`}
       className={`w-full inline-flex items-center justify-center gap-1.5 rounded font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold ${
-        compact ? "min-h-[40px] text-xs" : "h-9 text-xs"
+        compact ? "min-h-[38px] text-xs px-2.5" : "h-9 text-xs px-3"
       } ${
         opp.direction === "BUY"
           ? "bg-long text-canvas hover:bg-long/90"
           : "bg-short text-white hover:bg-short/90"
       }`}
     >
-      <Zap className="w-3.5 h-3.5" />
+      <Zap className="w-3.5 h-3.5 shrink-0" />
       <span>{label}</span>
     </button>
   );
@@ -100,8 +108,9 @@ function FloatingTradePopover({
   locale,
   maxLeverage,
   leverageChoice,
+  sizeBadge,
   onChangeLeverage,
-  onQuickEnter,
+  onTrigger,
   onPointerEnter,
   onPointerLeave,
 }: {
@@ -112,8 +121,9 @@ function FloatingTradePopover({
   locale: Locale;
   maxLeverage: number;
   leverageChoice: LeverageChoice;
+  sizeBadge: string;
   onChangeLeverage: (c: LeverageChoice) => void;
-  onQuickEnter: (symbol: string, leverage?: LeverageChoice) => void;
+  onTrigger: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
 }) {
@@ -167,7 +177,7 @@ function FloatingTradePopover({
         left: pos?.left ?? -9999,
         visibility: pos ? "visible" : "hidden",
       }}
-      className={`z-50 w-[300px] rounded-md bg-elevated border shadow-[0_18px_48px_-12px_rgba(0,0,0,0.7)] p-3.5 space-y-2.5 ${
+      className={`z-50 w-[305px] rounded-md bg-elevated border shadow-[0_18px_48px_-12px_rgba(0,0,0,0.7)] p-3.5 space-y-2.5 ${
         opp.direction === "BUY" ? "border-long/50" : "border-short/50"
       }`}
     >
@@ -183,7 +193,7 @@ function FloatingTradePopover({
         </div>
         <div className="text-right">
           <div className="font-mono text-lg font-bold text-gold leading-none tabular-nums">%{opp.alpha_score}</div>
-          <div className="text-[10px] text-muted">{isTr ? "Fırsat" : "Alpha"}</div>
+          <div className="text-[10px] text-muted">{opp.is_near_breakout ? "Yakın Kırılım" : "Fırsat"}</div>
         </div>
       </div>
 
@@ -206,23 +216,6 @@ function FloatingTradePopover({
         <dd className="text-ink text-right">
           +%{opp.projected_profit_pct.toFixed(2)} · 1 : {opp.rr_ratio.toFixed(1)}
         </dd>
-        <dt className="text-muted font-sans">{isTr ? "Önerilen & ROE" : "Leverage & ROE"}</dt>
-        <dd className="text-right flex items-center justify-end gap-1.5">
-          <LeverageBadge
-            leverage={opp.recommended_leverage}
-            brokerRatio={opp.broker_leverage_ratio}
-            locale={locale}
-          />
-          <span className="text-long font-semibold">
-            +{(opp.projected_roe_pct ?? 0).toFixed(1)}%
-          </span>
-        </dd>
-        {opp.liquidation_price ? (
-          <>
-            <dt className="text-muted font-sans">{isTr ? "Likidasyon" : "Liquidation"}</dt>
-            <dd className="text-ink/80 text-right">{fmtPx(opp.liquidation_price, d)}</dd>
-          </>
-        ) : null}
       </dl>
 
       <div className="p-2 rounded bg-canvas border border-hairline space-y-1">
@@ -248,21 +241,23 @@ function FloatingTradePopover({
         busy={busy}
         alreadyOpen={alreadyOpen}
         locale={locale}
-        leverageChoice={leverageChoice}
-        onQuickEnter={onQuickEnter}
+        sizeBadge={sizeBadge}
+        onTrigger={onTrigger}
       />
       <p className="text-[10px] text-muted leading-snug">
         {isTr
-          ? `Canlı fiyattan girer; SL ve TP mesafeleri giriş ortalamasına (${fmtPx(mid, d)}) göre korunur.`
-          : `Fills at live price; stop and targets keep distances from mid (${fmtPx(mid, d)}).`}
+          ? `Manuel test cüzdanında canlı fiyattan açılır; SL ve TP mesafeleri (${fmtPx(mid, d)}) korunur. Gerçek borsaya emir gitmez.`
+          : `Fills at live price inside the isolated Manual Sim book (${fmtPx(mid, d)}).`}
       </p>
     </motion.div>
   );
 }
 
 export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, onQuickEnter }: QuickTradeProps) {
-  const { locale, selectedLeverage, setSelectedLeverage, selectedLotBySymbol, selectedUsdBySymbol, execution } = useTerminalStore();
-  const [sizeMode] = useSizeDisplayMode();
+  const { locale, selectedLeverage, setSelectedLeverage, selectedLotBySymbol, selectedUsdBySymbol, setSelectedUsd, setSelectedLot, execution } =
+    useTerminalStore();
+  const [sizeMode, setSizeMode] = useSizeDisplayMode();
+  const [simUsd, setSimUsd] = useState<number>(DEFAULT_TRADE_USD);
   const isTr = locale === "tr";
   const maxLev = execution?.guardrails.max_leverage ?? 20;
   const canHover = useCanHover();
@@ -293,24 +288,11 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
   useEffect(() => {
     if (!hover) return;
     const close = () => setHover(null);
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
-      if (e.key === "Escape") close();
-    };
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", onKey);
     };
   }, [hover]);
 
@@ -318,23 +300,85 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
 
   const hoveredOpp = hover ? opportunities.find((o) => o.symbol === hover.symbol) ?? null : null;
 
+  const triggerOpp = (opp: SimOpportunity) => {
+    if (sizeMode === "LOT") {
+      const lotVal = selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot;
+      onQuickEnter(opp.symbol, selectedLeverage, null, lotVal, opp.direction);
+    } else {
+      const usdVal = Math.max(1, selectedUsdBySymbol[opp.symbol] ?? simUsd);
+      onQuickEnter(opp.symbol, selectedLeverage, usdVal, null, opp.direction);
+    }
+  };
+
   if (opportunities.length === 0) {
     return (
       <div className="p-6 text-center text-xs text-muted">
         {isTr
-          ? "Şu anda trend kilitli kurulum yok. Tarayıcı 18 saniyede bir güncellenir."
-          : "No trend-locked setups right now. The scanner refreshes every 18 seconds."}
+          ? "Açık piyasalarda canlı kurulum taranıyor — birkaç saniye içinde güncellenir."
+          : "Scanning open markets for live setups…"}
       </div>
     );
   }
 
   return (
     <>
-      <ul className="divide-y divide-hairline/60">
+      {/* Unit Mode Toggle [ 💵 USD | 📦 LOT ] + Quick Dollar Chips */}
+      <div className="px-3 py-2 border-b border-hairline bg-canvas/70 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg border border-hairline bg-panel p-0.5 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setSizeMode("USD")}
+            className={`px-2 py-0.5 rounded ${
+              sizeMode === "USD" ? "bg-gold/20 text-gold" : "text-muted hover:text-ink"
+            }`}
+          >
+            💵 USD
+          </button>
+          <button
+            type="button"
+            onClick={() => setSizeMode("LOT")}
+            className={`px-2 py-0.5 rounded ${
+              sizeMode === "LOT" ? "bg-gold/20 text-gold" : "text-muted hover:text-ink"
+            }`}
+          >
+            📦 LOT
+          </button>
+        </div>
+
+        {sizeMode === "USD" ? (
+          <div className="flex items-center gap-1 font-mono text-[11px]">
+            {USD_PRESETS.map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                onClick={() => {
+                  setSimUsd(amt);
+                  for (const o of opportunities) setSelectedUsd(o.symbol, amt);
+                }}
+                className={`px-1.5 py-0.5 rounded border ${
+                  simUsd === amt
+                    ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                    : "border-hairline bg-panel text-muted hover:text-ink"
+                }`}
+              >
+                ${amt}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[10px] font-mono text-muted">MT5 / Kontrat Lot Modu</span>
+        )}
+      </div>
+
+      <ul className="divide-y divide-hairline/60 max-h-[540px] overflow-y-auto">
         {opportunities.map((opp) => {
           const d = opp.decimals;
           const alreadyOpen = openSymbols.has(opp.symbol);
           const busy = busySymbol === opp.symbol;
+          const effUsd = Math.max(1, selectedUsdBySymbol[opp.symbol] ?? simUsd);
+          const effLot = selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot;
+          const sizeBadge = sizeMode === "LOT" ? formatLotLabel(opp.symbol, effLot) : formatUsdAmount(effUsd);
+
           return (
             <li key={opp.symbol}>
               <div
@@ -348,43 +392,28 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span className="font-mono text-xs font-bold text-ink">{opp.symbol}</span>
                     <DirectionBadge direction={opp.direction} locale={locale} />
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#141C28] border border-gold/40 text-gold font-semibold">
-                      {sizeMode === "LOT"
-                        ? formatLotLabel(opp.symbol, selectedLotBySymbol[opp.symbol] ?? getLotSpec(opp.symbol).minLot)
-                        : formatUsdAmount(selectedUsdBySymbol[opp.symbol] ?? DEFAULT_TRADE_USD)}
-                    </span>
-                    {opp.passes_filter && (
-                      <span className="hidden sm:inline text-[10px] px-1 rounded bg-gold/15 text-gold">
-                        {isTr ? "Onaylı" : "Alpha pass"}
+                    {opp.is_near_breakout ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-elevated border border-gold/30 text-gold">
+                        📡 Kırılıma Yakın
+                      </span>
+                    ) : (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-long/15 border border-long/35 text-long">
+                        ✅ Onaylı
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <LeverageBadge
-                      leverage={opp.recommended_leverage}
-                      locale={locale}
-                    />
-                    <span className="font-mono text-xs tabular-nums text-long">+%{(opp.projected_roe_pct ?? opp.projected_profit_pct).toFixed(1)} ROE</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <LeverageBadge leverage={opp.recommended_leverage} locale={locale} />
                     <span className="font-mono text-xs font-bold tabular-nums text-gold">%{opp.alpha_score}</span>
-                    <button
-                      type="button"
-                      onClick={() => onQuickEnter(opp.symbol, selectedLeverage)}
-                      disabled={busy || alreadyOpen || opp.news_label === "CONTRADICTION"}
-                      aria-label={`${isTr ? "Hızlı işlem" : "Quick enter"} ${sideLabel(opp.direction, locale)} ${opp.symbol}`}
-                      title={isTr ? "Hızlı İşleme Gir" : "Quick enter trade"}
-                      className="hidden can-hover:inline-flex items-center justify-center w-7 h-7 rounded border border-hairline bg-canvas text-gold hover:border-gold/60 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold"
-                    >
-                      <Zap className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
 
                 <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-muted truncate">
-                    {opp.display_name} · {fmtPx(opp.price, d)}
+                  <span className="text-muted truncate font-mono tabular-nums">
+                    {fmtPx(opp.price, d)} · SL {fmtPx(opp.stop_loss, d)} · TP1 {fmtPx(opp.tp1, d)}
                   </span>
                   <span className={`shrink-0 px-1.5 rounded border text-[10px] ${newsToneClass(opp.news_label)}`}>
                     {isTr ? "Haber" : "News"} {opp.news_weight >= 0 ? "+" : ""}
@@ -392,32 +421,33 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
                   </span>
                 </div>
 
-                <div className="can-hover:hidden mt-2 space-y-2">
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono tabular-nums">
-                    <span className="px-1.5 py-1 rounded bg-canvas border border-hairline text-ink">
-                      {isTr ? "Giriş" : "Entry"} {fmtPx(opp.entry_low, d)}–{fmtPx(opp.entry_high, d)}
-                    </span>
-                    <span className="px-1.5 py-1 rounded bg-canvas border border-hairline text-short">
-                      SL {fmtPx(opp.stop_loss, d)}
-                    </span>
-                    <span className="px-1.5 py-1 rounded bg-canvas border border-hairline text-long col-span-2">
-                      TP {fmtPx(opp.tp1, d)} / {fmtPx(opp.tp2, d)} / {fmtPx(opp.tp3, d)}
-                    </span>
-                    <span className="px-1.5 py-1 rounded bg-canvas border border-hairline text-ink">
-                      R:R 1:{opp.rr_ratio.toFixed(1)}
-                    </span>
-                    <span className={`px-1.5 py-1 rounded border ${newsToneClass(opp.news_label)}`}>
-                      {newsLabelText(opp.news_label, locale)}
-                    </span>
+                {opp.missing_for_trigger_tr && (
+                  <div className="mt-1 text-[10px] text-muted truncate">{opp.missing_for_trigger_tr}</div>
+                )}
+
+                <div className="mt-2 flex items-center gap-2">
+                  {sizeMode === "LOT" && (
+                    <input
+                      type="number"
+                      step={getLotSpec(opp.symbol).step}
+                      min={getLotSpec(opp.symbol).minLot}
+                      value={effLot}
+                      onChange={(e) => setSelectedLot(opp.symbol, Math.max(0.001, Number(e.target.value) || 0.01))}
+                      className="w-20 h-8 px-2 rounded bg-canvas border border-hairline font-mono text-xs text-ink"
+                      aria-label={`${opp.symbol} lot`}
+                    />
+                  )}
+                  <div className="flex-1">
+                    <QuickEnterButton
+                      opp={opp}
+                      busy={busy}
+                      alreadyOpen={alreadyOpen}
+                      locale={locale}
+                      sizeBadge={sizeBadge}
+                      compact
+                      onTrigger={() => triggerOpp(opp)}
+                    />
                   </div>
-                  <QuickEnterButton
-                    opp={opp}
-                    busy={busy}
-                    alreadyOpen={alreadyOpen}
-                    locale={locale}
-                    onQuickEnter={onQuickEnter}
-                    compact
-                  />
                 </div>
               </div>
             </li>
@@ -426,7 +456,7 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
       </ul>
 
       <AnimatePresence>
-        {canHover && hover && hoveredOpp && (
+        {hoveredOpp && hover && (
           <FloatingTradePopover
             key={hoveredOpp.symbol}
             opp={hoveredOpp}
@@ -436,8 +466,13 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
             locale={locale}
             maxLeverage={maxLev}
             leverageChoice={selectedLeverage}
+            sizeBadge={
+              sizeMode === "LOT"
+                ? formatLotLabel(hoveredOpp.symbol, selectedLotBySymbol[hoveredOpp.symbol] ?? getLotSpec(hoveredOpp.symbol).minLot)
+                : formatUsdAmount(Math.max(1, selectedUsdBySymbol[hoveredOpp.symbol] ?? simUsd))
+            }
             onChangeLeverage={setSelectedLeverage}
-            onQuickEnter={onQuickEnter}
+            onTrigger={() => triggerOpp(hoveredOpp)}
             onPointerEnter={cancelClose}
             onPointerLeave={scheduleClose}
           />

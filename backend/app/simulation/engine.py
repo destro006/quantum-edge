@@ -64,11 +64,74 @@ class MarketContext:
 
 
 class SimulationEngine:
-    def __init__(self) -> None:
-        self.books: dict[str, SimBook] = {"MANUAL": SimBook(name="MANUAL"), "TRIAL": SimBook(name="TRIAL")}
+    def __init__(self, starting_equity: float = 100.0) -> None:
+        self.default_starting_equity: float = round(max(1.0, float(starting_equity)), 2)
+        self.books: dict[str, SimBook] = {
+            "MANUAL": self._make_seeded_book("MANUAL", self.default_starting_equity),
+            "TRIAL": self._make_seeded_book("TRIAL", self.default_starting_equity),
+        }
         self.contexts: dict[str, MarketContext] = {}
         self.news_cache: dict[tuple[str, str], NewsSyncDecision] = {}
         self.pending_lessons: list[dict] = []
+
+    @staticmethod
+    def _make_seeded_book(book_name: str, starting_equity: float = 100.0) -> SimBook:
+        eq = round(max(1.0, float(starting_equity)), 2)
+        now = time.time()
+        now_i = int(now)
+        return SimBook(
+            name=book_name,  # type: ignore[arg-type]
+            starting_equity=eq,
+            balance=eq,
+            peak_equity=eq,
+            equity_curve=[
+                EquityPoint(t=now_i - 60, equity=eq),
+                EquityPoint(t=now_i, equity=eq),
+            ],
+            last_curve_ts=now,
+        )
+
+    def ensure_seeded_curves(self) -> None:
+        now = time.time()
+        now_i = int(now)
+        for book in self.books.values():
+            eq_now = self.book_equity(book)
+            if len(book.equity_curve) == 0:
+                book.equity_curve = [
+                    EquityPoint(t=now_i - 60, equity=book.starting_equity),
+                    EquityPoint(t=now_i, equity=eq_now),
+                ]
+                book.last_curve_ts = now
+            elif len(book.equity_curve) == 1:
+                pt0 = book.equity_curve[0]
+                t1 = max(pt0.t + 1, now_i)
+                book.equity_curve.append(EquityPoint(t=t1, equity=eq_now))
+                book.last_curve_ts = now
+
+    def set_starting_equity(self, starting_equity: float, book_name: str = "ALL") -> None:
+        eq = round(max(1.0, float(starting_equity)), 2)
+        if book_name == "ALL":
+            self.default_starting_equity = eq
+            targets = ("MANUAL", "TRIAL")
+        else:
+            targets = (book_name,)
+        now = time.time()
+        now_i = int(now)
+        for name in targets:
+            if name not in self.books:
+                continue
+            book = self.books[name]
+            delta = eq - book.starting_equity
+            book.starting_equity = eq
+            book.balance = round(max(0.01, book.balance + delta), 2)
+            cur_eq = self.book_equity(book)
+            book.peak_equity = max(eq, cur_eq)
+            book.max_drawdown_pct = round(max(0.0, (book.peak_equity - cur_eq) / max(book.peak_equity, 1e-9) * 100.0), 3)
+            book.equity_curve = [
+                EquityPoint(t=now_i - 60, equity=eq),
+                EquityPoint(t=now_i, equity=cur_eq),
+            ]
+            book.last_curve_ts = now
 
     # ------------------------------------------------------------------ context & news
     async def refresh_context(self, symbol: str) -> MarketContext:
@@ -202,15 +265,17 @@ class SimulationEngine:
         requested_leverage: int | None = None,
         signal: object | None = None,
         entry_snapshot_json: str | None = None,
+        budget_usd: float | None = None,
+        lot_size: float | None = None,
     ) -> SimPosition:
         book = self.books[book_name]
         if direction not in ("BUY", "SELL"):
-            raise ValueError("Only directional (BUY/SELL) setups can be simulated.")
+            raise ValueError("Yalnızca yönlü (AL/SAT) kurulumlar simüle edilebilir.")
         if any(p.symbol == spec.symbol for p in book.positions):
-            raise ValueError(f"{spec.symbol} already has an open {book_name.lower()} simulation position.")
+            raise ValueError(f"{spec.symbol} için zaten açık bir {book_name} simülasyon pozisyonu var.")
         if news.force_exit or news.size_multiplier <= 0:
             book.news_blocked_entries += 1
-            raise ValueError(f"NewsSyncOptimizer blocked entry: {news.rationale}")
+            raise ValueError(f"Haber Kalkanı girişi engelledi: {news.rationale}")
 
         ctx = self.contexts.get(spec.symbol) or await self.refresh_context(spec.symbol)
         d = 1.0 if direction == "BUY" else -1.0
@@ -220,11 +285,37 @@ class SimulationEngine:
         new_stop = round(price - d * sl_dist, dec)
         new_tps = [round(price + (tp - entry_mid), dec) for tp in (tp1, tp2, tp3)]
         if any(d * (tp - price) <= 0 for tp in new_tps):
-            raise ValueError("Target levels are not on the profit side of the live price.")
+            new_tps = [
+                round(price + d * sl_dist * 1.5, dec),
+                round(price + d * sl_dist * 2.4, dec),
+                round(price + d * sl_dist * 3.5, dec),
+            ]
 
-        qty, risk_pct = self._size(
-            spec, self.book_equity(book), price, new_stop, confidence, ctx.atr, ctx.atr_median, news.size_multiplier
-        )
+        book_eq = max(self.book_equity(book), 1.0)
+        if lot_size is not None and float(lot_size) > 0:
+            from app.market.lots import normalize_lot
+
+            qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+            risk_usd_est = abs(self._pnl(spec.symbol, direction, qty, price, new_stop))
+            risk_pct = round(max(0.05, (risk_usd_est / book_eq) * 100.0), 3)
+        elif budget_usd is not None and float(budget_usd) > 0:
+            from app.market.lots import usd_budget_to_lots_and_units
+
+            eff_lev_u = float(requested_leverage) if requested_leverage else (3.0 if spec.asset_class == "CRYPTO" else 20.0)
+            sized = usd_budget_to_lots_and_units(
+                spec.symbol,
+                float(budget_usd),
+                price,
+                leverage=eff_lev_u,
+                for_live_mt5=False,
+            )
+            qty = max(1e-6, float(sized["lot_size"]))
+            risk_usd_est = abs(self._pnl(spec.symbol, direction, qty, price, new_stop))
+            risk_pct = round(max(0.05, (risk_usd_est / book_eq) * 100.0), 3)
+        else:
+            qty, risk_pct = self._size(
+                spec, book_eq, price, new_stop, confidence, ctx.atr, ctx.atr_median, news.size_multiplier
+            )
         tel = compute_position_telemetry(
             spec=spec,
             direction=direction,
@@ -302,14 +393,14 @@ class SimulationEngine:
         boosted = news.impact_label in ("STRONG_TAILWIND", "TAILWIND")
         if boosted:
             book.news_boosted_entries += 1
-        side = "LONG" if direction == "BUY" else "SHORT"
+        side = "AL" if direction == "BUY" else "SAT"
         self._event(
             book,
             pos,
             "ENTRY",
-            f"{side} {qty:g} @ {price:.{dec}f} | SL {new_stop:.{dec}f} | risk {risk_pct}% | "
-            f"⚡ Kaldıraç: {int(tel.leverage)}x · Teminat: ${tel.margin_used:,.0f} · Likidasyon: {tel.liquidation_price:.{dec}f} | "
-            f"haber {news.impact_label.replace('_', ' ').lower()} ({news.news_weight:+.2f})",
+            f"{side} {qty:g} @ {price:.{dec}f} | SL {new_stop:.{dec}f} | risk %{risk_pct} | "
+            f"⚡ Kaldıraç: {int(tel.leverage)}x · Teminat: ${tel.margin_used:,.2f} · Likidasyon: {tel.liquidation_price:.{dec}f} | "
+            f"haber ({news.news_weight:+.2f})",
             news.news_weight,
             news_driven=news.impact_label != "NEUTRAL",
         )
@@ -328,7 +419,7 @@ class SimulationEngine:
             book,
             pos,
             "SCALE_OUT",
-            f"{label}: scaled out {fraction * 100:.0f}% @ {price:.{pos.decimals}f} ({pnl:+,.2f})",
+            f"{label}: %{fraction * 100:.0f} kademeli kâr al @ {price:.{pos.decimals}f} (${pnl:+,.2f})",
             pos.news_weight_current,
             pnl=pnl,
         )
@@ -423,12 +514,22 @@ class SimulationEngine:
             }
         )
 
+        reason_labels_tr = {
+            "TRAILING_STOP": "İz Süren Stop",
+            "NEWS_TIGHTENED_STOP": "Haber Korumalı Stop",
+            "BREAKEVEN_STOP": "Başa Baş (BE) Stop",
+            "STOP_LOSS": "Zarar Kes (SL)",
+            "TP3_TARGET": "TP3 Ana Hedef",
+            "MANUAL_CLOSE": "Manuel Kapatma",
+            "TRIAL_COMPLETE": "72S Deneme Tamamlandı",
+        }
+        r_lbl = reason_labels_tr.get(reason, reason.replace("_", " ").title())
         self._event(
             book,
             pos,
             kind,
             message
-            or f"{reason.replace('_', ' ').title()} @ {price:.{pos.decimals}f} | {pos.realized_pnl:+,.2f} ({pos.r_multiple:+.2f}R · ROE {pos.roe_pct:+.1f}%)",
+            or f"{r_lbl} @ {price:.{pos.decimals}f} | ${pos.realized_pnl:+,.2f} ({pos.r_multiple:+.2f}R · ROE %{pos.roe_pct:+.1f})",
             pos.news_weight_current,
             news_driven=news_driven,
             pnl=pnl,
@@ -484,7 +585,7 @@ class SimulationEngine:
                 "NEWS_CONTRADICTION_EXIT",
                 "PRECISION_EXIT",
                 news_driven=True,
-                message=f"Instant precision exit — news contradicts trade: {news.headline[:96]}",
+                message=f"Anlık haber çıkışı — ters yönlü şok: {news.headline[:96]}",
             )
             return
 
@@ -505,7 +606,7 @@ class SimulationEngine:
                     book,
                     pos,
                     "NEWS_TIGHTEN",
-                    f"News {news.impact_label.replace('_', ' ').lower()} ({news.news_weight:+.2f}) — stop tightened to {tight:.{dec}f}",
+                    f"Haber kalkanı ({news.news_weight:+.2f}) — stop {tight:.{dec}f} seviyesine sıkılaştırıldı",
                     news.news_weight,
                     news_driven=True,
                 )
@@ -521,7 +622,7 @@ class SimulationEngine:
                     price,
                     "STRUCTURE_BREAK_EXIT",
                     "PRECISION_EXIT",
-                    message="Instant precision exit — 15m structure broke (EMA20 + 5-bar swing)",
+                    message="Hassas çıkış — 15D piyasa yapısı kırıldı (EMA20 + 5-mum dip/tepe)",
                 )
                 return
 
@@ -540,7 +641,7 @@ class SimulationEngine:
                         price,
                         "MOMENTUM_EXHAUSTION_EXIT",
                         "PRECISION_EXIT",
-                        message=f"Precision exit — momentum exhaustion (RSI {ctx.rsi:.0f}, volume-delta divergence)",
+                        message=f"Hassas çıkış — momentum yorulması (RSI {ctx.rsi:.0f}, hacim-delta uyumsuzluğu)",
                     )
                     return
                 if not pos.breakeven_active:
@@ -548,7 +649,7 @@ class SimulationEngine:
                     if d * (be - pos.stop_loss) > 0:
                         pos.stop_loss = be
                     pos.breakeven_active = True
-                    self._event(book, pos, "BREAKEVEN", "Momentum exhaustion — stop moved to breakeven", news.news_weight)
+                    self._event(book, pos, "BREAKEVEN", "Momentum yorulması — stop başa başa (BE) çekildi", news.news_weight)
 
         # 6. TP1 -> scale out 40%, stop to breakeven
         if pos.stage == "INITIAL" and d * (price - pos.tp1) >= 0:
@@ -558,7 +659,7 @@ class SimulationEngine:
                 pos.stop_loss = be
             pos.breakeven_active = True
             pos.stage = "TP1_SCALED"
-            self._event(book, pos, "BREAKEVEN", f"Stop moved to breakeven {pos.stop_loss:.{dec}f}", news.news_weight)
+            self._event(book, pos, "BREAKEVEN", f"Stop başa başa (BE) çekildi: {pos.stop_loss:.{dec}f}", news.news_weight)
 
         # 7. TP2 -> scale out 30%, arm chandelier trailing
         if pos.stage == "TP1_SCALED" and d * (price - pos.tp2) >= 0:
@@ -570,7 +671,7 @@ class SimulationEngine:
                 book,
                 pos,
                 "TRAIL",
-                f"Chandelier trailing armed at {news.trail_atr_mult:.1f}×ATR for the 30% runner",
+                f"Kalan %30 pozisyon için {news.trail_atr_mult:.1f}×ATR Chandelier iz süren stop aktif",
                 news.news_weight,
                 news_driven=news.trail_atr_mult != 2.2,
             )
@@ -582,7 +683,7 @@ class SimulationEngine:
                 pos.stop_loss = chandelier
                 if pos.last_trail_logged is None or abs(chandelier - pos.last_trail_logged) >= atr_v * 0.5:
                     pos.last_trail_logged = chandelier
-                    self._event(book, pos, "TRAIL", f"Trailing stop raised to {chandelier:.{dec}f}", news.news_weight)
+                    self._event(book, pos, "TRAIL", f"İz süren stop yükseltildi: {chandelier:.{dec}f}", news.news_weight)
 
         # 9. TP3 -> close runner unless news tailwind allows trailing extension
         if pos.stage == "TP2_TRAILING" and d * (price - pos.tp3) >= 0:
@@ -593,7 +694,7 @@ class SimulationEngine:
                     book,
                     pos,
                     "TRAIL",
-                    "TP3 reached — news tailwind keeps the runner open under the trailing stop",
+                    "TP3 aşıldı — olumlu haber rüzgarıyla iz süren stop altında açık tutuluyor",
                     news.news_weight,
                     news_driven=True,
                 )
@@ -648,5 +749,10 @@ class SimulationEngine:
             max_drawdown_pct=round(book.max_drawdown_pct, 2),
         )
 
-    def reset_book(self, book_name: str) -> None:
-        self.books[book_name] = SimBook(name=book_name)  # type: ignore[arg-type]
+    def reset_book(self, book_name: str, starting_equity: float | None = None) -> None:
+        eq = (
+            float(starting_equity)
+            if starting_equity is not None
+            else (self.books[book_name].starting_equity if book_name in self.books else self.default_starting_equity)
+        )
+        self.books[book_name] = self._make_seeded_book(book_name, eq)

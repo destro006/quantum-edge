@@ -185,7 +185,14 @@ interface TerminalState {
   startTrial: () => Promise<void>;
   pauseTrial: () => Promise<void>;
   resetTrial: () => Promise<void>;
-  quickEnterSim: (symbol: string, leverageOverride?: LeverageChoice) => Promise<void>;
+  setSimCapital: (startingEquity: number, book?: "ALL" | "TRIAL" | "MANUAL") => Promise<void>;
+  quickEnterSim: (
+    symbol: string,
+    leverageOverride?: LeverageChoice,
+    budgetUsdOverride?: number | null,
+    lotSizeOverride?: number | null,
+    directionOverride?: "BUY" | "SELL" | null
+  ) => Promise<void>;
   closeSimPosition: (id: string) => Promise<void>;
   resetManualSim: () => Promise<void>;
   fetchVeteranState: () => Promise<void>;
@@ -1104,20 +1111,48 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
   },
 
-  quickEnterSim: async (symbol, leverageOverride) => {
+  setSimCapital: async (startingEquity, book = "ALL") => {
+    const cleanEq = Math.max(1, Number(startingEquity) || 100);
+    set({ simBusy: "capital" });
+    try {
+      const simState = await api.post<SimStateResponse>("/api/sim/capital", {
+        starting_equity: cleanEq,
+        book,
+      });
+      set({ simState, simReceivedAt: Date.now(), simBusy: null });
+      get().showToast(`Simülasyon başlangıç sermayesi $${cleanEq.toFixed(2)} olarak güncellendi`, "ok");
+    } catch (err) {
+      set({ simBusy: null });
+      get().showToast((err as Error).message, "err");
+    }
+  },
+
+  quickEnterSim: async (
+    symbol,
+    leverageOverride,
+    budgetUsdOverride,
+    lotSizeOverride,
+    directionOverride
+  ) => {
     set({ simBusy: symbol });
     const chosen = leverageOverride ?? get().selectedLeverage;
     const levPayload = chosen === "AUTO" ? null : chosen;
+    const fallbackUsd = get().selectedUsdBySymbol[symbol] ?? 25;
+    const useLot = lotSizeOverride != null && lotSizeOverride > 0;
     try {
       const res = await api.post<{ position: SimPosition; state: SimStateResponse }>("/api/sim/quick-enter", {
         symbol,
         leverage: levPayload,
+        budget_usd: useLot ? null : Math.max(1, budgetUsdOverride ?? fallbackUsd),
+        lot_size: useLot ? lotSizeOverride : null,
+        direction: directionOverride ?? null,
       });
       set({ simState: res.state, simReceivedAt: Date.now(), simBusy: null });
       const p = res.position;
       const levTag = p.leverage ? ` · ${Math.round(p.leverage)}x` : "";
+      const marginTag = p.margin_used ? ` · $${p.margin_used.toFixed(2)}` : "";
       get().showToast(
-        `Simüle ${formatDirection(p.direction, get().locale)} ${p.symbol}${levTag} @ ${p.entry_price.toFixed(p.decimals)} (risk %${p.risk_pct})`,
+        `Simüle ${formatDirection(p.direction, get().locale)} ${p.symbol}${levTag}${marginTag} @ ${p.entry_price.toFixed(p.decimals)}`,
         "ok"
       );
     } catch (err) {

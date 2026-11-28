@@ -92,7 +92,7 @@ from app.api.test_workspace import router as test_workspace_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
-from app.simulation.models import QuickEnterRequest
+from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
 from app.veteran.service import background_veteran_loop, veteran_service
@@ -402,46 +402,65 @@ async def api_sim_state(request: Request, locale: str | None = Query(None)) -> d
 
 
 @app.post("/api/sim/trial/start")
-async def api_sim_trial_start() -> dict[str, Any]:
+async def api_sim_trial_start(request: Request) -> dict[str, Any]:
     await sim_service.start_trial()
-    return sim_service.build_state(full=True)
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
 
 
 @app.post("/api/sim/trial/pause")
-async def api_sim_trial_pause() -> dict[str, Any]:
+async def api_sim_trial_pause(request: Request) -> dict[str, Any]:
     await sim_service.pause_trial()
-    return sim_service.build_state(full=True)
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
 
 
 @app.post("/api/sim/trial/reset")
-async def api_sim_trial_reset() -> dict[str, Any]:
+async def api_sim_trial_reset(request: Request) -> dict[str, Any]:
     await sim_service.reset_trial()
-    return sim_service.build_state(full=True)
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
+
+
+@app.post("/api/sim/capital")
+async def api_sim_set_capital(body: SetSimCapitalRequest, request: Request) -> dict[str, Any]:
+    await sim_service.set_starting_capital(body.starting_equity, book=body.book)
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
 
 
 @app.post("/api/sim/quick-enter")
-async def api_sim_quick_enter(body: QuickEnterRequest) -> dict[str, Any]:
+async def api_sim_quick_enter(body: QuickEnterRequest, request: Request) -> dict[str, Any]:
     try:
-        pos = await sim_service.quick_enter(body.symbol, leverage=body.leverage)
+        pos = await sim_service.quick_enter(
+            body.symbol,
+            leverage=body.leverage,
+            budget_usd=body.budget_usd,
+            lot_size=body.lot_size,
+            direction=body.direction,
+        )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc).strip("'\""))
-    return {"position": pos.model_dump(), "state": sim_service.build_state(full=True)}
+    return {
+        "position": pos.model_dump(),
+        "state": localize_sim_state(sim_service.build_state(full=True), resolve_locale(request)),
+    }
 
 
 @app.post("/api/sim/positions/{position_id}/close")
-async def api_sim_close_position(position_id: str) -> dict[str, Any]:
+async def api_sim_close_position(position_id: str, request: Request) -> dict[str, Any]:
     try:
-        pos = sim_service.close_position(position_id)
+        pos = await sim_service.close_position_async(position_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
-    return {"position": pos.model_dump(), "state": sim_service.build_state(full=True)}
+    return {
+        "position": pos.model_dump(),
+        "state": localize_sim_state(sim_service.build_state(full=True), resolve_locale(request)),
+    }
 
 
 @app.post("/api/sim/manual/reset")
-async def api_sim_manual_reset() -> dict[str, Any]:
+async def api_sim_manual_reset(request: Request) -> dict[str, Any]:
     sim_service.reset_manual()
     await sim_service.save()
-    return sim_service.build_state(full=True)
+    await sim_service.broadcast_live()
+    return localize_sim_state(sim_service.build_state(full=True), resolve_locale(request))
 
 
 @app.get("/api/sim/signal-report")

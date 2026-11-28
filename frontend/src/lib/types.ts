@@ -549,6 +549,13 @@ export interface EquityPoint {
   equity: number;
 }
 
+export interface EliteGateCheck {
+  key: string;
+  label_tr: string;
+  passed: boolean;
+  detail_tr: string;
+}
+
 export interface ElitePair {
   rank: number;
   symbol: string;
@@ -570,8 +577,16 @@ export interface ElitePair {
   composite: number;
   eligible: boolean;
   reasons: string[];
+  reasons_tr?: string[];
   data_source: string;
   price: number;
+  market_open?: boolean;
+  feed_status?: string;
+  slot_type?: "LOCKED_ELITE" | "NEAR_CANDIDATE" | "STANDBY_OPEN" | "MARKET_CLOSED" | string;
+  readiness_pct?: number;
+  gate_checks?: EliteGateCheck[];
+  trigger_note_tr?: string;
+  nearest_direction?: "BUY" | "SELL" | string;
 }
 
 export interface TrialStatusView {
@@ -621,6 +636,16 @@ export interface SimScorecard {
   checks: ReadinessCheck[];
 }
 
+export interface NewsCatalystItem {
+  id: string;
+  title_tr: string;
+  provider: string;
+  source_type: string;
+  sentiment_score: number;
+  impact: string;
+  assets: string[];
+}
+
 export interface NewsMeter {
   aggregate_weight: number;
   label: NewsLabel;
@@ -632,6 +657,7 @@ export interface NewsMeter {
   news_blocked_entries: number;
   news_protected_pnl: number;
   influence_share_pct: number;
+  catalysts?: NewsCatalystItem[];
 }
 
 export interface SimOpportunity {
@@ -661,6 +687,11 @@ export interface SimOpportunity {
   projected_roe_pct?: number;
   liquidation_price?: number;
   broker_leverage_ratio?: string;
+  is_near_breakout?: boolean;
+  market_open?: boolean;
+  trigger_price?: number;
+  trigger_distance_pct?: number;
+  missing_for_trigger_tr?: string;
 }
 
 export interface SimBookSummary {
@@ -697,12 +728,17 @@ export interface SimStateResponse {
   equity_curves: Partial<Record<SimBookName, EquityPoint[]>>;
   recent_closed: SimPosition[];
   data_mode: SimDataMode | null;
+  universe_counts?: {
+    total_pairs: number;
+    locked_count: number;
+    candidate_count: number;
+    open_waiting_count: number;
+    closed_count: number;
+  };
 }
 
-export type SimLiveUpdate = Pick<
-  SimStateResponse,
-  "server_ts_ms" | "trial" | "books" | "open_positions" | "events" | "news_meter"
->;
+export type SimLiveUpdate = Partial<SimStateResponse> &
+  Pick<SimStateResponse, "server_ts_ms" | "trial" | "books" | "open_positions" | "events" | "news_meter">;
 
 // ---------------------------------------------------------------------------
 // Veteran Market Master — Autonomous Self-Diagnosis & Auto-Correction
@@ -1090,6 +1126,7 @@ export interface SignalSimKpis {
   evolution_triggers?: number;
   next_review_in?: number;
   active_rules_count?: number;
+  total_lessons_count?: number;
 }
 
 export interface SignalSimGroupRow extends SignalSimKpis {
@@ -1100,6 +1137,17 @@ export interface SignalSimGroupRow extends SignalSimKpis {
   style_label_tr?: string;
   engine_key?: string;
   pattern_name?: string;
+  has_live_sim?: boolean;
+  tier?: string;
+  tier_label_tr?: string;
+  wfo_trades?: number;
+  wfo_win_rate_pct?: number;
+  wfo_profit_factor?: number;
+  wfo_net_r?: number;
+  baseline_trades?: number;
+  baseline_win_rate_pct?: number;
+  baseline_profit_factor?: number;
+  baseline_net_r?: number;
 }
 
 export interface SignalSimCalibration {
@@ -1190,6 +1238,27 @@ export interface SignalSimPathologyRow {
   net_r: number;
 }
 
+export interface SignalSimLesson {
+  id: string;
+  symbol: string;
+  style: string;
+  style_label_tr: string;
+  regime: string;
+  direction: "BUY" | "SELL" | string;
+  pnl_r: number;
+  mfe_r: number;
+  mae_r: number;
+  adx: number;
+  chop: number;
+  utc_hour: number;
+  pathology: string;
+  pathology_label_tr: string;
+  lesson_tr: string;
+  applied_fix_tr: string;
+  source: string;
+  created_at: string;
+}
+
 export interface SignalSimulatorReport {
   updated_at: string;
   virtual_equity: {
@@ -1198,6 +1267,7 @@ export interface SignalSimulatorReport {
     realized_pnl_usd: number;
     unrealized_pnl_usd: number;
   };
+  equity_curve?: EquityPoint[];
   kpis: SignalSimKpis;
   by_pair: SignalSimGroupRow[];
   by_style: SignalSimGroupRow[];
@@ -1207,4 +1277,6 @@ export interface SignalSimulatorReport {
   open_trades: SignalSimTrade[];
   recent_closed: SignalSimTrade[];
   ai_reviews: SignalSimAiReview[];
+  ai_lessons?: SignalSimLesson[];
+  total_lessons_count?: number;
 }

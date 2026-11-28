@@ -85,15 +85,15 @@ def _currencies(spec: InstrumentSpec) -> set[str]:
 
 
 def _rationale(label: str, direction: str, guard: bool) -> str:
-    side = "LONG" if direction == "BUY" else ("SHORT" if direction == "SELL" else "setup")
+    side = "ALIM" if direction == "BUY" else ("SATIM" if direction == "SELL" else "kurulum")
     if guard and label == "UNCERTAIN":
-        return "Red-folder event window: size ×0.60, stops tightened to 1.0×ATR, no target extension."
+        return "Yüksek etkili makro veri penceresi: boyut ×0.60, stop 1.0×ATR'ye daraltıldı, hedef uzatma kapalı."
     return {
-        "STRONG_TAILWIND": f"News strongly confirms the {side}: entry priority +8, size ×1.25, trailing target expansion on.",
-        "TAILWIND": f"News supports the {side}: entry priority +4, size ×1.10, trailing target expansion on.",
-        "NEUTRAL": "No decisive catalyst: standard sizing and a 2.2×ATR chandelier trail.",
-        "UNCERTAIN": "Mixed or shifting news: size ×0.70, stops tightened to 1.0×ATR, no target extension.",
-        "CONTRADICTION": f"Breaking news contradicts the {side}: new entries blocked, open trades exit immediately.",
+        "STRONG_TAILWIND": f"Haber akışı {side} yönünü güçlü doğruluyor: giriş önceliği +8, boyut ×1.25, iz süren hedef uzatma açık.",
+        "TAILWIND": f"Haber akışı {side} yönünü destekliyor: giriş önceliği +4, boyut ×1.10, iz süren hedef uzatma açık.",
+        "NEUTRAL": "Belirleyici haber şoku yok: standart pozisyon boyutu ve 2.2×ATR Chandelier iz süren stop.",
+        "UNCERTAIN": "Karışık / değişen haber akışı: boyut ×0.70, stop 1.0×ATR'ye daraltıldı, hedef uzatma kapalı.",
+        "CONTRADICTION": f"Son dakika haberi {side} yönüyle çelişiyor: yeni giriş engellendi, açık işlem anında kapatılır.",
     }.get(label, "")
 
 
@@ -112,8 +112,8 @@ def neutral_decision(symbol: str, direction: str) -> NewsSyncDecision:
         tighten_stop=cls["tighten_stop"],
         force_exit=cls["force_exit"],
         guard_active=False,
-        headline="No news evaluation yet",
-        provider="—",
+        headline="Canlı 𝕏 & makro haber akışı izleniyor (Nötr)",
+        provider="Quantum-NLP",
         rationale=_rationale(cls["label"], direction, False),
         evaluated_ts=0.0,
     )
@@ -131,10 +131,11 @@ class NewsSyncOptimizer:
             weights = [IMPACT_WEIGHTS.get(n.impact, 0.5) for n in relevant]
             raw = sum(n.sentiment_score * w for n, w in zip(relevant, weights)) / max(sum(weights), 1e-9)
             top = max(relevant, key=lambda n: abs(n.sentiment_score) * IMPACT_WEIGHTS.get(n.impact, 0.5))
-            headline, provider = top.title, top.provider
+            headline = getattr(top, "title_tr", None) or top.title
+            provider = top.provider
         else:
             raw = 0.0
-            headline, provider = "No asset-specific catalyst on the live wire", "—"
+            headline, provider = "Pariteye özel son dakika başlığı yok — Kritik Haber Çakışması Yok", "Quantum-NLP"
 
         if direction == "BUY":
             directional = raw
