@@ -122,9 +122,9 @@ export function AIAutopilotMasterButton({
       }
       data-symbol={symbol}
       data-tf={timeframe}
-      className={`h-8 px-2 sm:px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap transition-all shrink-0 ${
+      className={`h-8 px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap transition-all shrink-0 ${
         isOn
-          ? "bg-emerald-500/20 border-emerald-400/80 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.28)]"
+          ? "bg-emerald-500/20 border-emerald-400/80 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.24)]"
           : "bg-[#111824] hover:bg-[#162032] border-[#38BDF8]/55 text-[#38BDF8]"
       }`}
     >
@@ -133,20 +133,26 @@ export function AIAutopilotMasterButton({
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none shrink-0" />
           <Bot className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
           {compact ? (
-            <span className="font-mono font-bold">
-              AI AKTİF ({openCnt}/{maxPos})
+            <span className="font-mono font-bold text-[11px] sm:text-xs">
+              Otopilot AKTİF ({openCnt}/{maxPos})
             </span>
           ) : (
-            <span className="font-mono font-bold">
-              🤖 AI Otopilot AKTİF ({openCnt}/{maxPos} ·{" "}
-              <span className={dailyPnl >= 0 ? "text-emerald-300" : "text-short"}>{pnlStr}</span>)
+            <span className="font-mono font-bold text-[11px] sm:text-xs">
+              Otopilot AKTİF ({openCnt}/{maxPos}
+              <span className="hidden 2xl:inline">
+                {" "}
+                · <span className={dailyPnl >= 0 ? "text-emerald-300" : "text-short"}>{pnlStr}</span>
+              </span>
+              )
             </span>
           )}
         </>
       ) : (
         <>
           <Bot className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-          <span>{compact ? "🤖 AI Otopilot" : "🤖 AI Otopilot: Başlat"}</span>
+          <span className="text-[11px] sm:text-xs">
+            {compact ? "AI Otopilot" : "AI Otopilot"}
+          </span>
         </>
       )}
 

@@ -2505,199 +2505,294 @@ export function TestSimulationWorkspaceView() {
       data-testid="test-workspace-root"
       className="h-dvh w-screen overflow-hidden flex flex-col bg-canvas text-ink select-none pt-[var(--qe-safe-top)] lg:pb-[var(--qe-safe-bottom)]"
     >
-      {/* TOP BAR: Identical Top-Left 3-Tab Switcher + Active Pair + Sub-Views */}
-      <header className="h-11 sm:h-12 bg-[#0B0F17] border-b border-[#1E2636] px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 relative z-30">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <WorkspaceSwitcher active="test" symbol={selectedSymbol} timeframe={timeframe} />
+      {/* TOP BAR: Clean 2-Row Mobile/Foldable (< lg) & Single-Row Desktop (lg+) */}
+      <header className="bg-[#0B0F17] border-b border-[#1E2636] px-2 sm:px-3 py-1.5 lg:py-0 lg:h-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 shrink-0 relative z-30">
+        {/* MOBILE & FOLDABLE (< lg / < 1024px): Clean Zero-Collision 2-Row Header Grid */}
+        <div className="lg:hidden flex flex-col gap-1.5 w-full min-w-0">
+          {/* Row 1: Workspace Switcher (Left) + Test Vault Balance & Utilities (Right) */}
+          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+            <WorkspaceSwitcher active="test" symbol={selectedSymbol} timeframe={timeframe} />
 
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              data-testid="test-pair-popover-btn"
-              onClick={() => setPairPopoverOpen((v) => !v)}
-              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg sm:rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-[11px] sm:text-xs font-mono font-bold text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <span>{selectedSymbol}</span>
-              <ChevronDown className="w-3 h-3 text-muted" />
-            </button>
-            {renderPairPopover()}
-          </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {killSwitchActive && (
+                <span
+                  data-testid="test-kill-switch-badge-mobile"
+                  className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 shrink-0 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+                >
+                  <ShieldAlert className="w-3 h-3 shrink-0" />
+                  <span>🛑</span>
+                </span>
+              )}
 
-          <div className="hidden md:flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
-            <span className="text-sm font-bold text-ink">
-              {curPrice !== undefined ? curPrice.toFixed(dec) : "—"}
-            </span>
-            <span className={`text-[11px] ${curChg >= 0 ? "text-long" : "text-short"}`}>
-              {curChg >= 0 ? "+" : ""}
-              {curChg.toFixed(2)}%
-            </span>
-            {(liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "MARKET_CLOSED" ? (
-              <span
-                data-testid="test-market-closed-badge"
-                title={`Hafta sonu tatili${
-                  liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr
-                    ? ` — Açılış: ${liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr}`
-                    : ""
-                }`}
-                className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/45 text-[10px] font-sans font-semibold text-indigo-200"
+              <button
+                type="button"
+                data-testid="test-topbar-vault-badge-mobile"
+                onClick={() => {
+                  setSubView("live");
+                  setEditBalOpen(true);
+                }}
+                title="Sıfır riskli Test & Simülasyon Kasası"
+                className="h-8 px-2.5 rounded-lg bg-[#0F1824] hover:bg-[#152233] border border-[#38BDF8]/50 text-xs font-mono font-bold text-ink inline-flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums"
               >
-                🌙 Piyasa Kapalı
-              </span>
-            ) : (liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "DELAYED" ? (
-              <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10px] font-sans font-semibold text-amber-300">
-                ⚠️ Yedek Akış
-              </span>
-            ) : (
-              <span className="px-1.5 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono font-semibold text-long inline-flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-long" />
-                <span>CANLI</span>
-              </span>
-            )}
+                <Wallet className="w-3 h-3 text-[#38BDF8] shrink-0" />
+                <span>${liveEquityUsd.toFixed(2)}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openQuantumSpecialist()}
+                aria-label="Quantum Uzman"
+                className="h-8 w-8 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold inline-flex items-center justify-center shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openMobileAppSettings()}
+                aria-label="Uygulama Ayarları"
+                className="hidden sm:inline-flex h-8 w-8 rounded-lg bg-[#111824] border border-[#243044] text-gold items-center justify-center shrink-0"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-        </div>
 
-        {/* CENTER (xl+): 3 Sub-View Switcher inside TopBar */}
-        <div
-          data-testid="test-subview-desktop-switcher"
-          className="hidden xl:flex items-center gap-1 p-0.5 rounded-xl bg-[#080B0F] border border-[#1E2636] shrink-0 text-xs font-semibold"
-        >
-          {(
-            [
-              ["live", "📈 Canlı Test İşlemi (Grafik)"],
-              ["autosim", "🤖 Oto-Sinyal & 72S Simülatör"],
-              ["backtest", "📊 Geçmiş Strateji Testi"],
-              ["pool", "🌐 80-Parite Havuz"],
-            ] as [TestSubViewId, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`test-subview-btn-${id}`}
-              onClick={() => setSubView(id)}
-              className={`h-8 px-3 rounded-lg whitespace-nowrap transition-colors ${
-                subView === id
-                  ? "bg-[#151C26] border border-[#38BDF8]/55 text-[#38BDF8]"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          {/* Row 2: Symbol Selector Pill (Left, max-w-[48%] truncate) + Compact AI Autopilot Pill (Right) */}
+          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+            <div className="relative flex items-center gap-1.5 min-w-0 max-w-[48%]">
+              <button
+                type="button"
+                data-testid="test-pair-popover-btn-mobile"
+                onClick={() => setPairPopoverOpen((v) => !v)}
+                className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-[#38BDF8] inline-flex items-center gap-1.5 min-w-0 max-w-full"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    (liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "MARKET_CLOSED"
+                      ? "bg-indigo-300"
+                      : "bg-long"
+                  }`}
+                />
+                <span className="truncate">{selectedSymbol}</span>
+                <ChevronDown className="w-3 h-3 text-muted shrink-0" />
+              </button>
+              {renderPairPopover()}
 
-        {/* RIGHT: Honest Test Vault Pill + Kill Switch + Timeframes + Size Toggle + Specialist */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {killSwitchActive && (
-            <span
-              data-testid="test-kill-switch-badge"
-              className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">🛑 ACİL DURDUR AKTİF</span>
-              <span className="sm:hidden">🛑 KİLİTLİ</span>
-            </span>
-          )}
+              {curPrice !== undefined && (
+                <span className="hidden sm:inline font-mono text-xs font-bold tabular-nums text-ink truncate">
+                  {curPrice.toFixed(dec)}
+                </span>
+              )}
+            </div>
 
-          <AIAutopilotMasterButton
-            scope="TEST"
-            symbol={selectedSymbol}
-            timeframe={timeframe}
-            onOpenDock={() => {
-              setSubView("live");
-              if (typeof window !== "undefined" && window.innerWidth < 1024) {
-                setMobileTicketOpen(true);
-              }
-              openRightSideAiAutopilotTab("TEST");
-            }}
-          />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <AIAutopilotMasterButton
+                scope="TEST"
+                symbol={selectedSymbol}
+                timeframe={timeframe}
+                compact
+                onOpenDock={() => {
+                  setSubView("live");
+                  setMobileTicketOpen(true);
+                  openRightSideAiAutopilotTab("TEST");
+                }}
+              />
 
-          <button
-            type="button"
-            data-testid="test-topbar-vault-badge"
-            onClick={() => {
-              setSubView("live");
-              setEditBalOpen(true);
-            }}
-            title="Sıfır riskli Test & Simülasyon Kasası (Düzenlemek veya sıfırlamak için tıklayın)"
-            className="h-8 px-2 sm:px-2.5 rounded-lg bg-[#0F1824] hover:bg-[#152233] border border-[#38BDF8]/50 text-[11px] font-mono font-semibold text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
-          >
-            <Wallet className="w-3 h-3 shrink-0" />
-            <span className="hidden sm:inline">🧪 Test Kasası:</span>
-            <span className="text-ink font-bold">${liveEquityUsd.toFixed(2)}</span>
-            <span
-              className={`hidden md:inline text-[10px] ${
-                summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "text-long" : "text-short"
-              }`}
-            >
-              ({summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "+" : ""}$
-              {(summary.realized_pnl_usd + liveUnrealizedSum).toFixed(2)})
-            </span>
-          </button>
-
-          {subView === "live" && (
-            <div className="hidden lg:flex items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5">
-              {TF_OPTIONS.map((t) => (
+              {isFoldableUnfolded && subView === "live" && (
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => setTimeframe(t.id)}
-                  className={`h-7 px-2 rounded text-[11px] font-mono whitespace-nowrap ${
-                    timeframe === t.id ? "bg-[#151C26] text-[#38BDF8] font-bold" : "text-muted hover:text-ink"
+                  onClick={() => setFoldableSplitOpen((v) => !v)}
+                  className={`h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap ${
+                    foldableSplitOpen
+                      ? "bg-[#151C28] border-[#38BDF8]/60 text-[#38BDF8]"
+                      : "bg-[#111824] border-[#243044] text-ink"
                   }`}
                 >
-                  {t.label}
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{foldableSplitOpen ? "Tam Grafik" : "2-Panel"}</span>
                 </button>
-              ))}
+              )}
             </div>
-          )}
+          </div>
+        </div>
 
-          <div className="hidden min-[820px]:block">
-            <SizeDisplayToggle compact />
+        {/* DESKTOP (lg+ / >= 1024px): Single-Row Institutional Header */}
+        <div className="hidden lg:flex items-center justify-between gap-2 w-full min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <WorkspaceSwitcher active="test" symbol={selectedSymbol} timeframe={timeframe} />
+
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="test-pair-popover-btn"
+                onClick={() => setPairPopoverOpen((v) => !v)}
+                className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <span>{selectedSymbol}</span>
+                <ChevronDown className="w-3 h-3 text-muted" />
+              </button>
+              {renderPairPopover()}
+            </div>
+
+            <div className="flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
+              <span className="text-sm font-bold text-ink">
+                {curPrice !== undefined ? curPrice.toFixed(dec) : "—"}
+              </span>
+              <span className={`text-[11px] ${curChg >= 0 ? "text-long" : "text-short"}`}>
+                {curChg >= 0 ? "+" : ""}
+                {curChg.toFixed(2)}%
+              </span>
+              {(liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "MARKET_CLOSED" ? (
+                <span
+                  data-testid="test-market-closed-badge"
+                  title={`Hafta sonu tatili${
+                    liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr
+                      ? ` — Açılış: ${liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr}`
+                      : ""
+                  }`}
+                  className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/45 text-[10px] font-sans font-semibold text-indigo-200"
+                >
+                  🌙 Piyasa Kapalı
+                </span>
+              ) : (liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "DELAYED" ? (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10px] font-sans font-semibold text-amber-300">
+                  ⚠️ Yedek Akış
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono font-semibold text-long inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-long" />
+                  <span>CANLI</span>
+                </span>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            data-testid="test-open-specialist-btn"
-            onClick={() => openQuantumSpecialist()}
-            aria-label="Quantum Uzman"
-            className="h-8 px-2 sm:px-2.5 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-[11px] font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+          {/* CENTER (xl+): 4 Sub-View Switcher inside TopBar */}
+          <div
+            data-testid="test-subview-desktop-switcher"
+            className="hidden xl:flex items-center gap-1 p-0.5 rounded-xl bg-[#080B0F] border border-[#1E2636] shrink-0 text-xs font-semibold"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Uzman</span>
-          </button>
+            {(
+              [
+                ["live", "📈 Canlı Test İşlemi"],
+                ["autosim", "🤖 Oto-Sinyal & 72S"],
+                ["backtest", "📊 Strateji Testi"],
+                ["pool", "🌐 80-Parite Havuz"],
+              ] as [TestSubViewId, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`test-subview-btn-${id}`}
+                onClick={() => setSubView(id)}
+                className={`h-8 px-2.5 rounded-lg whitespace-nowrap transition-colors ${
+                  subView === id
+                    ? "bg-[#151C26] border border-[#38BDF8]/55 text-[#38BDF8]"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-          <button
-            type="button"
-            onClick={() => openMobileAppSettings()}
-            aria-label="Uygulama Ayarları"
-            className="h-8 w-8 rounded-lg bg-[#111824] border border-[#243044] text-gold inline-flex items-center justify-center shrink-0"
-          >
-            <Smartphone className="w-3.5 h-3.5" />
-          </button>
+          {/* RIGHT (lg+): Honest Test Vault Pill + AI Autopilot + Timeframes + Size Toggle + Specialist */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {killSwitchActive && (
+              <span
+                data-testid="test-kill-switch-badge"
+                className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>🛑 ACİL DURDUR</span>
+              </span>
+            )}
 
-          {isFoldableUnfolded && subView === "live" && (
+            <AIAutopilotMasterButton
+              scope="TEST"
+              symbol={selectedSymbol}
+              timeframe={timeframe}
+              compact
+              onOpenDock={() => {
+                setSubView("live");
+                openRightSideAiAutopilotTab("TEST");
+              }}
+            />
+
             <button
               type="button"
-              onClick={() => setFoldableSplitOpen((v) => !v)}
-              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                foldableSplitOpen
-                  ? "bg-[#151C28] border-[#38BDF8]/60 text-[#38BDF8]"
-                  : "bg-[#111824] border-[#243044] text-ink"
-              }`}
+              data-testid="test-topbar-vault-badge"
+              onClick={() => {
+                setSubView("live");
+                setEditBalOpen(true);
+              }}
+              title="Sıfır riskli Test & Simülasyon Kasası (Düzenlemek veya sıfırlamak için tıklayın)"
+              className="h-8 px-2.5 rounded-lg bg-[#0F1824] hover:bg-[#152233] border border-[#38BDF8]/50 text-[11px] font-mono font-semibold text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
             >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>{foldableSplitOpen ? "Tam Grafik" : "2-Panel"}</span>
+              <Wallet className="w-3 h-3 shrink-0" />
+              <span className="hidden 2xl:inline">🧪 Test Kasası:</span>
+              <span className="text-ink font-bold">${liveEquityUsd.toFixed(2)}</span>
+              <span
+                className={`hidden 2xl:inline text-[10px] ${
+                  summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "text-long" : "text-short"
+                }`}
+              >
+                ({summary.realized_pnl_usd + liveUnrealizedSum >= 0 ? "+" : ""}$
+                {(summary.realized_pnl_usd + liveUnrealizedSum).toFixed(2)})
+              </span>
             </button>
-          )}
+
+            {subView === "live" && (
+              <div className="hidden 2xl:flex items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5">
+                {TF_OPTIONS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTimeframe(t.id)}
+                    className={`h-7 px-2 rounded text-[11px] font-mono whitespace-nowrap ${
+                      timeframe === t.id ? "bg-[#151C26] text-[#38BDF8] font-bold" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="hidden 2xl:block">
+              <SizeDisplayToggle compact />
+            </div>
+
+            <button
+              type="button"
+              data-testid="test-open-specialist-btn"
+              onClick={() => openQuantumSpecialist()}
+              aria-label="Quantum Uzman"
+              className="h-8 px-2.5 rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold/50 text-[11px] font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Uzman</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openMobileAppSettings()}
+              aria-label="Uygulama Ayarları"
+              className="h-8 w-8 rounded-lg bg-[#111824] border border-[#243044] text-gold inline-flex items-center justify-center shrink-0"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* COMPACT SUB-BAR (< xl): 3 Sub-View Tabs + Timeframes */}
+      {/* ROW 3: COMPACT SUB-BAR (< xl): 4 Sub-View Tabs + Timeframes */}
       <div
         data-testid="test-subview-compact-bar"
-        className="xl:hidden h-9 bg-[#090D14] border-b border-[#1E2636] px-2 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+        className="xl:hidden min-h-[38px] py-1 bg-[#090D14] border-b border-[#1E2636] px-2 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar shrink-0"
       >
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {(
             [
               ["live", "📈 Canlı Test"],
@@ -2711,7 +2806,7 @@ export function TestSimulationWorkspaceView() {
               type="button"
               data-testid={`test-compact-subview-${id}`}
               onClick={() => setSubView(id)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap border shrink-0 transition-colors ${
                 subView === id
                   ? "bg-[#151C26] border-[#38BDF8]/60 text-[#38BDF8]"
                   : "bg-[#080B0F] border-[#1E2636] text-muted hover:text-ink"

@@ -49,8 +49,8 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             <Target className="w-4 h-4 text-gold shrink-0" />
             <h2 className="text-xs sm:text-sm font-semibold text-ink truncate">
               {isTr
-                ? "🎯 Onaylı Sinyal Simülatörü & AI Öz-Öğrenme Özeti"
-                : "🎯 Approved Signal Simulator & AI Self-Learning"}
+                ? "Onaylı Sinyal Simülatörü & AI Öz-Öğrenme Özeti"
+                : "Approved Signal Simulator & AI Self-Learning"}
             </h2>
           </div>
           <button
@@ -109,11 +109,13 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Target className="w-4 h-4 text-gold shrink-0" />
-            <h2 className="text-sm sm:text-base font-semibold text-ink">
-              {isTr
-                ? "🎯 Onaylı Sinyal Simülatörü & Brain v8 Öğrenme Raporu"
-                : "🎯 Approved Signal Simulator & Brain v8 Learning Report"}
+            <h2 className="text-sm sm:text-base font-semibold text-ink inline-flex items-center gap-1.5">
+              <Target className="w-4 h-4 text-gold shrink-0" />
+              <span>
+                {isTr
+                  ? "Onaylı Sinyal Simülatörü & Brain v8 Öğrenme Raporu"
+                  : "Approved Signal Simulator & Brain v8 Learning Report"}
+              </span>
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono text-long inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3" />

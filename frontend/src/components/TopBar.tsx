@@ -110,235 +110,141 @@ export function TopBar({
     setCompactDrawer(compactDrawer === sheet ? "none" : sheet);
   };
 
-  // HONOR MAGIC V2 / UNFOLDED FOLDABLE SINGLE-ROW PRO COMMAND BAR (700px–1120px)
-  if (isFoldableUnfolded) {
-    return (
-      <header
-        data-testid="foldable-pro-single-topbar"
-        className="h-12 bg-[#0B0F17] border-b border-[#1E2636] px-2.5 flex items-center justify-between gap-2 select-none shrink-0 overflow-hidden"
-      >
-        {/* LEFT: Unified 3-Tab Workspace Switcher + Pair + Live Price */}
-        <div className="flex items-center gap-2 min-w-0">
-          <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
-
-          <button
-            type="button"
-            data-ai-target="pro-pair-selector"
-            onClick={() => openMobileSheet("watchlist")}
-            className="h-9 px-2.5 rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-gold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-          >
-            <span>{selectedSymbol}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-muted" />
-          </button>
-
-          {liveTick?.price !== undefined && (
-            <div className="hidden min-[880px]:flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
-              <span className="text-sm font-bold text-ink">{liveTick.price.toFixed(dec)}</span>
-              <span
-                className={`text-[11px] ${
-                  (liveTick.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
-                }`}
-              >
-                {(liveTick.change_24h_pct ?? 0) >= 0 ? "+" : ""}
-                {(liveTick.change_24h_pct ?? 0).toFixed(2)}%
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* CENTER: Clean 2-Pane Split Switcher (Only when on Terminal tab) */}
-        {activeTab === "terminal" && onSelectFoldablePane && (
-          <div className="flex items-center gap-0.5 bg-[#080B0F] p-0.5 rounded-xl border border-[#1E2636] shrink-0">
-            <button
-              type="button"
-              onClick={() => onSelectFoldablePane(foldablePane === "watchlist" ? "none" : "watchlist")}
-              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                foldablePane === "watchlist" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
-              }`}
-            >
-              <ListFilter className="w-3.5 h-3.5" />
-              <span className="hidden min-[900px]:inline">{isTr ? "Pariteler" : "Pairs"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectFoldablePane(foldablePane === "confluence" ? "none" : "confluence")}
-              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                foldablePane === "confluence" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
-              }`}
-            >
-              <Target className="w-3.5 h-3.5 text-long" />
-              <span>{isTr ? "Sinyal" : "Signal"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectFoldablePane("none")}
-              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-                foldablePane === "none" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span className="hidden min-[900px]:inline">{isTr ? "Grafik" : "Chart"}</span>
-            </button>
-          </div>
-        )}
-
-        {/* RIGHT: Honest Live Balance / Connect + AI Autopilot + Size Toggle + Specialist + App Settings + Kill Switch */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <AIAutopilotMasterButton
-            scope="PRO"
-            symbol={selectedSymbol}
-            timeframe={timeframe}
-            compact
-            onOpenDock={() => {
-              if (activeTab !== "terminal") setActiveTab("terminal");
-              onSelectFoldablePane?.("confluence");
-              openRightSideAiAutopilotTab("PRO");
-            }}
-          />
-          <button
-            type="button"
-            data-testid="pro-live-balance-badge"
-            onClick={() => setActiveTab("execution")}
-            className={`h-9 px-2.5 rounded-xl border text-[11px] font-mono font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
-              liveBrokerConnected
-                ? "bg-long/15 border-long/50 text-long"
-                : "bg-[#111824] border-[#243044] text-gold hover:border-gold/60"
-            }`}
-          >
-            <PlugZap className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {liveBrokerConnected
-                ? `🟢 Gerçek Bakiye: $${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : "🔌 Gerçek Borsa Bağla"}
-            </span>
-          </button>
-          <div className="hidden min-[820px]:block">
-            <SizeDisplayToggle compact />
-          </div>
-          <button
-            type="button"
-            data-testid="open-specialist-desktop-btn"
-            onClick={() => openQuantumSpecialist()}
-            className="h-9 px-2.5 rounded-xl bg-gold/15 hover:bg-gold/25 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden min-[800px]:inline">Uzman</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openMobileAppSettings()}
-            title="Uygulama & Bildirim Ayarları"
-            className="h-9 w-9 rounded-xl bg-[#111824] border border-[#243044] text-gold inline-flex items-center justify-center shrink-0"
-          >
-            <Smartphone className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            data-testid="pro-kill-switch-btn"
-            onClick={toggleKillSwitch}
-            className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 shrink-0 ${
-              killSwitch
-                ? "bg-short/25 border-short text-short animate-pulse motion-reduce:animate-none"
-                : "bg-[#111824] border-[#243044] text-long"
-            }`}
-          >
-            {killSwitch ? (
-              <>
-                <ShieldAlert className="w-4 h-4" />
-                <span>🛑 ACİL DURDUR AKTİF</span>
-              </>
-            ) : (
-              <ShieldCheck className="w-4 h-4" />
-            )}
-          </button>
-        </div>
-      </header>
-    );
-  }
-
   return (
-    <header className="h-11 sm:h-12 bg-panel border-b border-hairline px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 select-none shrink-0 overflow-hidden">
-      {/* MOBILE (< md): Unified Top-Left 3-Tab Switcher + Active Pair + Specialist + Confluence */}
-      <div className="md:hidden flex items-center justify-between gap-1 w-full min-w-0">
-        <div className="flex items-center gap-1 min-w-0">
+    <header
+      data-testid={isFoldableUnfolded ? "foldable-pro-single-topbar" : "pro-topbar"}
+      className="bg-panel border-b border-hairline px-2 sm:px-3 py-1.5 lg:py-0 lg:h-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 select-none shrink-0 relative z-30"
+    >
+      {/* MOBILE & FOLDABLE (< lg / < 1024px): Clean Zero-Collision 2-Row Header Grid */}
+      <div className="lg:hidden flex flex-col gap-1.5 w-full min-w-0">
+        {/* Row 1: Workspace Switcher (Left) + Live Balance / Broker Badge & Utilities (Right) */}
+        <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
           <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
 
-          <button
-            type="button"
-            data-testid="mobile-topbar-pair-btn"
-            data-ai-target="pro-pair-selector"
-            onClick={() => openMobileSheet("watchlist")}
-            className="h-8 px-2 rounded-lg bg-[#111824] border border-[#243044] text-[11px] font-mono font-bold text-gold inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap"
-          >
-            <span>{selectedSymbol}</span>
-            <ChevronDown className="w-3 h-3 text-muted" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {killSwitch && (
+              <button
+                type="button"
+                data-testid="mobile-kill-switch-unlock-btn"
+                onClick={toggleKillSwitch}
+                className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none shrink-0"
+                title="Acil Durdur Aktif — Kilidi Açmak İçin Dokun"
+              >
+                <ShieldAlert className="w-3 h-3 shrink-0" />
+                <span>🛑</span>
+              </button>
+            )}
 
-          {liveTick?.price !== undefined && (
-            <span className="hidden min-[460px]:inline font-mono text-xs font-bold tabular-nums text-ink whitespace-nowrap">
-              {liveTick.price.toFixed(dec)}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {killSwitch && (
             <button
               type="button"
-              data-testid="mobile-kill-switch-unlock-btn"
-              onClick={toggleKillSwitch}
-              className="h-8 px-2 rounded-lg bg-short/25 border border-short text-[10px] font-bold text-short inline-flex items-center gap-1 whitespace-nowrap animate-pulse motion-reduce:animate-none"
-              title="Acil Durdur Aktif — Kilidi Açmak İçin Dokun"
+              data-testid="pro-live-balance-badge-mobile"
+              onClick={() => setActiveTab("execution")}
+              className={`h-8 px-2.5 rounded-lg border text-[11px] font-mono font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap ${
+                liveBrokerConnected
+                  ? "bg-long/15 border-long/50 text-long"
+                  : "bg-[#111824] border-[#243044] text-gold"
+              }`}
             >
-              <ShieldAlert className="w-3 h-3 shrink-0" />
-              <span>🛑 KİLİTLİ</span>
+              <PlugZap className="w-3 h-3 shrink-0" />
+              <span>
+                {liveBrokerConnected
+                  ? `$${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : isTr
+                    ? "Borsa Bağla"
+                    : "Connect"}
+              </span>
             </button>
-          )}
-          <button
-            type="button"
-            data-testid="open-specialist-btn"
-            onClick={() => openQuantumSpecialist()}
-            title="Quantum Uzman (Sesli & Doğrudan İcra)"
-            aria-label="Quantum Uzman"
-            className="h-8 w-8 rounded-lg bg-gold/15 border border-gold/50 text-gold inline-flex items-center justify-center shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-          </button>
 
-          <AIAutopilotMasterButton
-            scope="PRO"
-            symbol={selectedSymbol}
-            timeframe={timeframe}
-            compact
-            onOpenDock={() => {
-              if (activeTab !== "terminal") setActiveTab("terminal");
-              setCompactDrawer("confluence");
-              openRightSideAiAutopilotTab("PRO");
-            }}
-          />
-          <button
-            type="button"
-            data-testid="mobile-topbar-confluence-btn"
-            onClick={() => openMobileSheet("confluence")}
-            className="h-8 px-1.5 rounded-lg bg-gold/15 border border-gold/50 text-[11px] font-mono font-semibold text-gold inline-flex items-center gap-0.5 whitespace-nowrap"
-          >
-            <Target className="w-3 h-3 shrink-0" />
-            <span>%{sigConf}</span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-specialist-btn"
+              onClick={() => openQuantumSpecialist()}
+              title="Quantum Uzman"
+              aria-label="Quantum Uzman"
+              className="h-8 w-8 rounded-lg bg-gold/15 border border-gold/50 text-gold inline-flex items-center justify-center shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openMobileAppSettings()}
+              title="Uygulama Ayarları"
+              aria-label="Uygulama Ayarları"
+              className="hidden sm:inline-flex h-8 w-8 rounded-lg bg-[#111824] border border-[#243044] text-gold items-center justify-center shrink-0"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Symbol Selector Pill (Left, max-w-[48%] truncate) + Compact AI Autopilot Pill (Right) */}
+        <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 max-w-[48%]">
+            <button
+              type="button"
+              data-testid="mobile-topbar-pair-btn"
+              data-ai-target="pro-pair-selector"
+              onClick={() => openMobileSheet("watchlist")}
+              className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-gold inline-flex items-center gap-1.5 min-w-0 max-w-full"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  liveTick?.status === "MARKET_CLOSED" || liveTick?.market_open === false
+                    ? "bg-indigo-300"
+                    : "bg-long"
+                }`}
+              />
+              <span className="truncate">{selectedSymbol}</span>
+              <ChevronDown className="w-3 h-3 text-muted shrink-0" />
+            </button>
+
+            {liveTick?.price !== undefined && (
+              <span className="hidden sm:inline font-mono text-xs font-bold tabular-nums text-ink truncate">
+                {liveTick.price.toFixed(dec)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <AIAutopilotMasterButton
+              scope="PRO"
+              symbol={selectedSymbol}
+              timeframe={timeframe}
+              compact
+              onOpenDock={() => {
+                if (activeTab !== "terminal") setActiveTab("terminal");
+                if (isFoldableUnfolded && onSelectFoldablePane) {
+                  onSelectFoldablePane("confluence");
+                } else {
+                  setCompactDrawer("confluence");
+                }
+                openRightSideAiAutopilotTab("PRO");
+              }}
+            />
+
+            <button
+              type="button"
+              data-testid="mobile-topbar-confluence-btn"
+              onClick={() => openMobileSheet("confluence")}
+              className="h-8 px-2 rounded-lg bg-gold/15 border border-gold/50 text-[11px] font-mono font-semibold text-gold inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap"
+            >
+              <Target className="w-3 h-3 shrink-0" />
+              <span>%{sigConf}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* DESKTOP & TABLET (md+): Unified Top-Left 3-Tab Switcher + Institutional Command Bar */}
-      <div className="hidden md:flex flex-nowrap items-center justify-between gap-2 w-full min-w-0 overflow-hidden">
-        <div className="flex flex-nowrap items-center gap-2 shrink-0 overflow-hidden">
+      {/* DESKTOP (lg+ / >= 1024px): Single-Row Institutional Command Bar */}
+      <div className="hidden lg:flex flex-nowrap items-center justify-between gap-2 w-full min-w-0">
+        <div className="flex flex-nowrap items-center gap-2 shrink-0">
           <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
 
-          <div className="h-4 w-px bg-hairline hidden lg:block shrink-0" />
+          <div className="h-4 w-px bg-hairline shrink-0" />
 
           {activeInst && (
-            <div className="hidden lg:flex items-center gap-2 text-xs shrink-0">
+            <div className="flex items-center gap-2 text-xs shrink-0">
               <span className="font-mono font-semibold text-ink whitespace-nowrap">{activeInst.symbol}</span>
               <span className="hidden 2xl:inline text-muted truncate max-w-[150px]">{activeInst.engine_label}</span>
               {activeInst.tick?.price !== undefined && (
@@ -350,7 +256,7 @@ export function TopBar({
           )}
         </div>
 
-        <div className="flex flex-nowrap items-center justify-end gap-1.5 min-w-0 flex-1 overflow-hidden">
+        <div className="flex flex-nowrap items-center justify-end gap-1.5 min-w-0 flex-1">
           {groups.length > 0 && (
             <div className="hidden 2xl:flex items-center gap-1.5 shrink-0">
               {groups.map((g) => (

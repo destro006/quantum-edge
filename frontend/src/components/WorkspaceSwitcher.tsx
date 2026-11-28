@@ -146,16 +146,16 @@ export function WorkspaceSwitcher({
     <nav
       data-testid="workspace-switcher"
       aria-label={isTr ? "Üst Çalışma Alanı Seçici" : "Top Workspace Switcher"}
-      className="min-h-[38px] p-0.5 rounded-xl bg-[#080B0F] border border-[#243044] inline-flex items-center gap-0.5 shrink-0 select-none text-[11px] sm:text-xs font-semibold"
+      className="min-h-[34px] sm:min-h-[36px] p-0.5 rounded-xl bg-[#080B0F] border border-[#243044] inline-flex items-center gap-0.5 shrink-0 select-none text-[11px] sm:text-xs font-semibold"
     >
       {/* TAB 1: ⚡ Pro (/) — Gold #D4A84B */}
       {active === "pro" ? (
         <span
           data-testid="workspace-tab-pro"
           aria-current="page"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg bg-[#151C26] border border-[#D4A84B]/60 text-[#D4A84B] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(212,168,75,0.16)]"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg bg-[#151C26] border border-[#D4A84B]/60 text-[#D4A84B] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(212,168,75,0.16)]"
         >
-          <Zap className="w-3.5 h-3.5 shrink-0" />
+          <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
           <span>Pro</span>
         </span>
       ) : (
@@ -163,9 +163,9 @@ export function WorkspaceSwitcher({
           href={proHref}
           onClick={onPersist}
           data-testid="workspace-tab-pro"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg text-muted hover:text-[#D4A84B] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg text-muted hover:text-[#D4A84B] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
         >
-          <Zap className="w-3.5 h-3.5 text-[#D4A84B] shrink-0" />
+          <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#D4A84B] shrink-0" />
           <span>Pro</span>
         </Link>
       )}
@@ -175,22 +175,22 @@ export function WorkspaceSwitcher({
         <span
           data-testid="workspace-tab-personal"
           aria-current="page"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg bg-[#151C26] border border-[#00C896]/60 text-[#00C896] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(0,200,150,0.16)]"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg bg-[#151C26] border border-[#00C896]/60 text-[#00C896] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(0,200,150,0.16)]"
         >
-          <Gem className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden min-[700px]:inline">{isTr ? "Kişisel Alan" : "Personal"}</span>
-          <span className="min-[700px]:hidden">{isTr ? "Kişisel" : "Solo"}</span>
+          <Gem className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+          <span className="hidden lg:inline">{isTr ? "Kişisel Alan" : "Personal"}</span>
+          <span className="lg:hidden">{isTr ? "Kişisel" : "Solo"}</span>
         </span>
       ) : (
         <Link
           href={ozelHref}
           onClick={onPersist}
           data-testid="workspace-tab-personal"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg text-muted hover:text-[#00C896] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg text-muted hover:text-[#00C896] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
         >
-          <Gem className="w-3.5 h-3.5 text-[#00C896] shrink-0" />
-          <span className="hidden min-[700px]:inline">{isTr ? "Kişisel Alan" : "Personal"}</span>
-          <span className="min-[700px]:hidden">{isTr ? "Kişisel" : "Solo"}</span>
+          <Gem className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#00C896] shrink-0" />
+          <span className="hidden lg:inline">{isTr ? "Kişisel Alan" : "Personal"}</span>
+          <span className="lg:hidden">{isTr ? "Kişisel" : "Solo"}</span>
         </Link>
       )}
 
@@ -199,22 +199,22 @@ export function WorkspaceSwitcher({
         <span
           data-testid="workspace-tab-test"
           aria-current="page"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg bg-[#151C26] border border-[#38BDF8]/65 text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(56,189,248,0.18)]"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg bg-[#151C26] border border-[#38BDF8]/65 text-[#38BDF8] inline-flex items-center gap-1 whitespace-nowrap shadow-[0_0_10px_rgba(56,189,248,0.18)]"
         >
-          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden min-[700px]:inline">{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
-          <span className="min-[700px]:hidden">Test</span>
+          <FlaskConical className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+          <span className="hidden lg:inline">{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
+          <span className="lg:hidden">Test</span>
         </span>
       ) : (
         <Link
           href={testHref}
           onClick={onPersist}
           data-testid="workspace-tab-test"
-          className="min-h-[34px] px-2 min-[700px]:px-2.5 rounded-lg text-muted hover:text-[#38BDF8] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+          className="min-h-[28px] sm:min-h-[32px] px-2 lg:px-2.5 rounded-lg text-muted hover:text-[#38BDF8] hover:bg-[#151C26]/75 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
         >
-          <FlaskConical className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-          <span className="hidden min-[700px]:inline">{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
-          <span className="min-[700px]:hidden">Test</span>
+          <FlaskConical className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#38BDF8] shrink-0" />
+          <span className="hidden lg:inline">{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
+          <span className="lg:hidden">Test</span>
         </Link>
       )}
     </nav>
