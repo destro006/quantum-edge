@@ -212,6 +212,8 @@ export default function HomePage() {
             setVeteranState(msg.data);
           } else if (msg.type === "brain_update") {
             setBrainState(msg.data);
+          } else if (msg.type === "brain_learning_delta" && msg.data?.brain_state) {
+            setBrainState(msg.data.brain_state);
           } else if (msg.type === "kill_switch_update" && msg.data) {
             const curExec = useTerminalStore.getState().execution;
             if (curExec) {

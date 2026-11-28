@@ -734,6 +734,9 @@ export function evaluateOpenPositionDistress(params: {
   shockwaveActive?: boolean;
   shockwaveDirection?: string | null;
   shockwaveNoteTr?: string | null;
+  marketOpen?: boolean;
+  openedAtIso?: string | null;
+  atr?: number;
 }): OpenPositionDistress {
   const isBuy = params.direction === "BUY";
   const ep = params.entryPrice;
@@ -742,6 +745,18 @@ export function evaluateOpenPositionDistress(params: {
   const initSl = params.initialStopLoss && params.initialStopLoss > 0 ? params.initialStopLoss : sl;
   const isAlreadyBe =
     Boolean(params.breakevenArmed) || (isBuy ? sl >= ep : sl <= ep);
+
+  // Suppress false distress on weekend/closed-market positions — price is frozen until reopen
+  if (params.marketOpen === false) {
+    return {
+      nearStop: false,
+      profitEroding: false,
+      trendFlipped: false,
+      canMoveBreakeven: false,
+      primaryBadgeTr: null,
+      severity: null,
+    };
+  }
 
   // 0. Breaking X / Macro Shockwave opposing open position
   const swDir = params.shockwaveDirection?.toUpperCase() ?? null;
@@ -777,15 +792,27 @@ export function evaluateOpenPositionDistress(params: {
   const curR = (isBuy ? cur - ep : ep - cur) / oneR;
   const profitEroding = !isAlreadyBe && peakR >= 0.8 && curR < peakR * 0.5 && curR > 0.02;
 
-  // 3. Live trend / signal flipped against open position
+  // 3. Live trend / signal flipped against open position (with anti-noise guards: >= 90s hold & >= 0.20 ATR move)
   const normLive =
     params.liveTrendOrSignalDir === "AL"
       ? "BUY"
       : params.liveTrendOrSignalDir === "SAT"
         ? "SELL"
         : params.liveTrendOrSignalDir?.toUpperCase() ?? null;
+  let holdAgeSec = 999;
+  if (params.openedAtIso) {
+    const parsedMs = Date.parse(params.openedAtIso);
+    if (Number.isFinite(parsedMs)) {
+      holdAgeSec = Math.max(0, (Date.now() - parsedMs) / 1000);
+    }
+  }
+  const refAtr = params.atr && params.atr > 0 ? params.atr : oneR * 0.75;
+  const meaningfulAdverseDelta =
+    adverseMove > 0 && Math.abs(cur - ep) >= Math.max(0.2 * refAtr, ep * 0.00025);
   const trendFlipped =
-    (isBuy && normLive === "SELL") || (!isBuy && normLive === "BUY");
+    holdAgeSec >= 90 &&
+    meaningfulAdverseDelta &&
+    ((isBuy && normLive === "SELL") || (!isBuy && normLive === "BUY"));
 
   if (nearStop) {
     return {

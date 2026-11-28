@@ -8,9 +8,12 @@ import {
   Brain,
   Briefcase,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Columns2,
   FlaskConical,
+  ListFilter,
   Lock,
   Play,
   RefreshCw,
@@ -102,11 +105,13 @@ const DEFAULT_TEST_CFG: TestWorkspaceConfig = {
   mt5_margin_leverage: 200,
   default_symbol: "XAUUSD",
   default_timeframe: "5m",
-  autonomous_enabled: false,
+  autonomous_enabled: true,
+  autonomous_mode_preset: "ACTIVE",
+  autonomous_stake_usd: 20,
   autonomous_strategy: "PRO",
-  autonomous_scope: "ACTIVE_PAIR",
+  autonomous_scope: "ALL_LIVE",
   buy_sell_ai_mode: true,
-  max_open_test_positions: 5,
+  max_open_test_positions: 4,
 };
 
 function formatCloseReasonBadge(reason: string | null | undefined): { label: string; cls: string } {
@@ -115,7 +120,10 @@ function formatCloseReasonBadge(reason: string | null | undefined): { label: str
     return { label: "TP2 Kâr Al", cls: "bg-long/15 border-long/45 text-long" };
   }
   if (r.includes("TAKE_PROFIT_1") || r === "TP1") {
-    return { label: "TP1 (%35)", cls: "bg-long/15 border-long/45 text-long" };
+    return { label: "TP1 (%30)", cls: "bg-long/15 border-long/45 text-long" };
+  }
+  if (r.includes("REVERSAL")) {
+    return { label: "AI Ters Dönüş Çıkışı", cls: "bg-[#38BDF8]/15 border-[#38BDF8]/45 text-[#38BDF8]" };
   }
   if (r.includes("TRAILING")) {
     return { label: "İz Süren Stop", cls: "bg-gold/15 border-gold/45 text-gold" };
@@ -185,6 +193,16 @@ export function TestSimulationWorkspaceView() {
   const [pairPopoverOpen, setPairPopoverOpen] = useState(false);
   const [pairQuery, setPairQuery] = useState("");
   const [pairCategory, setPairCategory] = useState<string>("ALL");
+
+  // Left 17-Pair Watchlist Rail & Live AI Self-Training UI State
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
+  const [railSearch, setRailSearch] = useState("");
+  const [railFilter, setRailFilter] = useState<"ALL" | "LIVE" | "CRYPTO" | "FX_METAL">("ALL");
+  const [tickFlashBySym, setTickFlashBySym] = useState<Record<string, "up" | "down">>({});
+  const [brainLearningPulse, setBrainLearningPulse] = useState(false);
+  const [traderLogExpanded, setTraderLogExpanded] = useState(true);
+  const [autoStakeText, setAutoStakeText] = useState<string>("20");
 
   const [activeSide, setActiveSide] = useState<"BUY" | "SELL">("BUY");
   const [lotBySymbol, setLotBySymbol] = useState<Record<string, number>>({});
@@ -528,54 +546,84 @@ export function TestSimulationWorkspaceView() {
             return;
           }
           if ((msg.type === "tick_batch" || msg.type === "ticks_delta") && Array.isArray(msg.data?.ticks)) {
-            if (msg.type === "ticks_delta") {
-              setLiveTicks((prev) => {
-                const next = { ...prev };
-                for (const tk of msg.data.ticks) {
-                  next[tk.symbol] = {
-                    price: Number(tk.price),
-                    bid: Number(tk.bid),
-                    ask: Number(tk.ask),
-                    timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
-                    change_24h_pct: Number(tk.change_24h_pct ?? 0),
-                    status: tk.status ? String(tk.status) : undefined,
-                    market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
-                    reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
-                    is_fallback: Boolean(tk.is_fallback),
-                  };
+            const incomingTicks = msg.data.ticks;
+            setLiveTicks((prev) => {
+              const next = msg.type === "ticks_delta" ? { ...prev } : {};
+              const flashes: Record<string, "up" | "down"> = {};
+              for (const tk of incomingTicks) {
+                const newPx = Number(tk.price);
+                const oldPx = prev[tk.symbol]?.price;
+                if (oldPx !== undefined && Number.isFinite(newPx) && Math.abs(newPx - oldPx) > 1e-9) {
+                  flashes[tk.symbol] = newPx > oldPx ? "up" : "down";
                 }
-                return next;
-              });
-              return;
-            }
-            const next: Record<
-              string,
-              {
-                price: number;
-                bid: number;
-                ask: number;
-                timestamp: number;
-                change_24h_pct?: number;
-                status?: string;
-                market_open?: boolean;
-                reopens_at_tr?: string;
-                is_fallback?: boolean;
+                next[tk.symbol] = {
+                  price: newPx,
+                  bid: Number(tk.bid),
+                  ask: Number(tk.ask),
+                  timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
+                  change_24h_pct: Number(tk.change_24h_pct ?? prev[tk.symbol]?.change_24h_pct ?? 0),
+                  status: tk.status ? String(tk.status) : prev[tk.symbol]?.status,
+                  market_open:
+                    typeof tk.market_open === "boolean" ? tk.market_open : prev[tk.symbol]?.market_open,
+                  reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : prev[tk.symbol]?.reopens_at_tr,
+                  is_fallback: Boolean(tk.is_fallback),
+                };
               }
-            > = {};
-            for (const tk of msg.data.ticks) {
-              next[tk.symbol] = {
-                price: Number(tk.price),
-                bid: Number(tk.bid),
-                ask: Number(tk.ask),
-                timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
-                change_24h_pct: Number(tk.change_24h_pct ?? 0),
-                status: tk.status ? String(tk.status) : undefined,
-                market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
-                reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
-                is_fallback: Boolean(tk.is_fallback),
+              if (Object.keys(flashes).length > 0) {
+                setTickFlashBySym((fPrev) => ({ ...fPrev, ...flashes }));
+                window.setTimeout(() => {
+                  setTickFlashBySym((fCur) => {
+                    const cleaned = { ...fCur };
+                    for (const k of Object.keys(flashes)) {
+                      delete cleaned[k];
+                    }
+                    return cleaned;
+                  });
+                }, 360);
+              }
+              return next;
+            });
+            return;
+          } else if (msg.type === "test_positions_delta" && msg.data) {
+            setState((prev) => {
+              if (!prev) return prev;
+              const nextOpen = Array.isArray(msg.data.open_trades) ? msg.data.open_trades : prev.open_trades;
+              const nextClosed = Array.isArray(msg.data.closed_trades) ? msg.data.closed_trades : prev.closed_trades;
+              const nextLog = Array.isArray(msg.data.trader_activity_log)
+                ? msg.data.trader_activity_log
+                : prev.trader_activity_log;
+              const updated = {
+                ...prev,
+                open_trades: nextOpen,
+                closed_trades: nextClosed,
+                trader_activity_log: nextLog,
               };
+              _cachedTestState = updated;
+              return updated;
+            });
+            void refreshState();
+          } else if (msg.type === "brain_learning_delta" && msg.data) {
+            setBrainLearningPulse(true);
+            window.setTimeout(() => setBrainLearningPulse(false), 2000);
+            if (msg.data.brain_state) {
+              useTerminalStore.getState().setBrainState(msg.data.brain_state);
             }
-            setLiveTicks(next);
+            setState((prev) => {
+              if (!prev) return prev;
+              const prevTel = prev.ai_training_telemetry;
+              return {
+                ...prev,
+                ai_training_telemetry: {
+                  total_lessons: Number(msg.data.total_lessons ?? prevTel?.total_lessons ?? 0),
+                  test_trained_trades: Number(msg.data.ml_samples ?? prevTel?.test_trained_trades ?? 0),
+                  ml_samples: Number(msg.data.ml_samples ?? prevTel?.ml_samples ?? 0),
+                  brain_version: Number(msg.data.brain_version ?? prevTel?.brain_version ?? 1),
+                  active_rules_count: Number(msg.data.active_rules_count ?? prevTel?.active_rules_count ?? 0),
+                  last_lesson_tr: String(msg.data.ai_lesson_tr ?? prevTel?.last_lesson_tr ?? ""),
+                  last_trained_at: new Date().toISOString(),
+                },
+              };
+            });
           } else if (msg.type === "test_workspace_update") {
             void refreshState();
           } else if (msg.type === "sim_update") {
@@ -636,10 +684,20 @@ export function TestSimulationWorkspaceView() {
     setBudgetUsd(cfg.order_budget_usd ?? summary.current_balance_usd ?? 100);
     setRiskPct(cfg.risk_pct || 1.0);
     setCryptoLeverage(cfg.max_leverage || 3);
+    if (cfg.autonomous_stake_usd && cfg.autonomous_stake_usd >= 1) {
+      setAutoStakeText(String(cfg.autonomous_stake_usd));
+    }
     if (cfg.mt5_margin_leverage === 100 || cfg.mt5_margin_leverage === 200 || cfg.mt5_margin_leverage === 500) {
       setMt5MarginLeverage(cfg.mt5_margin_leverage);
     }
-  }, [cfg.order_budget_usd, cfg.risk_pct, cfg.max_leverage, cfg.mt5_margin_leverage, summary.current_balance_usd]);
+  }, [
+    cfg.autonomous_stake_usd,
+    cfg.order_budget_usd,
+    cfg.risk_pct,
+    cfg.max_leverage,
+    cfg.mt5_margin_leverage,
+    summary.current_balance_usd,
+  ]);
 
   const activeInst = state?.instruments.find((i) => i.symbol === selectedSymbol);
   const activeTick = liveTicks[selectedSymbol];
@@ -728,26 +786,36 @@ export function TestSimulationWorkspaceView() {
     [activeSide, dec, editableLevels, effectiveEntry, latestAtr]
   );
 
-  // Live mark-to-market open test positions on every tick
+  // Sub-second 250ms Bid/Ask mark-to-market open test positions on every tick
   const liveOpenTrades: TestWorkspaceTrade[] = useMemo(() => {
     const rows = state?.open_trades ?? [];
+    const instMap = new Map((state?.instruments ?? []).map((i) => [i.symbol, i]));
     return rows.map((t) => {
       const tk = liveTicks[t.symbol];
-      if (!tk || tk.price <= 0) return t;
+      const inst = instMap.get(t.symbol);
+      const isOpenMkt =
+        tk?.market_open !== undefined
+          ? tk.market_open && tk.status !== "MARKET_CLOSED"
+          : inst?.market_open !== false && inst?.status !== "MARKET_CLOSED";
+      if (!tk || tk.price <= 0 || !isOpenMkt) return t;
+      const markPx =
+        (t.direction === "BUY" ? tk.bid || tk.price : tk.ask || tk.price) || tk.price;
+      const dDec = inst?.decimals ?? 2;
       const lots = t.lot_size ?? t.quantity;
-      const unitVal = usdPerPriceUnitPerLot(t.symbol, tk.price);
-      const diff = t.direction === "BUY" ? tk.price - t.entry_price : t.entry_price - tk.price;
+      const unitVal = usdPerPriceUnitPerLot(t.symbol, markPx);
+      const diff = t.direction === "BUY" ? markPx - t.entry_price : t.entry_price - markPx;
       const gross = diff * unitVal * lots;
       const netUnrealized = Number((gross - (t.fee_usd ?? 0)).toFixed(2));
-      const roe = Number(((netUnrealized / Math.max(t.margin_used || 1, 0.05)) * 100).toFixed(2));
+      const totalEqPnl = (t.realized_pnl ?? 0) + netUnrealized;
+      const roe = Number(((totalEqPnl / Math.max(t.margin_used || 1, 0.05)) * 100).toFixed(2));
       return {
         ...t,
-        current_price: tk.price,
+        current_price: Number(markPx.toFixed(dDec)),
         unrealized_pnl: netUnrealized,
         roe_pct: roe,
       };
     });
-  }, [liveTicks, state?.open_trades]);
+  }, [liveTicks, state?.instruments, state?.open_trades]);
 
   const liveUnrealizedSum = useMemo(
     () => Number(liveOpenTrades.reduce((a, t) => a + (t.unrealized_pnl ?? 0), 0).toFixed(2)),
@@ -1143,6 +1211,240 @@ export function TestSimulationWorkspaceView() {
 
   const levBadgeStr = lotSpec.assetClass === "CRYPTO" ? `${cryptoLeverage}x` : `1:${mt5MarginLeverage}`;
 
+  const openCountBySymbol = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const tr of liveOpenTrades) {
+      map[tr.symbol] = (map[tr.symbol] ?? 0) + 1;
+    }
+    return map;
+  }, [liveOpenTrades]);
+
+  const sortedRailPairs = useMemo(() => {
+    const all = state?.instruments ?? [];
+    const q = railSearch.trim().toLowerCase();
+    const enriched = all.map((p) => {
+      const tk = liveTicks[p.symbol];
+      const statusStr = tk?.status ?? p.status ?? "LIVE";
+      const mOpen =
+        tk?.market_open !== undefined
+          ? tk.market_open && statusStr !== "MARKET_CLOSED"
+          : p.market_open !== false && statusStr !== "MARKET_CLOSED";
+      const px = tk?.price ?? p.price;
+      const chg = tk?.change_24h_pct ?? p.daily_change_pct ?? 0;
+      const openCnt = openCountBySymbol[p.symbol] ?? p.open_test_count ?? 0;
+      const isCrypto = String(p.asset_class || "").toUpperCase() === "CRYPTO";
+      return {
+        ...p,
+        livePrice: px,
+        liveChg: chg,
+        isMarketOpen: mOpen,
+        openCnt,
+        isCrypto,
+      };
+    });
+
+    const filtered = enriched.filter((p) => {
+      if (q && !p.symbol.toLowerCase().includes(q) && !p.display_name.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (railFilter === "LIVE") return p.isMarketOpen;
+      if (railFilter === "CRYPTO") return p.isCrypto;
+      if (railFilter === "FX_METAL") return !p.isCrypto;
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (a.isMarketOpen !== b.isMarketOpen) return a.isMarketOpen ? -1 : 1;
+      if ((a.openCnt > 0) !== (b.openCnt > 0)) return a.openCnt > 0 ? -1 : 1;
+      if (a.isCrypto !== b.isCrypto) return a.isCrypto ? -1 : 1;
+      const confDiff = (b.ai_confidence ?? 50) - (a.ai_confidence ?? 50);
+      if (confDiff !== 0) return confDiff;
+      return a.symbol.localeCompare(b.symbol);
+    });
+    return filtered;
+  }, [liveTicks, openCountBySymbol, railFilter, railSearch, state?.instruments]);
+
+  const topLiveCryptoSymbol = useMemo(() => {
+    const liveCrypto = sortedRailPairs.find((p) => p.isCrypto && p.isMarketOpen);
+    return liveCrypto?.symbol || "BTC/USDT";
+  }, [sortedRailPairs]);
+
+  const aiTelemetry = state?.ai_training_telemetry;
+  const traderLogs = state?.trader_activity_log ?? [];
+
+  const renderWatchlistRailContent = (inDrawer: boolean = false) => {
+    const liveGroup = sortedRailPairs.filter((p) => p.isMarketOpen);
+    const closedGroup = sortedRailPairs.filter((p) => !p.isMarketOpen);
+    const totalLiveCount = (state?.instruments ?? []).filter((p) => {
+      const tk = liveTicks[p.symbol];
+      const st = tk?.status ?? p.status;
+      return tk?.market_open !== undefined
+        ? tk.market_open && st !== "MARKET_CLOSED"
+        : p.market_open !== false && st !== "MARKET_CLOSED";
+    }).length;
+
+    const renderRow = (p: (typeof sortedRailPairs)[number]) => {
+      const isSelected = p.symbol === selectedSymbol;
+      const flash = tickFlashBySym[p.symbol];
+      const sigDir =
+        p.symbol === selectedSymbol && ai?.bias
+          ? ai.bias === "AL"
+            ? "BUY"
+            : ai.bias === "SAT"
+              ? "SELL"
+              : ai.bias
+          : p.ai_direction || "NEUTRAL";
+
+      return (
+        <button
+          key={p.symbol}
+          type="button"
+          data-testid={`test-rail-pair-${p.symbol}`}
+          onClick={() => {
+            hasExplicitSymbolRef.current = true;
+            setSelectedSymbol(p.symbol);
+            void handleUpdateTestConfig({ default_symbol: p.symbol });
+            if (inDrawer) setMobileWatchlistOpen(false);
+          }}
+          className={`w-full px-2.5 py-1.5 rounded-lg border text-left transition-colors flex items-center justify-between gap-1.5 ${
+            isSelected
+              ? "bg-[#38BDF8]/15 border-[#38BDF8]/70 shadow-sm"
+              : p.isMarketOpen
+                ? "bg-[#090D14] hover:bg-[#101724] border-[#1A2332]"
+                : "bg-[#070A10]/75 hover:bg-[#0D131E] border-[#151D2A] opacity-80"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  p.isMarketOpen ? "bg-long" : "bg-indigo-400/70"
+                }`}
+              />
+              <span
+                className={`font-mono text-[11px] font-bold truncate ${
+                  isSelected ? "text-[#38BDF8]" : "text-ink"
+                }`}
+              >
+                {p.symbol}
+              </span>
+              {p.openCnt > 0 && (
+                <span className="px-1 py-0.2 rounded bg-[#38BDF8]/20 border border-[#38BDF8]/55 text-[8.5px] font-mono font-bold text-[#38BDF8] shrink-0">
+                  {p.openCnt} Açık
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1 mt-0.5">
+              {!p.isMarketOpen ? (
+                <span className="text-[9px] text-indigo-300/90 font-sans truncate">🌙 Piyasa Kapalı</span>
+              ) : sigDir === "BUY" ? (
+                <span className="px-1 py-0.1 rounded bg-long/15 text-long font-mono text-[8.5px] font-bold">
+                  BUY
+                </span>
+              ) : sigDir === "SELL" ? (
+                <span className="px-1 py-0.1 rounded bg-short/15 text-short font-mono text-[8.5px] font-bold">
+                  SELL
+                </span>
+              ) : (
+                <span className="px-1 py-0.1 rounded bg-[#141C28] text-muted font-mono text-[8.5px]">
+                  NÖTR
+                </span>
+              )}
+              <span className="text-[9px] text-muted truncate">{p.display_name}</span>
+            </div>
+          </div>
+
+          <div className="text-right font-mono tabular-nums shrink-0">
+            <div
+              className={`text-[11px] font-bold px-1 rounded transition-colors ${
+                flash === "up"
+                  ? "bg-long/25 text-long"
+                  : flash === "down"
+                    ? "bg-short/25 text-short"
+                    : "text-ink"
+              }`}
+            >
+              {p.livePrice != null ? p.livePrice.toFixed(p.decimals) : "—"}
+            </div>
+            <div className={`text-[9.5px] ${p.liveChg >= 0 ? "text-long" : "text-short"}`}>
+              {p.liveChg >= 0 ? "+" : ""}
+              {p.liveChg.toFixed(2)}%
+            </div>
+          </div>
+        </button>
+      );
+    };
+
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <div className="p-2 border-b border-[#1E2636] space-y-1.5 shrink-0 bg-[#090D14]">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              data-testid="test-watchlist-search"
+              value={railSearch}
+              onChange={(e) => setRailSearch(e.target.value)}
+              placeholder="17 parite ara (BTC, XAU...)"
+              className="w-full h-7 pl-7 pr-2 rounded-lg bg-[#06090E] border border-[#1E2636] text-[11px] font-mono text-ink placeholder:text-muted outline-none focus:border-[#38BDF8]/65"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                ["LIVE", `🔥 Açık (${totalLiveCount})`],
+                ["ALL", `Tümü (${state?.instruments.length ?? 17})`],
+                ["CRYPTO", "₿ Kripto"],
+                ["FX_METAL", "🥇 Emtia/FX"],
+              ] as [typeof railFilter, string][]
+            ).map(([fid, label]) => (
+              <button
+                key={fid}
+                type="button"
+                data-testid={`test-rail-filter-${fid}`}
+                onClick={() => setRailFilter(fid)}
+                className={`h-6 px-1.5 rounded text-[9.5px] font-semibold truncate border transition-colors ${
+                  railFilter === fid
+                    ? "bg-[#38BDF8]/15 border-[#38BDF8]/60 text-[#38BDF8]"
+                    : "bg-[#06090E] border-[#1A2230] text-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+          {liveGroup.length > 0 && (
+            <div className="space-y-1">
+              <div className="px-1.5 pt-0.5 text-[9.5px] font-mono uppercase tracking-wider text-long flex items-center justify-between">
+                <span>🟢 Canlı Akış ({liveGroup.length})</span>
+                <span>250ms</span>
+              </div>
+              {liveGroup.map(renderRow)}
+            </div>
+          )}
+
+          {closedGroup.length > 0 && (
+            <div className="space-y-1 pt-1.5">
+              <div className="px-1.5 py-0.5 rounded bg-indigo-500/10 border border-indigo-400/25 text-[9.5px] font-sans font-semibold text-indigo-200 flex items-center justify-between">
+                <span>🌙 Hafta Sonu Kapalı ({closedGroup.length})</span>
+                <span className="text-[8.5px] text-muted">Pazar Açılır</span>
+              </div>
+              {closedGroup.map(renderRow)}
+            </div>
+          )}
+
+          {sortedRailPairs.length === 0 && (
+            <div className="py-6 px-2 text-center text-[11px] text-muted">
+              Eşleşen parite bulunamadı.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderPairPopover = () => {
     if (!pairPopoverOpen) return null;
     return (
@@ -1526,7 +1828,7 @@ export function TestSimulationWorkspaceView() {
               />
             </label>
             <label className="space-y-0.5">
-              <span className="text-[10px] text-long block">TP1 (%35 Kısmi)</span>
+              <span className="text-[10px] text-long block">TP1 (%30 Kısmi)</span>
               <LocaleNumberInput
                 value={normLevels.tp1}
                 minVal={0.000001}
@@ -1593,15 +1895,15 @@ export function TestSimulationWorkspaceView() {
         </div>
       </div>
 
-      {/* Test Autonomous Strategy Switch */}
+      {/* Human-Like Autonomous AI Test Trader & Live Activity Log */}
       <section
         data-testid="test-autonomy-card"
-        className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2"
+        className="p-2.5 rounded-xl bg-[#0F141C] border border-[#38BDF8]/35 space-y-2"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-ink inline-flex items-center gap-1.5">
             <Bot className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Test Otonom Motoru</span>
+            <span>🤖 Otonom Test Trader</span>
           </span>
           <button
             type="button"
@@ -1619,32 +1921,89 @@ export function TestSimulationWorkspaceView() {
                 : "bg-[#080B0F] border-[#253044] text-muted hover:text-ink"
             }`}
           >
-            {cfg.autonomous_enabled ? "OTONOM AÇIK" : "MANUEL"}
+            {cfg.autonomous_enabled ? "AÇIK (AKTİF)" : "KAPALI"}
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 bg-[#080B0F] p-0.5 rounded-lg border border-[#1E2636] text-[10px]">
-          <button
-            type="button"
-            onClick={() => void handleUpdateTestConfig({ autonomous_strategy: "PRO" })}
-            className={`py-1 rounded font-semibold ${
-              cfg.autonomous_strategy === "PRO" ? "bg-[#151C26] text-gold" : "text-muted"
-            }`}
-          >
-            ⚡ Pro Stratejisi
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleUpdateTestConfig({ autonomous_strategy: "PERSONAL" })}
-            className={`py-1 rounded font-semibold ${
-              cfg.autonomous_strategy === "PERSONAL" ? "bg-[#151C26] text-long" : "text-muted"
-            }`}
-          >
-            💎 Kişisel İndikatör
-          </button>
+        {/* Mode Selector: AKTİF | DENGELİ | KESKİN */}
+        <div className="grid grid-cols-3 gap-1 bg-[#080B0F] p-0.5 rounded-lg border border-[#1E2636] text-[9.5px]">
+          {(
+            [
+              ["ACTIVE", "⚡ AKTİF", "≥56 · 1.45R"],
+              ["BALANCED", "⚖️ DENGELİ", "≥68 · 1.75R"],
+              ["SNIPER", "🎯 KESKİN", "≥78 · 2.10R"],
+            ] as [NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>, string, string][]
+          ).map(([presetId, title, sub]) => {
+            const curPreset = cfg.autonomous_mode_preset || "ACTIVE";
+            return (
+              <button
+                key={presetId}
+                type="button"
+                data-testid={`test-auto-preset-${presetId}`}
+                onClick={() => void handleUpdateTestConfig({ autonomous_mode_preset: presetId })}
+                className={`py-1 px-1 rounded flex flex-col items-center leading-tight transition-colors ${
+                  curPreset === presetId
+                    ? "bg-[#151C28] border border-[#38BDF8]/55 text-[#38BDF8] font-bold"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                <span>{title}</span>
+                <span className="text-[8.5px] font-mono opacity-80">{sub}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="grid grid-cols-2 gap-1 bg-[#080B0F] p-0.5 rounded-lg border border-[#1E2636] text-[10px]">
+        {/* Stake ($20 Default, $1+ Min) & Scope */}
+        <div className="flex items-center justify-between gap-1.5 text-[10px]">
+          <span className="text-muted">İşlem Bütçesi ($1+):</span>
+          <div className="flex items-center gap-1">
+            {[10, 20, 35].map((stVal) => (
+              <button
+                key={stVal}
+                type="button"
+                onClick={() => {
+                  setAutoStakeText(String(stVal));
+                  void handleUpdateTestConfig({ autonomous_stake_usd: stVal });
+                }}
+                className={`h-6 px-1.5 rounded font-mono border ${
+                  Math.round(cfg.autonomous_stake_usd ?? 20) === stVal
+                    ? "bg-[#38BDF8]/20 border-[#38BDF8] text-[#38BDF8] font-bold"
+                    : "bg-[#080B0F] border-[#1E2636] text-muted hover:text-ink"
+                }`}
+              >
+                ${stVal}
+              </button>
+            ))}
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label="Otonom İşlem Tutarı USD"
+              value={autoStakeText}
+              onChange={(e) => setAutoStakeText(normalizeDecimalDraft(e.target.value))}
+              onBlur={() => {
+                const p = parseLocaleNumber(autoStakeText, 20);
+                const clean = Math.max(1, Number((Number.isFinite(p) ? p : 20).toFixed(2)));
+                setAutoStakeText(String(clean));
+                void handleUpdateTestConfig({ autonomous_stake_usd: clean });
+              }}
+              className="w-14 h-6 px-1.5 rounded bg-[#080B0F] border border-[#26344B] font-mono text-[10px] text-ink text-right outline-none focus:border-[#38BDF8]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1 bg-[#080B0F] p-0.5 rounded-lg border border-[#1E2636] text-[9.5px]">
+          <button
+            type="button"
+            onClick={() => void handleUpdateTestConfig({ autonomous_scope: "ALL_LIVE" })}
+            className={`py-1 rounded font-semibold truncate px-1 ${
+              (cfg.autonomous_scope || "ALL_LIVE") === "ALL_LIVE"
+                ? "bg-[#151C26] text-long"
+                : "text-muted"
+            }`}
+          >
+            🌐 Tüm Canlılar
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -1657,35 +2016,55 @@ export function TestSimulationWorkspaceView() {
               cfg.autonomous_scope === "ACTIVE_PAIR" ? "bg-[#151C26] text-[#38BDF8]" : "text-muted"
             }`}
           >
-            🎯 Bu Paritede ({selectedSymbol})
+            🎯 {selectedSymbol}
           </button>
           <button
             type="button"
             onClick={() => void handleUpdateTestConfig({ autonomous_scope: "FOCUS_PAIRS" })}
-            className={`py-1 rounded font-semibold ${
-              cfg.autonomous_scope === "FOCUS_PAIRS" ? "bg-[#151C26] text-[#38BDF8]" : "text-muted"
+            className={`py-1 rounded font-semibold truncate px-1 ${
+              cfg.autonomous_scope === "FOCUS_PAIRS" ? "bg-[#151C26] text-gold" : "text-muted"
             }`}
           >
-            🔥 Odak Pariteler
+            🔥 Odak
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleUpdateTestConfig({ buy_sell_ai_mode: !cfg.buy_sell_ai_mode })}
-          className={`w-full h-7 rounded-lg border text-[10px] font-semibold inline-flex items-center justify-center gap-1 ${
-            cfg.buy_sell_ai_mode
-              ? "bg-emerald-500/15 border-emerald-400/55 text-emerald-300"
-              : "bg-[#080B0F] border-[#1E2636] text-muted"
-          }`}
+        <div className="text-[9.5px] text-muted leading-snug bg-[#080B0F] rounded-lg px-2 py-1.5 border border-[#182130]">
+          İnsan gibi yönetir: <strong className="text-ink">+0.55R</strong>&apos;de SL daraltır ·{" "}
+          <strong className="text-long">TP1&apos;de %30 kâr</strong> alıp SL&apos;yi başabaşa çeker · kalan{" "}
+          <strong className="text-[#38BDF8]">%70&apos;i 2.0x ATR</strong> ile sürer · kapanan her işlem beyni eğitir.
+        </div>
+
+        {/* Collapsible Live Trader & AI Training Log */}
+        <div
+          data-testid="test-trader-activity-log"
+          className="rounded-lg bg-[#070A10] border border-[#1A2436] overflow-hidden"
         >
-          <Sparkles className="w-3 h-3 text-gold" />
-          <span>
-            {cfg.buy_sell_ai_mode
-              ? "✨ AI ile Devam Et Aktif (Grafik BUY/SELL)"
-              : "✨ AI ile Devam Et'i Aç"}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setTraderLogExpanded((v) => !v)}
+            className="w-full px-2 py-1.5 flex items-center justify-between text-[10px] font-semibold text-emerald-300 hover:bg-[#0D131E]"
+          >
+            <span>🧠 Canlı Trader &amp; AI Eğitim Günlüğü ({traderLogs.length})</span>
+            <ChevronDown className={`w-3 h-3 transition-transform ${traderLogExpanded ? "rotate-180" : ""}`} />
+          </button>
+          {traderLogExpanded && (
+            <div className="max-h-[124px] overflow-y-auto divide-y divide-[#131B28] px-2 pb-1.5 text-[9.5px] font-mono">
+              {traderLogs.length === 0 ? (
+                <div className="py-2 text-muted font-sans">
+                  Otonom AI Trader açık piyasalarda yüksek teyitli kurulum tarıyor...
+                </div>
+              ) : (
+                traderLogs.slice(0, 10).map((lg) => (
+                  <div key={lg.id} className="py-1 text-ink/90 leading-snug">
+                    <span className="text-muted mr-1">[{formatShortTime(lg.ts)}]</span>
+                    <span>{lg.message_tr}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Live AI Karar & Analiz Card with 1-Tap Instant AI-Level Execution */}
@@ -1816,6 +2195,18 @@ export function TestSimulationWorkspaceView() {
       return (
         <div className="space-y-1.5">
           {liveOpenTrades.map((t) => {
+            const posInst = state?.instruments.find((i) => i.symbol === t.symbol);
+            const posTick = liveTicks[t.symbol];
+            const posStatus = posTick?.status ?? posInst?.status ?? "LIVE";
+            const posMarketOpen =
+              posTick?.market_open !== undefined
+                ? posTick.market_open && posStatus !== "MARKET_CLOSED"
+                : posInst?.market_open !== false && posStatus !== "MARKET_CLOSED";
+            const isAiSource =
+              t.strategy_source === "AI_TRADER" ||
+              t.strategy_source === "AUTO_PRO" ||
+              t.strategy_source === "AUTO_PERSONAL";
+
             const distress = evaluateOpenPositionDistress({
               direction: t.direction,
               entryPrice: t.entry_price,
@@ -1823,12 +2214,16 @@ export function TestSimulationWorkspaceView() {
               stopLoss: t.stop_loss,
               initialStopLoss: t.initial_stop_loss,
               bestPrice: t.best_price,
+              mfeR: t.mfe_r,
               breakevenArmed: t.breakeven_armed,
               liveTrendOrSignalDir:
                 t.symbol === selectedSymbol ? ai?.bias ?? signalData?.overlays?.latest_trend ?? null : null,
               shockwaveActive: Boolean(t.symbol === selectedSymbol && ai?.shockwave_active),
               shockwaveDirection: t.symbol === selectedSymbol ? ai?.shockwave_direction ?? null : null,
               shockwaveNoteTr: t.symbol === selectedSymbol ? ai?.shockwave_note_tr : undefined,
+              marketOpen: posMarketOpen,
+              openedAtIso: t.opened_at,
+              atr: t.symbol === selectedSymbol ? latestAtr : undefined,
             });
             const sizeText = formatSizeByDisplayMode(
               t.symbol,
@@ -1837,15 +2232,34 @@ export function TestSimulationWorkspaceView() {
               sizeMode,
               Boolean(t.notional_size)
             );
+            const posFlash = tickFlashBySym[t.symbol];
             return (
               <div
                 key={t.id}
                 data-testid={`test-open-position-${t.id}`}
-                className="px-3 py-2 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-1 font-mono text-[11px] tabular-nums"
+                className="px-3 py-2 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-1.5 font-mono text-[11px] tabular-nums"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-bold text-ink">{t.symbol}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hasExplicitSymbolRef.current = true;
+                        setSelectedSymbol(t.symbol);
+                      }}
+                      className="font-bold text-ink hover:text-[#38BDF8] underline-offset-2 hover:underline"
+                    >
+                      {t.symbol}
+                    </button>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9.5px] font-sans font-bold border ${
+                        isAiSource
+                          ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
+                          : "bg-amber-500/15 border-amber-400/45 text-amber-200"
+                      }`}
+                    >
+                      {isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
+                    </span>
                     <span
                       className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
                         t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"
@@ -1860,11 +2274,16 @@ export function TestSimulationWorkspaceView() {
                       {t.broker_leverage_ratio || `${Math.round(t.leverage)}x`}
                     </span>
                     {t.tp1_hit && (
-                      <span className="px-1.5 py-0.2 rounded bg-long/15 border border-long/40 text-[9px] text-long font-sans font-semibold">
-                        TP1 (%35) ✓
+                      <span className="px-1.5 py-0.2 rounded bg-long/15 border border-long/45 text-[9px] text-long font-sans font-semibold">
+                        ✅ TP1 Alındı · SL Başabaş
                       </span>
                     )}
-                    {t.breakeven_armed && (
+                    {!t.tp1_hit && t.sl_tightened_half && (
+                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] text-emerald-200 font-sans font-semibold">
+                        🛡️ +0.55R SL Daraltıldı
+                      </span>
+                    )}
+                    {!t.tp1_hit && t.breakeven_armed && (
                       <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] text-emerald-200 font-sans">
                         Başa Baş
                       </span>
@@ -1876,7 +2295,7 @@ export function TestSimulationWorkspaceView() {
                       {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
                       %{t.roe_pct.toFixed(1)} ROE)
                     </span>
-                    {!t.breakeven_armed && (
+                    {!t.breakeven_armed && posMarketOpen && (
                       <button
                         type="button"
                         onClick={() => void handleBreakeven(t.id)}
@@ -1900,14 +2319,47 @@ export function TestSimulationWorkspaceView() {
                 <div className="text-[10px] text-muted flex flex-wrap items-center justify-between gap-2">
                   <span>
                     Giriş <strong className="text-ink">{t.entry_price}</strong> → Güncel{" "}
-                    <strong className="text-ink">{t.current_price}</strong> · Teminat{" "}
-                    <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong>
+                    <strong
+                      className={`px-1 rounded transition-colors ${
+                        posFlash === "up"
+                          ? "bg-long/25 text-long"
+                          : posFlash === "down"
+                            ? "bg-short/25 text-short"
+                            : "text-ink"
+                      }`}
+                    >
+                      {t.current_price}
+                    </strong>{" "}
+                    · Teminat <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong>
                   </span>
                   <span>
                     SL <strong className="text-short">{t.stop_loss}</strong> · TP1 {t.tp1} · TP2{" "}
                     <strong className="text-long">{t.tp2}</strong>
                   </span>
                 </div>
+
+                {!posMarketOpen && (
+                  <div
+                    data-testid={`test-closed-market-banner-${t.id}`}
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-400/40 flex flex-wrap items-center justify-between gap-2 font-sans text-[10.5px] text-indigo-100"
+                  >
+                    <span>
+                      🌙 Piyasa Hafta Sonu Kapalı (Cuma Kapanışı: <strong className="font-mono">{t.current_price}</strong>{" "}
+                      — Pazar Gece Açılışta Canlı İlerler)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hasExplicitSymbolRef.current = true;
+                        setSelectedSymbol(topLiveCryptoSymbol);
+                        void handleUpdateTestConfig({ default_symbol: topLiveCryptoSymbol });
+                      }}
+                      className="px-2 py-0.5 rounded bg-long/20 hover:bg-long/30 border border-long/55 text-long font-semibold text-[10px] whitespace-nowrap"
+                    >
+                      ⚡ Şimdi Canlı Hareket Eden Kripto Testine Geç ({topLiveCryptoSymbol})
+                    </button>
+                  </div>
+                )}
 
                 <OpenPositionDistressBadge
                   distress={distress}
@@ -1933,6 +2385,10 @@ export function TestSimulationWorkspaceView() {
         {closedRows.map((t) => {
           const badge = formatCloseReasonBadge(t.close_reason);
           const exitPx = t.exit_price ?? t.current_price;
+          const isAiSource =
+            t.strategy_source === "AI_TRADER" ||
+            t.strategy_source === "AUTO_PRO" ||
+            t.strategy_source === "AUTO_PERSONAL";
           const sizeText = formatSizeByDisplayMode(
             t.symbol,
             t.lot_size ?? t.quantity,
@@ -1943,11 +2399,21 @@ export function TestSimulationWorkspaceView() {
           return (
             <div
               key={t.id}
+              data-testid={`test-closed-position-${t.id}`}
               className="px-3 py-2 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-1 font-mono text-[11px] tabular-nums"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-bold text-ink">{t.symbol}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[9.5px] font-sans font-bold border ${
+                      isAiSource
+                        ? "bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]"
+                        : "bg-amber-500/15 border-amber-400/45 text-amber-200"
+                    }`}
+                  >
+                    {isAiSource ? "🤖 AI Trader" : "👤 Manuel"}
+                  </span>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
                       t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"
@@ -1961,6 +2427,14 @@ export function TestSimulationWorkspaceView() {
                   <span className={`px-1.5 py-0.2 rounded border text-[9px] font-sans font-semibold ${badge.cls}`}>
                     {badge.label}
                   </span>
+                  {t.brain_trained !== false && (
+                    <span
+                      data-testid={`test-brain-trained-badge-${t.id}`}
+                      className="px-1.5 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/50 text-[9px] font-sans font-semibold text-emerald-300"
+                    >
+                      🧬 Beyne İşlendi (+1 Eğitim Dersi)
+                    </span>
+                  )}
                 </div>
                 <span className={t.realized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
                   {t.realized_pnl >= 0 ? "+" : ""}${t.realized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}%
@@ -1972,9 +2446,20 @@ export function TestSimulationWorkspaceView() {
                   Fiyat: <strong className="text-ink">{t.entry_price} → {exitPx}</strong> · Teminat{" "}
                   <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong> · Kom{" "}
                   <strong className="text-ink">${(t.fee_usd ?? 0).toFixed(2)}</strong>
+                  {typeof t.mfe_r === "number" && (
+                    <>
+                      {" "}
+                      · MFE <strong className="text-long">+{t.mfe_r.toFixed(2)}R</strong>
+                    </>
+                  )}
                 </span>
                 <span>{formatShortTime(t.closed_at || t.opened_at)}</span>
               </div>
+              {t.ai_lesson_tr && (
+                <div className="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-400/25 font-sans text-[10px] text-emerald-200 leading-snug">
+                  {t.ai_lesson_tr}
+                </div>
+              )}
             </div>
           );
         })}
@@ -2078,6 +2563,26 @@ export function TestSimulationWorkspaceView() {
               <span className="sm:hidden">🛑 KİLİTLİ</span>
             </span>
           )}
+
+          <button
+            type="button"
+            data-testid="test-topbar-autonomy-btn"
+            onClick={() =>
+              void handleUpdateTestConfig({
+                autonomous_enabled: !cfg.autonomous_enabled,
+                default_symbol: selectedSymbol,
+                default_timeframe: timeframe,
+              })
+            }
+            className={`hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-[10.5px] font-mono font-bold items-center gap-1 whitespace-nowrap transition-colors ${
+              cfg.autonomous_enabled
+                ? "bg-long/20 border-long/70 text-long"
+                : "bg-[#111824] border-[#243044] text-muted hover:text-ink"
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5 shrink-0" />
+            <span>🤖 Otonom: {cfg.autonomous_enabled ? "AÇIK" : "KAPALI"}</span>
+          </button>
 
           <button
             type="button"
@@ -2207,10 +2712,87 @@ export function TestSimulationWorkspaceView() {
         )}
       </div>
 
+      {/* LIVE CLOSED-LOOP AI SELF-TRAINING TELEMETRY STRIP (`🧬 Canlı AI Öz-Eğitim Merkezi`) */}
+      <div
+        data-testid="test-ai-self-training-bar"
+        className={`min-h-[30px] px-2.5 sm:px-3.5 py-1 border-b flex flex-wrap items-center justify-between gap-2 text-[10.5px] shrink-0 transition-colors ${
+          brainLearningPulse
+            ? "bg-emerald-500/20 border-emerald-400/70 text-emerald-100"
+            : "bg-[#070B12] border-[#1A2434] text-muted"
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums min-w-0">
+          <span className="inline-flex items-center gap-1 font-sans font-bold text-emerald-300">
+            <Brain className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>🧬 Canlı AI Öz-Eğitim:</span>
+          </span>
+          <span>
+            Eğitilen İşlem: <strong className="text-ink">{aiTelemetry?.total_lessons ?? 0}</strong>
+          </span>
+          <span>·</span>
+          <span>
+            Beyin: <strong className="text-[#38BDF8]">v{aiTelemetry?.brain_version ?? 1}</strong>
+          </span>
+          <span>·</span>
+          <span>
+            ML Örneklem: <strong className="text-emerald-300">{aiTelemetry?.ml_samples ?? 0}</strong>
+          </span>
+          <span>·</span>
+          <span>
+            Aktif Kural: <strong className="text-gold">{aiTelemetry?.active_rules_count ?? 0}</strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 min-w-0 max-w-full lg:max-w-[52%]">
+          {subView === "live" && (
+            <button
+              type="button"
+              data-testid="test-mobile-watchlist-btn"
+              onClick={() => setMobileWatchlistOpen(true)}
+              className="lg:hidden h-6 px-2 rounded bg-[#111824] border border-[#38BDF8]/50 text-[#38BDF8] font-semibold text-[10px] inline-flex items-center gap-1 shrink-0"
+            >
+              <ListFilter className="w-3 h-3" />
+              <span>17 Parite</span>
+            </button>
+          )}
+          {aiTelemetry?.last_lesson_tr && (
+            <span className="truncate text-[10px] text-emerald-200/95">
+              Son Öğrenilen: &ldquo;{aiTelemetry.last_lesson_tr}&rdquo;
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* SUB-VIEW 1 (DEFAULT): 📈 CANLI TEST İŞLEMİ (GRAFİK) */}
       {subView === "live" && (
         <>
           <main className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+            {/* LEFT 17-PAIR LIVE WATCHLIST RAIL (Desktop lg+ & Collapsible) */}
+            <aside
+              data-testid="test-watchlist-rail"
+              className={`hidden lg:flex shrink-0 bg-[#080C13] border-r border-[#1E2636] flex-col min-h-0 transition-all ${
+                railCollapsed ? "w-[36px]" : "w-[258px]"
+              }`}
+            >
+              <div className="h-9 px-2 border-b border-[#1E2636] bg-[#090D14] flex items-center justify-between shrink-0">
+                {!railCollapsed && (
+                  <span className="text-[11px] font-semibold text-[#38BDF8] inline-flex items-center gap-1.5 truncate">
+                    <ListFilter className="w-3.5 h-3.5 shrink-0" />
+                    <span>Canlı Pariteler ({state?.instruments.length ?? 17})</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRailCollapsed((v) => !v)}
+                  title={railCollapsed ? "Parite listesini aç" : "Parite listesini daralt"}
+                  className="h-6 w-6 rounded hover:bg-[#141C28] text-muted hover:text-ink inline-flex items-center justify-center mx-auto lg:mx-0"
+                >
+                  {railCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              {!railCollapsed && renderWatchlistRailContent(false)}
+            </aside>
+
             {/* Center Chart + Collapsible Open/History Dock */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
               <PersonalChart
@@ -2408,6 +2990,34 @@ export function TestSimulationWorkspaceView() {
                   </button>
                 </div>
                 {renderOrderTicketContent()}
+              </div>
+            </div>
+          )}
+
+          {/* Mobile 17-Pair Watchlist Drawer */}
+          {mobileWatchlistOpen && (
+            <div
+              onClick={() => setMobileWatchlistOpen(false)}
+              className="lg:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex pt-[var(--qe-safe-top)] pb-[var(--qe-safe-bottom)]"
+            >
+              <div
+                data-testid="test-mobile-watchlist-drawer"
+                onClick={(e) => e.stopPropagation()}
+                className="w-[min(310px,88vw)] h-full bg-[#090D14] border-r border-[#253044] flex flex-col shadow-2xl"
+              >
+                <div className="h-10 px-3 border-b border-[#1E2636] flex items-center justify-between shrink-0">
+                  <span className="text-xs font-semibold text-[#38BDF8]">
+                    📋 17 Canlı Test Paritesi
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileWatchlistOpen(false)}
+                    className="p-1.5 rounded-lg hover:bg-[#151C26] text-muted hover:text-ink"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {renderWatchlistRailContent(true)}
               </div>
             </div>
           )}

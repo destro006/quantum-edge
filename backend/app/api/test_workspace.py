@@ -31,8 +31,10 @@ class TestWorkspaceConfigUpdate(BaseModel):
     default_symbol: Optional[str] = None
     default_timeframe: Optional[str] = None
     autonomous_enabled: Optional[bool] = None
+    autonomous_mode_preset: Optional[Literal["ACTIVE", "BALANCED", "SNIPER"]] = None
+    autonomous_stake_usd: Optional[float] = Field(default=None, ge=1.0, le=100_000.0)
     autonomous_strategy: Optional[Literal["PRO", "PERSONAL"]] = None
-    autonomous_scope: Optional[Literal["ACTIVE_PAIR", "FOCUS_PAIRS"]] = None
+    autonomous_scope: Optional[Literal["ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS"]] = None
     buy_sell_ai_mode: Optional[bool] = None
     max_open_test_positions: Optional[int] = Field(default=None, ge=1, le=50)
 

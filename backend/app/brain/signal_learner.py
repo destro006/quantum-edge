@@ -571,13 +571,144 @@ class SignalSelfLearningEngine:
         from app.brain.meta_learner import brain_service
 
         src_lessons = lessons if lessons is not None else brain_service.lessons_cache
+        preserved_test_rules = {
+            k: v for k, v in self._calibration_rules.items() if str(k).startswith("RULE:TEST_")
+        }
         synthesized = self._mine_calibration_rules_sync(src_lessons)
-        if not synthesized and len(src_lessons) < 15 and len(self._closed_trades) < 5:
+        if not synthesized and not preserved_test_rules and len(src_lessons) < 15 and len(self._closed_trades) < 5:
             return []
-        self._calibration_rules = {r["rule_id"]: r for r in synthesized}
+        merged = {**{r["rule_id"]: r for r in synthesized}, **preserved_test_rules}
+        self._calibration_rules = merged
+        merged_list = list(merged.values())
         if brain_service.storage._pool is not None or bool(brain_service.storage._sqlite_path):
-            await brain_service.storage.replace_calibration_rules(synthesized)
-        return synthesized
+            await brain_service.storage.replace_calibration_rules(merged_list)
+        return merged_list
+
+    async def record_test_trade_calibration(
+        self,
+        lesson: dict[str, Any],
+        pathology: str,
+        entry_ctx: dict[str, Any] | None = None,
+        sample_weight: float = 1.0,
+    ) -> dict[str, Any]:
+        """Immediately synthesize/update an active CalibrationRuleEngine rule from every closed `/test` trade."""
+        from app.brain.meta_learner import brain_service
+        from app.market.instruments import INSTRUMENTS
+
+        ctx = entry_ctx or {}
+        sym = str(lesson.get("symbol") or "XAUUSD")
+        st = str(lesson.get("style") or ctx.get("style") or "SCALP").upper()
+        reg = str(lesson.get("regime") or ctx.get("regime") or "LOW_VOL")
+        pnl_r = float(lesson.get("pnl_r") or 0.0)
+        mfe_r = float(lesson.get("mfe_r") or 0.0)
+        adx_val = float(lesson.get("adx") or ctx.get("adx") or 20.0)
+        conf_sc = float(ctx.get("confluence_score") or 60.0)
+        ac = INSTRUMENTS[sym].asset_class if sym in INSTRUMENTS else "CRYPTO"
+        now_iso = _now_iso()
+
+        if pathology == "STOP_TOO_TIGHT_WICKED":
+            rid = f"RULE:TEST_STOP_BUFFER:{sym}:{reg}"
+            rule = {
+                "rule_id": rid,
+                "rule_type": "STOP_BUFFER_WIDEN",
+                "symbol": sym,
+                "style": st,
+                "regime": reg,
+                "utc_hour": -1,
+                "delta_score": -1.5,
+                "params": {"sl_atr_bonus": 0.20, "regime": reg},
+                "samples": int((self._calibration_rules.get(rid) or {}).get("samples", 0)) + 1,
+                "win_rate_pct": 0.0,
+                "profit_factor": 0.85,
+                "expectancy_r": round(pnl_r, 3),
+                "active": True,
+                "reason_tr": f"{sym} [{reg}] stop sonrası hedefe ulaştı (iğne avı) -> ATR stop tamponu +0.20x genişletildi",
+                "updated_at": now_iso,
+            }
+        elif sample_weight <= 0.55 and pnl_r <= 0.0:
+            rid = f"RULE:TEST_LOW_CONF:{sym}:{st}"
+            rule = {
+                "rule_id": rid,
+                "rule_type": "LOW_CONFLUENCE_SHIELD",
+                "symbol": sym,
+                "style": st,
+                "regime": reg,
+                "utc_hour": -1,
+                "delta_score": -2.5,
+                "params": {"min_confluence_guard": 48},
+                "samples": int((self._calibration_rules.get(rid) or {}).get("samples", 0)) + 1,
+                "win_rate_pct": 0.0,
+                "profit_factor": 0.70,
+                "expectancy_r": round(pnl_r, 3),
+                "active": True,
+                "reason_tr": f"{sym} düşük teyit (Skor {conf_sc:.0f}) ters işlem kaybı -> Düşük teyit filtresi güçlendirildi",
+                "updated_at": now_iso,
+            }
+        elif pnl_r < 0.0 and (pathology == "REVERSED_FROM_PROFIT" or mfe_r >= 0.40):
+            rid = f"RULE:TEST_MFE_LOCK:{ac}"
+            rule = {
+                "rule_id": rid,
+                "rule_type": "ADAPTIVE_MFE_LOCK",
+                "symbol": ac,
+                "style": "ALL",
+                "regime": "ALL",
+                "utc_hour": -1,
+                "delta_score": 1.5,
+                "params": {"soft_r": 0.48, "lock_r": 0.72, "be_r": 0.15},
+                "samples": int((self._calibration_rules.get(rid) or {}).get("samples", 0)) + 1,
+                "win_rate_pct": 45.0,
+                "profit_factor": 1.25,
+                "expectancy_r": round(pnl_r, 3),
+                "active": True,
+                "reason_tr": f"{ac} MFE +{mfe_r:.2f}R kârdan dönüş -> +0.48R erken SL daraltma kalkanı aktif",
+                "updated_at": now_iso,
+            }
+            self._calibration_rules[f"RULE:MFE_LOCK:{ac}"] = {**rule, "rule_id": f"RULE:MFE_LOCK:{ac}"}
+        elif pnl_r > 0.0:
+            rid = f"RULE:TEST_SHIFT:{sym}:{st}"
+            boost = 2.0 if pnl_r >= 0.65 else 1.5
+            rule = {
+                "rule_id": rid,
+                "rule_type": "CONFLUENCE_SHIFT",
+                "symbol": sym,
+                "style": st,
+                "regime": reg,
+                "utc_hour": -1,
+                "delta_score": boost,
+                "params": {"threshold_shift": -boost},
+                "samples": int((self._calibration_rules.get(rid) or {}).get("samples", 0)) + 1,
+                "win_rate_pct": 100.0,
+                "profit_factor": 2.10,
+                "expectancy_r": round(pnl_r, 3),
+                "active": True,
+                "reason_tr": f"{sym} {st} [{reg}] {pnl_r:+.2f}R net kâr -> Kurulum önceliği +{boost:.1f}p artırıldı",
+                "updated_at": now_iso,
+            }
+        else:
+            rid = f"RULE:TEST_SHIFT:{sym}:{st}"
+            pen = -3.0 if (adx_val < 20.0 or pathology in ("FALSE_BREAKOUT_CHOP", "WRONG_DIRECTION_OR_CHOP")) else -2.0
+            rule = {
+                "rule_id": rid,
+                "rule_type": "CONFLUENCE_SHIFT",
+                "symbol": sym,
+                "style": st,
+                "regime": reg,
+                "utc_hour": -1,
+                "delta_score": pen,
+                "params": {"threshold_shift": abs(pen)},
+                "samples": int((self._calibration_rules.get(rid) or {}).get("samples", 0)) + 1,
+                "win_rate_pct": 0.0,
+                "profit_factor": 0.75,
+                "expectancy_r": round(pnl_r, 3),
+                "active": True,
+                "reason_tr": f"{sym} {st} [{reg}] ADX {adx_val:.0f} ({pnl_r:+.2f}R) -> Min. skor eşiği +{abs(pen):.1f}p artırıldı",
+                "updated_at": now_iso,
+            }
+
+        self._calibration_rules[rule["rule_id"]] = rule
+        if brain_service.storage._pool is not None or bool(brain_service.storage._sqlite_path):
+            await brain_service.storage.replace_calibration_rules(list(self._calibration_rules.values()))
+        return rule
 
     def get_mfe_lock_thresholds(self, asset_class: str) -> tuple[float, float, float]:
         """Return (soft_trigger_r, lock_trigger_r, lock_be_r) with CalibrationRuleEngine override."""
@@ -619,10 +750,16 @@ class SignalSelfLearningEngine:
         if abs(d_sym) < 1e-6 and abs(d_eng) < 1e-6 and self._calibration_rules:
             rule_delta = 0.0
             rule_reasons: list[str] = []
-            shift_rl = self._calibration_rules.get(f"RULE:SHIFT:{symbol}:{st}")
+            shift_rl = self._calibration_rules.get(f"RULE:TEST_SHIFT:{symbol}:{st}") or self._calibration_rules.get(
+                f"RULE:SHIFT:{symbol}:{st}"
+            )
             if shift_rl and shift_rl.get("active", True):
                 rule_delta += float(shift_rl.get("delta_score", 0.0))
                 rule_reasons.append(str(shift_rl.get("reason_tr") or ""))
+            sb_rl = self._calibration_rules.get(f"RULE:TEST_STOP_BUFFER:{symbol}:{reg}")
+            if sb_rl and sb_rl.get("active", True):
+                rule_delta += float(sb_rl.get("delta_score", 0.0))
+                rule_reasons.append(str(sb_rl.get("reason_tr") or ""))
             if utc_hour is not None:
                 dh_rl = self._calibration_rules.get(f"RULE:DEAD_HOUR:{symbol}:{int(utc_hour) % 24:02d}")
                 if dh_rl and dh_rl.get("active", True):

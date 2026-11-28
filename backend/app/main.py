@@ -534,6 +534,21 @@ async def api_brain_state() -> dict[str, Any]:
     return brain_service.build_brain_state()
 
 
+@app.get("/api/evolution/status")
+async def api_evolution_status() -> dict[str, Any]:
+    """Unified Closed-Loop AI Self-Training & Brain v8 status shared between `/test` and Kurumsal Beyin."""
+    from app.simulation.test_workspace import test_workspace_service
+
+    b_state = brain_service.build_brain_state()
+    closed_test = await brain_service.storage.load_test_workspace_trades(status="CLOSED", limit=120)
+    telemetry = test_workspace_service.build_ai_training_telemetry(closed_test)
+    return {
+        **b_state,
+        "ai_training_telemetry": telemetry,
+        "calibration_rules": list(signal_learner._calibration_rules.values()),
+    }
+
+
 @app.post("/api/brain/evolve")
 async def api_brain_evolve() -> dict[str, Any]:
     res = await brain_service.run_evolution_cycle(max_pairs=4)

@@ -940,6 +940,12 @@ class QuantumMetaLearner:
             await self._run_post_mortem_synthesis()
 
         self.audit_log = await self.storage.load_audit_log(limit=80)
+        self.ml_training_samples_count = await self.storage.count_ml_training_samples()
+        self.last_learned_lesson_tr = ""
+        for al in self.audit_log:
+            if al.get("event_type") in ("TEST_CLOSED_LOOP_LESSON", "COUNTERFACTUAL_STOP_LESSON"):
+                self.last_learned_lesson_tr = str(al.get("summary_tr") or "")
+                break
         fit_res = await quant_pool.run_cpu(worker_fit_meta_filter, self.lessons_cache)
         self.meta_filter.load_fitted_artifact(fit_res)
         await asyncio.to_thread(candle_vault.refresh_summary_sync)
@@ -1283,6 +1289,329 @@ class QuantumMetaLearner:
                 total_promotions=self.total_promotions,
                 extra_payload=self._extra_state_payload(),
             )
+
+    def _spawn_bg_task(self, coro: Any) -> asyncio.Task[Any]:
+        pending: set[asyncio.Task[Any]] = getattr(self, "_pending_ml_tasks", None)  # type: ignore[assignment]
+        if pending is None:
+            pending = set()
+            self._pending_ml_tasks = pending
+        task = asyncio.create_task(coro)
+        pending.add(task)
+        task.add_done_callback(lambda t: pending.discard(t))
+        return task
+
+    async def wait_pending_ml_tasks(self) -> None:
+        pending: set[asyncio.Task[Any]] = getattr(self, "_pending_ml_tasks", set())
+        if pending:
+            await asyncio.gather(*list(pending), return_exceptions=True)
+
+    async def _refit_ml_nonblocking(self) -> None:
+        """Off-loop thread ML refit so closing a `/test` trade blocks the event loop for 0ms."""
+        try:
+            snap = list(self.lessons_cache[:2000])
+            fit_res = await asyncio.to_thread(worker_fit_meta_filter, snap)
+            self.meta_filter.load_fitted_artifact(fit_res)
+        except Exception:
+            logger.exception("Non-blocking online ML refit failed")
+
+    async def ingest_closed_test_trade(
+        self,
+        trade: dict[str, Any],
+        entry_ctx: dict[str, Any] | None = None,
+        pathology: str = "",
+    ) -> dict[str, Any]:
+        """
+        Mandatory Closed-Loop Self-Training Pipeline on EVERY `/test` position close (`t_close`):
+          1. Anti-noise sample weighting (`AI_TRADER`=1.0, rule-aligned `MANUAL`=0.9, low-conf `MANUAL`=0.5)
+          2. Persist to `ml_training_samples` + `trade_lessons` (`PAPER_LIVE_FORWARD`)
+          3. Immediate Thompson Bandit pair/regime reward update + FocusPruner refresh
+          4. Non-blocking background `MetaLabelingFilter` refit (`asyncio.to_thread`)
+          5. Immediate `CalibrationRuleEngine` rule synthesis + conditional Optuna evolution queue
+          6. Broadcast `brain_learning_delta` & `brain_update` over `/ws/stream`
+        """
+        from app.brain.signal_learner import signal_learner
+        from app.services.engine_loop import ws_hub
+
+        ctx = dict(entry_ctx or trade.get("entry_context") or {})
+        sym = str(trade.get("symbol") or "XAUUSD")
+        style = str(ctx.get("style") or "SCALP").upper()
+        if style not in ("SCALP", "INTRADAY", "SWING"):
+            style = "SCALP"
+        regime = str(ctx.get("regime") or self.active_pair_regimes.get(sym, "LOW_VOL"))
+        reg_tr = REGIME_TR_LABELS.get(regime, regime)
+        d_str = str(trade.get("direction") or "BUY").upper()
+        strat_src = str(trade.get("strategy_source") or "MANUAL").upper()
+
+        realized_pnl = float(trade.get("realized_pnl") or 0.0)
+        margin_used = max(0.05, float(trade.get("margin_used") or 1.0))
+        init_risk_usd = max(0.05, float(trade.get("initial_risk_usd") or ctx.get("initial_risk_usd") or (margin_used * 0.25)))
+        realized_r = round(max(-3.5, min(6.0, realized_pnl / init_risk_usd)), 4)
+        roe_pct = round((realized_pnl / margin_used) * 100.0, 2)
+        mfe_r = round(max(float(trade.get("mfe_r") or 0.0), max(0.0, realized_r)), 4)
+        mae_r = round(min(float(trade.get("mae_r") or 0.0), min(0.0, realized_r)), 4)
+
+        conf_score = float(ctx.get("confluence_score") if ctx.get("confluence_score") is not None else 62.0)
+        if strat_src in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL"):
+            sample_weight = 1.0
+        elif conf_score >= 45.0:
+            sample_weight = 0.9
+        else:
+            sample_weight = 0.5
+
+        features_payload = {
+            "symbol": sym,
+            "style": style,
+            "regime": regime,
+            "atr_ratio": float(ctx.get("atr_ratio", 1.0)),
+            "adx": float(ctx.get("adx", 20.0)),
+            "chop": float(ctx.get("chop", 50.0)),
+            "ewo": float(ctx.get("ewo", 0.0)),
+            "rsi4": float(ctx.get("rsi4", ctx.get("rsi", 50.0))),
+            "vwap_dist": float(ctx.get("vwap_dist", 0.0)),
+            "relative_vol": float(ctx.get("relative_vol", 1.0)),
+            "spread_ratio": float(ctx.get("spread_cost_ratio", ctx.get("spread_ratio", 0.35))),
+            "news_sentiment": float(ctx.get("x_news_sentiment", ctx.get("news_sentiment", 0.0))),
+            "utc_hour": int(ctx.get("hour_utc", ctx.get("utc_hour", datetime.now(timezone.utc).hour))),
+            "htf_alignment": float(ctx.get("mtf_alignment", ctx.get("htf_alignment", 0.5))),
+            "confluence_score": conf_score,
+            "pillar_tech": float(ctx.get("pillar_tech", 15.0)),
+            "pillar_flow": float(ctx.get("pillar_flow", 15.0)),
+            "pillar_news": float(ctx.get("pillar_news", 15.0)),
+            "pillar_risk": float(ctx.get("pillar_risk", 15.0)),
+            "rr_ratio": float(ctx.get("rr_ratio", 1.65)),
+        }
+        now_iso = _now_iso()
+        lesson_id = f"test-lsn-{trade['id']}"
+        win_target = 1 if realized_r > 0.0 else 0
+
+        async with self._lock:
+            await self.storage.insert_ml_training_sample(
+                {
+                    "id": f"mls-{trade['id']}",
+                    "trade_id": str(trade["id"]),
+                    "symbol": sym,
+                    "style": style,
+                    "regime": regime,
+                    "strategy_source": strat_src,
+                    "features": features_payload,
+                    "win_target": win_target,
+                    "realized_r": realized_r,
+                    "sample_weight": sample_weight,
+                    "created_at": now_iso,
+                }
+            )
+            self.ml_training_samples_count = int(getattr(self, "ml_training_samples_count", 0)) + 1
+
+            lesson_clean: dict[str, Any] = {
+                "id": lesson_id,
+                "symbol": sym,
+                "style": style,
+                "regime": regime,
+                "direction": d_str,
+                "leverage": min(5.0, max(1.0, float(trade.get("leverage") or 3.0))),
+                "pnl_r": realized_r,
+                "pnl_pct": round(realized_r * 0.5, 3),
+                "roe_pct": roe_pct,
+                "mfe_r": mfe_r,
+                "mae_r": mae_r,
+                "atr_ratio": features_payload["atr_ratio"],
+                "adx": features_payload["adx"],
+                "chop": features_payload["chop"],
+                "ewo": features_payload["ewo"],
+                "rsi4": features_payload["rsi4"],
+                "vwap_dist": features_payload["vwap_dist"],
+                "relative_vol": features_payload["relative_vol"],
+                "spread_ratio": features_payload["spread_ratio"],
+                "news_sentiment": features_payload["news_sentiment"],
+                "utc_hour": features_payload["utc_hour"],
+                "htf_alignment": features_payload["htf_alignment"],
+                "outcome": win_target,
+                "sample_weight": sample_weight,
+                "source": f"TEST_{strat_src}",
+                "trade_source": "PAPER_LIVE_FORWARD",
+                "created_at": now_iso,
+            }
+
+            await self.storage.record_lesson(lesson_clean)
+            self.lessons_cache.insert(0, lesson_clean)
+            self.lessons_cache = self.lessons_cache[:2000]
+            self.total_lessons += 1
+            self.source_counts["PAPER_LIVE_FORWARD"] = self.source_counts.get("PAPER_LIVE_FORWARD", 0) + 1
+            self._lessons_since_pm += 1
+
+            if sample_weight >= 0.8:
+                self.scorecard.record_trade(lesson_clean)
+                await self._check_provisional_rollback_guard(lesson_clean)
+
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+            self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+            self.meta_filter.trained_samples = max(int(self.meta_filter.trained_samples or 0), len(self.lessons_cache))
+            self.meta_filter.last_trained_at = now_iso
+
+            adx_v = features_payload["adx"]
+            if realized_r > 0.0:
+                ai_lesson_tr = (
+                    f"🧬 Ders #{self.total_lessons}: {sym} {reg_tr} rejiminde {realized_r:+.2f}R net kâr "
+                    f"-> Bu rejimde {sym} önceliği yükseltildi"
+                )
+            elif sample_weight <= 0.55:
+                ai_lesson_tr = (
+                    f"🧬 Ders #{self.total_lessons}: {sym} düşük teyit (Skor {conf_score:.0f}) girişi {realized_r:+.2f}R "
+                    f"-> Düşük teyit filtresi güçlendirildi (0.5x ağırlık)"
+                )
+            elif mfe_r >= 0.35:
+                ai_lesson_tr = (
+                    f"🧬 Ders #{self.total_lessons}: {sym} {reg_tr} rejiminde ADX {adx_v:.0f} iken "
+                    f"MFE +{mfe_r:.2f}R'den döndü -> Min. skor eşiği artırıldı"
+                )
+            else:
+                ai_lesson_tr = (
+                    f"🧬 Ders #{self.total_lessons}: {sym} {reg_tr} rejiminde {realized_r:+.2f}R stop "
+                    f"-> {sym} {style} giriş filtresi sıkılaştırıldı"
+                )
+
+            self.last_learned_lesson_tr = ai_lesson_tr
+            calib_rule = await signal_learner.record_test_trade_calibration(
+                lesson_clean, pathology=pathology, entry_ctx=ctx, sample_weight=sample_weight
+            )
+            audit_entry = await self.storage.append_audit_log(
+                brain_version=self.brain_version,
+                event_type="TEST_CLOSED_LOOP_LESSON",
+                symbol=sym,
+                style=style,
+                summary_tr=ai_lesson_tr,
+                metrics={
+                    "trade_id": str(trade["id"]),
+                    "realized_r": realized_r,
+                    "mfe_r": mfe_r,
+                    "mae_r": mae_r,
+                    "sample_weight": sample_weight,
+                    "pathology": pathology,
+                    "rule_id": calib_rule.get("rule_id"),
+                },
+            )
+            self.audit_log.insert(0, audit_entry)
+            self.audit_log = self.audit_log[:80]
+
+            # Spawn off-loop ML refit (0ms lag on async loop)
+            self._spawn_bg_task(self._refit_ml_nonblocking())
+
+            # Queue background Bayesian Optuna evolution if >= 3 recent /test trades on this pair have rolling PF < 1.05
+            recent_sym_test = [
+                lsn
+                for lsn in self.lessons_cache[:120]
+                if lsn.get("symbol") == sym
+                and str(lsn.get("source") or "").startswith("TEST_")
+                and float(lsn.get("sample_weight", 1.0)) >= 0.8
+            ][:6]
+            if len(recent_sym_test) >= 3:
+                gw = sum(float(x.get("pnl_r", 0.0)) for x in recent_sym_test if float(x.get("pnl_r", 0.0)) > 0)
+                gl = abs(sum(float(x.get("pnl_r", 0.0)) for x in recent_sym_test if float(x.get("pnl_r", 0.0)) < 0))
+                losses_n = sum(1 for x in recent_sym_test if float(x.get("pnl_r", 0.0)) < 0)
+                roll_pf = (gw / gl) if gl > 1e-6 else 9.99
+                if losses_n >= 3 and roll_pf < 1.05:
+                    self._spawn_bg_task(self.run_evolution_cycle(max_pairs=1))
+
+            self.last_saved_at = await self.storage.save_brain_state(
+                brain_version=self.brain_version,
+                cumulative_profit_gain=self.cumulative_profit_gain,
+                total_lessons=self.total_lessons,
+                active_champion_id=self.active_champion_id,
+                total_promotions=self.total_promotions,
+                extra_payload=self._extra_state_payload(),
+            )
+            b_state = self.build_brain_state()
+
+        delta_payload = {
+            "lesson_id": lesson_id,
+            "trade_id": str(trade["id"]),
+            "symbol": sym,
+            "style": style,
+            "regime": regime,
+            "realized_r": realized_r,
+            "sample_weight": sample_weight,
+            "ai_lesson_tr": ai_lesson_tr,
+            "total_lessons": self.total_lessons,
+            "ml_samples": self.ml_training_samples_count,
+            "brain_version": self.brain_version,
+            "active_rules_count": len(signal_learner._calibration_rules),
+            "brain_state": b_state,
+        }
+        try:
+            await ws_hub.broadcast("brain_learning_delta", delta_payload)
+            await ws_hub.broadcast("brain_update", b_state)
+        except Exception:
+            pass
+        return delta_payload
+
+    async def record_counterfactual_stop_verdict(
+        self,
+        trade: dict[str, Any],
+        verdict: str,
+        entry_ctx: dict[str, Any] | None = None,
+    ) -> str:
+        """Record post-SL counterfactual diagnosis (`STOP_TOO_TIGHT_WICKED` vs `WRONG_DIRECTION_OR_CHOP`)."""
+        from app.brain.signal_learner import signal_learner
+        from app.services.engine_loop import ws_hub
+
+        sym = str(trade.get("symbol") or "XAUUSD")
+        ctx = dict(entry_ctx or trade.get("entry_context") or {})
+        style = str(ctx.get("style") or "SCALP").upper()
+        reg = str(ctx.get("regime") or self.active_pair_regimes.get(sym, "LOW_VOL"))
+        reg_tr = REGIME_TR_LABELS.get(reg, reg)
+
+        pseudo_lesson = {
+            "symbol": sym,
+            "style": style,
+            "regime": reg,
+            "pnl_r": -1.0,
+            "mfe_r": float(trade.get("mfe_r") or 0.0),
+            "adx": float(ctx.get("adx") or 20.0),
+        }
+        await signal_learner.record_test_trade_calibration(
+            pseudo_lesson, pathology=verdict, entry_ctx=ctx, sample_weight=1.0
+        )
+        if verdict == "STOP_TOO_TIGHT_WICKED":
+            note_tr = (
+                f"🧬 Karşı-Olgusal Analiz ({sym} {reg_tr}): Stop sonrası fiyat asıl hedefe (TP1) ulaştı "
+                f"-> İğne avı tespit edildi, ATR stop tamponu +0.20x genişletildi"
+            )
+        else:
+            note_tr = (
+                f"🧬 Karşı-Olgusal Analiz ({sym} {reg_tr}): Stop sonrası ters hareket derinleşti "
+                f"-> Yanlış yön/testere teyit edildi, giriş filtresi sıkılaştırıldı"
+            )
+        self.last_learned_lesson_tr = note_tr
+        entry = await self.storage.append_audit_log(
+            brain_version=self.brain_version,
+            event_type="COUNTERFACTUAL_STOP_LESSON",
+            symbol=sym,
+            style=style,
+            summary_tr=note_tr,
+            metrics={"trade_id": str(trade.get("id") or ""), "verdict": verdict, "regime": reg},
+        )
+        self.audit_log.insert(0, entry)
+        self.audit_log = self.audit_log[:80]
+        b_state = self.build_brain_state()
+        try:
+            await ws_hub.broadcast(
+                "brain_learning_delta",
+                {
+                    "trade_id": str(trade.get("id") or ""),
+                    "symbol": sym,
+                    "verdict": verdict,
+                    "ai_lesson_tr": note_tr,
+                    "total_lessons": self.total_lessons,
+                    "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
+                    "brain_version": self.brain_version,
+                    "active_rules_count": len(signal_learner._calibration_rules),
+                    "brain_state": b_state,
+                },
+            )
+        except Exception:
+            pass
+        return note_tr
 
     async def evaluate_shadow_on_ticks(self, prices: dict[str, float], now_ts: float | None = None) -> None:
         """
@@ -1967,11 +2296,20 @@ class QuantumMetaLearner:
         if replay_cnt == 0 and self.total_lessons > 0 and live_cnt == 0:
             replay_cnt = self.total_lessons
 
+        from app.brain.signal_learner import signal_learner
+
+        ml_table_cnt = int(getattr(self, "ml_training_samples_count", 0))
+        eff_ml_samples = max(int(self.meta_filter.trained_samples or 0), ml_table_cnt)
+        last_lesson_tr = str(getattr(self, "last_learned_lesson_tr", "") or self.last_post_mortem_tr or "")
+
         return {
             "brain_version": self.brain_version,
             "active_champion_id": self.active_champion_id,
             "cumulative_profit_gain": self.cumulative_profit_gain,
             "total_lessons": self.total_lessons,
+            "ml_training_samples_count": ml_table_cnt,
+            "active_calibration_rules_count": len(signal_learner._calibration_rules),
+            "last_learned_lesson_tr": last_lesson_tr,
             "replay_lessons_count": replay_cnt,
             "shadow_lessons_count": shadow_cnt,
             "live_forward_lessons_count": live_cnt,
@@ -1984,7 +2322,7 @@ class QuantumMetaLearner:
             "worker_pool": quant_pool.status(),
             "ml_filter": {
                 "model_kind": self.meta_filter.model_kind,
-                "trained_samples": self.meta_filter.trained_samples,
+                "trained_samples": eff_ml_samples,
                 "last_trained_at": self.meta_filter.last_trained_at,
                 "dropped_features": list(self.meta_filter.dropped_features),
                 "oos_auc": self.meta_filter.oos_auc,

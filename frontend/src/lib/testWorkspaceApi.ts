@@ -17,10 +17,31 @@ export interface TestWorkspaceConfig {
   default_symbol: string;
   default_timeframe: string;
   autonomous_enabled: boolean;
+  autonomous_mode_preset?: "ACTIVE" | "BALANCED" | "SNIPER";
+  autonomous_stake_usd?: number;
   autonomous_strategy: "PRO" | "PERSONAL";
-  autonomous_scope: "ACTIVE_PAIR" | "FOCUS_PAIRS";
+  autonomous_scope: "ALL_LIVE" | "ACTIVE_PAIR" | "FOCUS_PAIRS";
   buy_sell_ai_mode: boolean;
   max_open_test_positions: number;
+}
+
+export interface TestAiTrainingTelemetry {
+  total_lessons: number;
+  test_trained_trades: number;
+  ml_samples: number;
+  brain_version: number;
+  active_rules_count: number;
+  last_lesson_tr: string;
+  last_trained_at?: string | null;
+  counterfactual_watchers_active?: number;
+}
+
+export interface TestTraderActivityItem {
+  id: string;
+  ts: string;
+  symbol: string;
+  kind: "ENTRY" | "MANAGE" | "EXIT" | "TRAIN" | "COUNTERFACTUAL";
+  message_tr: string;
 }
 
 export interface TestWorkspaceSummary {
@@ -56,10 +77,24 @@ export interface TestWorkspaceInstrument {
   is_quarantined: boolean;
   is_focus: boolean;
   pair_tier: string;
+  ai_direction?: "BUY" | "SELL" | "NEUTRAL";
+  ai_confidence?: number;
+  open_test_count?: number;
 }
 
 export interface TestWorkspaceTrade extends PersonalTrade {
-  strategy_source?: "MANUAL" | "AUTO_PRO" | "AUTO_PERSONAL" | string;
+  strategy_source?: "MANUAL" | "AI_TRADER" | "AUTO_PRO" | "AUTO_PERSONAL" | string;
+  entry_context?: Record<string, unknown>;
+  initial_risk_usd?: number;
+  mfe_r?: number;
+  mae_r?: number;
+  giveback_r?: number;
+  hold_seconds?: number;
+  brain_trained?: boolean;
+  ai_lesson_tr?: string;
+  pathology?: string;
+  lesson_id?: string;
+  sl_tightened_half?: boolean;
 }
 
 export interface TestWorkspaceStateResponse {
@@ -70,6 +105,8 @@ export interface TestWorkspaceStateResponse {
   instruments: TestWorkspaceInstrument[];
   focus_pairs: string[];
   latest_backtest: PersonalTestRun | null;
+  ai_training_telemetry?: TestAiTrainingTelemetry;
+  trader_activity_log?: TestTraderActivityItem[];
 }
 
 export interface TestWorkspaceSignalsResponse extends PersonalSignalsResponse {

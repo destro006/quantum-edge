@@ -1,9 +1,9 @@
-"""Isolated `/test` (`🧪 Test & Simülasyon`) Live Pair Test-Trading & Strategy Lab Service.
+"""Isolated `/test` (`🧪 Test & Simülasyon`) Live Pair Test-Trading, Human-Like AI Trader & Closed-Loop ML Pipeline.
 
 100% isolated from `⚡ Pro` and `💎 Kişisel Alan` real-broker books.
-Runs live-tick mark-to-market (`35% TP1` partial + `+0.25R` BE + `2.2x ATR` Chandelier trailing),
-`$100.00` default test capital (`$1.00+` micro-budget unlocked), MT5 Lot sizing (`1:200` default),
-and optional autonomous Pro / Personal strategy testing without touching real accounts.
+Every closed `/test` position (whether `🤖 AI_TRADER` or `👤 MANUAL`) feeds `brain_service.ingest_closed_test_trade`
+with full 13-feature + 4-pillar entry snapshots, tick-level `MFE / MAE`, post-stop counterfactual tracking,
+anti-noise sample weighting, Thompson Bandit updates, CalibrationRuleEngine synthesis, and non-blocking ML refits.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import logging
 import time
 from typing import Any
 import uuid
+
+import pandas as pd
 
 from app.brain.storage import BrainStorage
 from app.execution import paper_broker as pb_exits
@@ -28,6 +30,11 @@ from app.market.lots import (
     risk_usd_to_lot,
     usd_budget_to_lots_and_units,
 )
+from app.market.schedule import evaluate_market_schedule
+
+
+def is_symbol_market_open(symbol: str) -> bool:
+    return bool(evaluate_market_schedule(symbol).market_open)
 from app.personal.service import (
     ALLOWED_TIMEFRAMES,
     _clamp_float,
@@ -36,12 +43,32 @@ from app.personal.service import (
     default_strategy_params,
     personal_service,
 )
+from app.utils.fast_json import dumps_str as fast_dumps_str
 
 logger = logging.getLogger("quantum_edge.test_workspace")
+
+COUNTERFACTUAL_WINDOW_SEC = 2700.0  # 45-minute post-SL counterfactual observation window
+AUTONOMOUS_DIRECTION_COOLDOWN_SEC = 1200.0  # 20-minute anti-overtrading cooldown per (symbol, direction)
+
+AUTONOMOUS_MODE_PRESETS: dict[str, tuple[float, float]] = {
+    "ACTIVE": (56.0, 1.45),
+    "BALANCED": (68.0, 1.75),
+    "SNIPER": (78.0, 2.10),
+}
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _session_code_for_utc(hour_utc: int) -> str:
+    if 13 <= hour_utc < 17:
+        return "LDN_NY_OVERLAP"
+    if 7 <= hour_utc < 13:
+        return "LONDON"
+    if 17 <= hour_utc < 22:
+        return "NEW_YORK"
+    return "ASIA"
 
 
 def default_test_workspace_config() -> dict[str, Any]:
@@ -53,21 +80,25 @@ def default_test_workspace_config() -> dict[str, Any]:
         "mt5_margin_leverage": 200,
         "default_symbol": "XAUUSD",
         "default_timeframe": "5m",
-        "autonomous_enabled": False,
+        "autonomous_enabled": True,
+        "autonomous_mode_preset": "ACTIVE",
+        "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        "autonomous_scope": "ACTIVE_PAIR",
+        "autonomous_scope": "ALL_LIVE",
         "buy_sell_ai_mode": True,
-        "max_open_test_positions": 5,
+        "max_open_test_positions": 4,
     }
 
 
 class TestSimulationWorkspaceService:
-    """Dedicated zero-risk Live Pair Test-Trading & Strategy Lab controller (`/test`)."""
+    """Dedicated zero-risk Live Pair Test-Trading, Human-Like AI Trader & Closed-Loop ML Lab (`/test`)."""
 
     def __init__(self, storage: BrainStorage | None = None) -> None:
         self._explicit_storage = storage
         self._config_cache: dict[str, Any] | None = None
-        self._cooldowns: dict[str, float] = {}
+        self._cooldowns: dict[tuple[str, str], float] = {}
+        self._counterfactual_watchers: dict[str, dict[str, Any]] = {}
+        self._trader_activity_log: list[dict[str, Any]] = []
         self._lock = asyncio.Lock()
 
     def _storage(self) -> BrainStorage:
@@ -76,6 +107,19 @@ class TestSimulationWorkspaceService:
         from app.brain.meta_learner import brain_service
 
         return brain_service.storage
+
+    def _append_trader_log(self, symbol: str, kind: str, message_tr: str) -> None:
+        self._trader_activity_log.insert(
+            0,
+            {
+                "id": f"tlog-{uuid.uuid4().hex[:8]}",
+                "ts": _now_iso(),
+                "symbol": symbol,
+                "kind": kind,
+                "message_tr": message_tr,
+            },
+        )
+        self._trader_activity_log = self._trader_activity_log[:40]
 
     @staticmethod
     def _normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -95,13 +139,16 @@ class TestSimulationWorkspaceService:
         base["max_leverage"] = max(1, min(20, int(base.get("max_leverage") or 3)))
         mt5_lev = int(base.get("mt5_margin_leverage") or 200)
         base["mt5_margin_leverage"] = mt5_lev if mt5_lev in (100, 200, 500) else 200
-        base["autonomous_enabled"] = bool(base.get("autonomous_enabled", False))
+        base["autonomous_enabled"] = bool(base.get("autonomous_enabled", True))
+        preset = str(base.get("autonomous_mode_preset") or "ACTIVE").upper()
+        base["autonomous_mode_preset"] = preset if preset in AUTONOMOUS_MODE_PRESETS else "ACTIVE"
+        base["autonomous_stake_usd"] = round(_clamp_float(base.get("autonomous_stake_usd"), 1.0, 100_000.0, 20.0), 2)
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
-        a_scope = str(base.get("autonomous_scope") or "ACTIVE_PAIR").upper()
-        base["autonomous_scope"] = a_scope if a_scope in ("ACTIVE_PAIR", "FOCUS_PAIRS") else "ACTIVE_PAIR"
+        a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
+        base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
-        base["max_open_test_positions"] = max(1, min(50, int(base.get("max_open_test_positions") or 5)))
+        base["max_open_test_positions"] = max(1, min(50, int(base.get("max_open_test_positions") or 4)))
         return base
 
     async def get_config(self) -> dict[str, Any]:
@@ -123,8 +170,57 @@ class TestSimulationWorkspaceService:
         self._config_cache = norm
         return dict(norm)
 
+    async def _broadcast_positions_delta(self) -> None:
+        try:
+            from app.services.engine_loop import ws_hub
+
+            st = self._storage()
+            trades = await st.load_test_workspace_trades(limit=80)
+            open_trades = [t for t in trades if t.get("status") == "OPEN"]
+            closed_trades = [t for t in trades if t.get("status") == "CLOSED"][:40]
+            await ws_hub.broadcast(
+                "test_positions_delta",
+                {
+                    "open_trades": open_trades,
+                    "closed_trades": closed_trades,
+                    "trader_activity_log": self._trader_activity_log[:25],
+                },
+            )
+            await ws_hub.broadcast("test_workspace_update", {"open_count": len(open_trades)})
+        except Exception:
+            pass
+
+    def build_ai_training_telemetry(self, closed_trades: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        from app.brain.meta_learner import brain_service
+        from app.brain.signal_learner import signal_learner
+
+        trained_in_ledger = (
+            sum(1 for t in closed_trades if t.get("brain_trained")) if closed_trades is not None else 0
+        )
+        ml_cnt = max(
+            int(getattr(brain_service, "ml_training_samples_count", 0)),
+            int(brain_service.meta_filter.trained_samples or 0),
+        )
+        last_lsn = str(
+            getattr(brain_service, "last_learned_lesson_tr", "")
+            or (closed_trades[0].get("ai_lesson_tr") if closed_trades else "")
+            or brain_service.last_post_mortem_tr
+            or ""
+        )
+        return {
+            "total_lessons": int(brain_service.total_lessons),
+            "test_trained_trades": max(trained_in_ledger, int(getattr(brain_service, "ml_training_samples_count", 0))),
+            "ml_samples": ml_cnt,
+            "brain_version": int(brain_service.brain_version),
+            "active_rules_count": len(signal_learner._calibration_rules),
+            "last_lesson_tr": last_lsn,
+            "last_trained_at": brain_service.meta_filter.last_trained_at,
+            "counterfactual_watchers_active": len(self._counterfactual_watchers),
+        }
+
     async def get_state(self) -> dict[str, Any]:
         from app.brain.meta_learner import brain_service
+        from app.services.auto_stream import auto_stream
 
         st = self._storage()
         cfg = await self.get_config()
@@ -132,6 +228,11 @@ class TestSimulationWorkspaceService:
         trades = await st.load_test_workspace_trades(limit=120)
         open_trades = [t for t in trades if t.get("status") == "OPEN"]
         closed_trades = [t for t in trades if t.get("status") == "CLOSED"]
+
+        open_by_sym: dict[str, int] = {}
+        for ot in open_trades:
+            s_key = str(ot.get("symbol") or "")
+            open_by_sym[s_key] = open_by_sym.get(s_key, 0) + 1
 
         realized_sum = round(
             sum(float(t.get("realized_pnl") or 0.0) for t in closed_trades)
@@ -164,6 +265,18 @@ class TestSimulationWorkspaceService:
         instruments_out = []
         for sym, spec in INSTRUMENTS.items():
             tk = ticks.get(sym)
+            m_open = bool(tk.market_open) if tk is not None else bool(is_symbol_market_open(sym))
+            sig_cand = (
+                auto_stream.active_signals.get((sym, "SCALP"))
+                or auto_stream.active_signals.get((sym, "INTRADAY"))
+                or auto_stream.active_signals.get((sym, "SWING"))
+            )
+            ai_dir = (
+                str(sig_cand.direction).upper()
+                if (sig_cand and sig_cand.direction in ("BUY", "SELL"))
+                else "NEUTRAL"
+            )
+            ai_conf = int(sig_cand.confidence) if sig_cand else 50
             instruments_out.append(
                 {
                     "symbol": spec.symbol,
@@ -176,16 +289,30 @@ class TestSimulationWorkspaceService:
                     "ask": tk.ask if tk else None,
                     "daily_change_pct": tk.change_24h_pct if tk else 0.0,
                     "spread_pips": tk.spread_pips if tk else None,
-                    "market_open": tk.market_open if tk else True,
-                    "status": tk.status if tk else "DISCONNECTED",
-                    "status_label_tr": tk.status_label_tr if tk else "",
+                    "market_open": m_open,
+                    "status": tk.status if tk else ("LIVE" if m_open else "MARKET_CLOSED"),
+                    "status_label_tr": tk.status_label_tr if tk else ("Canlı" if m_open else "🌙 Piyasa Kapalı"),
                     "reopens_at_tr": tk.reopens_at_tr if tk else "",
                     "feed_badge_tr": tk.feed_badge_tr if tk else "",
                     "is_quarantined": bool(brain_service.pruner.is_quarantined(spec.symbol)),
                     "is_focus": bool(brain_service.pruner.is_focus(spec.symbol)),
                     "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
+                    "ai_direction": ai_dir,
+                    "ai_confidence": ai_conf,
+                    "open_test_count": open_by_sym.get(spec.symbol, 0),
                 }
             )
+
+        # Smart Live-First Sorting: market_open == True first (with open positions & higher AI confidence prioritized), closed weekend pairs below
+        instruments_out.sort(
+            key=lambda it: (
+                0 if it.get("market_open", True) else 1,
+                0 if int(it.get("open_test_count") or 0) > 0 else 1,
+                0 if str(it.get("asset_class")) == "CRYPTO" else 1,
+                -int(it.get("ai_confidence") or 0),
+                str(it.get("symbol") or ""),
+            )
+        )
 
         latest_backtest = await st.load_latest_personal_test_run()
         return {
@@ -196,6 +323,8 @@ class TestSimulationWorkspaceService:
             "instruments": instruments_out,
             "focus_pairs": sorted(brain_service.pruner.focus_set),
             "latest_backtest": latest_backtest,
+            "ai_training_telemetry": self.build_ai_training_telemetry(closed_trades),
+            "trader_activity_log": self._trader_activity_log[:30],
         }
 
     async def get_signals(self, symbol: str = "XAUUSD", timeframe: str = "5m") -> dict[str, Any]:
@@ -203,7 +332,6 @@ class TestSimulationWorkspaceService:
         tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "5m"
         chart_pack = await personal_service.get_chart_signals(spec.symbol, tf, include_ai=True)
 
-        # Also attach live Pro Multi-Engine signal if active for this symbol
         pro_sig_dump: dict[str, Any] | None = None
         try:
             from app.services.auto_stream import auto_stream
@@ -225,6 +353,7 @@ class TestSimulationWorkspaceService:
     async def reset_account(self, new_balance_usd: float | None = None) -> dict[str, Any]:
         st = self._storage()
         await st.reset_test_workspace_trades()
+        self._counterfactual_watchers.clear()
         target_bal = (
             new_balance_usd
             if new_balance_usd is not None
@@ -238,6 +367,133 @@ class TestSimulationWorkspaceService:
             }
         )
         return await self.get_state()
+
+    def _capture_entry_context(
+        self,
+        spec: Any,
+        direction: str,
+        timeframe: str,
+        tick: Any,
+        entry_px: float,
+        stop_px: float,
+        tp1_px: float,
+        tp2_px: float,
+        initial_risk_usd: float,
+        ai_hint: dict[str, Any] | None = None,
+        sig_hint: Any | None = None,
+    ) -> dict[str, Any]:
+        from app.brain.meta_learner import brain_service
+        from app.database import ring_store
+        from app.news import news_intel_service
+
+        style = "SCALP" if timeframe in ("1m", "5m") else ("SWING" if timeframe in ("4h", "1d") else "INTRADAY")
+        now_utc = datetime.now(timezone.utc)
+        hour_utc = now_utc.hour
+
+        x_sent = 0.0
+        try:
+            p_intel = news_intel_service.get_cached_pair_intel_sync(spec.symbol)
+            if isinstance(p_intel, dict):
+                x_sent = float(p_intel.get("sentiment_score", 0.0) or 0.0)
+        except Exception:
+            x_sent = 0.0
+
+        feats: dict[str, Any] = {
+            "symbol": spec.symbol,
+            "style": style,
+            "atr_ratio": 1.0,
+            "adx": 22.0,
+            "chop": 48.0,
+            "ewo": 0.0,
+            "rsi4": 50.0,
+            "vwap_dist": 0.0,
+            "relative_vol": 1.0,
+            "spread_ratio": round(
+                (float(getattr(tick, "spread_pips", 0.5) or 0.5)) / max(float(spec.max_spread_pips or 2.0), 1e-6),
+                3,
+            ),
+            "news_sentiment": round(x_sent, 3),
+            "utc_hour": hour_utc,
+            "htf_alignment": 0.5,
+        }
+        regime = str(brain_service.active_pair_regimes.get(spec.symbol, "LOW_VOL"))
+        atr_val = max(abs(entry_px - stop_px) / 1.35, spec.pip_size * 4.0)
+
+        try:
+            bars = ring_store.get_candles(spec.symbol, timeframe) or ring_store.get_candles(spec.symbol, "5m") or []
+            if len(bars) >= 22:
+                df_ltf = pd.DataFrame(bars[-140:])
+                feats, regime_det = brain_service.extract_live_features(
+                    spec=spec,
+                    style=style,
+                    df_ltf=df_ltf,
+                    tick=tick,
+                    ai_sentiment=x_sent,
+                    htf_aligned=True,
+                    direction=direction,
+                )
+                regime = str(regime_det)
+                atr_val = max(
+                    float((df_ltf["high"] - df_ltf["low"]).tail(14).mean()),
+                    spec.pip_size * 4.0,
+                )
+        except Exception:
+            pass
+
+        risk_span = max(abs(entry_px - stop_px), 1e-9)
+        rr_ratio = round(abs(tp2_px - entry_px) / risk_span, 2)
+        tp1_span = max(abs(tp1_px - entry_px), 1e-9)
+        spread_px = abs(float(getattr(tick, "ask", entry_px) or entry_px) - float(getattr(tick, "bid", entry_px) or entry_px))
+        spread_cost_ratio = round(min(1.5, spread_px / tp1_span), 4)
+
+        pillars = (ai_hint or {}).get("pillars") if isinstance(ai_hint, dict) else None
+        if isinstance(pillars, dict):
+            p_tech = float(pillars.get("technical", 65.0))
+            p_flow = float(pillars.get("mtf_trend", pillars.get("flow", 62.0)))
+            p_news = float(pillars.get("news_sentiment", 55.0))
+            p_risk = float(pillars.get("risk_spread", 65.0))
+        elif sig_hint is not None:
+            bd = getattr(sig_hint, "confluence_breakdown", None) or {}
+            p_tech = float(bd.get("technical_structure", 20.0))
+            p_flow = float(bd.get("order_flow", 18.0))
+            p_news = float(bd.get("ai_sentiment", 14.0))
+            p_risk = float(bd.get("risk_efficiency", 16.0))
+        else:
+            p_tech, p_flow, p_news, p_risk = 60.0, 58.0, 52.0, 62.0
+
+        if sig_hint is not None and getattr(sig_hint, "confidence", None) is not None:
+            conf_score = float(sig_hint.confidence)
+        elif isinstance(ai_hint, dict) and ai_hint.get("confidence_pct") is not None:
+            ai_bias_raw = str(ai_hint.get("bias") or "").upper()
+            ai_dir = "BUY" if ai_bias_raw in ("BUY", "AL") else ("SELL" if ai_bias_raw in ("SELL", "SAT") else "NEUTRAL")
+            raw_c = float(ai_hint.get("confidence_pct") or 55.0)
+            conf_score = max(25.0, 100.0 - raw_c) if (ai_dir in ("BUY", "SELL") and ai_dir != direction) else raw_c
+        else:
+            htf_v = float(feats.get("htf_alignment", 0.0))
+            conf_score = 64.0 if htf_v >= 0.10 else (40.0 if htf_v <= -0.20 else 54.0)
+
+        return {
+            **feats,
+            "confluence_score": round(conf_score, 1),
+            "pillar_tech": round(p_tech, 1),
+            "pillar_flow": round(p_flow, 1),
+            "pillar_news": round(p_news, 1),
+            "pillar_risk": round(p_risk, 1),
+            "rsi": float(feats.get("rsi4", 50.0)),
+            "atr_val": round(atr_val, 6),
+            "atr_pct": round((atr_val / max(entry_px, 1e-9)) * 100.0, 4),
+            "spread_cost_ratio": spread_cost_ratio,
+            "rr_ratio": rr_ratio,
+            "mtf_alignment": float(feats.get("htf_alignment", 0.5)),
+            "session_code": _session_code_for_utc(hour_utc),
+            "regime": regime,
+            "style": style,
+            "timeframe": timeframe,
+            "hour_utc": hour_utc,
+            "x_news_sentiment": round(x_sent, 3),
+            "initial_risk_usd": round(max(0.05, initial_risk_usd), 4),
+            "brain_version_at_entry": int(brain_service.brain_version),
+        }
 
     async def place_order(
         self,
@@ -254,6 +510,7 @@ class TestSimulationWorkspaceService:
         leverage_override: float | None = None,
         mt5_margin_leverage: int | None = None,
         strategy_source: str = "MANUAL",
+        entry_context_override: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
@@ -268,11 +525,12 @@ class TestSimulationWorkspaceService:
             spec.decimals,
         )
 
+        chart_data_cached: dict[str, Any] | None = None
         sp = default_strategy_params()
         if stop_loss is None or tp1 is None or tp2 is None:
-            chart_data = await personal_service.get_chart_signals(spec.symbol, timeframe, include_ai=False)
-            active_sig = chart_data.get("active_signal") or {}
-            atr_clamped = float((chart_data.get("overlays") or {}).get("latest_atr") or 0.0) or _clamp_timeframe_atr(
+            chart_data_cached = await personal_service.get_chart_signals(spec.symbol, timeframe, include_ai=True)
+            active_sig = chart_data_cached.get("active_signal") or {}
+            atr_clamped = float((chart_data_cached.get("overlays") or {}).get("latest_atr") or 0.0) or _clamp_timeframe_atr(
                 spec.symbol, timeframe, entry_px, entry_px * 0.0018
             )
             sl_dist = (
@@ -283,16 +541,34 @@ class TestSimulationWorkspaceService:
             sl_dist = max(sl_dist, spec.pip_size * 5.0)
             tp1_m = float(sp.get("tp1_rr_mult", 1.65))
             tp2_m = max(float(sp.get("min_rr", 1.65)), float(sp.get("tp2_rr_mult", 2.75)))
-            stop_loss = stop_loss if stop_loss is not None else round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
-            tp1 = tp1 if tp1 is not None else round(entry_px + sl_dist * tp1_m if d == "BUY" else max(spec.pip_size * 2.0, entry_px - sl_dist * tp1_m), spec.decimals)
-            tp2 = tp2 if tp2 is not None else round(entry_px + sl_dist * tp2_m if d == "BUY" else max(spec.pip_size, entry_px - sl_dist * tp2_m), spec.decimals)
+            stop_loss = (
+                stop_loss
+                if stop_loss is not None
+                else round(entry_px - sl_dist if d == "BUY" else entry_px + sl_dist, spec.decimals)
+            )
+            tp1 = (
+                tp1
+                if tp1 is not None
+                else round(
+                    entry_px + sl_dist * tp1_m if d == "BUY" else max(spec.pip_size * 2.0, entry_px - sl_dist * tp1_m),
+                    spec.decimals,
+                )
+            )
+            tp2 = (
+                tp2
+                if tp2 is not None
+                else round(
+                    entry_px + sl_dist * tp2_m if d == "BUY" else max(spec.pip_size, entry_px - sl_dist * tp2_m),
+                    spec.decimals,
+                )
+            )
 
         sl_val = float(stop_loss)
         tp1_val = float(tp1)
         tp2_val = float(tp2)
         sl_dist_g = max(abs(entry_px - sl_val), spec.pip_size * 4.0)
-        tp1_dist_g = max(abs(tp1_val - entry_px), sl_dist_g * 1.55)
-        tp2_dist_g = max(abs(tp2_val - entry_px), tp1_dist_g + spec.pip_size * 2.0, sl_dist_g * 2.2)
+        tp1_dist_g = max(abs(tp1_val - entry_px), sl_dist_g * 1.45)
+        tp2_dist_g = max(abs(tp2_val - entry_px), tp1_dist_g + spec.pip_size * 2.0, sl_dist_g * 2.15)
         if d == "BUY":
             if sl_val >= entry_px or tp1_val <= entry_px or tp2_val <= tp1_val:
                 stop_loss = round(max(spec.pip_size, entry_px - sl_dist_g), spec.decimals)
@@ -383,11 +659,45 @@ class TestSimulationWorkspaceService:
             )
 
         stop_r = round(float(stop_loss), spec.decimals)
+        tp1_r = round(float(tp1), spec.decimals)
+        tp2_r = round(float(tp2), spec.decimals)
         notional_val = round(float(tel.notional_size), 2)
         margin_val = round(max(0.05, float(tel.margin_used)), 2)
-        init_gross = personal_service._compute_pnl(spec.symbol, d, qty, entry_px, tick.price)
         est_open_fee = _estimate_roundtrip_fee_usd(spec, notional_val, 1.0, qty=qty)
+        raw_sl_loss = abs(personal_service._compute_pnl(spec.symbol, d, qty, entry_px, stop_r))
+        initial_risk_usd = round(max(0.05, raw_sl_loss + est_open_fee), 4)
+
+        mtm_px = (tick.bid if d == "BUY" else tick.ask) or tick.price
+        init_gross = personal_service._compute_pnl(spec.symbol, d, qty, entry_px, mtm_px)
         init_net_unrealized = round(init_gross - est_open_fee, 2)
+
+        ai_hint = (chart_data_cached or {}).get("ai_insight") if isinstance(chart_data_cached, dict) else None
+        sig_hint = None
+        try:
+            from app.services.auto_stream import auto_stream
+
+            sig_hint = (
+                auto_stream.active_signals.get((spec.symbol, "SCALP"))
+                or auto_stream.active_signals.get((spec.symbol, "INTRADAY"))
+            )
+        except Exception:
+            sig_hint = None
+
+        entry_ctx = self._capture_entry_context(
+            spec=spec,
+            direction=d,
+            timeframe=timeframe,
+            tick=tick,
+            entry_px=entry_px,
+            stop_px=stop_r,
+            tp1_px=tp1_r,
+            tp2_px=tp2_r,
+            initial_risk_usd=initial_risk_usd,
+            ai_hint=ai_hint,
+            sig_hint=sig_hint,
+        )
+        if isinstance(entry_context_override, dict):
+            entry_ctx.update(entry_context_override)
 
         trade = {
             "id": f"tst-{uuid.uuid4().hex[:12]}",
@@ -400,13 +710,15 @@ class TestSimulationWorkspaceService:
             "lot_size": qty,
             "contract_size": lot_meta.contract_size,
             "entry_price": entry_px,
-            "current_price": tick.price,
+            "current_price": mtm_px,
             "exit_price": None,
             "stop_loss": stop_r,
-            "tp1": round(float(tp1), spec.decimals),
-            "tp2": round(float(tp2), spec.decimals),
+            "tp1": tp1_r,
+            "tp2": tp2_r,
             "leverage": float(tel.leverage),
-            "broker_leverage_ratio": str(tel.broker_leverage_ratio or ("1:200" if spec.asset_class != "CRYPTO" else f"{eff_lev}x")),
+            "broker_leverage_ratio": str(
+                tel.broker_leverage_ratio or ("1:200" if spec.asset_class != "CRYPTO" else f"{eff_lev}x")
+            ),
             "liquidation_price": float(tel.liquidation_price or 0.0),
             "notional_size": notional_val,
             "margin_used": margin_val,
@@ -423,9 +735,168 @@ class TestSimulationWorkspaceService:
             "tp1_hit": False,
             "breakeven_armed": False,
             "best_price": entry_px,
+            "entry_context": entry_ctx,
+            "entry_context_json": fast_dumps_str(entry_ctx),
+            "initial_risk_usd": initial_risk_usd,
+            "mfe_r": 0.0,
+            "mae_r": 0.0,
+            "giveback_r": 0.0,
+            "hold_seconds": 0.0,
+            "brain_trained": False,
+            "ai_lesson_tr": "",
+            "pathology": "",
+            "lesson_id": "",
+            "sl_tightened_half": False,
         }
         await self._storage().insert_test_workspace_trade(trade)
+        actor_lbl = "🤖 AI Trader" if strategy_source in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL") else "👤 Manuel"
+        self._append_trader_log(
+            spec.symbol,
+            "ENTRY",
+            f"{actor_lbl}: {spec.symbol} TEST {d} (${margin_val:.2f} · {trade['broker_leverage_ratio']}) @ {entry_px} açıldı "
+            f"[Skor: {entry_ctx.get('confluence_score', 60):.0f} · R:R 1:{entry_ctx.get('rr_ratio', 1.65):.2f}]",
+        )
+        await self._broadcast_positions_delta()
         return trade
+
+    async def _finalize_closed_test_trade(self, pos: dict[str, Any], now_ts: float | None = None) -> dict[str, Any]:
+        """Run mandatory closed-loop Brain v8 ML training + post-SL counterfactual registration on close."""
+        from app.brain.meta_learner import brain_service
+
+        now = now_ts if now_ts is not None else time.time()
+        sym = str(pos.get("symbol") or "XAUUSD")
+        d = str(pos.get("direction") or "BUY").upper()
+        entry = float(pos.get("entry_price") or 0.0)
+        init_sl = float(pos.get("initial_stop_loss") or pos.get("stop_loss") or entry)
+        one_r_px = max(abs(entry - init_sl), 1e-9)
+
+        opened_iso = str(pos.get("opened_at") or "")
+        hold_sec = float(pos.get("hold_seconds") or 0.0)
+        if opened_iso:
+            try:
+                dt_o = datetime.fromisoformat(opened_iso.replace("Z", "+00:00"))
+                hold_sec = max(hold_sec, max(0.0, now - dt_o.timestamp()))
+            except Exception:
+                pass
+        pos["hold_seconds"] = round(hold_sec, 1)
+
+        margin = max(0.05, float(pos.get("margin_used") or 1.0))
+        init_risk_usd = max(0.05, float(pos.get("initial_risk_usd") or (margin * 0.25)))
+        realized_pnl = float(pos.get("realized_pnl") or 0.0)
+        realized_r = round(max(-3.5, min(6.0, realized_pnl / init_risk_usd)), 4)
+        mfe_r = round(max(float(pos.get("mfe_r") or 0.0), max(0.0, realized_r)), 4)
+        mae_r = round(min(float(pos.get("mae_r") or 0.0), min(0.0, realized_r)), 4)
+        giveback_r = round(max(0.0, mfe_r - realized_r), 4)
+        pos["mfe_r"] = mfe_r
+        pos["mae_r"] = mae_r
+        pos["giveback_r"] = giveback_r
+
+        ctx = pos.get("entry_context") if isinstance(pos.get("entry_context"), dict) else {}
+        adx_v = float(ctx.get("adx") or 22.0)
+        reason_u = str(pos.get("close_reason") or "").upper()
+
+        if realized_r < 0.0:
+            if mfe_r >= 0.40:
+                pathology = "REVERSED_FROM_PROFIT"
+            elif adx_v < 20.0:
+                pathology = "FALSE_BREAKOUT_CHOP"
+            elif hold_sec < 180.0:
+                pathology = "IMMEDIATE_REVERSAL"
+            else:
+                pathology = "STOP_LOSS_HIT"
+        elif realized_r >= 0.80:
+            pathology = "CLEAN_TREND_WIN"
+        else:
+            pathology = "PARTIAL_OR_SCRATCH_WIN"
+        pos["pathology"] = pathology
+
+        # Register 45m Post-SL Counterfactual Watcher when stopped out in loss
+        if realized_r < 0.0 and ("STOP" in reason_u or reason_u == "SL"):
+            self._counterfactual_watchers[str(pos["id"])] = {
+                "trade_id": str(pos["id"]),
+                "trade": dict(pos),
+                "symbol": sym,
+                "direction": d,
+                "entry_price": entry,
+                "tp1": float(pos.get("tp1") or entry),
+                "one_r_px": one_r_px,
+                "entry_context": dict(ctx),
+                "closed_ts": now,
+                "invalidated": False,
+            }
+
+        if not pos.get("brain_trained"):
+            delta = await brain_service.ingest_closed_test_trade(pos, entry_ctx=ctx, pathology=pathology)
+            pos["brain_trained"] = True
+            pos["ai_lesson_tr"] = str(delta.get("ai_lesson_tr") or "")
+            pos["lesson_id"] = str(delta.get("lesson_id") or "")
+            self._append_trader_log(sym, "TRAIN", pos["ai_lesson_tr"])
+
+        await self._storage().update_test_workspace_trade(pos)
+        await self._broadcast_positions_delta()
+        return pos
+
+    async def evaluate_counterfactual_watchers(
+        self,
+        price_map: dict[str, float] | None = None,
+        now_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Evaluate 15m-45m post-SL counterfactual price path to detect premature stop wicks vs true reversals."""
+        if not self._counterfactual_watchers:
+            return []
+        from app.brain.meta_learner import brain_service
+
+        now = now_ts if now_ts is not None else time.time()
+        prices = (
+            price_map
+            if price_map is not None
+            else {t.symbol: t.price for t in market_feed.latest_ticks() if t.price > 0}
+        )
+        resolved: list[dict[str, Any]] = []
+
+        for tid, w in list(self._counterfactual_watchers.items()):
+            if (now - float(w["closed_ts"])) > COUNTERFACTUAL_WINDOW_SEC:
+                self._counterfactual_watchers.pop(tid, None)
+                continue
+            sym = str(w["symbol"])
+            px = prices.get(sym)
+            if px is None or px <= 0:
+                continue
+            d = str(w["direction"]).upper()
+            entry = float(w["entry_price"])
+            tp1 = float(w["tp1"])
+            one_r = max(float(w["one_r_px"]), 1e-9)
+
+            verdict: str | None = None
+            if d == "BUY":
+                if px <= entry - 2.0 * one_r:
+                    w["invalidated"] = True
+                if not w.get("invalidated") and px >= tp1:
+                    verdict = "STOP_TOO_TIGHT_WICKED"
+                elif px <= entry - 1.6 * one_r:
+                    verdict = "WRONG_DIRECTION_OR_CHOP"
+            else:
+                if px >= entry + 2.0 * one_r:
+                    w["invalidated"] = True
+                if not w.get("invalidated") and px <= tp1:
+                    verdict = "STOP_TOO_TIGHT_WICKED"
+                elif px >= entry + 1.6 * one_r:
+                    verdict = "WRONG_DIRECTION_OR_CHOP"
+
+            if verdict is not None:
+                self._counterfactual_watchers.pop(tid, None)
+                tr_snap = dict(w["trade"])
+                note_tr = await brain_service.record_counterfactual_stop_verdict(
+                    tr_snap, verdict=verdict, entry_ctx=w.get("entry_context")
+                )
+                tr_snap["pathology"] = verdict
+                tr_snap["ai_lesson_tr"] = note_tr
+                await self._storage().update_test_workspace_trade(tr_snap)
+                self._append_trader_log(sym, "COUNTERFACTUAL", note_tr)
+                resolved.append({"trade_id": tid, "symbol": sym, "verdict": verdict, "note_tr": note_tr})
+        if resolved:
+            await self._broadcast_positions_delta()
+        return resolved
 
     async def close_order(self, trade_id: str, reason: str = "MANUAL_CLOSE") -> dict[str, Any] | None:
         st = self._storage()
@@ -443,7 +914,8 @@ class TestSimulationWorkspaceService:
 
         try:
             tk_live = await market_feed.get_latest_tick(sym)
-            exit_px = round(float(tk_live.price), spec.decimals) if tk_live and tk_live.price > 0 else float(target["current_price"])
+            ref_live = (tk_live.bid if d == "BUY" else tk_live.ask) or tk_live.price if tk_live else 0.0
+            exit_px = round(float(ref_live), spec.decimals) if ref_live and ref_live > 0 else float(target["current_price"])
         except Exception:
             exit_px = float(target["current_price"])
 
@@ -464,7 +936,7 @@ class TestSimulationWorkspaceService:
         target["roe_pct"] = round((total_realized / max(margin, 0.05)) * 100.0, 2)
         target["close_reason"] = reason
         target["closed_at"] = _now_iso()
-        await st.update_test_workspace_trade(target)
+        await self._finalize_closed_test_trade(target)
         return target
 
     async def close_all_orders(self) -> int:
@@ -506,26 +978,220 @@ class TestSimulationWorkspaceService:
         target["stop_loss"] = new_sl
         target["breakeven_armed"] = True
         await st.update_test_workspace_trade(target)
+        await self._broadcast_positions_delta()
         return target
 
-    async def mark_to_market(self, price_map: dict[str, float] | None = None) -> list[dict[str, Any]]:
+    async def _advance_test_position_mtm(self, pos: dict[str, Any], px: float, now_ts: float) -> bool:
+        """
+        Human-like tick-by-tick position manager:
+          - Tracks `mfe_r`, `mae_r`, `hold_seconds`, `best_price`
+          - `+0.55R`: Tightens `SL` to `-0.45R` (cuts stop risk in half)
+          - `TP1`: Realizes `30%` partial profit + locks `SL -> Başabaş + Komisyon (+0.12R)`
+          - `Runner (70%)`: Trails toward `TP2` with `2.0x ATR` Chandelier stop
+        Returns True if a state transition (SL tighten / TP1 / Close) occurred.
+        """
+        sym = str(pos["symbol"])
+        spec = get_instrument(sym)
+        d = str(pos["direction"]).upper()
+        entry = float(pos["entry_price"])
+        qty = float(pos["quantity"])
+        qty0 = float(pos.get("initial_quantity") or 0.0) or qty
+        cur_sl = float(pos["stop_loss"])
+        init_sl = float(pos.get("initial_stop_loss") or cur_sl)
+        tp1 = float(pos["tp1"])
+        tp2 = float(pos["tp2"])
+        lev = max(1.0, float(pos.get("leverage") or 1.0))
+        notional = float(pos.get("notional_size") or 0.0)
+        margin = max(0.05, float(pos.get("margin_used") or 0.05))
+        one_r = max(abs(entry - init_sl), spec.pip_size * 2.0, 1e-9)
+
+        best_prev = float(pos.get("best_price") or entry)
+        best_px = max(best_prev, px) if d == "BUY" else min(best_prev, px)
+        pos["best_price"] = round(best_px, spec.decimals)
+        pos["current_price"] = round(px, spec.decimals)
+
+        cur_r = ((px - entry) if d == "BUY" else (entry - px)) / one_r
+        pos["mfe_r"] = round(max(float(pos.get("mfe_r") or 0.0), cur_r), 4)
+        pos["mae_r"] = round(min(float(pos.get("mae_r") or 0.0), cur_r), 4)
+
+        opened_iso = str(pos.get("opened_at") or "")
+        if opened_iso:
+            try:
+                dt_o = datetime.fromisoformat(opened_iso.replace("Z", "+00:00"))
+                pos["hold_seconds"] = round(max(0.0, now_ts - dt_o.timestamp()), 1)
+            except Exception:
+                pass
+
+        transitioned = False
+        ctx = pos.get("entry_context") if isinstance(pos.get("entry_context"), dict) else {}
+        atr_val = float(ctx.get("atr_val") or 0.0) or max(one_r * 0.75, spec.pip_size * 4.0)
+
+        # 1. Check Stop Loss / Trailing Stop hit first
+        sl_hit = (px <= cur_sl) if d == "BUY" else (px >= cur_sl)
+        if sl_hit:
+            rem_frac = min(1.0, qty / max(qty0, 1e-9))
+            gross = personal_service._compute_pnl(sym, d, qty, entry, cur_sl)
+            fee_part = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + fee_part, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + gross - fee_part, 2)
+            pos["unrealized_pnl"] = 0.0
+            pos["current_price"] = cur_sl
+            pos["exit_price"] = cur_sl
+            pos["roe_pct"] = round((float(pos["realized_pnl"]) / margin) * 100.0, 2)
+            pos["status"] = "CLOSED"
+            pos["close_reason"] = (
+                "TRAILING_STOP" if (pos.get("tp1_hit") or pos.get("breakeven_armed")) else "STOP_LOSS"
+            )
+            pos["closed_at"] = _now_iso()
+            self._append_trader_log(
+                sym,
+                "EXIT",
+                f"🛑 {sym} {pos['close_reason']} @ {cur_sl} kapandı ({float(pos['realized_pnl']):+.2f}$)",
+            )
+            await self._finalize_closed_test_trade(pos, now_ts=now_ts)
+            return True
+
+        # 2. Check TP2 full target hit
+        tp2_hit = (px >= tp2) if d == "BUY" else (px <= tp2)
+        if tp2_hit:
+            rem_frac = min(1.0, qty / max(qty0, 1e-9))
+            gross = personal_service._compute_pnl(sym, d, qty, entry, tp2)
+            fee_part = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + fee_part, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + gross - fee_part, 2)
+            pos["unrealized_pnl"] = 0.0
+            pos["current_price"] = tp2
+            pos["exit_price"] = tp2
+            pos["roe_pct"] = round((float(pos["realized_pnl"]) / margin) * 100.0, 2)
+            pos["status"] = "CLOSED"
+            pos["close_reason"] = "TAKE_PROFIT_2"
+            pos["closed_at"] = _now_iso()
+            self._append_trader_log(
+                sym,
+                "EXIT",
+                f"🎯 {sym} TP2 Ana Hedef @ {tp2} alındı! Net: {float(pos['realized_pnl']):+.2f}$",
+            )
+            await self._finalize_closed_test_trade(pos, now_ts=now_ts)
+            return True
+
+        # 3. Check TP1 hit -> Bank 30% partial profit + Lock SL at Breakeven + Commission (+0.12R)
+        tp1_reached = (px >= tp1) if d == "BUY" else (px <= tp1)
+        if (not pos.get("tp1_hit")) and tp1_reached:
+            close_qty = round(qty0 * 0.30, 6)
+            rem_qty = max(1e-6, round(qty - close_qty, 6))
+            part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, tp1)
+            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), 0.30, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + part_fee, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + part_gross - part_fee, 2)
+            pos["quantity"] = rem_qty
+            pos["lot_size"] = rem_qty
+            pos["tp1_hit"] = True
+            pos["breakeven_armed"] = True
+            be_plus = round(
+                (entry + 0.12 * one_r) if d == "BUY" else max(spec.pip_size, entry - 0.12 * one_r),
+                spec.decimals,
+            )
+            pos["stop_loss"] = max(cur_sl, be_plus) if d == "BUY" else min(cur_sl, be_plus)
+            cur_sl = float(pos["stop_loss"])
+            qty = rem_qty
+            transitioned = True
+            self._append_trader_log(
+                sym,
+                "MANAGE",
+                f"✅ {sym} TP1 Alındı (%30 kâr kilitlendi) · SL Başabaş+Komisyon ({cur_sl}) seviyesine çekildi",
+            )
+
+        # 4. At +0.55R (before TP1), tighten SL to -0.45R (cut stop risk in half)
+        elif (
+            (not pos.get("tp1_hit"))
+            and (not pos.get("breakeven_armed"))
+            and (not pos.get("sl_tightened_half"))
+            and float(pos.get("mfe_r") or 0.0) >= 0.55
+        ):
+            half_sl = round(
+                (entry - 0.45 * one_r) if d == "BUY" else (entry + 0.45 * one_r),
+                spec.decimals,
+            )
+            if (d == "BUY" and half_sl > cur_sl and half_sl < px - spec.pip_size) or (
+                d == "SELL" and half_sl < cur_sl and half_sl > px + spec.pip_size
+            ):
+                pos["stop_loss"] = half_sl
+                pos["sl_tightened_half"] = True
+                cur_sl = half_sl
+                transitioned = True
+                self._append_trader_log(
+                    sym,
+                    "MANAGE",
+                    f"🛡️ {sym} +0.55R ulaştı -> SL -0.45R ({half_sl}) seviyesine daraltıldı (risk yarıya indirildi)",
+                )
+
+        # 5. Trail remaining 70% runner toward TP2 with 2.0x ATR Chandelier stop
+        if pos.get("tp1_hit"):
+            if d == "BUY":
+                trail_cand = round(best_px - 2.0 * atr_val, spec.decimals)
+                if trail_cand > cur_sl + spec.pip_size and trail_cand < px - spec.pip_size:
+                    pos["stop_loss"] = trail_cand
+                    transitioned = True
+            else:
+                trail_cand = round(best_px + 2.0 * atr_val, spec.decimals)
+                if trail_cand < cur_sl - spec.pip_size and trail_cand > px + spec.pip_size:
+                    pos["stop_loss"] = trail_cand
+                    transitioned = True
+
+        # Update live unrealized PnL & ROE on open remainder
+        rem_frac = min(1.0, qty / max(qty0, 1e-9))
+        open_gross = personal_service._compute_pnl(sym, d, qty, entry, px)
+        est_rem_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+        net_unreal = round(open_gross - est_rem_fee, 2)
+        pos["unrealized_pnl"] = net_unreal
+        total_eq_pnl = float(pos.get("realized_pnl") or 0.0) + net_unreal
+        pos["roe_pct"] = round((total_eq_pnl / margin) * 100.0, 2)
+        return transitioned
+
+    async def mark_to_market(
+        self,
+        price_map: dict[str, float] | None = None,
+        now_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        now = now_ts if now_ts is not None else time.time()
+        await self.evaluate_counterfactual_watchers(price_map=price_map, now_ts=now)
+
         st = self._storage()
         open_trades = await st.load_test_workspace_trades(status="OPEN", limit=80)
         if not open_trades:
             return []
-        prices = price_map if price_map is not None else {
-            t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED", "MARKET_CLOSED")
-        }
+
+        explicit_prices = price_map is not None
+        if price_map is not None:
+            prices = price_map
+        else:
+            prices = {}
+            for t in market_feed.latest_ticks():
+                if t.status in ("LIVE", "DELAYED") and getattr(t, "market_open", True) and t.price > 0:
+                    prices[t.symbol] = t.price
+
+        any_transition = False
         for pos in open_trades:
-            px = prices.get(pos["symbol"])
+            sym = str(pos["symbol"])
+            if not explicit_prices and not is_symbol_market_open(sym):
+                # Weekend / closed market: freeze MTM cleanly until Sunday reopen
+                continue
+            px = prices.get(sym)
             if px is None or px <= 0:
                 continue
-            await personal_service._advance_personal_exits(pos, float(px))
-            await st.update_test_workspace_trade(pos)
+            changed = await self._advance_test_position_mtm(pos, float(px), now_ts=now)
+            if pos.get("status") == "OPEN":
+                await st.update_test_workspace_trade(pos)
+            if changed:
+                any_transition = True
+
+        if any_transition:
+            await self._broadcast_positions_delta()
         return [p for p in open_trades if p.get("status") == "OPEN"]
 
     async def tick_autoloop(self) -> None:
-        still_open = await self.mark_to_market()
+        now_ts = time.time()
+        still_open = await self.mark_to_market(now_ts=now_ts)
         cfg = await self.get_config()
         if not cfg.get("autonomous_enabled"):
             return
@@ -534,107 +1200,162 @@ class TestSimulationWorkspaceService:
         if (await paper_broker.get_guardrails()).kill_switch_active:
             return
 
-        max_open = int(cfg.get("max_open_test_positions") or 5)
-        if len(still_open) >= max_open:
-            return
-
         from app.brain.meta_learner import brain_service
         from app.services.auto_stream import auto_stream
 
-        now_ts = time.time()
-        strat_mode = str(cfg.get("autonomous_strategy") or "PRO").upper()
-        scope_mode = str(cfg.get("autonomous_scope") or "ACTIVE_PAIR").upper()
+        # 1. Human-like smart structural reversal exit on open AI_TRADER positions (>=120s hold & strong >=72 opposing signal)
+        for pos in list(still_open):
+            if str(pos.get("strategy_source") or "") not in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL"):
+                continue
+            sym = str(pos["symbol"])
+            if not is_symbol_market_open(sym):
+                continue
+            if float(pos.get("hold_seconds") or 0.0) < 120.0:
+                continue
+            opp_sig = auto_stream.active_signals.get((sym, "SCALP")) or auto_stream.active_signals.get((sym, "INTRADAY"))
+            if (
+                opp_sig
+                and opp_sig.status == "QUALIFIED"
+                and opp_sig.direction in ("BUY", "SELL")
+                and opp_sig.direction != str(pos["direction"]).upper()
+                and int(opp_sig.confidence) >= 74
+            ):
+                await self.close_order(str(pos["id"]), reason="AI_REVERSAL_EXIT")
+                self._append_trader_log(
+                    sym,
+                    "EXIT",
+                    f"🔄 {sym} güçlü ters yapı (%{opp_sig.confidence} {opp_sig.direction}) algılandı -> AI Trader erken kapattı",
+                )
+                still_open = [p for p in still_open if p["id"] != pos["id"]]
+
+        ai_open = [
+            p for p in still_open if str(p.get("strategy_source") or "") in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL")
+        ]
+        max_open = min(4, int(cfg.get("max_open_test_positions") or 4))
+        if len(ai_open) >= max_open or len(still_open) >= int(cfg.get("max_open_test_positions") or 4):
+            return
+
+        preset_key = str(cfg.get("autonomous_mode_preset") or "ACTIVE").upper()
+        min_score, min_rr = AUTONOMOUS_MODE_PRESETS.get(preset_key, (56.0, 1.45))
+        stake_usd = max(1.0, float(cfg.get("autonomous_stake_usd") or 20.0))
+        scope_mode = str(cfg.get("autonomous_scope") or "ALL_LIVE").upper()
 
         if scope_mode == "ACTIVE_PAIR":
-            target_syms = [str(cfg.get("default_symbol") or "XAUUSD")]
-        else:
+            candidate_syms = [str(cfg.get("default_symbol") or "BTC/USDT")]
+        elif scope_mode == "FOCUS_PAIRS":
             focus = sorted(brain_service.pruner.focus_set)
-            target_syms = focus if focus else list(INSTRUMENTS.keys())[:6]
+            candidate_syms = focus if focus else list(INSTRUMENTS.keys())
+        else:
+            # ALL_LIVE: prioritize Crypto 24/7 + open Focus pairs, strictly excluding closed weekend markets
+            candidate_syms = sorted(
+                INSTRUMENTS.keys(),
+                key=lambda s: (
+                    0 if INSTRUMENTS[s].asset_class == "CRYPTO" else 1,
+                    0 if brain_service.pruner.is_focus(s) else 1,
+                    s,
+                ),
+            )
 
-        open_same_dir = {(str(p["symbol"]), str(p["direction"]).upper()) for p in still_open}
+        open_symbols = {str(p["symbol"]) for p in still_open}
         used_margin = sum(float(p.get("margin_used") or 0.0) for p in still_open)
         budget_cap = max(1.0, float(cfg.get("order_budget_usd") or cfg.get("starting_balance_usd") or 100.0))
-        if used_margin >= budget_cap * 0.85:
+        if used_margin + stake_usd > budget_cap * 0.90 and (budget_cap - used_margin) < 1.0:
             return
 
         tf_cur = str(cfg.get("default_timeframe") or "5m")
 
-        for sym in target_syms:
-            if len(still_open) >= max_open:
+        for sym in candidate_syms:
+            if len(ai_open) >= max_open:
                 break
-            if brain_service.pruner.is_quarantined(sym):
+            if sym in open_symbols:
                 continue
-            feed_ok, _ = market_feed.can_autonomous_execute(sym)
-            if not feed_ok:
+            if not is_symbol_market_open(sym):
+                # NEVER open autonomous positions on frozen weekend markets
                 continue
-            last_entry = self._cooldowns.get(sym, 0.0)
-            if (now_ts - last_entry) < 300.0:
+            if brain_service.pruner.is_quarantined(sym) and preset_key != "ACTIVE":
+                continue
+            try:
+                tk = await market_feed.get_latest_tick(sym)
+            except Exception:
+                continue
+            if not tk or tk.status != "LIVE" or not getattr(tk, "market_open", True) or tk.price <= 0:
                 continue
 
             try:
-                if strat_mode == "PRO":
-                    cand = (
-                        auto_stream.active_signals.get((sym, "SCALP"))
-                        or auto_stream.active_signals.get((sym, "INTRADAY"))
-                        or auto_stream.active_signals.get((sym, "SWING"))
-                    )
-                    if not (cand and cand.status == "QUALIFIED" and cand.can_execute and cand.direction in ("BUY", "SELL")):
-                        continue
-                    if (sym, cand.direction) in open_same_dir:
-                        continue
-                    tr = await self.place_order(
-                        symbol=sym,
-                        direction=cand.direction,
-                        timeframe=tf_cur,
-                        stop_loss=cand.stop_loss,
-                        tp1=cand.tp1,
-                        tp2=cand.tp2,
-                        budget_usd=budget_cap - used_margin,
-                        risk_pct_override=float(cfg.get("risk_pct") or 1.0),
-                        leverage_override=float(cfg.get("max_leverage") or 3),
-                        mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
-                        strategy_source="AUTO_PRO",
-                    )
-                    self._cooldowns[sym] = now_ts
-                    still_open.append(tr)
-                    open_same_dir.add((sym, cand.direction))
+                cand = (
+                    auto_stream.active_signals.get((sym, "SCALP"))
+                    or auto_stream.active_signals.get((sym, "INTRADAY"))
+                    or auto_stream.active_signals.get((sym, "SWING"))
+                )
+                chosen_dir: str | None = None
+                sl_px: float | None = None
+                tp1_px: float | None = None
+                tp2_px: float | None = None
+                sig_score = 0.0
+                sig_rr = 0.0
+
+                if cand and cand.direction in ("BUY", "SELL") and int(cand.confidence) >= min_score:
+                    chosen_dir = str(cand.direction).upper()
+                    sl_px = float(cand.stop_loss)
+                    tp1_px = float(cand.tp1)
+                    tp2_px = float(cand.tp2)
+                    sig_score = float(cand.confidence)
+                    sig_rr = float(cand.rr_ratio or 1.65)
                 else:
+                    # Evaluate live chart signal + AI confluence for active pairs (especially 24/7 Crypto)
                     sig_data = await personal_service.get_chart_signals(sym, tf_cur, include_ai=True)
                     act = sig_data.get("active_signal")
                     ai_inf = sig_data.get("ai_insight") or {}
-                    if not (act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL")):
-                        continue
-                    if cfg.get("buy_sell_ai_mode") and not ai_inf.get("can_execute", True):
-                        continue
-                    d_str = str(act["direction"]).upper()
-                    if (sym, d_str) in open_same_dir:
-                        continue
-                    tr = await self.place_order(
-                        symbol=sym,
-                        direction=d_str,
-                        timeframe=tf_cur,
-                        stop_loss=float(act["sl_price"]),
-                        tp1=float(act["tp1_price"]),
-                        tp2=float(act["tp2_price"]),
-                        budget_usd=budget_cap - used_margin,
-                        risk_pct_override=float(cfg.get("risk_pct") or 1.0),
-                        leverage_override=float(cfg.get("max_leverage") or 3),
-                        mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
-                        strategy_source="AUTO_PERSONAL",
-                    )
-                    self._cooldowns[sym] = now_ts
-                    still_open.append(tr)
-                    open_same_dir.add((sym, d_str))
+                    ai_conf = float(ai_inf.get("confidence_pct") or 0.0)
+                    if act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL"):
+                        d_cand = str(act["direction"]).upper()
+                        eff_sc = max(ai_conf, 58.0)
+                        if eff_sc >= min_score:
+                            chosen_dir = d_cand
+                            sl_px = float(act["sl_price"])
+                            tp1_px = float(act["tp1_price"])
+                            tp2_px = float(act["tp2_price"])
+                            sig_score = eff_sc
+                            r_span = max(abs(float(act["entry_price"]) - sl_px), 1e-9)
+                            sig_rr = abs(tp2_px - float(act["entry_price"])) / r_span
+
+                if not chosen_dir or sig_rr < min_rr:
+                    continue
+
+                cd_key = (sym, chosen_dir)
+                if (now_ts - self._cooldowns.get(cd_key, 0.0)) < AUTONOMOUS_DIRECTION_COOLDOWN_SEC:
+                    continue
+
+                eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+                safe_lev = min(3, max(2, int(cfg.get("max_leverage") or 3)))
+                tr = await self.place_order(
+                    symbol=sym,
+                    direction=chosen_dir,
+                    timeframe=tf_cur,
+                    stop_loss=sl_px,
+                    tp1=tp1_px,
+                    tp2=tp2_px,
+                    budget_usd=eff_stake,
+                    leverage_override=float(safe_lev),
+                    mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                    strategy_source="AI_TRADER",
+                    entry_context_override={"confluence_score": round(sig_score, 1), "rr_ratio": round(sig_rr, 2)},
+                )
+                self._cooldowns[cd_key] = now_ts
+                ai_open.append(tr)
+                still_open.append(tr)
+                open_symbols.add(sym)
+                used_margin += float(tr.get("margin_used") or eff_stake)
             except Exception:
-                logger.exception("Test workspace autonomous evaluation failed for %s", sym)
+                logger.exception("Test workspace AI_TRADER evaluation failed for %s", sym)
 
 
 test_workspace_service = TestSimulationWorkspaceService()
 
 
 async def background_test_workspace_loop() -> None:
-    """Isolated 2-second MTM & autonomous test loop strictly for `/test`."""
-    await asyncio.sleep(4.0)
+    """Isolated 1-second MTM, counterfactual stop check & human-like AI_TRADER loop for `/test`."""
+    await asyncio.sleep(3.0)
     while True:
         try:
             await test_workspace_service.tick_autoloop()
@@ -642,4 +1363,4 @@ async def background_test_workspace_loop() -> None:
             break
         except Exception:
             logger.exception("background_test_workspace_loop cycle error")
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(1.0)

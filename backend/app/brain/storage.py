@@ -41,7 +41,18 @@ def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str 
     src = (raw_source or "").strip().upper()
     if src in ("SHADOW", "SHADOW_LIVE", "SHADOW_AB", "SIM_MANUAL", "SIM_TRIAL", "TRIAL"):
         return "SHADOW_LIVE"
-    if src == "SIGNAL_SIM":
+    if src in (
+        "SIGNAL_SIM",
+        "AI_TRADER",
+        "TEST_AI_TRADER",
+        "TEST_MANUAL",
+        "TEST_AUTO_PRO",
+        "TEST_AUTO_PERSONAL",
+        "AUTO_PRO",
+        "AUTO_PERSONAL",
+        "TEST_WORKSPACE",
+        "TEST_SIM",
+    ) or src.startswith("TEST_"):
         return "PAPER_LIVE_FORWARD"
     ts = (raw_trade_source or "").strip().upper()
     if ts in TRADE_SOURCES:
@@ -56,9 +67,16 @@ def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str 
 
 
 def compute_lesson_weight(lesson: dict[str, Any], now_ts: float | None = None) -> float:
-    """Compute ML sample weight by source priority + exponential time-decay on older replay lessons."""
+    """Compute ML sample weight by source priority + anti-noise sample_weight + exponential decay on replay."""
     ts = normalize_trade_source(lesson.get("trade_source"), lesson.get("source"))
     base_w = TRADE_SOURCE_WEIGHTS.get(ts, 0.5)
+    raw_sw = lesson.get("sample_weight")
+    if raw_sw is not None:
+        try:
+            sw = max(0.1, min(2.0, float(raw_sw)))
+            base_w = round(base_w * sw, 4)
+        except (TypeError, ValueError):
+            pass
     if ts != "HISTORICAL_REPLAY":
         return base_w
     now = now_ts if now_ts is not None else time.time()
@@ -432,7 +450,32 @@ CREATE TABLE IF NOT EXISTS test_workspace_trades (
     fee_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     lot_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     contract_size DOUBLE PRECISION NOT NULL DEFAULT 1.0,
-    liquidation_price DOUBLE PRECISION NOT NULL DEFAULT 0.0
+    liquidation_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    entry_context_json TEXT NOT NULL DEFAULT '{}',
+    initial_risk_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mfe_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    mae_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    giveback_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    hold_seconds DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    brain_trained INTEGER NOT NULL DEFAULT 0,
+    ai_lesson_tr TEXT NOT NULL DEFAULT '',
+    pathology TEXT NOT NULL DEFAULT '',
+    lesson_id TEXT NOT NULL DEFAULT '',
+    sl_tightened_half INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS ml_training_samples (
+    id TEXT PRIMARY KEY,
+    trade_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    style TEXT NOT NULL,
+    regime TEXT NOT NULL,
+    strategy_source TEXT NOT NULL DEFAULT 'MANUAL',
+    features_json TEXT NOT NULL DEFAULT '{}',
+    win_target INTEGER NOT NULL DEFAULT 0,
+    realized_r DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    sample_weight DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -792,9 +835,61 @@ CREATE TABLE IF NOT EXISTS test_workspace_trades (
     fee_usd REAL NOT NULL DEFAULT 0.0,
     lot_size REAL NOT NULL DEFAULT 0.0,
     contract_size REAL NOT NULL DEFAULT 1.0,
-    liquidation_price REAL NOT NULL DEFAULT 0.0
+    liquidation_price REAL NOT NULL DEFAULT 0.0,
+    entry_context_json TEXT NOT NULL DEFAULT '{}',
+    initial_risk_usd REAL NOT NULL DEFAULT 0.0,
+    mfe_r REAL NOT NULL DEFAULT 0.0,
+    mae_r REAL NOT NULL DEFAULT 0.0,
+    giveback_r REAL NOT NULL DEFAULT 0.0,
+    hold_seconds REAL NOT NULL DEFAULT 0.0,
+    brain_trained INTEGER NOT NULL DEFAULT 0,
+    ai_lesson_tr TEXT NOT NULL DEFAULT '',
+    pathology TEXT NOT NULL DEFAULT '',
+    lesson_id TEXT NOT NULL DEFAULT '',
+    sl_tightened_half INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS ml_training_samples (
+    id TEXT PRIMARY KEY,
+    trade_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    style TEXT NOT NULL,
+    regime TEXT NOT NULL,
+    strategy_source TEXT NOT NULL DEFAULT 'MANUAL',
+    features_json TEXT NOT NULL DEFAULT '{}',
+    win_target INTEGER NOT NULL DEFAULT 0,
+    realized_r REAL NOT NULL DEFAULT 0.0,
+    sample_weight REAL NOT NULL DEFAULT 1.0,
+    created_at TEXT NOT NULL
 );
 """
+
+TEST_WORKSPACE_EXTRA_COLUMNS_SQLITE: dict[str, str] = {
+    "entry_context_json": "TEXT NOT NULL DEFAULT '{}'",
+    "initial_risk_usd": "REAL NOT NULL DEFAULT 0.0",
+    "mfe_r": "REAL NOT NULL DEFAULT 0.0",
+    "mae_r": "REAL NOT NULL DEFAULT 0.0",
+    "giveback_r": "REAL NOT NULL DEFAULT 0.0",
+    "hold_seconds": "REAL NOT NULL DEFAULT 0.0",
+    "brain_trained": "INTEGER NOT NULL DEFAULT 0",
+    "ai_lesson_tr": "TEXT NOT NULL DEFAULT ''",
+    "pathology": "TEXT NOT NULL DEFAULT ''",
+    "lesson_id": "TEXT NOT NULL DEFAULT ''",
+    "sl_tightened_half": "INTEGER NOT NULL DEFAULT 0",
+}
+TEST_WORKSPACE_EXTRA_COLUMNS_PG: dict[str, str] = {
+    "entry_context_json": "TEXT NOT NULL DEFAULT '{}'",
+    "initial_risk_usd": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "mfe_r": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "mae_r": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "giveback_r": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "hold_seconds": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+    "brain_trained": "INTEGER NOT NULL DEFAULT 0",
+    "ai_lesson_tr": "TEXT NOT NULL DEFAULT ''",
+    "pathology": "TEXT NOT NULL DEFAULT ''",
+    "lesson_id": "TEXT NOT NULL DEFAULT ''",
+    "sl_tightened_half": "INTEGER NOT NULL DEFAULT 0",
+}
 
 
 PERSONAL_TRADE_EXIT_COLUMNS_SQLITE: dict[str, str] = {
@@ -962,6 +1057,10 @@ class BrainStorage:
                 await conn.execute(
                     f"ALTER TABLE personal_trades ADD COLUMN IF NOT EXISTS {col_name} {col_def};"
                 )
+            for col_name, col_def in TEST_WORKSPACE_EXTRA_COLUMNS_PG.items():
+                await conn.execute(
+                    f"ALTER TABLE test_workspace_trades ADD COLUMN IF NOT EXISTS {col_name} {col_def};"
+                )
             await conn.execute(
                 "ALTER TABLE personal_chart_signals ADD COLUMN IF NOT EXISTS confidence_pct INTEGER NOT NULL DEFAULT 0;"
             )
@@ -1048,6 +1147,12 @@ class BrainStorage:
             await conn.execute(
                 "ALTER TABLE simulated_signal_trades ADD COLUMN mode TEXT NOT NULL DEFAULT 'LIVE_FORWARD';"
             )
+
+        cur_twt = await conn.execute("PRAGMA table_info(test_workspace_trades);")
+        twt_cols = {str(r[1]) for r in await cur_twt.fetchall()}
+        for col_name, col_def in TEST_WORKSPACE_EXTRA_COLUMNS_SQLITE.items():
+            if col_name not in twt_cols:
+                await conn.execute(f"ALTER TABLE test_workspace_trades ADD COLUMN {col_name} {col_def};")
 
     async def init(self) -> None:
         db_url = self._effective_url()
@@ -3002,6 +3107,22 @@ class BrainStorage:
         row["exit_price"] = cur_px if row.get("status") == "CLOSED" else None
         row["tp1_hit"] = bool(row.get("tp1_hit") or False)
         row["breakeven_armed"] = bool(row.get("breakeven_armed") or False)
+        if "entry_context_json" in row:
+            raw_ec = row.get("entry_context_json") or "{}"
+            try:
+                row["entry_context"] = json.loads(raw_ec) if isinstance(raw_ec, str) else dict(raw_ec)
+            except Exception:
+                row["entry_context"] = {}
+            row["initial_risk_usd"] = round(float(row.get("initial_risk_usd") or 0.0), 4)
+            row["mfe_r"] = round(float(row.get("mfe_r") or 0.0), 4)
+            row["mae_r"] = round(float(row.get("mae_r") or 0.0), 4)
+            row["giveback_r"] = round(float(row.get("giveback_r") or 0.0), 4)
+            row["hold_seconds"] = round(float(row.get("hold_seconds") or 0.0), 1)
+            row["brain_trained"] = bool(row.get("brain_trained") or False)
+            row["ai_lesson_tr"] = str(row.get("ai_lesson_tr") or "")
+            row["pathology"] = str(row.get("pathology") or "")
+            row["lesson_id"] = str(row.get("lesson_id") or "")
+            row["sl_tightened_half"] = bool(row.get("sl_tightened_half") or False)
         return row
 
     async def load_personal_trades(self, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
@@ -3076,6 +3197,10 @@ class BrainStorage:
             await conn.close()
 
     async def insert_test_workspace_trade(self, t: dict[str, Any]) -> None:
+        ec_raw = t.get("entry_context_json")
+        if ec_raw is None and isinstance(t.get("entry_context"), dict):
+            ec_raw = fast_dumps_str(t["entry_context"])
+        ec_str = str(ec_raw or "{}")
         vals = (
             str(t["id"]),
             str(t["symbol"]),
@@ -3109,6 +3234,17 @@ class BrainStorage:
             float(t.get("lot_size") or t["quantity"]),
             float(t.get("contract_size") or 1.0),
             float(t.get("liquidation_price") or 0.0),
+            ec_str,
+            float(t.get("initial_risk_usd") or 0.0),
+            float(t.get("mfe_r") or 0.0),
+            float(t.get("mae_r") or 0.0),
+            float(t.get("giveback_r") or 0.0),
+            float(t.get("hold_seconds") or 0.0),
+            1 if t.get("brain_trained") else 0,
+            str(t.get("ai_lesson_tr") or ""),
+            str(t.get("pathology") or ""),
+            str(t.get("lesson_id") or ""),
+            1 if t.get("sl_tightened_half") else 0,
         )
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -3119,8 +3255,10 @@ class BrainStorage:
                          stop_loss, tp1, tp2, leverage, broker_leverage_ratio, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                          status, close_reason, opened_at, closed_at,
                          initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
-                         notional_size, fee_usd, lot_size, contract_size, liquidation_price)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
+                         notional_size, fee_usd, lot_size, contract_size, liquidation_price,
+                         entry_context_json, initial_risk_usd, mfe_r, mae_r, giveback_r, hold_seconds,
+                         brain_trained, ai_lesson_tr, pathology, lesson_id, sl_tightened_half)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     *vals,
@@ -3135,8 +3273,10 @@ class BrainStorage:
                      stop_loss, tp1, tp2, leverage, broker_leverage_ratio, margin_used, unrealized_pnl, realized_pnl, roe_pct,
                      status, close_reason, opened_at, closed_at,
                      initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
-                     notional_size, fee_usd, lot_size, contract_size, liquidation_price)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     notional_size, fee_usd, lot_size, contract_size, liquidation_price,
+                     entry_context_json, initial_risk_usd, mfe_r, mae_r, giveback_r, hold_seconds,
+                     brain_trained, ai_lesson_tr, pathology, lesson_id, sl_tightened_half)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 vals,
             )
@@ -3145,7 +3285,20 @@ class BrainStorage:
             await conn.close()
 
     async def update_test_workspace_trade(self, t: dict[str, Any]) -> None:
-        vals = self._personal_trade_update_vals(t)
+        base_vals = self._personal_trade_update_vals(t)
+        extra_vals = (
+            float(t.get("mfe_r") or 0.0),
+            float(t.get("mae_r") or 0.0),
+            float(t.get("giveback_r") or 0.0),
+            float(t.get("hold_seconds") or 0.0),
+            1 if t.get("brain_trained") else 0,
+            str(t.get("ai_lesson_tr") or ""),
+            str(t.get("pathology") or ""),
+            str(t.get("lesson_id") or ""),
+            1 if t.get("sl_tightened_half") else 0,
+        )
+        # base_vals has id as element 17 (last element); put extra_vals before id
+        vals = (*base_vals[:-1], *extra_vals, base_vals[-1])
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 await conn.execute(
@@ -3154,8 +3307,10 @@ class BrainStorage:
                     SET current_price=$1, unrealized_pnl=$2, realized_pnl=$3, roe_pct=$4,
                         status=$5, close_reason=$6, closed_at=$7, quantity=$8, stop_loss=$9,
                         initial_quantity=$10, initial_stop_loss=$11, tp1_hit=$12, breakeven_armed=$13,
-                        best_price=$14, notional_size=$15, fee_usd=$16, margin_used=$17
-                    WHERE id=$18
+                        best_price=$14, notional_size=$15, fee_usd=$16, margin_used=$17,
+                        mfe_r=$18, mae_r=$19, giveback_r=$20, hold_seconds=$21,
+                        brain_trained=$22, ai_lesson_tr=$23, pathology=$24, lesson_id=$25, sl_tightened_half=$26
+                    WHERE id=$27
                     """,
                     *vals,
                 )
@@ -3168,7 +3323,9 @@ class BrainStorage:
                 SET current_price=?, unrealized_pnl=?, realized_pnl=?, roe_pct=?,
                     status=?, close_reason=?, closed_at=?, quantity=?, stop_loss=?,
                     initial_quantity=?, initial_stop_loss=?, tp1_hit=?, breakeven_armed=?,
-                    best_price=?, notional_size=?, fee_usd=?, margin_used=?
+                    best_price=?, notional_size=?, fee_usd=?, margin_used=?,
+                    mfe_r=?, mae_r=?, giveback_r=?, hold_seconds=?,
+                    brain_trained=?, ai_lesson_tr=?, pathology=?, lesson_id=?, sl_tightened_half=?
                 WHERE id=?
                 """,
                 vals,
@@ -3176,6 +3333,128 @@ class BrainStorage:
             await conn.commit()
         finally:
             await conn.close()
+
+    async def insert_ml_training_sample(self, sample: dict[str, Any]) -> dict[str, Any]:
+        sid = str(sample.get("id") or f"mls-{uuid.uuid4().hex[:12]}")
+        trade_id = str(sample.get("trade_id") or "")
+        sym = str(sample.get("symbol") or "")
+        st = str(sample.get("style") or "INTRADAY").upper()
+        reg = str(sample.get("regime") or "LOW_VOL")
+        src = str(sample.get("strategy_source") or "MANUAL")
+        feats = sample.get("features") if isinstance(sample.get("features"), dict) else {}
+        feats_json = str(sample.get("features_json") or fast_dumps_str(feats))
+        win_target = 1 if int(sample.get("win_target", 0)) > 0 else 0
+        realized_r = round(float(sample.get("realized_r") or 0.0), 4)
+        sample_weight = round(max(0.1, min(2.0, float(sample.get("sample_weight") or 1.0))), 4)
+        created_at = str(sample.get("created_at") or _now_iso())
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO ml_training_samples (
+                        id, trade_id, symbol, style, regime, strategy_source,
+                        features_json, win_target, realized_r, sample_weight, created_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                    ON CONFLICT (id) DO UPDATE SET
+                        realized_r=EXCLUDED.realized_r,
+                        sample_weight=EXCLUDED.sample_weight,
+                        features_json=EXCLUDED.features_json
+                    """,
+                    sid,
+                    trade_id,
+                    sym,
+                    st,
+                    reg,
+                    src,
+                    feats_json,
+                    win_target,
+                    realized_r,
+                    sample_weight,
+                    created_at,
+                )
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                await conn.execute(
+                    """
+                    INSERT OR REPLACE INTO ml_training_samples (
+                        id, trade_id, symbol, style, regime, strategy_source,
+                        features_json, win_target, realized_r, sample_weight, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (sid, trade_id, sym, st, reg, src, feats_json, win_target, realized_r, sample_weight, created_at),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        return {
+            "id": sid,
+            "trade_id": trade_id,
+            "symbol": sym,
+            "style": st,
+            "regime": reg,
+            "strategy_source": src,
+            "features": feats or json.loads(feats_json),
+            "win_target": win_target,
+            "realized_r": realized_r,
+            "sample_weight": sample_weight,
+            "created_at": created_at,
+        }
+
+    async def count_ml_training_samples(self) -> int:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                val = await conn.fetchval("SELECT COUNT(*) FROM ml_training_samples")
+                return int(val or 0)
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT COUNT(*) FROM ml_training_samples")
+            row = await cur.fetchone()
+            return int(row[0] or 0) if row else 0
+        finally:
+            await conn.close()
+
+    async def load_ml_training_samples(self, limit: int = 2000) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM ml_training_samples ORDER BY created_at DESC LIMIT $1",
+                    int(limit),
+                )
+                raw = [dict(r) for r in rows]
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                cur = await conn.execute(
+                    "SELECT * FROM ml_training_samples ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                )
+                raw = [dict(r) for r in await cur.fetchall()]
+            finally:
+                await conn.close()
+        out: list[dict[str, Any]] = []
+        for r in raw:
+            try:
+                f_obj = json.loads(r.get("features_json") or "{}")
+            except Exception:
+                f_obj = {}
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "trade_id": str(r.get("trade_id") or ""),
+                    "symbol": str(r["symbol"]),
+                    "style": str(r.get("style") or "INTRADAY"),
+                    "regime": str(r.get("regime") or "LOW_VOL"),
+                    "strategy_source": str(r.get("strategy_source") or "MANUAL"),
+                    "features": f_obj if isinstance(f_obj, dict) else {},
+                    "win_target": int(r.get("win_target") or 0),
+                    "realized_r": float(r.get("realized_r") or 0.0),
+                    "sample_weight": float(r.get("sample_weight") or 1.0),
+                    "created_at": str(r.get("created_at") or ""),
+                }
+            )
+        return out
 
     async def load_test_workspace_trades(self, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
         if self._pool is not None:
