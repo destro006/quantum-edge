@@ -18,12 +18,15 @@ import {
   ChartSignalOverlay,
   ExpertMarketCommentaryStrip,
   type ActivePositionOverlaySetup,
+  type DraftClickPlanOverlay,
   type OverlaySignalViewMode,
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import {
+  buildInstantClickedAiLevels,
   chartDeepApi,
   type ChartHistoryRangeKey,
+  type ClickedChartAiLevelsResponse,
   type DeepMarketHistoryResponse,
   type ImmutableSignalRecord,
   type SignalsHistoryResponse,
@@ -467,7 +470,25 @@ export function ChartWorkspace() {
   const tick = liveTick ?? analysis?.tick;
   const sig = analysis?.signal;
   const [layersOpen, setLayersOpen] = useState(false);
+  const [proClickPlanMode, setProClickPlanMode] = useState<boolean>(false);
+  const [proClickedPack, setProClickedPack] = useState<ClickedChartAiLevelsResponse | null>(null);
+  const proCanvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const proPointerDownRef = useRef<{ x: number; y: number; ts: number } | null>(null);
   const activeOverlayCount = OVERLAY_CHIPS.filter((c) => overlays[c.key]).length;
+
+  useEffect(() => {
+    setProClickedPack(null);
+  }, [selectedSymbol, timeframe]);
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setProClickedPack(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const activeCandlesForOverlay = useMemo(() => {
     if (!analysis) return [];
@@ -489,9 +510,11 @@ export function ChartWorkspace() {
     return raw ?? immutableSignals?.expert_commentary ?? null;
   }, [analysis?.engine_metrics, immutableSignals?.expert_commentary]);
 
+  // STRICT RULE: ONLY render confirmed closed-candle live signal (`status === "QUALIFIED"` & `BUY/SELL` & `EV >= 0.18`).
+  // Never fall back to stale historical `openLedger` rows when the live engine state is `MONITORING` / `NEUTRAL`!
   const proActiveOverlaySetup = useMemo<ActivePositionOverlaySetup | null>(() => {
     if (!overlays.tradeLevels || !analysis || !sig) return null;
-    if (sig.direction === "BUY" || sig.direction === "SELL") {
+    if (sig.status === "QUALIFIED" && (sig.direction === "BUY" || sig.direction === "SELL")) {
       const closedTs = Number(
         (analysis.engine_metrics as Record<string, unknown> | undefined)?.closed_bar_ts ||
           activeCandlesForOverlay[Math.max(0, activeCandlesForOverlay.length - 2)]?.time ||
@@ -499,38 +522,109 @@ export function ChartWorkspace() {
       );
       const entryMid = (sig.entry_low + sig.entry_high) / 2;
       const evVal = Number((sig as unknown as Record<string, unknown>).expected_value_r ?? 0.24);
+      const cleanEv = Number.isFinite(evVal) ? evVal : 0.24;
+      if (sig.confidence < 60 || cleanEv < 0.18) return null;
       return {
         direction: sig.direction,
+        status: "QUALIFIED",
         barTs: closedTs,
         entryPrice: entryMid,
         slPrice: sig.stop_loss,
         tp1Price: sig.tp1,
         tp2Price: sig.tp2,
         scorePct: sig.confidence,
-        evR: Number.isFinite(evVal) ? evVal : 0.24,
+        evR: cleanEv,
         rrRatio: sig.rr_ratio,
         reasonTr: sig.reasoning,
       };
     }
-    const openLedger = [...(immutableSignals?.signals ?? [])].reverse().find((s) => s.outcome === "OPEN");
-    if (openLedger) {
-      const risk = Math.max(Math.abs(openLedger.entry_price - openLedger.sl_price), 1e-9);
-      const rr = Math.abs(openLedger.tp2_price - openLedger.entry_price) / risk;
-      return {
-        direction: openLedger.direction,
-        barTs: openLedger.bar_ts,
-        entryPrice: openLedger.entry_price,
-        slPrice: openLedger.sl_price,
-        tp1Price: openLedger.tp1_price,
-        tp2Price: openLedger.tp2_price,
-        scorePct: openLedger.score,
-        evR: 0.25,
-        rrRatio: rr,
-        reasonTr: openLedger.combo_label_tr,
-      };
-    }
     return null;
-  }, [overlays.tradeLevels, analysis, sig, activeCandlesForOverlay, immutableSignals?.signals]);
+  }, [overlays.tradeLevels, analysis, sig, activeCandlesForOverlay]);
+
+  const triggerProClickedPlan = (clickedPx: number, preferredDir?: "BUY" | "SELL" | null) => {
+    const stake = selectedUsdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD;
+    const lev = execution?.guardrails.max_leverage ?? 3;
+    const instant = buildInstantClickedAiLevels({
+      symbol: selectedSymbol,
+      decimals: dec,
+      timeframe,
+      clickedEntryPrice: clickedPx,
+      livePrice: tick?.price ?? clickedPx,
+      liveBid: tick?.bid,
+      liveAsk: tick?.ask,
+      aiBiasHint: sig?.direction === "BUY" || sig?.direction === "SELL" ? sig.direction : null,
+      preferredDirection: preferredDir,
+      stakeUsd: stake,
+      leverage: lev,
+      candles: activeCandlesForOverlay,
+    });
+    setProClickedPack(instant);
+    void chartDeepApi
+      .fetchClickedAiLevels({
+        symbol: selectedSymbol,
+        timeframe,
+        clicked_entry_price: clickedPx,
+        preferred_direction: preferredDir ?? undefined,
+        stake_usd: stake,
+        leverage: lev,
+      })
+      .then((refined) => {
+        setProClickedPack((cur) => {
+          if (!cur || Math.abs(cur.clicked_entry_price - refined.clicked_entry_price) > 1e-9) return cur;
+          return refined;
+        });
+      })
+      .catch(() => {});
+  };
+
+  const handleProPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!proClickPlanMode) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-chart-ui]")) return;
+    proPointerDownRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
+  };
+
+  const handleProPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = proPointerDownRef.current;
+    proPointerDownRef.current = null;
+    if (!proClickPlanMode || !start) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-chart-ui]")) return;
+
+    const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    const durationMs = Date.now() - start.ts;
+    if (dist >= 4 || durationMs >= 250) return;
+
+    const box = proCanvasBoxRef.current;
+    const cs = candleSeriesRef.current;
+    if (!box || !cs) return;
+    const rect = box.getBoundingClientRect();
+    const localX = e.clientX - rect.left;
+    const localY = e.clientY - rect.top;
+    if (localX > rect.width - 66 || localY > rect.height - 28 || localY < 4) return;
+
+    const rawPrice = cs.coordinateToPrice(localY);
+    if (rawPrice === null || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
+    triggerProClickedPlan(Number(Number(rawPrice).toFixed(dec)));
+  };
+
+  const proDraftClickPlan = useMemo<DraftClickPlanOverlay | null>(() => {
+    if (!proClickedPack) return null;
+    const act = proClickedPack.active;
+    return {
+      direction: act.direction,
+      aiRecommendedDirection: proClickedPack.ai_recommended_direction,
+      entryPrice: act.entry_price,
+      slPrice: act.sl_price,
+      tp1Price: act.tp1_price,
+      tp2Price: act.tp2_price,
+      rrRatio: act.net_rr,
+      alignmentScorePct: proClickedPack.alignment_score_pct ?? proClickedPack.ai_confidence_pct,
+      isCounterTrend: proClickedPack.is_counter_trend ?? act.direction !== proClickedPack.ai_recommended_direction,
+      rationaleTr: proClickedPack.rationale_tr,
+    };
+  }, [proClickedPack]);
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden">
@@ -681,6 +775,25 @@ export function ChartWorkspace() {
             {showPastSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
             <span>{immutableSignals ? `${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%{immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "Sinyaller"}</span>
           </button>
+
+          <button
+            type="button"
+            data-testid="pro-toggle-click-plan-btn"
+            onClick={() => {
+              setProClickPlanMode((v) => {
+                if (v) setProClickedPack(null);
+                return !v;
+              });
+            }}
+            className={`px-2 py-0.5 rounded text-[10.5px] border font-semibold whitespace-nowrap transition-colors ${
+              proClickPlanMode
+                ? "bg-[#0F243A] border-[#38BDF8] text-[#38BDF8]"
+                : "bg-canvas border-hairline text-muted hover:text-ink"
+            }`}
+            title="Açıldığında grafikte tıkladığınız fiyata göre yapısal TP/SL planı çizer"
+          >
+            🎯 Tıkla TP/SL Planla
+          </button>
         </div>
 
         <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
@@ -764,7 +877,12 @@ export function ChartWorkspace() {
       />
 
       {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
-      <div className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden">
+      <div
+        ref={proCanvasBoxRef}
+        onPointerDown={handleProPointerDown}
+        onPointerUp={handleProPointerUp}
+        className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden"
+      >
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 
         <ChartSignalOverlay
@@ -774,6 +892,13 @@ export function ChartWorkspace() {
           candles={activeCandlesForOverlay}
           decimals={dec}
           activeSetup={proActiveOverlaySetup}
+          draftClickPlan={proDraftClickPlan}
+          onFlipDraftDirection={() => {
+            if (!proClickedPack) return;
+            const nextDir = proClickedPack.active.direction === "BUY" ? "SELL" : "BUY";
+            triggerProClickedPlan(proClickedPack.clicked_entry_price, nextDir);
+          }}
+          onClearDraftPlan={() => setProClickedPack(null)}
           formingPreview={proFormingPreview}
           historicalSignals={immutableSignals?.signals ?? []}
           viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}

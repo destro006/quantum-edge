@@ -860,13 +860,18 @@ class SandboxBlindMLState:
     def fit_batch(self, x_rows: list[np.ndarray], y_rows: list[int], reg_rows: list[int]) -> None:
         if self.mode == "RAW_NO_AI_BASELINE" or len(x_rows) < 4:
             return
+        from app.quant.alpha_v9 import ensure_finite_matrix
+
+        x_mat = ensure_finite_matrix(np.vstack([np.asarray(r, dtype=np.float64).ravel() for r in x_rows]))
+        n_cols = int(x_mat.shape[1])
+        self._expected_dim = n_cols
         y_arr = np.array(y_rows, dtype=np.int64)
         if len(set(y_rows)) < 2:
-            x_aug = np.vstack([np.vstack(x_rows), np.zeros((2, len(x_rows[0])), dtype=np.float64)])
+            x_aug = ensure_finite_matrix(np.vstack([x_mat, np.zeros((2, n_cols), dtype=np.float64)]), n_cols)
             y_aug = np.concatenate([y_arr, np.array([0, 1], dtype=np.int64)])
             self.clf.partial_fit(x_aug, y_aug, classes=np.array([0, 1], dtype=np.int64))
         else:
-            self.clf.partial_fit(np.vstack(x_rows), y_arr, classes=np.array([0, 1], dtype=np.int64))
+            self.clf.partial_fit(x_mat, y_arr, classes=np.array([0, 1], dtype=np.int64))
         self.trained_samples += len(x_rows)
         self.pos_samples += int(np.sum(y_arr == 1))
         self.neg_samples += int(np.sum(y_arr == 0))
@@ -892,9 +897,16 @@ class SandboxBlindMLState:
             "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF",
         ):
             return
-        sample_w = max(0.5, min(2.0, 1.0 + 0.35 * abs(net_r)))
+        from app.quant.alpha_v9 import ensure_finite_matrix, ensure_finite_vector
+
+        exp_dim = getattr(self, "_expected_dim", None)
+        x_clean = ensure_finite_vector(x_vec, expected_dim=exp_dim)
+        self._expected_dim = int(len(x_clean))
+        sample_w = max(0.5, min(2.0, 1.0 + 0.35 * abs(float(net_r) if math.isfinite(float(net_r)) else 0.0)))
         if self.trained_samples == 0:
-            x_aug = np.vstack([x_vec.reshape(1, -1), np.zeros((1, len(x_vec)), dtype=np.float64)])
+            x_aug = ensure_finite_matrix(
+                np.vstack([x_clean.reshape(1, -1), np.zeros((1, len(x_clean)), dtype=np.float64)])
+            )
             y_aug = np.array([int(won), 1 - int(won)], dtype=np.int64)
             self.clf.partial_fit(
                 x_aug,
@@ -904,7 +916,7 @@ class SandboxBlindMLState:
             )
         else:
             self.clf.partial_fit(
-                x_vec.reshape(1, -1),
+                ensure_finite_matrix(x_clean.reshape(1, -1), self._expected_dim),
                 np.array([int(won)], dtype=np.int64),
                 classes=np.array([0, 1], dtype=np.int64),
                 sample_weight=np.array([sample_w], dtype=np.float64),
@@ -980,14 +992,18 @@ class SandboxBlindMLState:
         if self.mode == "RAW_NO_AI_BASELINE":
             return 50.0, base_score
 
-        hurst_v = float(x_vec[0])
-        er_v = float(x_vec[1])
-        rvol_v = float(x_vec[3])
-        slope_v = float(x_vec[11])
-        mtf_v = float(x_vec[12])
-        adx_n = float(x_vec[14])
-        cost_atr = float(x_vec[15])
-        roll_exp = float(x_vec[19])
+        from app.quant.alpha_v9 import ensure_finite_matrix, ensure_finite_vector
+
+        x_clean = ensure_finite_vector(x_vec, expected_dim=getattr(self, "_expected_dim", None) or max(20, len(x_vec)))
+
+        hurst_v = float(x_clean[0])
+        er_v = float(x_clean[1])
+        rvol_v = float(x_clean[3])
+        slope_v = float(x_clean[11])
+        mtf_v = float(x_clean[12])
+        adx_n = float(x_clean[14])
+        cost_atr = float(x_clean[15])
+        roll_exp = float(x_clean[19])
 
         regime_edge = 5.5 if (hurst_v > 0.54 and er_v > 0.32) else (4.5 if hurst_v < 0.46 else -4.0)
         mtf_term = mtf_v * 5.0 + max(-4.0, min(4.0, slope_v * 2.5))
@@ -998,9 +1014,10 @@ class SandboxBlindMLState:
 
         if self.trained_samples >= 5:
             try:
-                raw_p = float(self.clf.predict_proba(x_vec.reshape(1, -1))[0][1]) * 100.0
+                x_in = ensure_finite_matrix(x_clean.reshape(1, -1), getattr(self, "_expected_dim", None))
+                raw_p = float(self.clf.predict_proba(x_in)[0][1]) * 100.0
                 weight_ml = min(0.58, self.trained_samples / 42.0)
-                prob = (1.0 - weight_ml) * prior_prob + weight_ml * raw_p
+                prob = (1.0 - weight_ml) * prior_prob + weight_ml * (raw_p if math.isfinite(raw_p) else prior_prob)
             except Exception:
                 prob = prior_prob
         else:
@@ -1017,9 +1034,9 @@ class SandboxBlindMLState:
                         "symbol": self.symbol,
                         "style": "INTRADAY",
                         **{
-                            name: float(x_vec[i])
+                            name: float(x_clean[i])
                             for i, name in enumerate(QUANT_V9_FEATURE_NAMES)
-                            if i < len(x_vec)
+                            if i < len(x_clean)
                         },
                     }
                     b_prob = float(mf.predict_prob(q_row))

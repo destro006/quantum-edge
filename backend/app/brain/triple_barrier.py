@@ -479,10 +479,13 @@ def apply_calibrated_proba(calibrator: Any, p_raw: np.ndarray) -> np.ndarray:
 
 
 def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[Any, Any]:
+    from app.quant.alpha_v9 import ensure_finite_matrix
+
+    X_fin = ensure_finite_matrix(X)
+    w_fin = np.clip(np.nan_to_num(np.asarray(w, dtype=np.float64), nan=1.0, posinf=5.0, neginf=0.1), 0.05, 10.0)
     if kind == "HistGradientBoosting":
         from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
 
-        X_hgb = np.where(np.isinf(X), np.nan, X)
         min_leaf = max(4, min(14, len(y) // 7))
         clf = HistGradientBoostingClassifier(
             max_depth=3,
@@ -492,25 +495,24 @@ def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> t
             l2_regularization=1.5,
             random_state=42,
         )
-        clf.fit(X_hgb, y, sample_weight=w)
+        clf.fit(X_fin, y, sample_weight=w_fin)
         return clf, None
 
     from sklearn.linear_model import LogisticRegression  # type: ignore
     from sklearn.preprocessing import StandardScaler  # type: ignore
 
-    X_lin = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
     scaler = StandardScaler()
-    Xs = scaler.fit_transform(X_lin)
+    Xs = scaler.fit_transform(X_fin)
     clf = LogisticRegression(C=0.6, max_iter=300, random_state=42)
-    clf.fit(Xs, y, sample_weight=w)
+    clf.fit(Xs, y, sample_weight=w_fin)
     return clf, scaler
 
 
 def _predict_raw(clf: Any, scaler: Any, X: np.ndarray) -> np.ndarray:
-    if scaler is not None:
-        Xin = scaler.transform(np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0))
-    else:
-        Xin = np.where(np.isinf(X), np.nan, X)
+    from app.quant.alpha_v9 import ensure_finite_matrix
+
+    X_fin = ensure_finite_matrix(X)
+    Xin = scaler.transform(X_fin) if scaler is not None else X_fin
     p = np.asarray(clf.predict_proba(Xin)[:, 1], dtype=np.float64)
     return np.clip(np.nan_to_num(p, nan=0.55, posinf=0.98, neginf=0.02), 0.02, 0.98)
 
@@ -664,10 +666,11 @@ def fit_purged_embargo_meta_labeler(
         epochs.append(ep_val if ep_val > 1e8 else (now_ts - (n - idx_pos) * 900.0))
         src_w_list.append(max(0.25, float(compute_lesson_weight(r, now_ts=now_ts))))
 
-    raw_X = np.asarray(X_list, dtype=np.float64)
-    X = np.where(np.isinf(raw_X), np.nan, raw_X)
+    from app.quant.alpha_v9 import ensure_finite_matrix
+
+    X = ensure_finite_matrix(X_list)
     y = np.asarray(y_list, dtype=int)
-    realized_r = np.asarray(r_list, dtype=np.float64)
+    realized_r = np.nan_to_num(np.asarray(r_list, dtype=np.float64), nan=0.0, posinf=3.5, neginf=-1.5)
 
     u_weights = compute_concurrency_uniqueness(spans)
     t_weights = compute_exponential_time_decay(epochs, now_ts=max(epochs), half_life_days=half_life_days)
@@ -676,15 +679,13 @@ def fit_purged_embargo_meta_labeler(
     w = u_weights * t_weights * s_weights * r_mag_boost
     w = np.clip(w / max(float(np.mean(w)), 1e-9), 0.10, 5.0)
 
-    kind_sel = "HistGradientBoosting" if n >= 28 else "LogisticRegressionL2"
-    nan_safe_idx = {QUANT_V9_FEATURE_NAMES.index(fn) for fn in NAN_SAFE_DERIVATIVE_FEATURES if fn in QUANT_V9_FEATURE_NAMES}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
-        stds = np.nanstd(X, axis=0)
+        stds = np.std(X, axis=0)
     active_indices = [
         i
         for i, s in enumerate(stds)
-        if (math.isfinite(float(s)) and float(s) >= 1e-9) or (kind_sel == "HistGradientBoosting" and i in nan_safe_idx)
+        if math.isfinite(float(s)) and float(s) >= 1e-9
     ]
     dropped_features = [QUANT_V9_FEATURE_NAMES[i] for i in range(len(QUANT_V9_FEATURE_NAMES)) if i not in active_indices]
     if len(np.unique(y)) < 2 or not active_indices:

@@ -12,6 +12,7 @@ export type OverlaySignalViewMode = "LIVE_ONLY" | "ALL_SIGNALS";
 
 export interface ActivePositionOverlaySetup {
   direction: "BUY" | "SELL";
+  status?: "CONFIRMED" | "QUALIFIED" | "ACTIVE";
   barTs: number;
   entryPrice: number;
   slPrice: number;
@@ -21,6 +22,19 @@ export interface ActivePositionOverlaySetup {
   evR: number;
   rrRatio: number;
   reasonTr?: string;
+}
+
+export interface DraftClickPlanOverlay {
+  direction: "BUY" | "SELL";
+  aiRecommendedDirection: "BUY" | "SELL";
+  entryPrice: number;
+  slPrice: number;
+  tp1Price: number;
+  tp2Price: number;
+  rrRatio: number;
+  alignmentScorePct: number;
+  isCounterTrend?: boolean;
+  rationaleTr?: string;
 }
 
 export interface OverlayCandleItem {
@@ -36,7 +50,15 @@ interface PositionedBadge {
   x: number;
   y: number;
   isAbove: boolean;
-  kind: "LIVE_BUY" | "LIVE_SELL" | "FORMING" | "HIST_WIN_BUY" | "HIST_WIN_SELL" | "HIST_SL" | "HIST_OPEN_BUY" | "HIST_OPEN_SELL";
+  kind:
+    | "LIVE_BUY"
+    | "LIVE_SELL"
+    | "FORMING"
+    | "HIST_WIN_BUY"
+    | "HIST_WIN_SELL"
+    | "HIST_SL"
+    | "HIST_OPEN_BUY"
+    | "HIST_OPEN_SELL";
   label: string;
   priority: number;
 }
@@ -160,6 +182,60 @@ export function ExpertMarketCommentaryStrip({
   );
 }
 
+/**
+ * Computes coordinates for a TP/Entry/SL position box on the Lightweight-Charts canvas.
+ */
+function buildBoxCoords(
+  cs: ISeriesApi<"Candlestick">,
+  tsApi: ReturnType<IChartApi["timeScale"]>,
+  anchorTs: number | null,
+  entryPrice: number,
+  slPrice: number,
+  tp1Price: number,
+  tp2Price: number,
+  isBuy: boolean,
+  latestX: number,
+  plotRight: number,
+  plotBottom: number
+): BoxCoords | null {
+  if (entryPrice <= 0 || slPrice <= 0 || tp2Price <= 0) return null;
+  const anchorRaw = anchorTs ? tsApi.timeToCoordinate(anchorTs as unknown as Time) : null;
+  const entryYRaw = cs.priceToCoordinate(entryPrice);
+  const slYRaw = cs.priceToCoordinate(slPrice);
+  const tp1YRaw = tp1Price > 0 ? cs.priceToCoordinate(tp1Price) : null;
+  const tp2YRaw = cs.priceToCoordinate(tp2Price);
+
+  if (entryYRaw === null || slYRaw === null || tp2YRaw === null) return null;
+
+  const entryY = clampNum(Number(entryYRaw), 8, plotBottom - 8);
+  const slY = clampNum(Number(slYRaw), 6, plotBottom - 4);
+  const tp2Y = clampNum(Number(tp2YRaw), 6, plotBottom - 4);
+  const tp1Y = tp1YRaw !== null ? clampNum(Number(tp1YRaw), 6, plotBottom - 4) : null;
+
+  const rawLeft = anchorRaw !== null ? Number(anchorRaw) : Math.max(20, latestX - 150);
+  const left = clampNum(rawLeft, 8, Math.max(12, plotRight - 110));
+  const right = clampNum(Math.max(latestX + 76, left + 132), left + 80, plotRight - 4);
+
+  const profitTop = Math.min(entryY, tp2Y);
+  const profitHeight = Math.max(10, Math.abs(tp2Y - entryY));
+  const stopTop = Math.min(entryY, slY);
+  const stopHeight = Math.max(10, Math.abs(slY - entryY));
+
+  return {
+    left,
+    width: Math.max(72, right - left),
+    profitTop,
+    profitHeight,
+    stopTop,
+    stopHeight,
+    entryY,
+    tp1Y,
+    tp2Y,
+    slY,
+    isBuy,
+  };
+}
+
 export function ChartSignalOverlay({
   chartRef,
   candleSeriesRef,
@@ -167,6 +243,10 @@ export function ChartSignalOverlay({
   candles,
   decimals,
   activeSetup,
+  draftClickPlan = null,
+  onFlipDraftDirection,
+  onClearDraftPlan,
+  onOpenDraftQuickOrder,
   formingPreview,
   countdownText,
   historicalSignals = [],
@@ -179,16 +259,38 @@ export function ChartSignalOverlay({
   candles: OverlayCandleItem[];
   decimals: number;
   activeSetup: ActivePositionOverlaySetup | null;
+  draftClickPlan?: DraftClickPlanOverlay | null;
+  onFlipDraftDirection?: () => void;
+  onClearDraftPlan?: () => void;
+  onOpenDraftQuickOrder?: () => void;
   formingPreview?: FormingCandidatePreview | null;
   countdownText?: string;
   historicalSignals?: ImmutableSignalRecord[];
   viewMode?: OverlaySignalViewMode;
   suppressPositionBox?: boolean;
 }) {
-  const [box, setBox] = useState<BoxCoords | null>(null);
+  const [liveBox, setLiveBox] = useState<BoxCoords | null>(null);
+  const [draftBox, setDraftBox] = useState<BoxCoords | null>(null);
   const [badges, setBadges] = useState<PositionedBadge[]>([]);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const rafRef = useRef<number | null>(null);
+
+  // Strict Confirmed-Signal Gate: ONLY render live AL/SAT callout pills when backend closed-candle engine
+  // has an active confirmed signal (`score >= 60` & `EV >= +0.18R` & `direction in ["BUY", "SELL"]`).
+  const confirmedLiveSetup = useMemo<ActivePositionOverlaySetup | null>(() => {
+    if (!activeSetup) return null;
+    if (activeSetup.direction !== "BUY" && activeSetup.direction !== "SELL") return null;
+    if (
+      activeSetup.status &&
+      activeSetup.status !== "CONFIRMED" &&
+      activeSetup.status !== "QUALIFIED" &&
+      activeSetup.status !== "ACTIVE"
+    ) {
+      return null;
+    }
+    if (activeSetup.scorePct < 60 || activeSetup.evR < 0.18) return null;
+    return activeSetup;
+  }, [activeSetup]);
 
   const candleByTs = useMemo(() => {
     const m = new Map<number, OverlayCandleItem>();
@@ -203,7 +305,8 @@ export function ChartSignalOverlay({
     const cs = candleSeriesRef.current;
     const el = containerRef.current;
     if (!chart || !cs || !el || candles.length === 0) {
-      setBox(null);
+      setLiveBox(null);
+      setDraftBox(null);
       setBadges([]);
       return;
     }
@@ -213,7 +316,6 @@ export function ChartSignalOverlay({
     if (w <= 40 || h <= 40) return;
     setDims((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
 
-    // Reserve right 68px for price axis & bottom 26px for time axis
     const plotRight = Math.max(80, w - 68);
     const plotBottom = Math.max(60, h - 28);
     const tsApi = chart.timeScale();
@@ -222,72 +324,80 @@ export function ChartSignalOverlay({
     const lastBarCoord = tsApi.timeToCoordinate(lastBar.time as unknown as Time);
     const latestX = lastBarCoord !== null ? Number(lastBarCoord) : plotRight - 64;
 
-    // 1. Compute Active Setup TradingView-Style Shaded TP/SL Position Box
-    if (activeSetup && !suppressPositionBox && activeSetup.entryPrice > 0 && activeSetup.slPrice > 0 && activeSetup.tp2Price > 0) {
-      const anchorRaw = tsApi.timeToCoordinate(activeSetup.barTs as unknown as Time);
-      const entryYRaw = cs.priceToCoordinate(activeSetup.entryPrice);
-      const slYRaw = cs.priceToCoordinate(activeSetup.slPrice);
-      const tp1YRaw = activeSetup.tp1Price > 0 ? cs.priceToCoordinate(activeSetup.tp1Price) : null;
-      const tp2YRaw = cs.priceToCoordinate(activeSetup.tp2Price);
-
-      if (entryYRaw !== null && slYRaw !== null && tp2YRaw !== null) {
-        const entryY = clampNum(Number(entryYRaw), 8, plotBottom - 8);
-        const slY = clampNum(Number(slYRaw), 6, plotBottom - 4);
-        const tp2Y = clampNum(Number(tp2YRaw), 6, plotBottom - 4);
-        const tp1Y = tp1YRaw !== null ? clampNum(Number(tp1YRaw), 6, plotBottom - 4) : null;
-
-        const rawLeft = anchorRaw !== null ? Number(anchorRaw) : Math.max(16, latestX - 140);
-        const left = clampNum(rawLeft, 8, Math.max(12, plotRight - 96));
-        const right = clampNum(Math.max(latestX + 76, left + 116), left + 72, plotRight - 4);
-
-        const profitTop = Math.min(entryY, tp2Y);
-        const profitHeight = Math.max(10, Math.abs(tp2Y - entryY));
-        const stopTop = Math.min(entryY, slY);
-        const stopHeight = Math.max(10, Math.abs(slY - entryY));
-
-        setBox({
-          left,
-          width: Math.max(64, right - left),
-          profitTop,
-          profitHeight,
-          stopTop,
-          stopHeight,
-          entryY,
-          tp1Y,
-          tp2Y,
-          slY,
-          isBuy: activeSetup.direction === "BUY",
-        });
-      } else {
-        setBox(null);
-      }
+    // 1A. Confirmed Live Signal Position Box (suppressed while user inspects a manual draft click plan)
+    if (confirmedLiveSetup && !suppressPositionBox && !draftClickPlan) {
+      setLiveBox(
+        buildBoxCoords(
+          cs,
+          tsApi,
+          confirmedLiveSetup.barTs,
+          confirmedLiveSetup.entryPrice,
+          confirmedLiveSetup.slPrice,
+          confirmedLiveSetup.tp1Price,
+          confirmedLiveSetup.tp2Price,
+          confirmedLiveSetup.direction === "BUY",
+          latestX,
+          plotRight,
+          plotBottom
+        )
+      );
     } else {
-      setBox(null);
+      setLiveBox(null);
     }
 
-    // 2. Compute High-Contrast Callout Badges (Active + Forming Preview + Historical)
+    // 1B. User Manual Click Draft Plan (`🎯 SEÇİLEN GİRİŞ PLANI`) — NEVER spawns a live candle signal pill!
+    if (draftClickPlan) {
+      setDraftBox(
+        buildBoxCoords(
+          cs,
+          tsApi,
+          null,
+          draftClickPlan.entryPrice,
+          draftClickPlan.slPrice,
+          draftClickPlan.tp1Price,
+          draftClickPlan.tp2Price,
+          draftClickPlan.direction === "BUY",
+          latestX,
+          plotRight,
+          plotBottom
+        )
+      );
+    } else {
+      setDraftBox(null);
+    }
+
+    // 2. High-Contrast Signal Callout Badges (STRICTLY Confirmed Engine Signals + Forming Preview + Historical)
     const rawBadges: PositionedBadge[] = [];
 
-    if (activeSetup) {
-      const cBar = candleByTs.get(activeSetup.barTs) ?? candles[Math.max(0, candles.length - 2)];
-      const xCoord = tsApi.timeToCoordinate((cBar?.time ?? activeSetup.barTs) as unknown as Time);
-      const isBuy = activeSetup.direction === "BUY";
-      const anchorPrice = cBar ? (isBuy ? cBar.low : cBar.high) : activeSetup.entryPrice;
+    if (confirmedLiveSetup) {
+      const cBar = candleByTs.get(confirmedLiveSetup.barTs) ?? candles[Math.max(0, candles.length - 2)];
+      const xCoord = tsApi.timeToCoordinate((cBar?.time ?? confirmedLiveSetup.barTs) as unknown as Time);
+      const isBuy = confirmedLiveSetup.direction === "BUY";
+      const anchorPrice = cBar ? (isBuy ? cBar.low : cBar.high) : confirmedLiveSetup.entryPrice;
       const yCoord = cs.priceToCoordinate(anchorPrice);
+      const isStrongTier = confirmedLiveSetup.scorePct >= 75 && confirmedLiveSetup.evR >= 0.25;
+      const livePillLabel = isStrongTier
+        ? isBuy
+          ? "🟢 GÜÇLÜ AL"
+          : "🔴 GÜÇLÜ SAT"
+        : isBuy
+          ? "🟢 AL"
+          : "🔴 SAT";
+
       if (xCoord !== null && yCoord !== null && Number(xCoord) >= 8 && Number(xCoord) <= plotRight) {
         rawBadges.push({
-          key: `live-${activeSetup.barTs}-${activeSetup.direction}`,
+          key: `live-${confirmedLiveSetup.barTs}-${confirmedLiveSetup.direction}`,
           x: Number(xCoord),
           y: clampNum(Number(yCoord), 28, plotBottom - 26),
           isAbove: !isBuy,
           kind: isBuy ? "LIVE_BUY" : "LIVE_SELL",
-          label: isBuy ? "🟢 GÜÇLÜ AL" : "🔴 GÜÇLÜ SAT",
+          label: livePillLabel,
           priority: 100,
         });
       }
     }
 
-    if (formingPreview && (!activeSetup || formingPreview.bar_ts !== activeSetup.barTs)) {
+    if (formingPreview && (!confirmedLiveSetup || formingPreview.bar_ts !== confirmedLiveSetup.barTs)) {
       const fBar = candleByTs.get(formingPreview.bar_ts) ?? lastBar;
       const xCoord = tsApi.timeToCoordinate((fBar?.time ?? formingPreview.bar_ts) as unknown as Time);
       const isBuy = formingPreview.direction === "BUY";
@@ -309,7 +419,7 @@ export function ChartSignalOverlay({
 
     if (viewMode === "ALL_SIGNALS" && historicalSignals.length > 0) {
       for (const s of historicalSignals) {
-        if (activeSetup && s.bar_ts === activeSetup.barTs) continue;
+        if (confirmedLiveSetup && s.bar_ts === confirmedLiveSetup.barTs) continue;
         const xCoord = tsApi.timeToCoordinate(s.bar_ts as unknown as Time);
         if (xCoord === null || Number(xCoord) < 14 || Number(xCoord) > plotRight - 10) continue;
         const sBar = candleByTs.get(s.bar_ts);
@@ -341,7 +451,6 @@ export function ChartSignalOverlay({
       }
     }
 
-    // Horizontal de-clustering so mobile (390px) & dense zoom ranges never overlap badges
     rawBadges.sort((a, b) => b.priority - a.priority || b.x - a.x);
     const minGapPx = w < 520 ? 78 : 92;
     const accepted: PositionedBadge[] = [];
@@ -361,7 +470,8 @@ export function ChartSignalOverlay({
     containerRef,
     candles,
     candleByTs,
-    activeSetup,
+    confirmedLiveSetup,
+    draftClickPlan,
     formingPreview,
     countdownText,
     historicalSignals,
@@ -415,115 +525,264 @@ export function ChartSignalOverlay({
       data-testid="chart-custom-signal-overlay"
       className="pointer-events-none absolute inset-0 z-[14] overflow-hidden select-none"
     >
-      {/* 1. TradingView-Style Shaded Profit (`TP`) & Risk (`SL`) Position Box */}
-      {box && activeSetup && (
+      {/* 1A. Confirmed Live Signal TradingView-Style Shaded Position Box */}
+      {liveBox && confirmedLiveSetup && !draftClickPlan && (
         <>
-          {/* Emerald Profit Zone (`Entry -> TP2`) */}
           <div
             data-testid="chart-overlay-profit-box"
             style={{
-              left: `${box.left}px`,
-              top: `${box.profitTop}px`,
-              width: `${box.width}px`,
-              height: `${box.profitHeight}px`,
+              left: `${liveBox.left}px`,
+              top: `${liveBox.profitTop}px`,
+              width: `${liveBox.width}px`,
+              height: `${liveBox.profitHeight}px`,
               backgroundColor: "rgba(0, 245, 160, 0.14)",
-              borderTop: box.isBuy ? "2px solid #00F5A0" : "none",
-              borderBottom: !box.isBuy ? "2px solid #00F5A0" : "none",
+              borderTop: liveBox.isBuy ? "2px solid #00F5A0" : "none",
+              borderBottom: !liveBox.isBuy ? "2px solid #00F5A0" : "none",
               borderLeft: "1px solid rgba(0, 245, 160, 0.40)",
               borderRight: "1px dashed rgba(0, 245, 160, 0.30)",
             }}
             className="absolute"
           />
 
-          {/* Crimson Stop Zone (`Entry -> SL`) */}
           <div
             data-testid="chart-overlay-stop-box"
             style={{
-              left: `${box.left}px`,
-              top: `${box.stopTop}px`,
-              width: `${box.width}px`,
-              height: `${box.stopHeight}px`,
+              left: `${liveBox.left}px`,
+              top: `${liveBox.stopTop}px`,
+              width: `${liveBox.width}px`,
+              height: `${liveBox.stopHeight}px`,
               backgroundColor: "rgba(255, 59, 105, 0.16)",
-              borderBottom: box.isBuy ? "2px solid #FF3B69" : "none",
-              borderTop: !box.isBuy ? "2px solid #FF3B69" : "none",
+              borderBottom: liveBox.isBuy ? "2px solid #FF3B69" : "none",
+              borderTop: !liveBox.isBuy ? "2px solid #FF3B69" : "none",
               borderLeft: "1px solid rgba(255, 59, 105, 0.45)",
               borderRight: "1px dashed rgba(255, 59, 105, 0.30)",
             }}
             className="absolute"
           />
 
-          {/* Internal Dashed TP1 Line */}
-          {box.tp1Y !== null && Math.abs(box.tp1Y - box.entryY) > 12 && Math.abs(box.tp1Y - box.tp2Y) > 12 && (
-            <div
-              style={{
-                left: `${box.left}px`,
-                top: `${box.tp1Y}px`,
-                width: `${box.width}px`,
-                borderTop: "1px dashed rgba(0, 245, 160, 0.72)",
-              }}
-              className="absolute"
-            >
-              {!isCompactMobile && (
-                <span className="absolute right-1.5 -top-4 px-1.5 py-0.2 rounded bg-[#051B14]/90 border border-[#00F5A0]/50 font-mono text-[9.5px] font-bold text-[#00F5A0] whitespace-nowrap">
-                  🎯 TP1: {activeSetup.tp1Price.toFixed(decimals)}
-                </span>
-              )}
-            </div>
-          )}
+          {liveBox.tp1Y !== null &&
+            Math.abs(liveBox.tp1Y - liveBox.entryY) > 12 &&
+            Math.abs(liveBox.tp1Y - liveBox.tp2Y) > 12 && (
+              <div
+                style={{
+                  left: `${liveBox.left}px`,
+                  top: `${liveBox.tp1Y}px`,
+                  width: `${liveBox.width}px`,
+                  borderTop: "1px dashed rgba(0, 245, 160, 0.72)",
+                }}
+                className="absolute"
+              >
+                {!isCompactMobile && (
+                  <span className="absolute right-1.5 -top-4 px-1.5 py-0.2 rounded bg-[#051B14]/90 border border-[#00F5A0]/50 font-mono text-[9.5px] font-bold text-[#00F5A0] whitespace-nowrap">
+                    🎯 TP1: {confirmedLiveSetup.tp1Price.toFixed(decimals)}
+                  </span>
+                )}
+              </div>
+            )}
 
-          {/* Crisp Entry Divider Line */}
           <div
             style={{
-              left: `${box.left}px`,
-              top: `${box.entryY}px`,
-              width: `${box.width}px`,
+              left: `${liveBox.left}px`,
+              top: `${liveBox.entryY}px`,
+              width: `${liveBox.width}px`,
               borderTop: "1.5px solid #F8FAFC",
             }}
             className="absolute"
           />
 
-          {/* Floating Pill: TP2 */}
           <div
             style={{
-              left: `${clampNum(box.left + 6, 8, Math.max(12, dims.w - 220))}px`,
-              top: `${clampNum(box.tp2Y - 10, 4, Math.max(12, dims.h - 48))}px`,
+              left: `${clampNum(liveBox.left + 6, 8, Math.max(12, dims.w - 220))}px`,
+              top: `${clampNum(liveBox.tp2Y - 10, 4, Math.max(12, dims.h - 48))}px`,
             }}
             className="absolute px-2 py-0.5 rounded-md bg-[#041912]/95 border border-[#00F5A0] shadow-lg font-mono text-[10px] font-extrabold text-[#00F5A0] whitespace-nowrap"
           >
-            🎯 TP2: {activeSetup.tp2Price.toFixed(decimals)} (+{activeSetup.rrRatio.toFixed(1)}R)
+            🎯 TP2: {confirmedLiveSetup.tp2Price.toFixed(decimals)} (+{confirmedLiveSetup.rrRatio.toFixed(1)}R)
           </div>
 
-          {/* Floating Pill: Entry + Score + EV */}
           <div
             style={{
-              left: `${clampNum(box.left + 6, 8, Math.max(12, dims.w - 265))}px`,
-              top: `${clampNum(box.entryY - 10, 22, Math.max(26, dims.h - 66))}px`,
+              left: `${clampNum(liveBox.left + 6, 8, Math.max(12, dims.w - 265))}px`,
+              top: `${clampNum(liveBox.entryY - 10, 22, Math.max(26, dims.h - 66))}px`,
             }}
             className="absolute px-2 py-0.5 rounded-md bg-[#0B111D]/95 border border-white/80 shadow-xl font-mono text-[10px] font-extrabold text-white whitespace-nowrap"
           >
-            ⚡ {activeSetup.direction === "BUY" ? "AL" : "SAT"} GİRİŞ: {activeSetup.entryPrice.toFixed(decimals)}
+            ⚡ ONAYLI {confirmedLiveSetup.direction === "BUY" ? "AL" : "SAT"} GİRİŞ:{" "}
+            {confirmedLiveSetup.entryPrice.toFixed(decimals)}
             {!isCompactMobile && (
               <span className="text-[#38BDF8] ml-1">
-                (Skor %{Math.round(activeSetup.scorePct)} · EV {activeSetup.evR >= 0 ? "+" : ""}
-                {activeSetup.evR.toFixed(2)}R)
+                (Skor %{Math.round(confirmedLiveSetup.scorePct)} · EV {confirmedLiveSetup.evR >= 0 ? "+" : ""}
+                {confirmedLiveSetup.evR.toFixed(2)}R)
               </span>
             )}
           </div>
 
-          {/* Floating Pill: STOP */}
           <div
             style={{
-              left: `${clampNum(box.left + 6, 8, Math.max(12, dims.w - 205))}px`,
-              top: `${clampNum(box.slY - 10, 4, Math.max(12, dims.h - 46))}px`,
+              left: `${clampNum(liveBox.left + 6, 8, Math.max(12, dims.w - 205))}px`,
+              top: `${clampNum(liveBox.slY - 10, 4, Math.max(12, dims.h - 46))}px`,
             }}
             className="absolute px-2 py-0.5 rounded-md bg-[#22070E]/95 border border-[#FF3B69] shadow-lg font-mono text-[10px] font-extrabold text-[#FF6B8B] whitespace-nowrap"
           >
-            🛑 STOP: {activeSetup.slPrice.toFixed(decimals)} (-1.0R)
+            🛑 STOP: {confirmedLiveSetup.slPrice.toFixed(decimals)} (-1.0R)
           </div>
         </>
       )}
 
-      {/* 2. High-Contrast Signal Callout Badges (Active + Forming Preview + Historical) */}
+      {/* 1B. User Click Draft Plan (`🎯 SEÇİLEN GİRİŞ PLANI (AL / SAT)`) — Clean Manual Preview, NEVER a Live Signal */}
+      {draftBox && draftClickPlan && (
+        <div data-testid="chart-draft-click-plan">
+          <div
+            style={{
+              left: `${draftBox.left}px`,
+              top: `${draftBox.profitTop}px`,
+              width: `${draftBox.width}px`,
+              height: `${draftBox.profitHeight}px`,
+              backgroundColor: "rgba(56, 189, 248, 0.10)",
+              borderTop: draftBox.isBuy ? "1.5px dashed #38BDF8" : "none",
+              borderBottom: !draftBox.isBuy ? "1.5px dashed #38BDF8" : "none",
+              borderLeft: "1px dashed rgba(56, 189, 248, 0.45)",
+              borderRight: "1px dashed rgba(56, 189, 248, 0.25)",
+            }}
+            className="absolute"
+          />
+
+          <div
+            style={{
+              left: `${draftBox.left}px`,
+              top: `${draftBox.stopTop}px`,
+              width: `${draftBox.width}px`,
+              height: `${draftBox.stopHeight}px`,
+              backgroundColor: "rgba(244, 63, 94, 0.10)",
+              borderBottom: draftBox.isBuy ? "1.5px dashed #FB7185" : "none",
+              borderTop: !draftBox.isBuy ? "1.5px dashed #FB7185" : "none",
+              borderLeft: "1px dashed rgba(251, 113, 133, 0.45)",
+              borderRight: "1px dashed rgba(251, 113, 133, 0.25)",
+            }}
+            className="absolute"
+          />
+
+          {draftBox.tp1Y !== null &&
+            Math.abs(draftBox.tp1Y - draftBox.entryY) > 12 &&
+            Math.abs(draftBox.tp1Y - draftBox.tp2Y) > 12 && (
+              <div
+                style={{
+                  left: `${draftBox.left}px`,
+                  top: `${draftBox.tp1Y}px`,
+                  width: `${draftBox.width}px`,
+                  borderTop: "1px dashed rgba(56, 189, 248, 0.60)",
+                }}
+                className="absolute"
+              >
+                {!isCompactMobile && (
+                  <span className="absolute right-1.5 -top-4 px-1.5 py-0.2 rounded bg-[#071524]/90 border border-[#38BDF8]/50 font-mono text-[9.5px] font-bold text-[#38BDF8] whitespace-nowrap">
+                    TP1: {draftClickPlan.tp1Price.toFixed(decimals)}
+                  </span>
+                )}
+              </div>
+            )}
+
+          <div
+            style={{
+              left: `${draftBox.left}px`,
+              top: `${draftBox.entryY}px`,
+              width: `${draftBox.width}px`,
+              borderTop: "1.5px dashed #38BDF8",
+            }}
+            className="absolute"
+          />
+
+          <div
+            style={{
+              left: `${clampNum(draftBox.left + 6, 8, Math.max(12, dims.w - 220))}px`,
+              top: `${clampNum(draftBox.tp2Y - 10, 4, Math.max(12, dims.h - 48))}px`,
+            }}
+            className="absolute px-2 py-0.5 rounded-md bg-[#061826]/95 border border-[#38BDF8]/80 shadow-md font-mono text-[10px] font-bold text-[#38BDF8] whitespace-nowrap"
+          >
+            🎯 Plan TP2: {draftClickPlan.tp2Price.toFixed(decimals)} (1:{draftClickPlan.rrRatio.toFixed(2)} R:R)
+          </div>
+
+          <div
+            style={{
+              left: `${clampNum(draftBox.left + 6, 8, Math.max(12, dims.w - 205))}px`,
+              top: `${clampNum(draftBox.slY - 10, 4, Math.max(12, dims.h - 46))}px`,
+            }}
+            className="absolute px-2 py-0.5 rounded-md bg-[#22070E]/95 border border-[#FB7185]/80 shadow-md font-mono text-[10px] font-bold text-[#FDA4AF] whitespace-nowrap"
+          >
+            🛑 Plan SL: {draftClickPlan.slPrice.toFixed(decimals)} (-1.0R)
+          </div>
+
+          {/* Interactive Draft Plan Header Bar with Inline Flip (`AL ↔ SAT`) & Close (`✕`) */}
+          <div
+            data-chart-ui="true"
+            data-testid="chart-draft-plan-header"
+            style={{
+              left: `${clampNum(draftBox.left + 6, 8, Math.max(12, dims.w - (isCompactMobile ? 250 : 410)))}px`,
+              top: `${clampNum(draftBox.entryY - 13, 24, Math.max(28, dims.h - 72))}px`,
+            }}
+            className="pointer-events-auto absolute z-[22] px-2 py-0.5 rounded-lg bg-[#081220]/95 border border-[#38BDF8] shadow-xl flex items-center gap-1.5 font-mono text-[10px] text-white whitespace-nowrap"
+          >
+            <span className="font-extrabold text-[#38BDF8]">
+              🎯 SEÇİLEN GİRİŞ PLANI ({draftClickPlan.direction === "BUY" ? "AL" : "SAT"}):{" "}
+              {draftClickPlan.entryPrice.toFixed(decimals)}
+            </span>
+            {draftClickPlan.isCounterTrend ? (
+              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 font-bold text-[9.5px]">
+                ⚠️ Trend Tersi Seçim
+              </span>
+            ) : (
+              !isCompactMobile && (
+                <span className="text-emerald-300 text-[9.5px]">
+                  (Uyum %{Math.round(draftClickPlan.alignmentScorePct)})
+                </span>
+              )
+            )}
+            {onFlipDraftDirection && (
+              <button
+                type="button"
+                data-chart-ui="true"
+                data-testid="overlay-flip-draft-dir-btn"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onFlipDraftDirection();
+                }}
+                className="px-1.5 py-0.5 rounded bg-[#13263E] hover:bg-[#1C3554] border border-[#38BDF8]/60 text-[9.5px] font-bold text-white transition-colors"
+              >
+                🔄 Yönü Çevir: AL ↔ SAT
+              </button>
+            )}
+            {onOpenDraftQuickOrder && !isCompactMobile && (
+              <button
+                type="button"
+                data-chart-ui="true"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onOpenDraftQuickOrder();
+                }}
+                className="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-[9.5px] font-bold text-emerald-300 transition-colors"
+              >
+                ⚡ Emir
+              </button>
+            )}
+            {onClearDraftPlan && (
+              <button
+                type="button"
+                data-chart-ui="true"
+                data-testid="overlay-clear-draft-btn"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onClearDraftPlan();
+                }}
+                className="px-1.5 py-0.5 rounded bg-[#1E293B] hover:bg-[#334155] text-[9.5px] font-bold text-slate-200 transition-colors"
+              >
+                ✕ Kapat
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. High-Contrast Signal Callout Badges (STRICTLY Confirmed Engine Signals + Forming + Historical) */}
       {badges.map((b) => {
         const isLiveBuy = b.kind === "LIVE_BUY";
         const isLiveSell = b.kind === "LIVE_SELL";

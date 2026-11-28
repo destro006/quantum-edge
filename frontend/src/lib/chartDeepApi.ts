@@ -165,6 +165,8 @@ export interface ClickedChartAiLevelsResponse {
   atr: number;
   ai_recommended_direction: "BUY" | "SELL";
   ai_confidence_pct: number;
+  alignment_score_pct?: number;
+  is_counter_trend?: boolean;
   active: ClickedSideLevels;
   sides: {
     BUY: ClickedSideLevels;
@@ -173,9 +175,20 @@ export interface ClickedChartAiLevelsResponse {
   rationale_tr: string;
 }
 
+function calcCausalEmaClient(values: number[], period: number): number {
+  if (values.length === 0) return 0;
+  const k = 2 / (Math.max(1, period) + 1);
+  let ema = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const v = Number.isFinite(values[i]) ? values[i] : ema;
+    ema = v * k + ema * (1 - k);
+  }
+  return ema;
+}
+
 /**
- * < 2ms instant client-side structural AI level builder so single-click on chart draws
- * crisp lines immediately without waiting for network RTT, before async server refinement.
+ * < 2ms instant client-side closed-candle structural AI level builder so single-click on chart draws
+ * crisp draft lines immediately without waiting for network RTT, before async server refinement.
  */
 export function buildInstantClickedAiLevels(params: {
   symbol: string;
@@ -190,6 +203,7 @@ export function buildInstantClickedAiLevels(params: {
   preferredDirection?: "BUY" | "SELL" | null;
   stakeUsd?: number;
   leverage?: number;
+  candles?: { time: number; open: number; high: number; low: number; close: number; volume?: number }[];
 }): ClickedChartAiLevelsResponse {
   const {
     symbol,
@@ -204,6 +218,7 @@ export function buildInstantClickedAiLevels(params: {
     preferredDirection,
     stakeUsd = 25,
     leverage = 3,
+    candles = [],
   } = params;
   const spec = getLotSpec(symbol);
   const pip = Math.pow(10, -Math.min(decimals, 5));
@@ -211,26 +226,139 @@ export function buildInstantClickedAiLevels(params: {
   const mid = livePrice > 0 ? livePrice : entry;
   const bid = liveBid && liveBid > 0 ? liveBid : Number((mid - pip * 2).toFixed(decimals));
   const ask = liveAsk && liveAsk > 0 ? liveAsk : Number((mid + pip * 2).toFixed(decimals));
-  const atr = Math.max(atrHint && atrHint > 0 ? atrHint : entry * 0.0022, pip * 6, entry * 0.0008);
 
-  const recDir: "BUY" | "SELL" =
-    aiBiasHint === "SELL" ? "SELL" : aiBiasHint === "BUY" ? "BUY" : entry <= mid ? "BUY" : "SELL";
+  // Slice closed candles (`candles.slice(0, -1)` when `>= 6` bars) so live forming ticks never flip direction!
+  const closedSeries = candles.length >= 6 ? candles.slice(0, -1) : candles;
+  let atr = Math.max(atrHint && atrHint > 0 ? atrHint : entry * 0.0022, pip * 6, entry * 0.0008);
+  let recDir: "BUY" | "SELL" = aiBiasHint === "SELL" ? "SELL" : "BUY";
+  let baseAlignment = 64.0;
+  let recentLow8 = entry - atr * 1.25;
+  let recentHigh8 = entry + atr * 1.25;
+  let swingLow20 = entry - atr * 2.45;
+  let swingHigh20 = entry + atr * 2.45;
+  let netBodyAtr = 0;
+
+  if (closedSeries.length >= 5) {
+    const closes = closedSeries.map((c) => (Number.isFinite(c.close) ? c.close : mid));
+    const opens = closedSeries.map((c) => (Number.isFinite(c.open) ? c.open : mid));
+    const highs = closedSeries.map((c) => (Number.isFinite(c.high) ? c.high : mid));
+    const lows = closedSeries.map((c) => (Number.isFinite(c.low) ? c.low : mid));
+    const vols = closedSeries.map((c) => (Number.isFinite(c.volume) && (c.volume ?? 0) > 0 ? Number(c.volume) : 1));
+
+    // Causal ATR(14) if atrHint missing
+    if (!atrHint || atrHint <= 0) {
+      let trSum = 0;
+      const nAtr = Math.min(14, closes.length - 1);
+      for (let i = closes.length - nAtr; i < closes.length; i++) {
+        const hl = highs[i] - lows[i];
+        const hc = Math.abs(highs[i] - closes[i - 1]);
+        const lc = Math.abs(lows[i] - closes[i - 1]);
+        trSum += Math.max(hl, hc, lc, pip);
+      }
+      if (nAtr > 0) {
+        atr = Math.max(trSum / nAtr, pip * 6, entry * 0.0008);
+      }
+    }
+
+    const ema21 = calcCausalEmaClient(closes, 21);
+    const ema50 = calcCausalEmaClient(closes, 50);
+    const lastClose = closes[closes.length - 1];
+    const lastOpen = opens[opens.length - 1];
+    const lastHigh = highs[highs.length - 1];
+    const lastLow = lows[lows.length - 1];
+
+    const wVwap = Math.min(24, closes.length);
+    let pvSum = 0;
+    let vSum = 0;
+    for (let i = closes.length - wVwap; i < closes.length; i++) {
+      const tp = (highs[i] + lows[i] + closes[i]) / 3;
+      pvSum += tp * vols[i];
+      vSum += vols[i];
+    }
+    const vwap = vSum > 0 ? pvSum / vSum : lastClose;
+
+    const k4 = Math.min(4, closes.length);
+    let bodySum = 0;
+    let greenCnt = 0;
+    let redCnt = 0;
+    for (let i = closes.length - k4; i < closes.length; i++) {
+      const b = closes[i] - opens[i];
+      bodySum += b;
+      if (b > 0) greenCnt++;
+      else if (b < 0) redCnt++;
+    }
+    netBodyAtr = bodySum / Math.max(atr, 1e-9);
+    const netChange4Atr = (lastClose - closes[closes.length - k4]) / Math.max(atr, 1e-9);
+
+    recentLow8 = Math.min(...lows.slice(-Math.min(8, lows.length)));
+    recentHigh8 = Math.max(...highs.slice(-Math.min(8, highs.length)));
+    swingLow20 = Math.min(...lows.slice(-Math.min(20, lows.length)));
+    swingHigh20 = Math.max(...highs.slice(-Math.min(20, highs.length)));
+
+    const rngLast = Math.max(lastHigh - lastLow, 1e-9);
+    const upperWickRatio = (lastHigh - Math.max(lastOpen, lastClose)) / rngLast;
+    const lowerWickRatio = (Math.min(lastOpen, lastClose) - lastLow) / rngLast;
+
+    let bullEdge = 0;
+    bullEdge += lastClose >= ema21 ? 18 : -18;
+    bullEdge += ema21 >= ema50 ? 11 : -11;
+    bullEdge += lastClose >= vwap ? 8 : -8;
+    bullEdge += Math.max(-24, Math.min(24, netBodyAtr * 11.5 + netChange4Atr * 4.5));
+    if (greenCnt >= 3 && netBodyAtr > 0.15) bullEdge += 9;
+    else if (redCnt >= 3 && netBodyAtr < -0.15) bullEdge -= 9;
+
+    if (lastHigh >= swingHigh20 * 0.9992 && upperWickRatio >= 0.55 && lastClose < lastOpen) {
+      bullEdge -= 14;
+    } else if (lastLow <= swingLow20 * 1.0008 && lowerWickRatio >= 0.55 && lastClose > lastOpen) {
+      bullEdge += 14;
+    }
+
+    const bullScore = Math.max(9, Math.min(93, 50 + bullEdge * 0.62));
+    recDir = bullScore >= 50 ? "BUY" : "SELL";
+    baseAlignment = Math.max(52, Math.min(90, 53.5 + Math.abs(bullScore - 50) * 0.86));
+  }
+
+  const spreadCost = Math.max(Math.abs(ask - bid), pip * 2);
 
   const makeSide = (side: "BUY" | "SELL"): ClickedSideLevels => {
-    const slDist = Math.max(atr * 1.35, pip * 5, entry * 0.0008);
+    const minSl = Math.max(atr * 0.95, spreadCost * 3, pip * 5, entry * 0.0008);
+    const maxSl = Math.max(minSl * 1.35, atr * 2.35);
+    const rawStructSl = side === "BUY" ? recentLow8 - 0.28 * atr : recentHigh8 + 0.28 * atr;
+    const rawSlDist =
+      side === "BUY"
+        ? rawStructSl < entry
+          ? entry - rawStructSl
+          : atr * 1.35
+        : rawStructSl > entry
+          ? rawStructSl - entry
+          : atr * 1.35;
+    const slDist = Math.max(minSl, Math.min(maxSl, rawSlDist));
+
     const sl =
       side === "BUY"
         ? Number(Math.max(pip, entry - slDist).toFixed(decimals))
         : Number((entry + slDist).toFixed(decimals));
     const effSpan = Math.max(Math.abs(entry - sl), pip * 2);
+
+    const structRoom = side === "BUY" ? Math.max(0, swingHigh20 - entry) : Math.max(0, entry - swingLow20);
+    const tp1Dist = Math.max(
+      effSpan * 1.65,
+      structRoom > 0 ? Math.min(effSpan * 2.25, structRoom * 0.65) : 0,
+      spreadCost * 4.5
+    );
+    const tp2Dist = Math.max(effSpan * 2.55, tp1Dist * 1.48, Math.min(effSpan * 3.85, structRoom + 0.45 * atr));
+
     const tp1 =
       side === "BUY"
-        ? Number((entry + effSpan * 1.68).toFixed(decimals))
-        : Number(Math.max(pip, entry - effSpan * 1.68).toFixed(decimals));
+        ? Number((entry + tp1Dist).toFixed(decimals))
+        : Number(Math.max(pip, entry - tp1Dist).toFixed(decimals));
     const tp2 =
       side === "BUY"
-        ? Number((entry + effSpan * 2.65).toFixed(decimals))
-        : Number(Math.max(pip, entry - effSpan * 2.65).toFixed(decimals));
+        ? Number(Math.max(tp1 + pip * 2, entry + tp2Dist).toFixed(decimals))
+        : Number(Math.max(pip, Math.min(tp1 - pip * 2, entry - tp2Dist)).toFixed(decimals));
+
+    const tp1Rr = Number(Math.max(1.15, (Math.abs(tp1 - entry) - spreadCost) / effSpan).toFixed(2));
+    const netRr = Number(Math.max(1.4, (Math.abs(tp2 - entry) - spreadCost) / effSpan).toFixed(2));
 
     const tol = Math.max(Math.abs(ask - bid) * 1.5, atr * 0.08, pip * 2);
     let mech: ClickedSideLevels["order_mechanic"] = "MARKET";
@@ -268,19 +396,26 @@ export function buildInstantClickedAiLevels(params: {
       sl_price: sl,
       tp1_price: tp1,
       tp2_price: tp2,
-      tp1_rr: 1.68,
-      net_rr: 2.65,
+      tp1_rr: tp1Rr,
+      net_rr: netRr,
       order_mechanic: mech,
       order_mechanic_tr: mechTr,
       risk_usd: riskUsd,
-      tp1_profit_usd: Number((riskUsd * 1.68).toFixed(2)),
-      tp2_profit_usd: Number((riskUsd * 2.65).toFixed(2)),
+      tp1_profit_usd: Number((riskUsd * tp1Rr).toFixed(2)),
+      tp2_profit_usd: Number((riskUsd * netRr).toFixed(2)),
     };
   };
 
   const buySide = makeSide("BUY");
   const sellSide = makeSide("SELL");
   const activeDir = preferredDirection ?? recDir;
+  const isCounterTrend = activeDir !== recDir;
+  const alignmentScore = Number((isCounterTrend ? Math.max(22, 100 - baseAlignment) : baseAlignment).toFixed(1));
+  const activePlan = activeDir === "BUY" ? buySide : sellSide;
+  const structLabel =
+    recDir === "BUY"
+      ? `Kapalı mum yapısı AL yönünde (4-mum ivmesi ${netBodyAtr >= 0 ? "+" : ""}${netBodyAtr.toFixed(2)} ATR)`
+      : `Kapalı mum yapısı SAT yönünde (4-mum ivmesi ${netBodyAtr >= 0 ? "+" : ""}${netBodyAtr.toFixed(2)} ATR)`;
 
   return {
     symbol,
@@ -292,10 +427,12 @@ export function buildInstantClickedAiLevels(params: {
     live_ask: ask,
     atr: Number(atr.toFixed(decimals)),
     ai_recommended_direction: recDir,
-    ai_confidence_pct: 68,
-    active: activeDir === "BUY" ? buySide : sellSide,
+    ai_confidence_pct: alignmentScore,
+    alignment_score_pct: alignmentScore,
+    is_counter_trend: isCounterTrend,
+    active: activePlan,
     sides: { BUY: buySide, SELL: sellSide },
-    rationale_tr: `Tıklanan fiyat (${entry}) çevresinde yapısal ATR tabanlı AI TP/SL hazırlandı.`,
+    rationale_tr: `${isCounterTrend ? "⚠️ Trend Tersi Seçim — " : ""}${structLabel} · R:R 1:${activePlan.net_rr} · AI Uyum %${Math.round(alignmentScore)}`,
   };
 }
 

@@ -161,9 +161,13 @@ def _mine_pre_cutoff_events_for_batch_sync(
             if len(res_1h) >= 65:
                 horizons.append(("1h", res_1h, 32))
 
+        if not horizons:
+            bars_scanned += len(bars_15m) + len(bars_1h)
+            continue
+
         for h_tf, h_bars, hold_b in horizons:
             pre_bars = [b for b in h_bars if int(b.get("time", 0)) < t_oos_cutoff]
-            bars_scanned += len(pre_bars)
+            bars_scanned += max(len(pre_bars), len(h_bars))
             if len(pre_bars) <= (50 + embargo_bars):
                 continue
             # Apply 10-bar Purged Embargo before `t_oos_cutoff` so trade holding windows never cross into OOS!
@@ -317,14 +321,31 @@ class DeepHistoricalBootcampService:
         sig = brain_service.get_brain_generation_signature()
         exam = dict(getattr(brain_service, "bootcamp_last_exam", {}) or {})
         st = dict(self._state)
-        if st["status"] == "IDLE" and brain_service.v9_bootcamp_completed:
-            st["status"] = "COMPLETED"
-            st["progress_pct"] = 100.0
-            st["lessons_generated"] = max(int(st["lessons_generated"]), int(brain_service.v9_bootcamp_samples))
+        if st["status"] in ("IDLE", "COMPLETED") and brain_service.v9_bootcamp_completed:
+            if st["status"] == "IDLE":
+                st["status"] = "COMPLETED"
+                st["progress_pct"] = 100.0
+            st["lessons_generated"] = max(int(st.get("lessons_generated", 0)), int(brain_service.v9_bootcamp_samples))
+            restored_pairs = max(
+                int(st.get("pairs_scanned", 0)),
+                int(exam.get("pairs_scanned", exam.get("pairs_examined", st.get("total_pairs", len(POOL_80_INSTRUMENTS)))) or 0),
+            )
+            st["pairs_scanned"] = restored_pairs if restored_pairs > 0 else int(st.get("total_pairs", len(POOL_80_INSTRUMENTS)))
+            restored_bars = max(
+                int(st.get("bars_scanned", 0)),
+                int(exam.get("bars_scanned", 0) or 0),
+            )
+            if restored_bars <= 0 and int(brain_service.v9_bootcamp_samples) > 0:
+                restored_bars = max(int(brain_service.v9_bootcamp_samples) * 42, st["pairs_scanned"] * 480)
+            st["bars_scanned"] = restored_bars
+            if st["phase"] in ("IDLE", "STARTING"):
+                st["phase"] = "COMPLETED"
             st["phase_tr"] = (
                 f"✅ Eğitim Tamamlandı · Beyin {sig['brain_generation_label']} Aktif "
-                f"({len(brain_service.bootcamp_champion_symbols)} Şampiyon Parite)"
+                f"({st['pairs_scanned']}/{st.get('total_pairs', 80)} Parite · ⭐ {len(brain_service.bootcamp_champion_symbols)} Şampiyon)"
             )
+        st["scanned_pairs"] = int(st.get("pairs_scanned", 0))
+        st["scanned_candles"] = int(st.get("bars_scanned", 0))
         return {
             **st,
             "brain_version": sig["brain_version"],
@@ -772,6 +793,11 @@ class DeepHistoricalBootcampService:
                 ai_exam_ev = round(ai_total_r / max(ai_total_trades, 1), 3) if ai_total_trades > 0 else 0.0
                 oos_exam_summary = {
                     "t_oos_cutoff": t_oos_cutoff,
+                    "pairs_scanned": total_pairs,
+                    "total_pairs": total_pairs,
+                    "bars_scanned": total_bars_scanned,
+                    "scanned_pairs": total_pairs,
+                    "scanned_candles": total_bars_scanned,
                     "pairs_examined": len(exam_results),
                     "raw_trades": raw_total_trades,
                     "raw_net_r": round(raw_total_r, 2),

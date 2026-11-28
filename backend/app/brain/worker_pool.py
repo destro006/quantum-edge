@@ -16,7 +16,7 @@ import pandas as pd
 logger = logging.getLogger("quantum_edge.brain.worker_pool")
 
 
-from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, ensure_finite_matrix
 
 FEATURE_NAMES = list(QUANT_V9_FEATURE_NAMES)
 
@@ -67,24 +67,27 @@ def _chronological_order(rows: list[dict[str, Any]]) -> list[int]:
 
 
 def _fit_base_model(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[Any, Any]:
+    X_fin = ensure_finite_matrix(X)
+    w_fin = np.clip(np.nan_to_num(np.asarray(w, dtype=np.float64), nan=1.0, posinf=5.0, neginf=0.1), 0.05, 10.0)
     if kind == "HistGradientBoosting":
         from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
 
         clf = HistGradientBoostingClassifier(max_depth=3, max_iter=35, learning_rate=0.08, random_state=42)
-        clf.fit(X, y, sample_weight=w)
+        clf.fit(X_fin, y, sample_weight=w_fin)
         return clf, None
     from sklearn.linear_model import SGDClassifier  # type: ignore
     from sklearn.preprocessing import StandardScaler  # type: ignore
 
     scaler = StandardScaler()
-    Xs = scaler.fit_transform(X)
+    Xs = scaler.fit_transform(X_fin)
     clf = SGDClassifier(loss="log_loss", max_iter=400, tol=1e-3, random_state=42)
-    clf.fit(Xs, y, sample_weight=w)
+    clf.fit(Xs, y, sample_weight=w_fin)
     return clf, scaler
 
 
 def _raw_proba(clf: Any, scaler: Any, X: np.ndarray) -> np.ndarray:
-    Xin = scaler.transform(X) if scaler is not None else X
+    X_fin = ensure_finite_matrix(X)
+    Xin = scaler.transform(X_fin) if scaler is not None else X_fin
     p = np.asarray(clf.predict_proba(Xin), dtype=float)[:, 1]
     return np.clip(np.nan_to_num(p, nan=NEUTRAL_PRIOR_PROB, posinf=1.0, neginf=0.0), 0.0, 1.0)
 

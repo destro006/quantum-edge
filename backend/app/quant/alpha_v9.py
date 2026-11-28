@@ -62,6 +62,8 @@ QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
 NAN_SAFE_DERIVATIVE_FEATURES: tuple[str, ...] = (
     "oi_delta_pct",
     "funding_crowding_z",
+    "has_oi_data",
+    "has_funding_data",
 )
 
 QUANT_V9_FEATURE_NAMES: list[str] = [
@@ -85,7 +87,7 @@ QUANT_V9_FEATURE_NAMES: list[str] = [
     "hour_sin",
     "hour_cos",
     "pair_rolling_expectancy_r",
-    # v10.1 Orderflow, Dealing-Range Location, BTC SMT / Killzone & NaN-Safe Derivatives
+    # v10.1+ Orderflow, Dealing-Range Location, BTC SMT / Killzone & Finite Presence-Flagged Derivatives
     "taker_cvd_zscore",
     "cvd_price_divergence",
     "sfp_sweep_strength",
@@ -94,9 +96,43 @@ QUANT_V9_FEATURE_NAMES: list[str] = [
     "leader_smt_or_killzone",
     "oi_delta_pct",
     "funding_crowding_z",
+    "has_oi_data",
+    "has_funding_data",
 ]
 
 QUANT_V10_FEATURE_NAMES = QUANT_V9_FEATURE_NAMES
+
+
+def ensure_finite_vector(vec: Any, expected_dim: Optional[int] = None) -> np.ndarray:
+    """
+    Universal NaN/Inf sanitizer for 1D feature vectors before any estimator (`SGDClassifier`,
+    `LogisticRegression`, `StandardScaler`, `HistGradientBoostingClassifier`).
+    """
+    arr = np.asarray(vec, dtype=np.float64).ravel()
+    clean = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if expected_dim is not None and expected_dim > 0 and len(clean) != expected_dim:
+        if len(clean) > expected_dim:
+            return clean[:expected_dim]
+        pad = np.zeros(expected_dim - len(clean), dtype=np.float64)
+        return np.concatenate([clean, pad])
+    return clean
+
+
+def ensure_finite_matrix(X: Any, expected_cols: Optional[int] = None) -> np.ndarray:
+    """
+    Universal NaN/Inf sanitizer for 2D feature matrices before `.fit()`, `.partial_fit()`,
+    `.transform()`, `.decision_function()`, or `.predict_proba()`.
+    """
+    arr = np.asarray(X, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+    clean = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if expected_cols is not None and expected_cols > 0 and clean.shape[1] != expected_cols:
+        if clean.shape[1] > expected_cols:
+            return clean[:, :expected_cols]
+        pad = np.zeros((clean.shape[0], expected_cols - clean.shape[1]), dtype=np.float64)
+        return np.hstack([clean, pad])
+    return clean
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -711,11 +747,17 @@ def compute_qlib20_vector_at(
     )
     kz_or_smt = _clamp((1.0 if kz_c > 0 else 0.0) + judas_s * 0.5, -2.0, 2.0)
 
-    # STRICT ZERO TRAIN-SERVE SKEW: keep `np.nan` when historical/live OI or Funding is unavailable!
+    # STRICT ZERO TRAIN-SERVE SKEW + UNIVERSAL FINITE MATRIX CONTRACT:
+    # Encode optional OI/Funding via explicit binary presence flags (`has_oi_data`, `has_funding_data`)
+    # alongside finite zero-filled values so missing 180d history (`has=0, val=0`) is 100% distinct
+    # from live neutral (`has=1, val=0`) AND zero NaNs ever reach SGDClassifier / StandardScaler!
     oi_raw = float(q9["oi_delta_pct"][idx]) if "oi_delta_pct" in q9 else float("nan")
-    oi_feat = _clamp(oi_raw, -25.0, 25.0) if math.isfinite(oi_raw) else float("nan")
+    has_oi = 1.0 if math.isfinite(oi_raw) else 0.0
+    oi_feat = _clamp(oi_raw, -25.0, 25.0) if has_oi > 0.5 else 0.0
+
     fund_raw = float(q9["funding_crowding_z"][idx]) if "funding_crowding_z" in q9 else float("nan")
-    fund_feat = (_clamp(fund_raw, -5.0, 5.0) * d) if math.isfinite(fund_raw) else float("nan")
+    has_fund = 1.0 if math.isfinite(fund_raw) else 0.0
+    fund_feat = (_clamp(fund_raw, -5.0, 5.0) * d) if has_fund > 0.5 else 0.0
 
     vec = np.array(
         [
@@ -747,18 +789,18 @@ def compute_qlib20_vector_at(
             _clamp(kz_or_smt, -2.5, 2.5),
             oi_feat,
             fund_feat,
+            has_oi,
+            has_fund,
         ],
         dtype=np.float64,
     )
-    return vec
+    return ensure_finite_vector(vec)
 
 
 def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
     """
-    Converts a Quant v10.1 (28F), Quant v9 (20F), or legacy 13-feature `quantum_brain.db` row
-    into the canonical 28-element stationary vector.
-    GUARANTEE: `oi_delta_pct` & `funding_crowding_z` NEVER default to `0.0` when missing —
-    they strictly preserve `float('nan')` so `HistGradientBoostingClassifier` splits cleanly!
+    Converts a Quant v10.1+ (30F/28F), Quant v9 (20F), or legacy 13-feature `quantum_brain.db` row
+    into the canonical 30-element 100% finite stationary vector (`has_oi_data` + `has_funding_data`).
     """
     def _sf(key: str, default: float = 0.0) -> float:
         v = row.get(key)
@@ -785,6 +827,12 @@ def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
             return f if math.isfinite(f) else float("nan")
         except (TypeError, ValueError):
             return float("nan")
+
+    def _has_key(key: str) -> bool:
+        if key in row and row.get(key) is not None:
+            return True
+        feats_nested = row.get("features")
+        return isinstance(feats_nested, dict) and (key in feats_nested) and (feats_nested.get(key) is not None)
 
     # Legacy fallbacks when hydrating pre-v9 lessons from SQLite/Postgres
     has_v9 = ("hurst_proxy" in row) or (isinstance(row.get("features"), dict) and "hurst_proxy" in row["features"])
@@ -824,37 +872,45 @@ def row_to_qlib20_vector(row: dict[str, Any]) -> list[float]:
 
     oi_nan = _sf_nan("oi_delta_pct")
     fund_nan = _sf_nan("funding_crowding_z")
+    has_oi = (1.0 if _sf("has_oi_data", 0.0) >= 0.5 else 0.0) if _has_key("has_oi_data") else (1.0 if math.isfinite(oi_nan) else 0.0)
+    has_fund = (1.0 if _sf("has_funding_data", 0.0) >= 0.5 else 0.0) if _has_key("has_funding_data") else (1.0 if math.isfinite(fund_nan) else 0.0)
+    oi_clean = _clamp(oi_nan, -25.0, 25.0) if (has_oi > 0.5 and math.isfinite(oi_nan)) else 0.0
+    fund_clean = _clamp(fund_nan, -5.0, 5.0) if (has_fund > 0.5 and math.isfinite(fund_nan)) else 0.0
 
-    return [
-        _clamp(hurst_v, 0.05, 0.95),
-        _clamp(er_v, 0.0, 1.0),
-        _clamp(vwap_z, -5.0, 5.0),
-        _clamp(rvol_v, 0.1, 8.0),
-        _clamp(sq_z, -4.0, 4.0),
-        _clamp(up_w, 0.0, 1.0),
-        _clamp(lo_w, 0.0, 1.0),
-        _clamp(body_atr, -4.0, 4.0),
-        _clamp(r1, -5.0, 5.0),
-        _clamp(r5, -8.0, 8.0),
-        _clamp(r20, -12.0, 12.0),
-        _clamp(slope_v, -3.0, 3.0),
-        _clamp(mtf_v, -1.0, 1.0),
-        _clamp(rsi_c, -1.0, 1.0),
-        _clamp(adx_n, -1.0, 2.5),
-        _clamp(cost_atr, 0.0, 2.0),
-        _clamp(net_rr, 0.5, 6.0),
-        _clamp(h_sin, -1.0, 1.0),
-        _clamp(h_cos, -1.0, 1.0),
-        _clamp(roll_exp, -2.0, 2.5),
-        _clamp(cvd_z_v, -4.5, 4.5),
-        _clamp(cvd_div_v, -1.5, 1.5),
-        _clamp(sfp_v, 0.0, 2.0),
-        _clamp(dr_pct_v, 0.0, 1.0),
-        _clamp(pdh_pdl_v, -4.0, 4.0),
-        _clamp(smt_kz_v, -2.5, 2.5),
-        _clamp(oi_nan, -25.0, 25.0) if math.isfinite(oi_nan) else float("nan"),
-        _clamp(fund_nan, -5.0, 5.0) if math.isfinite(fund_nan) else float("nan"),
-    ]
+    return ensure_finite_vector(
+        [
+            _clamp(hurst_v, 0.05, 0.95),
+            _clamp(er_v, 0.0, 1.0),
+            _clamp(vwap_z, -5.0, 5.0),
+            _clamp(rvol_v, 0.1, 8.0),
+            _clamp(sq_z, -4.0, 4.0),
+            _clamp(up_w, 0.0, 1.0),
+            _clamp(lo_w, 0.0, 1.0),
+            _clamp(body_atr, -4.0, 4.0),
+            _clamp(r1, -5.0, 5.0),
+            _clamp(r5, -8.0, 8.0),
+            _clamp(r20, -12.0, 12.0),
+            _clamp(slope_v, -3.0, 3.0),
+            _clamp(mtf_v, -1.0, 1.0),
+            _clamp(rsi_c, -1.0, 1.0),
+            _clamp(adx_n, -1.0, 2.5),
+            _clamp(cost_atr, 0.0, 2.0),
+            _clamp(net_rr, 0.5, 6.0),
+            _clamp(h_sin, -1.0, 1.0),
+            _clamp(h_cos, -1.0, 1.0),
+            _clamp(roll_exp, -2.0, 2.5),
+            _clamp(cvd_z_v, -4.5, 4.5),
+            _clamp(cvd_div_v, -1.5, 1.5),
+            _clamp(sfp_v, 0.0, 2.0),
+            _clamp(dr_pct_v, 0.0, 1.0),
+            _clamp(pdh_pdl_v, -4.0, 4.0),
+            _clamp(smt_kz_v, -2.5, 2.5),
+            oi_clean,
+            fund_clean,
+            has_oi,
+            has_fund,
+        ]
+    ).tolist()
 
 
 def evaluate_ev_and_quarter_kelly(

@@ -364,8 +364,8 @@ class MetaLabelingFilter:
         self.model_kind: str = "CALIBRATED_PRIOR"
         self.trained_samples: int = 0
         self.last_trained_at: str | None = None
-        self.feature_dim: int = 28
-        self.active_indices: list[int] = list(range(28))
+        self.feature_dim: int = 30
+        self.active_indices: list[int] = list(range(30))
         self.dropped_features: list[str] = []
         # Purged + 10-bar Embargoed OOS Expectancy Gate (`E[R]_meta > E[R]_raw` & `E[R]_meta > 0`)
         self.oos_auc: float | None = None
@@ -427,10 +427,10 @@ class MetaLabelingFilter:
     def _to_vector(self, row: dict[str, Any]) -> list[float]:
         if self.feature_dim == 13:
             return self._to_vector_legacy13(row)
-        from app.quant.alpha_v9 import row_to_qlib20_vector
+        from app.quant.alpha_v9 import ensure_finite_vector, row_to_qlib20_vector
 
         vec = row_to_qlib20_vector(row)
-        return vec[: self.feature_dim] if len(vec) >= self.feature_dim else vec
+        return ensure_finite_vector(vec, expected_dim=self.feature_dim).tolist()
 
     @classmethod
     def _quantized_cache_key(cls, row: dict[str, Any], bar_ts: int = 0) -> tuple[Any, ...]:
@@ -527,14 +527,11 @@ class MetaLabelingFilter:
             return results
 
         try:
-            raw_mat = np.asarray(miss_vecs, dtype=np.float64)
-            if self._scaler is not None:
-                mat = np.nan_to_num(raw_mat, nan=0.0, posinf=0.0, neginf=0.0)
-            else:
-                # Preserve `np.nan` for `HistGradientBoostingClassifier` (ZERO train-serve skew!)
-                mat = np.where(np.isinf(raw_mat), np.nan, raw_mat)
+            from app.quant.alpha_v9 import ensure_finite_matrix
+
+            mat = ensure_finite_matrix(miss_vecs, expected_cols=self.feature_dim)
             mat_active = mat[:, self.active_indices] if self.active_indices else mat
-            Xin = self._scaler.transform(mat_active) if self._scaler is not None else mat_active
+            Xin = ensure_finite_matrix(self._scaler.transform(mat_active)) if self._scaler is not None else mat_active
             p_raw = np.asarray(self._model.predict_proba(Xin)[:, 1], dtype=np.float64)
             calibrated = apply_platt_calibration(self._calibrator, p_raw)
             if len(self._pred_cache) > 2048:

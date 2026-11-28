@@ -24,6 +24,7 @@ import {
   ChartSignalOverlay,
   ExpertMarketCommentaryStrip,
   type ActivePositionOverlaySetup,
+  type DraftClickPlanOverlay,
   type OverlaySignalViewMode,
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
@@ -167,6 +168,7 @@ export const PersonalChart = memo(function PersonalChart({
 
   // Single-Click AI TP/SL & Double-Click Quick Trade Popover State
   const [clickedAiPack, setClickedAiPack] = useState<ClickedChartAiLevelsResponse | null>(null);
+  const [clickPlanModeEnabled, setClickPlanModeEnabled] = useState<boolean>(() => workspaceScope === "PERSONAL");
   const [quickPopover, setQuickPopover] = useState<{ open: boolean; x: number; y: number }>({
     open: false,
     x: 120,
@@ -185,11 +187,26 @@ export const PersonalChart = memo(function PersonalChart({
   const ask = liveTick?.ask ?? data?.tick?.ask;
   const curLivePrice = liveTick?.price ?? data?.tick?.price ?? 0;
 
-  // Clear clicked draft when symbol changes
+  useEffect(() => {
+    setClickPlanModeEnabled(workspaceScope === "PERSONAL");
+  }, [workspaceScope]);
+
+  // Clear clicked draft when symbol changes or ESC is pressed
   useEffect(() => {
     setClickedAiPack(null);
     setQuickPopover((p) => ({ ...p, open: false }));
   }, [sym]);
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setClickedAiPack(null);
+        setQuickPopover((p) => ({ ...p, open: false }));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Fetch Deep OHLCV + Immutable Non-Repainting Signal Ledger
   useEffect(() => {
@@ -803,6 +820,12 @@ export const PersonalChart = memo(function PersonalChart({
     };
   }, [liveTick, data, rangeKey, deepHistory]);
 
+  const activeCandlesForOverlay = useMemo(() => {
+    const useDeep =
+      rangeKey !== "1G" && deepHistory && deepHistory.symbol === sym && deepHistory.candles.length > 0;
+    return useDeep ? deepHistory.candles : data?.candles ?? [];
+  }, [rangeKey, deepHistory, sym, data?.candles]);
+
   // Precision Single-Click (`AI TP/SL`) & Double-Click (`⚡ Hızlı Al-Sat Popover`) Handler
   const triggerAiLevelsAtPrice = useCallback(
     (clickedPx: number, preferredDir?: "BUY" | "SELL" | null) => {
@@ -826,6 +849,7 @@ export const PersonalChart = memo(function PersonalChart({
         preferredDirection: preferredDir,
         stakeUsd: stake,
         leverage: lev,
+        candles: activeCandlesForOverlay,
       });
       setClickedAiPack(instant);
       onLevelsChange?.({
@@ -835,7 +859,7 @@ export const PersonalChart = memo(function PersonalChart({
         tp2: instant.active.tp2_price,
       });
 
-      // Async backend Brain v8 structural refinement
+      // Async backend Quant Brain closed-candle structural refinement
       void chartDeepApi
         .fetchClickedAiLevels({
           symbol: sym,
@@ -861,7 +885,20 @@ export const PersonalChart = memo(function PersonalChart({
           // keep instant client-side structural levels
         });
     },
-    [sym, dec, tf, curLivePrice, bid, ask, data?.overlays?.latest_atr, data?.ai_insight?.bias, tradeAmountUsd, config.max_leverage, onLevelsChange]
+    [
+      sym,
+      dec,
+      tf,
+      curLivePrice,
+      bid,
+      ask,
+      data?.overlays?.latest_atr,
+      data?.ai_insight?.bias,
+      tradeAmountUsd,
+      config.max_leverage,
+      activeCandlesForOverlay,
+      onLevelsChange,
+    ]
   );
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -878,9 +915,10 @@ export const PersonalChart = memo(function PersonalChart({
     const target = e.target as HTMLElement | null;
     if (target?.closest("[data-chart-ui]")) return;
 
-    // Pan / drag > 5px -> ignore!
+    // Strict clean-click guard: pan/drag >= 4px or press hold >= 250ms -> ignore!
     const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
-    if (dist > 5) return;
+    const durationMs = Date.now() - start.ts;
+    if (dist >= 4 || durationMs >= 250) return;
 
     const box = canvasBoxRef.current;
     const cs = candleRef.current;
@@ -912,6 +950,8 @@ export const PersonalChart = memo(function PersonalChart({
     }
 
     lastTapRef.current = { ts: now, x: localX, y: localY, price: clickedPx };
+    // In `/test` (`TEST`), casual single taps never spawn a draft plan unless `[ 🎯 Tıkla TP/SL Planla ]` is ON!
+    if (!clickPlanModeEnabled) return;
     triggerAiLevelsAtPrice(clickedPx);
   };
 
@@ -924,70 +964,55 @@ export const PersonalChart = memo(function PersonalChart({
   const scorecard = immutablePack?.scorecard;
   const resolutionNote = rangeKey !== "1G" ? deepHistory?.resolution_note_tr || immutablePack?.resolution_note_tr : null;
 
-  const activeCandlesForOverlay = useMemo(() => {
-    const useDeep =
-      rangeKey !== "1G" && deepHistory && deepHistory.symbol === sym && deepHistory.candles.length > 0;
-    return useDeep ? deepHistory.candles : data?.candles ?? [];
-  }, [rangeKey, deepHistory, sym, data?.candles]);
-
   const formingPreview = data?.candidate_preview ?? immutablePack?.candidate_preview ?? null;
   const expertCommentary = data?.expert_commentary ?? immutablePack?.expert_commentary ?? null;
 
+  // STRICT SEPARATION: `activeOverlaySetup` ONLY represents a confirmed closed-candle live engine signal!
+  // User manual chart clicks go exclusively into `draftClickPlan` and NEVER spawn `🔴 GÜÇLÜ SAT` / `🟢 GÜÇLÜ AL`!
   const activeOverlaySetup = useMemo<ActivePositionOverlaySetup | null>(() => {
-    if (clickedAiPack) {
-      const act = clickedAiPack.active;
-      const lastClosedTs =
-        activeCandlesForOverlay[Math.max(0, activeCandlesForOverlay.length - 2)]?.time ??
-        Math.floor(Date.now() / 1000);
-      return {
-        direction: act.direction,
-        barTs: lastClosedTs,
-        entryPrice: act.entry_price,
-        slPrice: act.sl_price,
-        tp1Price: act.tp1_price,
-        tp2Price: act.tp2_price,
-        scorePct: clickedAiPack.ai_confidence_pct,
-        evR: Number((act.net_rr * (clickedAiPack.ai_confidence_pct / 100) - (1 - clickedAiPack.ai_confidence_pct / 100)).toFixed(2)),
-        rrRatio: act.net_rr,
-        reasonTr: clickedAiPack.rationale_tr,
-      };
-    }
     if (!config.show_tp_sl_lines) return null;
-    if (data?.active_signal && data.active_signal.status === "ACTIVE") {
-      const as = data.active_signal;
+    const as = data?.active_signal;
+    if (
+      as &&
+      (as.status === "ACTIVE" || String(as.status) === "CONFIRMED") &&
+      (as.direction === "BUY" || as.direction === "SELL")
+    ) {
       const risk = Math.max(Math.abs(as.entry_price - as.sl_price), 1e-9);
       const rr = Math.abs(as.tp2_price - as.entry_price) / risk;
+      const sc = as.confidence_pct ?? data.ai_insight?.confidence_pct ?? 0;
+      if (sc < 60) return null;
       return {
         direction: as.direction,
+        status: "CONFIRMED",
         barTs: as.trigger_time,
         entryPrice: editableLevels?.entry ?? as.entry_price,
         slPrice: editableLevels?.sl ?? as.sl_price,
         tp1Price: editableLevels?.tp1 ?? as.tp1_price,
         tp2Price: editableLevels?.tp2 ?? as.tp2_price,
-        scorePct: as.confidence_pct ?? data.ai_insight?.confidence_pct ?? 78,
-        evR: 0.26,
-        rrRatio: rr,
-      };
-    }
-    const openLedger = [...(immutablePack?.signals ?? [])].reverse().find((s) => s.outcome === "OPEN");
-    if (openLedger) {
-      const risk = Math.max(Math.abs(openLedger.entry_price - openLedger.sl_price), 1e-9);
-      const rr = Math.abs(openLedger.tp2_price - openLedger.entry_price) / risk;
-      return {
-        direction: openLedger.direction,
-        barTs: openLedger.bar_ts,
-        entryPrice: openLedger.entry_price,
-        slPrice: openLedger.sl_price,
-        tp1Price: openLedger.tp1_price,
-        tp2Price: openLedger.tp2_price,
-        scorePct: openLedger.score,
+        scorePct: sc,
         evR: 0.25,
         rrRatio: rr,
-        reasonTr: openLedger.combo_label_tr,
       };
     }
     return null;
-  }, [clickedAiPack, config.show_tp_sl_lines, data?.active_signal, data?.ai_insight?.confidence_pct, editableLevels, immutablePack?.signals, activeCandlesForOverlay]);
+  }, [config.show_tp_sl_lines, data?.active_signal, data?.ai_insight?.confidence_pct, editableLevels]);
+
+  const draftClickPlan = useMemo<DraftClickPlanOverlay | null>(() => {
+    if (!clickedAiPack) return null;
+    const act = clickedAiPack.active;
+    return {
+      direction: act.direction,
+      aiRecommendedDirection: clickedAiPack.ai_recommended_direction,
+      entryPrice: act.entry_price,
+      slPrice: act.sl_price,
+      tp1Price: act.tp1_price,
+      tp2Price: act.tp2_price,
+      rrRatio: act.net_rr,
+      alignmentScorePct: clickedAiPack.alignment_score_pct ?? clickedAiPack.ai_confidence_pct,
+      isCounterTrend: clickedAiPack.is_counter_trend ?? act.direction !== clickedAiPack.ai_recommended_direction,
+      rationaleTr: clickedAiPack.rationale_tr,
+    };
+  }, [clickedAiPack]);
 
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden relative">
@@ -1065,6 +1090,25 @@ export const PersonalChart = memo(function PersonalChart({
             <span>Geçmiş Sinyaller: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
           </button>
 
+          <button
+            type="button"
+            data-testid="toggle-click-plan-mode-btn"
+            onClick={() => {
+              setClickPlanModeEnabled((v) => {
+                if (v) setClickedAiPack(null);
+                return !v;
+              });
+            }}
+            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+              clickPlanModeEnabled
+                ? "bg-[#0F243A] border-[#38BDF8] text-[#38BDF8]"
+                : "bg-[#070A10] border-[#1E2636] text-muted hover:text-ink"
+            }`}
+            title="Açıkken grafikte tek tıkladığınız fiyata göre yapısal Giriş / TP / SL planı hazırlar"
+          >
+            <span>🎯 Tıkla TP/SL Planla: {clickPlanModeEnabled ? "AÇIK" : "KAPALI"}</span>
+          </button>
+
           {historyLoading && <RefreshCw className="w-3 h-3 animate-spin text-[#38BDF8]" />}
         </div>
 
@@ -1079,7 +1123,7 @@ export const PersonalChart = memo(function PersonalChart({
             </span>
           )}
           <span className="hidden xl:inline text-[10px] text-muted/80 font-sans">
-            💡 Tek Tık: AI TP/SL · Çift Tık: ⚡ Hızlı Al-Sat
+            💡 Tek Tık: TP/SL Planla · Çift Tık: ⚡ Hızlı Al-Sat · ESC: Temizle
           </span>
         </div>
       </div>
@@ -1120,6 +1164,10 @@ export const PersonalChart = memo(function PersonalChart({
           candles={activeCandlesForOverlay}
           decimals={dec}
           activeSetup={activeOverlaySetup}
+          draftClickPlan={draftClickPlan}
+          onFlipDraftDirection={handleFlipClickedDirection}
+          onClearDraftPlan={() => setClickedAiPack(null)}
+          onOpenDraftQuickOrder={() => setQuickPopover({ open: true, x: 90, y: 110 })}
           formingPreview={formingPreview}
           countdownText={countdown}
           historicalSignals={immutablePack?.signals ?? []}
@@ -1165,7 +1213,7 @@ export const PersonalChart = memo(function PersonalChart({
           </div>
         )}
 
-        {/* Single-Click AI TP/SL Floating Control Chip (`🔄 Yönü Çevir: BUY ↔ SELL` + `⚡ Hızlı Al-Sat`) */}
+        {/* Single-Click Draft Plan Compact Action Chip (`🔄 Yönü Çevir: AL ↔ SAT` + `⚡ Hızlı Al-Sat`) */}
         {clickedAiPack && !quickPopover.open && (
           <div
             data-chart-ui="true"
@@ -1173,7 +1221,8 @@ export const PersonalChart = memo(function PersonalChart({
             className="absolute bottom-3 right-16 z-20 px-2.5 py-1.5 rounded-xl bg-[#0B101A]/95 border border-[#38BDF8]/65 shadow-xl flex flex-wrap items-center gap-2 text-[11px]"
           >
             <span className="font-mono font-bold text-[#38BDF8]">
-              🎯 {clickedAiPack.clicked_entry_price.toFixed(dec)} ({clickedAiPack.active.direction})
+              🎯 Seçilen Plan ({clickedAiPack.active.direction === "BUY" ? "AL" : "SAT"}):{" "}
+              {clickedAiPack.clicked_entry_price.toFixed(dec)}
             </span>
             <button
               type="button"
@@ -1181,7 +1230,7 @@ export const PersonalChart = memo(function PersonalChart({
               onClick={handleFlipClickedDirection}
               className="px-2 py-0.5 rounded-lg bg-[#142033] hover:bg-[#1B2B44] border border-[#2C3E5A] text-ink font-semibold"
             >
-              🔄 Yönü Çevir: BUY ↔ SELL
+              🔄 Yönü Çevir: AL ↔ SAT
             </button>
             <button
               type="button"
