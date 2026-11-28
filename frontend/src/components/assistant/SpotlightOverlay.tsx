@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { MapPin, Sparkles, X } from "lucide-react";
+import { MapPin, MessageSquare, Sparkles, X } from "lucide-react";
 import {
+  openQuantumSpecialist,
   PENDING_SPOTLIGHT_KEY,
   triggerAndroidHaptic,
   type VisualSpotlightDirective,
@@ -42,6 +43,9 @@ export function SpotlightOverlay() {
   const activateOnCurrentPage = useCallback(
     (directive: VisualSpotlightDirective) => {
       // 1. Ask page & accordion components to open required tabs, drawers, sheets, and accordion groups
+      if (directive.open_mobile_settings) {
+        window.dispatchEvent(new CustomEvent("qe:open-mobile-settings"));
+      }
       window.dispatchEvent(new CustomEvent("qe:spotlight-prepare", { detail: directive }));
       if (directive.accordion_group) {
         window.setTimeout(() => {
@@ -165,6 +169,14 @@ export function SpotlightOverlay() {
 
     rafRef.current = window.requestAnimationFrame(syncGeometry);
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       if (e.key === "Escape") setActive(null);
     };
     window.addEventListener("keydown", onKey);
@@ -274,9 +286,18 @@ export function SpotlightOverlay() {
         <p className="text-xs text-ink/90 leading-relaxed">{active.reason_tr}</p>
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-[10px] font-mono text-muted truncate">
-            Doğrudan işaretli alanı kullanabilirsiniz
-          </span>
+          <button
+            type="button"
+            data-testid="spotlight-return-specialist-btn"
+            onClick={() => {
+              setActive(null);
+              openQuantumSpecialist();
+            }}
+            className="h-8 px-3 rounded-xl bg-[#162030] hover:bg-[#1E2C42] border border-gold/45 text-gold text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>💬 Uzmana Dön</span>
+          </button>
           <button
             type="button"
             data-testid="spotlight-dismiss-btn"

@@ -1,11 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BookmarkPlus,
   Brain,
   CheckCircle2,
+  Eraser,
   MapPin,
   Maximize2,
   Mic,
@@ -35,7 +44,153 @@ import {
   type AssistantSmartChip,
   type VisualSpotlightDirective,
 } from "@/lib/assistantApi";
+import { setSavedSizeDisplayMode } from "@/lib/lots";
+import { useTerminalStore } from "@/store/useTerminalStore";
 import { useSpecialistVoice } from "@/components/assistant/useSpecialistVoice";
+
+export interface SpecialistInputHandle {
+  focus: () => void;
+  setText: (nextText: string) => void;
+  clear: () => void;
+}
+
+const SpecialistInputBox = memo(
+  forwardRef<
+    SpecialistInputHandle,
+    {
+      busy: boolean;
+      listening: boolean;
+      transcribing: boolean;
+      onToggleListening: () => void;
+      onSubmitText: (text: string) => void;
+    }
+  >(function SpecialistInputBox(
+    { busy, listening, transcribing, onToggleListening, onSubmitText },
+    ref
+  ) {
+    const [localText, setLocalText] = useState("");
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const isComposingRef = useRef(false);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => textareaRef.current?.focus(),
+        setText: (nextText: string) => setLocalText(nextText),
+        clear: () => setLocalText(""),
+      }),
+      []
+    );
+
+    const handleFormSubmit = (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = localText.trim();
+      if (!trimmed || busy) return;
+      setLocalText("");
+      onSubmitText(trimmed);
+    };
+
+    return (
+      <form
+        onSubmit={handleFormSubmit}
+        className="p-3 sm:p-3.5 border-t border-[#1E293B] bg-[#090D14] space-y-2 shrink-0"
+      >
+        <div className="flex items-end gap-2">
+          <div className="relative flex-1 min-w-0">
+            <textarea
+              ref={textareaRef}
+              data-testid="specialist-prompt-input"
+              rows={2}
+              value={localText}
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="sentences"
+              enterKeyHint="send"
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
+              onChange={(e) => setLocalText(e.target.value)}
+              onKeyDown={(e) => {
+                // NEVER intercept Backspace, Delete, Unidentified, or Android IME composition (keyCode 229)
+                if (
+                  e.key === "Backspace" ||
+                  e.key === "Delete" ||
+                  e.key === "Unidentified" ||
+                  e.keyCode === 229
+                ) {
+                  return;
+                }
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  !isComposingRef.current &&
+                  typeof window !== "undefined" &&
+                  window.innerWidth >= 768
+                ) {
+                  e.preventDefault();
+                  const trimmed = localText.trim();
+                  if (trimmed && !busy) {
+                    setLocalText("");
+                    onSubmitText(trimmed);
+                  }
+                }
+              }}
+              placeholder="Türkçe yazın veya konuşun: 'Borsayı nasıl bağlarım?', 'Altın ne durumda?', 'Altın 5dk aç'..."
+              className="w-full min-h-[56px] max-h-32 pl-3.5 pr-9 py-2.5 rounded-xl bg-[#111824] border border-[#253349] focus:border-gold text-base sm:text-sm text-ink placeholder:text-muted/75 outline-none resize-none leading-snug"
+            />
+
+            {localText.length > 0 && (
+              <button
+                type="button"
+                data-testid="specialist-clear-input-btn"
+                onClick={() => {
+                  setLocalText("");
+                  textareaRef.current?.focus();
+                }}
+                title="Metni Temizle"
+                aria-label="Metni Temizle"
+                className="absolute right-2 top-2 w-6 h-6 rounded-full bg-[#1B2638] hover:bg-[#26354D] border border-[#314463] text-muted hover:text-ink flex items-center justify-center transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="specialist-mic-btn"
+            onClick={onToggleListening}
+            disabled={transcribing}
+            title="Türkçe Sesli Emir (Mikrofon)"
+            className={`h-[56px] w-12 rounded-xl border flex flex-col items-center justify-center gap-0.5 shrink-0 transition-all ${
+              listening
+                ? "bg-short/20 border-short text-short animate-pulse"
+                : "bg-[#111824] hover:bg-[#192334] border-[#253349] text-gold"
+            }`}
+          >
+            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            <span className="text-[9px] font-semibold">Sesli</span>
+          </button>
+
+          <button
+            type="submit"
+            data-testid="specialist-send-btn"
+            disabled={busy || !localText.trim()}
+            className="h-[56px] px-4 rounded-xl bg-gold hover:bg-gold/90 disabled:opacity-40 text-canvas font-bold text-xs flex flex-col items-center justify-center gap-0.5 shrink-0 transition-colors"
+          >
+            <Send className="w-4 h-4" />
+            <span className="text-[10px]">{busy ? "..." : "Uygula"}</span>
+          </button>
+        </div>
+      </form>
+    );
+  })
+);
 
 export function QuantumSpecialistDock({
   activeSymbol,
@@ -52,7 +207,6 @@ export function QuantumSpecialistDock({
   const [open, setOpen] = useState(false);
   const [wideMode, setWideMode] = useState(false);
   const [panelTab, setPanelTab] = useState<"chat" | "memory">("chat");
-  const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
 
   const [messages, setMessages] = useState<AssistantHistoryMessage[]>([]);
@@ -64,7 +218,7 @@ export function QuantumSpecialistDock({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputBoxRef = useRef<SpecialistInputHandle | null>(null);
 
   const workspace = pathname.startsWith("/test")
     ? "TEST"
@@ -72,9 +226,32 @@ export function QuantumSpecialistDock({
       ? "PERSONAL"
       : "PRO";
 
+  const dispatchImmediateViewEffects = useCallback(
+    (effects: AssistantClientEffects) => {
+      if (
+        effects.set_size_mode === "AUTO" ||
+        effects.set_size_mode === "LOT" ||
+        effects.set_size_mode === "USD"
+      ) {
+        setSavedSizeDisplayMode(effects.set_size_mode);
+      }
+      if (typeof effects.set_lot_size === "number" && effects.set_lot_size > 0) {
+        const targetSym = effects.select_symbol || activeSymbol;
+        useTerminalStore.getState().setSelectedLot(targetSym, effects.set_lot_size);
+        window.dispatchEvent(
+          new CustomEvent("qe:set-lot-size", {
+            detail: { symbol: targetSym, lotSize: effects.set_lot_size },
+          })
+        );
+      }
+    },
+    [activeSymbol]
+  );
+
   const applyClientEffects = useCallback(
     (effects: AssistantClientEffects | null | undefined) => {
       if (!effects) return;
+      dispatchImmediateViewEffects(effects);
       const destRoute = effects.navigate_route || pathname;
       if (destRoute && destRoute !== pathname) {
         try {
@@ -87,7 +264,7 @@ export function QuantumSpecialistDock({
       }
       window.dispatchEvent(new CustomEvent("qe:specialist-effects", { detail: effects }));
     },
-    [pathname, router]
+    [dispatchImmediateViewEffects, pathname, router]
   );
 
   // Resume pending effects after cross-route navigation
@@ -99,13 +276,14 @@ export function QuantumSpecialistDock({
       if (!eff.navigate_route || eff.navigate_route === pathname) {
         window.sessionStorage.removeItem(PENDING_EFFECTS_KEY);
         window.setTimeout(() => {
+          dispatchImmediateViewEffects(eff);
           window.dispatchEvent(new CustomEvent("qe:specialist-effects", { detail: eff }));
         }, 80);
       }
     } catch {
       // ignore
     }
-  }, [pathname]);
+  }, [dispatchImmediateViewEffects, pathname]);
 
   const hydrateSpecialist = useCallback(async () => {
     try {
@@ -130,7 +308,7 @@ export function QuantumSpecialistDock({
   useEffect(() => {
     if (open) {
       void hydrateSpecialist();
-      window.setTimeout(() => textareaRef.current?.focus(), 60);
+      window.setTimeout(() => inputBoxRef.current?.focus(), 60);
     }
   }, [open, hydrateSpecialist]);
 
@@ -140,9 +318,25 @@ export function QuantumSpecialistDock({
     }
   }, [messages.length, open, panelTab]);
 
-  // Global keyboard shortcut (Ctrl+K / Cmd+K) & custom event opener
+  // Global keyboard shortcut (Ctrl+K / Cmd+K) & custom event opener — strictly guarded for Android/IME inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Backspace" ||
+        e.key === "Delete" ||
+        e.key === "Unidentified" ||
+        e.keyCode === 229
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+      if (isEditable && !(e.ctrlKey || e.metaKey)) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setOpen((v) => !v);
@@ -153,7 +347,10 @@ export function QuantumSpecialistDock({
       setOpen(true);
       setPanelTab("chat");
       if (custom.detail?.initialPrompt) {
-        setPrompt(custom.detail.initialPrompt);
+        window.setTimeout(() => {
+          inputBoxRef.current?.setText(custom.detail.initialPrompt!);
+          inputBoxRef.current?.focus();
+        }, 40);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -165,6 +362,7 @@ export function QuantumSpecialistDock({
   }, []);
 
   const executePromptRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const toggleListeningRef = useRef<() => void>(() => {});
 
   const {
     listening,
@@ -176,9 +374,11 @@ export function QuantumSpecialistDock({
     speakTurkish,
   } = useSpecialistVoice({
     onFinalTranscript: (spokenText, autoSubmit) => {
-      setPrompt(spokenText);
       if (autoSubmit && spokenText.trim()) {
+        inputBoxRef.current?.clear();
         void executePromptRef.current(spokenText.trim());
+      } else {
+        inputBoxRef.current?.setText(spokenText);
       }
     },
     onVoiceError: (errTr) => {
@@ -187,20 +387,29 @@ export function QuantumSpecialistDock({
     },
   });
 
-  const handleTriggerSpotlight = useCallback((sp: VisualSpotlightDirective) => {
-    // Close dock so user has 100% unobstructed view of the highlighted target
-    setOpen(false);
+  toggleListeningRef.current = toggleListening;
+  const stableToggleListening = useCallback(() => {
+    toggleListeningRef.current();
+  }, []);
+  const stableSubmitText = useCallback((txt: string) => {
+    void executePromptRef.current(txt);
+  }, []);
+
+  const handleTriggerSpotlight = useCallback((sp: VisualSpotlightDirective, delayMs = 200) => {
+    // Auto-collapse dock smoothly (~200-250ms) so user immediately sees the highlighted target unobstructed
     window.setTimeout(() => {
-      dispatchSpotlightDirective(sp);
-    }, 90);
+      setOpen(false);
+      window.setTimeout(() => {
+        dispatchSpotlightDirective(sp);
+      }, 60);
+    }, delayMs);
   }, []);
 
   const submitCommand = useCallback(
-    async (rawText?: string) => {
-      const text = (rawText ?? prompt).trim();
+    async (rawText: string) => {
+      const text = rawText.trim();
       if (!text || busy) return;
       setBusy(true);
-      if (!rawText) setPrompt("");
 
       const optimisticUser: AssistantHistoryMessage = {
         id: `local-u-${Date.now()}`,
@@ -240,7 +449,11 @@ export function QuantumSpecialistDock({
           applyClientEffects(res.client_effects);
         }
         if (res.mode === "SPOTLIGHT" && res.spotlight) {
-          handleTriggerSpotlight(res.spotlight);
+          handleTriggerSpotlight(res.spotlight, 200);
+        } else if (res.client_effects?.auto_collapse_dock) {
+          window.setTimeout(() => {
+            setOpen(false);
+          }, 250);
         }
       } catch (err) {
         setStatusBanner(err instanceof Error ? err.message : "Komut işlenemedi.");
@@ -257,13 +470,23 @@ export function QuantumSpecialistDock({
       busy,
       handleTriggerSpotlight,
       pathname,
-      prompt,
       speakTurkish,
       workspace,
     ]
   );
 
   executePromptRef.current = submitCommand;
+
+  const handleClearHistory = useCallback(async () => {
+    try {
+      await assistantApi.clearHistory();
+      setMessages([]);
+      setStatusBanner("Sohbet geçmişi temizlendi.");
+      window.setTimeout(() => setStatusBanner(null), 2400);
+    } catch {
+      setMessages([]);
+    }
+  }, []);
 
   const handleQuickDiagnose = async () => {
     if (busy) return;
@@ -408,7 +631,8 @@ export function QuantumSpecialistDock({
 
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black/60 sm:bg-black/35 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end"
+      style={{ paddingTop: "max(var(--qe-safe-top, 0px), 36px)" }}
+      className="fixed inset-0 z-[80] bg-black/65 sm:bg-black/35 backdrop-blur-[2px] flex items-end sm:items-stretch justify-end sm:!pt-0"
       onClick={() => setOpen(false)}
     >
       <section
@@ -416,37 +640,53 @@ export function QuantumSpecialistDock({
         onClick={(e) => e.stopPropagation()}
         className={`w-full ${
           wideMode ? "sm:w-[min(720px,96vw)]" : "sm:w-[min(520px,94vw)]"
-        } max-h-[86dvh] sm:max-h-none sm:h-[calc(100dvh-24px-var(--qe-safe-top)-var(--qe-safe-bottom))] sm:mt-[calc(12px+var(--qe-safe-top))] sm:mb-[calc(12px+var(--qe-safe-bottom))] sm:mr-3 rounded-t-2xl sm:rounded-2xl bg-[#0D121B] border-t sm:border border-[#263349] shadow-[0_24px_64px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden pb-[var(--qe-safe-bottom)] sm:pb-0 transition-all duration-200`}
+        } h-full sm:h-[calc(100dvh-24px-var(--qe-safe-top)-var(--qe-safe-bottom))] sm:mt-[calc(12px+var(--qe-safe-top))] sm:mb-[calc(12px+var(--qe-safe-bottom))] sm:mr-3 rounded-t-2xl sm:rounded-2xl bg-[#0D121B] border-t sm:border border-[#263349] shadow-[0_24px_64px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden pb-[var(--qe-safe-bottom)] sm:pb-0 transition-all duration-200`}
       >
         {/* Mobile Drag Pill */}
         <div className="sm:hidden w-10 h-1 rounded-full bg-[#2B384E] mx-auto mt-2 shrink-0" />
 
-        {/* Spacious Header */}
-        <header className="px-4 py-3 border-b border-[#1E293B] bg-[#090D14] flex items-center justify-between gap-2 shrink-0">
+        {/* Safe Sticky Top Header */}
+        <header
+          data-testid="specialist-safe-header"
+          className="sticky top-0 z-10 px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#1E293B] bg-[#090D14] flex items-center justify-between gap-2 shrink-0"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-gold/15 border border-gold/50 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4 text-gold" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-ink truncate">Quantum Uzman</h2>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h2 className="text-sm font-bold text-ink truncate">✨ Quantum Uzman</h2>
                 <span className="px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-[10px] font-mono text-long">
                   {activeSymbol} · {activeTimeframe.toUpperCase()}
                 </span>
               </div>
               <p className="text-[11px] text-muted truncate">
-                Doğrudan İcra · Sesli Emir · Görsel Spotlight · Kalıcı Hafıza
+                Canlı Sistem Hakimi · Doğrudan İcra · Görsel Spotlight
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                data-testid="specialist-clear-history-btn"
+                onClick={() => void handleClearHistory()}
+                title="Sohbeti Temizle"
+                className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#182232] border border-[#1E293B] text-muted hover:text-ink text-[11px] font-medium inline-flex items-center gap-1"
+              >
+                <Eraser className="w-3.5 h-3.5 text-gold" />
+                <span className="hidden xs:inline sm:inline">Sohbeti Temizle</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="specialist-tts-toggle"
               onClick={toggleTts}
               title={ttsEnabled ? "Sesli Yanıt Açık" : "Sesli Yanıt Kapalı"}
-              className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 ${
+              className={`h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 ${
                 ttsEnabled
                   ? "bg-gold/15 border-gold/50 text-gold"
                   : "bg-[#111824] border-[#1E293B] text-muted hover:text-ink"
@@ -470,10 +710,11 @@ export function QuantumSpecialistDock({
               type="button"
               data-testid="specialist-close-btn"
               onClick={() => setOpen(false)}
-              className="h-8 w-8 rounded-lg bg-[#111824] hover:bg-[#182232] border border-[#1E293B] text-muted hover:text-ink inline-flex items-center justify-center"
+              className="h-8 px-2.5 rounded-lg bg-[#111824] hover:bg-[#182232] border border-[#1E293B] text-muted hover:text-ink text-[11px] font-semibold inline-flex items-center justify-center gap-1"
               aria-label="Kapat"
             >
               <X className="w-4 h-4" />
+              <span className="sm:hidden">Kapat</span>
             </button>
           </div>
         </header>
@@ -789,58 +1030,15 @@ export function QuantumSpecialistDock({
               </div>
             )}
 
-            {/* Spacious Multi-Line Input & Voice Command Bar */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitCommand();
-              }}
-              className="p-3.5 border-t border-[#1E293B] bg-[#090D14] space-y-2 shrink-0"
-            >
-              <div className="flex items-end gap-2">
-                <textarea
-                  ref={textareaRef}
-                  data-testid="specialist-prompt-input"
-                  rows={2}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void submitCommand();
-                    }
-                  }}
-                  placeholder="Türkçe yazın veya konuşun: 'Altına geç, 5dk aç, EMA 55 ve Bollinger ekle'..."
-                  className="flex-1 min-h-[56px] max-h-32 px-3.5 py-2.5 rounded-xl bg-[#111824] border border-[#253349] focus:border-gold text-base sm:text-sm text-ink placeholder:text-muted/75 outline-none resize-none leading-snug"
-                />
-
-                <button
-                  type="button"
-                  data-testid="specialist-mic-btn"
-                  onClick={toggleListening}
-                  disabled={transcribing}
-                  title="Türkçe Sesli Emir (Mikrofon)"
-                  className={`h-[56px] w-12 rounded-xl border flex flex-col items-center justify-center gap-0.5 shrink-0 transition-all ${
-                    listening
-                      ? "bg-short/20 border-short text-short animate-pulse"
-                      : "bg-[#111824] hover:bg-[#192334] border-[#253349] text-gold"
-                  }`}
-                >
-                  {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  <span className="text-[9px] font-semibold">Sesli</span>
-                </button>
-
-                <button
-                  type="submit"
-                  data-testid="specialist-send-btn"
-                  disabled={busy || !prompt.trim()}
-                  className="h-[56px] px-4 rounded-xl bg-gold hover:bg-gold/90 disabled:opacity-40 text-canvas font-bold text-xs flex flex-col items-center justify-center gap-0.5 shrink-0 transition-colors"
-                >
-                  <Send className="w-4 h-4" />
-                  <span className="text-[10px]">{busy ? "..." : "Uygula"}</span>
-                </button>
-              </div>
-            </form>
+            {/* Isolated Memoized Input Bar (Immune to 1s WebSocket Re-renders & Android IME Bugs) */}
+            <SpecialistInputBox
+              ref={inputBoxRef}
+              busy={busy}
+              listening={listening}
+              transcribing={transcribing}
+              onToggleListening={stableToggleListening}
+              onSubmitText={stableSubmitText}
+            />
           </>
         )}
       </section>

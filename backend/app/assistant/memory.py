@@ -58,7 +58,12 @@ COLLOQUIAL_SYMBOL_ALIASES: dict[str, str] = {
     "usdjpy": "USDJPY",
     "gbpjpy": "GBPJPY",
     "audusd": "AUDUSD",
+    "avustralya": "AUDUSD",
     "usdcad": "USDCAD",
+    "usdchf": "USDCHF",
+    "frank": "USDCHF",
+    "nzdusd": "NZDUSD",
+    "kiwi": "NZDUSD",
     "eurjpy": "EURJPY",
     "nazdak": "NAS100",
     "nasdaq": "NAS100",
@@ -87,8 +92,8 @@ def extract_timeframe_token(text: str) -> str | None:
 
 
 def extract_all_symbols(text: str) -> list[str]:
-    """Extract canonical instrument symbols in order of appearance."""
-    low = text.lower()
+    """Extract canonical instrument symbols in order of appearance (with Turkish suffix stripping)."""
+    low = text.lower().replace("i̇", "i")
     found: list[tuple[int, str]] = []
     # Direct canonical symbols first
     for sym in INSTRUMENTS:
@@ -99,12 +104,19 @@ def extract_all_symbols(text: str) -> list[str]:
         idx2 = low.find(compact)
         if idx2 >= 0:
             found.append((idx2, sym))
-    # Turkish colloquial tokens
-    for m in re.finditer(r"[a-zA-ZçğıöşüÇĞİÖŞÜ0-9/]+", low):
+    # Turkish colloquial tokens + agglutinative suffixes
+    tr_suffixes = (
+        "'nda", "'nde", "'dan", "'den", "'tan", "'ten", "'nın", "'nin", "'nun", "'nün",
+        "'da", "'de", "'ta", "'te", "'ya", "'ye", "'na", "'ne", "'yı", "'yi", "'yu", "'yü",
+        "'ın", "'in", "'un", "'ün", "'u", "'ü", "'ı", "'i", "'a", "'e",
+        "ndan", "nden", "dan", "den", "tan", "ten", "nda", "nde", "nin", "nın", "nun", "nün",
+        "da", "de", "ta", "te", "ya", "ye", "yı", "yi", "yu", "yü", "ın", "in", "un", "ün",
+        "u", "ü", "ı", "i", "a", "e",
+    )
+    for m in re.finditer(r"[a-zA-ZçğıöşüÇĞİÖŞÜ0-9/']+", low):
         tok = m.group(0).strip("/")
-        # Strip common Turkish suffixes if exact token didn't hit
         candidates = [tok]
-        for suf in ("'u", "'ü", "'ı", "'i", "'a", "'e", "'ya", "'ye", "u", "ü", "ı", "i", "a", "e", "ya", "ye"):
+        for suf in tr_suffixes:
             if tok.endswith(suf) and len(tok) - len(suf) >= 3:
                 candidates.append(tok[: -len(suf)])
         for cand in candidates:

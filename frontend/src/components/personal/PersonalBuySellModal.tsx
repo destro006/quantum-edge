@@ -47,6 +47,14 @@ export function PersonalBuySellModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);

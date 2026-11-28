@@ -287,6 +287,14 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
     if (!hover) return;
     const close = () => setHover(null);
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       if (e.key === "Escape") close();
     };
     window.addEventListener("scroll", close, true);

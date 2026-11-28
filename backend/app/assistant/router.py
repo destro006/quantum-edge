@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.assistant.executor import specialist_executor
 from app.assistant.memory import specialist_memory
-from app.assistant.nlu import specialist_nlu
+from app.assistant.nlu import resolve_effective_llm_keys, specialist_nlu
 from app.assistant.registry import specialist_registry
 from app.brain.meta_learner import brain_service
 from app.config import settings
@@ -108,6 +108,12 @@ async def delete_assistant_memory(rule_id: str) -> dict[str, Any]:
     if not deleted:
         raise HTTPException(status_code=404, detail="Kural bulunamadı.")
     return {"deleted": True, "rule_id": rule_id}
+
+
+@router.delete("/history")
+async def clear_assistant_chat_history() -> dict[str, Any]:
+    await brain_service.storage.clear_assistant_history()
+    return {"cleared": True}
 
 
 @router.post("/diagnose")
@@ -328,6 +334,76 @@ async def execute_assistant_command(body: AssistantCommandRequest) -> dict[str, 
             "provider": plan.get("provider", "Deterministic-TR-QuantNLU"),
         }
 
+    # Domain 3: Live Market, Pair, Signal & Portfolio Intelligence Q&A
+    if plan["intent"] == "QNA":
+        qna_res = await specialist_registry.answer_live_market_or_portfolio_qna(
+            str(plan.get("qna_kind") or "PAIR_STATUS"),
+            symbol=str(plan.get("symbol") or snap["symbol"]),
+            timeframe=str(plan.get("timeframe") or snap["timeframe"]),
+            workspace=ws,
+        )
+        reply_tr = str(plan.get("llm_reply_tr") or qna_res["reply_tr"])
+        spoken_tr = str(qna_res.get("spoken_reply_tr") or reply_tr[:180])
+        msg = await brain_service.storage.append_assistant_history(
+            {"role": "assistant", "content": reply_tr}
+        )
+        return {
+            "mode": "INFO",
+            "reply_tr": reply_tr,
+            "spoken_reply_tr": spoken_tr,
+            "actions": [],
+            "client_effects": None,
+            "spotlight": None,
+            "diagnosis": None,
+            "learned_rule": learned_rule,
+            "undo_id": None,
+            "message": msg,
+            "smart_chips": qna_res["smart_chips"],
+            "provider": plan.get("provider", "Live-Quant-Intelligence"),
+        }
+
+    # Domain 4: Natural Conversational Greetings & Capabilities
+    if plan["intent"] == "GREETING":
+        tick_info = snap.get("tick") or {}
+        px_v = tick_info.get("price")
+        chg_v = tick_info.get("change_24h_pct")
+        live_line = (
+            f"Canlı ekranda **{snap['symbol']}** anlık `{px_v}` ({float(chg_v or 0.0):+.2f}%) seviyesinde işlem görüyor."
+            if px_v
+            else f"Aktif çalışma alanınız ({ws}) ve tüm ticaret motorları emrinize hazır."
+        )
+        reply_tr = (
+            f"Merhaba! Ben **Quantum Uzman** — sistemin tüm işlem, grafik ve ayar motorlarına doğrudan hakimim. {live_line}\n\n"
+            "Bana doğrudan emir verebilir veya soru sorabilirsiniz:\n"
+            "• **Canlı İcra:** *\"Altın 5dk aç ve 0.02 lot görünümüne geç\"*, *\"Test alanında AI seviyeleriyle 0.01 lot al\"*\n"
+            "• **Görsel Rehber (Spotlight):** *\"Borsayı nasıl bağlarım?\"*, *\"WhatsApp bağla\"*, *\"Bildirim sıklığı\"*\n"
+            "• **Canlı Analiz & Teşhis:** *\"Altın ne durumda?\"*, *\"En güçlü sinyal hangisi?\"*, *\"Neden işlem açmadı?\"*"
+        )
+        spoken_tr = f"Merhaba, ben Quantum Uzman. {snap['symbol']} grafiği ve tüm sistem emrinize hazır."
+        msg = await brain_service.storage.append_assistant_history(
+            {"role": "assistant", "content": reply_tr}
+        )
+        greet_chips = [
+            {"label": f"📊 {snap['symbol']} Ne Durumda?", "prompt": f"{snap['symbol']} ne durumda?", "kind": "qna"},
+            {"label": "🔌 Borsa Bağla", "prompt": "Borsayı nasıl bağlarım?", "kind": "spotlight"},
+            {"label": "🧪 Test İşlemi Aç", "prompt": f"Test alanında {snap['symbol']} 0.01 lot AI seviyeleriyle al", "kind": "action"},
+            {"label": "🎯 En Güçlü Sinyal Hangisi?", "prompt": "En güçlü sinyal hangisi?", "kind": "qna"},
+        ]
+        return {
+            "mode": "INFO",
+            "reply_tr": reply_tr,
+            "spoken_reply_tr": spoken_tr,
+            "actions": [],
+            "client_effects": None,
+            "spotlight": None,
+            "diagnosis": None,
+            "learned_rule": learned_rule,
+            "undo_id": None,
+            "message": msg,
+            "smart_chips": greet_chips,
+            "provider": plan.get("provider", "Specialist-Conversational-TR"),
+        }
+
     # Explicit rule/macro saved without separate execution steps (e.g. "Bu işlemleri 'Sabah Kurulumum' kısayolu olarak kaydet")
     if learned_rule:
         lbl = learned_rule["action_payload"].get("label") or learned_rule["trigger_phrase"]
@@ -351,21 +427,44 @@ async def execute_assistant_command(body: AssistantCommandRequest) -> dict[str, 
             "provider": "Specialist-Memory",
         }
 
-    # Helpful system summary fallback
+    if plan["intent"] == "LLM_REPLY" and plan.get("llm_reply_tr"):
+        reply_tr = str(plan["llm_reply_tr"])
+        msg = await brain_service.storage.append_assistant_history(
+            {"role": "assistant", "content": reply_tr}
+        )
+        chips = await specialist_memory.build_smart_chips(ws, snap["symbol"], snap["timeframe"])
+        return {
+            "mode": "INFO",
+            "reply_tr": reply_tr,
+            "spoken_reply_tr": reply_tr[:180],
+            "actions": [],
+            "client_effects": None,
+            "spotlight": None,
+            "diagnosis": None,
+            "learned_rule": None,
+            "undo_id": None,
+            "message": msg,
+            "smart_chips": chips,
+            "provider": plan.get("provider", "LLM-Conversational-TR"),
+        }
+
+    # Domain 5: Smart Clarification Recovery on Typos / Unrecognized Input (ZERO robotic status dumps)
     reply_tr = (
-        plan.get("llm_reply_tr")
-        or f"Şu an {snap['symbol']} ({snap['timeframe']}) grafiktesiniz (Katman: {snap['pair_tier']}). "
-        "Doğrudan parite/periyot değiştirebilir, indikatör ve strateji parametresi ekleyebilir, "
-        "Walk-Forward testi başlatabilir veya 'Neden işlem açmadı?' diyerek canlı kapı teşhisi alabilirsiniz."
+        "Bu ifadeyi tam çözemedim; yapmak istediğiniz işlemi kısaca yazabilir veya aşağıdan tek dokunuşla seçebilirsiniz:"
     )
     msg = await brain_service.storage.append_assistant_history(
         {"role": "assistant", "content": reply_tr}
     )
-    chips = await specialist_memory.build_smart_chips(ws, snap["symbol"], snap["timeframe"])
+    clarify_chips = [
+        {"label": "🔌 Borsa Bağla", "prompt": "Borsayı nasıl bağlarım?", "kind": "spotlight"},
+        {"label": f"📊 {snap['symbol']} Analiz Et", "prompt": f"{snap['symbol']} ne durumda?", "kind": "qna"},
+        {"label": "🧪 Test İşlemi Aç", "prompt": f"Test alanında {snap['symbol']} 0.01 lot AI seviyeleriyle al", "kind": "action"},
+        {"label": "🔍 Neden İşlem Açmadı?", "prompt": f"{snap['symbol']} neden işlem açmadı?", "kind": "diagnose"},
+    ]
     return {
         "mode": "INFO",
         "reply_tr": reply_tr,
-        "spoken_reply_tr": reply_tr,
+        "spoken_reply_tr": "İfadeyi tam anlayamadım, aşağıdan tek dokunuşla seçebilirsiniz.",
         "actions": [],
         "client_effects": None,
         "spotlight": None,
@@ -373,8 +472,8 @@ async def execute_assistant_command(body: AssistantCommandRequest) -> dict[str, 
         "learned_rule": None,
         "undo_id": None,
         "message": msg,
-        "smart_chips": chips,
-        "provider": plan.get("provider", "Quant-Specialist-Guide"),
+        "smart_chips": clarify_chips,
+        "provider": plan.get("provider", "Smart-Clarification-TR"),
     }
 
 
@@ -438,13 +537,15 @@ async def transcribe_voice_command(body: AssistantTranscribeRequest) -> dict[str
     ext = "ogg" if "ogg" in mime else ("mp4" if "mp4" in mime or "m4a" in mime else ("wav" if "wav" in mime else "webm"))
     lang = "tr" if (body.locale or "tr").lower().startswith("tr") else "en"
 
+    llm_keys = await resolve_effective_llm_keys()
+
     # Tier 1: Groq Whisper Large v3 Turbo
-    if settings.groq_api_key:
+    if llm_keys["groq_api_key"]:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 r = await client.post(
                     "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                    headers={"Authorization": f"Bearer {llm_keys['groq_api_key']}"},
                     data={"model": "whisper-large-v3-turbo", "language": lang},
                     files={"file": (f"voice.{ext}", audio_bytes, mime)},
                 )
@@ -462,10 +563,10 @@ async def transcribe_voice_command(body: AssistantTranscribeRequest) -> dict[str
             pass
 
     # Tier 2: Google Gemini Multimodal Audio
-    if settings.gemini_api_key:
+    if llm_keys["gemini_api_key"]:
         try:
-            model = settings.gemini_model or "gemini-2.5-flash"
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={settings.gemini_api_key}"
+            model = llm_keys["gemini_model"]
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={llm_keys['gemini_api_key']}"
             async with httpx.AsyncClient(timeout=9.0) as client:
                 r = await client.post(
                     url,

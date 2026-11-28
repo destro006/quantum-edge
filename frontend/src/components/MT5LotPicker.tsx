@@ -118,6 +118,20 @@ export function MT5LotPicker({
   const [rawBudgetText, setRawBudgetText] = useState<string>(String(budgetUsd || 100));
   const [budgetFocused, setBudgetFocused] = useState<boolean>(false);
   const [rawRiskText, setRawRiskText] = useState<string>(String(riskPct || 1));
+
+  useEffect(() => {
+    const onSpecialistLot = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ symbol?: string; lotSize?: number }>).detail;
+      if (!detail || typeof detail.lotSize !== "number" || detail.lotSize <= 0) return;
+      if (!detail.symbol || detail.symbol.toUpperCase() === symbol.toUpperCase()) {
+        const clean = normalizeLot(symbol, detail.lotSize, true);
+        setRawLotText(String(clean));
+        onLotChange(clean);
+      }
+    };
+    window.addEventListener("qe:set-lot-size", onSpecialistLot);
+    return () => window.removeEventListener("qe:set-lot-size", onSpecialistLot);
+  }, [onLotChange, symbol]);
   const [riskFocused, setRiskFocused] = useState<boolean>(false);
 
   useEffect(() => {

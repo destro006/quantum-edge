@@ -232,6 +232,51 @@ UI_TARGETS: dict[str, dict[str, Any]] = {
             "title_tr": "Kişisel Walk-Forward Strateji Testi",
         },
     },
+    "brain-backup-btn": {
+        "pro": {
+            "route": "/",
+            "tab": "veteran",
+            "open_veteran_tools": True,
+            "target_id": "brain-backup-btn",
+            "title_tr": "AI Beyin Yedekleme (.JSON)",
+        },
+    },
+    "audit-report-btn": {
+        "pro": {
+            "route": "/",
+            "tab": "veteran",
+            "open_veteran_tools": True,
+            "target_id": "audit-report-btn",
+            "title_tr": "Performans & Denetim Raporu (.TXT)",
+        },
+    },
+    "alert-cooldown-selector": {
+        "pro": {
+            "route": "/",
+            "open_mobile_settings": True,
+            "target_id": "alert-cooldown-selector",
+            "title_tr": "Bildirim Sıklığı & Android Uyarı Ayarları",
+        },
+        "personal": {
+            "route": "/ozel",
+            "open_mobile_settings": True,
+            "target_id": "alert-cooldown-selector",
+            "title_tr": "Bildirim Sıklığı & Android Uyarı Ayarları",
+        },
+        "test": {
+            "route": "/test",
+            "open_mobile_settings": True,
+            "target_id": "alert-cooldown-selector",
+            "title_tr": "Bildirim Sıklığı & Android Uyarı Ayarları",
+        },
+    },
+    "direct-apk-download-btn": {
+        "pro": {
+            "route": "/indir",
+            "target_id": "direct-apk-download-btn",
+            "title_tr": "Doğrudan Android .APK İndir & QR",
+        },
+    },
 }
 
 INDICATOR_CAPABILITY_BOUNDS: dict[str, dict[str, Any]] = {
@@ -259,12 +304,19 @@ def build_spotlight_directive(
 ) -> dict[str, Any]:
     """Resolve a canonical `VisualSpotlightDirective` tailored to the user's current or target workspace."""
     entry = UI_TARGETS.get(target_key) or {}
-    ws_key = "personal" if str(workspace).upper() == "PERSONAL" else "pro"
-    template = dict(entry.get(ws_key) or entry.get("pro") or entry.get("personal") or {
-        "route": "/ozel" if ws_key == "personal" else "/",
-        "target_id": target_key,
-        "title_tr": "İlgili Kontrol Alanı",
-    })
+    ws_up = str(workspace).upper()
+    ws_key = "test" if ws_up == "TEST" else ("personal" if ws_up == "PERSONAL" else "pro")
+    template = dict(
+        entry.get(ws_key)
+        or entry.get("pro")
+        or entry.get("personal")
+        or entry.get("test")
+        or {
+            "route": "/test" if ws_key == "test" else ("/ozel" if ws_key == "personal" else "/"),
+            "target_id": target_key,
+            "title_tr": "İlgili Kontrol Alanı",
+        }
+    )
     directive: dict[str, Any] = {
         "route": template.get("route", "/"),
         "tab": template.get("tab"),
@@ -274,6 +326,7 @@ def build_spotlight_directive(
         "accordion_group": template.get("accordion_group"),
         "expand_advanced_legacy": bool(template.get("expand_advanced_legacy", False)),
         "open_veteran_tools": bool(template.get("open_veteran_tools", False)),
+        "open_mobile_settings": bool(template.get("open_mobile_settings", False)),
         "target_id": template.get("target_id", target_key),
         "title_tr": template.get("title_tr", "Kontrol Noktası"),
         "reason_tr": reason_tr,
@@ -356,19 +409,41 @@ class CapabilityIntrospector:
         ui_context: dict[str, Any] | None = None,
         learned_rules: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        from app.simulation.test_workspace import test_workspace_service
+
         ctx = ui_context or {}
         route = str(ctx.get("route") or "/")
-        workspace = "PERSONAL" if ("/ozel" in route or str(ctx.get("workspace", "")).upper() == "PERSONAL") else "PRO"
+        raw_ws = str(ctx.get("workspace") or "").upper()
+        if "/test" in route or raw_ws == "TEST":
+            workspace = "TEST"
+        elif "/ozel" in route or raw_ws == "PERSONAL":
+            workspace = "PERSONAL"
+        else:
+            workspace = "PRO"
 
         pers_cfg = await personal_service.get_config()
-        default_sym = pers_cfg.get("default_symbol", "XAUUSD") if workspace == "PERSONAL" else "XAUUSD"
+        test_state = await test_workspace_service.get_state()
+        test_cfg = test_state.get("config") or {}
+        test_summary = test_state.get("summary") or {}
+        default_sym = (
+            test_cfg.get("default_symbol", "XAUUSD")
+            if workspace == "TEST"
+            else (pers_cfg.get("default_symbol", "XAUUSD") if workspace == "PERSONAL" else "XAUUSD")
+        )
         raw_sym = str(ctx.get("symbol") or default_sym)
         try:
             spec = get_instrument(raw_sym)
         except KeyError:
             spec = get_instrument("XAUUSD")
 
-        tf = str(ctx.get("timeframe") or (pers_cfg.get("default_timeframe", "5m") if workspace == "PERSONAL" else "15m"))
+        tf = str(
+            ctx.get("timeframe")
+            or (
+                test_cfg.get("default_timeframe", "5m")
+                if workspace == "TEST"
+                else (pers_cfg.get("default_timeframe", "5m") if workspace == "PERSONAL" else "15m")
+            )
+        )
         if tf not in ALLOWED_TIMEFRAMES:
             tf = "15m"
 
@@ -382,6 +457,7 @@ class CapabilityIntrospector:
         pro_open = [p.model_dump() for p in await paper_broker.list_positions(status="OPEN")]
         guardrails = (await paper_broker.get_guardrails()).model_dump()
         pers_open = await personal_service._storage().load_personal_trades(status="OPEN", limit=40)
+        test_open = list(test_state.get("open_trades") or [])
         pro_accts = await account_autonomy_service.list_accounts(scope="PRO", ensure_default=True)
         pers_accts = await account_autonomy_service.list_accounts(scope="PERSONAL", ensure_default=True)
 
@@ -430,6 +506,14 @@ class CapabilityIntrospector:
                 "pro_symbols": [p["symbol"] for p in pro_open],
                 "personal_count": len(pers_open),
                 "personal_symbols": [p["symbol"] for p in pers_open],
+                "test_count": len(test_open),
+                "test_symbols": [p["symbol"] for p in test_open],
+            },
+            "test_wallet": {
+                "equity_usd": float(test_summary.get("equity_usd", 100.0)),
+                "current_balance_usd": float(test_summary.get("current_balance_usd", 100.0)),
+                "unrealized_pnl_usd": float(test_summary.get("unrealized_pnl_usd", 0.0)),
+                "autonomous_enabled": bool(test_cfg.get("autonomous_enabled", False)),
             },
             "guardrails": {
                 "kill_switch_active": bool(guardrails.get("kill_switch_active", False)),
@@ -862,6 +946,215 @@ class CapabilityIntrospector:
             "gates": gates,
             "quick_fixes": quick_fixes,
             "diagnosed_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    async def answer_live_market_or_portfolio_qna(
+        self,
+        qna_kind: str,
+        *,
+        symbol: str = "XAUUSD",
+        timeframe: str = "15m",
+        workspace: str = "PRO",
+    ) -> dict[str, Any]:
+        """Real-time, data-backed Turkish Market, Pair, Signal & Portfolio Intelligence Engine."""
+        from app.services.engine_loop import compute_alpha_opportunities
+        from app.simulation.test_workspace import test_workspace_service
+
+        ws = str(workspace or "PRO").upper()
+        try:
+            spec = get_instrument(symbol)
+        except KeyError:
+            spec = get_instrument("XAUUSD")
+        tf = timeframe if timeframe in ALLOWED_TIMEFRAMES else "15m"
+
+        if qna_kind == "PORTFOLIO_STATUS":
+            pro_open = await paper_broker.list_positions(status="OPEN")
+            pers_open = await personal_service._storage().load_personal_trades(status="OPEN", limit=50)
+            test_state = await test_workspace_service.get_state()
+            t_sum = test_state.get("summary") or {}
+            t_open = list(test_state.get("open_trades") or [])
+            pro_accts = await account_autonomy_service.list_accounts(scope="PRO", ensure_default=False)
+            pers_accts = await account_autonomy_service.list_accounts(scope="PERSONAL", ensure_default=False)
+
+            pro_pnl = sum(float(p.unrealized_pnl or 0.0) for p in pro_open)
+            pers_pnl = sum(float(t.get("unrealized_pnl") or 0.0) for t in pers_open)
+            test_eq = float(t_sum.get("equity_usd", 100.0))
+            test_unr = float(t_sum.get("unrealized_pnl_usd", 0.0))
+            test_real = float(t_sum.get("realized_pnl_usd", 0.0))
+
+            lines = [
+                "📊 **Canlı Portföy, Bakiye & Açık İşlem Özeti:**",
+                f"• **⚡ Pro Terminal:** {len(pro_open)} açık işlem (Anlık K/Z: ${pro_pnl:+.2f}) · Bağlı Borsa API: {len(pro_accts)} hesap",
+                f"• **💎 Kişisel Alan:** {len(pers_open)} açık işlem (Anlık K/Z: ${pers_pnl:+.2f}) · Bağlı Borsa API: {len(pers_accts)} hesap",
+                f"• **🧪 Test & Simülasyon:** Varlık **${test_eq:.2f}** (Net Gerçekleşen: ${test_real:+.2f} · Açık K/Z: ${test_unr:+.2f} · {len(t_open)} açık işlem)",
+            ]
+            if t_open:
+                sample = ", ".join(
+                    f"{t['symbol']} {t['direction']} ({t.get('lot_size', t['quantity'])} Lot: ${float(t.get('unrealized_pnl', 0.0)):+.2f})"
+                    for t in t_open[:3]
+                )
+                lines.append(f"• **Aktif Test Pozisyonları:** {sample}")
+            reply_tr = "\n".join(lines)
+            chips = [
+                {"label": "🛡️ Stopu Başabaşa Çek", "prompt": "Açık işlemleri başabaşa çek", "kind": "action"},
+                {"label": "🧪 Test Alanına Geç", "prompt": "Test alanına geç", "kind": "action"},
+                {"label": "🔌 Borsa API Bağla", "prompt": "Borsayı nasıl bağlarım?", "kind": "spotlight"},
+                {"label": f"📊 {spec.symbol} Analiz Et", "prompt": f"{spec.symbol} ne durumda?", "kind": "qna"},
+            ]
+            return {
+                "reply_tr": reply_tr,
+                "spoken_reply_tr": f"Test varlığınız {test_eq:.2f} dolar, toplam {len(pro_open) + len(pers_open) + len(t_open)} açık işleminiz bulunuyor.",
+                "smart_chips": chips,
+            }
+
+        if qna_kind == "BEST_SIGNALS":
+            snap = await compute_alpha_opportunities(trigger_auto_forward=False)
+            opps = list(snap.opportunities or [])
+            passing = [o for o in opps if o.passes_filter]
+            top_list = (passing or opps)[:3]
+            if not top_list:
+                reply_tr = (
+                    f"📡 Şu an izlenen {snap.total_monitored} paritede yüksek eşikli taze kırılım bekleniyor. "
+                    f"Aktif {spec.symbol} ({tf}) grafiğini inceleyebilir veya Fırsat Tarayıcısını yeniden taratabilirsiniz."
+                )
+                top_sym = spec.symbol
+                top_dir = "AL"
+            else:
+                top_sym = top_list[0].symbol
+                top_dir = "AL" if str(top_list[0].direction).upper() == "BUY" else "SAT"
+                rows = [
+                    f"🎯 **Canlı Fırsat Tarayıcısı — En Güçlü Kurulumlar ({snap.passing_count}/{snap.total_monitored} Onaylı):**"
+                ]
+                for idx, item in enumerate(top_list, start=1):
+                    d_tr = "AL (Long)" if str(item.direction).upper() == "BUY" else ("SAT (Short)" if str(item.direction).upper() == "SELL" else "İZLE")
+                    rows.append(
+                        f"{idx}. **{item.symbol}** ({item.timeframe}) — **{d_tr}** · Skor: **%{item.confidence}** · R:R **1:{item.rr_ratio:.2f}** · Giriş {item.entry_price}"
+                    )
+                reply_tr = "\n".join(rows)
+
+            chips = [
+                {"label": f"📈 {top_sym} Grafiğine Geç", "prompt": f"{top_sym} 15dk grafiğine geç", "kind": "action"},
+                {"label": f"🧪 {top_sym} Testte 0.01 Lot {top_dir}", "prompt": f"Test alanında {top_sym} 0.01 lot AI seviyeleriyle {top_dir.lower()}", "kind": "action"},
+                {"label": "🔄 Fırsatları Yeniden Tara", "prompt": "Fırsatları yeniden tara", "kind": "action"},
+                {"label": f"🔍 {top_sym} Kapı Teşhisi", "prompt": f"{top_sym} neden işlem açmadı?", "kind": "diagnose"},
+            ]
+            return {
+                "reply_tr": reply_tr,
+                "spoken_reply_tr": f"En güçlü sinyal {top_sym} paritesinde görünüyor.",
+                "smart_chips": chips,
+            }
+
+        # Default Q&A: Rich Live Pair & Market Analysis (`PAIR_STATUS`)
+        tick = None
+        try:
+            tick = await market_feed.get_latest_tick(spec.symbol)
+        except Exception:
+            tick = None
+
+        chart_pack: dict[str, Any] = {}
+        try:
+            chart_pack = await personal_service.get_chart_signals(spec.symbol, tf, include_ai=True)
+        except Exception:
+            chart_pack = {}
+
+        pro_sig = None
+        pro_candles: list[Any] = []
+        try:
+            style = "SCALP" if tf in ("1m", "5m") else ("SWING" if tf in ("4h", "1d") else "INTRADAY")
+            pa = await analyze_pair(spec.symbol, timeframe=tf, persist_if_qualified=False, style=style)
+            pro_sig = pa.signal
+            pro_candles = list(pa.candles or [])
+        except Exception:
+            pro_sig = None
+
+        dec = spec.decimals
+        px = float(tick.price) if tick and tick.price else float((chart_pack.get("ai_insight") or {}).get("recommended_entry") or 0.0)
+        chg_24h = float(tick.change_24h_pct) if tick and tick.change_24h_pct is not None else 0.0
+        spread_p = float(tick.spread_pips) if tick and tick.spread_pips is not None else 0.0
+
+        ai_ins = chart_pack.get("ai_insight") or {}
+        overlays = chart_pack.get("overlays") or {}
+        rsi_val = overlays.get("latest_rsi")
+        if rsi_val is None and pro_sig is not None:
+            rsi_val = getattr(pro_sig, "rsi", None)
+        atr_val = float(overlays.get("latest_atr") or (px * 0.0022 if px > 0 else 1.0))
+
+        # Local Support & Resistance from recent candles or ATR structure
+        if len(pro_candles) >= 12:
+            recent = pro_candles[-24:]
+            support_px = round(min(float(c.low) for c in recent), dec)
+            resist_px = round(max(float(c.high) for c in recent), dec)
+        elif px > 0:
+            support_px = round(px - atr_val * 1.8, dec)
+            resist_px = round(px + atr_val * 1.8, dec)
+        else:
+            support_px = 0.0
+            resist_px = 0.0
+
+        ai_bias = str(ai_ins.get("bias") or (pro_sig.direction if pro_sig else "NEUTRAL")).upper()
+        ai_conf = int(ai_ins.get("confidence") or (pro_sig.confidence if pro_sig else 55))
+        pro_score = int(pro_sig.confidence) if pro_sig else ai_conf
+        pro_dir = str(pro_sig.direction) if pro_sig else ai_bias
+
+        eff_dir = "SELL" if ai_bias in ("SELL", "SAT", "BEARISH") else ("BUY" if ai_bias in ("BUY", "AL", "BULLISH") else ("SELL" if chg_24h < 0 else "BUY"))
+        dir_label_tr = "YÜKSELİŞ / AL (Long)" if eff_dir == "BUY" else "DÜŞÜŞ / SAT (Short)"
+        verb_tr = "al" if eff_dir == "BUY" else "sat"
+
+        from app.assistant.executor import compute_directional_ai_levels
+
+        lv = compute_directional_ai_levels(
+            direction=eff_dir,
+            live_entry=px if px > 0 else 1.0,
+            ai_sl=float(ai_ins.get("recommended_sl") or (pro_sig.stop_loss if pro_sig else 0.0) or 0.0),
+            ai_tp1=float(ai_ins.get("recommended_tp1") or (pro_sig.tp1 if pro_sig else 0.0) or 0.0),
+            ai_tp2=float(ai_ins.get("recommended_tp2") or (pro_sig.tp2 if pro_sig else 0.0) or 0.0),
+            decimals=dec,
+            ai_ref_entry=float(ai_ins.get("recommended_entry") or px or 1.0),
+            atr_hint=atr_val,
+        )
+
+        rsi_str = f"RSI(14): **{float(rsi_val):.1f}** · " if isinstance(rsi_val, (int, float)) else ""
+        verdict_tr = (
+            "Kurulum güçlü, kademeli/kontrollü girişe uygun."
+            if max(ai_conf, pro_score) >= 68
+            else "Momentum henüz teyit aşamasında; sıkı SL veya Test Alanı ile izlenmesi daha güvenli."
+        )
+
+        reply_tr = (
+            f"📊 **{spec.symbol} ({spec.display_name} · {tf.upper()}) Canlı Piyasa & AI Analizi**\n"
+            f"• **Anlık Fiyat:** `{px:.{dec}f}` (24s Değişim: **{chg_24h:+.2f}%** · Spread: {spread_p:.1f}p)\n"
+            f"• **Yön & Güç:** **{dir_label_tr}** · 4-Ayaklı Skor: **%{pro_score}** ({pro_dir}) · AI Güven: **%{ai_conf}**\n"
+            f"• **Teknik Yapı:** {rsi_str}Yakın Destek: `{support_px:.{dec}f}` · Yakın Direnç: `{resist_px:.{dec}f}`\n"
+            f"• **AI İşlem Seviyeleri ({eff_dir}):** Giriş `{lv['entry']:.{dec}f}` · SL `{lv['sl']:.{dec}f}` · TP1 `{lv['tp1']:.{dec}f}` · TP2 `{lv['tp2']:.{dec}f}`\n"
+            f"• **Uzman Notu:** {verdict_tr}"
+        )
+
+        chips = [
+            {
+                "label": f"⚡ AI Seviyeleriyle {eff_dir} (Test 0.01 Lot)",
+                "prompt": f"Test alanında {spec.symbol} 0.01 lot AI seviyeleriyle {verb_tr}",
+                "kind": "action",
+            },
+            {
+                "label": f"📈 {spec.symbol} {tf.upper()} Grafiğine Geç",
+                "prompt": f"{spec.symbol} {tf} grafiğine geç",
+                "kind": "action",
+            },
+            {
+                "label": f"🔍 {spec.symbol} Neden İşlem Açmadı?",
+                "prompt": f"{spec.symbol} neden işlem açmadı?",
+                "kind": "diagnose",
+            },
+            {
+                "label": "🎯 En Güçlü Sinyalleri Göster",
+                "prompt": "En güçlü sinyal hangisi?",
+                "kind": "qna",
+            },
+        ]
+        return {
+            "reply_tr": reply_tr,
+            "spoken_reply_tr": f"{spec.symbol} anlık fiyatı {px:.{dec}f}, yapay zeka yönü {dir_label_tr}, güven skoru yüzde {max(ai_conf, pro_score)}.",
+            "smart_chips": chips,
         }
 
 

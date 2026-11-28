@@ -153,11 +153,15 @@ class SpecialistExecutor:
         target_route = "/test" if cur_ws == "TEST" else ("/ozel" if cur_ws == "PERSONAL" else "/")
         target_tab = str(prior_bundle["ui_view"]["active_tab"] or "terminal")
         open_drawer: str | None = None
+        selected_size_mode: str | None = None
+        selected_lot_size: float | None = None
+        auto_collapse_dock: bool = False
 
         for raw_step in steps:
             act = str(raw_step.get("action") or "")
 
             if act == "switch_chart_view":
+                auto_collapse_dock = True
                 ws = str(raw_step.get("workspace") or cur_ws).upper()
                 sym_in = raw_step.get("symbol")
                 tf_in = raw_step.get("timeframe")
@@ -191,6 +195,96 @@ class SpecialistExecutor:
                         "label_tr": f"Grafik Görünümü: {cur_sym} · {cur_tf.upper()} ({ws_label})",
                         "before": f"{prior_bundle['ui_view']['symbol']} ({prior_bundle['ui_view']['timeframe']})",
                         "after": f"{cur_sym} ({cur_tf})",
+                    }
+                )
+
+            elif act == "set_lot_and_size_view":
+                auto_collapse_dock = True
+                raw_mode = str(raw_step.get("size_mode") or "LOT").upper()
+                selected_size_mode = raw_mode if raw_mode in ("LOT", "USD", "AUTO") else "LOT"
+                lot_in = raw_step.get("lot_size")
+                if lot_in is not None:
+                    try:
+                        from app.market.lots import normalize_lot
+
+                        selected_lot_size = normalize_lot(cur_sym, float(lot_in), allow_micro_sim=True)
+                    except Exception:
+                        selected_lot_size = max(0.001, float(lot_in))
+                lot_detail = f" · {selected_lot_size} Lot Seçildi" if selected_lot_size is not None else ""
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": f"Büyüklük Görünümü: {selected_size_mode}{lot_detail}",
+                        "before": "Önceki Görünüm",
+                        "after": f"{selected_size_mode} Modu{lot_detail}",
+                    }
+                )
+
+            elif act == "breakeven_positions":
+                from app.simulation.test_workspace import test_workspace_service
+
+                target_sym_be = str(raw_step.get("symbol") or "").upper().strip() or None
+                moved_cnt = 0
+                # Check Test workspace open trades
+                test_open = await test_workspace_service._storage().load_test_workspace_trades(status="OPEN", limit=80)
+                for t in test_open:
+                    if not target_sym_be or str(t.get("symbol")).upper() == target_sym_be:
+                        res_be = await test_workspace_service.move_stop_to_breakeven(str(t["id"]))
+                        if res_be is not None:
+                            moved_cnt += 1
+                # Check Pro open positions
+                pro_open = await paper_broker.list_positions(status="OPEN")
+                for p in pro_open:
+                    if not target_sym_be or p.symbol.upper() == target_sym_be:
+                        try:
+                            await paper_broker.move_stop_to_breakeven(p.id)
+                            moved_cnt += 1
+                        except Exception:
+                            pass
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": "Stop-Loss Başabaş (BE) Seviyesine Çekildi",
+                        "before": target_sym_be or "Tüm Açık İşlemler",
+                        "after": f"{moved_cnt} pozisyon başabaşa alındı",
+                    }
+                )
+
+            elif act == "reset_test_balance":
+                from app.simulation.test_workspace import test_workspace_service
+
+                auto_collapse_dock = True
+                cur_ws = "TEST"
+                target_route = "/test"
+                new_b = float(raw_step.get("new_balance_usd") or 100.0)
+                st_res = await test_workspace_service.reset_account(new_balance_usd=new_b)
+                eq = float((st_res.get("summary") or {}).get("equity_usd") or new_b)
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": "🧪 Test & Simülasyon Bakiyesi Sıfırlandı",
+                        "before": "Önceki Test Defteri",
+                        "after": f"${eq:.2f} Temiz Test Sermayesi",
+                    }
+                )
+
+            elif act == "update_test_autonomy":
+                from app.simulation.test_workspace import test_workspace_service
+
+                cur_ws = "TEST"
+                target_route = "/test"
+                en_flag = bool(raw_step.get("autonomous_enabled", True))
+                await test_workspace_service.update_config({"autonomous_enabled": en_flag})
+                receipts.append(
+                    {
+                        "action": act,
+                        "status": "APPLIED",
+                        "label_tr": f"🧪 Test Alanı Otonom Mod {'AÇILDI' if en_flag else 'KAPATILDI'}",
+                        "before": "Test Otonom Anahtarı",
+                        "after": "AKTİF" if en_flag else "KAPALI",
                     }
                 )
 
@@ -358,6 +452,7 @@ class SpecialistExecutor:
                     cfg_patch["strategy_params"] = next_sp
                 for top_field in (
                     "ai_support_enabled",
+                    "buy_sell_ai_mode",
                     "ai_filter_in_autonomous",
                     "autonomous_mode",
                     "execution_mode",
@@ -611,10 +706,26 @@ class SpecialistExecutor:
                     )
 
             elif act == "close_positions":
-                ws = "PERSONAL" if str(raw_step.get("workspace") or cur_ws).upper() == "PERSONAL" else "PRO"
+                from app.simulation.test_workspace import test_workspace_service
+
+                raw_ws_c = str(raw_step.get("workspace") or cur_ws).upper()
+                ws = "TEST" if raw_ws_c == "TEST" else ("PERSONAL" if raw_ws_c == "PERSONAL" else "PRO")
                 target = str(raw_step.get("target") or "ALL").upper()
                 closed_n = 0
-                if ws == "PERSONAL":
+                if ws == "TEST":
+                    open_tst = await test_workspace_service._storage().load_test_workspace_trades(status="OPEN", limit=80)
+                    for t in open_tst:
+                        pnl = float(t.get("unrealized_pnl", 0.0))
+                        match = (
+                            target == "ALL"
+                            or (target == "PROFITABLE" and pnl > 0)
+                            or (target == "LOSING" and pnl < 0)
+                            or str(t["symbol"]).upper() == target
+                        )
+                        if match:
+                            await test_workspace_service.close_order(str(t["id"]), reason="ASSISTANT_CLOSE")
+                            closed_n += 1
+                elif ws == "PERSONAL":
                     open_tr = await personal_service._storage().load_personal_trades(status="OPEN", limit=60)
                     for t in open_tr:
                         pnl = float(t.get("unrealized_pnl", 0.0))
@@ -639,6 +750,20 @@ class SpecialistExecutor:
                         if match:
                             await paper_broker.close_position(p.id, reason="ASSISTANT_CLOSE")
                             closed_n += 1
+                    # If no live Pro positions existed, also check Test workspace if target == ALL or symbol matches
+                    if closed_n == 0:
+                        open_tst = await test_workspace_service._storage().load_test_workspace_trades(status="OPEN", limit=80)
+                        for t in open_tst:
+                            pnl = float(t.get("unrealized_pnl", 0.0))
+                            match = (
+                                target == "ALL"
+                                or (target == "PROFITABLE" and pnl > 0)
+                                or (target == "LOSING" and pnl < 0)
+                                or str(t["symbol"]).upper() == target
+                            )
+                            if match:
+                                await test_workspace_service.close_order(str(t["id"]), reason="ASSISTANT_CLOSE")
+                                closed_n += 1
                 receipts.append(
                     {
                         "action": act,
@@ -648,6 +773,12 @@ class SpecialistExecutor:
                         "after": f"{closed_n} pozisyon kapatıldı",
                     }
                 )
+
+        if any(
+            r["action"] in ("manage_personal_indicators", "manage_personal_pairs", "execute_guarded_trade", "run_validation_test")
+            for r in receipts
+        ):
+            auto_collapse_dock = True
 
         post_bundle = await self._capture_state_bundle(
             {
@@ -674,12 +805,15 @@ class SpecialistExecutor:
             )
             undo_id = snap["id"]
 
-        client_effects = {
+        client_effects: dict[str, Any] = {
             "navigate_route": target_route,
             "select_tab": target_tab,
             "select_symbol": cur_sym,
             "select_timeframe": cur_tf,
             "open_drawer": open_drawer,
+            "set_size_mode": selected_size_mode,
+            "set_lot_size": selected_lot_size,
+            "auto_collapse_dock": auto_collapse_dock,
             "refresh_personal": cur_ws == "PERSONAL",
             "refresh_pro": True,
         }

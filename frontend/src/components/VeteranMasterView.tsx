@@ -232,6 +232,7 @@ export function VeteranMasterView() {
               </button>
               <button
                 type="button"
+                data-ai-target="audit-report-btn"
                 onClick={() => {
                   setMobileToolsOpen(false);
                   setReportModalKind("audit");
@@ -243,6 +244,7 @@ export function VeteranMasterView() {
               </button>
               <a
                 href={`${apiBase}/api/brain/backup`}
+                data-ai-target="brain-backup-btn"
                 download="quantum_brain_backup.json"
                 className="h-8 px-2 rounded-lg bg-canvas border border-hairline text-ink flex items-center justify-center gap-1"
               >
@@ -319,6 +321,7 @@ export function VeteranMasterView() {
           <button
             type="button"
             data-testid="open-audit-txt-modal-btn"
+            data-ai-target="audit-report-btn"
             onClick={() => setReportModalKind("audit")}
             className="h-8 px-3 rounded bg-panel hover:bg-elevated border border-hairline text-ink text-xs font-medium inline-flex items-center gap-1.5"
           >
@@ -327,6 +330,7 @@ export function VeteranMasterView() {
           </button>
           <a
             href={`${apiBase}/api/brain/backup`}
+            data-ai-target="brain-backup-btn"
             download="quantum_brain_backup.json"
             className="h-8 px-2.5 rounded bg-panel hover:bg-elevated border border-hairline text-ink text-xs inline-flex items-center gap-1"
           >

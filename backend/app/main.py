@@ -31,7 +31,7 @@ from app.brain.meta_learner import (
 from app.brain.signal_learner import signal_learner
 from app.brain.worker_pool import quant_pool
 from app.config import settings
-from app.database import get_db, init_db
+from app.database import get_db, get_setting, init_db, set_setting
 from app.i18n import (
     localize_alpha_response,
     localize_analysis,
@@ -1031,6 +1031,16 @@ def _mask(val: str) -> str:
 
 @app.get("/api/settings")
 async def get_runtime_settings() -> dict[str, Any]:
+    persisted_llm = await get_setting("runtime_llm_keys", {})
+    if isinstance(persisted_llm, dict):
+        if not settings.groq_api_key and persisted_llm.get("groq_api_key"):
+            settings.groq_api_key = str(persisted_llm["groq_api_key"])
+        if not settings.gemini_api_key and persisted_llm.get("gemini_api_key"):
+            settings.gemini_api_key = str(persisted_llm["gemini_api_key"])
+        if persisted_llm.get("groq_model"):
+            settings.groq_model = str(persisted_llm["groq_model"])
+        if persisted_llm.get("gemini_model"):
+            settings.gemini_model = str(persisted_llm["gemini_model"])
     return {
         "groq_api_key_set": bool(settings.groq_api_key),
         "groq_api_key_masked": _mask(settings.groq_api_key),
@@ -1056,6 +1066,13 @@ async def update_runtime_settings(body: RuntimeSettingsUpdate) -> dict[str, Any]
     for field_name, val in changes.items():
         if hasattr(settings, field_name):
             setattr(settings, field_name, val)
+    if any(k in changes for k in ("groq_api_key", "groq_model", "gemini_api_key", "gemini_model")):
+        existing_llm = await get_setting("runtime_llm_keys", {})
+        merged_llm = dict(existing_llm) if isinstance(existing_llm, dict) else {}
+        for k in ("groq_api_key", "groq_model", "gemini_api_key", "gemini_model"):
+            if k in changes and changes[k] is not None:
+                merged_llm[k] = changes[k]
+        await set_setting("runtime_llm_keys", merged_llm)
     if any(k.startswith("mt5_") for k in changes):
         # Re-route gold / FX / indices: XM MT5 first when it connects, Yahoo Finance otherwise
         await market_feed.reconfigure_mt5()

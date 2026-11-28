@@ -9,6 +9,7 @@ export interface VisualSpotlightDirective {
   accordion_group?: 1 | 2 | 3 | 4 | 5 | null;
   expand_advanced_legacy?: boolean;
   open_veteran_tools?: boolean;
+  open_mobile_settings?: boolean;
   target_id: string;
   title_tr: string;
   reason_tr: string;
@@ -28,6 +29,9 @@ export interface AssistantClientEffects {
   select_symbol?: string;
   select_timeframe?: string;
   open_drawer?: "strategy" | "trades" | "settings" | null;
+  set_size_mode?: "AUTO" | "LOT" | "USD" | null;
+  set_lot_size?: number | null;
+  auto_collapse_dock?: boolean;
   refresh_personal?: boolean;
   refresh_pro?: boolean;
 }
@@ -189,6 +193,7 @@ export const assistantApi = {
   }) => api.post<{ rule: AssistantLearnedRule }>("/api/assistant/memory", payload),
   deleteMemory: (ruleId: string) =>
     api.del<{ deleted: boolean; rule_id: string }>(`/api/assistant/memory/${encodeURIComponent(ruleId)}`),
+  clearHistory: () => api.del<{ cleared: boolean }>("/api/assistant/history"),
   transcribeAudio: (audio_base64: string, mime_type: string = "audio/webm", locale: string = "tr") =>
     api.post<{ ok: boolean; text: string; provider: string; status: string; message_tr: string }>(
       "/api/assistant/transcribe",
