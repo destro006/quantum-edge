@@ -1,0 +1,366 @@
+/** Typed Frontend Client for True Blind (`Zero-Lookahead`) Backtest Studio v3 (`/api/backtest/*`). */
+
+import { getApiBase } from "@/lib/api";
+import type { TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
+
+export type BlindModeUi = "EASY" | "ADVANCED";
+export type BlindScopePreset = "SELECTED_PAIR" | "CRYPTO_6" | "METAL_FX_9" | "ALL_17" | "CUSTOM";
+export type BlindStrategySource = "PRO_BRAIN" | "PERSONAL" | "AB_COMPARE" | "CUSTOM_RULES";
+export type MlBlindMode = "STRICT_FROZEN_PRIOR" | "EXPANDING_WALK_FORWARD" | "RAW_NO_AI_BASELINE";
+export type SizingMode = "FIXED_USD" | "RISK_PCT" | "FIXED_LOT";
+export type SlModel = "ATR_MULT" | "SWING_OB" | "FIXED_PCT";
+export type CostProfile = "REAL_EXCHANGE" | "STRESS_2X" | "ZERO_COST";
+export type IntrabarTieBreaker = "CONSERVATIVE_SL_FIRST" | "OHLC_PROXIMITY";
+
+export interface BlindBacktestConfig {
+  mode_ui: BlindModeUi;
+  scope_preset: BlindScopePreset;
+  selected_symbol: string;
+  symbols: string[];
+  strategy_source: BlindStrategySource;
+  compare_ab: boolean;
+  timeframe: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+  lookback_days: number;
+  ml_blind_mode: MlBlindMode;
+  train_split_pct: number;
+
+  engines_enabled: string[];
+  ema_fast: number;
+  ema_slow: number;
+  ema_macro: number;
+  supertrend_enabled: boolean;
+  supertrend_period: number;
+  supertrend_mult: number;
+  use_vwap_filter: boolean;
+  min_confluence_score: number;
+  min_ml_prob_pct: number;
+  min_adx: number;
+  max_chop: number;
+  rsi_buy_max: number;
+  rsi_sell_min: number;
+  require_mtf_alignment: boolean;
+  direction_filter: "BOTH" | "BUY_ONLY" | "SELL_ONLY";
+
+  starting_capital_usd: number;
+  sizing_mode: SizingMode;
+  stake_usd: number;
+  risk_pct: number;
+  fixed_lot: number;
+  leverage: number;
+  max_concurrent_trades: number;
+  cooldown_bars: number;
+  sl_model: SlModel;
+  sl_atr_mult: number;
+  sl_fixed_pct: number;
+  min_rr: number;
+  tp1_rr: number;
+  tp1_partial_pct: number;
+  half_risk_lock_enabled: boolean;
+  breakeven_lock_enabled: boolean;
+  tp2_rr: number;
+  trailing_atr_mult: number;
+  max_hold_bars: number;
+  exit_on_opposite_signal: boolean;
+
+  sessions_enabled: string[];
+  block_dead_hours: boolean;
+  cost_profile: CostProfile;
+  intrabar_tie_breaker: IntrabarTieBreaker;
+  wait_for_completion?: boolean;
+}
+
+export interface BlindBacktestProgress {
+  job_id?: string;
+  progress_pct: number;
+  current_symbol: string;
+  completed_pairs: number;
+  total_pairs: number;
+  bars_scanned: number;
+  trades_found: number;
+  elapsed_ms: number;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  error?: string;
+}
+
+export interface BlindBacktestSummary {
+  starting_capital_usd: number;
+  ending_equity_usd: number;
+  net_profit_usd: number;
+  net_profit_pct: number;
+  net_profit_r: number;
+  gross_before_fees_usd: number;
+  total_fees_usd: number;
+  total_trades: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  win_rate_pct: number;
+  avg_win_r: number;
+  avg_loss_r: number;
+  realized_rr: number;
+  profit_factor: number;
+  expectancy_r: number;
+  max_drawdown_pct: number;
+  max_drawdown_usd: number;
+  pairs_evaluated: number;
+  multi_regime_passed_pairs: number;
+  bars_scanned_total: number;
+  timeframe: string;
+  lookback_days: number;
+  ml_blind_mode: MlBlindMode;
+  cost_profile: CostProfile;
+  intrabar_tie_breaker: IntrabarTieBreaker;
+}
+
+export interface BlindEquityPoint {
+  idx: number;
+  time: number;
+  equity: number;
+  drawdown_pct: number;
+  symbol: string;
+}
+
+export interface BlindMatrixRow {
+  key: string;
+  label: string;
+  symbol?: string;
+  display_name?: string;
+  asset_class?: string;
+  bars_scanned?: number;
+  data_source?: string;
+  passed?: boolean;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_pnl_usd: number;
+  net_r: number;
+  expectancy_r: number;
+  fees_usd: number;
+}
+
+export interface BlindTradeRecord {
+  id: string;
+  seq: number;
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  decimals: number;
+  direction: "BUY" | "SELL";
+  engine: string;
+  confluence_score: number;
+  ml_prob_pct: number;
+  signal_bar_idx: number;
+  entry_bar_idx: number;
+  exit_bar_idx: number;
+  signal_time: number;
+  entry_time: number;
+  exit_time: number;
+  hold_bars: number;
+  entry_price: number;
+  exit_price: number;
+  stop_loss: number;
+  final_stop_loss: number;
+  tp1: number;
+  tp2: number;
+  mfe_r: number;
+  mae_r: number;
+  tp1_hit: boolean;
+  risk_usd: number;
+  gross_pnl_usd: number;
+  fee_usd: number;
+  pnl_usd: number;
+  pnl_r: number;
+  equity_after_usd: number;
+  drawdown_after_pct: number;
+  close_reason: string;
+  close_reason_tr: string;
+  regime: string;
+  regime_tr: string;
+  session: string;
+  session_tr: string;
+  utc_hour: number;
+}
+
+export interface BlindCandleBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export interface BlindReplayPayload {
+  symbol: string;
+  display_name?: string;
+  decimals?: number;
+  blind_start_time?: number;
+  candles: BlindCandleBar[];
+  trades?: BlindTradeRecord[];
+}
+
+export interface BlindAbComparison {
+  enabled: boolean;
+  ai_summary: BlindBacktestSummary;
+  raw_summary: BlindBacktestSummary;
+  ai_equity_curve: BlindEquityPoint[];
+  raw_equity_curve: BlindEquityPoint[];
+  deltas: {
+    net_profit_usd_delta: number;
+    net_profit_pct_delta: number;
+    win_rate_pct_delta: number;
+    max_drawdown_pct_delta: number;
+    profit_factor_delta: number;
+    trades_filtered: number;
+  };
+}
+
+export interface BlindBacktestResult {
+  job_id: string;
+  status: string;
+  completed_at: string;
+  elapsed_ms: number;
+  config: BlindBacktestConfig;
+  audit_seal: {
+    zero_lookahead_verified: boolean;
+    next_bar_open_fill: boolean;
+    closed_htf_only: boolean;
+    intrabar_tie_breaker: IntrabarTieBreaker;
+    ml_blind_mode: MlBlindMode;
+    cost_profile: CostProfile;
+    verified_at: string;
+  };
+  summary: BlindBacktestSummary;
+  equity_curve: BlindEquityPoint[];
+  by_pair: BlindMatrixRow[];
+  by_regime: BlindMatrixRow[];
+  by_engine: BlindMatrixRow[];
+  by_session: BlindMatrixRow[];
+  trades: BlindTradeRecord[];
+  ab_comparison: BlindAbComparison | null;
+  replay: BlindReplayPayload;
+  available_replay_symbols: string[];
+}
+
+export interface BlindJobEnvelope {
+  job_id: string;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  progress: BlindBacktestProgress;
+  error?: string | null;
+  result?: BlindBacktestResult | null;
+}
+
+export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
+  mode_ui: "EASY",
+  scope_preset: "ALL_17",
+  selected_symbol: "XAUUSD",
+  symbols: [],
+  strategy_source: "AB_COMPARE",
+  compare_ab: true,
+  timeframe: "15m",
+  lookback_days: 30,
+  ml_blind_mode: "STRICT_FROZEN_PRIOR",
+  train_split_pct: 35,
+
+  engines_enabled: ["SQUEEZE_VOL", "SMC_ICT", "ORB_EMA_ADX"],
+  ema_fast: 9,
+  ema_slow: 21,
+  ema_macro: 200,
+  supertrend_enabled: true,
+  supertrend_period: 10,
+  supertrend_mult: 3.0,
+  use_vwap_filter: true,
+  min_confluence_score: 58,
+  min_ml_prob_pct: 51,
+  min_adx: 15,
+  max_chop: 62.5,
+  rsi_buy_max: 74,
+  rsi_sell_min: 26,
+  require_mtf_alignment: true,
+  direction_filter: "BOTH",
+
+  starting_capital_usd: 100,
+  sizing_mode: "FIXED_USD",
+  stake_usd: 25,
+  risk_pct: 1.5,
+  fixed_lot: 0.01,
+  leverage: 3,
+  max_concurrent_trades: 3,
+  cooldown_bars: 3,
+  sl_model: "ATR_MULT",
+  sl_atr_mult: 1.35,
+  sl_fixed_pct: 0.65,
+  min_rr: 1.5,
+  tp1_rr: 1.15,
+  tp1_partial_pct: 40,
+  half_risk_lock_enabled: true,
+  breakeven_lock_enabled: true,
+  tp2_rr: 2.35,
+  trailing_atr_mult: 1.85,
+  max_hold_bars: 36,
+  exit_on_opposite_signal: true,
+
+  sessions_enabled: ["ASIA", "LONDON", "NEW_YORK", "WEEKEND_CRYPTO"],
+  block_dead_hours: false,
+  cost_profile: "REAL_EXCHANGE",
+  intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
+};
+
+async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${getApiBase()}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    throw new Error((typeof body.detail === "string" && body.detail) || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const backtestApi = {
+  getLatest: (symbol: string = "XAUUSD") =>
+    reqJson<BlindJobEnvelope>(`/api/backtest/latest?symbol=${encodeURIComponent(symbol)}`),
+
+  startRun: (cfg: BlindBacktestConfig, wait: boolean = false) =>
+    reqJson<BlindJobEnvelope>(`/api/backtest/run?wait=${wait ? "true" : "false"}`, {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    }),
+
+  getJobResult: (jobId: string) =>
+    reqJson<BlindJobEnvelope>(`/api/backtest/result/${encodeURIComponent(jobId)}`),
+
+  getReplayCandles: (jobId: string, symbol: string) =>
+    reqJson<BlindReplayPayload>(
+      `/api/backtest/replay-candles?job_id=${encodeURIComponent(jobId)}&symbol=${encodeURIComponent(symbol)}`
+    ),
+
+  getExportUrl: (jobId: string, fmt: "csv" | "txt") =>
+    `${getApiBase()}/api/backtest/export/${encodeURIComponent(jobId)}.${fmt}`,
+
+  applyRulesToWorkspace: (body: {
+    target: "PERSONAL" | "TEST_AUTONOMOUS";
+    mode: "PERSONAL" | "WALK_FORWARD" | "PRO";
+    symbol: string;
+    timeframe: string;
+    starting_capital_usd: number;
+    stake_usd?: number;
+    leverage?: number;
+    risk_pct: number;
+    ai_mode: boolean;
+    strategy_params?: Record<string, unknown>;
+  }) =>
+    reqJson<{
+      ok: boolean;
+      target: string;
+      message_tr: string;
+      state?: TestWorkspaceStateResponse;
+    }>("/api/test-workspace/backtest/apply", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};

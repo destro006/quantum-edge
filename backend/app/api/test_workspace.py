@@ -75,8 +75,11 @@ class TestWorkspaceBacktestApplyRequest(BaseModel):
     symbol: str = "ALL"
     timeframe: str = "15m"
     starting_capital_usd: float = Field(default=100.0, ge=1.0, le=1_000_000.0)
+    stake_usd: Optional[float] = Field(default=None, ge=1.0, le=100_000.0)
+    leverage: Optional[int] = Field(default=None, ge=1, le=20)
     risk_pct: float = Field(default=1.0, ge=0.1, le=25.0)
     ai_mode: bool = True
+    strategy_params: Optional[dict[str, Any]] = None
 
 
 @router.get("/state")
@@ -378,13 +381,20 @@ async def apply_backtest_to_workspace(body: TestWorkspaceBacktestApplyRequest) -
     cap_clean = round(max(1.0, float(body.starting_capital_usd)), 2)
 
     if body.target == "PERSONAL":
+        order_usd = round(max(1.0, float(body.stake_usd or body.starting_capital_usd)), 2)
         patch: dict[str, Any] = {
             "default_timeframe": tf_clean,
-            "order_budget_usd": cap_clean,
+            "order_budget_usd": order_usd,
             "risk_pct": max(0.1, min(2.0, float(body.risk_pct))),
             "buy_sell_ai_mode": bool(body.ai_mode),
             "ai_support_enabled": bool(body.ai_mode),
         }
+        if body.leverage is not None:
+            patch["max_leverage"] = max(1, min(20, int(body.leverage)))
+        if isinstance(body.strategy_params, dict) and body.strategy_params:
+            cur_cfg_sp = await personal_service.get_config()
+            merged_sp = {**(cur_cfg_sp.get("strategy_params") or default_strategy_params()), **body.strategy_params}
+            patch["strategy_params"] = merged_sp
         if sym_clean:
             cur_cfg = await personal_service.get_config()
             enabled = list(cur_cfg.get("enabled_pairs") or [])
@@ -396,26 +406,30 @@ async def apply_backtest_to_workspace(body: TestWorkspaceBacktestApplyRequest) -
         return {
             "ok": True,
             "target": "PERSONAL",
-            "message_tr": "✅ Test edilen strateji ve zaman dilimi 💎 Kişisel Alan ayarlarınıza uygulandı.",
+            "message_tr": "✅ Doğrulanan kör test kuralları 💎 Kişisel Alan ayarlarınıza uygulandı.",
             "config": updated,
         }
 
     strat_val: Literal["PRO", "PERSONAL"] = "PRO" if body.mode in ("WALK_FORWARD", "PRO") else "PERSONAL"
+    stake_clean = round(max(1.0, float(body.stake_usd or min(cap_clean, 25.0))), 2)
     test_patch: dict[str, Any] = {
         "default_timeframe": tf_clean,
         "starting_balance_usd": cap_clean,
-        "order_budget_usd": cap_clean,
+        "order_budget_usd": stake_clean,
+        "autonomous_stake_usd": stake_clean,
         "risk_pct": max(0.1, min(25.0, float(body.risk_pct))),
         "autonomous_strategy": strat_val,
         "buy_sell_ai_mode": bool(body.ai_mode),
     }
+    if body.leverage is not None:
+        test_patch["max_leverage"] = max(1, min(20, int(body.leverage)))
     if sym_clean:
         test_patch["default_symbol"] = sym_clean
     updated_test = await test_workspace_service.update_config(test_patch)
     return {
         "ok": True,
         "target": "TEST_AUTONOMOUS",
-        "message_tr": "✅ Test edilen strateji ayarları 🧪 Test Otonom motoruna uygulandı.",
+        "message_tr": "✅ Doğrulanan kör test kuralları 🧪 Test Otonom Trader motoruna uygulandı.",
         "config": updated_test,
         "state": await test_workspace_service.get_state(),
     }
