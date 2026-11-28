@@ -9,6 +9,7 @@ import { ConfluencePanel } from "@/components/ConfluencePanel";
 import { EnginesView } from "@/components/EnginesView";
 import { ExecutionSettingsView } from "@/components/ExecutionSettingsView";
 import { NewsIntelView } from "@/components/NewsIntelView";
+import { PoolUniverseReportView } from "@/components/pool/PoolUniverseReportView";
 import { PositionsDock } from "@/components/PositionsDock";
 import { RealBrokerRequiredPrompt } from "@/components/RealBrokerRequiredPrompt";
 import { SideRail } from "@/components/SideRail";
@@ -22,6 +23,7 @@ import { readSharedPairContext, saveSharedPairContext } from "@/components/Works
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { dispatchAutopilotDelta } from "@/lib/autopilotApi";
+import { dispatchPoolDelta } from "@/lib/poolApi";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -218,6 +220,8 @@ export default function HomePage() {
             setBrainState(msg.data.brain_state);
           } else if (msg.type === "autopilot_delta" && msg.data) {
             dispatchAutopilotDelta(msg.data);
+          } else if (msg.type === "pool_delta" && msg.data) {
+            dispatchPoolDelta(msg.data);
           } else if (msg.type === "kill_switch_update" && msg.data) {
             const curExec = useTerminalStore.getState().execution;
             if (curExec) {
@@ -481,6 +485,7 @@ export default function HomePage() {
         )}
 
         {activeTab === "alpha" && <AlphaScannerView />}
+        {activeTab === "pool" && <PoolUniverseReportView />}
         {activeTab === "veteran" && <VeteranMasterView />}
         {activeTab === "engines" && <EnginesView />}
         {activeTab === "news" && <NewsIntelView />}

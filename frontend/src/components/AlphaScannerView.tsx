@@ -501,6 +501,14 @@ export function AlphaScannerView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="open-pool80-from-alpha-btn"
+            onClick={() => useTerminalStore.getState().setActiveTab("pool")}
+            className="h-8 px-3 rounded-lg bg-[#132238] hover:bg-[#192D49] border border-[#38BDF8]/60 text-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <span>🌐 80-Parite Havuz &amp; Kör Rapor</span>
+          </button>
           <SizeDisplayToggle />
           <span className="px-2.5 py-1 rounded bg-long/15 border border-long/40 text-long font-mono text-xs tabular-nums">
             {scopedPassingCount} {isTr ? "Onaylı" : "Passing"}

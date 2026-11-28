@@ -94,6 +94,7 @@ from app.autopilot import autopilot_router, background_autopilot_loop
 from app.backtest.router import router as backtest_router
 from app.market.history import router as market_history_router
 from app.market.signal_ledger import router as signal_ledger_router
+from app.pool import background_pool80_loop, pool_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
@@ -216,6 +217,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("personal_loop", background_personal_loop)),
         asyncio.create_task(_supervised_loop("test_workspace_loop", background_test_workspace_loop)),
         asyncio.create_task(_supervised_loop("autopilot_loop", background_autopilot_loop)),
+        asyncio.create_task(_supervised_loop("pool80_loop", background_pool80_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
     ]
@@ -261,6 +263,7 @@ app.include_router(autopilot_router)
 app.include_router(backtest_router)
 app.include_router(market_history_router)
 app.include_router(signal_ledger_router)
+app.include_router(pool_router)
 app.include_router(assistant_router)
 specialist_registry.bind_app(app)
 

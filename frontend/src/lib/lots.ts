@@ -105,7 +105,46 @@ export function getLotSpec(rawSymbol: string): LotSpec {
     };
   }
 
-  if (sym === "NAS100" || sym === "US30") {
+  if (
+    sym === "XPTUSD" ||
+    sym === "XPDUSD" ||
+    sym === "WTI" ||
+    sym === "BRENT" ||
+    sym === "NATGAS" ||
+    sym === "COPPER" ||
+    sym === "CORN" ||
+    sym === "WHEAT"
+  ) {
+    return {
+      symbol: sym,
+      assetClass: "COMMODITIES",
+      contractSize: 100,
+      minLot: 0.01,
+      step: 0.01,
+      microMinLot: 0.001,
+      microStep: 0.001,
+      maxLot: 50,
+      lotDecimals: 2,
+      unitLabelTr: "Emtia CFD / Lot",
+      defaultMarginLeverage: 200,
+      microPresets: [0.005, 0.01, 0.02, 0.05, 0.1],
+      standardGridLeft: [0.1, 0.2, 0.3, 0.4, 0.5],
+      standardGridRight: [0.6, 0.7, 0.8, 0.9, 1.0],
+    };
+  }
+
+  if (
+    sym === "NAS100" ||
+    sym === "SPX500" ||
+    sym === "US30" ||
+    sym === "DE40" ||
+    sym === "UK100" ||
+    sym === "JP225" ||
+    sym === "NVDA" ||
+    sym === "AAPL" ||
+    sym === "TSLA" ||
+    sym === "MSFT"
+  ) {
     return {
       symbol: sym,
       assetClass: "INDICES",

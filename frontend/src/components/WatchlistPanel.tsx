@@ -1,16 +1,26 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { AssetClass, InstrumentWithTick, PairLeaderboardItem, SignalRecord } from "@/lib/types";
+import { getCachedPoolOverview, poolApi, type PoolOverviewResponse } from "@/lib/poolApi";
+import type { InstrumentWithTick, PairLeaderboardItem, SignalRecord } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
-const FILTERS: { labelTr: string; labelEn: string; value: "ALL" | AssetClass }[] = [
-  { labelTr: "Tümü", labelEn: "All", value: "ALL" },
-  { labelTr: "Kripto", labelEn: "Crypto", value: "CRYPTO" },
-  { labelTr: "Altın", labelEn: "Gold", value: "COMMODITIES" },
-  { labelTr: "Forex", labelEn: "Forex", value: "FOREX" },
-  { labelTr: "Endeks", labelEn: "Index", value: "INDICES" },
+type WatchlistPoolScope =
+  | "SHOWCASE"
+  | "POOL_80"
+  | "CRYPTO_50"
+  | "COMMODITIES_10"
+  | "FOREX_10"
+  | "INDICES_10";
+
+const FILTERS: { labelTr: string; labelEn: string; value: WatchlistPoolScope }[] = [
+  { labelTr: "⭐ Aktif Vitrin", labelEn: "⭐ Showcase", value: "SHOWCASE" },
+  { labelTr: "🌐 Tüm Havuz (80)", labelEn: "🌐 Pool (80)", value: "POOL_80" },
+  { labelTr: "₿ Top 50 Kripto", labelEn: "₿ Crypto 50", value: "CRYPTO_50" },
+  { labelTr: "🥇 Emtia (10)", labelEn: "🥇 Metals 10", value: "COMMODITIES_10" },
+  { labelTr: "💱 Forex (10)", labelEn: "💱 Forex 10", value: "FOREX_10" },
+  { labelTr: "📈 Endeks & Hisse (10)", labelEn: "📈 Indices 10", value: "INDICES_10" },
 ];
 
 const WatchlistRow = memo(function WatchlistRow({
@@ -169,8 +179,18 @@ export function WatchlistPanel({
         locale: s.locale,
       }))
     );
-  const [filter, setFilter] = useState<"ALL" | AssetClass>("ALL");
+  const [filter, setFilter] = useState<WatchlistPoolScope>("SHOWCASE");
+  const [poolData, setPoolData] = useState<PoolOverviewResponse | null>(() => getCachedPoolOverview());
   const isTr = locale === "tr";
+
+  useEffect(() => {
+    void poolApi.getOverview().then(setPoolData).catch(() => {});
+    const onDelta = () => {
+      void poolApi.getOverview(true).then(setPoolData).catch(() => {});
+    };
+    window.addEventListener("qe:pool-delta", onDelta);
+    return () => window.removeEventListener("qe:pool-delta", onDelta);
+  }, []);
 
   const tierBySymbol = useMemo(() => {
     const map = new Map<string, PairLeaderboardItem["tier"]>();
@@ -180,10 +200,68 @@ export function WatchlistPanel({
     return map;
   }, [brainState?.pair_leaderboard]);
 
-  const visible = useMemo(
-    () => instruments.filter((i) => filter === "ALL" || i.asset_class === filter),
-    [instruments, filter]
-  );
+  const mergedPoolInstruments = useMemo<InstrumentWithTick[]>(() => {
+    const coreBySym = new Map<string, InstrumentWithTick>();
+    for (const c of instruments) coreBySym.set(c.symbol, c);
+    if (!poolData?.items?.length) return instruments;
+
+    return poolData.items.map((p) => {
+      const core = coreBySym.get(p.symbol);
+      if (core) return core;
+      const engineKey =
+        p.asset_class === "CRYPTO"
+          ? "crypto"
+          : p.asset_class === "FOREX"
+            ? "forex_majors"
+            : "gold_smc";
+      return {
+        symbol: p.symbol,
+        display_name: p.display_name,
+        asset_class: p.asset_class,
+        engine_key: engineKey,
+        engine_label: p.best_strategy_tr,
+        decimals: p.decimals,
+        pip_size: Math.pow(10, -Math.min(p.decimals, 5)),
+        contract_size: 1,
+        max_spread_pips: 15,
+        tick:
+          p.live_price > 0
+            ? {
+                symbol: p.symbol,
+                price: p.live_price,
+                bid: p.live_price,
+                ask: p.live_price,
+                spread_pips: p.avg_spread_bps,
+                change_24h_pct: p.change_24h_pct,
+                volume_24h: p.volume_24h_usd,
+                timestamp: Math.floor(Date.now() / 1000),
+                source: p.best_exchange,
+                market_open: p.market_open,
+                status: p.market_open ? "LIVE" : "MARKET_CLOSED",
+                status_label_tr: p.status_label_tr,
+                reopens_at_tr: p.reopens_at_tr,
+                feed_badge_tr: `${p.best_exchange} Havuz`,
+              }
+            : null,
+      };
+    });
+  }, [instruments, poolData]);
+
+  const visible = useMemo(() => {
+    if (filter === "SHOWCASE") {
+      if (!poolData?.items?.length) return instruments;
+      const champSet = new Set(
+        poolData.items.filter((i) => i.pool_tier === "CHAMPION_ACTIVE").map((i) => i.symbol)
+      );
+      const champs = mergedPoolInstruments.filter((i) => champSet.has(i.symbol));
+      return champs.length > 0 ? champs : instruments;
+    }
+    if (filter === "POOL_80") return mergedPoolInstruments;
+    if (filter === "CRYPTO_50") return mergedPoolInstruments.filter((i) => i.asset_class === "CRYPTO");
+    if (filter === "COMMODITIES_10") return mergedPoolInstruments.filter((i) => i.asset_class === "COMMODITIES");
+    if (filter === "FOREX_10") return mergedPoolInstruments.filter((i) => i.asset_class === "FOREX");
+    return mergedPoolInstruments.filter((i) => i.asset_class === "INDICES");
+  }, [instruments, mergedPoolInstruments, poolData, filter]);
 
   const latestSignalBySymbol = useMemo(() => {
     const map = new Map<string, SignalRecord>();
@@ -205,15 +283,15 @@ export function WatchlistPanel({
         <span className="text-[11px] font-mono text-muted">{visible.length}</span>
       </div>
 
-      <div className="px-2 py-1.5 border-b border-hairline grid grid-cols-5 gap-1">
+      <div className="px-2 py-1.5 border-b border-hairline grid grid-cols-2 gap-1">
         {FILTERS.map((f) => (
           <button
             key={f.value}
             onClick={() => setFilter(f.value)}
-            className={`py-1 rounded text-[10px] font-medium transition-colors ${
+            className={`px-1.5 py-1 rounded text-[9.5px] font-medium truncate transition-colors ${
               filter === f.value
-                ? "bg-elevated text-ink border border-hairline"
-                : "text-muted hover:text-ink"
+                ? "bg-elevated text-gold border border-gold/40 font-semibold"
+                : "bg-canvas/60 text-muted hover:text-ink border border-hairline/60"
             }`}
           >
             {isTr ? f.labelTr : f.labelEn}

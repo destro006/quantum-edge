@@ -5,6 +5,7 @@ export type BrokerType = "PAPER" | "TEST_PAPER" | "CCXT" | "XM_MT5";
 export type NavTab =
   | "terminal"
   | "alpha"
+  | "pool"
   | "simulation"
   | "veteran"
   | "engines"

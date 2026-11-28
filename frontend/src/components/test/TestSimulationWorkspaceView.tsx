@@ -41,8 +41,10 @@ import {
 import { PersonalChart } from "@/components/personal/PersonalChart";
 import { SimulationLabView } from "@/components/SimulationLabView";
 import { AIAutopilotDock, AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
+import { PoolUniverseReportView } from "@/components/pool/PoolUniverseReportView";
 import { BacktestLabView } from "@/components/test/BacktestLabView";
 import { dispatchAutopilotDelta, openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
+import { dispatchPoolDelta } from "@/lib/poolApi";
 import {
   OpenPositionDistressBadge,
   TradeRiskWarningBanner,
@@ -82,7 +84,7 @@ import {
 } from "@/lib/testWorkspaceApi";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
-export type TestSubViewId = "live" | "autosim" | "backtest";
+export type TestSubViewId = "live" | "autosim" | "backtest" | "pool";
 
 const TF_OPTIONS = [
   { id: "1m", label: "1D" },
@@ -651,6 +653,8 @@ export function TestSimulationWorkspaceView() {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
           } else if (msg.type === "autopilot_delta" && msg.data) {
             dispatchAutopilotDelta(msg.data);
+          } else if (msg.type === "pool_delta" && msg.data) {
+            dispatchPoolDelta(msg.data);
           }
         } catch {
           // ignore
@@ -2562,6 +2566,7 @@ export function TestSimulationWorkspaceView() {
               ["live", "📈 Canlı Test İşlemi (Grafik)"],
               ["autosim", "🤖 Oto-Sinyal & 72S Simülatör"],
               ["backtest", "📊 Geçmiş Strateji Testi"],
+              ["pool", "🌐 80-Parite Havuz"],
             ] as [TestSubViewId, string][]
           ).map(([id, label]) => (
             <button
@@ -2698,6 +2703,7 @@ export function TestSimulationWorkspaceView() {
               ["live", "📈 Canlı Test"],
               ["autosim", "🤖 72S Simülatör"],
               ["backtest", "📊 Strateji Testi"],
+              ["pool", "🌐 80 Havuz"],
             ] as [TestSubViewId, string][]
           ).map(([id, label]) => (
             <button
@@ -3195,6 +3201,19 @@ export function TestSimulationWorkspaceView() {
           }}
           onFlashToast={flashToast}
         />
+      )}
+
+      {/* SUB-VIEW 4: 🌐 80-PARİTE ÇOKLU BORSA HAVUZU & KÖR İŞLEM RAPORU */}
+      {subView === "pool" && (
+        <div className="flex-1 flex min-h-0 overflow-hidden pb-[var(--qe-safe-bottom)]">
+          <PoolUniverseReportView
+            onInspectSymbol={(sym) => {
+              hasExplicitSymbolRef.current = true;
+              setSelectedSymbol(sym);
+              setSubView("live");
+            }}
+          />
+        </div>
       )}
 
       {toast && (

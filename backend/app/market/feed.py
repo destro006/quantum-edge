@@ -465,6 +465,38 @@ class MarketDataFeed:
                 if len(daily) >= 3:
                     ring_store.set_candles(spec.symbol, "1d", daily)
                     return daily
+        if len(bars) < MIN_HISTORY_BARS and spec.symbol not in INSTRUMENTS:
+            # On-demand hydration for extended 80-Pair Pool instruments when user clicks `[📈 Grafiği Aç]`
+            try:
+                from app.market.multi_exchange_collector import multi_exchange_collector
+
+                pool_bars, src_tag = await multi_exchange_collector.fetch_real_pool_candles(
+                    spec.symbol, tf if tf in ("5m", "15m", "1h", "4h", "1d") else "15m", limit=320, allow_network=True
+                )
+                if len(pool_bars) >= MIN_HISTORY_BARS:
+                    ring_store.set_candles(spec.symbol, tf, pool_bars)
+                    self.owner.setdefault(spec.symbol, "binance" if spec.asset_class == "CRYPTO" else "spot")
+                    if spec.symbol not in self.quotes and pool_bars:
+                        last_px = float(pool_bars[-1]["close"])
+                        now_q = time.time()
+                        self.quotes[spec.symbol] = Quote(
+                            symbol=spec.symbol,
+                            price=last_px,
+                            bid=last_px,
+                            ask=last_px,
+                            change_pct=0.0,
+                            volume_24h=0.0,
+                            quote_ts=float(pool_bars[-1]["time"]),
+                            received_ts=now_q,
+                            provider=self.owner[spec.symbol],
+                            provider_label=f"{src_tag} Havuz",
+                            provider_symbol=spec.tv_symbol or spec.symbol,
+                            is_fallback=False,
+                            is_spot=True,
+                        )
+                    return pool_bars
+            except Exception:
+                pass
         if len(bars) < MIN_HISTORY_BARS and not (tf in ("1m", "1d") and len(bars) >= 5):
             raise FeedUnavailableError(
                 f"VERİ AKIŞI BAĞLI DEĞİL — {spec.symbol} için yeterli gerçek {timeframe} mum geçmişi yok "

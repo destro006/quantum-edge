@@ -28,7 +28,7 @@ from app.brain.candle_vault import candle_vault
 from app.config import settings
 from app.database import ring_store
 from app.market.feed import market_feed
-from app.market.instruments import get_instrument
+from app.market.instruments import POOL_80_EXCHANGE_ROUTING, get_instrument
 from app.market.schedule import evaluate_market_schedule
 
 logger = logging.getLogger("quantum_edge.market.history")
@@ -53,26 +53,15 @@ RANGE_DAYS_MAP: dict[str, int] = {
 MAX_CANDLES_CAP = 6000
 
 BINANCE_SYMBOL_MAP: dict[str, str] = {
-    "BTC/USDT": "BTCUSDT",
-    "ETH/USDT": "ETHUSDT",
-    "SOL/USDT": "SOLUSDT",
-    "BNB/USDT": "BNBUSDT",
-    "XRP/USDT": "XRPUSDT",
-    "DOGE/USDT": "DOGEUSDT",
+    sym: str(route["binance_symbol"])
+    for sym, route in POOL_80_EXCHANGE_ROUTING.items()
+    if route.get("binance_symbol")
 }
 
 YAHOO_SYMBOL_MAP: dict[str, str] = {
-    "XAUUSD": "GC=F",
-    "XAGUSD": "SI=F",
-    "EURUSD": "EURUSD=X",
-    "GBPUSD": "GBPUSD=X",
-    "USDJPY": "JPY=X",
-    "GBPJPY": "GBPJPY=X",
-    "AUDUSD": "AUDUSD=X",
-    "USDCAD": "CAD=X",
-    "EURJPY": "EURJPY=X",
-    "NAS100": "^NDX",
-    "US30": "^DJI",
+    sym: str(route["yahoo_symbol"])
+    for sym, route in POOL_80_EXCHANGE_ROUTING.items()
+    if route.get("yahoo_symbol") and route.get("pool_group") != "CRYPTO_50"
 }
 
 _cache_table_ready_path: Path | None = None

@@ -28,6 +28,7 @@ import { useTerminalStore } from "@/store/useTerminalStore";
 const NAV_ITEMS: { id: NavTab; labelTr: string; labelEn: string; icon: typeof CandlestickChart }[] = [
   { id: "terminal", labelTr: "Terminal", labelEn: "Terminal", icon: CandlestickChart },
   { id: "alpha", labelTr: "Fırsatlar", labelEn: "Alpha", icon: Radar },
+  { id: "pool", labelTr: "Havuz 80", labelEn: "Pool 80", icon: Globe },
   { id: "veteran", labelTr: "AI Eğitim", labelEn: "Veteran AI", icon: BrainCircuit },
   { id: "engines", labelTr: "Strateji", labelEn: "Strategy", icon: Cpu },
   { id: "news", labelTr: "Haberler", labelEn: "News", icon: Newspaper },
@@ -35,7 +36,7 @@ const NAV_ITEMS: { id: NavTab; labelTr: string; labelEn: string; icon: typeof Ca
   { id: "execution", labelTr: "Borsa", labelEn: "Broker", icon: Settings2 },
 ];
 
-const SECONDARY_TABS: NavTab[] = ["engines", "news", "whatsapp"];
+const SECONDARY_TABS: NavTab[] = ["pool", "engines", "news", "whatsapp"];
 
 export function SideRail() {
   const {
@@ -221,6 +222,28 @@ export function SideRail() {
 
             {/* 2x2 Rich Navigation Tiles */}
             <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => selectMobileTab("pool")}
+                className={`col-span-2 p-3 rounded-xl border text-left space-y-1 transition-colors ${
+                  activeTab === "pool"
+                    ? "bg-[#152236] border-[#38BDF8] text-ink"
+                    : "bg-[#0B0F17] border-gold/45 text-ink hover:border-gold"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gold">
+                    🌐 {isTr ? "80-Parite Havuz & Kör İşlem Raporu" : "80-Pair Pool & Blind Report"}
+                  </span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-gold/15 text-gold text-[10px] font-mono">80</span>
+                </div>
+                <p className="text-[10px] text-muted leading-snug">
+                  {isTr
+                    ? "Binance · OKX · Bybit Top 50 Kripto + 30 Emtia/Forex/Endeks kör test & şampiyon vitrini"
+                    : "Top 50 Crypto + 30 TradFi causal blind scanner & report"}
+                </p>
+              </button>
+
               <Link
                 href={buildWorkspaceHref("/test", selectedSymbol, timeframe)}
                 onClick={() => {
