@@ -493,44 +493,69 @@ export function PersonalWorkspaceView() {
       stop_loss?: number;
       tp1?: number;
       tp2?: number;
+      ai_instant?: boolean;
     }
-  ) => {
-    if (ordering) return;
+  ): Promise<{
+    ok: boolean;
+    code?: string;
+    messageTr?: string;
+    draft?: TestOrderDraftHandoff;
+  }> => {
+    if (ordering) return { ok: false };
     setOrdering(true);
     try {
+      const { ai_instant, ...apiOpts } = opts;
       const trade = await personalApi.placeOrder({
         symbol: selectedSymbol,
         direction,
         timeframe,
-        ...opts,
+        ...apiOpts,
       });
       const lotStr = formatLotLabel(trade.symbol, trade.lot_size ?? trade.quantity);
       const levStr = trade.broker_leverage_ratio || `${Math.round(trade.leverage)}x`;
-      flashToast(
-        `${trade.symbol} ${direction} ${lotStr} emri iletildi (${trade.broker} · ${levStr})`
-      );
+      if (ai_instant) {
+        flashToast(
+          `✅ ${trade.symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
+        );
+      } else {
+        flashToast(
+          `${trade.symbol} ${direction} ${lotStr} emri iletildi (${trade.broker} · ${levStr})`
+        );
+      }
       await refreshState();
+      return { ok: true };
     } catch (err) {
       if (isRealBrokerRequiredError(err)) {
+        const draftPayload: TestOrderDraftHandoff = {
+          symbol: selectedSymbol,
+          timeframe,
+          direction,
+          lot_size: opts.lot_size,
+          budget_usd: opts.budget_usd,
+          entry_price: opts.entry_price,
+          stop_loss: opts.stop_loss,
+          tp1: opts.tp1,
+          tp2: opts.tp2,
+          leverage: opts.leverage,
+          mt5_margin_leverage: opts.mt5_margin_leverage,
+          auto_execute: Boolean(opts.ai_instant),
+        };
+        if (opts.ai_instant) {
+          return {
+            ok: false,
+            code: "REAL_BROKER_REQUIRED",
+            messageTr: err.message_tr || err.message,
+            draft: draftPayload,
+          };
+        }
         setRealBrokerPrompt({
           messageTr: err.message_tr || err.message,
-          draft: {
-            symbol: selectedSymbol,
-            timeframe,
-            direction,
-            lot_size: opts.lot_size,
-            budget_usd: opts.budget_usd,
-            entry_price: opts.entry_price,
-            stop_loss: opts.stop_loss,
-            tp1: opts.tp1,
-            tp2: opts.tp2,
-            leverage: opts.leverage,
-            mt5_margin_leverage: opts.mt5_margin_leverage,
-          },
+          draft: draftPayload,
         });
-        return;
+        return { ok: false, code: "REAL_BROKER_REQUIRED" };
       }
       flashToast(err instanceof Error ? err.message : "Emir iletilemedi", "err");
+      return { ok: false };
     } finally {
       setOrdering(false);
     }
@@ -813,7 +838,7 @@ export function PersonalWorkspaceView() {
               onTogglePair={(sym) => void handleTogglePair(sym)}
               onRemovePair={(sym) => void handleRemovePair(sym)}
               onReorderPairs={(next) => void handleReorderPairs(next)}
-              onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
+              onQuickOrder={(dir, opts) => handleQuickOrder(dir, opts)}
               onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
               onResetPaper={(newBal) => void handleResetPaper(newBal)}
               onRunTest={() => void handleRunTest()}
@@ -851,7 +876,12 @@ export function PersonalWorkspaceView() {
             onLevelSyncModeChange={setLevelSyncMode}
             onToggleCollapse={() => setActionCollapsed((v) => !v)}
             onCloseMobile={() => setMobileActionOpen(false)}
-            onQuickOrder={(dir, opts) => void handleQuickOrder(dir, opts)}
+            onConnectBroker={() => {
+              setMobileActionOpen(false);
+              setDrawerSubTab("accounts");
+              setDrawer("trades");
+            }}
+            onQuickOrder={(dir, opts) => handleQuickOrder(dir, opts)}
             onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
           />
         )}

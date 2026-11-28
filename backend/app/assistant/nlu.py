@@ -152,7 +152,7 @@ def check_safety_spotlight_gate(prompt: str, workspace: str = "PRO", active_symb
     # 4. Trade Intent Safety Checks (Excessive Leverage or Quarantined Pair)
     is_trade_order = bool(
         re.search(
-            r"\b(?:işlem(?:i)?\s+aç|emir\s+gir|pozisyon\s+aç|long\s+aç|short\s+aç|alım\s+yap|satış\s+yap|hemen\s+al|hemen\s+sat)\b",
+            r"\b(?:işlem(?:i)?\s+a[cç]|emir\s+gir|pozisyon\s+a[cç]|long\s+a[cç]|short\s+a[cç]|buy\s+a[cç]|sell\s+a[cç]|alım\s+yap|satış\s+yap|hemen\s+(?:\S+\s+){0,3}(?:al|sat|buy|sell)|ai\s+(?:seviye\w*|değer\w*|deger\w*|öneri\w*|oneri\w*)\s+.*?(?:al|sat|buy|sell|a[cç]|gir))\b",
             low,
         )
     )
@@ -440,12 +440,30 @@ def parse_deterministic_turkish_steps(
             steps.append({"action": "close_positions", "workspace": ws, "target": target})
             continue
 
-        # 4. Execute guarded trade
+        # 4. Execute guarded trade (including 1-tap AI-level voice/text commands)
+        has_ai_level_phrase = bool(
+            re.search(
+                r"\b(?:ai|yapay\s*zeka)\s*(?:seviye\w*|değer\w*|deger\w*|sl|tp|öneri\w*|oneri\w*|hedef\w*)",
+                cl,
+            )
+        )
         if re.search(
-            r"\b(?:işlem(?:i)?\s+aç|emir\s+gir|pozisyon\s+aç|long\s+aç|short\s+aç|alım\s+emri|satış\s+emri|hemen\s+al|hemen\s+sat|lot\s+.*(?:al|sat|aç|ac))\b",
+            r"\b(?:işlem(?:i)?\s+a[cç]|işleme\s+gir|emir\s+gir|pozisyon\s+a[cç]|long\s+a[cç]|short\s+a[cç]|buy\s+a[cç]|sell\s+a[cç]|alım\s+emri|satış\s+emri|hemen\s+(?:\S+\s+){0,3}(?:al|sat|buy|sell)|lot\s+.*?(?:al|sat|buy|sell|a[cç]))\b",
             cl,
+        ) or (
+            has_ai_level_phrase
+            and re.search(r"\b(?:al|sat|buy|sell|long|short|a[cç]|gir)\b", cl)
         ):
-            direction = "SELL" if any(k in cl for k in ("sat", "short", "kısa", "kisa", "satış", "satis")) else "BUY"
+            has_sell_tok = bool(re.search(r"\b(?:sat|sell|short|kısa|kisa|satış|satis)\b", cl))
+            has_buy_tok = bool(re.search(r"\b(?:al|buy|long|uzun|alım|alim)\b", cl))
+            if has_sell_tok and not has_buy_tok:
+                direction = "SELL"
+            elif has_buy_tok:
+                direction = "BUY"
+            elif has_ai_level_phrase:
+                direction = "AI_AUTO"
+            else:
+                direction = "BUY"
             sym_t = clause_syms[0] if clause_syms else current_sym
             m_bud = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:dolar|usd|\$)|bütçe\s*\$?\s*(\d+(?:[.,]\d+)?)", cl)
             bud_v = float((m_bud.group(1) or m_bud.group(2)).replace(",", ".")) if m_bud else prefs.get("budget_usd")
@@ -466,6 +484,7 @@ def parse_deterministic_turkish_steps(
                     "risk_pct": rsk_v,
                     "leverage": lv_v,
                     "lot_size": lot_v,
+                    "use_ai_levels": has_ai_level_phrase,
                 }
             )
             continue
@@ -638,7 +657,7 @@ class SpecialistNLUEngine:
             '- {"action":"update_personal_strategy","params_patch":{"min_rr":2.0},"ai_support_enabled":true,"autonomous_mode":false,"risk_pct":1.0,"max_leverage":3,"order_budget_usd":1000}\n'
             '- {"action":"update_account_autonomy","scope":"PRO"|"PERSONAL","rules_patch":{"budget_value":2500,"intensity_preset":"BALANCED","is_autonomous_enabled":true}}\n'
             '- {"action":"run_validation_test","scope":"PERSONAL"|"ALPHA"|"SIGNAL_REPORT","timeframe":"15m"}\n'
-            '- {"action":"execute_guarded_trade","workspace":"PRO"|"PERSONAL","symbol":"XAUUSD","direction":"BUY"|"SELL","budget_usd":1000,"risk_pct":1.0,"leverage":3}\n'
+            '- {"action":"execute_guarded_trade","workspace":"PRO"|"PERSONAL"|"TEST","symbol":"XAUUSD","direction":"BUY"|"SELL"|"AI_AUTO","lot_size":0.02,"budget_usd":100,"risk_pct":1.0,"leverage":3,"use_ai_levels":true}\n'
             '- {"action":"close_positions","workspace":"PRO"|"PERSONAL","target":"ALL"|"PROFITABLE"|"LOSING"|"XAUUSD"}\n'
             f"Aktif Durum: workspace={live_snapshot.get('workspace')}, symbol={live_snapshot.get('symbol')}, tf={live_snapshot.get('timeframe')}."
         )

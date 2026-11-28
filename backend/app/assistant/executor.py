@@ -27,6 +27,44 @@ from app.services.engine_loop import (
 )
 
 
+def compute_directional_ai_levels(
+    direction: str,
+    live_entry: float,
+    ai_sl: float,
+    ai_tp1: float,
+    ai_tp2: float,
+    decimals: int = 2,
+    ai_ref_entry: float | None = None,
+    atr_hint: float | None = None,
+) -> dict[str, float]:
+    """Mirror/normalize AI SL, TP1, TP2 around `live_entry` so BUY has SL < Entry < TP1 < TP2 and SELL has TP2 < TP1 < Entry < SL."""
+    d = "SELL" if str(direction or "BUY").upper() == "SELL" else "BUY"
+    safe_dec = max(0, min(8, int(decimals)))
+    min_step = 10.0 ** (-safe_dec)
+    entry = round(max(float(live_entry or ai_ref_entry or 1.0), min_step), safe_dec)
+    origin = float(ai_ref_entry) if (ai_ref_entry and ai_ref_entry > 0) else entry
+
+    fallback_dist = float(atr_hint) * 1.35 if (atr_hint and atr_hint > 0) else max(entry * 0.0022, min_step * 6.0)
+    raw_sl_span = abs(origin - float(ai_sl)) if (ai_sl and ai_sl > 0) else fallback_dist
+    raw_tp1_span = abs(float(ai_tp1) - origin) if (ai_tp1 and ai_tp1 > 0) else raw_sl_span * 1.65
+    raw_tp2_span = abs(float(ai_tp2) - origin) if (ai_tp2 and ai_tp2 > 0) else raw_sl_span * 2.75
+
+    sl_dist = max(raw_sl_span, min_step * 4.0)
+    tp1_dist = max(raw_tp1_span, min_step * 4.0)
+    tp2_dist = max(raw_tp2_span, tp1_dist + min_step * 2.0)
+
+    if d == "BUY":
+        sl = round(max(min_step, entry - sl_dist), safe_dec)
+        tp1 = round(max(entry + min_step * 2.0, entry + tp1_dist), safe_dec)
+        tp2 = round(max(tp1 + min_step * 2.0, entry + tp2_dist), safe_dec)
+        return {"entry": entry, "sl": sl, "tp1": tp1, "tp2": tp2}
+
+    sl = round(max(entry + min_step * 2.0, entry + sl_dist), safe_dec)
+    tp1 = round(max(min_step * 2.0, entry - tp1_dist), safe_dec)
+    tp2 = round(max(min_step, min(tp1 - min_step, entry - tp2_dist)), safe_dec)
+    return {"entry": entry, "sl": sl, "tp1": tp1, "tp2": tp2}
+
+
 class SpecialistExecutor:
     """Executes multi-step specialist plans directly on live backend + UI state with 1-tap Undo/Redo."""
 
@@ -417,7 +455,9 @@ class SpecialistExecutor:
                 raw_target_ws = str(raw_step.get("workspace") or cur_ws).upper()
                 ws = "TEST" if raw_target_ws == "TEST" else ("PERSONAL" if raw_target_ws == "PERSONAL" else "PRO")
                 sym_t = get_instrument(str(raw_step.get("symbol") or cur_sym)).symbol
-                direction = "SELL" if str(raw_step.get("direction") or "BUY").upper() == "SELL" else "BUY"
+                raw_dir = str(raw_step.get("direction") or "BUY").upper()
+                use_ai_levels = bool(raw_step.get("use_ai_levels"))
+                direction = "SELL" if raw_dir == "SELL" else "BUY"
 
                 # Double-check quarantine & live feed inside executor as well
                 if brain_service.pruner.is_quarantined(sym_t):
@@ -445,6 +485,38 @@ class SpecialistExecutor:
                 from app.execution.ccxt_adapter import live_orders_enabled
                 from app.simulation.test_workspace import test_workspace_service
 
+                step_tf = str(raw_step.get("timeframe") or cur_tf)
+                eff_entry_override = raw_step.get("entry_price")
+                eff_sl = raw_step.get("sl")
+                eff_tp1 = raw_step.get("tp1")
+                eff_tp2 = raw_step.get("tp2")
+
+                if use_ai_levels and (eff_sl is None or eff_tp1 is None or eff_tp2 is None):
+                    spec_ai = get_instrument(sym_t)
+                    tk_ai = await market_feed.get_latest_tick(sym_t)
+                    chart_pack = await personal_service.get_chart_signals(sym_t, step_tf, include_ai=True)
+                    ai_ins = chart_pack.get("ai_insight") or {}
+                    if raw_dir == "AI_AUTO":
+                        ai_bias_u = str(ai_ins.get("bias") or "").upper()
+                        direction = "SELL" if ai_bias_u in ("SELL", "SAT") else "BUY"
+                    live_side_px = float((tk_ai.ask if direction == "BUY" else tk_ai.bid) or tk_ai.price)
+                    ai_lv = compute_directional_ai_levels(
+                        direction=direction,
+                        live_entry=live_side_px,
+                        ai_sl=float(ai_ins.get("recommended_sl") or 0.0),
+                        ai_tp1=float(ai_ins.get("recommended_tp1") or 0.0),
+                        ai_tp2=float(ai_ins.get("recommended_tp2") or 0.0),
+                        decimals=spec_ai.decimals,
+                        ai_ref_entry=float(ai_ins.get("recommended_entry") or live_side_px),
+                        atr_hint=float((chart_pack.get("overlays") or {}).get("latest_atr") or 0.0),
+                    )
+                    eff_entry_override = ai_lv["entry"]
+                    eff_sl = ai_lv["sl"]
+                    eff_tp1 = ai_lv["tp1"]
+                    eff_tp2 = ai_lv["tp2"]
+
+                ai_tag = " (⚡ AI Seviyeleriyle)" if use_ai_levels else ""
+
                 # In 3-workspace boundary: if user is in TEST (or no real live broker is enabled), route test trades cleanly to /test!
                 if ws == "TEST" or not live_orders_enabled():
                     cur_ws = "TEST"
@@ -452,24 +524,25 @@ class SpecialistExecutor:
                     tr = await test_workspace_service.place_order(
                         symbol=sym_t,
                         direction=direction,
-                        timeframe=str(raw_step.get("timeframe") or cur_tf),
-                        stop_loss=raw_step.get("sl"),
-                        tp1=raw_step.get("tp1"),
-                        tp2=raw_step.get("tp2"),
+                        timeframe=step_tf,
+                        stop_loss=eff_sl,
+                        tp1=eff_tp1,
+                        tp2=eff_tp2,
+                        entry_price_override=eff_entry_override,
                         budget_usd=raw_step.get("budget_usd"),
                         risk_pct_override=raw_step.get("risk_pct"),
                         leverage_override=raw_step.get("leverage"),
                         lot_size=raw_step.get("lot_size"),
-                        strategy_source="ASSISTANT_TEST",
+                        strategy_source="ASSISTANT_AI_TEST" if use_ai_levels else "ASSISTANT_TEST",
                     )
                     opened_trades.append({"workspace": "TEST", "id": tr["id"]})
                     receipts.append(
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": f"🧪 Test & Simülasyon {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} İşlemi Açıldı",
+                            "label_tr": f"🧪 Test & Simülasyon {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} İşlemi Açıldı{ai_tag}",
                             "before": "Pro & Kişisel Alan'dan %100 İzole Test Kasası",
-                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']}",
+                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP1 {tr['tp1']} · TP2 {tr['tp2']}",
                         }
                     )
                 elif ws == "PERSONAL":
@@ -478,10 +551,11 @@ class SpecialistExecutor:
                     tr = await personal_service.place_order(
                         symbol=sym_t,
                         direction=direction,
-                        timeframe=str(raw_step.get("timeframe") or cur_tf),
-                        stop_loss=raw_step.get("sl"),
-                        tp1=raw_step.get("tp1"),
-                        tp2=raw_step.get("tp2"),
+                        timeframe=step_tf,
+                        stop_loss=eff_sl,
+                        tp1=eff_tp1,
+                        tp2=eff_tp2,
+                        entry_price_override=eff_entry_override,
                         budget_usd=raw_step.get("budget_usd"),
                         risk_pct_override=raw_step.get("risk_pct"),
                         leverage_override=raw_step.get("leverage"),
@@ -493,9 +567,9 @@ class SpecialistExecutor:
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Canlı Emri Açıldı",
+                            "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Canlı Emri Açıldı{ai_tag}",
                             "before": "Gerçek Borsa API Doğrulandı",
-                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']}",
+                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP1 {tr['tp1']} · TP2 {tr['tp2']}",
                         }
                     )
                 else:
@@ -503,16 +577,17 @@ class SpecialistExecutor:
                     target_route = "/"
                     spec = get_instrument(sym_t)
                     tick = await market_feed.get_latest_tick(sym_t)
-                    px = float(tick.price)
+                    px = float(eff_entry_override or tick.price)
                     dist = max(px * 0.0022, spec.pip_size * 10.0)
-                    sl = float(raw_step.get("sl") or (px - dist if direction == "BUY" else px + dist))
-                    tp1 = float(raw_step.get("tp1") or (px + dist * 1.7 if direction == "BUY" else px - dist * 1.7))
-                    tp2 = float(raw_step.get("tp2") or (px + dist * 2.6 if direction == "BUY" else px - dist * 2.6))
+                    sl = float(eff_sl or (px - dist if direction == "BUY" else px + dist))
+                    tp1 = float(eff_tp1 or (px + dist * 1.7 if direction == "BUY" else px - dist * 1.7))
+                    tp2 = float(eff_tp2 or (px + dist * 2.6 if direction == "BUY" else px - dist * 2.6))
                     cal = get_economic_calendar()
                     pos = await paper_broker.open_order(
                         req=ManualOrderRequest(
                             symbol=sym_t,
                             direction=direction,
+                            entry_price=round(px, spec.decimals),
                             stop_loss=round(sl, spec.decimals),
                             tp1=round(tp1, spec.decimals),
                             tp2=round(tp2, spec.decimals),
@@ -520,7 +595,7 @@ class SpecialistExecutor:
                             leverage=int(raw_step.get("leverage") or 3),
                             lot_size=raw_step.get("lot_size"),
                         ),
-                        live_price=px,
+                        live_price=float(tick.price),
                         news_guard_active=any(ev.guard_active for ev in cal),
                         is_auto=False,
                     )
@@ -529,9 +604,9 @@ class SpecialistExecutor:
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": f"Pro {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Pozisyonu Açıldı",
+                            "label_tr": f"Pro {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Pozisyonu Açıldı{ai_tag}",
                             "before": "Risk Kalkanları Doğrulandı",
-                            "after": f"{pos.lot_size} Lot · Giriş {pos.entry_price} · SL {pos.stop_loss} · TP2 {pos.tp2}",
+                            "after": f"{pos.lot_size} Lot · Giriş {pos.entry_price} · SL {pos.stop_loss} · TP1 {pos.tp1} · TP2 {pos.tp2}",
                         }
                     )
 

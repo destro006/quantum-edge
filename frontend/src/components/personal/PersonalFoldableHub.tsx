@@ -20,6 +20,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  AiInstantExecutionBlock,
+  type AiExecutionOutcome,
+} from "@/components/AiInstantExecutionBlock";
 import { MT5LotPicker } from "@/components/MT5LotPicker";
 import {
   normalizeOrderLevelsForDirection,
@@ -113,8 +117,9 @@ export function PersonalFoldableHub({
       stop_loss?: number;
       tp1?: number;
       tp2?: number;
+      ai_instant?: boolean;
     }
-  ) => void;
+  ) => Promise<AiExecutionOutcome | void> | void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
   onResetPaper: (newBal?: number) => void;
   onRunTest: () => void;
@@ -794,25 +799,66 @@ export function PersonalFoldableHub({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 gap-1.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onLevelSyncModeChange?.("locked");
-                        onLevelsChange({
-                          entry: Number(ai.recommended_entry.toFixed(dec)),
-                          sl: Number(ai.recommended_sl.toFixed(dec)),
-                          tp1: Number(ai.recommended_tp1.toFixed(dec)),
-                          tp2: Number(ai.recommended_tp2.toFixed(dec)),
-                        });
-                        setHubTab("trade");
-                      }}
-                      className="w-full h-8 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>AI Seviyelerini İşlem Kartına Uygula</span>
-                    </button>
+                  <AiInstantExecutionBlock
+                    workspace="PERSONAL"
+                    symbol={symbol}
+                    timeframe={signalData?.timeframe ?? config.default_timeframe}
+                    decimals={dec}
+                    aiBias={ai.bias}
+                    aiConfidencePct={ai.confidence_pct}
+                    aiRefEntry={ai.recommended_entry}
+                    aiSl={ai.recommended_sl}
+                    aiTp1={ai.recommended_tp1}
+                    aiTp2={ai.recommended_tp2}
+                    askPrice={ask ?? basePrice}
+                    bidPrice={bid ?? basePrice}
+                    midPrice={basePrice}
+                    atrHint={latestAtr}
+                    lotSize={lotSize}
+                    budgetUsd={accountBalance}
+                    usedMarginUsd={usedMarginUsd}
+                    riskPct={riskPct}
+                    cryptoLeverage={leverage}
+                    mt5MarginLeverage={mt5MarginLeverage}
+                    riskSpreadScore={ai.pillars.risk_spread}
+                    costErosionPct={ai.cost_erosion_pct}
+                    liveRsi={liveRsi}
+                    ordering={ordering}
+                    onLotChange={onLotChange}
+                    onBudgetChange={(nextBal) => {
+                      setBudgetUsd(nextBal);
+                      onUpdateConfig({ order_budget_usd: nextBal });
+                    }}
+                    onSyncChartLevels={(lv, side) => {
+                      setActiveSide(side);
+                      onLevelSyncModeChange?.("locked");
+                      onLevelsChange(lv);
+                    }}
+                    onApplyLevelsToForm={(lv, side) => {
+                      setActiveSide(side);
+                      onLevelSyncModeChange?.("locked");
+                      onLevelsChange(lv);
+                      setHubTab("trade");
+                    }}
+                    onConnectBroker={() => onOpenDrawer("trades", "accounts")}
+                    onExecuteAiOrder={async (dir, lv, chosenLot) => {
+                      const res = await onQuickOrder(dir, {
+                        lot_size: chosenLot,
+                        budget_usd: accountBalance,
+                        risk_pct: riskPct,
+                        leverage,
+                        mt5_margin_leverage: mt5MarginLeverage,
+                        entry_price: lv.entry,
+                        stop_loss: lv.sl,
+                        tp1: lv.tp1,
+                        tp2: lv.tp2,
+                        ai_instant: true,
+                      });
+                      return res ?? undefined;
+                    }}
+                  />
 
+                  <div className="grid grid-cols-1 gap-1.5 pt-0.5">
                     <button
                       type="button"
                       onClick={() =>

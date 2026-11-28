@@ -180,6 +180,12 @@ interface TerminalState {
   fetchExecution: () => Promise<void>;
   updateGuardrails: (cfg: GuardrailsConfig) => Promise<void>;
   executeSignalOrder: (sig: SignalRecord, leverageOverride?: LeverageChoice, lotSizeOverride?: number) => Promise<void>;
+  executeAiLevelsOrder: (
+    symbol: string,
+    direction: "BUY" | "SELL",
+    levels: { entry: number; sl: number; tp1: number; tp2: number },
+    lotSize: number
+  ) => Promise<{ ok: boolean; code?: string; messageTr?: string; draft?: TestOrderDraftHandoff }>;
   executeManualLotOrder: (symbol: string, direction: "BUY" | "SELL", lotSize: number) => Promise<void>;
   movePositionBreakeven: (id: string) => Promise<void>;
   resetPaperAccount: (newBalanceUsd?: number) => Promise<void>;
@@ -622,6 +628,53 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         return;
       }
       get().showToast((err as Error).message, "err");
+    }
+  },
+
+  executeAiLevelsOrder: async (symbol, direction, levels, lotSize) => {
+    const cleanLot = normalizeLot(symbol, lotSize, true);
+    const chosen = get().selectedLeverage;
+    const levPayload = chosen === "AUTO" ? null : chosen;
+    try {
+      const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
+        symbol,
+        direction,
+        entry_price: levels.entry,
+        stop_loss: levels.sl,
+        tp1: levels.tp1,
+        tp2: levels.tp2,
+        lot_size: cleanLot,
+        leverage: levPayload,
+      });
+      await get().fetchExecution();
+      const lotStr = formatLotLabel(symbol, pos.lot_size ?? cleanLot);
+      get().showToast(
+        `✅ ${symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${pos.stop_loss} · TP1: ${pos.tp1}`,
+        "ok"
+      );
+      return { ok: true };
+    } catch (err) {
+      if (isRealBrokerRequiredError(err)) {
+        return {
+          ok: false,
+          code: "REAL_BROKER_REQUIRED",
+          messageTr: err.message_tr || err.message,
+          draft: {
+            symbol,
+            timeframe: get().timeframe,
+            direction,
+            lot_size: cleanLot,
+            entry_price: levels.entry,
+            stop_loss: levels.sl,
+            tp1: levels.tp1,
+            tp2: levels.tp2,
+            leverage: typeof levPayload === "number" ? levPayload : undefined,
+            auto_execute: true,
+          },
+        };
+      }
+      get().showToast((err as Error).message, "err");
+      return { ok: false };
     }
   },
 

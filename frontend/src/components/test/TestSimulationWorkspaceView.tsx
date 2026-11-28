@@ -23,6 +23,11 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import {
+  AiInstantExecutionBlock,
+  triggerNativeSuccessHaptic,
+  type NormalizedAiOrderLevels,
+} from "@/components/AiInstantExecutionBlock";
 import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
 import { MT5LotPicker, SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
@@ -248,14 +253,20 @@ export function TestSimulationWorkspaceView() {
       const tp2Param = Number(qs.get("tp2"));
       const levParam = Number(qs.get("lev"));
       const mt5LevParam = Number(qs.get("mt5lev"));
+      const autoExecParam = qs.get("autoexec") === "1";
 
       if (sideParam === "BUY" || sideParam === "SELL") {
         setActiveSide(sideParam);
         const targetS = symParam || "XAUUSD";
-        if (Number.isFinite(lotParam) && lotParam > 0) {
+        const targetTf = tfParam && ["1m", "5m", "15m", "1h", "4h", "1d"].includes(tfParam) ? tfParam : "5m";
+        const normLotParam =
+          Number.isFinite(lotParam) && lotParam > 0
+            ? normalizeLot(targetS, lotParam, true)
+            : undefined;
+        if (normLotParam) {
           setLotBySymbol((prev) => ({
             ...prev,
-            [targetS]: normalizeLot(targetS, lotParam, true),
+            [targetS]: normLotParam,
           }));
         }
         if (Number.isFinite(budgetParam) && budgetParam >= 1) {
@@ -267,7 +278,7 @@ export function TestSimulationWorkspaceView() {
         if (mt5LevParam === 100 || mt5LevParam === 200 || mt5LevParam === 500) {
           setMt5MarginLeverage(mt5LevParam);
         }
-        if (
+        const hasFullLevels =
           Number.isFinite(entryParam) &&
           entryParam > 0 &&
           Number.isFinite(slParam) &&
@@ -275,8 +286,8 @@ export function TestSimulationWorkspaceView() {
           Number.isFinite(tp1Param) &&
           tp1Param > 0 &&
           Number.isFinite(tp2Param) &&
-          tp2Param > 0
-        ) {
+          tp2Param > 0;
+        if (hasFullLevels) {
           setLevelSyncMode("locked");
           setEditableLevels({
             entry: entryParam,
@@ -285,11 +296,53 @@ export function TestSimulationWorkspaceView() {
             tp2: tp2Param,
           });
         }
-        setHandoffBanner(
-          `${targetS} ${sideParam} emir taslağı yüklendi — tek dokunuşla sıfır riskli canlı test işlemi açabilirsiniz.`
-        );
-        if (window.innerWidth < 1024 && !(window.innerWidth >= 700 && window.innerWidth <= 1120)) {
-          setMobileTicketOpen(true);
+
+        if (autoExecParam) {
+          try {
+            const cleanQs = new URLSearchParams(window.location.search);
+            cleanQs.delete("autoexec");
+            const nextUrl = cleanQs.toString() ? `/test?${cleanQs.toString()}` : "/test";
+            window.history.replaceState(null, "", nextUrl);
+          } catch {
+            // ignore
+          }
+          void testWorkspaceApi
+            .placeOrder({
+              symbol: targetS,
+              direction: sideParam,
+              timeframe: targetTf,
+              ...(hasFullLevels
+                ? {
+                    entry_price: entryParam,
+                    stop_loss: slParam,
+                    tp1: tp1Param,
+                    tp2: tp2Param,
+                  }
+                : {}),
+              ...(normLotParam ? { lot_size: normLotParam } : {}),
+              ...(Number.isFinite(budgetParam) && budgetParam >= 1 ? { budget_usd: budgetParam } : {}),
+              ...(Number.isFinite(levParam) && levParam >= 1 ? { leverage: Math.min(20, Math.round(levParam)) } : {}),
+              ...(mt5LevParam === 100 || mt5LevParam === 200 || mt5LevParam === 500
+                ? { mt5_margin_leverage: mt5LevParam }
+                : {}),
+            })
+            .then((tr) => {
+              triggerNativeSuccessHaptic();
+              void refreshState();
+              flashToast(
+                `✅ ${tr.symbol} ${sideParam} (${formatLotLabel(tr.symbol, tr.lot_size ?? tr.quantity)}) AI seviyeleriyle Test & Simülasyon'da açıldı · SL: ${tr.stop_loss} · TP1: ${tr.tp1}`
+              );
+            })
+            .catch((err) => {
+              flashToast(err instanceof Error ? err.message : "Test emri açılamadı", "err");
+            });
+        } else {
+          setHandoffBanner(
+            `${targetS} ${sideParam} emir taslağı yüklendi — tek dokunuşla sıfır riskli canlı test işlemi açabilirsiniz.`
+          );
+          if (window.innerWidth < 1024 && !(window.innerWidth >= 700 && window.innerWidth <= 1120)) {
+            setMobileTicketOpen(true);
+          }
         }
       }
     } catch {
@@ -710,6 +763,47 @@ export function TestSimulationWorkspaceView() {
       );
     } catch (err) {
       flashToast(err instanceof Error ? err.message : "Test emri açılamadı", "err");
+    } finally {
+      setOrdering(false);
+    }
+  };
+
+  const handleExecuteAiTestOrder = async (
+    direction: "BUY" | "SELL",
+    levels: NormalizedAiOrderLevels,
+    chosenLot: number
+  ) => {
+    if (ordering) return { ok: false };
+    setOrdering(true);
+    setActiveSide(direction);
+    setLevelSyncMode("locked");
+    setEditableLevels(levels);
+    try {
+      const trade = await testWorkspaceApi.placeOrder({
+        symbol: selectedSymbol,
+        direction,
+        timeframe,
+        entry_price: levels.entry,
+        stop_loss: levels.sl,
+        tp1: levels.tp1,
+        tp2: levels.tp2,
+        lot_size: chosenLot,
+        budget_usd: effectiveAccountBal,
+        risk_pct: riskPct,
+        leverage: cryptoLeverage,
+        mt5_margin_leverage: mt5MarginLeverage,
+      });
+      setHandoffBanner(null);
+      setMobileTicketOpen(false);
+      await refreshState();
+      const lotStr = formatLotLabel(trade.symbol, trade.lot_size ?? chosenLot);
+      flashToast(
+        `✅ ${trade.symbol} ${direction} (${lotStr}) AI seviyeleriyle açıldı · SL: ${trade.stop_loss} · TP1: ${trade.tp1}`
+      );
+      return { ok: true };
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : "AI test emri açılamadı", "err");
+      return { ok: false };
     } finally {
       setOrdering(false);
     }
@@ -1365,19 +1459,65 @@ export function TestSimulationWorkspaceView() {
         </button>
       </section>
 
-      {/* Compact Live AI & Pro Signal Summary */}
+      {/* Live AI Karar & Analiz Card with 1-Tap Instant AI-Level Execution */}
       {ai && (
-        <section className="p-2.5 rounded-xl bg-[#0F141C] border border-indigo-400/35 space-y-1.5">
+        <section
+          data-testid="test-ai-card"
+          className="p-2.5 rounded-xl bg-[#0F141C] border border-indigo-400/40 space-y-2"
+        >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 font-semibold text-indigo-200 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-200 text-xs">
               <Brain className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Canlı AI Analizi</span>
+              <span>AI Karar &amp; Analiz Kartı</span>
             </span>
             <span className="font-mono text-[11px] font-bold text-ink">
               {ai.bias} · %{ai.confidence_pct}
             </span>
           </div>
-          <p className="text-[10px] text-muted leading-relaxed">{ai.headline_tr}</p>
+          <p className="text-[10.5px] text-muted leading-relaxed">{ai.headline_tr}</p>
+
+          <AiInstantExecutionBlock
+            workspace="TEST"
+            symbol={selectedSymbol}
+            timeframe={timeframe}
+            decimals={dec}
+            aiBias={ai.bias}
+            aiConfidencePct={ai.confidence_pct}
+            aiRefEntry={ai.recommended_entry}
+            aiSl={ai.recommended_sl}
+            aiTp1={ai.recommended_tp1}
+            aiTp2={ai.recommended_tp2}
+            askPrice={curAsk}
+            bidPrice={curBid}
+            midPrice={curPrice}
+            atrHint={latestAtr}
+            lotSize={activeLot}
+            budgetUsd={effectiveAccountBal}
+            usedMarginUsd={summary.used_margin_usd}
+            riskPct={riskPct}
+            cryptoLeverage={cryptoLeverage}
+            mt5MarginLeverage={mt5MarginLeverage}
+            riskSpreadScore={ai.pillars.risk_spread}
+            costErosionPct={ai.cost_erosion_pct}
+            liveRsi={signalData?.overlays?.latest_rsi ?? null}
+            ordering={ordering}
+            onLotChange={setActiveLot}
+            onBudgetChange={(nextBal) => {
+              setBudgetUsd(nextBal);
+              void handleUpdateTestConfig({ order_budget_usd: nextBal });
+            }}
+            onSyncChartLevels={(lv, side) => {
+              setActiveSide(side);
+              setLevelSyncMode("locked");
+              setEditableLevels(lv);
+            }}
+            onApplyLevelsToForm={(lv, side) => {
+              setActiveSide(side);
+              setLevelSyncMode("locked");
+              setEditableLevels(lv);
+            }}
+            onExecuteAiOrder={(dir, lv, chosenLot) => handleExecuteAiTestOrder(dir, lv, chosenLot)}
+          />
         </section>
       )}
     </div>

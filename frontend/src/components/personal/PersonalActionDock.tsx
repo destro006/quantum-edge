@@ -13,6 +13,10 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import {
+  AiInstantExecutionBlock,
+  type AiExecutionOutcome,
+} from "@/components/AiInstantExecutionBlock";
 import { MT5LotPicker } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
 import {
@@ -101,6 +105,7 @@ export function PersonalActionDock({
   onToggleCollapse,
   onToggleFoldableSplit,
   onCloseMobile,
+  onConnectBroker,
   onQuickOrder,
   onUpdateConfig,
 }: {
@@ -134,6 +139,7 @@ export function PersonalActionDock({
   onToggleCollapse: () => void;
   onToggleFoldableSplit?: () => void;
   onCloseMobile: () => void;
+  onConnectBroker?: () => void;
   onQuickOrder: (
     direction: "BUY" | "SELL",
     opts: {
@@ -146,8 +152,9 @@ export function PersonalActionDock({
       stop_loss?: number;
       tp1?: number;
       tp2?: number;
+      ai_instant?: boolean;
     }
-  ) => void;
+  ) => Promise<AiExecutionOutcome | void> | void;
   onUpdateConfig: (patch: Partial<PersonalConfig>) => void;
 }) {
   const lotSpec = getLotSpec(symbol);
@@ -860,24 +867,67 @@ export function PersonalActionDock({
                     </div>
                   )}
 
-                  {/* Dynamic TP/SL + Apply CTAs */}
-                  <div className="flex items-center justify-between text-[10px] font-mono text-muted tabular-nums">
-                    <span>
-                      SL {liveAiView.recommended_sl} · TP1 {liveAiView.recommended_tp1} · TP2{" "}
-                      {liveAiView.recommended_tp2}
-                    </span>
-                  </div>
+                  {/* 1-Tap Instant Execution with AI Levels + Secondary Apply/Chart Controls */}
+                  <AiInstantExecutionBlock
+                    workspace="PERSONAL"
+                    symbol={symbol}
+                    timeframe={signalData?.timeframe ?? config.default_timeframe}
+                    decimals={dec}
+                    aiBias={liveAiView.bias}
+                    aiConfidencePct={liveAiView.liveConf}
+                    aiRefEntry={liveAiView.recommended_entry}
+                    aiSl={liveAiView.recommended_sl}
+                    aiTp1={liveAiView.recommended_tp1}
+                    aiTp2={liveAiView.recommended_tp2}
+                    askPrice={ask ?? basePrice}
+                    bidPrice={bid ?? basePrice}
+                    midPrice={basePrice}
+                    atrHint={latestAtr}
+                    lotSize={lotSize}
+                    budgetUsd={accountBalance}
+                    usedMarginUsd={usedMarginUsd}
+                    riskPct={riskPct}
+                    cryptoLeverage={leverage}
+                    mt5MarginLeverage={mt5MarginLeverage}
+                    riskSpreadScore={liveAiView.pillars.risk_spread}
+                    costErosionPct={liveAiView.cost_erosion_pct}
+                    liveRsi={liveAiView.liveRsi}
+                    ordering={ordering}
+                    onLotChange={onLotChange}
+                    onBudgetChange={(nextBal) => {
+                      setBudgetUsd(nextBal);
+                      onUpdateConfig({ order_budget_usd: nextBal });
+                    }}
+                    onSyncChartLevels={(lv, side) => {
+                      setActiveSide(side);
+                      onLevelSyncModeChange?.("locked");
+                      onLevelsChange(lv);
+                    }}
+                    onApplyLevelsToForm={(lv, side) => {
+                      setActiveSide(side);
+                      onLevelSyncModeChange?.("locked");
+                      onLevelsChange(lv);
+                      setTradeCardOpen(true);
+                    }}
+                    onConnectBroker={onConnectBroker}
+                    onExecuteAiOrder={async (dir, lv, chosenLot) => {
+                      const res = await onQuickOrder(dir, {
+                        lot_size: chosenLot,
+                        budget_usd: accountBalance,
+                        risk_pct: riskPct,
+                        leverage,
+                        mt5_margin_leverage: mt5MarginLeverage,
+                        entry_price: lv.entry,
+                        stop_loss: lv.sl,
+                        tp1: lv.tp1,
+                        tp2: lv.tp2,
+                        ai_instant: true,
+                      });
+                      return res ?? undefined;
+                    }}
+                  />
 
                   <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      onClick={applyAiLevels}
-                      className="w-full h-8 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>AI Seviyelerini Uygula</span>
-                    </button>
-
                     <button
                       type="button"
                       onClick={() =>

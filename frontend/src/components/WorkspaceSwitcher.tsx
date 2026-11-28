@@ -25,6 +25,7 @@ export interface TestOrderDraftHandoff {
   tp2?: number | null;
   leverage?: number | null;
   mt5_margin_leverage?: number | null;
+  auto_execute?: boolean;
 }
 
 export function saveSharedPairContext(symbol?: string | null, timeframe?: string | null): void {
@@ -89,6 +90,9 @@ export function buildTestWorkspaceHref(draft: TestOrderDraftHandoff): string {
   if (draft.leverage != null && draft.leverage >= 1) q.set("lev", String(draft.leverage));
   if (draft.mt5_margin_leverage != null && draft.mt5_margin_leverage >= 1) {
     q.set("mt5lev", String(draft.mt5_margin_leverage));
+  }
+  if (draft.auto_execute) {
+    q.set("autoexec", "1");
   }
   return `/test?${q.toString()}`;
 }

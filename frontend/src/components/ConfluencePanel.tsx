@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { motion } from "framer-motion";
-import { Crown, Play, RotateCcw, Send, ShieldAlert, Volume2, VolumeX, Wallet } from "lucide-react";
+import { Crown, Play, Send, ShieldAlert, Volume2, VolumeX } from "lucide-react";
+import { AiInstantExecutionBlock } from "@/components/AiInstantExecutionBlock";
 import { LeverageBadge, LeverageSelector } from "@/components/LeverageBadge";
 import { MT5LotPicker, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
@@ -62,13 +63,15 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
     selectedLotBySymbol,
     locale,
     setActiveSignalStyle,
+    setActiveTab,
+    setCompactDrawer,
     setSelectedLeverage,
     setSelectedLot,
-    resetPaperAccount,
     updateGuardrails,
     toggleChime,
     selectSignalCard,
     executeSignalOrder,
+    executeAiLevelsOrder,
     dispatchSignalWhatsApp,
   } = useTerminalStore(
     useShallow((s) => ({
@@ -86,13 +89,15 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
       selectedLotBySymbol: s.selectedLotBySymbol,
       locale: s.locale,
       setActiveSignalStyle: s.setActiveSignalStyle,
+      setActiveTab: s.setActiveTab,
+      setCompactDrawer: s.setCompactDrawer,
       setSelectedLeverage: s.setSelectedLeverage,
       setSelectedLot: s.setSelectedLot,
-      resetPaperAccount: s.resetPaperAccount,
       updateGuardrails: s.updateGuardrails,
       toggleChime: s.toggleChime,
       selectSignalCard: s.selectSignalCard,
       executeSignalOrder: s.executeSignalOrder,
+      executeAiLevelsOrder: s.executeAiLevelsOrder,
       dispatchSignalWhatsApp: s.dispatchSignalWhatsApp,
     }))
   );
@@ -335,6 +340,40 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
             <div className="text-[11px] text-muted leading-relaxed">
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
+
+            {/* 1-Tap Instant AI-Level Execution Block inside Pro Confluence Card */}
+            <AiInstantExecutionBlock
+              workspace="PRO"
+              symbol={sig.symbol}
+              timeframe={sig.timeframe}
+              decimals={sig.symbol.includes("JPY") ? 3 : sig.symbol.length === 6 && sig.asset_class === "FOREX" ? 5 : 2}
+              aiBias={sig.direction}
+              aiConfidencePct={sig.confidence}
+              aiRefEntry={(sig.entry_low + sig.entry_high) / 2}
+              aiSl={sig.stop_loss}
+              aiTp1={sig.tp1}
+              aiTp2={sig.tp2}
+              askPrice={liveTk?.ask ?? liveTk?.price}
+              bidPrice={liveTk?.bid ?? liveTk?.price}
+              midPrice={liveTk?.price ?? (sig.entry_low + sig.entry_high) / 2}
+              lotSize={activeLot}
+              budgetUsd={proBudgetUsd}
+              usedMarginUsd={usedMarginTotal}
+              riskPct={riskPctDraft}
+              cryptoLeverage={numCryptoLev}
+              mt5MarginLeverage={mt5Lev}
+              riskSpreadScore={sig.pillars?.rr_spread_score ?? null}
+              costErosionPct={sig.cost_to_tp1_pct ?? null}
+              onLotChange={(lot) => setSelectedLot(sig.symbol, lot)}
+              onBudgetChange={(nextBal) => setProBudgetUsd(nextBal)}
+              onConnectBroker={() => {
+                setCompactDrawer("none");
+                setActiveTab("execution");
+              }}
+              onExecuteAiOrder={(dir, lv, chosenLot) =>
+                executeAiLevelsOrder(sig.symbol, dir, lv, chosenLot)
+              }
+            />
 
             {/* Universal MT5 Lot Picker in Pro Confluence */}
             <MT5LotPicker
