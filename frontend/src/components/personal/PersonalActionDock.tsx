@@ -491,6 +491,19 @@ export function PersonalActionDock({
               🛡️ {liveOrderGuard?.badge_tr ?? "Kişisel Alan — Yalnızca Gerçek Borsa API Emirleri"}
             </div>
 
+            {(signalData?.tick?.status === "MARKET_CLOSED" || signalData?.tick?.market_open === false) && (
+              <div
+                data-testid="ozel-weekend-market-closed-banner"
+                className="p-2 rounded-lg bg-indigo-500/12 border border-indigo-400/45 text-indigo-200 text-[10.5px] leading-snug"
+              >
+                🌙 Küresel Altın/Forex piyasası şu an hafta sonu tatilinde (Son Kapanış:{" "}
+                <span className="font-mono font-semibold text-ink">{basePrice.toFixed(dec)}</span>
+                {signalData?.tick?.reopens_at_tr ? ` · Açılış: ${signalData.tick.reopens_at_tr}` : ""}). Kripto
+                paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test &amp; Simülasyon alanında strateji testi
+                çalıştırabilirsiniz.
+              </div>
+            )}
+
             {/* STEP 5: Proactive Pre-Trade Danger Shield directly above BUY / SELL */}
             <TradeRiskWarningBanner
               symbol={symbol}

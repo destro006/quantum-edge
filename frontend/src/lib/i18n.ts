@@ -53,8 +53,9 @@ export function formatFeedState(state: string, locale: Locale = "tr"): string {
   if (locale === "en") return state;
   const map: Record<string, string> = {
     LIVE: "CANLI",
-    DELAYED: "GECİKMELİ",
-    STALE: "PİYASA KAPALI",
+    MARKET_CLOSED: "🌙 Piyasa Kapalı",
+    DELAYED: "⚠️ Yedek Akış",
+    STALE: "🌙 Piyasa Kapalı",
     DISCONNECTED: "BAĞLI DEĞİL",
   };
   return map[state] ?? state;
@@ -64,8 +65,8 @@ export function formatFeedBadge(badge: string, locale: Locale = "tr"): string {
   if (locale === "en") return badge;
   return badge
     .replace(/^LIVE:/i, "CANLI:")
-    .replace(/^DELAYED:/i, "GECİKMELİ:")
-    .replace(/^MARKET CLOSED:/i, "PİYASA KAPALI:")
+    .replace(/^DELAYED:/i, "⚠️ YEDEK AKIŞ:")
+    .replace(/^MARKET CLOSED:/i, "🌙 PİYASA KAPALI:")
     .replace(/^FEED DISCONNECTED$/i, "BAĞLI DEĞİL");
 }
 

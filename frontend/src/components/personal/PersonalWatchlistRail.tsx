@@ -49,7 +49,17 @@ export function PersonalWatchlistRail({
   allPairs: WatchlistPairOption[];
   enabledPairs: string[];
   selectedSymbol: string;
-  liveTicks: Record<string, { price: number; change_24h_pct?: number }>;
+  liveTicks: Record<
+    string,
+    {
+      price: number;
+      change_24h_pct?: number;
+      status?: string;
+      market_open?: boolean;
+      reopens_at_tr?: string;
+      is_fallback?: boolean;
+    }
+  >;
   collapsed: boolean;
   mobileOpen: boolean;
   onToggleCollapse: () => void;
@@ -422,8 +432,28 @@ export function PersonalWatchlistRail({
                   </span>
                 </div>
 
-                <div className="mt-0.5 flex items-center justify-between text-[10px] text-muted">
-                  <span className="truncate">{inst.display_name}</span>
+                <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-muted">
+                  {(tick?.status ?? inst.status) === "MARKET_CLOSED" ||
+                  tick?.market_open === false ||
+                  inst.market_open === false ? (
+                    <span
+                      title={`Hafta sonu tatili${
+                        tick?.reopens_at_tr || inst.reopens_at_tr
+                          ? ` — Açılış: ${tick?.reopens_at_tr || inst.reopens_at_tr}`
+                          : ""
+                      }`}
+                      className="text-indigo-300 font-mono truncate"
+                    >
+                      🌙 Piyasa Kapalı
+                    </span>
+                  ) : (tick?.status ?? inst.status) === "DELAYED" || tick?.is_fallback ? (
+                    <span className="text-gold font-mono truncate">⚠️ Yedek Akış</span>
+                  ) : (
+                    <span className="text-long font-mono inline-flex items-center gap-1 truncate">
+                      <span className="w-1.5 h-1.5 rounded-full bg-long shrink-0" />
+                      <span>CANLI</span>
+                    </span>
+                  )}
                   {inst.latest_rsi != null && (
                     <span className="font-mono shrink-0">RSI {inst.latest_rsi}</span>
                   )}

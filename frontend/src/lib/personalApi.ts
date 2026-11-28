@@ -87,7 +87,11 @@ export interface PersonalInstrument {
   price: number | null;
   daily_change_pct: number;
   spread_pips?: number | null;
+  market_open?: boolean;
   status: string;
+  status_label_tr?: string;
+  reopens_at_tr?: string;
+  feed_badge_tr?: string;
   trend_bias?: "BUY" | "SELL" | "AL" | "SAT" | "İZLE";
   latest_rsi?: number | null;
   is_quarantined?: boolean;
@@ -328,7 +332,12 @@ export interface PersonalSignalsResponse {
     ask: number;
     spread_pips: number;
     change_24h_pct: number;
+    market_open?: boolean;
     status: string;
+    status_label_tr?: string;
+    reopens_at_tr?: string;
+    feed_badge_tr?: string;
+    is_fallback?: boolean;
     timestamp?: number;
   };
   candles: { time: number; open: number; high: number; low: number; close: number; volume: number }[];

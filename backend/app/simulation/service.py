@@ -168,21 +168,30 @@ class SimulationService:
         )
 
     def data_mode(self) -> DataMode:
-        buckets: dict[str, list[str]] = {"LIVE": [], "DELAYED": [], "STALE": [], "DISCONNECTED": []}
+        buckets: dict[str, list[str]] = {
+            "LIVE": [],
+            "MARKET_CLOSED": [],
+            "DELAYED": [],
+            "STALE": [],
+            "DISCONNECTED": [],
+        }
         for s in INSTRUMENTS:
-            buckets[market_feed.quote_status(s)[0]].append(s)
+            st_k = market_feed.quote_status(s)[0]
+            buckets.setdefault(st_k, []).append(s)
         parts = [f"{len(buckets['LIVE'])} live"]
+        if buckets["MARKET_CLOSED"]:
+            parts.append(f"{len(buckets['MARKET_CLOSED'])} market closed (weekend)")
         if buckets["DELAYED"]:
             parts.append(f"{len(buckets['DELAYED'])} delayed (not traded by the trial)")
         if buckets["STALE"]:
-            parts.append(f"{len(buckets['STALE'])} market closed / stale")
+            parts.append(f"{len(buckets['STALE'])} stale")
         if buckets["DISCONNECTED"]:
             parts.append(f"{len(buckets['DISCONNECTED'])} feed disconnected")
         note = "Real market data only: " + ", ".join(parts) + ". Pairs without a live quote are never traded."
         return DataMode(
             live_symbols=buckets["LIVE"],
             delayed_symbols=buckets["DELAYED"],
-            stale_symbols=buckets["STALE"],
+            stale_symbols=buckets["MARKET_CLOSED"] + buckets["STALE"],
             disconnected_symbols=buckets["DISCONNECTED"],
             note=note,
         )

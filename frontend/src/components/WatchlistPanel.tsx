@@ -31,16 +31,27 @@ const WatchlistRow = memo(function WatchlistRow({
   const tick = inst.tick;
   const feedState = tick?.status ?? inst.feed?.status ?? "DISCONNECTED";
   const isDisconnected = !tick || feedState === "DISCONNECTED";
-  const isFallback = Boolean(tick?.is_fallback || tick?.scalp_locked);
+  const isMarketClosed =
+    !isDisconnected &&
+    (feedState === "MARKET_CLOSED" || tick?.market_open === false || inst.feed?.market_open === false);
+  const isFallback = !isMarketClosed && Boolean(tick?.is_fallback || feedState === "DELAYED");
+  const reopensAtTr = tick?.reopens_at_tr || inst.feed?.reopens_at_tr || "";
   const tvRef = tick?.tv_symbol || inst.tv_symbol || inst.feed?.tv_symbol || inst.symbol;
-  const feedLabelTr =
-    tick?.feed_badge_tr || inst.feed?.feed_badge_tr || tick?.source || inst.feed?.provider || (isTr ? "BAĞLI DEĞİL" : "DISCONNECTED");
+  const feedLabelTr = isMarketClosed
+    ? "🌙 Piyasa Kapalı"
+    : isFallback
+      ? "⚠️ Yedek Akış"
+      : tick?.feed_badge_tr || inst.feed?.feed_badge_tr || tick?.source || inst.feed?.provider || (isTr ? "CANLI" : "LIVE");
   const up = (tick?.change_24h_pct ?? 0) >= 0;
 
   return (
     <button
       onClick={() => onSelect(inst.symbol)}
-      title={`TV: ${tvRef} · ${tick?.daily_change_anchor ?? "UTC 00:00"}`}
+      title={
+        isMarketClosed
+          ? `🌙 Hafta sonu tatili${reopensAtTr ? ` — Açılış: ${reopensAtTr}` : ""} · TV: ${tvRef}`
+          : `TV: ${tvRef} · ${tick?.daily_change_anchor ?? "UTC 00:00"}`
+      }
       className={`w-full px-2.5 py-2 text-left transition-colors flex flex-col gap-1 ${
         active ? "bg-elevated/90" : "hover:bg-elevated/40"
       }`}
@@ -88,17 +99,26 @@ const WatchlistRow = memo(function WatchlistRow({
       </div>
 
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className={`truncate flex items-center gap-1 ${isFallback ? "text-gold" : "text-muted"}`}>
-          <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              feedState === "LIVE" && !isFallback
-                ? "bg-long"
-                : feedState === "DELAYED" || feedState === "STALE" || isFallback
-                  ? "bg-gold"
-                  : "bg-short"
-            }`}
-          />
-          <span className="truncate">{isTr ? feedLabelTr.replace(/^●\s*/, "") : tick?.source || inst.feed?.provider}</span>
+        <span
+          data-testid={`watchlist-status-${inst.symbol}`}
+          className={`truncate flex items-center gap-1 ${
+            isMarketClosed
+              ? "text-indigo-300"
+              : isFallback
+                ? "text-gold"
+                : "text-muted"
+          }`}
+        >
+          {!isMarketClosed && !isFallback && (
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                feedState === "LIVE" ? "bg-long" : "bg-short"
+              }`}
+            />
+          )}
+          <span className="truncate">
+            {isTr ? feedLabelTr.replace(/^●\s*/, "") : isMarketClosed ? "🌙 Market Closed" : tick?.source || inst.feed?.provider}
+          </span>
         </span>
         <div className="flex items-center gap-1.5 font-mono tabular-nums">
           {sig && !isDisconnected && (

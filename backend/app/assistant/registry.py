@@ -585,7 +585,23 @@ class CapabilityIntrospector:
             tick = None
         tradeable, feed_reason = market_feed.is_tradeable(spec.symbol)
         auto_feed_ok, auto_feed_reason = market_feed.can_autonomous_execute(spec.symbol)
-        if not tradeable or tick is None:
+        if tick is not None and (tick.status == "MARKET_CLOSED" or not getattr(tick, "market_open", True)):
+            reopen_lbl = getattr(tick, "reopens_at_tr", "") or "Pazar akşamı"
+            weekend_msg = (
+                f"🌙 Küresel Altın/Forex piyasası şu an hafta sonu tatilinde "
+                f"(Son Kapanış: {tick.price:.{spec.decimals}f} · Açılış: {reopen_lbl}). "
+                "Kripto paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test & Simülasyon alanında strateji testi çalıştırabilirsiniz."
+            )
+            gates.append(
+                {
+                    "id": "feed",
+                    "label_tr": "Piyasa Seans Durumu (Hafta Sonu)",
+                    "status": "BLOCKED",
+                    "detail_tr": weekend_msg,
+                }
+            )
+            blocking_reasons.append(weekend_msg)
+        elif not tradeable or tick is None:
             gates.append(
                 {
                     "id": "feed",
@@ -1155,11 +1171,20 @@ class CapabilityIntrospector:
         )
 
         rsi_str = f"RSI(14): **{float(rsi_val):.1f}** · " if isinstance(rsi_val, (int, float)) else ""
-        verdict_tr = (
-            "Kurulum güçlü, kademeli/kontrollü girişe uygun."
-            if max(ai_conf, pro_score) >= 68
-            else "Momentum henüz teyit aşamasında; sıkı SL veya Test Alanı ile izlenmesi daha güvenli."
-        )
+        is_mkt_closed = bool(tick and (tick.status == "MARKET_CLOSED" or not getattr(tick, "market_open", True)))
+        reopen_lbl_qna = (getattr(tick, "reopens_at_tr", "") if tick else "") or "Pazar akşamı"
+        if is_mkt_closed:
+            verdict_tr = (
+                f"🌙 Küresel Altın/Forex piyasası şu an hafta sonu tatilinde "
+                f"(Son Kapanış: {px:.{dec}f} · Açılış: {reopen_lbl_qna}). "
+                "Kripto paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test & Simülasyon alanında strateji testi çalıştırabilirsiniz."
+            )
+        else:
+            verdict_tr = (
+                "Kurulum güçlü, kademeli/kontrollü girişe uygun."
+                if max(ai_conf, pro_score) >= 68
+                else "Momentum henüz teyit aşamasında; sıkı SL veya Test Alanı ile izlenmesi daha güvenli."
+            )
 
         news_line_tr = ""
         if ai_ins.get("news_catalyst"):

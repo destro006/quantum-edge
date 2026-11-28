@@ -57,6 +57,8 @@ export function PersonalTopBar({
   spreadPips,
   decimals,
   activeIndicatorCount,
+  feedStatus,
+  reopensAtTr,
   isQuarantined = false,
   isFoldableUnfolded = false,
   onSelectSymbol,
@@ -81,6 +83,8 @@ export function PersonalTopBar({
   spreadPips?: number;
   decimals: number;
   activeIndicatorCount: number;
+  feedStatus?: string;
+  reopensAtTr?: string;
   isQuarantined?: boolean;
   isFoldableUnfolded?: boolean;
   onSelectSymbol: (sym: string) => void;
@@ -393,6 +397,24 @@ export function PersonalTopBar({
             {spreadPips !== undefined && (
               <span className="hidden 2xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#080B0F] border border-[#1E2636] text-muted">
                 Spread {spreadPips.toFixed(1)}p
+              </span>
+            )}
+            {feedStatus === "MARKET_CLOSED" ? (
+              <span
+                data-testid="ozel-topbar-market-closed-badge"
+                title={`Hafta sonu tatili${reopensAtTr ? ` — Açılış: ${reopensAtTr}` : ""}`}
+                className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/45 text-indigo-200 font-sans font-semibold whitespace-nowrap"
+              >
+                🌙 Piyasa Kapalı
+              </span>
+            ) : feedStatus === "DELAYED" ? (
+              <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-amber-300 font-sans font-semibold whitespace-nowrap">
+                ⚠️ Yedek Akış
+              </span>
+            ) : (
+              <span className="hidden xl:inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-long/10 border border-long/40 text-long font-mono font-semibold whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-long" />
+                <span>CANLI</span>
               </span>
             )}
             {isQuarantined && (

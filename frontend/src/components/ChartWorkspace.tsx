@@ -398,19 +398,35 @@ export function ChartWorkspace() {
             <span className="text-[11px] font-mono text-muted tabular-nums">
               {tick?.spread_pips}p
             </span>
-            {(tick?.feed_badge_tr || tick?.source) && (
+            {(tick?.feed_badge_tr || tick?.source || tick?.status) && (
               <span
+                data-testid="chart-feed-status-badge"
+                title={
+                  tick.status === "MARKET_CLOSED" || tick.market_open === false
+                    ? `🌙 Hafta sonu tatili${tick.reopens_at_tr ? ` — Açılış: ${tick.reopens_at_tr}` : ""}`
+                    : tick.source || ""
+                }
                 className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                  tick.status === "LIVE" && !tick.is_fallback && !tick.scalp_locked
-                    ? "bg-long/10 border-long/40 text-long"
-                    : tick.status === "DELAYED" || tick.status === "STALE" || tick.is_fallback || tick.scalp_locked
-                      ? "bg-gold/10 border-gold/40 text-gold"
-                      : "bg-short/15 border-short/40 text-short"
+                  tick.status === "MARKET_CLOSED" || tick.market_open === false
+                    ? "bg-indigo-500/15 border-indigo-400/45 text-indigo-200"
+                    : tick.status === "LIVE" && !tick.is_fallback
+                      ? "bg-long/10 border-long/40 text-long"
+                      : tick.status === "DELAYED" || tick.is_fallback
+                        ? "bg-gold/10 border-gold/40 text-gold"
+                        : "bg-short/15 border-short/40 text-short"
                 }`}
               >
-                {isTr && tick.feed_badge_tr
-                  ? tick.feed_badge_tr
-                  : `${formatFeedState(tick.status || "LIVE", locale)}: ${tick.source}`}
+                {tick.status === "MARKET_CLOSED" || tick.market_open === false
+                  ? isTr
+                    ? "🌙 Piyasa Kapalı"
+                    : "🌙 Market Closed"
+                  : tick.status === "DELAYED" || tick.is_fallback
+                    ? isTr
+                      ? "⚠️ Yedek Akış"
+                      : "⚠️ Fallback Feed"
+                    : isTr && tick.feed_badge_tr
+                      ? tick.feed_badge_tr
+                      : `${formatFeedState(tick.status || "LIVE", locale)}: ${tick.source}`}
               </span>
             )}
             {sig && (

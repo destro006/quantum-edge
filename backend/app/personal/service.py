@@ -1175,9 +1175,13 @@ def _build_personal_ai_insight(
         news_score = round(max(0.0, min(100.0, 50.0 + dir_sent * 50.0)), 1)
     if news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
         news_score = min(news_score, 25.0)
+    is_market_closed = tick.status == "MARKET_CLOSED" or not getattr(tick, "market_open", True)
     is_feed_truly_delayed = bool(
-        tick.status in ("DISCONNECTED", "STALE")
-        or (tick.status == "DELAYED" and (tick.is_fallback or int(getattr(tick, "tick_age_ms", 0) or 0) > 45000))
+        not is_market_closed
+        and (
+            tick.status in ("DISCONNECTED", "STALE")
+            or (tick.status == "DELAYED" and (tick.is_fallback or int(getattr(tick, "tick_age_ms", 0) or 0) > 45000))
+        )
     )
     if is_feed_truly_delayed:
         news_score = min(news_score, 35.0)
@@ -1200,7 +1204,7 @@ def _build_personal_ai_insight(
         and not cost_bd.veto_fee_erosion
         and cost_erosion_pct <= max_fee_pct
     )
-    risk_score = 84.0 if (spread_ok and tick.status == "LIVE") else 18.0
+    risk_score = 84.0 if (spread_ok and tick.status in ("LIVE", "MARKET_CLOSED")) else 18.0
 
     # Exact 0.40 / 0.25 / 0.20 / 0.15 pillar weights with ZERO artificial confidence floor override
     mtf_matrix = _compute_mtf_alignment_matrix(spec.symbol, bars)
@@ -1251,13 +1255,25 @@ def _build_personal_ai_insight(
         pass
 
     is_really_delayed = bool(
-        tick.status in ("DISCONNECTED", "STALE")
-        or (tick.status == "DELAYED" and (tick.is_fallback or int(getattr(tick, "tick_age_ms", 0) or 0) > 45000))
+        not is_market_closed
+        and (
+            tick.status in ("DISCONNECTED", "STALE")
+            or (tick.status == "DELAYED" and (tick.is_fallback or int(getattr(tick, "tick_age_ms", 0) or 0) > 45000))
+        )
     )
     bias = "BEKLE"
     veto_reason_tr = ""
-    if is_really_delayed:
-        veto_reason_tr = "Gecikmeli yedek akış (>45sn) aktif — canlı yürütme güvenlik nedeniyle kilitli."
+    if is_market_closed:
+        reopen_str = getattr(tick, "reopens_at_tr", "") or "Pazar akşamı"
+        veto_reason_tr = (
+            f"🌙 Küresel {spec.symbol} piyasası şu an hafta sonu tatilinde "
+            f"(Son Kapanış: {tick.price:.{spec.decimals}f} · Açılış: {reopen_str}). "
+            "Kripto paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test & Simülasyon alanında strateji testi çalıştırabilirsiniz."
+        )
+        if latest_setup:
+            bias = "BUY" if latest_setup["direction"] == "BUY" else "SELL"
+    elif is_really_delayed:
+        veto_reason_tr = "⚠️ Yedek akış (>60sn) aktif — canlı yürütme güvenlik nedeniyle kilitli."
     elif news_guard_active and spec.asset_class in ("COMMODITIES", "FOREX"):
         veto_reason_tr = "Yüksek Etkili USD Haber Kalkanı aktif (<15dk)."
     elif not spread_ok:
@@ -1638,7 +1654,11 @@ class PersonalWorkspaceService:
                     "price": tk.price if tk else None,
                     "daily_change_pct": tk.change_24h_pct if tk else 0.0,
                     "spread_pips": tk.spread_pips if tk else None,
+                    "market_open": tk.market_open if tk else True,
                     "status": tk.status if tk else "DISCONNECTED",
+                    "status_label_tr": tk.status_label_tr if tk else "",
+                    "reopens_at_tr": tk.reopens_at_tr if tk else "",
+                    "feed_badge_tr": tk.feed_badge_tr if tk else "",
                     "trend_bias": trend_bias,
                     "latest_rsi": latest_rsi,
                     "is_quarantined": bool(brain_service.pruner.is_quarantined(spec.symbol)),
@@ -2419,7 +2439,7 @@ class PersonalWorkspaceService:
         st = self._storage()
         cfg = await self.get_config()
         open_trades = await st.load_personal_trades(status="OPEN", limit=40)
-        ticks = {t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED")}
+        ticks = {t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED", "MARKET_CLOSED")}
         for pos in open_trades:
             px = ticks.get(pos["symbol"])
             if px is None:

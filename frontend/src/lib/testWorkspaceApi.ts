@@ -48,7 +48,11 @@ export interface TestWorkspaceInstrument {
   ask: number | null;
   daily_change_pct: number;
   spread_pips: number | null;
+  market_open?: boolean;
   status: string;
+  status_label_tr?: string;
+  reopens_at_tr?: string;
+  feed_badge_tr?: string;
   is_quarantined: boolean;
   is_focus: boolean;
   pair_tier: string;

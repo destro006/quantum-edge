@@ -176,7 +176,11 @@ class TestSimulationWorkspaceService:
                     "ask": tk.ask if tk else None,
                     "daily_change_pct": tk.change_24h_pct if tk else 0.0,
                     "spread_pips": tk.spread_pips if tk else None,
+                    "market_open": tk.market_open if tk else True,
                     "status": tk.status if tk else "DISCONNECTED",
+                    "status_label_tr": tk.status_label_tr if tk else "",
+                    "reopens_at_tr": tk.reopens_at_tr if tk else "",
+                    "feed_badge_tr": tk.feed_badge_tr if tk else "",
                     "is_quarantined": bool(brain_service.pruner.is_quarantined(spec.symbol)),
                     "is_focus": bool(brain_service.pruner.is_focus(spec.symbol)),
                     "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
@@ -510,7 +514,7 @@ class TestSimulationWorkspaceService:
         if not open_trades:
             return []
         prices = price_map if price_map is not None else {
-            t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED")
+            t.symbol: t.price for t in market_feed.latest_ticks() if t.status in ("LIVE", "DELAYED", "MARKET_CLOSED")
         }
         for pos in open_trades:
             px = prices.get(pos["symbol"])

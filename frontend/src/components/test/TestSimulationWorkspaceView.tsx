@@ -189,7 +189,20 @@ export function TestSimulationWorkspaceView() {
 
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const [liveTicks, setLiveTicks] = useState<
-    Record<string, { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }>
+    Record<
+      string,
+      {
+        price: number;
+        bid: number;
+        ask: number;
+        timestamp: number;
+        change_24h_pct?: number;
+        status?: string;
+        market_open?: boolean;
+        reopens_at_tr?: string;
+        is_fallback?: boolean;
+      }
+    >
   >({});
 
   const initializedQueryRef = useRef(false);
@@ -446,7 +459,17 @@ export function TestSimulationWorkspaceView() {
           if (msg.type === "tick_batch" && Array.isArray(msg.data?.ticks)) {
             const next: Record<
               string,
-              { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }
+              {
+                price: number;
+                bid: number;
+                ask: number;
+                timestamp: number;
+                change_24h_pct?: number;
+                status?: string;
+                market_open?: boolean;
+                reopens_at_tr?: string;
+                is_fallback?: boolean;
+              }
             > = {};
             for (const tk of msg.data.ticks) {
               next[tk.symbol] = {
@@ -455,6 +478,10 @@ export function TestSimulationWorkspaceView() {
                 ask: Number(tk.ask),
                 timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
                 change_24h_pct: Number(tk.change_24h_pct ?? 0),
+                status: tk.status ? String(tk.status) : undefined,
+                market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
+                reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
+                is_fallback: Boolean(tk.is_fallback),
               };
             }
             setLiveTicks(next);
@@ -1848,6 +1875,28 @@ export function TestSimulationWorkspaceView() {
               {curChg >= 0 ? "+" : ""}
               {curChg.toFixed(2)}%
             </span>
+            {(liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "MARKET_CLOSED" ? (
+              <span
+                data-testid="test-market-closed-badge"
+                title={`Hafta sonu tatili${
+                  liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr
+                    ? ` — Açılış: ${liveTicks[selectedSymbol]?.reopens_at_tr || signalData?.tick?.reopens_at_tr}`
+                    : ""
+                }`}
+                className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/45 text-[10px] font-sans font-semibold text-indigo-200"
+              >
+                🌙 Piyasa Kapalı
+              </span>
+            ) : (liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "DELAYED" ? (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10px] font-sans font-semibold text-amber-300">
+                ⚠️ Yedek Akış
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono font-semibold text-long inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-long" />
+                <span>CANLI</span>
+              </span>
+            )}
           </div>
         </div>
 

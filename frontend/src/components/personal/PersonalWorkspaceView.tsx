@@ -115,7 +115,20 @@ export function PersonalWorkspaceView() {
   const requestedInitialSymRef = useRef<string | null>(null);
   const distressAlertedRef = useRef<Set<string>>(new Set());
   const [liveTicks, setLiveTicks] = useState<
-    Record<string, { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }>
+    Record<
+      string,
+      {
+        price: number;
+        bid: number;
+        ask: number;
+        timestamp: number;
+        change_24h_pct?: number;
+        status?: string;
+        market_open?: boolean;
+        reopens_at_tr?: string;
+        is_fallback?: boolean;
+      }
+    >
   >({});
 
   const flashToast = useCallback((msg: string, tone: "ok" | "err" = "ok") => {
@@ -288,7 +301,17 @@ export function PersonalWorkspaceView() {
           if (msg.type === "tick_batch" && Array.isArray(msg.data?.ticks)) {
             const next: Record<
               string,
-              { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }
+              {
+                price: number;
+                bid: number;
+                ask: number;
+                timestamp: number;
+                change_24h_pct?: number;
+                status?: string;
+                market_open?: boolean;
+                reopens_at_tr?: string;
+                is_fallback?: boolean;
+              }
             > = {};
             for (const tk of msg.data.ticks) {
               next[tk.symbol] = {
@@ -297,6 +320,10 @@ export function PersonalWorkspaceView() {
                 ask: Number(tk.ask),
                 timestamp: Number(tk.timestamp || Math.floor(Date.now() / 1000)),
                 change_24h_pct: Number(tk.change_24h_pct ?? 0),
+                status: tk.status ? String(tk.status) : undefined,
+                market_open: typeof tk.market_open === "boolean" ? tk.market_open : undefined,
+                reopens_at_tr: tk.reopens_at_tr ? String(tk.reopens_at_tr) : undefined,
+                is_fallback: Boolean(tk.is_fallback),
               };
             }
             setLiveTicks(next);
@@ -739,6 +766,8 @@ export function PersonalWorkspaceView() {
         spreadPips={signalData?.tick?.spread_pips}
         decimals={dec}
         activeIndicatorCount={activeIndicatorCount}
+        feedStatus={activeTick?.status ?? signalData?.tick?.status}
+        reopensAtTr={activeTick?.reopens_at_tr ?? signalData?.tick?.reopens_at_tr}
         isQuarantined={activeIsQuarantined}
         isFoldableUnfolded={isFoldableUnfolded}
         onSelectSymbol={setSelectedSymbol}

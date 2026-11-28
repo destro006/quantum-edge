@@ -54,7 +54,10 @@ class TickSnapshot(BaseModel):
     source: str = ""  # e.g. "BINANCE WS", "SWISSQUOTE SPOT", "XM MT5", "YFINANCE"
     provider_symbol: str = ""
     tv_symbol: str = ""
-    status: str = "LIVE"  # LIVE | DELAYED | STALE | DISCONNECTED
+    market_open: bool = True
+    status: str = "LIVE"  # LIVE | MARKET_CLOSED | DELAYED | DISCONNECTED
+    status_label_tr: str = ""
+    reopens_at_tr: str = ""
     quote_age_sec: float = 0.0
     tick_age_ms: int = 0
     daily_open_price: Optional[float] = None

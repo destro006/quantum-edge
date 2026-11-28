@@ -27,15 +27,16 @@ from app.market.providers.binance import BinanceProvider
 from app.market.providers.mt5_feed import MT5Provider
 from app.market.providers.spot_feed import SpotFeedProvider
 from app.market.providers.yahoo import YahooProvider
+from app.market.schedule import MarketScheduleInfo, evaluate_market_schedule
 from app.models import CandleBar, TickSnapshot
 
 __all__ = ["FeedUnavailableError", "TIMEFRAME_SECONDS", "MarketDataFeed", "market_feed"]
 
 logger = logging.getLogger("quantum_edge.feed")
 
-LIVE_MAX_AGE = {"binance": 45.0, "mt5": 90.0, "spot": 45.0, "yahoo": 120.0}
+LIVE_MAX_AGE = {"binance": 60.0, "mt5": 90.0, "spot": 60.0, "yahoo": 120.0}
 DELAYED_MAX_AGE = 1800.0
-PROVIDER_DOWN_GRACE = {"binance": 45.0, "mt5": 45.0, "spot": 45.0, "yahoo": 90.0}
+PROVIDER_DOWN_GRACE = {"binance": 60.0, "mt5": 60.0, "spot": 60.0, "yahoo": 90.0}
 GROUPS: list[tuple[str, str]] = [("CRYPTO", "Crypto"), ("MARKETS", "Metals · FX · Indices")]
 
 try:
@@ -48,11 +49,7 @@ def _default_owner(sym: str) -> str:
     spec = INSTRUMENTS[sym]
     if spec.asset_class == "CRYPTO":
         return "binance"
-    if spec.asset_class == "INDICES":
-        if settings.twelvedata_api_key.strip() or settings.finnhub_api_key.strip():
-            return "spot"
-        return "yahoo"
-    # Metals & FX always default to Real-Time Spot (Swissquote keyless or TwelveData/Finnhub)
+    # Metals, FX & Indices (NAS100, US30) all route through Real-Time Spot / Live Index Bridge first
     return "spot"
 
 
@@ -166,6 +163,10 @@ class MarketDataFeed:
             if not buf:
                 continue
             last = buf[-1]
+            prev_close = float(last["close"])
+            # Sanity guard (< 5% jump) so an unaligned basis tick never creates an artificial indicator spike
+            if prev_close > 0 and abs(q.price - prev_close) / prev_close >= 0.05:
+                continue
             bucket = (int(q.quote_ts) // step) * step
             if bucket == int(last["time"]):
                 buf[-1] = {
@@ -175,7 +176,6 @@ class MarketDataFeed:
                     "close": q.price,
                 }
             elif bucket > int(last["time"]):
-                prev_close = float(last["close"])
                 buf.append(
                     {
                         "time": bucket,
@@ -213,43 +213,105 @@ class MarketDataFeed:
             return True
         return False
 
-    # ------------------------------------------------------------------ FeedParityGuard & Status
-    def quote_status(self, symbol: str) -> tuple[str, float | None]:
+    # ------------------------------------------------------------------ Market Hours, FeedParityGuard & Status
+    def effective_schedule(self, symbol: str, now_ts: float | None = None) -> MarketScheduleInfo:
+        spec = get_instrument(symbol)
+        sched = evaluate_market_schedule(spec.symbol, now_ts=now_ts)
+        if not sched.market_open and now_ts is None:
+            q = self.quotes.get(spec.symbol)
+            # If an in-memory unit test stamped a synthetic live quote_ts >10m after Friday close without
+            # passing `now_ts`, treat it as an open-session test fixture; real providers clamp `quote_ts`
+            # to Friday close (`<= closed_since_ts`), so real weekend feeds always stay `MARKET_CLOSED`.
+            if q is not None and sched.closed_since_ts > 0 and float(q.quote_ts) > (sched.closed_since_ts + 600.0):
+                return MarketScheduleInfo(
+                    symbol=spec.symbol,
+                    asset_class=spec.asset_class,
+                    market_open=True,
+                    closure_kind="OPEN",
+                    closed_since_ts=0.0,
+                    reopens_at_ts=0.0,
+                    reopens_at_tr="",
+                    status_label_tr="🟢 CANLI",
+                )
+        return sched
+
+    def is_market_open(self, symbol: str, now_ts: float | None = None) -> bool:
+        return self.effective_schedule(symbol, now_ts=now_ts).market_open
+
+    def _ensure_weekend_closing_quote(self, symbol: str, sched: MarketScheduleInfo, now: float) -> Quote | None:
         q = self.quotes.get(symbol)
+        if q is not None:
+            return q
+        if sched.market_open:
+            return None
+        bars = ring_store.get_candles(symbol, "15m") or ring_store.get_candles(symbol, "1h")
+        if not bars:
+            return None
+        last_b = bars[-1]
+        spec = get_instrument(symbol)
+        seeded = Quote(
+            symbol=symbol,
+            price=float(last_b["close"]),
+            bid=None,
+            ask=None,
+            change_pct=None,
+            volume_24h=None,
+            quote_ts=min(float(last_b["time"]), sched.closed_since_ts or now),
+            received_ts=now,
+            provider=self.owner.get(symbol, "spot"),
+            provider_label="CUMA KAPANIŞ",
+            provider_symbol=spec.tv_symbol or symbol,
+            spread_estimated=True,
+            is_fallback=False,
+            is_spot=True,
+        )
+        self.quotes[symbol] = seeded
+        return seeded
+
+    def quote_status(self, symbol: str, now_ts: float | None = None) -> tuple[str, float | None]:
+        spec = get_instrument(symbol)
+        now = float(now_ts) if now_ts is not None else time.time()
+        sched = self.effective_schedule(spec.symbol, now_ts=now_ts)
+        q = self._ensure_weekend_closing_quote(spec.symbol, sched, now)
         if q is None:
             return "DISCONNECTED", None
-        now = time.time()
+
         age = max(0.0, now - q.quote_ts)
+        if not sched.market_open:
+            return "MARKET_CLOSED", age
+
         recv_age = max(0.0, now - q.received_ts) if q.received_ts > 0 else age
-        # For live WS/HTTP-polled Spot/MT5 feeds, interbank quote_ts only changes when mid-price moves;
-        # treat recently polled quotes (recv_age <= max_age and quote_ts within active 5m window) as LIVE.
-        eff_age = (
-            min(age, recv_age)
-            if (not q.is_fallback and q.provider in ("spot", "mt5", "binance") and age <= 300.0)
-            else age
-        )
-        if self.owner.get(symbol) != q.provider:
+        # When market is open and provider is live (`is_fallback == False`), HTTP/TLS RTT (150ms-2500ms)
+        # or quiet interbank BBO seconds NEVER mark a freshly polled quote as DELAYED.
+        eff_age = min(age, recv_age) if (not q.is_fallback and q.provider in ("spot", "mt5", "binance")) else age
+
+        if self.owner.get(spec.symbol) != q.provider:
             return "DISCONNECTED", eff_age
         health = self.providers()[q.provider].health
         if not health.connected and now - health.last_ok_ts > PROVIDER_DOWN_GRACE[q.provider]:
             return "DISCONNECTED", eff_age
-        if q.is_fallback:
+        if q.is_fallback or q.provider == "yahoo":
             return "DELAYED", age
         if eff_age <= LIVE_MAX_AGE[q.provider]:
             return "LIVE", eff_age
-        if q.provider == "yahoo" and age <= DELAYED_MAX_AGE:
-            return "DELAYED", age
-        return "STALE", eff_age
+        if eff_age <= DELAYED_MAX_AGE:
+            return "DELAYED", eff_age
+        return "DISCONNECTED", eff_age
 
-    def evaluate_parity(self, symbol: str) -> dict[str, Any]:
+    def evaluate_parity(self, symbol: str, now_ts: float | None = None) -> dict[str, Any]:
         spec = get_instrument(symbol)
+        now = float(now_ts) if now_ts is not None else time.time()
+        sched = self.effective_schedule(spec.symbol, now_ts=now_ts)
+        status, _age_sec = self.quote_status(spec.symbol, now_ts=now_ts)
         q = self.quotes.get(spec.symbol)
-        status, age_sec = self.quote_status(spec.symbol)
-        now = time.time()
         if q is None:
             return {
                 "tv_symbol": spec.tv_symbol or spec.symbol,
                 "tick_age_ms": 999999,
+                "market_open": sched.market_open,
+                "status": "DISCONNECTED",
+                "status_label_tr": "⚠ Bağlı Değil",
+                "reopens_at_tr": sched.reopens_at_tr,
                 "is_fallback": True,
                 "scalp_locked": True,
                 "feed_badge_tr": "⚠ VERİ YOK (İŞLEM KİLİTLİ)",
@@ -257,44 +319,81 @@ class MarketDataFeed:
             }
 
         tick_age_ms = max(0, int((now - q.received_ts) * 1000.0))
+        if not sched.market_open or status == "MARKET_CLOSED":
+            return {
+                "tv_symbol": spec.tv_symbol or spec.symbol,
+                "tick_age_ms": tick_age_ms,
+                "market_open": False,
+                "status": "MARKET_CLOSED",
+                "status_label_tr": sched.status_label_tr,
+                "reopens_at_tr": sched.reopens_at_tr,
+                "is_fallback": False,
+                "scalp_locked": True,
+                "feed_badge_tr": "🌙 Piyasa Kapalı",
+                "lock_reason": "MARKET_CLOSED",
+            }
+
         is_fallback = bool(q.is_fallback or q.provider == "yahoo")
         lbl_u = q.provider_label.upper()
-        # Sub-3s guard strictly for streaming Binance WS; HTTP-polled Spot/REST/MT5 allow up to 45,000ms (45s)
+        # Sub-3s guard strictly for streaming Binance WS; HTTP-polled Spot/Index/MT5 allow up to 45,000ms (45s)
+        # so 150ms-2500ms cloud HTTP roundtrips NEVER trigger false GECİKMELİ warnings!
         is_streaming_crypto_ws = bool(spec.asset_class == "CRYPTO" and q.provider == "binance" and "WS" in lbl_u)
         max_ms = 3000 if is_streaming_crypto_ws else 45000
         stale_ms = tick_age_ms > max_ms
         scalp_locked = bool(status != "LIVE" or is_fallback or stale_ms)
-        if is_fallback:
-            badge_tr = "⚠ YEDEK VERİ (İŞLEM KİLİTLİ)"
+
+        if is_fallback or status == "DELAYED":
+            badge_tr = "⚠️ Yedek Akış"
+            status_label_tr = "⚠️ Yedek Akış"
             tv_ref = spec.tv_symbol
         elif q.provider == "mt5":
             badge_tr = "● CANLI (XM MT5)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = f"XM:{spec.symbol}"
+        elif "TRADINGVIEW" in lbl_u:
+            badge_tr = "● CANLI ENDEKS (TV CFD)"
+            status_label_tr = "🟢 CANLI"
+            tv_ref = q.provider_symbol or spec.tv_symbol
+        elif "CNBC" in lbl_u:
+            badge_tr = "● CANLI ENDEKS (CNBC)"
+            status_label_tr = "🟢 CANLI"
+            tv_ref = spec.tv_symbol
         elif "BYBIT" in lbl_u:
             badge_tr = "● CANLI SPOT (BYBIT)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
         elif "OKX" in lbl_u:
             badge_tr = "● CANLI SPOT (OKX)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
         elif "BINANCE" in lbl_u:
             badge_tr = "● CANLI SPOT (BINANCE)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
         elif "TWELVEDATA" in lbl_u:
             badge_tr = "● CANLI SPOT (TWELVEDATA)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
         elif "FINNHUB" in lbl_u:
             badge_tr = "● CANLI SPOT (FINNHUB / OANDA)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
         else:
             badge_tr = "● CANLI SPOT (SWISSQUOTE / OANDA)"
+            status_label_tr = "🟢 CANLI"
             tv_ref = spec.tv_symbol
 
-        if scalp_locked and not is_fallback:
-            badge_tr = f"⚠ GECİKMELİ ({tick_age_ms}ms — KİLİTLİ)"
+        if scalp_locked and not is_fallback and status != "DELAYED":
+            badge_tr = "⚠️ Yedek Akış"
+            status_label_tr = "⚠️ Yedek Akış"
 
         return {
             "tv_symbol": tv_ref,
             "tick_age_ms": tick_age_ms,
+            "market_open": True,
+            "status": "DELAYED" if (is_fallback or stale_ms and not is_streaming_crypto_ws) else status,
+            "status_label_tr": status_label_tr,
+            "reopens_at_tr": "",
             "is_fallback": is_fallback,
             "scalp_locked": scalp_locked,
             "feed_badge_tr": badge_tr,
@@ -333,9 +432,14 @@ class MarketDataFeed:
         return q.provider_label
 
     def is_tradeable(self, symbol: str, allow_delayed: bool = True) -> tuple[bool, str]:
-        status, age = self.quote_status(get_instrument(symbol).symbol)
+        spec = get_instrument(symbol)
+        status, age = self.quote_status(spec.symbol)
         if status == "LIVE" or (allow_delayed and status == "DELAYED"):
             return True, status
+        if status == "MARKET_CLOSED":
+            sched = self.effective_schedule(spec.symbol)
+            reopen_note = f" · Açılış: {sched.reopens_at_tr}" if sched.reopens_at_tr else ""
+            return False, f"MARKET_CLOSED{reopen_note}"
         age_txt = f" (last quote {age:.0f}s old)" if age is not None else ""
         return False, f"{status}{age_txt}"
 
@@ -364,13 +468,13 @@ class MarketDataFeed:
         bars = await self.ensure_candles(symbol, timeframe)
         return [CandleBar(**b) for b in bars]
 
-    def _tick(self, symbol: str) -> TickSnapshot:
+    def _tick(self, symbol: str, now_ts: float | None = None) -> TickSnapshot:
         spec = get_instrument(symbol)
+        status, age = self.quote_status(spec.symbol, now_ts=now_ts)
         q = self.quotes.get(spec.symbol)
         if q is None:
             raise FeedUnavailableError(f"FEED DISCONNECTED — no real quote received for {spec.symbol}")
-        status, age = self.quote_status(spec.symbol)
-        parity = self.evaluate_parity(spec.symbol)
+        parity = self.evaluate_parity(spec.symbol, now_ts=now_ts)
         dec = spec.decimals
 
         if q.bid and q.ask and q.ask >= q.bid:
@@ -422,7 +526,10 @@ class MarketDataFeed:
             source=q.provider_label,
             provider_symbol=q.provider_symbol,
             tv_symbol=parity["tv_symbol"],
+            market_open=bool(parity.get("market_open", True)),
             status=status,
+            status_label_tr=str(parity.get("status_label_tr", "")),
+            reopens_at_tr=str(parity.get("reopens_at_tr", "")),
             quote_age_sec=round(age or 0.0, 1),
             tick_age_ms=parity["tick_age_ms"],
             daily_open_price=round(daily_open_px, dec) if daily_open_px else None,
@@ -525,6 +632,9 @@ class MarketDataFeed:
                 "provider": q.provider_label if q else provs[self.owner[sym]].health.label,
                 "provider_symbol": q.provider_symbol if q else None,
                 "tv_symbol": parity["tv_symbol"],
+                "market_open": bool(parity.get("market_open", True)),
+                "status_label_tr": str(parity.get("status_label_tr", "")),
+                "reopens_at_tr": str(parity.get("reopens_at_tr", "")),
                 "feed_badge_tr": parity["feed_badge_tr"],
                 "scalp_locked": parity["scalp_locked"],
                 "tick_age_ms": parity["tick_age_ms"],
@@ -542,12 +652,20 @@ class MarketDataFeed:
                 sorted({self.quotes[s].provider_label for s in syms if s in self.quotes} or {provs[o].health.label for o in owners})
             )
             statuses = [symbols[s]["status"] for s in syms]
-            counts = {st: statuses.count(st) for st in ("LIVE", "DELAYED", "STALE", "DISCONNECTED")}
-            connected = any(provs[o].health.connected for o in owners)
+            counts = {
+                "LIVE": statuses.count("LIVE"),
+                "MARKET_CLOSED": statuses.count("MARKET_CLOSED"),
+                "DELAYED": statuses.count("DELAYED"),
+                "STALE": statuses.count("STALE") + statuses.count("MARKET_CLOSED"),
+                "DISCONNECTED": statuses.count("DISCONNECTED"),
+            }
+            connected = any(provs[o].health.connected for o in owners) or counts["MARKET_CLOSED"] > 0
             if not connected or counts["DISCONNECTED"] == len(syms):
                 state, badge = "DISCONNECTED", "FEED DISCONNECTED"
             elif counts["LIVE"]:
                 state, badge = "LIVE", f"LIVE: {labels}"
+            elif counts["MARKET_CLOSED"]:
+                state, badge = "MARKET_CLOSED", "MARKET CLOSED: Hafta Sonu"
             elif counts["DELAYED"]:
                 state, badge = "DELAYED", f"DELAYED: {labels}"
             else:

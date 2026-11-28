@@ -272,22 +272,26 @@ export function TopBar({
               {groups.map((g) => (
                 <span
                   key={g.key}
-                  title={`${g.label}: ${g.live} canlı, ${g.delayed} gecikmeli, ${g.stale} kapalı, ${g.disconnected} bağlı değil`}
+                  title={`${g.label}: ${g.live} canlı, ${g.market_closed ?? g.stale} piyasa kapalı, ${g.delayed} yedek akış`}
                   className={`h-7 px-2 rounded border text-[10px] font-mono flex items-center gap-1.5 whitespace-nowrap ${
                     g.state === "LIVE"
                       ? "bg-long/10 border-long/40 text-long"
-                      : g.state === "DELAYED" || g.state === "STALE"
-                        ? "bg-gold/10 border-gold/40 text-gold"
-                        : "bg-short/15 border-short/40 text-short"
+                      : g.state === "MARKET_CLOSED" || g.state === "STALE"
+                        ? "bg-indigo-500/10 border-indigo-400/40 text-indigo-200"
+                        : g.state === "DELAYED"
+                          ? "bg-gold/10 border-gold/40 text-gold"
+                          : "bg-short/15 border-short/40 text-short"
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       g.state === "LIVE"
                         ? "bg-long"
-                        : g.state === "DELAYED" || g.state === "STALE"
-                          ? "bg-gold"
-                          : "bg-short"
+                        : g.state === "MARKET_CLOSED" || g.state === "STALE"
+                          ? "bg-indigo-300"
+                          : g.state === "DELAYED"
+                            ? "bg-gold"
+                            : "bg-short"
                     }`}
                   />
                   <span>{formatFeedBadge(g.badge, locale)}</span>

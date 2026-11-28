@@ -179,6 +179,15 @@ class YahooProvider:
             return False
         prev = meta.get("chartPreviousClose") or meta.get("previousClose")
         change = round((float(price) - float(prev)) / float(prev) * 100.0, 3) if prev else None
+        from app.market.schedule import evaluate_market_schedule
+
+        now_rx = time.time()
+        sched = evaluate_market_schedule(symbol, now_ts=now_rx)
+        clamped_qts = (
+            min(float(qts), sched.closed_since_ts)
+            if (not sched.market_open and sched.closed_since_ts > 0)
+            else float(qts)
+        )
         self.feed.update_quote(
             Quote(
                 symbol=symbol,
@@ -187,10 +196,10 @@ class YahooProvider:
                 ask=None,
                 change_pct=change,
                 volume_24h=float(meta.get("regularMarketVolume") or 0.0),
-                quote_ts=float(qts),
-                received_ts=time.time(),
+                quote_ts=clamped_qts,
+                received_ts=now_rx,
                 provider="yahoo",
-                provider_label="YEDEK VERİ (GECİKMELİ)" if ysym.startswith("^") else "YFINANCE YEDEK",
+                provider_label="YEDEK AKIŞ (YFINANCE)" if ysym.startswith("^") else "YFINANCE YEDEK",
                 provider_symbol=ysym,
                 spread_estimated=True,
                 is_fallback=True,

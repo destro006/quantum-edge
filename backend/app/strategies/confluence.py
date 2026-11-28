@@ -190,14 +190,25 @@ class ConfluenceScorer:
         effective_threshold = self.QUALIFICATION_THRESHOLD + killzone.threshold_delta
         block_reason: str | None = None
         feed_source_u = str(getattr(tick, "source", "") or "").upper()
+        is_market_closed = tick.status == "MARKET_CLOSED" or not getattr(tick, "market_open", True)
         feed_locked = bool(
-            tick.status in ("DELAYED", "DISCONNECTED", "STALE")
-            or "YEDEK" in feed_source_u
-            or "YFINANCE" in feed_source_u
+            not is_market_closed
+            and (
+                tick.status in ("DELAYED", "DISCONNECTED", "STALE")
+                or "YEDEK" in feed_source_u
+                or "YFINANCE" in feed_source_u
+            )
         )
 
         # Unified Veto Propagation & Pillar Penalty Sync (NO Green 91 Risk bar under Fee/Spread/Quarantine/Unverified/Feed-Lock veto)
-        if cost_bd.veto_fee_erosion or cost_to_tp1_pct > 15.0 or analyzer_veto_type == "FEE_EROSION":
+        if is_market_closed:
+            eff_direction = "NEUTRAL"
+            reopen_lbl = getattr(tick, "reopens_at_tr", "") or "Pazar akşamı"
+            block_reason = (
+                f"🌙 {spec.symbol} küresel piyasası şu an hafta sonu tatilinde (Açılış: {reopen_lbl}) — "
+                "Kripto paritelerde 7/24 canlı işlem yapabilir veya Test & Simülasyon alanında strateji deneyebilirsiniz."
+            )
+        elif cost_bd.veto_fee_erosion or cost_to_tp1_pct > 15.0 or analyzer_veto_type == "FEE_EROSION":
             eff_direction = "NEUTRAL"
             rr_component = min(rr_component, 18.0)
             block_reason = (

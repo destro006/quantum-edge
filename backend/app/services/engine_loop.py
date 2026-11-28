@@ -563,7 +563,7 @@ async def background_tick_loop() -> None:
             from app.execution.paper_broker import is_simulated_broker_name
 
             ticks = market_feed.latest_ticks()
-            price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED")}
+            price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED", "MARKET_CLOSED")}
             open_positions = await paper_broker.mark_to_market(price_map)
             pro_live_open = [p for p in open_positions if not is_simulated_broker_name(p.broker)]
             if price_map:

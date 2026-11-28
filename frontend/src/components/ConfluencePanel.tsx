@@ -292,7 +292,13 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
         {sig && (
           <>
             {sig.block_reason && (
-              <div className="p-2 rounded bg-short/10 border border-short/30 text-[11px] text-short flex items-start gap-1.5">
+              <div
+                className={`p-2 rounded border text-[11px] flex items-start gap-1.5 ${
+                  liveTk?.status === "MARKET_CLOSED" || liveTk?.market_open === false
+                    ? "bg-indigo-500/12 border-indigo-400/45 text-indigo-200"
+                    : "bg-short/10 border-short/30 text-short"
+                }`}
+              >
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{sig.block_reason}</span>
               </div>

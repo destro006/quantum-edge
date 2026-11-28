@@ -884,12 +884,20 @@ async def place_order(
         spec = get_instrument(req.symbol)
         tick = await market_feed.get_latest_tick(spec.symbol)
         tradeable, reason = market_feed.is_tradeable(spec.symbol)
-        if not tradeable:
-            msg = (
-                f"{spec.symbol} veri akışı {reason} — gerçek canlı fiyat gelene kadar emirler engellendi."
-                if loc == "tr"
-                else f"{spec.symbol} feed is {reason} — orders are blocked until a real live quote arrives."
-            )
+        if not tradeable and scope.upper() != "TEST":
+            if tick.status == "MARKET_CLOSED" or not getattr(tick, "market_open", True):
+                reopen_lbl = getattr(tick, "reopens_at_tr", "") or "Pazar akşamı"
+                msg = (
+                    f"🌙 Küresel Altın/Forex piyasası şu an hafta sonu tatilinde "
+                    f"(Son Kapanış: {tick.price:.{spec.decimals}f} · Açılış: {reopen_lbl}). "
+                    "Kripto paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test & Simülasyon alanında strateji testi çalıştırabilirsiniz."
+                )
+            else:
+                msg = (
+                    f"{spec.symbol} veri akışı {reason} — gerçek canlı fiyat gelene kadar emirler engellendi."
+                    if loc == "tr"
+                    else f"{spec.symbol} feed is {reason} — orders are blocked until a real live quote arrives."
+                )
             raise ValueError(msg)
 
         sc_u = scope.upper()

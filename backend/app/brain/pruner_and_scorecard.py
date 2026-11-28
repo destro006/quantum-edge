@@ -43,11 +43,10 @@ def is_symbol_feed_locked(symbol: str) -> bool:
     """
     Structural live-feed lock check used for focus-slot allocation (monkeypatchable in tests).
 
-    Locked  <=> a quote exists AND it is a delayed/fallback feed: `quote.is_fallback`, Yahoo-delayed provider,
-               or `market_feed.quote_status() == "DELAYED"` (same definition as FeedParityGuard `is_fallback`).
-    No quote yet (cold start / unit tests) => NOT locked (we never lock on missing evidence).
-    Transient STALE / DISCONNECTED / weekend-closed states are deliberately NOT treated as a lock so that
-    live-spot pairs (XAUUSD) never flip out of Focus because the market is temporarily closed.
+    Locked  <=> market is OPEN AND a quote exists AND it is a delayed/fallback feed (`quote.is_fallback`,
+               Yahoo-delayed provider, or `market_feed.quote_status() == "DELAYED"`).
+    No quote yet (cold start / unit tests) OR weekend / rollover `MARKET_CLOSED` => NOT locked, so
+    live-spot pairs (`XAUUSD`, FX, Indices) NEVER lose their Focus Pair eligibility over the weekend.
     """
     try:
         from app.market.feed import market_feed
@@ -56,6 +55,9 @@ def is_symbol_feed_locked(symbol: str) -> bool:
     try:
         q = market_feed.quotes.get(symbol)
         if q is None:
+            return False
+        sched = market_feed.effective_schedule(symbol)
+        if not sched.market_open:
             return False
         if bool(getattr(q, "is_fallback", False)) or str(getattr(q, "provider", "")) == "yahoo":
             return True

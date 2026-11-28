@@ -15,7 +15,7 @@ export type AlphaPreset = "SNIPER" | "BALANCED" | "ACTIVE" | "CUSTOM";
 export type TimeframeScope = "SCALP" | "INTRADAY" | "SWING";
 export type SignalStyle = "SCALP" | "INTRADAY" | "SWING";
 export type TradingStyle = "ALL" | SignalStyle;
-export type FeedState = "LIVE" | "DELAYED" | "STALE" | "DISCONNECTED";
+export type FeedState = "LIVE" | "MARKET_CLOSED" | "DELAYED" | "STALE" | "DISCONNECTED";
 export type TrendRegime = "STRONG_TREND" | "MODERATE_TREND" | "RANGING_CHOP";
 
 export interface TickSnapshot {
@@ -34,7 +34,10 @@ export interface TickSnapshot {
   source?: string;
   provider_symbol?: string;
   tv_symbol?: string;
+  market_open?: boolean;
   status?: FeedState;
+  status_label_tr?: string;
+  reopens_at_tr?: string;
   quote_age_sec?: number;
   tick_age_ms?: number;
   daily_open_price?: number | null;
@@ -49,6 +52,9 @@ export interface FeedSymbolStatus {
   provider: string;
   provider_symbol?: string | null;
   tv_symbol?: string | null;
+  market_open?: boolean;
+  status_label_tr?: string;
+  reopens_at_tr?: string;
   feed_badge_tr?: string | null;
   scalp_locked?: boolean;
   tick_age_ms?: number | null;
@@ -65,6 +71,7 @@ export interface FeedGroupStatus {
   badge: string;
   total: number;
   live: number;
+  market_closed?: number;
   delayed: number;
   stale: number;
   disconnected: number;
