@@ -751,7 +751,27 @@ export interface SimDataMode {
   note: string;
 }
 
+export interface SimExitPhysics {
+  tp1_trigger_r: number;
+  tp1_partial_pct: number;
+  mr_tp1_partial_pct?: number;
+  be_lock_r: number;
+  runner_pct: number;
+  atr_trail_mult: number;
+  stagnation_bars: number;
+  ev_min_r: number;
+}
+
 export interface SimStateResponse {
+  version?: string;
+  brain_version?: number;
+  engine_arch?: string;
+  pool_size?: number;
+  active_pairs_count?: number;
+  tp1_trigger_r?: number;
+  atr_trail_mult?: number;
+  ev_min_r?: number;
+  exit_physics?: SimExitPhysics;
   server_ts_ms: number;
   trial: TrialStatusView;
   books: Record<SimBookName, SimBookSummary>;
@@ -1027,7 +1047,15 @@ export interface WalkForwardSummary {
 }
 
 export interface BrainStateResponse {
+  version?: string;
   brain_version: number;
+  engine_arch?: string;
+  pool_size?: number;
+  active_pairs_count?: number;
+  tp1_trigger_r?: number;
+  atr_trail_mult?: number;
+  ev_min_r?: number;
+  exit_physics?: SimExitPhysics;
   active_champion_id: string;
   cumulative_profit_gain: number;
   total_lessons: number;
@@ -1298,6 +1326,15 @@ export interface SignalSimLesson {
 }
 
 export interface SignalSimulatorReport {
+  version?: string;
+  brain_version?: number;
+  engine_arch?: string;
+  pool_size?: number;
+  active_pairs_count?: number;
+  tp1_trigger_r?: number;
+  atr_trail_mult?: number;
+  ev_min_r?: number;
+  exit_physics?: SimExitPhysics;
   updated_at: string;
   virtual_equity: {
     starting_equity: number;

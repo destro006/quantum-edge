@@ -118,7 +118,7 @@ export function AIAutopilotMasterButton({
       title={
         isOn
           ? `🤖 AI Otopilot AKTİF (${openCnt}/${maxPos} açık · Günlük ${pnlStr}) — Ayarlar için tıklayın`
-          : "🤖 AI Otopilot: Kurumsal Beyin v8 ile tam otonom işlem & sağ kontrol panelini aç"
+          : "🤖 AI Otopilot: Kurumsal Beyin v9 (Meta-Label + EV ≥ +0.18R) ile tam otonom işlem & sağ kontrol panelini aç"
       }
       data-symbol={symbol}
       data-tf={timeframe}
@@ -239,7 +239,7 @@ export function AIAutopilotDock({
     if (res.status === "NEEDS_BROKER") {
       setNeedsBrokerBanner(res.prompt_tr || "🔌 Gerçek borsa bağlantısı gerekli.");
     } else {
-      onToast?.("🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin v8 devrede!", "ok");
+      onToast?.("🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin v9 (Meta-Label) devrede!", "ok");
     }
   };
 
@@ -267,7 +267,7 @@ export function AIAutopilotDock({
         className="flex-1 p-4 flex items-center justify-center text-xs text-muted gap-2"
       >
         <Activity className="w-4 h-4 animate-spin text-[#38BDF8]" />
-        <span>Kurumsal Beyin v8 Otopilot yükleniyor...</span>
+        <span>Kurumsal Beyin v9 Otopilot yükleniyor...</span>
       </div>
     );
   }
@@ -465,7 +465,7 @@ export function AIAutopilotDock({
           }`}
         >
           {isOn ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          <span>{isOn ? "⏸️ AI Otopilotu Durdur" : "🚀 AI Otopilotu Başlat (Beyin v8)"}</span>
+          <span>{isOn ? "⏸️ AI Otopilotu Durdur" : "🚀 AI Otopilotu Başlat (Beyin v9)"}</span>
         </button>
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -507,7 +507,7 @@ export function AIAutopilotDock({
         >
           <span className="inline-flex items-center gap-1.5">
             <Brain className="w-3.5 h-3.5 text-emerald-400" />
-            <span>1. Beyin v8 Zekâ &amp; Sinyal Eşikleri</span>
+            <span>1. Beyin v9 (Meta-Label) &amp; EV Eşikleri</span>
           </span>
           {openSec.intel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
@@ -518,8 +518,8 @@ export function AIAutopilotDock({
               {(
                 [
                   ["CONSERVATIVE", "🛡️ Muhafazakâr (72p)"],
-                  ["BALANCED", "⚖️ Dengeli (Beyin v8)"],
-                  ["ACTIVE", "⚡ Aktif (54p)"],
+                  ["BALANCED", "⚖️ Dengeli (Beyin v9)"],
+                  ["ACTIVE", "⚡ Aktif (58p)"],
                   ["CUSTOM", "🎛️ Özel Ayar"],
                 ] as [AutopilotPreset, string][]
               ).map(([pKey, pLabel]) => (
@@ -888,7 +888,7 @@ export function AIAutopilotDock({
         {openSec.exits && (
           <div className="p-2.5 space-y-2">
             <label className="flex items-center justify-between text-[11px] text-ink cursor-pointer">
-              <span>🛡️ +0.55R Yarı-Risk Stop Daraltma (-0.45R)</span>
+              <span>🛡️ Erken Daraltma Kapalı (+1.40R Öncesi %0 Choke)</span>
               <input
                 type="checkbox"
                 checked={cfg.half_risk_at_055r}
@@ -896,7 +896,7 @@ export function AIAutopilotDock({
               />
             </label>
             <label className="flex items-center justify-between text-[11px] text-ink cursor-pointer">
-              <span>✅ +0.85R / TP1 Kısmi Kâr (%{cfg.tp1_close_pct}) + Başabaş</span>
+              <span>✅ +1.40R TP1 Kısmi Kâr (%{cfg.tp1_close_pct}) + +0.20R Kilit</span>
               <input
                 type="checkbox"
                 checked={cfg.breakeven_and_tp1_at_085r}
@@ -904,7 +904,7 @@ export function AIAutopilotDock({
               />
             </label>
             <label className="flex items-center justify-between text-[11px] text-ink cursor-pointer">
-              <span>📈 Chandelier ATR İz Süren Stop ({cfg.atr_mult}x)</span>
+              <span>📈 Chandelier ATR Runner Stop ({cfg.atr_mult}x)</span>
               <input
                 type="checkbox"
                 checked={cfg.chandelier_atr_trail}
@@ -965,8 +965,7 @@ export function AIAutopilotDock({
         <div className="max-h-48 overflow-y-auto divide-y divide-[#151D2B] text-[10.5px]">
           {!state?.decision_feed || state.decision_feed.length === 0 ? (
             <div className="p-3 text-center text-muted">
-              Otopilot başlatıldığında Beyin v8 giriş, kısmi kâr al, başabaş kilidi ve eleme kararları anlık burada
-              akar.
+              Otopilot başlatıldığında Beyin v9 (Meta-Label + EV ≥ +0.18R) giriş, %30 TP1 (+0.20R kilit), 2.8x ATR Runner ve eleme kararları anlık burada akar.
             </div>
           ) : (
             state.decision_feed.map((d) => (

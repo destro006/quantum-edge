@@ -1400,6 +1400,14 @@ class BrainStorage:
         }
 
     # ------------------------------------------------------------------ Brain State (monotonic version)
+    @staticmethod
+    def _parse_brain_version_int(val: Any, fallback: int = 1) -> int:
+        if isinstance(val, (int, float)) and math.isfinite(float(val)):
+            return max(1, int(val))
+        s = str(val or "").strip().lower().lstrip("v")
+        digits = "".join(ch for ch in s if ch.isdigit())
+        return max(1, int(digits)) if digits else fallback
+
     async def load_brain_state(self) -> dict[str, Any] | None:
         if self._pool is not None:
             async with self._pool.acquire() as conn:
@@ -1407,7 +1415,9 @@ class BrainStorage:
                 if not row:
                     return None
                 payload = json.loads(row["payload_json"])
-                payload["brain_version"] = max(1, int(row["brain_version"]))
+                row_ver = self._parse_brain_version_int(row["brain_version"], 1)
+                pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
+                payload["brain_version"] = max(1, row_ver, pay_ver)
                 self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
                 payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
                 payload["total_lessons"] = int(row["total_lessons"])
@@ -1423,7 +1433,9 @@ class BrainStorage:
             if not row:
                 return None
             payload = json.loads(row["payload_json"])
-            payload["brain_version"] = max(1, int(row["brain_version"]))
+            row_ver = self._parse_brain_version_int(row["brain_version"], 1)
+            pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
+            payload["brain_version"] = max(1, row_ver, pay_ver)
             self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
             payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
             payload["total_lessons"] = int(row["total_lessons"])

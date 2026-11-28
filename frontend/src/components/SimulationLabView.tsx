@@ -1152,7 +1152,7 @@ export function SimulationLabView() {
                 🧬 Kapanan 72S &amp; Simülasyon İşlemleri (Canlı AI Öz-Eğitim Kayıtları)
               </h2>
               <p className="text-[11px] text-muted">
-                Kapanan her 72S otonom ve manuel test işlemi 13 özellikli giriş vektörüyle doğrudan Kurumsal Beyin v8&apos;e işlenir.
+                Kapanan her 72S otonom ve manuel test işlemi 20 Qlib faktörlü Triple-Barrier giriş vektörüyle doğrudan Kurumsal Beyin {simState.version ?? "v9"}&apos;a işlenir.
               </p>
             </div>
             <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/45 text-[10.5px] font-mono text-emerald-300">

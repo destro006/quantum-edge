@@ -37,11 +37,11 @@ from app.models import GuardrailsConfig, ManualOrderRequest, TradePosition
 logger = logging.getLogger("quantum_edge.paper_broker")
 
 # ---------------------------------------------------------------------------
-# Live exit management parity with Walk-Forward validator (TP1 scale-out, BE+fees, Chandelier)
+# Live exit management parity with Quant v9 Triple-Barrier (30% TP1 @ +1.40R -> +0.20R BE, 70% 2.8x ATR Runner)
 # ---------------------------------------------------------------------------
-TP1_PARTIAL_FRACTION = 0.35  # close 35% of the ORIGINAL quantity at TP1
-BE_LOCK_R = 0.25  # stop -> entry ± 0.25R (covers roundtrip fees + spread)
-CHANDELIER_ATR_MULT = 2.2  # runner trails best_price by 2.2 × ATR (monotonic)
+TP1_PARTIAL_FRACTION = 0.30  # close 30% of the ORIGINAL quantity at +1.40R / TP1
+BE_LOCK_R = 0.20  # stop -> entry ± 0.20R (covers roundtrip fees + spread)
+CHANDELIER_ATR_MULT = 2.8  # runner trails best_price by 2.8 × ATR (monotonic)
 _ATR_TIMEFRAMES = ("15m", "5m", "1h")
 _bg_tasks: set[asyncio.Task[Any]] = set()
 
@@ -52,10 +52,16 @@ def tp1_touched(direction: str, price: float, tp1: float) -> bool:
     return price >= tp1 if direction == "BUY" else price <= tp1
 
 
-def breakeven_lock_price(direction: str, entry: float, initial_stop: float, decimals: int = 8) -> float:
-    """Fee-plus breakeven: entry + 0.25R (BUY) / entry − 0.25R (SELL), R = |entry − original stop|."""
+def breakeven_lock_price(
+    direction: str,
+    entry: float,
+    initial_stop: float,
+    decimals: int = 8,
+    be_lock_r: float = BE_LOCK_R,
+) -> float:
+    """Fee-plus breakeven: entry + 0.20R (BUY) / entry − 0.20R (SELL), R = |entry − original stop|."""
     risk = abs(float(entry) - float(initial_stop))
-    px = entry + BE_LOCK_R * risk if direction == "BUY" else entry - BE_LOCK_R * risk
+    px = entry + float(be_lock_r) * risk if direction == "BUY" else entry - float(be_lock_r) * risk
     return round(px, decimals)
 
 
@@ -72,14 +78,15 @@ def chandelier_stop(
     best_price: float,
     atr_val: float | None,
     decimals: int = 8,
+    atr_mult: float = CHANDELIER_ATR_MULT,
 ) -> float:
-    """BUY: max(stop, best − 2.2·ATR) · SELL: min(stop, best + 2.2·ATR). No ATR -> keep stop."""
+    """BUY: max(stop, best − 2.8·ATR) · SELL: min(stop, best + 2.8·ATR). No ATR -> keep stop."""
     if atr_val is None or not math.isfinite(float(atr_val)) or float(atr_val) <= 0:
         return float(current_stop)
     if direction == "BUY":
-        cand = float(best_price) - CHANDELIER_ATR_MULT * float(atr_val)
+        cand = float(best_price) - float(atr_mult) * float(atr_val)
     else:
-        cand = float(best_price) + CHANDELIER_ATR_MULT * float(atr_val)
+        cand = float(best_price) + float(atr_mult) * float(atr_val)
     return round(ratchet_stop(direction, current_stop, cand), decimals)
 
 

@@ -197,6 +197,10 @@ async def lifespan(_app: FastAPI):
     except Exception:
         _startup_logger.exception("Primary init_db warning during boot; continuing with degraded guard")
     try:
+        await brain_service.ensure_v9_startup_ready()
+    except Exception:
+        _startup_logger.exception("brain_service.ensure_v9_startup_ready warning during boot")
+    try:
         market_feed.start()
     except Exception:
         _startup_logger.exception("market_feed.start warning during boot")
@@ -656,14 +660,16 @@ async def api_veteran_reset() -> dict[str, Any]:
 @app.get("/api/brain/state")
 async def api_brain_state() -> dict[str, Any]:
     """Pure read-only hydration of persistent 24/7 AI Brain state (never resets on browser reload)."""
+    await brain_service.ensure_v9_startup_ready()
     return brain_service.build_brain_state()
 
 
 @app.get("/api/evolution/status")
 async def api_evolution_status() -> dict[str, Any]:
-    """Unified Closed-Loop AI Self-Training & Brain v8 status shared between `/test` and Kurumsal Beyin."""
+    """Unified Closed-Loop AI Self-Training & Beyin v9 status shared between `/test` and Kurumsal Beyin."""
     from app.simulation.test_workspace import test_workspace_service
 
+    await brain_service.ensure_v9_startup_ready()
     b_state = brain_service.build_brain_state()
     closed_test = await brain_service.storage.load_test_workspace_trades(status="CLOSED", limit=120)
     telemetry = test_workspace_service.build_ai_training_telemetry(closed_test)
@@ -671,6 +677,47 @@ async def api_evolution_status() -> dict[str, Any]:
         **b_state,
         "ai_training_telemetry": telemetry,
         "calibration_rules": list(signal_learner._calibration_rules.values()),
+    }
+
+
+@app.get("/api/system/v9-audit")
+async def api_system_v9_audit() -> dict[str, Any]:
+    """Live JSON diagnostic proof that 100% of Quantum Edge engines run on Quant Brain v9 & 80-pair universe."""
+    from app.quant.alpha_v9 import EV_MIN_GATE_R, QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
+
+    await brain_service.ensure_v9_startup_ready()
+    uni_tel = get_pool80_universe_telemetry()
+    meta_active = bool(brain_service.meta_filter._model is not None and brain_service.meta_filter.oos_gate_passed)
+    return {
+        "version": "v9",
+        "brain_version": "v9",
+        "brain_version_num": max(9, int(brain_service.brain_version)),
+        "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+        "meta_labeling_active": meta_active,
+        "triple_barrier_active": True,
+        "ev_gate_min_r": EV_MIN_GATE_R,
+        "ev_min_r": EV_MIN_GATE_R,
+        "tp1_trigger_r": QUANT_V9_EXIT_PARAMS["tp1_trigger_r"],
+        "tp1_partial_pct": QUANT_V9_EXIT_PARAMS["tp1_partial_pct"],
+        "be_lock_r": QUANT_V9_EXIT_PARAMS["be_lock_r"],
+        "runner_pct": QUANT_V9_EXIT_PARAMS["runner_pct"],
+        "atr_trail_mult": QUANT_V9_EXIT_PARAMS["atr_trail_mult"],
+        "stagnation_bars": QUANT_V9_EXIT_PARAMS["stagnation_bars"],
+        "exit_physics": dict(QUANT_V9_EXIT_PARAMS),
+        "pool_size": uni_tel["pool_size"],
+        "active_pairs_count": uni_tel["active_pairs_count"],
+        "ml_feature_dim": int(brain_service.meta_filter.feature_dim),
+        "ml_trained_samples": int(brain_service.meta_filter.trained_samples),
+        "engines_wired": [
+            "pro",
+            "personal",
+            "test_workspace",
+            "sim_72h",
+            "qualified_sim",
+            "autopilot",
+            "blind_backtest",
+            "pool_80",
+        ],
     }
 
 

@@ -656,8 +656,8 @@ export function EnginesView() {
           </h1>
           <p className="text-xs text-muted">
             {isTr
-              ? "17 parite × 3 stil (Scalp 5D · Gün İçi 15D · Swing 4S) gerçek zamanlı WebSocket akışı ve vektörel ML onayı."
-              : "17 pairs × 3 styles (Scalp 5m · Intraday 15m · Swing 4H) with real-time WebSocket delta streaming."}
+              ? "80-parite çoklu borsa havuzu + 17 çekirdek akış × 3 stil (Scalp 5D · Gün İçi 15D · Swing 4S) Quant v9 Meta-Labeling onayı."
+              : "80-pair multi-exchange universe + 17 core streams × 3 styles (Scalp 5m · Intraday 15m · Swing 4H) with Quant v9 Meta-Labeling."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

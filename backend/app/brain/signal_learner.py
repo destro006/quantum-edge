@@ -49,13 +49,17 @@ VIRTUAL_STARTING_EQUITY = 100.0
 SIM_RISK_PCT = 1.00
 SIM_MAX_LEVERAGE = 5
 REENTRY_COOLDOWN_SEC = 900.0
-TP1_FRACTION = 0.35
-TP2_FRACTION = 0.35
+TP1_FRACTION = 0.30
+TP2_FRACTION = 0.0
+TP1_TRIGGER_R = 1.40
+BE_LOCK_R = 0.20
+RUNNER_TRAIL_ATR = 2.8
+STAGNATION_BARS = 16
 CALIB_MIN_TRADES = 5
 AI_REVIEW_EVERY_N = 5
-MFE_SOFT_TRIGGER_R = 0.55
-MFE_SOFT_STOP_R = 0.35
-MFE_LOCK_TRIGGER_R = 0.85
+MFE_SOFT_TRIGGER_R = 1.40
+MFE_SOFT_STOP_R = 0.20
+MFE_LOCK_TRIGGER_R = 1.40
 MFE_LOCK_BE_R = 0.20
 
 STYLE_LABELS_TR: dict[str, str] = {
@@ -214,12 +218,16 @@ def capture_entry_snapshot(
                 "utc_hour": datetime.now(timezone.utc).hour,
             }
 
+    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
     pillars = signal.pillars if signal is not None else None
     eff_conf = int(signal.confidence) if signal is not None else (int(confidence) if confidence is not None else 75)
+    qlib_extra = {k: float(feats[k]) for k in QUANT_V9_FEATURE_NAMES if k in feats and isinstance(feats[k], (int, float))}
     snap: dict[str, Any] = {
         "symbol": spec.symbol,
         "style": str(feats.get("style") or eff_style),
         "active_regime": str(regime_val or "LOW_VOL"),
+        "quant_regime": str(feats.get("quant_regime") or getattr(signal, "quant_regime", "TREND_EXPANSION") or "TREND_EXPANSION"),
         "atr_ratio": float(feats.get("atr_ratio", 1.0)),
         "adx": float(feats.get("adx", 22.0)),
         "chop": float(feats.get("chop", 48.0)),
@@ -231,6 +239,7 @@ def capture_entry_snapshot(
         "news_sentiment": float(feats.get("news_sentiment", ai_sentiment)),
         "utc_hour": int(feats.get("utc_hour", datetime.now(timezone.utc).hour)),
         "htf_alignment": float(feats.get("htf_alignment", 1.0)),
+        **qlib_extra,
         "signal_id": str(signal.id if signal is not None else (signal_id or "")),
         "engine_key": str(signal.engine_key if signal is not None else (engine_key or spec.engine_key)),
         "pattern_name": str(signal.pattern_name if signal is not None else (pattern_name or "MANUAL_SETUP")),
@@ -249,6 +258,8 @@ def unpack_entry_snapshot(
     fallback_style: str = "INTRADAY",
     fallback_regime: str = "LOW_VOL",
 ) -> dict[str, Any]:
+    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
     data: dict[str, Any] = {}
     if isinstance(raw_snapshot, dict):
         data = dict(raw_snapshot)
@@ -259,10 +270,12 @@ def unpack_entry_snapshot(
                 data = parsed
         except Exception:
             data = {}
+    qlib_out = {k: float(data[k]) for k in QUANT_V9_FEATURE_NAMES if k in data and isinstance(data[k], (int, float))}
     return {
         "symbol": str(data.get("symbol") or fallback_symbol),
         "style": str(data.get("style") or fallback_style),
         "regime": str(data.get("active_regime") or data.get("regime") or fallback_regime),
+        "quant_regime": str(data.get("quant_regime") or "TREND_EXPANSION"),
         "atr_ratio": float(data.get("atr_ratio", 1.0)),
         "adx": float(data.get("adx", 22.0)),
         "chop": float(data.get("chop", 48.0)),
@@ -274,6 +287,7 @@ def unpack_entry_snapshot(
         "news_sentiment": float(data.get("news_sentiment", 0.0)),
         "utc_hour": int(data.get("utc_hour", datetime.now(timezone.utc).hour)),
         "htf_alignment": float(data.get("htf_alignment", 1.0)),
+        **qlib_out,
         "signal_id": str(data.get("signal_id") or ""),
         "engine_key": str(data.get("engine_key") or ""),
         "pattern_name": str(data.get("pattern_name") or ""),
@@ -834,6 +848,33 @@ class SignalSelfLearningEngine:
             eff_atr = atr_live if (atr_live and atr_live > 0) else raw_risk_px
 
             utc_hour = datetime.fromtimestamp(now, tz=timezone.utc).hour
+            from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+
+            bars_q9 = (
+                ring_store.get_candles(spec.symbol, sig.timeframe or "15m")
+                or ring_store.get_candles(spec.symbol, "15m")
+                or ring_store.get_candles(spec.symbol, "5m")
+                or []
+            )
+            q9_eval = evaluate_quant_v9_entry(
+                spec=spec,
+                live_price=live_px,
+                spread_pips=float(getattr(tick, "spread_pips", 0.5) or 0.5),
+                bars=bars_q9,
+                base_signal=sig,
+                style=style,
+                base_stake_usd=25.0,
+                max_stake_usd=50.0,
+                min_confluence_score=58.0,
+                min_ml_win_prob=50.0,
+                min_net_rr=1.55 if style == "SCALP" else 1.75,
+                min_ev_r=EV_MIN_GATE_R,
+                utc_hour=utc_hour,
+                allow_cold_bars_signal=True,
+            )
+            if not q9_eval.get("approved") and not is_obs_calib:
+                return None
+
             cost_bd = real_cost_model.evaluate_trade_cost(
                 spec=spec,
                 entry_price=live_px,
@@ -849,16 +890,26 @@ class SignalSelfLearningEngine:
             else:
                 fill_entry = round(max(spec.pip_size, live_px - entry_slip_px), spec.decimals)
 
+            # Enforce Quant v9 Asymmetric Triple-Barrier Geometry (TP1 >= 1.40R, Runner TP2/TP3 >= 3.2R-3.5R)
             sl_px, tp1_px, tp2_px, tp3_px = _enforce_fill_geometry(
                 spec, sig.direction, fill_entry, sig.stop_loss, sig.tp1, sig.tp2, sig.tp3
             )
             risk_px = max(abs(fill_entry - sl_px), spec.pip_size * 2.0, 1e-9)
+            d_sign = 1.0 if sig.direction == "BUY" else -1.0
+            if abs(tp1_px - fill_entry) < 1.40 * risk_px:
+                tp1_px = round(max(spec.pip_size, fill_entry + d_sign * (1.45 * risk_px)), spec.decimals)
+            if abs(tp2_px - fill_entry) < 2.80 * risk_px:
+                tp2_px = round(max(spec.pip_size, fill_entry + d_sign * (3.20 * risk_px)), spec.decimals)
+            if abs(tp3_px - fill_entry) < 3.40 * risk_px:
+                tp3_px = round(max(spec.pip_size, fill_entry + d_sign * (3.50 * risk_px)), spec.decimals)
 
+            kelly_m = float(q9_eval.get("kelly_mult") or 1.0) if q9_eval.get("approved") else 0.85
+            eff_risk_pct = round(max(0.60, min(1.40, SIM_RISK_PCT * kelly_m)), 3)
             equity = self.current_virtual_equity()
             qty = calculate_position_size(
                 symbol=spec.symbol,
                 equity=equity,
-                risk_pct=SIM_RISK_PCT,
+                risk_pct=eff_risk_pct,
                 entry_price=fill_entry,
                 stop_loss=sl_px,
             )
@@ -882,14 +933,18 @@ class SignalSelfLearningEngine:
             risk_usd = max(abs(compute_pnl_raw(spec.symbol, sig.direction, qty, fill_entry, sl_px)), 0.10)
             entry_cost_usd = abs(compute_pnl_raw(spec.symbol, sig.direction, qty, live_px, fill_entry))
 
+            merged_live_feats = dict(q9_eval.get("features") or {})
+            if isinstance(live_features, dict):
+                merged_live_feats.update(live_features)
+
             snap_dict, snap_json = capture_entry_snapshot(
                 symbol=spec.symbol,
                 style=style,
                 direction=sig.direction,
                 signal=sig,
                 tick=tick,
-                live_features=live_features,
-                ai_sentiment=float((live_features or {}).get("news_sentiment", 0.0)),
+                live_features=merged_live_feats if merged_live_feats else live_features,
+                ai_sentiment=float((merged_live_feats or {}).get("news_sentiment", 0.0)),
                 active_regime=sig.active_regime,
             )
 
@@ -1014,65 +1069,60 @@ class SignalSelfLearningEngine:
                 init_qty = max(float(tr.get("initial_quantity") or tr["quantity"]), 1e-9)
                 risk_usd = max(float(tr.get("risk_usd") or 0.0), abs(compute_pnl_raw(sym, direction, init_qty, entry, init_sl)), 1e-6)
 
+                from app.quant.alpha_v9 import manage_quant_v9_open_position
+
+                snap_meta = unpack_entry_snapshot(
+                    tr.get("entry_snapshot_json"),
+                    fallback_symbol=sym,
+                    fallback_style=str(tr.get("style") or "INTRADAY"),
+                    fallback_regime=str(tr.get("regime") or "LOW_VOL"),
+                )
+                q_reg = str(snap_meta.get("quant_regime") or "TREND_EXPANSION")
+                er_val = float(snap_meta.get("kaufman_er_20", 0.35) or 0.35)
+                tf_sec = 300.0 if str(tr.get("timeframe") or "15m") == "5m" else (14400.0 if str(tr.get("timeframe")) == "4h" else 900.0)
+                hold_bars = max(0.0, (now - float(tr.get("opened_ts") or now)) / tf_sec)
+                live_atr = resolve_live_atr(sym) or float(tr.get("atr_val") or (risk_px / 1.35))
+                tr["atr_val"] = float(live_atr)
                 tr["current_price"] = px
-                tr["best_price"] = update_best_price(direction, float(tr.get("best_price") or entry), px)
-                cur_r = d * (px - entry) / risk_px
-                tr["mfe_r"] = round(max(float(tr.get("mfe_r") or 0.0), max(0.0, cur_r)), 4)
-                tr["mae_r"] = round(max(float(tr.get("mae_r") or 0.0), max(0.0, -cur_r)), 4)
 
-                # 1. Stop check (prior to target checks on adverse tick)
-                hit_sl = (is_buy and px <= float(tr["stop_loss"])) or (not is_buy and px >= float(tr["stop_loss"]))
-                if hit_sl:
-                    if tr.get("trailing_active"):
-                        reason = "TRAILING_STOP"
-                    elif tr.get("breakeven_armed"):
-                        reason = "BREAKEVEN_STOP"
-                    else:
-                        reason = "STOP_LOSS"
-                    self._finalize_close_in_memory(tr, spec, px, reason, now, risk_usd)
-                    self._open_by_key.pop(key, None)
-                    closed_now.append(tr)
-                    continue
+                step_out = manage_quant_v9_open_position(
+                    direction=direction,
+                    entry_price=entry,
+                    current_price=px,
+                    initial_stop_loss=init_sl,
+                    current_stop_loss=float(tr["stop_loss"]),
+                    tp1_price=float(tr["tp1"]),
+                    tp2_price=float(tr["tp2"]),
+                    tp3_price=float(tr["tp3"]),
+                    best_price=float(tr.get("best_price") or entry),
+                    mfe_r=float(tr.get("mfe_r") or 0.0),
+                    mae_r=float(tr.get("mae_r") or 0.0),
+                    tp1_hit=bool(tr.get("tp1_hit")),
+                    tp2_hit=bool(tr.get("tp2_hit")),
+                    breakeven_armed=bool(tr.get("breakeven_armed")),
+                    trailing_active=bool(tr.get("trailing_active")),
+                    atr_val=float(live_atr),
+                    decimals=spec.decimals,
+                    pip_size=spec.pip_size,
+                    quant_regime=q_reg,
+                    hold_bars=hold_bars,
+                    kaufman_er=er_val,
+                )
 
-                stage_changed = False
+                tr["best_price"] = step_out["best_price"]
+                tr["mfe_r"] = step_out["mfe_r"]
+                tr["mae_r"] = step_out["mae_r"]
+                tr["stop_loss"] = step_out["stop_loss"]
+                tr["tp1_hit"] = step_out["tp1_hit"]
+                tr["tp2_hit"] = step_out["tp2_hit"]
+                tr["breakeven_armed"] = step_out["breakeven_armed"]
+                tr["trailing_active"] = step_out["trailing_active"]
+                stage_changed = bool(step_out["stage_changed"])
 
-                # 1b. Adaptive +0.55R / +0.85R MFE Giveback Protection (before TP1)
-                if (not tr.get("tp1_hit")) and (not tr.get("trailing_active")):
-                    soft_trig, lock_trig, lock_be_r = self.get_mfe_lock_thresholds(spec.asset_class)
-                    peak_mfe = float(tr.get("mfe_r") or 0.0)
-                    if peak_mfe >= lock_trig:
-                        be_cand = round(
-                            (entry + lock_be_r * risk_px) if is_buy else (entry - lock_be_r * risk_px),
-                            spec.decimals,
-                        )
-                        safe_be = (
-                            min(be_cand, round(px - spec.pip_size, spec.decimals))
-                            if is_buy
-                            else max(be_cand, round(px + spec.pip_size, spec.decimals))
-                        )
-                        new_sl = round(ratchet_stop(direction, float(tr["stop_loss"]), safe_be), spec.decimals)
-                        if abs(new_sl - float(tr["stop_loss"])) > 1e-12:
-                            tr["stop_loss"] = new_sl
-                            tr["breakeven_armed"] = True
-                            stage_changed = True
-                    elif peak_mfe >= soft_trig:
-                        soft_cand = round(
-                            (entry - MFE_SOFT_STOP_R * risk_px) if is_buy else (entry + MFE_SOFT_STOP_R * risk_px),
-                            spec.decimals,
-                        )
-                        safe_soft = (
-                            min(soft_cand, round(px - spec.pip_size, spec.decimals))
-                            if is_buy
-                            else max(soft_cand, round(px + spec.pip_size, spec.decimals))
-                        )
-                        new_sl = round(ratchet_stop(direction, float(tr["stop_loss"]), safe_soft), spec.decimals)
-                        if abs(new_sl - float(tr["stop_loss"])) > 1e-12:
-                            tr["stop_loss"] = new_sl
-                            stage_changed = True
-
-                # 2. TP1 -> 35% partial profit + fee-plus breakeven (entry ± 0.25R)
-                if (not tr.get("tp1_hit")) and tp1_touched(direction, px, float(tr["tp1"])):
-                    c_qty = min(round(init_qty * TP1_FRACTION, 8), float(tr["quantity"]))
+                # Apply 30% TP1 partial (60% in MR) when +1.40R reached
+                if step_out["scale_tp1"]:
+                    part_frac = float(step_out["scale_tp1_fraction"] or TP1_FRACTION)
+                    c_qty = min(round(init_qty * part_frac, 8), float(tr["quantity"]))
                     if c_qty > 0:
                         gross_part = compute_pnl_raw(sym, direction, c_qty, entry, px)
                         cost_part = self._slice_exit_cost_usd(spec, direction, entry, init_sl, float(tr["tp1"]), c_qty, now)
@@ -1080,45 +1130,11 @@ class SignalSelfLearningEngine:
                         tr["quantity"] = max(0.0, round(float(tr["quantity"]) - c_qty, 8))
                         tr["realized_pnl"] = round(float(tr.get("realized_pnl") or 0.0) + net_part, 2)
                         tr["total_cost_usd"] = round(float(tr.get("total_cost_usd") or 0.0) + cost_part, 4)
-                    be_px = breakeven_lock_price(direction, entry, init_sl, spec.decimals)
-                    tr["stop_loss"] = round(ratchet_stop(direction, float(tr["stop_loss"]), be_px), spec.decimals)
-                    tr["tp1_hit"] = True
-                    tr["breakeven_armed"] = True
-                    stage_changed = True
 
-                # 3. TP2 -> 35% scale-out + arm 2.2x ATR Chandelier trailing stop on 30% runner
-                if tr.get("tp1_hit") and (not tr.get("tp2_hit")) and tp1_touched(direction, px, float(tr["tp2"])):
-                    c_qty2 = min(round(init_qty * TP2_FRACTION, 8), float(tr["quantity"]))
-                    if c_qty2 > 0:
-                        gross_part2 = compute_pnl_raw(sym, direction, c_qty2, entry, px)
-                        cost_part2 = self._slice_exit_cost_usd(spec, direction, entry, init_sl, float(tr["tp1"]), c_qty2, now)
-                        net_part2 = gross_part2 - cost_part2
-                        tr["quantity"] = max(0.0, round(float(tr["quantity"]) - c_qty2, 8))
-                        tr["realized_pnl"] = round(float(tr.get("realized_pnl") or 0.0) + net_part2, 2)
-                        tr["total_cost_usd"] = round(float(tr.get("total_cost_usd") or 0.0) + cost_part2, 4)
-                    tr["tp2_hit"] = True
-                    tr["trailing_active"] = True
-                    stage_changed = True
-
-                # 4. Chandelier 2.2x ATR trailing on the 30% runner (and TP3 target check)
-                if tr.get("trailing_active"):
-                    live_atr = resolve_live_atr(sym) or float(tr.get("atr_val") or risk_px)
-                    tr["atr_val"] = float(live_atr)
-                    new_sl = chandelier_stop(
-                        direction,
-                        float(tr["stop_loss"]),
-                        float(tr["best_price"]),
-                        live_atr,
-                        spec.decimals,
-                    )
-                    if abs(new_sl - float(tr["stop_loss"])) > 1e-12:
-                        tr["stop_loss"] = new_sl
-                        stage_changed = True
-
-                hit_tp3 = tp1_touched(direction, px, float(tr["tp3"]))
-                if hit_tp3 or float(tr["quantity"]) <= 1e-10:
-                    reason_tp = "TAKE_PROFIT_3" if hit_tp3 else "TAKE_PROFIT_2"
-                    self._finalize_close_in_memory(tr, spec, px, reason_tp, now, risk_usd)
+                if step_out["action"] == "CLOSE" or float(tr["quantity"]) <= 1e-10:
+                    reason_close = str(step_out["exit_reason"] or "TAKE_PROFIT_3")
+                    close_px = float(step_out["exit_price"] or px)
+                    self._finalize_close_in_memory(tr, spec, close_px, reason_close, now, risk_usd)
                     self._open_by_key.pop(key, None)
                     closed_now.append(tr)
                     continue
@@ -1246,6 +1262,13 @@ class SignalSelfLearningEngine:
             "news_sentiment": float(snap["news_sentiment"]),
             "utc_hour": int(snap["utc_hour"]),
             "htf_alignment": float(snap["htf_alignment"]),
+            **{k: float(snap[k]) for k in snap if k in (
+                "hurst_proxy", "kaufman_er_20", "vwap_zscore", "rvol_20", "squeeze_zscore",
+                "upper_wick_rejection_ratio", "lower_wick_rejection_ratio", "signed_body_to_atr",
+                "ret_1_atr_norm", "ret_5_atr_norm", "ret_20_atr_norm", "htf_trend_slope_atr",
+                "mtf_alignment_score", "rsi_centered", "adx_norm", "cost_to_atr_ratio",
+                "planned_net_rr", "hour_sin", "hour_cos", "pair_rolling_expectancy_r",
+            )},
             "close_reason": str(tr.get("exit_reason") or "CLOSED"),
             "pathology": str(tr.get("pathology") or "STANDARD_RISK_STOP"),
             "outcome": 1 if pnl_r > 0 else 0,
@@ -1850,7 +1873,19 @@ class SignalSelfLearningEngine:
         current_eq = round(max(1.0, VIRTUAL_STARTING_EQUITY + kpis["net_pnl_usd"]), 2)
         eq_curve.append({"t": max(eq_curve[-1]["t"] + 1, int(now_ts)), "equity": current_eq})
 
+        from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
+
+        uni_tel = get_pool80_universe_telemetry()
         return {
+            "version": "v9",
+            "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+            "pool_size": uni_tel["pool_size"],
+            "active_pairs_count": uni_tel["active_pairs_count"],
+            "exit_physics": dict(QUANT_V9_EXIT_PARAMS),
+            "tp1_trigger_r": QUANT_V9_EXIT_PARAMS["tp1_trigger_r"],
+            "atr_trail_mult": QUANT_V9_EXIT_PARAMS["atr_trail_mult"],
+            "ev_min_r": QUANT_V9_EXIT_PARAMS["ev_min_r"],
             "updated_at": _now_iso(),
             "virtual_equity": {
                 "starting_equity": VIRTUAL_STARTING_EQUITY,

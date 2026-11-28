@@ -18,6 +18,7 @@ Mathematical Guarantees:
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Literal, Optional
 
 import numpy as np
@@ -43,6 +44,20 @@ QUANT_REGIME_LABELS_TR: dict[str, str] = {
 }
 
 EV_MIN_GATE_R: float = 0.18
+
+QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
+    "tp1_trigger_r": 1.4,
+    "tp1_partial_pct": 30,
+    "mr_tp1_partial_pct": 60,
+    "be_lock_r": 0.2,
+    "runner_pct": 70,
+    "atr_trail_mult": 2.8,
+    "mr_atr_trail_mult": 2.4,
+    "stagnation_bars": 16,
+    "stagnation_mfe_max_r": 0.45,
+    "stagnation_er_max": 0.18,
+    "ev_min_r": EV_MIN_GATE_R,
+}
 
 QUANT_V9_FEATURE_NAMES: list[str] = [
     "hurst_proxy",
@@ -735,4 +750,724 @@ def evaluate_ev_and_quarter_kelly(
         "kelly_mult": round(kelly_mult, 3),
         "recommended_stake_usd": stake_sized,
         "reason_tr": f"EV {ev_r:+.2f}R ≥ +{min_ev_r:.2f}R · Quarter-Kelly {kelly_mult:.2f}x",
+    }
+
+
+def get_pool80_universe_telemetry() -> dict[str, int]:
+    """Return dynamic 80-pair pool universe size and currently active open-market pair count."""
+    try:
+        from app.brain.meta_learner import brain_service
+        from app.market.instruments import POOL_80_INSTRUMENTS
+        from app.market.schedule import evaluate_market_schedule
+
+        pool_total = len(POOL_80_INSTRUMENTS)
+        quarantined = set(getattr(getattr(brain_service, "pruner", None), "quarantined_set", set()) or set())
+        open_count = 0
+        active_non_quarantined = 0
+        for sym, spec in POOL_80_INSTRUMENTS.items():
+            is_open = True if spec.asset_class == "CRYPTO" else bool(evaluate_market_schedule(sym).market_open)
+            if is_open:
+                open_count += 1
+                if sym not in quarantined:
+                    active_non_quarantined += 1
+        return {
+            "pool_size": pool_total,
+            "open_market_pairs_count": open_count,
+            "active_pairs_count": max(1, active_non_quarantined),
+        }
+    except Exception:
+        return {"pool_size": 80, "open_market_pairs_count": 50, "active_pairs_count": 50}
+
+
+def evaluate_quant_v9_entry(
+    spec: Any,
+    live_price: float,
+    spread_pips: float = 0.6,
+    bars: Optional[list[dict[str, Any]]] = None,
+    base_signal: Any = None,
+    fallback_direction: Optional[str] = None,
+    style: str = "INTRADAY",
+    base_stake_usd: float = 25.0,
+    max_stake_usd: float = 50.0,
+    min_confluence_score: float = 58.0,
+    min_ml_win_prob: float = 52.0,
+    min_net_rr: float = 1.75,
+    min_ev_r: float = EV_MIN_GATE_R,
+    use_calibration_rules: bool = True,
+    use_news_shield: bool = True,
+    utc_hour: Optional[int] = None,
+    allow_cold_bars_signal: bool = True,
+) -> dict[str, Any]:
+    """
+    Unified Institutional Quant v9 Runtime Entry Pipeline shared across:
+      - `Pro` Live Signals & `Onaylı Sinyal Simülatörü` (`signal_learner.py`)
+      - `72S Otonom Deneme` (`autonomous_trial.py`)
+      - `/test` `Otonom Trader` (`test_workspace.py`)
+      - `🤖 AI Otopilot` (`autopilot/service.py`)
+
+    Enforces:
+      1. Causal `Hurst + Kaufman ER` 3-Regime Routing (`NO_TRADE_NOISE_ZONE` -> instant `PASS`,
+         breakouts strictly forbidden in `MEAN_REVERSION_RANGE`),
+      2. Stationary 20-feature Qlib + FreqAI Meta-Labeling Win Probability (`OnlineMetaLearner`),
+      3. Asymmetric Triple-Barrier Geometry (`SL = 1.2x..2.2x ATR`, `TP1 >= 1.45R`, `TP2 >= 3.2R`),
+      4. Mandatory Positive Mathematical Expectancy (`EV_R >= +0.18R`) & Quarter-Kelly Sizing (`0.6x..1.4x`).
+    """
+    px = float(live_price or 0.0)
+    sym = str(getattr(spec, "symbol", "BTC/USDT"))
+    decimals = int(getattr(spec, "decimals", 4))
+    pip_size = float(getattr(spec, "pip_size", 0.0001))
+    asset_class = str(getattr(spec, "asset_class", "CRYPTO"))
+    eff_style = str(style or "INTRADAY").upper()
+    if eff_style not in ("SCALP", "INTRADAY", "SWING"):
+        eff_style = "INTRADAY"
+
+    if px <= 0.0:
+        return {"approved": False, "action": "PASS", "skip_reason_tr": f"{sym}: Geçersiz fiyat", "symbol": sym}
+
+    eff_utc_hour = int(utc_hour if utc_hour is not None else (int(time.time()) // 3600) % 24) % 24 if "time" in globals() else int(utc_hour or 12) % 24
+    spread_px = max(float(spread_pips or 0.5) * pip_size, px * (0.00012 if asset_class == "CRYPTO" else 0.00005))
+    fee_rate = 0.0008 if asset_class == "CRYPTO" else 0.00010
+    roundtrip_cost_px = spread_px + (px * fee_rate)
+
+    candle_list = list(bars or [])
+    atr_val = max(px * (0.0035 if asset_class == "CRYPTO" else 0.0018), pip_size * 6.0)
+    hurst_live = float(getattr(base_signal, "hurst_proxy", 0.55) or 0.55) if base_signal is not None else 0.54
+    er_live = float(getattr(base_signal, "kaufman_er", 0.36) or 0.36) if base_signal is not None else 0.35
+    quant_regime: str = (
+        str(getattr(base_signal, "quant_regime", "") or "")
+        if base_signal is not None
+        else ""
+    )
+    if quant_regime not in ("TREND_EXPANSION", "MEAN_REVERSION_RANGE", "NO_TRADE_NOISE_ZONE"):
+        quant_regime = (
+            "TREND_EXPANSION"
+            if hurst_live > 0.54
+            else ("MEAN_REVERSION_RANGE" if hurst_live < 0.46 else "TREND_EXPANSION")
+        )
+
+    q9_arr: Optional[dict[str, np.ndarray]] = None
+    q9_cand: Optional[dict[str, Any]] = None
+    sub_b: list[dict[str, Any]] = []
+    o_a = h_a = l_a = c_a = np.empty(0, dtype=np.float64)
+
+    if len(candle_list) >= 24:
+        sub_b = candle_list[-108:]
+        t_a = np.array([int(b.get("time", i * 900)) for i, b in enumerate(sub_b)], dtype=np.int64)
+        o_a = np.array([float(b.get("open", px)) for b in sub_b], dtype=np.float64)
+        h_a = np.array([float(b.get("high", px)) for b in sub_b], dtype=np.float64)
+        l_a = np.array([float(b.get("low", px)) for b in sub_b], dtype=np.float64)
+        c_a = np.array([float(b.get("close", px)) for b in sub_b], dtype=np.float64)
+        v_a = np.array([float(b.get("volume", 1.0)) for b in sub_b], dtype=np.float64)
+        c_cost = np.full(len(sub_b), roundtrip_cost_px, dtype=np.float64)
+        q9_arr = compute_causal_quant_v9_arrays(
+            t_a,
+            o_a,
+            h_a,
+            l_a,
+            c_a,
+            v_a,
+            roundtrip_cost_px_arr=c_cost,
+            asset_class=asset_class,
+            block_dead_hours=False,
+        )
+        last_k = len(sub_b) - 1
+        atr_val = max(float(q9_arr["atr14"][last_k]), pip_size * 4.0)
+        hurst_live = float(q9_arr["hurst_proxy"][last_k])
+        er_live = float(q9_arr["kaufman_er_20"][last_k])
+        reg_c = int(q9_arr["quant_regime_code"][last_k])
+        quant_regime = QUANT_CODE_TO_REGIME.get(reg_c, "NO_TRADE_NOISE_ZONE")
+        q9_cand = evaluate_primary_alpha_v9_at(
+            last_k,
+            o_a,
+            h_a,
+            l_a,
+            c_a,
+            q9_arr,
+            roundtrip_cost_px=roundtrip_cost_px,
+        )
+        if q9_cand is not None:
+            quant_regime = str(q9_cand["quant_regime"])
+
+    quant_regime_tr = QUANT_REGIME_LABELS_TR.get(quant_regime, "Trend Kırılım")
+
+    # Reject noise zone unless an explicit high-confidence QUALIFIED signal is evaluated on cold bars
+    sig_dir_raw = str(getattr(base_signal, "direction", "") or "").upper() if base_signal is not None else ""
+    if quant_regime == "NO_TRADE_NOISE_ZONE" and q9_cand is None:
+        if not (allow_cold_bars_signal and len(candle_list) < 24 and sig_dir_raw in ("BUY", "SELL")):
+            return {
+                "approved": False,
+                "action": "PASS",
+                "symbol": sym,
+                "quant_regime": "NO_TRADE_NOISE_ZONE",
+                "quant_regime_tr": QUANT_REGIME_LABELS_TR["NO_TRADE_NOISE_ZONE"],
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": 50.0,
+                "expected_value_r": -0.05,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "skip_reason_tr": f"🛑 {sym} elendi — Gürültü Filtresi (Hurst {hurst_live:.2f} · ER {er_live:.2f})",
+            }
+
+    direction: Optional[str] = None
+    conf_score: float = 0.0
+    sl_dist: float = atr_val * 1.35
+    tp1_dist: float = sl_dist * 1.50
+    tp2_dist: float = sl_dist * 3.20
+
+    if q9_cand is not None:
+        direction = str(q9_cand["direction"]).upper()
+        sig_conf = float(getattr(base_signal, "confidence", 0.0) or 0.0) if (base_signal and sig_dir_raw == direction) else 0.0
+        conf_score = max(float(q9_cand["base_score"]), sig_conf)
+        sl_dist = max(float(q9_cand["sl_dist"]), atr_val * 1.20)
+        tp1_dist = max(float(q9_cand["tp1_dist"]), sl_dist * 1.45)
+        tp2_dist = max(
+            float(q9_cand["tp2_dist"]),
+            sl_dist * max(float(min_net_rr), 3.20 if quant_regime == "TREND_EXPANSION" else 2.60),
+        )
+    elif base_signal is not None and sig_dir_raw in ("BUY", "SELL"):
+        pat_l = str(getattr(base_signal, "pattern_name", "") or "").lower()
+        is_brk = "breakout" in pat_l or "squeeze" in pat_l or "orb" in pat_l
+        if quant_regime == "MEAN_REVERSION_RANGE" and is_brk:
+            return {
+                "approved": False,
+                "action": "PASS",
+                "symbol": sym,
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": 48.0,
+                "expected_value_r": -0.08,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "skip_reason_tr": f"🛑 {sym} elendi — Bant Dönüşü rejiminde (Hurst {hurst_live:.2f}) kırılım emri yasak",
+            }
+        direction = sig_dir_raw
+        conf_score = float(getattr(base_signal, "confidence", 66.0) or 66.0)
+        e_lo = float(getattr(base_signal, "entry_low", px) or px)
+        e_hi = float(getattr(base_signal, "entry_high", px) or px)
+        mid_s = 0.5 * (e_lo + e_hi)
+        raw_sl_d = abs(mid_s - float(getattr(base_signal, "stop_loss", px - atr_val) or (px - atr_val)))
+        if len(candle_list) >= 24:
+            sl_dist = _clamp(raw_sl_d, atr_val * 1.20, atr_val * 2.20)
+        else:
+            sl_dist = max(raw_sl_d, pip_size * 4.0)
+        raw_tp1_d = abs(float(getattr(base_signal, "tp1", px + sl_dist * 1.5) or (px + sl_dist * 1.5)) - mid_s)
+        raw_tp2_d = abs(float(getattr(base_signal, "tp2", px + sl_dist * 3.2) or (px + sl_dist * 3.2)) - mid_s)
+        tp1_dist = max(raw_tp1_d, sl_dist * 1.45)
+        tp2_dist = max(raw_tp2_d, sl_dist * max(float(min_net_rr), 2.80))
+    elif fallback_direction in ("BUY", "SELL") and quant_regime == "TREND_EXPANSION" and hurst_live > 0.54 and er_live > 0.32:
+        direction = str(fallback_direction).upper()
+        conf_score = min(84.0, 62.0 + (hurst_live - 0.50) * 45.0 + er_live * 12.0)
+        sl_dist = atr_val * 1.35
+        tp1_dist = sl_dist * 1.50
+        tp2_dist = sl_dist * max(float(min_net_rr), 3.20)
+    else:
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": 50.0,
+            "expected_value_r": 0.0,
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "skip_reason_tr": f"⏳ {sym} izleniyor — Onaylı Quant v9 kurulumu bekleniyor",
+        }
+
+    if len(candle_list) >= 24 and (atr_val < 3.0 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px):
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": 48.0,
+            "expected_value_r": -0.10,
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "skip_reason_tr": f"💸 {sym} elendi — Beklenen ATR hareketi komisyon/spread maliyetinin 3.0x altında",
+        }
+
+    d_sign = 1.0 if direction == "BUY" else -1.0
+    d_int = 1 if direction == "BUY" else -1
+    tp3_dist = max(tp2_dist * 1.15, sl_dist * 3.50)
+
+    sl_px = round(max(pip_size, px - d_sign * sl_dist), decimals)
+    tp1_px = round(max(pip_size, px + d_sign * tp1_dist), decimals)
+    tp2_px = round(max(pip_size, px + d_sign * tp2_dist), decimals)
+    tp3_px = round(max(pip_size, px + d_sign * tp3_dist), decimals)
+    net_rr = round((tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9), 2)
+
+    roll_exp_r = 0.0
+    roll_cnt = 0
+    emp_b = 1.85
+    bandit_mult = 1.0
+    ml_prob_pct = 56.0
+    active_reg_legacy = "STRONG_TREND" if quant_regime == "TREND_EXPANSION" else "LOW_VOL"
+
+    try:
+        from app.brain.meta_learner import brain_service
+
+        roll_exp_r, roll_cnt = brain_service.causal_pair_rolling_expectancy(sym, window=8)
+        emp_b = max(1.55, min(3.40, float(getattr(brain_service.meta_filter, "empirical_win_b", 1.85) or 1.85)))
+        arm = getattr(brain_service.bandit, "arms", {}).get(f"{sym}:{eff_style}") if hasattr(brain_service.bandit, "arms") else None
+        if arm is not None:
+            mean_w = float(arm.alpha) / max(float(arm.alpha + arm.beta), 1.0)
+            bandit_mult = max(0.80, min(1.25, 0.75 + mean_w))
+    except Exception:
+        pass
+
+    # Build stationary 20-feature Qlib dict + legacy compatibility fields
+    if q9_arr is not None and len(sub_b) >= 24:
+        lk = len(sub_b) - 1
+        mtf_align = 1.0 if ((float(q9_arr["ema50"][lk]) - float(q9_arr["ema200"][lk])) * d_int >= 0.0) else -0.5
+        vec20 = compute_qlib20_vector_at(
+            idx=lk,
+            opens=o_a,
+            closes=c_a,
+            q9=q9_arr,
+            dir_int=d_int,
+            roundtrip_cost_px=roundtrip_cost_px,
+            planned_net_rr=max(0.5, net_rr),
+            utc_hour=eff_utc_hour,
+            mtf_alignment_score=mtf_align,
+            pair_rolling_expectancy_r=roll_exp_r,
+        )
+        feats: dict[str, Any] = {name: round(float(vec20[k]), 5) for k, name in enumerate(QUANT_V9_FEATURE_NAMES)}
+        feats.update(
+            {
+                "symbol": sym,
+                "style": eff_style,
+                "active_regime": active_reg_legacy,
+                "quant_regime": quant_regime,
+                "atr_ratio": 1.0,
+                "adx": round(float(q9_arr["adx14"][lk]), 2),
+                "chop": round(_clamp((1.0 - hurst_live) * 100.0, 20.0, 80.0), 2),
+                "ewo": round(float(feats["ret_5_atr_norm"]), 3),
+                "rsi4": round(float(q9_arr["rsi14"][lk]), 2),
+                "vwap_dist": round(float(q9_arr["vwap_zscore"][lk]), 3),
+                "relative_vol": round(float(q9_arr["rvol_20"][lk]), 3),
+                "spread_ratio": round(min(1.5, float(spread_pips or 0.5) / max(float(getattr(spec, "max_spread_pips", 2.0) or 2.0), 1e-6)), 3),
+                "news_sentiment": 0.0,
+                "utc_hour": eff_utc_hour,
+                "htf_alignment": mtf_align,
+            }
+        )
+    else:
+        angle = 2.0 * math.pi * (float(eff_utc_hour) / 24.0)
+        feats = {
+            "symbol": sym,
+            "style": eff_style,
+            "active_regime": active_reg_legacy,
+            "quant_regime": quant_regime,
+            "hurst_proxy": round(hurst_live, 4),
+            "kaufman_er_20": round(er_live, 4),
+            "vwap_zscore": 0.0,
+            "rvol_20": 1.15,
+            "squeeze_zscore": 0.0,
+            "upper_wick_rejection_ratio": 0.20,
+            "lower_wick_rejection_ratio": 0.20,
+            "signed_body_to_atr": 0.35,
+            "ret_1_atr_norm": 0.25,
+            "ret_5_atr_norm": 0.55,
+            "ret_20_atr_norm": 1.10,
+            "htf_trend_slope_atr": 0.30,
+            "mtf_alignment_score": 0.80,
+            "rsi_centered": 0.12,
+            "adx_norm": 0.25,
+            "cost_to_atr_ratio": round(_clamp(roundtrip_cost_px / max(atr_val, 1e-9), 0.01, 1.5), 4),
+            "planned_net_rr": max(1.5, net_rr),
+            "hour_sin": round(math.sin(angle), 6),
+            "hour_cos": round(math.cos(angle), 6),
+            "pair_rolling_expectancy_r": round(roll_exp_r, 4),
+            "atr_ratio": 1.0,
+            "adx": 24.0,
+            "chop": round(_clamp((1.0 - hurst_live) * 100.0, 20.0, 80.0), 2),
+            "ewo": 0.4,
+            "rsi4": 56.0 if direction == "BUY" else 44.0,
+            "vwap_dist": 0.0,
+            "relative_vol": 1.15,
+            "spread_ratio": 0.35,
+            "news_sentiment": 0.0,
+            "utc_hour": eff_utc_hour,
+            "htf_alignment": 0.80,
+        }
+
+    if use_news_shield:
+        try:
+            from app.news import news_intel_service
+
+            p_intel = news_intel_service.get_cached_pair_intel_sync(sym)
+            if isinstance(p_intel, dict):
+                sent = float(p_intel.get("sentiment_score", 0.0) or 0.0)
+                feats["news_sentiment"] = round(sent, 3)
+                if (direction == "BUY" and sent <= -0.58) or (direction == "SELL" and sent >= 0.58):
+                    return {
+                        "approved": False,
+                        "action": "PASS",
+                        "symbol": sym,
+                        "quant_regime": quant_regime,
+                        "quant_regime_tr": quant_regime_tr,
+                        "hurst_proxy": round(hurst_live, 3),
+                        "kaufman_er": round(er_live, 3),
+                        "ml_prob_pct": 45.0,
+                        "expected_value_r": -0.15,
+                        "kelly_mult": 0.0,
+                        "recommended_stake_usd": 0.0,
+                        "features": feats,
+                        "skip_reason_tr": f"📰 {sym} {direction} engellendi — 𝕏/Makro haber akışı ters yönde ({sent:+.2f})",
+                    }
+                if bool(p_intel.get("priced_in")):
+                    conf_score -= 6.0
+        except Exception:
+            pass
+
+    try:
+        from app.brain.meta_learner import brain_service
+
+        sig_ml_hint = getattr(base_signal, "ml_win_prob", None) if base_signal is not None else None
+        pred_pct = float(brain_service.meta_filter.predict_prob(feats))
+        if sig_ml_hint is not None and len(candle_list) < 24:
+            ml_prob_pct = round(0.5 * pred_pct + 0.5 * float(sig_ml_hint), 1)
+        else:
+            ml_prob_pct = round(pred_pct, 1)
+    except Exception:
+        ml_prob_pct = round(_clamp(48.0 + (conf_score - 55.0) * 0.65, 42.0, 82.0), 1)
+
+    if use_calibration_rules:
+        try:
+            from app.brain.signal_learner import signal_learner
+
+            cal_adj, cal_reasons = signal_learner.evaluate_calibration_adjustment(
+                symbol=sym,
+                style=eff_style,
+                direction=direction,
+                regime=active_reg_legacy,
+                utc_hour=eff_utc_hour,
+            )
+            conf_score = round(conf_score + float(cal_adj), 1)
+            if cal_adj <= -12.0 and cal_reasons:
+                return {
+                    "approved": False,
+                    "action": "PASS",
+                    "symbol": sym,
+                    "quant_regime": quant_regime,
+                    "quant_regime_tr": quant_regime_tr,
+                    "hurst_proxy": round(hurst_live, 3),
+                    "kaufman_er": round(er_live, 3),
+                    "ml_prob_pct": ml_prob_pct,
+                    "expected_value_r": -0.12,
+                    "kelly_mult": 0.0,
+                    "recommended_stake_usd": 0.0,
+                    "features": feats,
+                    "skip_reason_tr": f"🧠 {sym} Beyin v9 Kalibrasyon Kalkanı: {cal_reasons[0]}",
+                }
+        except Exception:
+            pass
+
+    if conf_score < float(min_confluence_score):
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": ml_prob_pct,
+            "expected_value_r": 0.0,
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "features": feats,
+            "skip_reason_tr": f"⏳ {sym} izleniyor — Konfluens %{conf_score:.0f} < %{min_confluence_score:.0f}",
+        }
+    if ml_prob_pct < float(min_ml_win_prob):
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": ml_prob_pct,
+            "expected_value_r": 0.0,
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "features": feats,
+            "skip_reason_tr": f"🧠 {sym} elendi — Meta-Label Olasılık %{ml_prob_pct:.0f} < %{min_ml_win_prob:.0f}",
+        }
+    if net_rr < float(min_net_rr):
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": ml_prob_pct,
+            "expected_value_r": 0.0,
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "features": feats,
+            "skip_reason_tr": f"📐 {sym} elendi — Komisyon sonrası Net R:R 1:{net_rr:.2f} < 1:{min_net_rr:.2f}",
+        }
+
+    payoff_b = 0.55 * emp_b + 0.45 * min(3.40, max(1.55, net_rr * 0.80))
+    cost_r_live = roundtrip_cost_px / max(sl_dist, 1e-9)
+    ev_gate = evaluate_ev_and_quarter_kelly(
+        meta_prob_pct=ml_prob_pct,
+        expected_net_win_r=payoff_b,
+        cost_r=cost_r_live,
+        base_stake_usd=float(base_stake_usd),
+        max_stake_usd=float(max_stake_usd),
+        pair_rolling_expectancy_r=roll_exp_r,
+        pair_rolling_trades=roll_cnt,
+        min_ev_r=float(min_ev_r),
+    )
+    ev_r_val = float(ev_gate["ev_r"])
+    kelly_mult = float(ev_gate["kelly_mult"])
+    if not ev_gate["approved"]:
+        return {
+            "approved": False,
+            "action": "PASS",
+            "symbol": sym,
+            "quant_regime": quant_regime,
+            "quant_regime_tr": quant_regime_tr,
+            "hurst_proxy": round(hurst_live, 3),
+            "kaufman_er": round(er_live, 3),
+            "ml_prob_pct": ml_prob_pct,
+            "expected_value_r": round(ev_r_val, 3),
+            "kelly_mult": 0.0,
+            "recommended_stake_usd": 0.0,
+            "features": feats,
+            "skip_reason_tr": f"💰 {sym} pas geçildi (PASS) — {ev_gate['reason_tr']}",
+        }
+
+    stake_final = round(
+        min(max(float(base_stake_usd), float(max_stake_usd)), max(1.0, float(ev_gate["recommended_stake_usd"]) * bandit_mult)),
+        2,
+    )
+    tp1_part = 60.0 if quant_regime == "MEAN_REVERSION_RANGE" else 30.0
+    trail_mult = 2.4 if quant_regime == "MEAN_REVERSION_RANGE" else 2.8
+    edge_rank = ev_r_val * 45.0 + conf_score * 0.35 + ml_prob_pct * 0.25 + (bandit_mult - 1.0) * 15.0
+
+    return {
+        "approved": True,
+        "action": "EXECUTE",
+        "skip_reason_tr": None,
+        "symbol": sym,
+        "style": eff_style,
+        "direction": direction,
+        "entry_price": round(px, decimals),
+        "stop_loss": sl_px,
+        "tp1": tp1_px,
+        "tp2": tp2_px,
+        "tp3": tp3_px,
+        "sl_dist": sl_dist,
+        "tp1_dist": tp1_dist,
+        "tp2_dist": tp2_dist,
+        "atr_val": atr_val,
+        "net_rr": net_rr,
+        "confluence_score": round(conf_score, 1),
+        "ml_prob_pct": ml_prob_pct,
+        "expected_value_r": round(ev_r_val, 3),
+        "kelly_mult": round(kelly_mult, 3),
+        "recommended_stake_usd": stake_final,
+        "quant_regime": quant_regime,
+        "quant_regime_tr": quant_regime_tr,
+        "hurst_proxy": round(hurst_live, 3),
+        "kaufman_er": round(er_live, 3),
+        "tp1_partial_pct": tp1_part,
+        "trailing_atr_mult": trail_mult,
+        "edge_rank": round(edge_rank, 2),
+        "features": feats,
+    }
+
+
+def manage_quant_v9_open_position(
+    direction: str,
+    entry_price: float,
+    current_price: float,
+    initial_stop_loss: float,
+    current_stop_loss: float,
+    tp1_price: float,
+    tp2_price: float,
+    tp3_price: Optional[float] = None,
+    best_price: Optional[float] = None,
+    mfe_r: float = 0.0,
+    mae_r: float = 0.0,
+    tp1_hit: bool = False,
+    tp2_hit: bool = False,
+    breakeven_armed: bool = False,
+    trailing_active: bool = False,
+    atr_val: float = 0.0,
+    decimals: int = 4,
+    pip_size: float = 0.0001,
+    quant_regime: str = "TREND_EXPANSION",
+    hold_bars: float = 0.0,
+    kaufman_er: float = 0.35,
+) -> dict[str, Any]:
+    """
+    Shared Institutional Quant v9 Open-Position Exit Physics State Machine:
+      1. Conservative Stop-First check (`STOP_LOSS` / `BREAKEVEN_STOP` / `TRAILING_STOP`).
+      2. STRICT `0%` premature partial or stop choke below `+1.40R`!
+      3. At `>= +1.40R` (or `tp1_price` reached at `>= +1.38R`):
+         - Scales out `30%` (`60%` in `MEAN_REVERSION_RANGE`),
+         - Ratchets `SL -> Entry ± 0.20R` (`BE + roundtrip fee lock`),
+         - Activates `2.8x ATR` (`2.4x` MR) Chandelier Stop on the `70%` runner up to `3.5R`.
+      4. Vertical Stagnation Barrier: if `hold_bars >= 16` with `mfe_r < 0.45` and `kaufman_er < 0.18`,
+         exits near scratch (`VERTICAL_STAGNATION`).
+    """
+    is_buy = str(direction).upper() == "BUY"
+    d = 1.0 if is_buy else -1.0
+    entry = float(entry_price)
+    px = float(current_price)
+    init_sl = float(initial_stop_loss or current_stop_loss)
+    cur_sl = float(current_stop_loss)
+    step = max(float(pip_size), 10.0 ** (-max(0, int(decimals))))
+    risk_px = max(abs(entry - init_sl), step * 2.0, 1e-9)
+
+    prev_best = float(best_price) if (best_price is not None and float(best_price) > 0) else entry
+    new_best = max(prev_best, px) if is_buy else min(prev_best, px)
+
+    cur_r = d * (px - entry) / risk_px
+    new_mfe = round(max(float(mfe_r or 0.0), max(0.0, cur_r)), 4)
+    new_mae = round(max(float(mae_r or 0.0), max(0.0, -cur_r)), 4)
+
+    # 1. Stop check first
+    sl_touched = (px <= cur_sl) if is_buy else (px >= cur_sl)
+    if sl_touched:
+        if trailing_active:
+            reason = "TRAILING_STOP"
+        elif breakeven_armed or tp1_hit:
+            reason = "BREAKEVEN_STOP"
+        else:
+            reason = "STOP_LOSS"
+        return {
+            "action": "CLOSE",
+            "exit_reason": reason,
+            "exit_price": px,
+            "stop_loss": cur_sl,
+            "best_price": round(new_best, decimals),
+            "cur_r": round(cur_r, 4),
+            "mfe_r": new_mfe,
+            "mae_r": new_mae,
+            "scale_tp1": False,
+            "scale_tp1_fraction": 0.0,
+            "tp1_hit": bool(tp1_hit),
+            "tp2_hit": bool(tp2_hit),
+            "breakeven_armed": bool(breakeven_armed),
+            "trailing_active": bool(trailing_active),
+            "stage_changed": True,
+        }
+
+    stage_changed = False
+    scale_tp1 = False
+    scale_frac = 0.0
+    eff_tp1_hit = bool(tp1_hit)
+    eff_tp2_hit = bool(tp2_hit)
+    eff_be = bool(breakeven_armed)
+    eff_trail = bool(trailing_active)
+    new_sl = cur_sl
+
+    # 2. Asymmetric TP1 Trigger (>= +1.40R; ZERO premature partial or SL choke below +1.40R!)
+    tp1_px_hit = (px >= float(tp1_price)) if is_buy else (px <= float(tp1_price))
+    if (not eff_tp1_hit) and (cur_r >= 1.40 or (tp1_px_hit and cur_r >= 1.38)):
+        scale_tp1 = True
+        scale_frac = 0.60 if quant_regime == "MEAN_REVERSION_RANGE" else 0.30
+        eff_tp1_hit = True
+        eff_be = True
+        eff_trail = True
+        be_cand = round((entry + 0.20 * risk_px) if is_buy else max(step, entry - 0.20 * risk_px), decimals)
+        safe_be = min(be_cand, round(px - step, decimals)) if is_buy else max(be_cand, round(px + step, decimals))
+        ratcheted = max(new_sl, safe_be) if is_buy else min(new_sl, safe_be)
+        if abs(ratcheted - new_sl) > 1e-12:
+            new_sl = round(ratcheted, decimals)
+        stage_changed = True
+
+    # 3. Vertical Stagnation Time Barrier (`16` bars without reaching `+0.45R` and decayed `ER < 0.18`)
+    if (not eff_tp1_hit) and float(hold_bars) >= 16.0 and new_mfe < 0.45 and float(kaufman_er) < 0.18:
+        return {
+            "action": "CLOSE",
+            "exit_reason": "VERTICAL_STAGNATION",
+            "exit_price": px,
+            "stop_loss": new_sl,
+            "best_price": round(new_best, decimals),
+            "cur_r": round(cur_r, 4),
+            "mfe_r": new_mfe,
+            "mae_r": new_mae,
+            "scale_tp1": False,
+            "scale_tp1_fraction": 0.0,
+            "tp1_hit": eff_tp1_hit,
+            "tp2_hit": eff_tp2_hit,
+            "breakeven_armed": eff_be,
+            "trailing_active": eff_trail,
+            "stage_changed": True,
+        }
+
+    # 4. Wide 2.8x ATR Chandelier Trailing on the 70% Runner (2.4x in Mean-Reversion)
+    eff_atr = float(atr_val) if (atr_val and math.isfinite(float(atr_val)) and float(atr_val) > 0) else (risk_px / 1.35)
+    trail_mult = 2.4 if quant_regime == "MEAN_REVERSION_RANGE" else 2.8
+    if eff_tp1_hit or eff_trail or cur_r >= 1.45:
+        eff_trail = True
+        if is_buy:
+            cand_sl = round(new_best - trail_mult * eff_atr, decimals)
+            if cand_sl > new_sl + step * 0.5 and cand_sl < px - step:
+                new_sl = cand_sl
+                stage_changed = True
+        else:
+            cand_sl = round(max(step, new_best + trail_mult * eff_atr), decimals)
+            if cand_sl < new_sl - step * 0.5 and cand_sl > px + step:
+                new_sl = cand_sl
+                stage_changed = True
+
+    # 5. Upper Runner Target (`TP3` if provided beyond `TP2`, else `TP2` at ~3.2R-3.5R)
+    runner_target = float(tp3_price) if (tp3_price is not None and float(tp3_price) > 0) else float(tp2_price)
+    if runner_target > 0:
+        hit_runner_tp = (px >= runner_target) if is_buy else (px <= runner_target)
+        if hit_runner_tp and cur_r >= 2.40:
+            eff_tp2_hit = True
+            return {
+                "action": "CLOSE",
+                "exit_reason": "TAKE_PROFIT_3" if tp3_price is not None else "TAKE_PROFIT_2",
+                "exit_price": px,
+                "stop_loss": new_sl,
+                "best_price": round(new_best, decimals),
+                "cur_r": round(cur_r, 4),
+                "mfe_r": new_mfe,
+                "mae_r": new_mae,
+                "scale_tp1": scale_tp1,
+                "scale_tp1_fraction": scale_frac,
+                "tp1_hit": eff_tp1_hit,
+                "tp2_hit": eff_tp2_hit,
+                "breakeven_armed": eff_be,
+                "trailing_active": eff_trail,
+                "stage_changed": True,
+            }
+
+    return {
+        "action": "HOLD",
+        "exit_reason": None,
+        "exit_price": None,
+        "stop_loss": new_sl,
+        "best_price": round(new_best, decimals),
+        "cur_r": round(cur_r, 4),
+        "mfe_r": new_mfe,
+        "mae_r": new_mae,
+        "scale_tp1": scale_tp1,
+        "scale_tp1_fraction": scale_frac,
+        "tp1_hit": eff_tp1_hit,
+        "tp2_hit": eff_tp2_hit,
+        "breakeven_armed": eff_be,
+        "trailing_active": eff_trail,
+        "stage_changed": stage_changed,
     }

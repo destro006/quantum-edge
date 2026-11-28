@@ -1413,7 +1413,7 @@ export function TestSimulationWorkspaceView() {
               data-testid="test-watchlist-search"
               value={railSearch}
               onChange={(e) => setRailSearch(e.target.value)}
-              placeholder="17 parite ara (BTC, XAU...)"
+              placeholder="Parite ara (BTC, XAU, SOL...)"
               className="w-full h-7 pl-7 pr-2 rounded-lg bg-[#06090E] border border-[#1E2636] text-[11px] font-mono text-ink placeholder:text-muted outline-none focus:border-[#38BDF8]/65"
             />
           </div>
@@ -2858,7 +2858,10 @@ export function TestSimulationWorkspaceView() {
           </span>
           <span>·</span>
           <span>
-            Beyin: <strong className="text-[#38BDF8]">v{aiTelemetry?.brain_version ?? 1}</strong>
+            Beyin:{" "}
+            <strong className="text-[#38BDF8]">
+              {aiTelemetry?.version ?? `v${Math.max(9, aiTelemetry?.brain_version ?? 9)}`} (Meta-Label)
+            </strong>
           </span>
           <span>·</span>
           <span>
@@ -2867,6 +2870,10 @@ export function TestSimulationWorkspaceView() {
           <span>·</span>
           <span>
             Aktif Kural: <strong className="text-gold">{aiTelemetry?.active_rules_count ?? 0}</strong>
+          </span>
+          <span>·</span>
+          <span>
+            Rejim Filtresi: <strong className="text-emerald-200">{aiTelemetry?.regime_filter ?? "Hurst + EV"}</strong>
           </span>
         </div>
 
@@ -2879,7 +2886,9 @@ export function TestSimulationWorkspaceView() {
               className="lg:hidden h-6 px-2 rounded bg-[#111824] border border-[#38BDF8]/50 text-[#38BDF8] font-semibold text-[10px] inline-flex items-center gap-1 shrink-0"
             >
               <ListFilter className="w-3 h-3" />
-              <span>17 Parite</span>
+              <span>
+                {aiTelemetry?.active_pairs_count ?? state?.instruments.length ?? 50} Aktif / {aiTelemetry?.pool_size ?? 80} Havuz
+              </span>
             </button>
           )}
           {aiTelemetry?.last_lesson_tr && (
@@ -2894,7 +2903,7 @@ export function TestSimulationWorkspaceView() {
       {subView === "live" && (
         <>
           <main className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
-            {/* LEFT 17-PAIR LIVE WATCHLIST RAIL (Desktop lg+ & Collapsible) */}
+            {/* LEFT LIVE WATCHLIST RAIL (Desktop lg+ & Collapsible) */}
             <aside
               data-testid="test-watchlist-rail"
               className={`hidden lg:flex shrink-0 bg-[#080C13] border-r border-[#1E2636] flex-col min-h-0 transition-all ${
@@ -2905,7 +2914,9 @@ export function TestSimulationWorkspaceView() {
                 {!railCollapsed && (
                   <span className="text-[11px] font-semibold text-[#38BDF8] inline-flex items-center gap-1.5 truncate">
                     <ListFilter className="w-3.5 h-3.5 shrink-0" />
-                    <span>Canlı Pariteler ({state?.instruments.length ?? 17})</span>
+                    <span>
+                      {aiTelemetry?.active_pairs_count ?? state?.instruments.length ?? 50} Aktif / {aiTelemetry?.pool_size ?? 80} Havuz Parite
+                    </span>
                   </span>
                 )}
                 <button

@@ -26,6 +26,11 @@ export interface TestWorkspaceConfig {
 }
 
 export interface TestAiTrainingTelemetry {
+  version?: string;
+  engine_arch?: string;
+  regime_filter?: string;
+  pool_size?: number;
+  active_pairs_count?: number;
   total_lessons: number;
   test_trained_trades: number;
   ml_samples: number;

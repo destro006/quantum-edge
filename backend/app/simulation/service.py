@@ -401,11 +401,24 @@ class SimulationService:
             "closed_count": closed_cnt,
         }
 
+        from app.brain.meta_learner import brain_service
+        from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
+
+        uni_tel = get_pool80_universe_telemetry()
         events = sorted(
             [e for b in self.sim.books.values() for e in b.events], key=lambda e: e.ts, reverse=True
         )[:40]
         open_positions = sorted(self.sim.open_positions(), key=lambda p: p.opened_ts, reverse=True)
         state = SimStateResponse(
+            version="v9",
+            brain_version=max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            engine_arch="QUANT_V9_TRIPLE_BARRIER_META",
+            pool_size=uni_tel["pool_size"],
+            active_pairs_count=uni_tel["active_pairs_count"],
+            tp1_trigger_r=QUANT_V9_EXIT_PARAMS["tp1_trigger_r"],
+            atr_trail_mult=QUANT_V9_EXIT_PARAMS["atr_trail_mult"],
+            ev_min_r=QUANT_V9_EXIT_PARAMS["ev_min_r"],
+            exit_physics=dict(QUANT_V9_EXIT_PARAMS),
             server_ts_ms=int(now * 1000),
             trial=self.trial.status_view(now),
             books={name: self.sim.book_summary(name) for name in self.sim.books},

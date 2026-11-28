@@ -521,110 +521,115 @@ class AutonomousTrialEngine:
         mode: TrialIntensityMode,
     ) -> dict | None:
         """
-        Evaluate a live open-market pair under the selected 72H Autonomous Intensity Mode:
-          - `ACTIVE_AI_TRAIN` (Default):
-              * Trend/Breakout (`ADX >= 18`): `score >= 54`, `net_rr >= 1.40`
-              * Range/Bollinger-VWAP-RSI Pullback & Micro-Breakout (`ADX < 18`): `score >= 50`, `net_rr >= 1.35`
-          - `BALANCED`: `score >= 62`, `net_rr >= 1.55`
-          - `SNIPER`: `score >= 70`, `ADX >= 20`, `net_rr >= 1.80`
+        Evaluate a live open-market pair through the unified Institutional Quant v9 pipeline
+        (`Hurst + Kaufman ER` Regime Router + 20-Feature `Meta-Label` + `EV_R >= +0.18R` + Quarter-Kelly):
+          - `ACTIVE_AI_TRAIN` (Default): `min_confluence >= 54`, `min_ml >= 50`, `min_net_rr >= 1.65`, `EV >= +0.18R`
+          - `BALANCED`: `min_confluence >= 62`, `min_ml >= 54`, `min_net_rr >= 1.75`, `EV >= +0.18R`
+          - `SNIPER`: `min_confluence >= 70`, `min_ml >= 58`, `min_net_rr >= 1.95`, `EV >= +0.22R`
         NOTE: Real-money `KARANTİNA` is intentionally bypassed inside the risk-free 72H Simulation Lab
-        so Brain v8 can collect fresh forward outcomes and calibrate quarantined pairs!
+        so Beyin v9 can collect fresh forward outcomes and calibrate quarantined pairs!
         """
+        from app.database import ring_store
+        from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+
         spec = get_instrument(pair.symbol)
         opp = self._opp_cache.get(pair.symbol)
         ctx = self.sim.contexts.get(pair.symbol)
         adx_val = float(opp.adx if opp is not None else pair.adx)
-        base_score = int(max(pair.alpha_score, getattr(getattr(opp, "signal", None), "confidence", 0) if opp else 0))
 
-        # Determine directional bias from live signal, range RSI/EMA pullback, or nearest breakout
         sig_dir = opp.direction if (opp is not None and opp.direction in ("BUY", "SELL")) else None
         if sig_dir is None and pair.direction in ("BUY", "SELL"):
             sig_dir = pair.direction
         if sig_dir is None and ctx is not None:
-            if ctx.rsi <= 48.0 or live_px >= ctx.ema20:
-                sig_dir = "BUY"
-            else:
-                sig_dir = "SELL"
-        if sig_dir is None:
+            sig_dir = "BUY" if (ctx.rsi <= 48.0 or live_px >= ctx.ema20) else "SELL"
+        if sig_dir not in ("BUY", "SELL"):
             sig_dir = str(pair.nearest_direction or "BUY").upper()
             if sig_dir not in ("BUY", "SELL"):
                 sig_dir = "BUY"
 
-        is_range_regime = adx_val < 18.0
-        regime_mode = "RANGE_SCALP" if is_range_regime else "TREND"
-
-        # Boost score slightly when clean range RSI/VWAP-EMA pullback structure aligns in ACTIVE_AI_TRAIN
-        eff_score = base_score
-        if is_range_regime and mode == "ACTIVE_AI_TRAIN":
-            if ctx is not None:
-                if (sig_dir == "BUY" and ctx.rsi <= 52.0) or (sig_dir == "SELL" and ctx.rsi >= 48.0):
-                    eff_score = max(eff_score, 54)
-                else:
-                    eff_score = max(eff_score, 51)
-            else:
-                eff_score = max(eff_score, 52)
-
-        atr_ref = (
-            ctx.atr
-            if (ctx is not None and ctx.atr > 0)
-            else max(live_px * (0.0038 if spec.asset_class == "CRYPTO" else 0.0020), spec.pip_size * 12.0)
-        )
-        d_sign = 1.0 if sig_dir == "BUY" else -1.0
-
-        if (
-            opp is not None
-            and opp.direction == sig_dir
-            and d_sign * (opp.tp1 - live_px) > 0
-            and d_sign * (live_px - opp.stop_loss) > 0
-            and not is_range_regime
-        ):
-            entry_mid = (opp.entry_low + opp.entry_high) * 0.5
-            sl_px, tp1_px, tp2_px, tp3_px = opp.stop_loss, opp.tp1, opp.tp2, opp.tp3
-            rr_val = max(float(opp.rr_ratio), abs(tp2_px - live_px) / max(abs(live_px - sl_px), 1e-9))
-            sig_obj = opp.signal
-        else:
-            sl_mult = 1.05 if is_range_regime else 1.20
-            tp1_mult = 1.45 if is_range_regime else 1.65
-            tp2_mult = 2.05 if is_range_regime else 2.45
-            tp3_mult = 2.80 if is_range_regime else 3.40
-            sl_dist = max(atr_ref * sl_mult, spec.pip_size * 8.0)
-            entry_mid = live_px
-            sl_px = round(max(spec.pip_size, live_px - d_sign * sl_dist), spec.decimals)
-            tp1_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp1_mult), spec.decimals)
-            tp2_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp2_mult), spec.decimals)
-            tp3_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * tp3_mult), spec.decimals)
-            rr_val = round(abs(tp2_px - live_px) / max(abs(live_px - sl_px), 1e-9), 2)
-            sig_obj = opp.signal if opp is not None else None
-
-        # Mode threshold check
         if mode == "SNIPER":
-            qualifies = eff_score >= 70 and adx_val >= 20.0 and rr_val >= 1.80
+            min_sc, min_ml, min_rr, min_ev = 70.0, 58.0, 1.95, 0.22
         elif mode == "BALANCED":
-            qualifies = eff_score >= 62 and rr_val >= 1.55
+            min_sc, min_ml, min_rr, min_ev = 62.0, 54.0, 1.75, EV_MIN_GATE_R
         else:
-            if is_range_regime:
-                qualifies = eff_score >= 50 and rr_val >= 1.35
-            else:
-                qualifies = eff_score >= 54 and rr_val >= 1.40
+            min_sc, min_ml, min_rr, min_ev = 54.0, 50.0, 1.65, EV_MIN_GATE_R
+
+        bars = ring_store.get_candles(spec.symbol, "15m") or ring_store.get_candles(spec.symbol, "5m") or []
+        book = self.sim.books["TRIAL"]
+        base_stake = round(max(1.0, min(25.0, book.starting_equity * 0.20)), 2)
+
+        q9 = evaluate_quant_v9_entry(
+            spec=spec,
+            live_price=live_px,
+            spread_pips=float(pair.spread_pips or 0.5),
+            bars=bars,
+            base_signal=opp.signal if opp is not None else None,
+            fallback_direction=sig_dir,
+            style="INTRADAY",
+            base_stake_usd=base_stake,
+            max_stake_usd=round(base_stake * 1.40, 2),
+            min_confluence_score=min_sc,
+            min_ml_win_prob=min_ml,
+            min_net_rr=min_rr,
+            min_ev_r=min_ev,
+            allow_cold_bars_signal=True,
+        )
+
+        q_reg = str(q9.get("quant_regime") or "TREND_EXPANSION")
+        regime_mode = "MEAN_REVERSION_RANGE" if q_reg == "MEAN_REVERSION_RANGE" else "TREND_EXPANSION"
+        eff_dir = str(q9.get("direction") or sig_dir).upper()
+        if eff_dir not in ("BUY", "SELL"):
+            eff_dir = sig_dir
+
+        if q9.get("approved"):
+            sl_px = float(q9["stop_loss"])
+            tp1_px = float(q9["tp1"])
+            tp2_px = float(q9["tp2"])
+            tp3_px = float(q9["tp3"])
+            eff_score = int(round(float(q9["confluence_score"])))
+            rr_val = float(q9["net_rr"])
+            stake_q9 = float(q9["recommended_stake_usd"])
+        else:
+            atr_ref = (
+                ctx.atr
+                if (ctx is not None and ctx.atr > 0)
+                else max(live_px * (0.0038 if spec.asset_class == "CRYPTO" else 0.0020), spec.pip_size * 12.0)
+            )
+            d_sign = 1.0 if eff_dir == "BUY" else -1.0
+            sl_dist = max(atr_ref * 1.35, spec.pip_size * 8.0)
+            sl_px = round(max(spec.pip_size, live_px - d_sign * sl_dist), spec.decimals)
+            tp1_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * 1.50), spec.decimals)
+            tp2_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * 3.20), spec.decimals)
+            tp3_px = round(max(spec.pip_size, live_px + d_sign * sl_dist * 3.60), spec.decimals)
+            eff_score = int(max(pair.alpha_score, float(q9.get("confluence_score") or 50.0)))
+            rr_val = round(abs(tp2_px - live_px) / max(abs(live_px - sl_px), 1e-9), 2)
+            stake_q9 = base_stake
 
         return {
             "symbol": pair.symbol,
             "spec": spec,
-            "direction": sig_dir,
-            "score": int(eff_score),
+            "direction": eff_dir,
+            "score": eff_score,
             "rr": round(rr_val, 2),
             "adx": round(adx_val, 1),
             "regime_mode": regime_mode,
-            "entry_mid": entry_mid,
+            "quant_regime": q_reg,
+            "ev_r": float(q9.get("expected_value_r") or 0.0),
+            "kelly_mult": float(q9.get("kelly_mult") or 0.0),
+            "recommended_stake_usd": stake_q9,
+            "entry_mid": live_px,
             "stop_loss": sl_px,
             "tp1": tp1_px,
             "tp2": tp2_px,
             "tp3": tp3_px,
-            "signal": sig_obj,
-            "qualifies": qualifies,
+            "signal": opp.signal if opp is not None else None,
+            "qualifies": bool(q9.get("approved")),
         }
 
     def build_scan_telemetry(self) -> TrialScanTelemetry:
+        from app.quant.alpha_v9 import get_pool80_universe_telemetry
+
+        uni_tel = get_pool80_universe_telemetry()
         all_u = [*self.state.elite_pairs, *self.state.standby_pairs]
         open_pairs = [
             p
@@ -639,22 +644,22 @@ class AutonomousTrialEngine:
             else (top_p.nearest_direction if top_p else "BUY")
         )
         top_sc = int(top_p.alpha_score) if top_p else 0
-        top_rr = round(max(1.35, float(top_p.rr_ratio)), 2) if top_p else 1.50
-        top_reg = "YATAY SCALP" if (top_p and top_p.adx < 18.0) else "TREND"
+        top_rr = round(max(1.75, float(top_p.rr_ratio)), 2) if top_p else 2.20
+        top_reg = "BANT DÖNÜŞÜ" if (top_p and top_p.adx < 18.0) else "TREND KIRILIM"
         trained_72h = max(
             int(self.state.lessons_from_72h),
             sum(1 for p in self.sim.books["TRIAL"].closed if p.brain_trained),
         )
         return TrialScanTelemetry(
             scan_seq=int(self.state.scan_seq),
-            open_markets_count=len(open_pairs),
-            total_markets_count=max(17, len(all_u)),
+            open_markets_count=uni_tel["active_pairs_count"],
+            total_markets_count=uni_tel["pool_size"],
             top_symbol=top_sym,
             top_direction=str(top_dir or "BUY"),
             top_score=top_sc,
             top_rr=top_rr,
             top_regime=top_reg,
-            last_action_tr=self.state.last_action_tr or "Açık piyasalar 3 saniyede bir taranıyor",
+            last_action_tr=self.state.last_action_tr or "80-parite Quant v9 evreni canlı taranıyor",
             lessons_from_72h=trained_72h,
             last_scan_ts_ms=int(time.time() * 1000),
         )
@@ -738,6 +743,7 @@ class AutonomousTrialEngine:
 
             spec = cand["spec"]
             safe_lev = 3 if spec.asset_class == "CRYPTO" else 2
+            cand_stake = round(float(cand.get("recommended_stake_usd") or stake_usd), 2)
             try:
                 pos = await self.sim.open_position(
                     "TRIAL",
@@ -754,7 +760,7 @@ class AutonomousTrialEngine:
                     news,
                     requested_leverage=safe_lev,
                     signal=cand["signal"],
-                    budget_usd=stake_usd,
+                    budget_usd=cand_stake,
                     regime_mode=str(cand["regime_mode"]),
                 )
             except ValueError:
@@ -762,9 +768,9 @@ class AutonomousTrialEngine:
             self.state.total_entries += 1
             open_syms.add(sym)
             opened_now += 1
-            reg_lbl = "Yatay Scalp" if cand["regime_mode"] == "RANGE_SCALP" else "Trend Kırılım"
+            reg_lbl = "Bant Dönüşü" if cand["regime_mode"] == "MEAN_REVERSION_RANGE" else "Trend Kırılım"
             self.state.last_action_tr = (
-                f"✅ {sym} {cand['direction']} (${pos.margin_used:.2f} · {safe_lev}x · {reg_lbl}) @ {pos.entry_price} açıldı"
+                f"✅ {sym} {cand['direction']} (${pos.margin_used:.2f} · {safe_lev}x · {reg_lbl} · EV {cand.get('ev_r', 0.2):+.2f}R) @ {pos.entry_price} açıldı"
             )
 
         if opened_now == 0:

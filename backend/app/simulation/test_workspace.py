@@ -208,11 +208,21 @@ class TestSimulationWorkspaceService:
             or brain_service.last_post_mortem_tr
             or ""
         )
+        from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
+
+        uni_tel = get_pool80_universe_telemetry()
+        eff_ver_num = max(9, int(brain_service.brain_version))
         return {
+            "version": "v9",
+            "brain_version": eff_ver_num,
+            "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+            "regime_filter": "Hurst + EV",
+            "pool_size": uni_tel["pool_size"],
+            "active_pairs_count": uni_tel["active_pairs_count"],
+            "exit_physics": dict(QUANT_V9_EXIT_PARAMS),
             "total_lessons": int(brain_service.total_lessons),
             "test_trained_trades": max(trained_in_ledger, int(getattr(brain_service, "ml_training_samples_count", 0))),
             "ml_samples": ml_cnt,
-            "brain_version": int(brain_service.brain_version),
             "active_rules_count": len(signal_learner._calibration_rules),
             "last_lesson_tr": last_lsn,
             "last_trained_at": brain_service.meta_filter.last_trained_at,
@@ -1440,51 +1450,52 @@ class TestSimulationWorkspaceService:
                 continue
 
             try:
+                from app.database import ring_store
+                from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+
                 cand = (
                     auto_stream.active_signals.get((sym, "SCALP"))
                     or auto_stream.active_signals.get((sym, "INTRADAY"))
                     or auto_stream.active_signals.get((sym, "SWING"))
                 )
-                chosen_dir: str | None = None
-                sl_px: float | None = None
-                tp1_px: float | None = None
-                tp2_px: float | None = None
-                sig_score = 0.0
-                sig_rr = 0.0
-
-                if cand and cand.direction in ("BUY", "SELL") and int(cand.confidence) >= min_score:
-                    chosen_dir = str(cand.direction).upper()
-                    sl_px = float(cand.stop_loss)
-                    tp1_px = float(cand.tp1)
-                    tp2_px = float(cand.tp2)
-                    sig_score = float(cand.confidence)
-                    sig_rr = float(cand.rr_ratio or 1.65)
-                else:
-                    # Evaluate live chart signal + AI confluence for active pairs (especially 24/7 Crypto)
-                    sig_data = await personal_service.get_chart_signals(sym, tf_cur, include_ai=True)
-                    act = sig_data.get("active_signal")
-                    ai_inf = sig_data.get("ai_insight") or {}
-                    ai_conf = float(ai_inf.get("confidence_pct") or 0.0)
-                    if act and act.get("status") == "ACTIVE" and act.get("direction") in ("BUY", "SELL"):
-                        d_cand = str(act["direction"]).upper()
-                        eff_sc = max(ai_conf, 58.0)
-                        if eff_sc >= min_score:
-                            chosen_dir = d_cand
-                            sl_px = float(act["sl_price"])
-                            tp1_px = float(act["tp1_price"])
-                            tp2_px = float(act["tp2_price"])
-                            sig_score = eff_sc
-                            r_span = max(abs(float(act["entry_price"]) - sl_px), 1e-9)
-                            sig_rr = abs(tp2_px - float(act["entry_price"])) / r_span
-
-                if not chosen_dir or sig_rr < min_rr:
+                bars_q9 = (
+                    ring_store.get_candles(sym, tf_cur)
+                    or ring_store.get_candles(sym, "5m")
+                    or ring_store.get_candles(sym, "15m")
+                    or []
+                )
+                spec_sym = get_instrument(sym)
+                q9_eval = evaluate_quant_v9_entry(
+                    spec=spec_sym,
+                    live_price=float(tk.price),
+                    spread_pips=float(getattr(tk, "spread_pips", 0.5) or 0.5),
+                    bars=bars_q9,
+                    base_signal=cand,
+                    style="SCALP" if tf_cur in ("1m", "5m") else "INTRADAY",
+                    base_stake_usd=stake_usd,
+                    max_stake_usd=round(stake_usd * 1.40, 2),
+                    min_confluence_score=float(min_score),
+                    min_ml_win_prob=50.0,
+                    min_net_rr=max(1.75, float(min_rr)),
+                    min_ev_r=EV_MIN_GATE_R,
+                    allow_cold_bars_signal=True,
+                )
+                if not q9_eval.get("approved"):
                     continue
+
+                chosen_dir = str(q9_eval["direction"]).upper()
+                sl_px = float(q9_eval["stop_loss"])
+                tp1_px = float(q9_eval["tp1"])
+                tp2_px = float(q9_eval["tp2"])
+                sig_score = float(q9_eval["confluence_score"])
+                sig_rr = float(q9_eval["net_rr"])
 
                 cd_key = (sym, chosen_dir)
                 if (now_ts - self._cooldowns.get(cd_key, 0.0)) < AUTONOMOUS_DIRECTION_COOLDOWN_SEC:
                     continue
 
-                eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+                qk_stake = float(q9_eval.get("recommended_stake_usd") or stake_usd)
+                eff_stake = min(qk_stake, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
                 safe_lev = min(3, max(2, int(cfg.get("max_leverage") or 3)))
                 tr = await self.place_order(
                     symbol=sym,
@@ -1497,7 +1508,14 @@ class TestSimulationWorkspaceService:
                     leverage_override=float(safe_lev),
                     mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
                     strategy_source="AI_TRADER",
-                    entry_context_override={"confluence_score": round(sig_score, 1), "rr_ratio": round(sig_rr, 2)},
+                    entry_context_override={
+                        **(q9_eval.get("features") or {}),
+                        "confluence_score": round(sig_score, 1),
+                        "rr_ratio": round(sig_rr, 2),
+                        "quant_regime": q9_eval.get("quant_regime"),
+                        "expected_value_r": q9_eval.get("expected_value_r"),
+                        "kelly_mult": q9_eval.get("kelly_mult"),
+                    },
                 )
                 self._cooldowns[cd_key] = now_ts
                 ai_open.append(tr)

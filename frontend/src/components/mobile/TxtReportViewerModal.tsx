@@ -35,7 +35,7 @@ export function TxtReportViewerModal({
     kind === "performance"
       ? "⚡ Performans, Kâr & Onaylı Sinyal Raporu (.TXT)"
       : kind === "brain_json"
-        ? "🧠 Quantum Brain v8 Kalıcı Hafıza Yedeği (.JSON)"
+        ? "🧠 Quantum Beyin v9 Kalıcı Hafıza Yedeği (.JSON)"
         : "📄 Sistem Test & Düzeltme Denetim Raporu (.TXT)";
 
   const loadReport = async () => {

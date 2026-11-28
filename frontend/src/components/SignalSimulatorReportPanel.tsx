@@ -37,6 +37,15 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
   const totalLessonsBadge = rep?.total_lessons_count ?? k?.total_lessons_count ?? (rep?.ai_reviews.length ?? 0) + aiLessons.length;
   const activeCalibs = (rep?.active_calibrations ?? []).filter((c) => Math.abs(c.delta_score) >= 0.1);
   const activeRulesCount = k?.active_rules_count ?? activeCalibs.length;
+  const brainVerLabel = rep?.version ?? `v${Math.max(9, rep?.brain_version ?? 9)}`;
+  const poolSize = rep?.pool_size ?? 80;
+  const activePairsCount = rep?.active_pairs_count ?? rep?.by_pair.length ?? 50;
+  const tp1Trig = rep?.exit_physics?.tp1_trigger_r ?? rep?.tp1_trigger_r ?? 1.4;
+  const tp1Pct = rep?.exit_physics?.tp1_partial_pct ?? 30;
+  const beLock = rep?.exit_physics?.be_lock_r ?? 0.2;
+  const runnerPct = rep?.exit_physics?.runner_pct ?? 70;
+  const atrTrail = rep?.exit_physics?.atr_trail_mult ?? rep?.atr_trail_mult ?? 2.8;
+  const evMin = rep?.exit_physics?.ev_min_r ?? rep?.ev_min_r ?? 0.18;
 
   if (compact) {
     return (
@@ -49,8 +58,8 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             <Target className="w-4 h-4 text-gold shrink-0" />
             <h2 className="text-xs sm:text-sm font-semibold text-ink truncate">
               {isTr
-                ? "Onaylı Sinyal Simülatörü & AI Öz-Öğrenme Özeti"
-                : "Approved Signal Simulator & AI Self-Learning"}
+                ? `🎯 Onaylı Sinyal Simülatörü & Beyin ${brainVerLabel} (Triple-Barrier) Özeti`
+                : `Approved Signal Simulator & Brain ${brainVerLabel} Summary`}
             </h2>
           </div>
           <button
@@ -83,7 +92,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             </div>
           </div>
           <div className="p-2 rounded-lg bg-canvas border border-hairline">
-            <div className="text-[10px] text-muted font-sans">{isTr ? "Brain v8 Dersleri" : "Brain Lessons"}</div>
+            <div className="text-[10px] text-muted font-sans">{isTr ? `Beyin ${brainVerLabel} Dersleri` : "Brain Lessons"}</div>
             <div className="text-sm font-bold text-gold">{totalLessonsBadge}</div>
           </div>
         </div>
@@ -113,19 +122,19 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
               <Target className="w-4 h-4 text-gold shrink-0" />
               <span>
                 {isTr
-                  ? "Onaylı Sinyal Simülatörü & Brain v8 Öğrenme Raporu"
-                  : "Approved Signal Simulator & Brain v8 Learning Report"}
+                  ? `🎯 Onaylı Sinyal Simülatörü & Beyin ${brainVerLabel} (Triple-Barrier) Öğrenme Raporu`
+                  : `Approved Signal Simulator & Brain ${brainVerLabel} (Triple-Barrier) Learning Report`}
               </span>
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-long/10 border border-long/40 text-[10px] font-mono text-long inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3" />
-              <span>{isTr ? "7/24 Otomatik · Brain v8 Senkron · %100 İzole" : "24/7 Zero-Risk Isolated"}</span>
+              <span>{isTr ? `7/24 Otomatik · Beyin ${brainVerLabel} Senkron · %100 İzole` : "24/7 Zero-Risk Isolated"}</span>
             </span>
           </div>
           <p className="text-[11px] text-muted">
             {isTr
-              ? "Her ONAYLI (QUALIFIED) sinyali $100 sanal portföyde (1R = $1.00) gerçek spread/komisyon, %35 TP1 (+0.25R BE), %35 TP2 ve 2.2x ATR iz süren stopla simüle eder; Brain v8 hafızasıyla birleşik çalışır."
-              : "Auto-simulates every QUALIFIED signal on a $100 normalized portfolio, unified with Brain v8 calibration & lessons."}
+              ? `Her ONAYLI (QUALIFIED) sinyali $100 sanal portföyde gerçek spread/komisyon, %${tp1Pct} TP1 (+${tp1Trig.toFixed(2)}R -> +${beLock.toFixed(2)}R Kilit) · %${runnerPct} ${atrTrail.toFixed(1)}x ATR Runner · EV >= +${evMin.toFixed(2)}R kurallarıyla simüle eder; Beyin ${brainVerLabel} hafızasıyla birleşik çalışır.`
+              : `Auto-simulates every QUALIFIED signal on a $100 normalized portfolio with %${tp1Pct} TP1 (+${tp1Trig.toFixed(2)}R -> +${beLock.toFixed(2)}R lock), %${runnerPct} ${atrTrail.toFixed(1)}x ATR Runner & EV >= +${evMin.toFixed(2)}R.`}
           </p>
         </div>
 
@@ -177,13 +186,13 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
           <div className="text-sm font-bold text-long">
             {activeRulesCount} {isTr ? "kural" : "rules"}
           </div>
-          <div className="text-[10px] text-muted">Confluence + MFE Kalkanı</div>
+          <div className="text-[10px] text-muted">Hurst + EV ≥ +{evMin.toFixed(2)}R</div>
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
-          <div className="text-[10px] text-muted font-sans">{isTr ? "Brain v8 Hafızası" : "Brain Lessons"}</div>
+          <div className="text-[10px] text-muted font-sans">{isTr ? `Beyin ${brainVerLabel} Hafızası` : "Brain Lessons"}</div>
           <div className="text-sm font-bold text-gold">{totalLessonsBadge} ders</div>
-          <div className="text-[10px] text-muted">17 parite · 3 stil</div>
+          <div className="text-[10px] text-muted">{activePairsCount} Aktif / {poolSize} Havuz Parite</div>
         </div>
 
         <div className="p-2.5 rounded-lg bg-canvas border border-hairline">
@@ -203,7 +212,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
             <span className="font-semibold text-gold">
               {latestReview
                 ? `Son Türkçe AI Kök-Neden & Kural Ayarı (#${latestReview.closed_milestone} · ${latestReview.provider})`
-                : `Brain v8 Öz-Öğrenme Aktif (${totalLessonsBadge} Kayıtlı İşlem Dersi · ${activeRulesCount} Aktif Kural)`}
+                : `Beyin ${brainVerLabel} (Meta-Label) Öz-Öğrenme Aktif (${totalLessonsBadge} Kayıtlı İşlem Dersi · ${activeRulesCount} Aktif Kural)`}
             </span>
             {latestReview?.dominant_pathology_tr && (
               <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${pathologyTone(latestReview.dominant_pathology)}`}>
@@ -216,7 +225,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
               ? latestReview.review_tr
               : aiLessons[0]
                 ? `${aiLessons[0].lesson_tr} — ${aiLessons[0].applied_fix_tr}`
-                : "Onaylı sinyaller canlı akışta açılıp kapandıkça 13 ML özniteliği, MFE/MAE sapması ve patoloji sınıfı kaydedilir; her 5 kapanışta kök-neden teşhisi üretilip Bayezyen evrim tetiklenir."}
+                : "Onaylı sinyaller canlı akışta açılıp kapandıkça 20 Qlib mikro-yapı özniteliği, Triple-Barrier MFE/MAE sapması ve patoloji sınıfı kaydedilir; her 5 kapanışta kök-neden teşhisi üretilip Purged Embargo evrimi tetiklenir."}
           </p>
         </div>
       </div>
@@ -225,7 +234,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-hairline pb-2">
         {(
           [
-            ["breakdown", `📊 Stil & Parite (${rep?.by_pair.length ?? 17})`],
+            ["breakdown", `📊 Stil & Parite (${activePairsCount}/${poolSize} Havuz)`],
             ["calibrations", `⚖️ Kalibrasyon (${rep?.active_calibrations.length ?? 0})`],
             ["trades", `📈 İşlemler (${(k?.open_count ?? 0) + (rep?.recent_closed.length ?? 0)})`],
             ["reviews", `🧠 AI Dersleri (${totalLessonsBadge})`],
@@ -308,7 +317,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-canvas text-muted border-b border-hairline sticky top-0">
                     <tr>
-                      <th className="py-2 px-3 font-medium">Parite (17 Evren)</th>
+                      <th className="py-2 px-3 font-medium">Parite ({activePairsCount} Aktif / {poolSize} Havuz)</th>
                       <th className="py-2 px-2 font-medium">Brain Katmanı</th>
                       <th className="py-2 px-2 font-medium text-right">Canlı (Açık/Kap.)</th>
                       <th className="py-2 px-2 font-medium text-right">Eğitim Bazı (WFO/Ders)</th>
@@ -553,7 +562,7 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
           ) : (
             (rep?.ai_reviews.length ?? 0) === 0 && (
               <div className="p-4 rounded-xl bg-canvas border border-hairline text-center text-xs text-muted">
-                Brain v8 ders hafızası ilk taramayla birlikte burada Türkçe kök-neden dersleri olarak listelenir.
+                Beyin {brainVerLabel} (Triple-Barrier) ders hafızası ilk taramayla birlikte burada Türkçe kök-neden dersleri olarak listelenir.
               </div>
             )
           )}

@@ -446,7 +446,19 @@ export function VeteranMasterView() {
         <div className="flex flex-wrap items-center gap-4">
           <span>
             <span className="text-muted font-sans">{isTr ? "Aktif Beyin:" : "Active Brain:"}</span>{" "}
-            <strong className="text-gold">v{brainState?.brain_version ?? 1} (Kalıcı Kayıtlı)</strong>
+            <strong className="text-gold">
+              {brainState?.version ?? `v${Math.max(9, brainState?.brain_version ?? 9)}`} (Meta-Label · Kalıcı Kayıtlı)
+            </strong>
+          </span>
+          <span>
+            <span className="text-muted font-sans">{isTr ? "Rejim Filtresi:" : "Regime Filter:"}</span>{" "}
+            <strong className="text-long">Hurst + EV (≥ +0.18R)</strong>
+          </span>
+          <span>
+            <span className="text-muted font-sans">{isTr ? "Evren:" : "Universe:"}</span>{" "}
+            <strong className="text-ink">
+              {brainState?.active_pairs_count ?? 50} Aktif / {brainState?.pool_size ?? 80} Havuz Parite
+            </strong>
           </span>
           <span>
             <span className="text-muted font-sans">{isTr ? "Geçmiş Eğitim Dersi (Replay):" : "Replay Lessons:"}</span>{" "}

@@ -185,7 +185,7 @@ class ElitePair(BaseModel):
 class TrialScanTelemetry(BaseModel):
     scan_seq: int = 0
     open_markets_count: int = 0
-    total_markets_count: int = 17
+    total_markets_count: int = 80
     top_symbol: str = ""
     top_direction: str = "BUY"
     top_score: int = 0
@@ -333,6 +333,26 @@ class DataMode(BaseModel):
 
 
 class SimStateResponse(BaseModel):
+    version: str = "v9"
+    brain_version: int = 9
+    engine_arch: str = "QUANT_V9_TRIPLE_BARRIER_META"
+    pool_size: int = 80
+    active_pairs_count: int = 50
+    tp1_trigger_r: float = 1.4
+    atr_trail_mult: float = 2.8
+    ev_min_r: float = 0.18
+    exit_physics: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "tp1_trigger_r": 1.4,
+            "tp1_partial_pct": 30,
+            "mr_tp1_partial_pct": 60,
+            "be_lock_r": 0.2,
+            "runner_pct": 70,
+            "atr_trail_mult": 2.8,
+            "stagnation_bars": 16,
+            "ev_min_r": 0.18,
+        }
+    )
     server_ts_ms: int
     trial: TrialStatusView
     books: dict[str, BookSummary]
