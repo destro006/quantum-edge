@@ -10,14 +10,15 @@ import { EnginesView } from "@/components/EnginesView";
 import { ExecutionSettingsView } from "@/components/ExecutionSettingsView";
 import { NewsIntelView } from "@/components/NewsIntelView";
 import { PositionsDock } from "@/components/PositionsDock";
+import { RealBrokerRequiredPrompt } from "@/components/RealBrokerRequiredPrompt";
 import { SideRail } from "@/components/SideRail";
-import { SimulationLabView } from "@/components/SimulationLabView";
 import { TopBar } from "@/components/TopBar";
 import { VeteranCommandReceiptDrawer } from "@/components/VeteranCommandReceiptDrawer";
 import { VeteranEvolutionBar } from "@/components/VeteranEvolutionBar";
 import { VeteranMasterView } from "@/components/VeteranMasterView";
 import { WatchlistPanel } from "@/components/WatchlistPanel";
 import { WhatsAppAlertsView } from "@/components/WhatsAppAlertsView";
+import { readSharedPairContext, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -41,6 +42,8 @@ export default function HomePage() {
     setVeteranState,
     setBrainState,
     fetchDeliveries,
+    realBrokerPrompt,
+    setRealBrokerPrompt,
     toast,
   } = useTerminalStore(
     useShallow((s) => ({
@@ -61,6 +64,8 @@ export default function HomePage() {
       setVeteranState: s.setVeteranState,
       setBrainState: s.setBrainState,
       fetchDeliveries: s.fetchDeliveries,
+      realBrokerPrompt: s.realBrokerPrompt,
+      setRealBrokerPrompt: s.setRealBrokerPrompt,
       toast: s.toast,
     }))
   );
@@ -70,9 +75,20 @@ export default function HomePage() {
 
   useEffect(() => {
     try {
-      const symParam = new URLSearchParams(window.location.search).get("symbol");
-      if (symParam && symParam.trim()) {
-        void setSelectedSymbol(symParam.trim().toUpperCase());
+      const qs = new URLSearchParams(window.location.search);
+      const symParam = qs.get("symbol");
+      const tfParam = qs.get("tf");
+      const shared = readSharedPairContext();
+      const targetSym = symParam?.trim().toUpperCase() || shared?.symbol;
+      const targetTf = tfParam?.trim().toLowerCase() || shared?.timeframe;
+      if (targetSym) {
+        useTerminalStore.setState({ selectedSymbol: targetSym });
+      }
+      if (targetTf) {
+        useTerminalStore.setState({ timeframe: targetTf });
+      }
+      if (targetSym) {
+        saveSharedPairContext(targetSym, targetTf || useTerminalStore.getState().timeframe);
       }
     } catch {
       // ignore
@@ -379,7 +395,6 @@ export default function HomePage() {
         )}
 
         {activeTab === "alpha" && <AlphaScannerView />}
-        {activeTab === "simulation" && <SimulationLabView />}
         {activeTab === "veteran" && <VeteranMasterView />}
         {activeTab === "engines" && <EnginesView />}
         {activeTab === "news" && <NewsIntelView />}
@@ -388,6 +403,18 @@ export default function HomePage() {
       </div>
 
       <VeteranCommandReceiptDrawer />
+
+      <RealBrokerRequiredPrompt
+        open={Boolean(realBrokerPrompt)}
+        workspaceLabel="Pro"
+        messageTr={realBrokerPrompt?.messageTr}
+        draft={realBrokerPrompt?.draft ?? null}
+        onClose={() => setRealBrokerPrompt(null)}
+        onConnectBroker={() => {
+          setCompactDrawer("none");
+          setActiveTab("execution");
+        }}
+      />
 
       {toast && (
         <div

@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.personal.service import personal_service
+from app.personal.service import RealBrokerRequiredError, personal_service
 
 router = APIRouter(prefix="/api/personal", tags=["personal"])
 
@@ -61,7 +62,7 @@ class PersonalTestRequest(BaseModel):
 
 @router.get("/state")
 async def get_personal_state() -> dict[str, Any]:
-    return await personal_service.get_state()
+    return await personal_service.get_state(live_only=True)
 
 
 @router.put("/config")
@@ -87,7 +88,7 @@ async def get_personal_signals(
 
 @router.post("/order")
 @router.post("/orders")
-async def place_personal_order(body: PersonalOrderRequest) -> dict[str, Any]:
+async def place_personal_order(body: PersonalOrderRequest) -> Any:
     try:
         return await personal_service.place_order(
             symbol=body.symbol,
@@ -103,6 +104,18 @@ async def place_personal_order(body: PersonalOrderRequest) -> dict[str, Any]:
             leverage_override=body.leverage,
             lot_size=body.lot_size,
             mt5_margin_leverage=body.mt5_margin_leverage,
+            require_real_broker=True,
+        )
+    except RealBrokerRequiredError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "REAL_BROKER_REQUIRED",
+                "code": "REAL_BROKER_REQUIRED",
+                "detail": "REAL_BROKER_REQUIRED",
+                "message_tr": exc.message_tr,
+                "order_draft": exc.order_draft,
+            },
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

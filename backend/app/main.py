@@ -15,7 +15,7 @@ import zlib
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 import httpx
 
 from app.ai.intelligence import ai_intelligence
@@ -41,7 +41,7 @@ from app.i18n import (
     localize_sim_state,
     resolve_locale,
 )
-from app.execution.ccxt_adapter import test_ccxt_connection
+from app.execution.ccxt_adapter import live_order_guard_status, live_orders_enabled, test_ccxt_connection
 from app.execution.mt5_adapter import test_mt5_connection
 from app.execution.paper_broker import paper_broker
 from app.market.feed import FeedUnavailableError, market_feed
@@ -84,11 +84,13 @@ from app.services.perf_monitor import event_loop_monitor
 from app.personal.service import background_personal_loop
 from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
+from app.api.test_workspace import router as test_workspace_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
 from app.simulation.models import QuickEnterRequest
 from app.simulation.service import background_sim_loop, sim_service
+from app.simulation.test_workspace import background_test_workspace_loop
 from app.veteran.service import background_veteran_loop, veteran_service
 
 
@@ -133,6 +135,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(background_brain_loop()),
         asyncio.create_task(background_storage_maintenance_loop()),
         asyncio.create_task(background_personal_loop()),
+        asyncio.create_task(background_test_workspace_loop()),
     ]
     try:
         yield
@@ -163,6 +166,7 @@ app = FastAPI(
 )
 app.include_router(accounts_router)
 app.include_router(personal_router)
+app.include_router(test_workspace_router)
 app.include_router(assistant_router)
 specialist_registry.bind_app(app)
 
@@ -814,17 +818,52 @@ async def api_delete_recipient(recipient_id: str) -> dict[str, bool]:
 
 
 @app.get("/api/execution/state")
-async def get_execution_state() -> dict[str, Any]:
-    balance = await paper_broker.get_balance()
+async def get_execution_state(scope: str = Query("PRO")) -> dict[str, Any]:
+    from app.execution.account_autonomy import account_autonomy_service
+
+    sc_u = scope.upper()
     guardrails = await paper_broker.get_guardrails()
-    positions = await paper_broker.list_positions()
+    if sc_u == "TEST":
+        balance = await paper_broker.get_balance()
+        positions = await paper_broker.list_positions(scope="TEST")
+        open_pos = [p.model_dump() for p in positions if p.status == "OPEN"]
+        closed_pos = [p.model_dump() for p in positions if p.status == "CLOSED"]
+        return {
+            "scope": "TEST",
+            "balance": balance,
+            "guardrails": guardrails.model_dump(),
+            "open_positions": open_pos,
+            "history": closed_pos[:30],
+            "live_broker_connected": False,
+            "live_order_guard": live_order_guard_status(),
+        }
+
+    # Strict PRO Live-Only view: ZERO PAPER / SIM / TEST rows ever returned
+    positions = await paper_broker.list_positions(scope="PRO")
     open_pos = [p.model_dump() for p in positions if p.status == "OPEN"]
     closed_pos = [p.model_dump() for p in positions if p.status == "CLOSED"]
+    pro_accts = await account_autonomy_service.list_accounts(scope="PRO", ensure_default=False)
+    has_creds = bool(settings.ccxt_api_key or settings.mt5_login or len(pro_accts) > 0)
+    live_connected = bool(live_orders_enabled() and has_creds)
+    wallet_sum = sum(float(a.get("wallet_balance_usd") or 0.0) for a in pro_accts)
+    realized_sum = sum(float(p.get("realized_pnl") or 0.0) for p in closed_pos)
+    unrealized_sum = sum(float(p.get("unrealized_pnl") or 0.0) for p in open_pos)
+    pro_balance = {
+        "equity": round(wallet_sum + realized_sum + unrealized_sum, 2) if wallet_sum > 0 else 0.0,
+        "starting_equity": round(wallet_sum, 2) if wallet_sum > 0 else 0.0,
+        "daily_pnl": round(realized_sum + unrealized_sum, 2),
+    }
+    g_dump = guardrails.model_dump()
+    if g_dump.get("active_broker") == "PAPER":
+        g_dump["active_broker"] = "XM_MT5" if settings.mt5_login else "CCXT"
     return {
-        "balance": balance,
-        "guardrails": guardrails.model_dump(),
+        "scope": "PRO",
+        "balance": pro_balance,
+        "guardrails": g_dump,
         "open_positions": open_pos,
         "history": closed_pos[:30],
+        "live_broker_connected": live_connected,
+        "live_order_guard": live_order_guard_status(),
     }
 
 
@@ -832,8 +871,11 @@ async def get_execution_state() -> dict[str, Any]:
 async def place_order(
     request: Request,
     req: ManualOrderRequest,
+    scope: str = Query("PRO"),
     locale: str | None = Query(None),
-) -> dict[str, Any]:
+) -> Any:
+    from app.execution.account_autonomy import account_autonomy_service, decrypt_credentials
+
     loc = resolve_locale(request, locale)
     try:
         spec = get_instrument(req.symbol)
@@ -846,6 +888,61 @@ async def place_order(
                 else f"{spec.symbol} feed is {reason} — orders are blocked until a real live quote arrives."
             )
             raise ValueError(msg)
+
+        sc_u = scope.upper()
+        if sc_u != "TEST":
+            # Strictly enforce real credentialed broker in PRO workspace (NO silent paper fallback!)
+            pro_rows = await brain_service.storage.list_account_profiles(scope="PRO")
+            want_crypto = spec.asset_class == "CRYPTO"
+            matching_acct = None
+            for row in pro_rows:
+                ex = str(row.get("exchange") or "").upper()
+                if ex == "PAPER":
+                    continue
+                creds = decrypt_credentials(str(row.get("encrypted_credentials") or ""))
+                if want_crypto and ex in ("BINANCE_FUTURES", "BYBIT", "OKX", "CCXT") and creds.get("api_key") and creds.get("api_secret"):
+                    matching_acct = row
+                    break
+                if (not want_crypto) and ex == "XM_MT5" and creds.get("mt5_login") and creds.get("mt5_password"):
+                    matching_acct = row
+                    break
+
+            runtime_ok = (
+                bool(settings.ccxt_api_key and settings.ccxt_api_secret)
+                if want_crypto
+                else bool(settings.mt5_login and settings.mt5_password)
+            )
+            if (not live_orders_enabled()) or (matching_acct is None and not runtime_ok) or req.broker == "PAPER":
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "status": "REAL_BROKER_REQUIRED",
+                        "code": "REAL_BROKER_REQUIRED",
+                        "detail": "REAL_BROKER_REQUIRED",
+                        "message_tr": (
+                            f"⚡ Pro Terminal yalnızca gerçek borsa işlemleri içindir ({'CCXT Kripto API' if want_crypto else 'XM MT5'} bağlı değil veya canlı emir kilidi kapalı). "
+                            "Gerçek Borsa API bağlayabilir veya bu işlemi tek dokunuşla 🧪 Test & Simülasyon alanında açabilirsiniz."
+                        ),
+                        "order_draft": {
+                            "symbol": spec.symbol,
+                            "direction": req.direction,
+                            "lot_size": req.lot_size,
+                            "entry_price": req.entry_price or tick.price,
+                            "stop_loss": req.stop_loss,
+                            "tp1": req.tp1,
+                            "tp2": req.tp2,
+                            "leverage": req.leverage,
+                        },
+                    },
+                )
+            eff_broker = "CCXT" if want_crypto else "XM_MT5"
+            req = req.model_copy(
+                update={
+                    "broker": eff_broker,  # type: ignore[arg-type]
+                    "account_id": req.account_id or (str(matching_acct["account_id"]) if matching_acct else None),
+                }
+            )
+
         cal = get_economic_calendar()
         news_guard = any(ev.guard_active for ev in cal)
         pos = await paper_broker.open_order(
@@ -1051,20 +1148,33 @@ async def get_mobile_digest(
     )
 
     bal = await paper_broker.get_balance()
-    pro_open = await paper_broker.list_positions(status="OPEN")
+    all_broker_open = await paper_broker.list_positions(status="OPEN")
+    pro_open = [p for p in all_broker_open if not str(p.broker).upper().startswith(("PAPER", "TEST", "SIM"))]
     try:
-        pers_open = await brain_service.storage.load_personal_trades(status="OPEN", limit=40)
+        raw_pers_open = await brain_service.storage.load_personal_trades(status="OPEN", limit=40)
+        pers_open = [
+            t for t in raw_pers_open if not str(t.get("broker", "PAPER")).upper().startswith(("PAPER", "TEST", "SIM"))
+        ]
     except Exception:
+        raw_pers_open = []
         pers_open = []
+    try:
+        test_ws_open = [
+            t
+            for t in await brain_service.storage.load_test_workspace_trades(limit=60)
+            if t.get("status") == "OPEN"
+        ]
+    except Exception:
+        test_ws_open = []
 
     sim_rep = signal_learner.build_report()
     sim_open = sim_rep.get("open_trades") or []
 
-    # Exclude symbols that already have an OPEN position in the same direction across Pro, Personal, or SignalSimulator
+    # Exclude symbols that already have an OPEN position in the same direction across Pro, Personal, Test, or SignalSimulator
     open_same_dir: set[tuple[str, str]] = set()
-    for p in pro_open:
+    for p in all_broker_open:
         open_same_dir.add((str(p.symbol), str(p.direction).upper()))
-    for t in pers_open:
+    for t in [*raw_pers_open, *test_ws_open]:
         if isinstance(t, dict) and t.get("symbol") and t.get("direction"):
             open_same_dir.add((str(t["symbol"]), str(t["direction"]).upper()))
     for st_tr in sim_open:

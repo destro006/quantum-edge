@@ -341,16 +341,19 @@ class AutoStreamEngine:
                                 account_autonomy_service,
                                 evaluate_signal_for_account,
                             )
+                            from app.execution.ccxt_adapter import live_orders_enabled
 
                             pro_accounts = await account_autonomy_service.list_accounts(
                                 scope="PRO", ensure_default=False
                             )
                             enabled_accounts = [
-                                a for a in pro_accounts if a.get("is_autonomous_enabled")
+                                a
+                                for a in pro_accounts
+                                if a.get("is_autonomous_enabled") and str(a.get("exchange", "")).upper() != "PAPER"
                             ]
 
-                            if enabled_accounts and active_sig.direction in ("BUY", "SELL"):
-                                open_pos_all = await paper_broker.list_positions("OPEN")
+                            if enabled_accounts and live_orders_enabled() and active_sig.direction in ("BUY", "SELL"):
+                                open_pos_all = await paper_broker.list_positions("OPEN", scope="PRO")
                                 is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
                                 is_focus = brain_service.pruner.is_focus(active_sig.symbol)
                                 parity_ok, _ = market_feed.can_autonomous_execute(active_sig.symbol)
@@ -384,7 +387,7 @@ class AutoStreamEngine:
                                             is_focus=is_focus,
                                             news_guard_active=active_sig.news_guard_active,
                                         )
-                                        if not dec.allowed or dec.quantity <= 0:
+                                        if not dec.allowed or dec.quantity <= 0 or dec.broker_type == "PAPER":
                                             continue
                                         try:
                                             pos = await paper_broker.open_order(
@@ -422,35 +425,6 @@ class AutoStreamEngine:
                                                 active_sig.symbol,
                                                 st,
                                             )
-                            else:
-                                guardrails = await paper_broker.get_guardrails()
-                                if guardrails.auto_execute_enabled and active_sig.direction in ("BUY", "SELL"):
-                                    today_utc = datetime.utcnow().strftime("%Y-%m-%d")
-                                    if self._daily_aplus_execs[0] != today_utc:
-                                        self._daily_aplus_execs = (today_utc, 0)
-                                    is_quar = brain_service.pruner.is_quarantined(active_sig.symbol)
-                                    focus_ok = (not is_quar) and ((not guardrails.focus_pairs_only) or brain_service.pruner.is_focus(active_sig.symbol))
-                                    a_plus_ok = (not guardrails.a_plus_only_mode) or (active_sig.is_a_plus and self._daily_aplus_execs[1] < 8)
-                                    parity_ok, _ = market_feed.can_autonomous_execute(active_sig.symbol)
-                                    if focus_ok and a_plus_ok and parity_ok:
-                                        pos = await paper_broker.open_order(
-                                            ManualOrderRequest(
-                                                symbol=active_sig.symbol,
-                                                direction=active_sig.direction,
-                                                entry_price=(active_sig.entry_low + active_sig.entry_high) / 2.0,
-                                                stop_loss=active_sig.stop_loss,
-                                                tp1=active_sig.tp1,
-                                                tp2=active_sig.tp2,
-                                                tp3=active_sig.tp3,
-                                                signal_id=active_sig.id,
-                                            ),
-                                            live_price=item.tick.price,
-                                            news_guard_active=active_sig.news_guard_active,
-                                            confidence=active_sig.confidence,
-                                            is_auto=True,
-                                        )
-                                        self._daily_aplus_execs = (today_utc, self._daily_aplus_execs[1] + 1)
-                                        await engine_loop.ws_hub.broadcast("execution_update", pos.model_dump())
                         except Exception:
                             logger.exception("Autonomous execution evaluation failed for %s:%s", sym, st)
 

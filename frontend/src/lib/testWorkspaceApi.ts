@@ -1,0 +1,173 @@
+/** Frontend API client & types for `/test` (`🧪 Test & Simülasyon`) Workspace. */
+
+import { getApiBase } from "@/lib/api";
+import type {
+  PersonalSignalsResponse,
+  PersonalTestRun,
+  PersonalTrade,
+} from "@/lib/personalApi";
+import type { SignalRecord } from "@/lib/types";
+
+export interface TestWorkspaceConfig {
+  starting_balance_usd: number;
+  order_budget_usd: number;
+  risk_pct: number;
+  max_leverage: number;
+  mt5_margin_leverage: 100 | 200 | 500;
+  default_symbol: string;
+  default_timeframe: string;
+  autonomous_enabled: boolean;
+  autonomous_strategy: "PRO" | "PERSONAL";
+  autonomous_scope: "ACTIVE_PAIR" | "FOCUS_PAIRS";
+  buy_sell_ai_mode: boolean;
+  max_open_test_positions: number;
+}
+
+export interface TestWorkspaceSummary {
+  starting_balance_usd: number;
+  current_balance_usd: number;
+  equity_usd: number;
+  realized_pnl_usd: number;
+  unrealized_pnl_usd: number;
+  used_margin_usd: number;
+  free_margin_usd: number;
+  total_fees_usd: number;
+  open_count: number;
+  closed_count: number;
+  win_rate_pct: number;
+}
+
+export interface TestWorkspaceInstrument {
+  symbol: string;
+  display_name: string;
+  asset_class: string;
+  decimals: number;
+  tv_symbol?: string;
+  price: number | null;
+  bid: number | null;
+  ask: number | null;
+  daily_change_pct: number;
+  spread_pips: number | null;
+  status: string;
+  is_quarantined: boolean;
+  is_focus: boolean;
+  pair_tier: string;
+}
+
+export interface TestWorkspaceTrade extends PersonalTrade {
+  strategy_source?: "MANUAL" | "AUTO_PRO" | "AUTO_PERSONAL" | string;
+}
+
+export interface TestWorkspaceStateResponse {
+  config: TestWorkspaceConfig;
+  summary: TestWorkspaceSummary;
+  open_trades: TestWorkspaceTrade[];
+  closed_trades: TestWorkspaceTrade[];
+  instruments: TestWorkspaceInstrument[];
+  focus_pairs: string[];
+  latest_backtest: PersonalTestRun | null;
+}
+
+export interface TestWorkspaceSignalsResponse extends PersonalSignalsResponse {
+  pro_signal?: SignalRecord | null;
+}
+
+export interface WalkForwardPairSummary {
+  symbol: string;
+  asset_class?: string;
+  style?: string;
+  trades?: number;
+  oos_trades?: number;
+  win_rate_pct?: number;
+  profit_factor?: number;
+  post_fee_pf?: number;
+  net_profit_pct?: number;
+  post_fee_net_profit_pct?: number;
+  max_drawdown_pct?: number;
+  passed?: boolean;
+}
+
+export interface TestWorkspaceBacktestResponse {
+  mode: "PERSONAL" | "WALK_FORWARD";
+  result: PersonalTestRun | {
+    pairs_evaluated?: number;
+    post_fee_net_profit_pct?: number;
+    avg_post_fee_pf?: number;
+    multi_regime_passed_pairs?: number;
+    pairs?: WalkForwardPairSummary[];
+    pair_results?: Record<string, WalkForwardPairSummary>;
+  };
+}
+
+async function reqTestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${getApiBase()}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    throw new Error((typeof body.detail === "string" && body.detail) || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const testWorkspaceApi = {
+  getState: () => reqTestJson<TestWorkspaceStateResponse>("/api/test-workspace/state"),
+  updateConfig: (patch: Partial<TestWorkspaceConfig>) =>
+    reqTestJson<{ config: TestWorkspaceConfig; state: TestWorkspaceStateResponse }>(
+      "/api/test-workspace/config",
+      {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }
+    ),
+  getSignals: (symbol: string, timeframe: string) => {
+    const q = new URLSearchParams({ symbol, timeframe });
+    return reqTestJson<TestWorkspaceSignalsResponse>(`/api/test-workspace/signals?${q.toString()}`);
+  },
+  placeOrder: (body: {
+    symbol: string;
+    direction: "BUY" | "SELL";
+    timeframe: string;
+    entry_price?: number;
+    stop_loss?: number;
+    tp1?: number;
+    tp2?: number;
+    lot_size?: number;
+    budget_usd?: number;
+    risk_pct?: number;
+    leverage?: number;
+    mt5_margin_leverage?: number;
+  }) =>
+    reqTestJson<TestWorkspaceTrade>("/api/test-workspace/orders", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  closePosition: (tradeId: string) =>
+    reqTestJson<TestWorkspaceTrade>(`/api/test-workspace/positions/${encodeURIComponent(tradeId)}/close`, {
+      method: "POST",
+    }),
+  breakevenPosition: (tradeId: string) =>
+    reqTestJson<TestWorkspaceTrade>(
+      `/api/test-workspace/positions/${encodeURIComponent(tradeId)}/breakeven`,
+      { method: "POST" }
+    ),
+  closeAllPositions: () =>
+    reqTestJson<{ closed_count: number; state: TestWorkspaceStateResponse }>(
+      "/api/test-workspace/positions/close-all",
+      { method: "POST" }
+    ),
+  resetAccount: (newBalanceUsd?: number) =>
+    reqTestJson<TestWorkspaceStateResponse>("/api/test-workspace/reset", {
+      method: "POST",
+      body: JSON.stringify(
+        newBalanceUsd !== undefined ? { new_balance_usd: newBalanceUsd } : {}
+      ),
+    }),
+  runBacktest: (mode: "PERSONAL" | "WALK_FORWARD", timeframe: string) =>
+    reqTestJson<TestWorkspaceBacktestResponse>("/api/test-workspace/backtest", {
+      method: "POST",
+      body: JSON.stringify({ mode, timeframe }),
+    }),
+};

@@ -300,11 +300,26 @@ def parse_deterministic_turkish_steps(
     """Deterministic multi-step Turkish command parser with 0 external dependencies."""
     overrides = alias_overrides or {}
     prefs = preferences or {}
-    ws = "PERSONAL" if str(workspace).upper() == "PERSONAL" else "PRO"
+    raw_ws = str(workspace).upper()
+    ws = "TEST" if raw_ws == "TEST" else ("PERSONAL" if raw_ws == "PERSONAL" else "PRO")
     low_full = prompt.lower()
 
-    # Check explicit workspace switch in prompt
-    if any(k in low_full for k in ("kişisel alan", "kisisel alan", "/ozel", "özel alan", "ozel alan")):
+    # Check explicit 3-workspace switch in prompt (PRO vs PERSONAL vs TEST)
+    if any(
+        k in low_full
+        for k in (
+            "test alan",
+            "test ve simülasyon",
+            "test & simülasyon",
+            "simülasyon alan",
+            "/test",
+            "test işlemi aç",
+            "deneme işlemi aç",
+            "testte aç",
+        )
+    ):
+        ws = "TEST"
+    elif any(k in low_full for k in ("kişisel alan", "kisisel alan", "/ozel", "özel alan", "ozel alan")):
         ws = "PERSONAL"
     elif any(k in low_full for k in ("pro terminal", "pro sisteme", "ana terminal")):
         ws = "PRO"
@@ -474,13 +489,14 @@ def parse_deterministic_turkish_steps(
             if "fırsat" in cl or "alpha" in cl or "yeniden tara" in cl:
                 steps.append({"action": "run_validation_test", "scope": "ALPHA"})
             elif "simülatör" in cl or "simulator" in cl:
+                ws = "TEST"
                 steps.append({"action": "run_validation_test", "scope": "SIGNAL_REPORT"})
             else:
-                ws = "PERSONAL"
+                ws = "TEST"
                 steps.append(
                     {
                         "action": "run_validation_test",
-                        "scope": "PERSONAL",
+                        "scope": "TEST",
                         "timeframe": clause_tf or current_tf,
                     }
                 )

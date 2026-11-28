@@ -146,6 +146,7 @@ def _reclaim_volume_headroom_sync(db_path: Path, force_compact: bool = False) ->
                 "DELETE FROM personal_chart_signals WHERE id NOT IN (SELECT id FROM personal_chart_signals ORDER BY trigger_time DESC LIMIT 1500)",
                 "DELETE FROM shadow_experiments WHERE status != 'RUNNING' AND id NOT IN (SELECT id FROM shadow_experiments ORDER BY updated_at DESC LIMIT 200)",
                 "DELETE FROM simulated_signal_trades WHERE id NOT IN (SELECT id FROM simulated_signal_trades ORDER BY opened_at DESC LIMIT 400)",
+                "DELETE FROM test_workspace_trades WHERE id NOT IN (SELECT id FROM test_workspace_trades ORDER BY opened_at DESC LIMIT 400)",
                 "DELETE FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' AND id NOT IN (SELECT id FROM trade_lessons ORDER BY created_at DESC LIMIT 12000)",
             ],
         )
@@ -410,6 +411,29 @@ async def init_db() -> None:
                             "migrated_at": datetime.now(timezone.utc).isoformat(),
                             "starting_equity": default_sim_bal,
                             "purged_paper_trades": purged_paper_trades,
+                        }
+                    ),
+                ),
+            )
+
+        # Strict 3-Workspace Isolation (`strict_test_isolation_v1`):
+        # Move any remaining PAPER / SIM rows out of PRO live book into TEST_PAPER tag
+        cur_iso = await conn.execute(
+            "SELECT value_json FROM runtime_settings WHERE key = 'strict_test_isolation_v1'"
+        )
+        if not await cur_iso.fetchone():
+            iso_cur = await conn.execute(
+                "UPDATE trades SET broker = 'TEST_PAPER' WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(broker) LIKE 'SIM%'"
+            )
+            moved_pro_paper = max(0, int(iso_cur.rowcount or 0))
+            await conn.execute(
+                "INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)",
+                (
+                    "strict_test_isolation_v1",
+                    json.dumps(
+                        {
+                            "migrated_at": datetime.now(timezone.utc).isoformat(),
+                            "moved_pro_paper_rows": moved_pro_paper,
                         }
                     ),
                 ),

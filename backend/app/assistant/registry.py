@@ -91,8 +91,13 @@ UI_TARGETS: dict[str, dict[str, Any]] = {
     },
     "sim-trial-reset-btn": {
         "pro": {
-            "route": "/",
+            "route": "/test",
             "tab": "simulation",
+            "target_id": "sim-trial-reset-btn",
+            "title_tr": "72 Saatlik Denemeyi Sıfırla",
+        },
+        "test": {
+            "route": "/test",
             "target_id": "sim-trial-reset-btn",
             "title_tr": "72 Saatlik Denemeyi Sıfırla",
         },
@@ -645,6 +650,29 @@ class CapabilityIntrospector:
                 )
                 if rem < 15.0:
                     blocking_reasons.append(f"Ayrılan otonom bütçe doldu (Kalan: ${rem:.2f}).")
+        else:
+            gates.append(
+                {
+                    "id": "autonomy",
+                    "label_tr": "Otonom İşlem & Gerçek Borsa Bağlantısı",
+                    "status": "WARN",
+                    "detail_tr": "Henüz gerçek borsa API hesabı bağlı değil. Otonom gerçek emir için Borsa API bağlayın veya Test & Simülasyon (/test) alanını kullanın.",
+                }
+            )
+            blocking_reasons.append(
+                "Gerçek borsa API hesabı bağlı olmadığı için Pro / Kişisel Alan'da otomatik emir açılmaz."
+            )
+            quick_fixes.append(
+                {
+                    "label_tr": "Gerçek Borsa API Bağla",
+                    "kind": "spotlight",
+                    "spotlight": build_spotlight_directive(
+                        "api-credentials-group-1",
+                        "Otonom gerçek işlem için şifreli Borsa API / XM MT5 bağlantı kartını açıp işaretledim.",
+                        workspace=ws,
+                    ),
+                }
+            )
 
         # 4. Signal, Confluence, R:R & 15% Fee Erosion Gate
         signal_direction = "NEUTRAL"

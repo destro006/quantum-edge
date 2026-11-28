@@ -6,8 +6,8 @@ import {
   ChevronDown,
   Columns2,
   Download,
-  Gem,
   ListFilter,
+  PlugZap,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -15,10 +15,10 @@ import {
   Target,
   Wifi,
   WifiOff,
-  Zap,
 } from "lucide-react";
 import { openMobileAppSettings, verifySecurityPinIfEnabled } from "@/components/mobile/MobileAppSettingsSheet";
 import { SizeDisplayToggle } from "@/components/MT5LotPicker";
+import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -38,6 +38,7 @@ export function TopBar({
     feedStatus,
     execution,
     selectedSymbol,
+    timeframe,
     instruments,
     latestTicks,
     analysis,
@@ -66,10 +67,10 @@ export function TopBar({
   const dec = activeInst?.decimals ?? 2;
   const sigConf = analysis?.signal?.confidence ?? 0;
   const groups = feedStatus?.groups ?? [];
-  const equity = execution?.balance?.equity ?? 100;
-  const dailyPnl = execution?.balance?.daily_pnl ?? 0;
   const guardrails = execution?.guardrails;
   const killSwitch = guardrails?.kill_switch_active ?? false;
+  const activeBrokerRaw = guardrails?.active_broker ?? "XM_MT5";
+  const activeLiveBroker = activeBrokerRaw === "PAPER" ? null : activeBrokerRaw;
   const ageSec =
     mounted && nowMs > 0 && lastSignalHeartbeatMs > 0 ? Math.max(0.1, (nowMs - lastSignalHeartbeatMs) / 1000) : 0.1;
 
@@ -91,29 +92,9 @@ export function TopBar({
         data-testid="foldable-pro-single-topbar"
         className="h-12 bg-[#0B0F17] border-b border-[#1E2636] px-2.5 flex items-center justify-between gap-2 select-none shrink-0 overflow-hidden"
       >
-        {/* LEFT: Ergonomic Pro | Kişisel Segmented Switcher + Pair + Live Price */}
+        {/* LEFT: Unified 3-Tab Workspace Switcher + Pair + Live Price */}
         <div className="flex items-center gap-2 min-w-0">
-          <nav
-            data-testid="foldable-pro-workspace-switcher"
-            aria-label={isTr ? "Çalışma Alanı Seçimi" : "Workspace Switcher"}
-            className="h-9 p-0.5 rounded-xl bg-[#080B0F] border border-[#243044] flex items-center gap-0.5 shrink-0 text-xs font-semibold"
-          >
-            <span
-              data-testid="foldable-pro-active-pill"
-              className="h-8 px-3 rounded-lg bg-[#151C26] border border-gold/50 text-gold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Zap className="w-3.5 h-3.5 shrink-0" />
-              <span>Pro</span>
-            </span>
-            <Link
-              href="/ozel"
-              data-testid="foldable-switch-to-ozel"
-              className="h-8 px-3 rounded-lg text-long hover:bg-[#151C26] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-            >
-              <Gem className="w-3.5 h-3.5 shrink-0" />
-              <span>Kişisel</span>
-            </Link>
-          </nav>
+          <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
 
           <button
             type="button"
@@ -126,7 +107,7 @@ export function TopBar({
           </button>
 
           {liveTick?.price !== undefined && (
-            <div className="flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
+            <div className="hidden min-[880px]:flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
               <span className="text-sm font-bold text-ink">{liveTick.price.toFixed(dec)}</span>
               <span
                 className={`text-[11px] ${
@@ -142,36 +123,36 @@ export function TopBar({
 
         {/* CENTER: Clean 2-Pane Split Switcher (Only when on Terminal tab) */}
         {activeTab === "terminal" && onSelectFoldablePane && (
-          <div className="flex items-center gap-1 bg-[#080B0F] p-0.5 rounded-xl border border-[#1E2636] shrink-0">
+          <div className="flex items-center gap-0.5 bg-[#080B0F] p-0.5 rounded-xl border border-[#1E2636] shrink-0">
             <button
               type="button"
               onClick={() => onSelectFoldablePane(foldablePane === "watchlist" ? "none" : "watchlist")}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
                 foldablePane === "watchlist" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
               }`}
             >
               <ListFilter className="w-3.5 h-3.5" />
-              <span>{isTr ? "Pariteler" : "Pairs"}</span>
+              <span className="hidden min-[900px]:inline">{isTr ? "Pariteler" : "Pairs"}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectFoldablePane(foldablePane === "confluence" ? "none" : "confluence")}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
                 foldablePane === "confluence" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
               }`}
             >
               <Target className="w-3.5 h-3.5 text-long" />
-              <span>{isTr ? "Sinyal & İşlem" : "Signal"}</span>
+              <span>{isTr ? "Sinyal" : "Signal"}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectFoldablePane("none")}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
                 foldablePane === "none" ? "bg-[#151C26] text-gold" : "text-muted hover:text-ink"
               }`}
             >
               <Columns2 className="w-3.5 h-3.5" />
-              <span>{isTr ? "Tam Grafik" : "Chart"}</span>
+              <span className="hidden min-[900px]:inline">{isTr ? "Grafik" : "Chart"}</span>
             </button>
           </div>
         )}
@@ -188,7 +169,7 @@ export function TopBar({
             className="h-9 px-2.5 rounded-xl bg-gold/15 hover:bg-gold/25 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Uzman</span>
+            <span className="hidden min-[800px]:inline">Uzman</span>
           </button>
 
           <button
@@ -217,50 +198,31 @@ export function TopBar({
   }
 
   return (
-    <header className="h-11 bg-panel border-b border-hairline px-2.5 sm:px-3 flex items-center justify-between gap-2 select-none shrink-0 overflow-hidden">
-      {/* MOBILE (< md): Streamlined Chart-First Header */}
-      <div className="md:hidden flex items-center justify-between gap-1.5 w-full min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="w-6 h-6 rounded bg-gold/15 border border-gold/40 flex items-center justify-center shrink-0">
-            <Zap className="w-3.5 h-3.5 text-gold" />
-          </div>
+    <header className="h-11 sm:h-12 bg-panel border-b border-hairline px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 select-none shrink-0 overflow-hidden">
+      {/* MOBILE (< md): Unified Top-Left 3-Tab Switcher + Active Pair + Specialist + Confluence */}
+      <div className="md:hidden flex items-center justify-between gap-1 w-full min-w-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
 
           <button
             type="button"
             data-testid="mobile-topbar-pair-btn"
             data-ai-target="pro-pair-selector"
             onClick={() => openMobileSheet("watchlist")}
-            className="h-8 px-2 rounded-lg bg-[#111824] border border-[#243044] text-xs font-mono font-bold text-gold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+            className="h-8 px-2 rounded-lg bg-[#111824] border border-[#243044] text-[11px] font-mono font-bold text-gold inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap"
           >
             <span>{selectedSymbol}</span>
             <ChevronDown className="w-3 h-3 text-muted" />
           </button>
 
           {liveTick?.price !== undefined && (
-            <div className="flex items-baseline gap-1 font-mono tabular-nums min-w-0 truncate">
-              <span className="text-xs font-bold text-ink whitespace-nowrap">
-                {liveTick.price.toFixed(dec)}
-              </span>
-              <span
-                className={`text-[10px] whitespace-nowrap ${
-                  (liveTick.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
-                }`}
-              >
-                {(liveTick.change_24h_pct ?? 0) >= 0 ? "+" : ""}
-                {(liveTick.change_24h_pct ?? 0).toFixed(2)}%
-              </span>
-            </div>
+            <span className="hidden min-[460px]:inline font-mono text-xs font-bold tabular-nums text-ink whitespace-nowrap">
+              {liveTick.price.toFixed(dec)}
+            </span>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              wsConnected ? "bg-long animate-pulse motion-reduce:animate-none" : "bg-short"
-            }`}
-            title={wsConnected ? "Canlı Bağlı" : "Bağlantı Bekleniyor"}
-          />
-
           <button
             type="button"
             data-testid="open-specialist-btn"
@@ -272,19 +234,11 @@ export function TopBar({
             <Sparkles className="w-3.5 h-3.5" />
           </button>
 
-          <Link
-            href="/ozel"
-            className="h-8 px-2 rounded-lg bg-[#0F141C] border border-long/40 text-[11px] font-semibold text-long inline-flex items-center gap-1 whitespace-nowrap"
-          >
-            <Gem className="w-3 h-3 shrink-0" />
-            <span>{isTr ? "Kişisel" : "Solo"}</span>
-          </Link>
-
           <button
             type="button"
             data-testid="mobile-topbar-confluence-btn"
             onClick={() => openMobileSheet("confluence")}
-            className="h-8 px-2 rounded-lg bg-gold/15 border border-gold/50 text-[11px] font-mono font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            className="h-8 px-1.5 rounded-lg bg-gold/15 border border-gold/50 text-[11px] font-mono font-semibold text-gold inline-flex items-center gap-0.5 whitespace-nowrap"
           >
             <Target className="w-3 h-3 shrink-0" />
             <span>%{sigConf}</span>
@@ -292,18 +246,10 @@ export function TopBar({
         </div>
       </div>
 
-      {/* DESKTOP & TABLET (md+): Full Institutional Command Bar */}
+      {/* DESKTOP & TABLET (md+): Unified Top-Left 3-Tab Switcher + Institutional Command Bar */}
       <div className="hidden md:flex flex-nowrap items-center justify-between gap-2 w-full min-w-0 overflow-hidden">
         <div className="flex flex-nowrap items-center gap-2 shrink-0 overflow-hidden">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="w-6 h-6 rounded bg-gold/15 border border-gold/40 flex items-center justify-center shrink-0">
-              <Zap className="w-3.5 h-3.5 text-gold" />
-            </div>
-            <span className="font-semibold tracking-tight text-sm text-ink whitespace-nowrap">QUANTUM EDGE</span>
-            <span className="hidden 2xl:inline text-[11px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-hairline text-muted shrink-0">
-              v2.2
-            </span>
-          </div>
+          <WorkspaceSwitcher active="pro" symbol={selectedSymbol} timeframe={timeframe} isTr={isTr} />
 
           <div className="h-4 w-px bg-hairline hidden lg:block shrink-0" />
 
@@ -321,23 +267,6 @@ export function TopBar({
         </div>
 
         <div className="flex flex-nowrap items-center justify-end gap-1.5 min-w-0 flex-1 overflow-hidden">
-          <nav
-            aria-label={isTr ? "Çalışma Alanı Seçimi" : "Workspace Switcher"}
-            className="h-8 p-0.5 rounded-lg bg-canvas border border-hairline flex items-center gap-0.5 shrink-0 text-[11px] font-medium"
-          >
-            <span className="px-2.5 py-1 rounded-md bg-elevated border border-gold/40 text-gold inline-flex items-center gap-1 whitespace-nowrap">
-              <Zap className="w-3 h-3 shrink-0" />
-              <span>{isTr ? "Pro Sistem" : "Pro"}</span>
-            </span>
-            <Link
-              href="/ozel"
-              className="px-2.5 py-1 rounded-md text-muted hover:text-ink hover:bg-elevated/60 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
-            >
-              <Gem className="w-3 h-3 text-long shrink-0" />
-              <span>{isTr ? "Kişisel Alan" : "Personal"}</span>
-            </Link>
-          </nav>
-
           {groups.length > 0 && (
             <div className="hidden 2xl:flex items-center gap-1.5 shrink-0">
               {groups.map((g) => (
@@ -391,19 +320,17 @@ export function TopBar({
           </div>
 
           <button
+            type="button"
             onClick={() => setActiveTab("execution")}
-            className="flex h-7 px-2 rounded bg-elevated border border-hairline items-center gap-1.5 text-xs hover:border-muted/50 transition-colors shrink-0 whitespace-nowrap"
+            className="flex h-7 px-2.5 rounded bg-elevated border border-hairline items-center gap-1.5 text-xs hover:border-gold/50 transition-colors shrink-0 whitespace-nowrap"
           >
-            <span className="hidden xl:inline text-muted">{isTr ? "Simülasyon" : "Sim"}</span>
-            <span className="font-mono font-semibold tabular-nums text-ink">
-              ${equity.toLocaleString("en-US", {
-                minimumFractionDigits: equity < 1000 ? 2 : 0,
-                maximumFractionDigits: equity < 1000 ? 2 : 0,
-              })}
-            </span>
-            <span className={`hidden lg:inline font-mono tabular-nums ${dailyPnl >= 0 ? "text-long" : "text-short"}`}>
-              {dailyPnl >= 0 ? "+" : ""}
-              {dailyPnl.toFixed(equity < 1000 ? 2 : 0)}
+            <PlugZap className="w-3 h-3 text-gold shrink-0" />
+            <span className="text-ink font-medium">
+              {activeLiveBroker
+                ? formatBroker(activeLiveBroker, locale)
+                : isTr
+                  ? "Borsa Bağla"
+                  : "Connect Broker"}
             </span>
           </button>
 
@@ -479,11 +406,7 @@ export function TopBar({
             ) : (
               <>
                 <ShieldCheck className="w-3.5 h-3.5 text-long" />
-                <span className="hidden xl:inline">
-                  {isTr
-                    ? `${formatBroker(guardrails?.active_broker ?? "PAPER", locale)} (Hazır)`
-                    : `Armed (${guardrails?.active_broker ?? "PAPER"})`}
-                </span>
+                <span className="hidden xl:inline">{isTr ? "Kalkan Hazır" : "Armed"}</span>
               </>
             )}
           </button>

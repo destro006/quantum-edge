@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.execution.account_autonomy import (
     EXCHANGE_OPTIONS,
     INTENSITY_PRESETS,
+    LIVE_EXCHANGE_OPTIONS,
     account_autonomy_service,
 )
 from app.execution.ccxt_adapter import live_order_guard_status
@@ -29,9 +30,9 @@ class CredentialsInput(BaseModel):
 
 
 class AccountUpsertPayload(BaseModel):
-    scope: Literal["PRO", "PERSONAL"] = "PRO"
+    scope: Literal["PRO", "PERSONAL", "TEST"] = "PRO"
     label: str = Field(..., min_length=1, max_length=64)
-    exchange: str = "PAPER"
+    exchange: str = "BINANCE_FUTURES"
     credentials: CredentialsInput = Field(default_factory=CredentialsInput)
     is_autonomous_enabled: bool = False
     intensity_preset: Literal["SNIPER", "BALANCED", "ACTIVE"] = "BALANCED"
@@ -67,7 +68,8 @@ class TestPreviewPayload(BaseModel):
 
 @router.get("")
 async def list_accounts(scope: str = Query("PRO")) -> dict[str, Any]:
-    accounts = await account_autonomy_service.list_accounts(scope=scope.upper(), ensure_default=True)
+    sc_u = scope.upper()
+    accounts = await account_autonomy_service.list_accounts(scope=sc_u, ensure_default=(sc_u == "TEST"))
     symbols = [
         {
             "symbol": s.symbol,
@@ -76,11 +78,12 @@ async def list_accounts(scope: str = Query("PRO")) -> dict[str, Any]:
         }
         for s in INSTRUMENTS.values()
     ]
+    exchanges = ["PAPER"] if sc_u == "TEST" else list(LIVE_EXCHANGE_OPTIONS)
     return {
-        "scope": scope.upper(),
+        "scope": sc_u,
         "accounts": accounts,
         "presets": INTENSITY_PRESETS,
-        "exchanges": EXCHANGE_OPTIONS,
+        "exchanges": exchanges,
         "symbols": symbols,
         "live_order_guard": live_order_guard_status(),
     }
@@ -88,13 +91,19 @@ async def list_accounts(scope: str = Query("PRO")) -> dict[str, Any]:
 
 @router.post("")
 async def create_account(body: AccountUpsertPayload) -> dict[str, Any]:
-    acct = await account_autonomy_service.create_account(body.model_dump(exclude_none=True))
-    return {"account": acct}
+    try:
+        acct = await account_autonomy_service.create_account(body.model_dump(exclude_none=True))
+        return {"account": acct}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.put("/{account_id}")
 async def update_account(account_id: str, body: AccountUpsertPayload) -> dict[str, Any]:
-    acct = await account_autonomy_service.update_account(account_id, body.model_dump(exclude_unset=True))
+    try:
+        acct = await account_autonomy_service.update_account(account_id, body.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not acct:
         raise HTTPException(status_code=404, detail="Hesap bulunamadı.")
     return {"account": acct}

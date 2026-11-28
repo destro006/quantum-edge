@@ -27,12 +27,16 @@ import {
   type StyleId,
 } from "@/lib/accountsApi";
 
-const EXCHANGES: { id: ExchangeId; label: string }[] = [
+const LIVE_EXCHANGES: { id: ExchangeId; label: string }[] = [
   { id: "XM_MT5", label: "XM MT5" },
   { id: "BINANCE_FUTURES", label: "Binance Futures" },
   { id: "BYBIT", label: "Bybit" },
   { id: "OKX", label: "OKX" },
+];
+
+const TEST_EXCHANGES: { id: ExchangeId; label: string }[] = [
   { id: "PAPER", label: "Test (Paper)" },
+  ...LIVE_EXCHANGES,
 ];
 
 const PRESETS: { id: IntensityPresetId; label: string; badgeTr: string; sub: string }[] = [
@@ -259,6 +263,7 @@ export function AccountAutonomyConfigPanel({
   onChanged?: () => void;
 }) {
   const storageKey = `qe_account_accordions_${scope}_v1`;
+  const exchangeChoices = scope === "TEST" ? TEST_EXCHANGES : LIVE_EXCHANGES;
   const [accounts, setAccounts] = useState<AccountProfile[]>([]);
   const [symbols, setSymbols] = useState<AccountSymbolOption[]>([]);
   const [liveOrderGuard, setLiveOrderGuard] = useState<LiveOrderGuardStatus | null>(null);
@@ -603,7 +608,7 @@ export function AccountAutonomyConfigPanel({
   ]);
 
   const compactSummary = useMemo(() => {
-    const ex = EXCHANGES.find((e) => e.id === draft.exchange)?.label ?? draft.exchange;
+    const ex = exchangeChoices.find((e) => e.id === draft.exchange)?.label ?? draft.exchange;
     const bTxt =
       draft.budget_mode === "BALANCE_PCT"
         ? `%${draft.budget_value}`
@@ -673,7 +678,7 @@ export function AccountAutonomyConfigPanel({
         <div className="px-3.5 py-2 border-b border-[#1E2636] flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar bg-[#090D14]">
           {accounts.map((acct) => {
             const active = selectedId === acct.account_id;
-            const exLabel = EXCHANGES.find((e) => e.id === acct.exchange)?.label ?? acct.exchange;
+            const exLabel = exchangeChoices.find((e) => e.id === acct.exchange)?.label ?? acct.exchange;
             return (
               <div
                 key={acct.account_id}
@@ -759,7 +764,7 @@ export function AccountAutonomyConfigPanel({
           >
             {/* Exchange Segmented Pills */}
             <div className="flex flex-wrap items-center gap-1.5">
-              {EXCHANGES.map((ex) => {
+              {exchangeChoices.map((ex) => {
                 const active = draft.exchange === ex.id;
                 return (
                   <button

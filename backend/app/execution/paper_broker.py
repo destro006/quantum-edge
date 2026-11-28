@@ -135,6 +135,12 @@ def schedule_lifecycle_whatsapp(symbol: str, message: str, event_id: str | None 
         pass
 
 
+def is_simulated_broker_name(broker: str | None) -> bool:
+    """Return True if a broker label belongs to zero-risk simulation/paper/test books."""
+    b = str(broker or "PAPER").strip().upper()
+    return b.startswith("PAPER") or b.startswith("SIM") or b.startswith("TEST")
+
+
 async def route_live_close(
     broker: str,
     symbol: str,
@@ -142,9 +148,8 @@ async def route_live_close(
     quantity: float,
     encrypted_credentials: str | None = None,
 ) -> dict[str, Any] | None:
-    """Guarded partial/full live close. Returns None for PAPER; adapters hard-refuse while locked."""
-    b = str(broker or "PAPER").upper()
-    if b.startswith("PAPER") or not live_orders_enabled():
+    """Guarded partial/full live close. Returns None for PAPER/TEST; adapters hard-refuse while locked."""
+    if is_simulated_broker_name(broker) or not live_orders_enabled():
         return None
     try:
         if "MT5" in b:
@@ -369,9 +374,9 @@ class PaperBroker:
         )
         return normalized
 
-    async def list_positions(self, status: str | None = None) -> list[TradePosition]:
+    async def list_positions(self, status: str | None = None, *, scope: str | None = None) -> list[TradePosition]:
         db_key = settings.database_path
-        if status == "OPEN" and self._open_cache is not None and self._open_cache_db == db_key:
+        if status == "OPEN" and scope is None and self._open_cache is not None and self._open_cache_db == db_key:
             return [p.model_copy() for p in self._open_cache]
         conn = await get_db()
         try:
@@ -447,9 +452,15 @@ class PaperBroker:
                         ),
                     )
                 )
-            if status == "OPEN":
+            if status == "OPEN" and scope is None:
                 self._open_cache_db = db_key
                 self._open_cache = [p.model_copy() for p in out]
+            if scope:
+                sc_u = scope.upper()
+                if sc_u == "PRO":
+                    return [p for p in out if not is_simulated_broker_name(p.broker)]
+                if sc_u == "TEST":
+                    return [p for p in out if is_simulated_broker_name(p.broker)]
             return out
         finally:
             await conn.close()

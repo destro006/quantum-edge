@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 
-export type AccountScope = "PRO" | "PERSONAL";
+export type AccountScope = "PRO" | "PERSONAL" | "TEST";
 export type ExchangeId = "XM_MT5" | "BINANCE_FUTURES" | "BYBIT" | "OKX" | "PAPER";
 export type IntensityPresetId = "SNIPER" | "BALANCED" | "ACTIVE";
 export type StyleId = "SCALP" | "INTRADAY" | "SWING";

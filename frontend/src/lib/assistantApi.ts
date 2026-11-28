@@ -48,7 +48,7 @@ export interface DiagnosticQuickFix {
 
 export interface AssistantDiagnosisReport {
   symbol: string;
-  workspace: "PRO" | "PERSONAL";
+  workspace: "PRO" | "PERSONAL" | "TEST";
   timeframe: string;
   overall_status: "READY" | "WAITING_SIGNAL" | "BLOCKED";
   headline_tr: string;
@@ -104,7 +104,7 @@ export interface AssistantCommandResponse {
 
 export interface AssistantStateResponse {
   live_snapshot: {
-    workspace: "PRO" | "PERSONAL";
+    workspace: "PRO" | "PERSONAL" | "TEST";
     route: string;
     symbol: string;
     timeframe: string;

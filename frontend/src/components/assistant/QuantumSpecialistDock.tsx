@@ -66,7 +66,11 @@ export function QuantumSpecialistDock({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const workspace = pathname.startsWith("/ozel") ? "PERSONAL" : "PRO";
+  const workspace = pathname.startsWith("/test")
+    ? "TEST"
+    : pathname.startsWith("/ozel")
+      ? "PERSONAL"
+      : "PRO";
 
   const applyClientEffects = useCallback(
     (effects: AssistantClientEffects | null | undefined) => {

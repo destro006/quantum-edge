@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowDown,
   ArrowUp,
-  BarChart3,
   Bell,
   Brain,
   Briefcase,
+  FlaskConical,
   ListTree,
   Lock,
   Plus,
@@ -16,7 +17,6 @@ import {
   Search,
   Settings,
   Sparkles,
-  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -26,6 +26,7 @@ import {
   type EditableOrderLevels,
 } from "@/components/personal/PersonalActionDock";
 import { TradeRiskWarningBanner } from "@/components/TradeRiskWarningBanner";
+import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import {
   computeLiveLotOrderMetrics,
   evaluatePreTradeDangers,
@@ -375,37 +376,6 @@ export function PersonalFoldableHub({
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
         {hubTab === "trade" && (
           <>
-            {/* Inline $100 Sim Balance Strip */}
-            {config.execution_mode === "PAPER" && (
-              <div className="px-2.5 py-1.5 rounded-xl bg-[#090D14] border border-[#1E2636] flex items-center justify-between gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 text-muted">
-                  <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
-                  <span>Simülasyon:</span>
-                  <strong className="font-mono text-ink">${simAccountEquity.toFixed(2)}</strong>
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setHubTab("quick")}
-                    className="px-1.5 py-0.5 rounded bg-[#141C28] border border-[#26344B] text-[10px] text-gold font-semibold"
-                  >
-                    Düzenle
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBudgetUsd(100);
-                      onResetPaper(100);
-                    }}
-                    className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Sıfırla</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Pre-Trade Danger Shield directly above BUY / SELL */}
             <TradeRiskWarningBanner
               symbol={symbol}
@@ -1010,7 +980,7 @@ export function PersonalFoldableHub({
 
         {hubTab === "quick" && (
           <div className="space-y-2.5">
-            {/* Autonomous + Execution Routing */}
+            {/* Autonomous + Real Broker Routing */}
             <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-ink">Çalışma Modu</span>
@@ -1035,86 +1005,10 @@ export function PersonalFoldableHub({
                   </button>
                 </div>
               </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-muted">Emir Yönü</span>
-                <div className="grid grid-cols-2 gap-1 bg-[#080B0F] p-0.5 rounded-lg border border-[#1E2636]">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateConfig({ execution_mode: "PAPER" })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                      config.execution_mode === "PAPER" ? "bg-gold/20 text-gold" : "text-muted"
-                    }`}
-                  >
-                    Paper
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateConfig({ execution_mode: "BROKER_API" })}
-                    className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                      config.execution_mode === "BROKER_API" ? "bg-long/20 text-long" : "text-muted"
-                    }`}
-                  >
-                    Borsa API
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Paper Balance Configurator & Reset ($100 default, $1+ micro unlock) */}
-            <div className="p-2.5 rounded-xl bg-[#0F141C] border border-[#1E2636] space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-gold">Simülasyon Bakiyesi ($1+) &amp; Sıfırlama</span>
-                <span className="font-mono font-bold text-ink">
-                  ${(paperSummary?.current_balance_usd ?? simAccountEquity).toFixed(2)}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {[10, 25, 50, 100].map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => {
-                      setPaperBalText(String(chip));
-                      setBudgetUsd(chip);
-                      onResetPaper(chip);
-                    }}
-                    className="h-6 rounded border border-[#222D40] bg-[#080B0F] hover:border-gold/60 font-mono text-[10px] text-ink"
-                  >
-                    ${chip}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={paperBalText}
-                  onFocus={() => setPaperBalFocused(true)}
-                  onChange={(e) => setPaperBalText(e.target.value.replace(",", "."))}
-                  onBlur={() => {
-                    setPaperBalFocused(false);
-                    const p = Number(paperBalText);
-                    const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                    setPaperBalText(String(clean));
-                  }}
-                  className="flex-1 h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] focus:border-gold font-mono text-xs text-ink outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const p = Number(paperBalText);
-                    const clean = Number.isFinite(p) && paperBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                    setPaperBalText(String(clean));
-                    setBudgetUsd(clean);
-                    onResetPaper(clean);
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-short/15 hover:bg-short/25 border border-short/45 text-short text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Sıfırla</span>
-                </button>
-              </div>
+              <p className="text-[10px] text-muted leading-relaxed">
+                Kişisel Alan yalnızca gerçek borsa API emirlerini işler. Sanal test işlemleri ve geçmiş strateji testleri için üst sekmeden{" "}
+                <strong className="text-[#38BDF8]">🧪 Test &amp; Simülasyon</strong> alanına geçebilirsiniz.
+              </p>
             </div>
 
             {/* Notification Frequency */}
@@ -1149,15 +1043,14 @@ export function PersonalFoldableHub({
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={testRunning}
-                onClick={onRunTest}
-                className="h-9 rounded-xl bg-long/15 border border-long/45 text-long font-semibold text-[11px] inline-flex items-center justify-center gap-1"
+              <Link
+                href={buildWorkspaceHref("/test", symbol, config.default_timeframe)}
+                onClick={() => saveSharedPairContext(symbol, config.default_timeframe)}
+                className="h-9 rounded-xl bg-[#38BDF8]/15 border border-[#38BDF8]/55 text-[#38BDF8] font-semibold text-[11px] inline-flex items-center justify-center gap-1"
               >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span>{testRunning ? "Test..." : "Strateji Testi"}</span>
-              </button>
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Test &amp; Simülasyon</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => onOpenDrawer("trades", "accounts")}

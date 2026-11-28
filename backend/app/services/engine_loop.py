@@ -444,19 +444,24 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                     from app.execution.account_autonomy import (
                         account_autonomy_service,
                         evaluate_signal_for_account,
+                        live_orders_enabled,
                     )
 
                     pro_accounts = await account_autonomy_service.list_accounts(
                         scope="PRO", ensure_default=False
                     )
-                    enabled_accounts = [a for a in pro_accounts if a.get("is_autonomous_enabled")]
+                    enabled_accounts = [
+                        a
+                        for a in pro_accounts
+                        if a.get("is_autonomous_enabled") and str(a.get("exchange") or "").upper() != "PAPER"
+                    ]
                     is_quar = brain_service.pruner.is_quarantined(sig.symbol)
                     is_focus = brain_service.pruner.is_focus(sig.symbol)
                     parity_ok, _ = market_feed.can_autonomous_execute(sig.symbol)
 
-                    if enabled_accounts and sig.direction in ("BUY", "SELL"):
+                    if enabled_accounts and live_orders_enabled() and sig.direction in ("BUY", "SELL"):
                         if (not is_quar) and parity_ok:
-                            open_pos_all = await paper_broker.list_positions("OPEN")
+                            open_pos_all = await paper_broker.list_positions("OPEN", scope="PRO")
                             entry_mid = (sig.entry_low + sig.entry_high) / 2.0
                             for acct in enabled_accounts:
                                 acct_id = str(acct["account_id"])
@@ -482,7 +487,7 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                                     is_focus=is_focus,
                                     news_guard_active=sig.news_guard_active,
                                 )
-                                if not dec.allowed or dec.quantity <= 0:
+                                if not dec.allowed or dec.quantity <= 0 or dec.broker_type == "PAPER":
                                     continue
                                 try:
                                     pos = await paper_broker.open_order(
@@ -515,32 +520,6 @@ async def run_full_scan(timeframe: str = "15m", dispatch_alerts: bool = True) ->
                                         acct_id,
                                         sig.symbol,
                                     )
-                    else:
-                        guardrails = await paper_broker.get_guardrails()
-                        if (
-                            guardrails.auto_execute_enabled
-                            and sig.direction in ("BUY", "SELL")
-                            and not is_quar
-                            and parity_ok
-                            and ((not guardrails.focus_pairs_only) or is_focus)
-                        ):
-                            pos = await paper_broker.open_order(
-                                ManualOrderRequest(
-                                    symbol=sig.symbol,
-                                    direction=sig.direction,
-                                    entry_price=(sig.entry_low + sig.entry_high) / 2.0,
-                                    stop_loss=sig.stop_loss,
-                                    tp1=sig.tp1,
-                                    tp2=sig.tp2,
-                                    tp3=sig.tp3,
-                                    signal_id=sig.id,
-                                ),
-                                live_price=item.tick.price,
-                                news_guard_active=sig.news_guard_active,
-                                confidence=sig.confidence,
-                                is_auto=True,
-                            )
-                            await ws_hub.broadcast("execution_update", pos.model_dump())
                 except Exception:
                     logger.exception("run_full_scan auto-execution failed for %s", sig.symbol)
 
@@ -555,10 +534,12 @@ async def background_tick_loop() -> None:
     while True:
         try:
             from app.brain.signal_learner import signal_learner
+            from app.execution.paper_broker import is_simulated_broker_name
 
             ticks = market_feed.latest_ticks()
             price_map = {t.symbol: t.price for t in ticks if t.status in ("LIVE", "DELAYED")}
             open_positions = await paper_broker.mark_to_market(price_map)
+            pro_live_open = [p for p in open_positions if not is_simulated_broker_name(p.broker)]
             if price_map:
                 await signal_learner.on_ticks(price_map)
             if cycle % 5 == 0 and price_map:
@@ -567,12 +548,13 @@ async def background_tick_loop() -> None:
                 signal_learner.dirty_ws = False
                 if ws_hub.clients:
                     await ws_hub.broadcast("signal_sim_update", signal_learner.build_report())
-            balance = await paper_broker.get_balance()
+            real_daily_pnl = round(sum(float(p.unrealized_pnl) for p in pro_live_open), 2)
+            balance = {"equity": 0.0, "starting_equity": 0.0, "daily_pnl": real_daily_pnl}
             await ws_hub.broadcast(
                 "tick_batch",
                 {
                     "ticks": [t.model_dump() for t in ticks],
-                    "open_positions": [p.model_dump() for p in open_positions],
+                    "open_positions": [p.model_dump() for p in pro_live_open],
                     "balance": balance,
                     "feeds": market_feed.feed_status(),
                     "ts": datetime.now(timezone.utc).isoformat(),

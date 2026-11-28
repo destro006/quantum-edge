@@ -21,6 +21,7 @@ from app.execution.leverage import compute_position_telemetry
 from app.execution.mt5_adapter import test_mt5_connection
 from app.market.instruments import get_instrument
 
+LIVE_EXCHANGE_OPTIONS = ("XM_MT5", "BINANCE_FUTURES", "BYBIT", "OKX")
 EXCHANGE_OPTIONS = ("XM_MT5", "BINANCE_FUTURES", "BYBIT", "OKX", "PAPER")
 
 INTENSITY_PRESETS: dict[str, dict[str, Any]] = {
@@ -446,13 +447,18 @@ class AccountAutonomyService:
                     continue
                 merged_creds[k] = val
 
-        exchange = str(payload.get("exchange") or (existing["exchange"] if existing else "PAPER")).upper()
-        if exchange not in EXCHANGE_OPTIONS:
-            exchange = "PAPER"
-
         scope = str(payload.get("scope") or (existing["scope"] if existing else "PRO")).upper()
-        if scope not in ("PRO", "PERSONAL"):
+        if scope not in ("PRO", "PERSONAL", "TEST"):
             scope = "PRO"
+
+        default_ex = "PAPER" if scope == "TEST" else "BINANCE_FUTURES"
+        exchange = str(payload.get("exchange") or (existing["exchange"] if existing else default_ex)).upper()
+        if exchange not in EXCHANGE_OPTIONS:
+            exchange = default_ex
+        if scope in ("PRO", "PERSONAL") and exchange == "PAPER":
+            raise ValueError(
+                "REAL_BROKER_ONLY: PAPER simülasyon hesapları yalnızca Test & Simülasyon (/test) alanında oluşturulabilir."
+            )
 
         preset = str(payload.get("intensity_preset") or (existing["intensity_preset"] if existing else "BALANCED")).upper()
         if preset not in INTENSITY_PRESETS:
@@ -575,35 +581,37 @@ class AccountAutonomyService:
 
     async def list_accounts(self, scope: str = "PRO", ensure_default: bool = True) -> list[dict[str, Any]]:
         st = self._storage()
-        rows = await st.list_account_profiles(scope=scope.upper())
-        if not rows and ensure_default:
-            is_pers = scope.upper() == "PERSONAL"
-            saved_pers = (await st.load_personal_config()) if is_pers else None
-            default_label = "Kişisel Test Hesabı" if is_pers else "Ana Otonom Hesap (Paper)"
+        sc_u = scope.upper()
+        rows = await st.list_account_profiles(scope=sc_u)
+        if sc_u in ("PRO", "PERSONAL"):
+            # Strictly exclude PAPER accounts from real PRO & PERSONAL workspaces
+            real_rows = [r for r in rows if str(r.get("exchange", "")).upper() != "PAPER"]
+            return [self._serialize(r) for r in real_rows]
+        if not rows and ensure_default and sc_u == "TEST":
             seed = self._normalize_row(
                 {
-                    "scope": scope.upper(),
-                    "label": default_label,
+                    "scope": "TEST",
+                    "label": "Test & Simülasyon Kasası ($100)",
                     "exchange": "PAPER",
-                    "is_autonomous_enabled": bool((saved_pers or {}).get("autonomous_mode", False)) if is_pers else False,
+                    "is_autonomous_enabled": False,
                     "intensity_preset": "BALANCED",
                     "allowed_styles": ["SCALP", "INTRADAY"],
-                    "market_scope": "CUSTOM" if is_pers else "ALL",
-                    "custom_symbols": ["XAUUSD", "ETH/USDT", "BTC/USDT"] if is_pers else [],
-                    "focus_pairs_only": False if is_pers else True,
+                    "market_scope": "ALL",
+                    "custom_symbols": [],
+                    "focus_pairs_only": True,
                     "block_quarantined_pairs": True,
                     "budget_mode": "FIXED_USD",
-                    "budget_value": float((saved_pers or {}).get("order_budget_usd", 100.0)) if is_pers else 100.0,
+                    "budget_value": 100.0,
                     "risk_mode": "RISK_PCT",
-                    "risk_value": float((saved_pers or {}).get("risk_pct", 1.0)) if is_pers else 1.0,
-                    "max_leverage": float((saved_pers or {}).get("max_leverage", 5.0)) if is_pers else None,
+                    "risk_value": 1.0,
+                    "max_leverage": 5.0,
                     "position_limit_mode": "GLOBAL",
-                    "position_limit_count": 3 if is_pers else 5,
-                    "wallet_balance_usd": float((saved_pers or {}).get("paper_starting_balance_usd", 100.0)) if is_pers else 100.0,
+                    "position_limit_count": 5,
+                    "wallet_balance_usd": 100.0,
                 }
             )
             await st.upsert_account_profile(seed)
-            rows = await st.list_account_profiles(scope=scope.upper())
+            rows = await st.list_account_profiles(scope="TEST")
         return [self._serialize(r) for r in rows]
 
     async def get_account(self, account_id: str) -> dict[str, Any] | None:

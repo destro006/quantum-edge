@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 AssetClass = Literal["CRYPTO", "COMMODITIES", "FOREX", "INDICES"]
 Direction = Literal["BUY", "SELL", "NEUTRAL"]
 SignalStatus = Literal["QUALIFIED", "MONITORING", "BLOCKED", "EXPIRED"]
-BrokerType = Literal["PAPER", "CCXT", "XM_MT5"]
+BrokerType = Literal["PAPER", "TEST_PAPER", "CCXT", "XM_MT5"]
 AlphaPreset = Literal["SNIPER", "BALANCED", "ACTIVE", "CUSTOM"]
 TimeframeScope = Literal["SCALP", "INTRADAY", "SWING"]
 TradingStyle = Literal["SCALP", "INTRADAY", "SWING"]

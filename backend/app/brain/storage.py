@@ -371,6 +371,47 @@ CREATE TABLE IF NOT EXISTS assistant_history (
     undo_id TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS test_workspace_config (
+    id INTEGER PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS test_workspace_trades (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    broker TEXT NOT NULL DEFAULT 'TEST_SIM',
+    execution_mode TEXT NOT NULL DEFAULT 'TEST',
+    strategy_source TEXT NOT NULL DEFAULT 'MANUAL',
+    quantity DOUBLE PRECISION NOT NULL,
+    entry_price DOUBLE PRECISION NOT NULL,
+    current_price DOUBLE PRECISION NOT NULL,
+    stop_loss DOUBLE PRECISION NOT NULL,
+    tp1 DOUBLE PRECISION NOT NULL,
+    tp2 DOUBLE PRECISION NOT NULL,
+    leverage DOUBLE PRECISION NOT NULL DEFAULT 3.0,
+    broker_leverage_ratio TEXT NOT NULL DEFAULT '',
+    margin_used DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unrealized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    roe_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    close_reason TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT,
+    initial_quantity DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    initial_stop_loss DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    best_price DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    notional_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    fee_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    lot_size DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    contract_size DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    liquidation_price DOUBLE PRECISION NOT NULL DEFAULT 0.0
+);
 """
 
 
@@ -668,6 +709,47 @@ CREATE TABLE IF NOT EXISTS assistant_history (
     undo_id TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS test_workspace_config (
+    id INTEGER PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS test_workspace_trades (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    broker TEXT NOT NULL DEFAULT 'TEST_SIM',
+    execution_mode TEXT NOT NULL DEFAULT 'TEST',
+    strategy_source TEXT NOT NULL DEFAULT 'MANUAL',
+    quantity REAL NOT NULL,
+    entry_price REAL NOT NULL,
+    current_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    tp1 REAL NOT NULL,
+    tp2 REAL NOT NULL,
+    leverage REAL NOT NULL DEFAULT 3.0,
+    broker_leverage_ratio TEXT NOT NULL DEFAULT '',
+    margin_used REAL NOT NULL DEFAULT 0.0,
+    unrealized_pnl REAL NOT NULL DEFAULT 0.0,
+    realized_pnl REAL NOT NULL DEFAULT 0.0,
+    roe_pct REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    close_reason TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT,
+    initial_quantity REAL NOT NULL DEFAULT 0.0,
+    initial_stop_loss REAL NOT NULL DEFAULT 0.0,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
+    breakeven_armed INTEGER NOT NULL DEFAULT 0,
+    best_price REAL NOT NULL DEFAULT 0.0,
+    notional_size REAL NOT NULL DEFAULT 0.0,
+    fee_usd REAL NOT NULL DEFAULT 0.0,
+    lot_size REAL NOT NULL DEFAULT 0.0,
+    contract_size REAL NOT NULL DEFAULT 1.0,
+    liquidation_price REAL NOT NULL DEFAULT 0.0
+);
 """
 
 
@@ -877,6 +959,7 @@ class BrainStorage:
                 self.last_error = ""
                 await self.migrate_sqlite_to_postgres_if_needed()
                 await self.ensure_sim_balance_100_migration()
+                await self.ensure_strict_test_isolation_migration()
                 self._refresh_backup_metadata_sync()
                 return
             except Exception as exc:
@@ -897,6 +980,7 @@ class BrainStorage:
             await conn.commit()
 
         await self.ensure_sim_balance_100_migration()
+        await self.ensure_strict_test_isolation_migration()
 
         has_data_dir = bool((settings.data_dir or os.environ.get("DATA_DIR", "")).strip())
         on_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
@@ -2070,6 +2154,106 @@ class BrainStorage:
         await self.mark_migration(mig_key, details)
         return {"migrated": True, **details}
 
+    async def ensure_strict_test_isolation_migration(self) -> dict[str, Any]:
+        """Idempotent 3-Workspace Isolation migration (`strict_test_isolation_v1`).
+
+        Moves all `PAPER` / `SIM` accounts out of `PRO` & `PERSONAL` into `scope = 'TEST'`,
+        and moves all `PAPER` / `SIM` rows out of `personal_trades` into `test_workspace_trades`
+        without touching real `CCXT` / `XM_MT5` broker records.
+        """
+        mig_key = "strict_test_isolation_v1"
+        if await self.has_migration(mig_key):
+            return {"migrated": False, "reason": "already_migrated"}
+
+        moved_accounts = 0
+        moved_personal_paper = 0
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                r_acc = await conn.execute(
+                    """
+                    UPDATE account_autonomy_profiles
+                    SET scope = 'TEST'
+                    WHERE UPPER(exchange) = 'PAPER' AND scope IN ('PRO', 'PERSONAL')
+                    """
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO test_workspace_trades (
+                        id, symbol, direction, broker, execution_mode, strategy_source,
+                        quantity, entry_price, current_price, stop_loss, tp1, tp2,
+                        leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                        status, close_reason, opened_at, closed_at,
+                        initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed,
+                        best_price, notional_size, fee_usd, lot_size, contract_size, liquidation_price
+                    )
+                    SELECT
+                        id, symbol, direction, 'TEST_SIM', 'TEST', 'MIGRATED_PERSONAL',
+                        quantity, entry_price, current_price, stop_loss, tp1, tp2,
+                        leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                        status, close_reason, opened_at, closed_at,
+                        initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed,
+                        best_price, notional_size, fee_usd, lot_size, contract_size, liquidation_price
+                    FROM personal_trades
+                    WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(broker) LIKE 'SIM%' OR UPPER(execution_mode) = 'PAPER'
+                    ON CONFLICT (id) DO NOTHING
+                    """
+                )
+                r_del = await conn.execute(
+                    "DELETE FROM personal_trades WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(broker) LIKE 'SIM%' OR UPPER(execution_mode) = 'PAPER'"
+                )
+                try:
+                    moved_accounts = int(str(r_acc).split()[-1])
+                    moved_personal_paper = int(str(r_del).split()[-1])
+                except Exception:
+                    pass
+        else:
+            conn = await self._sqlite_conn()
+            try:
+                c_acc = await conn.execute(
+                    """
+                    UPDATE account_autonomy_profiles
+                    SET scope = 'TEST'
+                    WHERE UPPER(exchange) = 'PAPER' AND scope IN ('PRO', 'PERSONAL')
+                    """
+                )
+                await conn.execute(
+                    """
+                    INSERT OR IGNORE INTO test_workspace_trades (
+                        id, symbol, direction, broker, execution_mode, strategy_source,
+                        quantity, entry_price, current_price, stop_loss, tp1, tp2,
+                        leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                        status, close_reason, opened_at, closed_at,
+                        initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed,
+                        best_price, notional_size, fee_usd, lot_size, contract_size, liquidation_price
+                    )
+                    SELECT
+                        id, symbol, direction, 'TEST_SIM', 'TEST', 'MIGRATED_PERSONAL',
+                        quantity, entry_price, current_price, stop_loss, tp1, tp2,
+                        leverage, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                        status, close_reason, opened_at, closed_at,
+                        initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed,
+                        best_price, notional_size, fee_usd, lot_size, contract_size, liquidation_price
+                    FROM personal_trades
+                    WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(broker) LIKE 'SIM%' OR UPPER(execution_mode) = 'PAPER'
+                    """
+                )
+                c_del = await conn.execute(
+                    "DELETE FROM personal_trades WHERE UPPER(broker) LIKE 'PAPER%' OR UPPER(broker) LIKE 'SIM%' OR UPPER(execution_mode) = 'PAPER'"
+                )
+                await conn.commit()
+                moved_accounts = max(0, int(c_acc.rowcount or 0))
+                moved_personal_paper = max(0, int(c_del.rowcount or 0))
+            finally:
+                await conn.close()
+
+        details = {
+            "moved_paper_accounts_to_test": moved_accounts,
+            "moved_personal_paper_trades_to_test": moved_personal_paper,
+        }
+        await self.mark_migration(mig_key, details)
+        return {"migrated": True, **details}
+
     async def purge_legacy_corrupt_seeds(self) -> int:
         """Delete ALL legacy REAL_CANDLE_SEED and corrupt HISTORICAL_REPLAY rows without touching PAPER_LIVE_FORWARD or REAL_LIVE."""
         cond = (
@@ -2603,6 +2787,202 @@ class BrainStorage:
                 cur = await conn.execute("SELECT * FROM personal_trades ORDER BY opened_at DESC LIMIT ?", (int(limit),))
             rows = await cur.fetchall()
             return [self._normalize_personal_trade_row(dict(r)) for r in rows]
+        finally:
+            await conn.close()
+
+    # ------------------------------------------------------------------
+    # Isolated Test & Simulation Workspace (`/test`) Persistence
+    # ------------------------------------------------------------------
+    async def load_test_workspace_config(self) -> dict[str, Any] | None:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT payload_json FROM test_workspace_config WHERE id = 1")
+                return json.loads(row["payload_json"]) if row else None
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT payload_json FROM test_workspace_config WHERE id = 1")
+            row = await cur.fetchone()
+            return json.loads(row["payload_json"]) if row else None
+        finally:
+            await conn.close()
+
+    async def save_test_workspace_config(self, cfg: dict[str, Any]) -> None:
+        now_iso = _now_iso()
+        p_json = fast_dumps_str(cfg)
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO test_workspace_config (id, payload_json, updated_at)
+                    VALUES (1, $1, $2)
+                    ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json, updated_at = EXCLUDED.updated_at
+                    """,
+                    p_json,
+                    now_iso,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO test_workspace_config (id, payload_json, updated_at)
+                VALUES (1, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at
+                """,
+                (p_json, now_iso),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def insert_test_workspace_trade(self, t: dict[str, Any]) -> None:
+        vals = (
+            str(t["id"]),
+            str(t["symbol"]),
+            str(t["direction"]),
+            str(t.get("broker", "TEST_SIM")),
+            str(t.get("execution_mode", "TEST")),
+            str(t.get("strategy_source", "MANUAL")),
+            float(t["quantity"]),
+            float(t["entry_price"]),
+            float(t["current_price"]),
+            float(t["stop_loss"]),
+            float(t["tp1"]),
+            float(t["tp2"]),
+            float(t.get("leverage", 3.0)),
+            str(t.get("broker_leverage_ratio", "")),
+            float(t.get("margin_used", 0.0)),
+            float(t.get("unrealized_pnl", 0.0)),
+            float(t.get("realized_pnl", 0.0)),
+            float(t.get("roe_pct", 0.0)),
+            str(t.get("status", "OPEN")),
+            t.get("close_reason"),
+            str(t.get("opened_at") or _now_iso()),
+            t.get("closed_at"),
+            float(t.get("initial_quantity") or t["quantity"]),
+            float(t.get("initial_stop_loss") or t["stop_loss"]),
+            1 if t.get("tp1_hit") else 0,
+            1 if t.get("breakeven_armed") else 0,
+            float(t.get("best_price") or t["entry_price"]),
+            float(t.get("notional_size", 0.0) or 0.0),
+            float(t.get("fee_usd", 0.0) or 0.0),
+            float(t.get("lot_size") or t["quantity"]),
+            float(t.get("contract_size") or 1.0),
+            float(t.get("liquidation_price") or 0.0),
+        )
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO test_workspace_trades
+                        (id, symbol, direction, broker, execution_mode, strategy_source, quantity, entry_price, current_price,
+                         stop_loss, tp1, tp2, leverage, broker_leverage_ratio, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                         status, close_reason, opened_at, closed_at,
+                         initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
+                         notional_size, fee_usd, lot_size, contract_size, liquidation_price)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    *vals,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO test_workspace_trades
+                    (id, symbol, direction, broker, execution_mode, strategy_source, quantity, entry_price, current_price,
+                     stop_loss, tp1, tp2, leverage, broker_leverage_ratio, margin_used, unrealized_pnl, realized_pnl, roe_pct,
+                     status, close_reason, opened_at, closed_at,
+                     initial_quantity, initial_stop_loss, tp1_hit, breakeven_armed, best_price,
+                     notional_size, fee_usd, lot_size, contract_size, liquidation_price)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                vals,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def update_test_workspace_trade(self, t: dict[str, Any]) -> None:
+        vals = self._personal_trade_update_vals(t)
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE test_workspace_trades
+                    SET current_price=$1, unrealized_pnl=$2, realized_pnl=$3, roe_pct=$4,
+                        status=$5, close_reason=$6, closed_at=$7, quantity=$8, stop_loss=$9,
+                        initial_quantity=$10, initial_stop_loss=$11, tp1_hit=$12, breakeven_armed=$13,
+                        best_price=$14, notional_size=$15, fee_usd=$16, margin_used=$17
+                    WHERE id=$18
+                    """,
+                    *vals,
+                )
+            return
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                UPDATE test_workspace_trades
+                SET current_price=?, unrealized_pnl=?, realized_pnl=?, roe_pct=?,
+                    status=?, close_reason=?, closed_at=?, quantity=?, stop_loss=?,
+                    initial_quantity=?, initial_stop_loss=?, tp1_hit=?, breakeven_armed=?,
+                    best_price=?, notional_size=?, fee_usd=?, margin_used=?
+                WHERE id=?
+                """,
+                vals,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_test_workspace_trades(self, status: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                if status:
+                    rows = await conn.fetch(
+                        "SELECT * FROM test_workspace_trades WHERE status=$1 ORDER BY opened_at DESC LIMIT $2",
+                        status,
+                        int(limit),
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT * FROM test_workspace_trades ORDER BY opened_at DESC LIMIT $1",
+                        int(limit),
+                    )
+                return [self._normalize_personal_trade_row(dict(r)) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            if status:
+                cur = await conn.execute(
+                    "SELECT * FROM test_workspace_trades WHERE status=? ORDER BY opened_at DESC LIMIT ?",
+                    (status, int(limit)),
+                )
+            else:
+                cur = await conn.execute(
+                    "SELECT * FROM test_workspace_trades ORDER BY opened_at DESC LIMIT ?",
+                    (int(limit),),
+                )
+            rows = await cur.fetchall()
+            return [self._normalize_personal_trade_row(dict(r)) for r in rows]
+        finally:
+            await conn.close()
+
+    async def reset_test_workspace_trades(self) -> int:
+        sql = "DELETE FROM test_workspace_trades"
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                res = await conn.execute(sql)
+                try:
+                    return int(str(res).split()[-1])
+                except Exception:
+                    return 0
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(sql)
+            await conn.commit()
+            return max(0, int(cur.rowcount or 0))
         finally:
             await conn.close()
 

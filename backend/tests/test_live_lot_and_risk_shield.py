@@ -123,7 +123,7 @@ async def test_default_100_usd_capital_and_idempotent_migration(
         assert cfg["paper_starting_balance_usd"] == 100.0
 
         auto_svc = AccountAutonomyService(storage=storage)
-        profiles = await auto_svc.list_accounts(scope="PRO")
+        profiles = await auto_svc.list_accounts(scope="TEST")
         paper_prof = next(p for p in profiles if p["exchange"] == "PAPER")
         assert paper_prof["allocated_budget_usd"] == 100.0
     finally:
@@ -304,7 +304,7 @@ async def test_micro_budgets_1_to_20_usd_and_spot_feed_not_falsely_delayed(
         auto_svc = AccountAutonomyService(storage=storage)
         created = await auto_svc.create_account(
             {
-                "scope": "PERSONAL",
+                "scope": "TEST",
                 "label": "Mikro $5 Test",
                 "exchange": "PAPER",
                 "budget_mode": "FIXED_USD",

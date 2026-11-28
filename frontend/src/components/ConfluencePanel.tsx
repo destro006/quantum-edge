@@ -336,69 +336,6 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
               <span className="text-ink font-medium">{sig.pattern_name}.</span> {sig.ai_news_check}
             </div>
 
-            {/* Inline $100 Sim Balance Strip */}
-            {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER" && (
-              <div className="p-2 rounded-lg bg-canvas border border-hairline space-y-1.5 text-[11px]">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1 text-muted">
-                    <Wallet className="w-3.5 h-3.5 text-gold" />
-                    <span>Simülasyon:</span>
-                    <strong className="font-mono text-ink">${simEquity.toFixed(2)}</strong>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBalDraftText(String(execution?.balance?.starting_equity ?? 100));
-                        setEditBalOpen((v) => !v);
-                      }}
-                      className="px-1.5 py-0.5 rounded bg-elevated border border-hairline text-[10px] text-gold font-semibold"
-                    >
-                      {editBalOpen ? "Kapat" : "Düzenle"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void resetPaperAccount(100)}
-                      className="px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
-                    >
-                      <RotateCcw className="w-2.5 h-2.5" />
-                      <span>Sıfırla</span>
-                    </button>
-                  </div>
-                </div>
-                {editBalOpen && (
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-hairline">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={balDraftText}
-                      onChange={(e) => setBalDraftText(e.target.value.replace(",", "."))}
-                      onBlur={() => {
-                        const p = Number(balDraftText);
-                        const clean = Number.isFinite(p) && balDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setBalDraftText(String(clean));
-                      }}
-                      className="flex-1 h-7 px-2 rounded bg-elevated border border-gold/45 font-mono text-xs text-ink outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const p = Number(balDraftText);
-                        const clean = Number.isFinite(p) && balDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setBalDraftText(String(clean));
-                        setProBudgetUsd(clean);
-                        void resetPaperAccount(clean);
-                        setEditBalOpen(false);
-                      }}
-                      className="h-7 px-2 rounded bg-gold/20 border border-gold/60 text-gold text-[10px] font-bold"
-                    >
-                      Uygula
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Universal MT5 Lot Picker in Pro Confluence */}
             <MT5LotPicker
               symbol={sig.symbol}

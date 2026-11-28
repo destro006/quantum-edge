@@ -1331,6 +1331,16 @@ def _build_personal_ai_insight(
     }
 
 
+class RealBrokerRequiredError(ValueError):
+    """Raised when an order is submitted in PRO or PERSONAL without an active live broker."""
+
+    def __init__(self, message_tr: str, order_draft: dict[str, Any] | None = None) -> None:
+        super().__init__(f"REAL_BROKER_REQUIRED: {message_tr}")
+        self.code = "REAL_BROKER_REQUIRED"
+        self.message_tr = message_tr
+        self.order_draft = order_draft or {}
+
+
 class PersonalWorkspaceService:
     """100% isolated personal workspace controller backed by independent DB tables."""
 
@@ -1534,21 +1544,28 @@ class PersonalWorkspaceService:
         )
         return await self.get_state()
 
-    async def get_state(self) -> dict[str, Any]:
+    async def get_state(self, *, live_only: bool = False) -> dict[str, Any]:
         st = self._storage()
         cfg = await self.get_config()
         starting_bal = float(cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd") or 100.0)
         raw_trades = await st.load_personal_trades(limit=120)
-        # Filter out any legacy $100k-pool synthetic outliers while keeping 100% of real user/autonomous trades
-        trades = [
-            t
-            for t in raw_trades
-            if not (
-                str(t.get("broker", "PAPER")).upper().startswith("PAPER")
-                and starting_bal <= 5000.0
-                and float(t.get("margin_used") or 0.0) > max(25000.0, starting_bal * 15.0)
-            )
-        ]
+        if live_only:
+            trades = [
+                t
+                for t in raw_trades
+                if not str(t.get("broker", "PAPER")).upper().startswith(("PAPER", "TEST", "SIM"))
+            ]
+        else:
+            # Filter out any legacy $100k-pool synthetic outliers while keeping 100% of real user/autonomous trades
+            trades = [
+                t
+                for t in raw_trades
+                if not (
+                    str(t.get("broker", "PAPER")).upper().startswith("PAPER")
+                    and starting_bal <= 5000.0
+                    and float(t.get("margin_used") or 0.0) > max(25000.0, starting_bal * 15.0)
+                )
+            ]
         open_trades = [t for t in trades if t.get("status") == "OPEN"]
         closed_trades = [t for t in trades if t.get("status") == "CLOSED"]
         latest_test = await st.load_latest_personal_test_run()
@@ -1859,6 +1876,7 @@ class PersonalWorkspaceService:
         budget_usd: float | None = None,
         risk_pct_override: float | None = None,
         account_id: str | None = None,
+        require_real_broker: bool = False,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
@@ -1969,12 +1987,31 @@ class PersonalWorkspaceService:
             account_equity_usd=equity_basis,
         )
 
-        exec_mode = str(cfg.get("execution_mode", "PAPER"))
+        exec_mode = "BROKER_API" if require_real_broker else str(cfg.get("execution_mode", "PAPER"))
         broker_label = broker_override or "PAPER"
         enc_creds: str | None = None
         if broker_override is None and exec_mode == "BROKER_API":
             if not live_orders_enabled():
-                # Hard safety lock closed -> track cleanly in Paper/Sim mode (no broker network calls)
+                if require_real_broker:
+                    raise RealBrokerRequiredError(
+                        "Kişisel Alan yalnızca gerçek borsa işlemleri içindir (aktif bağlı borsa veya canlı emir kilidi kapalı). "
+                        "Gerçek Borsa API bağlayabilir veya bu işlemi tek dokunuşla Test & Simülasyon (/test) alanında açabilirsiniz.",
+                        order_draft={
+                            "symbol": spec.symbol,
+                            "direction": d,
+                            "timeframe": timeframe,
+                            "lot_size": qty,
+                            "budget_usd": equity_basis,
+                            "risk_pct": risk_pct,
+                            "leverage": eff_lev,
+                            "mt5_margin_leverage": eff_mt5_lev,
+                            "entry_price": entry_px,
+                            "stop_loss": round(float(stop_loss), spec.decimals),
+                            "tp1": round(float(tp1), spec.decimals),
+                            "tp2": round(float(tp2), spec.decimals),
+                        },
+                    )
+                # Hard safety lock closed -> track cleanly in Paper/Sim mode (legacy unit tests only)
                 broker_label = "PAPER (Simülasyon Koruması)"
             else:
                 bstat = await self._resolve_personal_broker_status()
@@ -1995,6 +2032,29 @@ class PersonalWorkspaceService:
                     enc_creds = None
             if enc_creds is None:
                 enc_creds = await self._personal_creds_for_broker(str(broker_override))
+
+        if require_real_broker and (
+            not live_orders_enabled()
+            or str(broker_label).upper().startswith(("PAPER", "TEST", "SIM"))
+        ):
+            raise RealBrokerRequiredError(
+                f"{spec.symbol} için bağlı ve doğrulanmış gerçek borsa hesabı bulunamadı ({'CCXT Kripto API' if spec.asset_class == 'CRYPTO' else 'XM MT5'}). "
+                "Sahte/paper işlem açılmadı — gerçek borsa bağlayın veya Test & Simülasyon (/test) alanında açın.",
+                order_draft={
+                    "symbol": spec.symbol,
+                    "direction": d,
+                    "timeframe": timeframe,
+                    "lot_size": qty,
+                    "budget_usd": equity_basis,
+                    "risk_pct": risk_pct,
+                    "leverage": eff_lev,
+                    "mt5_margin_leverage": eff_mt5_lev,
+                    "entry_price": entry_px,
+                    "stop_loss": round(float(stop_loss), spec.decimals),
+                    "tp1": round(float(tp1), spec.decimals),
+                    "tp2": round(float(tp2), spec.decimals),
+                },
+            )
 
         live_route: dict[str, Any] | None = None
         if live_orders_enabled() and not str(broker_label).upper().startswith("PAPER"):
@@ -2309,8 +2369,9 @@ class PersonalWorkspaceService:
             if tp1_event is not None:
                 await self._on_personal_tp1_partial(pos, float(px), tp1_event[0], tp1_event[1])
 
-        # Master gate: TopBar Manuel/Otonom switch strictly governs all /ozel autonomous entries
-        if not cfg.get("autonomous_mode"):
+        # Master gate: TopBar Manuel/Otonom switch strictly governs all /ozel real-broker autonomous entries
+        # (Zero-risk autonomous paper/test trading runs strictly inside TestSimulationWorkspaceService!)
+        if not cfg.get("autonomous_mode") or not live_orders_enabled():
             return
 
         from app.brain.meta_learner import brain_service
@@ -2318,36 +2379,13 @@ class PersonalWorkspaceService:
         acct_svc = AccountAutonomyService(storage=st)
         ai_filter = bool(cfg.get("ai_filter_in_autonomous", False))
         personal_accts = await acct_svc.list_accounts(scope="PERSONAL", ensure_default=False)
-        enabled_personal = [a for a in personal_accts if a.get("is_autonomous_enabled")]
+        enabled_personal = [
+            a
+            for a in personal_accts
+            if a.get("is_autonomous_enabled") and str(a.get("exchange", "")).upper() != "PAPER"
+        ]
         if not enabled_personal:
-            # Synthesize a guarded default PERSONAL policy from cfg (enforces budget, limits & quarantine)
-            enabled_personal = [
-                {
-                    "account_id": "personal-default",
-                    "scope": "PERSONAL",
-                    "exchange": "PAPER",
-                    "is_autonomous_enabled": True,
-                    "intensity_preset": "ACTIVE",
-                    "allowed_styles": ["SCALP", "INTRADAY", "SWING"],
-                    "market_scope": "CUSTOM",
-                    "custom_symbols": list(cfg["enabled_pairs"]),
-                    "focus_pairs_only": False,
-                    "budget_mode": "FIXED_USD",
-                    "budget_value": float(cfg.get("order_budget_usd", 100.0)),
-                    "wallet_balance_usd": float(
-                        cfg.get("paper_starting_balance_usd") or cfg.get("order_budget_usd", 100.0)
-                    ),
-                    "risk_mode": "RISK_PCT",
-                    "risk_value": float(cfg.get("risk_pct", 0.5)),
-                    "max_leverage": float(cfg.get("max_leverage", 3)),
-                    "position_limit_mode": "GLOBAL",
-                    "position_limit_count": 3,
-                    "daily_loss_limit_pct": 5.0,
-                    "block_same_direction_duplicate": True,
-                    "block_quarantined_pairs": True,
-                    "news_shield_enabled": True,
-                }
-            ]
+            return
 
         now_ts = time.time()
         still_open = [p for p in open_trades if p.get("status") == "OPEN"]
@@ -2430,9 +2468,10 @@ class PersonalWorkspaceService:
                             is_auto=True,
                             quantity_override=dec.quantity,
                             leverage_override=dec.effective_leverage,
-                            broker_override=str(acct.get("exchange", "PAPER")),
+                            broker_override=str(acct.get("exchange", "BINANCE_FUTURES")),
                             budget_usd=dec.allocated_budget_usd,
                             account_id=acct_id,
+                            require_real_broker=True,
                         )
                         acct_svc.mark_entry_ts(acct_id, sym, now_ts)
                         still_open.append(tr)

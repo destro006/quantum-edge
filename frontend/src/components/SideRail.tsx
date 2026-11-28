@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
 import { SlideToKillSwitch } from "@/components/mobile/SlideToKillSwitch";
+import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import type { NavTab } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
@@ -27,7 +28,6 @@ import { useTerminalStore } from "@/store/useTerminalStore";
 const NAV_ITEMS: { id: NavTab; labelTr: string; labelEn: string; icon: typeof CandlestickChart }[] = [
   { id: "terminal", labelTr: "Terminal", labelEn: "Terminal", icon: CandlestickChart },
   { id: "alpha", labelTr: "Fırsatlar", labelEn: "Alpha", icon: Radar },
-  { id: "simulation", labelTr: "Simülasyon", labelEn: "Sim Lab", icon: FlaskConical },
   { id: "veteran", labelTr: "AI Eğitim", labelEn: "Veteran AI", icon: BrainCircuit },
   { id: "engines", labelTr: "Strateji", labelEn: "Strategy", icon: Cpu },
   { id: "news", labelTr: "Haberler", labelEn: "News", icon: Newspaper },
@@ -35,15 +35,16 @@ const NAV_ITEMS: { id: NavTab; labelTr: string; labelEn: string; icon: typeof Ca
   { id: "execution", labelTr: "Borsa", labelEn: "Broker", icon: Settings2 },
 ];
 
-const SECONDARY_TABS: NavTab[] = ["simulation", "engines", "news", "whatsapp"];
+const SECONDARY_TABS: NavTab[] = ["engines", "news", "whatsapp"];
 
 export function SideRail() {
   const {
     activeTab,
     setActiveTab,
+    selectedSymbol,
+    timeframe,
     signals,
     alphaData,
-    simState,
     veteranState,
     execution,
     locale,
@@ -57,7 +58,6 @@ export function SideRail() {
   const isTr = locale === "tr";
   const qualifiedCount = signals.filter((s) => s.status === "QUALIFIED").length;
   const alphaPassingCount = alphaData?.passing_count ?? 0;
-  const trialRunning = simState?.trial.status === "RUNNING";
   const veteranFixes = veteranState?.total_deployed ?? 0;
   const guardrails = execution?.guardrails;
   const killSwitch = guardrails?.kill_switch_active ?? false;
@@ -96,12 +96,6 @@ export function SideRail() {
               <span className="text-[9px] font-medium leading-none text-center whitespace-nowrap">
                 {isTr ? item.labelTr : item.labelEn}
               </span>
-              {item.id === "simulation" && trialRunning && (
-                <span
-                  className="absolute top-1 right-1 w-2 h-2 rounded-full bg-long animate-pulse motion-reduce:animate-none"
-                  aria-label={isTr ? "72S deneme çalışıyor" : "72H trial running"}
-                />
-              )}
               {item.id === "alpha" && alphaPassingCount > 0 && (
                 <span className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-gold/20 border border-gold/60 text-gold text-[8px] font-mono flex items-center justify-center">
                   {alphaPassingCount}
@@ -192,7 +186,7 @@ export function SideRail() {
         >
           <Menu className="w-4 h-4" />
           <span className="text-[10px] leading-none">{isTr ? "Menü" : "Menu"}</span>
-          {(trialRunning || qualifiedCount > 0) && (
+          {qualifiedCount > 0 && (
             <span className="absolute top-1.5 right-3.5 w-2 h-2 rounded-full bg-long animate-pulse motion-reduce:animate-none" />
           )}
         </button>
@@ -227,23 +221,24 @@ export function SideRail() {
 
             {/* 2x2 Rich Navigation Tiles */}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => selectMobileTab("simulation")}
-                className={`p-3 rounded-xl border text-left space-y-1 transition-colors ${
-                  activeTab === "simulation"
-                    ? "bg-[#151C26] border-gold text-ink"
-                    : "bg-[#0B0F17] border-[#1E2636] text-ink hover:border-gold/40"
-                }`}
+              <Link
+                href={buildWorkspaceHref("/test", selectedSymbol, timeframe)}
+                onClick={() => {
+                  saveSharedPairContext(selectedSymbol, timeframe);
+                  setMenuOpen(false);
+                }}
+                className="p-3 rounded-xl border bg-[#0B0F17] border-[#38BDF8]/40 text-ink hover:border-[#38BDF8] text-left space-y-1 transition-colors"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">🧪 {isTr ? "Simülasyon (72S)" : "Sim Lab (72H)"}</span>
-                  {trialRunning && <span className="w-2 h-2 rounded-full bg-long animate-pulse" />}
+                  <span className="text-xs font-semibold text-[#38BDF8] inline-flex items-center gap-1">
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    <span>{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
+                  </span>
                 </div>
                 <p className="text-[10px] text-muted leading-snug">
-                  {isTr ? "Onaylı sinyal kâr/zarar & 72S test" : "Approved signal PnL & 72H trial"}
+                  {isTr ? "Canlı parite test işlemi, 72S & strateji testi" : "Live test trades, 72H & backtest"}
                 </p>
-              </button>
+              </Link>
 
               <button
                 type="button"

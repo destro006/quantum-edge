@@ -29,7 +29,8 @@ export function formatSignalStatus(status: string, locale: Locale = "tr"): strin
 export function formatBroker(broker: string, locale: Locale = "tr"): string {
   if (locale === "en") return broker;
   const map: Record<string, string> = {
-    PAPER: "Simülasyon",
+    PAPER: "Test Simülasyon",
+    TEST_PAPER: "Test Simülasyon",
     CCXT: "Borsa (CCXT)",
     XM_MT5: "XM MT5 (Canlı)",
   };

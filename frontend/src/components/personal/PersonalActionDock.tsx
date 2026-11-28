@@ -432,83 +432,6 @@ export function PersonalActionDock({
 
         {tradeCardOpen && (
           <div className="p-3 pt-2 border-t border-[#1A2230] space-y-2.5 text-xs">
-            {/* Inline $100 Simulation Balance Strip + [Düzenle / Sıfırla] */}
-            {config.execution_mode === "PAPER" && (
-              <div
-                data-testid="sim-balance-inline-bar"
-                className="p-2 rounded-lg bg-[#080B0F] border border-[#1E2636] space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                  <span className="inline-flex items-center gap-1 text-muted">
-                    <Wallet className="w-3.5 h-3.5 text-gold shrink-0" />
-                    <span>Simülasyon Bakiyesi:</span>
-                    <strong className="font-mono text-ink">${simAccountEquity.toFixed(2)}</strong>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      data-testid="sim-balance-edit-toggle"
-                      onClick={() => setEditingSimBalance((v) => !v)}
-                      className="px-1.5 py-0.5 rounded bg-[#141C28] hover:bg-[#1B2638] border border-[#26344B] text-[10px] text-gold font-semibold"
-                    >
-                      {editingSimBalance ? "Kapat" : "Düzenle"}
-                    </button>
-                    {onResetPaper && (
-                      <button
-                        type="button"
-                        data-testid="sim-balance-quick-reset"
-                        onClick={() => {
-                          setBudgetUsd(100);
-                          onResetPaper(100);
-                        }}
-                        title="$100.00 seviyesine sıfırla"
-                        className="px-1.5 py-0.5 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-[10px] text-short font-semibold inline-flex items-center gap-0.5"
-                      >
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        <span>Sıfırla</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {editingSimBalance && (
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#1A2230]">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      data-testid="sim-balance-inline-input"
-                      aria-label="Simülasyon Bakiyesi ($1+)"
-                      value={simBalanceDraftText}
-                      onChange={(e) => setSimBalanceDraftText(e.target.value.replace(",", "."))}
-                      onBlur={() => {
-                        const p = Number(simBalanceDraftText);
-                        const clean = Number.isFinite(p) && simBalanceDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setSimBalanceDraftText(String(clean));
-                      }}
-                      className="flex-1 h-7 px-2 rounded bg-[#0F141C] border border-gold/45 font-mono text-xs text-ink outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const p = Number(simBalanceDraftText);
-                        const clean = Number.isFinite(p) && simBalanceDraftText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setSimBalanceDraftText(String(clean));
-                        setBudgetUsd(clean);
-                        onUpdateConfig({
-                          paper_starting_balance_usd: clean,
-                          order_budget_usd: clean,
-                        });
-                        onResetPaper?.(clean);
-                        setEditingSimBalance(false);
-                      }}
-                      className="h-7 px-2.5 rounded bg-gold/20 hover:bg-gold/30 border border-gold/60 text-gold text-[10px] font-bold whitespace-nowrap"
-                    >
-                      Uygula &amp; Sıfırla
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
             {signalData?.is_quarantined && (
               <div
                 data-testid="dock-quarantine-badge"
@@ -520,18 +443,16 @@ export function PersonalActionDock({
               </div>
             )}
 
-            {config.execution_mode === "BROKER_API" && (
-              <div
-                data-testid="ozel-live-order-guard-badge"
-                className={`px-2.5 py-1.5 rounded-lg border text-[10px] leading-snug font-medium ${
-                  liveOrderGuard?.live_orders_enabled
-                    ? "bg-short/10 border-short/40 text-short"
-                    : "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
-                }`}
-              >
-                🛡️ {liveOrderGuard?.badge_tr ?? "Simülasyon Koruması Aktif — Gerçek Emir Kilidi Kapalı"}
-              </div>
-            )}
+            <div
+              data-testid="ozel-live-order-guard-badge"
+              className={`px-2.5 py-1.5 rounded-lg border text-[10px] leading-snug font-medium ${
+                liveOrderGuard?.live_orders_enabled
+                  ? "bg-short/10 border-short/40 text-short"
+                  : "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+              }`}
+            >
+              🛡️ {liveOrderGuard?.badge_tr ?? "Kişisel Alan — Yalnızca Gerçek Borsa API Emirleri"}
+            </div>
 
             {/* STEP 5: Proactive Pre-Trade Danger Shield directly above BUY / SELL */}
             <TradeRiskWarningBanner

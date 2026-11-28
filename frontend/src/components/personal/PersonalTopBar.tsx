@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsSheet";
 import { SizeDisplayToggle } from "@/components/MT5LotPicker";
+import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import type { PersonalConfig } from "@/lib/personalApi";
 
@@ -233,29 +234,9 @@ export function PersonalTopBar({
         data-testid="foldable-ozel-single-topbar"
         className="h-12 shrink-0 relative z-30 bg-[#0B0F17] border-b border-[#1E2636] px-2.5 flex items-center justify-between gap-2 select-none"
       >
-        {/* LEFT: Ergonomic Pro | Kişisel Pill + Pair Selector + Live Price */}
+        {/* LEFT: Unified 3-Tab Workspace Switcher + Pair Selector + Live Price */}
         <div className="flex items-center gap-2 min-w-0">
-          <nav
-            data-testid="foldable-workspace-switcher"
-            aria-label="Çalışma Alanı Seçimi"
-            className="h-9 p-0.5 rounded-xl bg-[#080B0F] border border-[#243044] flex items-center gap-0.5 shrink-0 text-xs font-semibold"
-          >
-            <Link
-              href="/"
-              data-testid="foldable-switch-pro"
-              className="h-8 px-3 rounded-lg text-muted hover:text-ink hover:bg-[#151C26] inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Zap className="w-3.5 h-3.5 text-gold shrink-0" />
-              <span>Pro</span>
-            </Link>
-            <span
-              data-testid="foldable-switch-ozel-active"
-              className="h-8 px-3 rounded-lg bg-[#151C26] border border-long/45 text-long inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Gem className="w-3.5 h-3.5 shrink-0" />
-              <span>Kişisel</span>
-            </span>
-          </nav>
+          <WorkspaceSwitcher active="personal" symbol={selectedSymbol} timeframe={timeframe} />
 
           <div className="relative shrink-0">
             <button
@@ -271,7 +252,7 @@ export function PersonalTopBar({
             {renderPairPopover()}
           </div>
 
-          <div className="flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
+          <div className="hidden min-[880px]:flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
             <span className="text-sm font-bold text-ink">
               {curPrice !== undefined ? curPrice.toFixed(decimals) : "—"}
             </span>
@@ -321,7 +302,7 @@ export function PersonalTopBar({
 
         {/* RIGHT: Size Toggle + Indicators + Specialist + Full Chart / 2-Pane Switch */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden min-[840px]:block">
+          <div className="hidden min-[960px]:block">
             <SizeDisplayToggle compact />
           </div>
           <button
@@ -329,7 +310,7 @@ export function PersonalTopBar({
             data-ai-target="ozel-param-btn"
             onClick={onOpenParams}
             title="İndikatör & Parametreler"
-            className="h-9 px-2.5 rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            className="h-9 px-2 rounded-xl bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono text-gold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{activeIndicatorCount}</span>
@@ -340,10 +321,10 @@ export function PersonalTopBar({
             data-testid="open-specialist-btn"
             onClick={() => openQuantumSpecialist()}
             title="Quantum Uzman"
-            className="h-9 px-2.5 rounded-xl bg-gold/15 hover:bg-gold/25 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
+            className="h-9 px-2 rounded-xl bg-gold/15 hover:bg-gold/25 border border-gold/50 text-xs font-semibold text-gold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Uzman</span>
+            <span className="hidden min-[900px]:inline">Uzman</span>
           </button>
 
           {onToggleFoldableSplit && (
@@ -369,27 +350,10 @@ export function PersonalTopBar({
   return (
     <div className="shrink-0 relative z-30">
       {/* Main Top Command Bar */}
-      <header className="h-11 sm:h-12 bg-[#0B0F17] border-b border-[#1E2636] px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2">
-        {/* LEFT: Mode Switch + Active Pair Pill + Live Price/Spread */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <nav
-            aria-label="Çalışma Alanı Seçimi"
-            className="h-8 p-0.5 rounded-lg bg-[#080B0F] border border-[#1E2636] flex items-center gap-0.5 shrink-0 text-[11px] font-medium"
-          >
-            <Link
-              href="/"
-              title="Pro Terminale Dön"
-              className="h-7 px-2 rounded-md text-muted hover:text-ink hover:bg-[#151C26] inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Zap className="w-3 h-3 text-gold shrink-0" />
-              <span>Pro</span>
-            </Link>
-            <span className="h-7 px-2 rounded-md bg-[#151C26] border border-long/40 text-long inline-flex items-center gap-1 whitespace-nowrap">
-              <Gem className="w-3 h-3 shrink-0" />
-              <span className="hidden md:inline">Kişisel Alan</span>
-              <span className="md:hidden text-[10px]">Kişisel</span>
-            </span>
-          </nav>
+      <header className="h-11 sm:h-12 bg-[#0B0F17] border-b border-[#1E2636] px-2 sm:px-3 flex items-center justify-between gap-1 sm:gap-2 overflow-hidden">
+        {/* LEFT: Unified 3-Tab Workspace Switcher + Active Pair Pill + Live Price/Spread */}
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          <WorkspaceSwitcher active="personal" symbol={selectedSymbol} timeframe={timeframe} />
 
           {/* Active Pair Selector + Non-Overflowing Centered Mobile Sheet */}
           <div className="relative flex items-center gap-1 shrink-0">
@@ -398,7 +362,7 @@ export function PersonalTopBar({
               onClick={() => setPairPopoverOpen((v) => !v)}
               data-testid="pair-popover-btn"
               data-ai-target="ozel-pair-selector"
-              className="h-8 px-2 sm:px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-xs font-mono font-bold text-ink inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-8 px-2 sm:px-2.5 rounded-lg bg-[#111824] hover:bg-[#172030] border border-[#243044] text-[11px] sm:text-xs font-mono font-bold text-ink inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap"
             >
               <span className="text-gold">{selectedSymbol}</span>
               <ChevronDown className="w-3 h-3 text-muted" />
@@ -533,48 +497,35 @@ export function PersonalTopBar({
           <div
             data-testid="mode-segmented-switch"
             data-ai-target="ozel-autonomous-switch"
-            className="h-7 sm:h-8 p-0.5 rounded-lg bg-[#080B0F] border border-[#1E2636] inline-flex items-center shrink-0 text-[11px]"
+            className="hidden sm:inline-flex h-8 p-0.5 rounded-lg bg-[#080B0F] border border-[#1E2636] items-center shrink-0 text-[11px]"
           >
             <button
               type="button"
               onClick={() => onToggleAutonomous(false)}
               title="Manuel Mod"
-              className={`h-6 sm:h-7 px-1.5 sm:px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+              className={`h-7 px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                 !config.autonomous_mode
                   ? "bg-[#151C26] text-gold font-semibold"
                   : "text-muted hover:text-ink"
               }`}
             >
               <User className="w-3 h-3 shrink-0" />
-              <span className="hidden sm:inline">Manuel</span>
+              <span className="hidden md:inline">Manuel</span>
             </button>
             <button
               type="button"
               onClick={() => onToggleAutonomous(true)}
               title="Otonom Mod"
-              className={`h-6 sm:h-7 px-1.5 sm:px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+              className={`h-7 px-2 rounded-md inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                 config.autonomous_mode
                   ? "bg-long/20 text-long font-semibold"
                   : "text-muted hover:text-ink"
               }`}
             >
               <Moon className="w-3 h-3 shrink-0" />
-              <span className="hidden sm:inline">Otonom</span>
+              <span className="hidden md:inline">Otonom</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            data-testid="open-strategy-drawer-btn"
-            data-ai-target="ozel-strategy-test-btn"
-            onClick={() => onOpenDrawer("strategy")}
-            title="Strateji & Test"
-            aria-label="Strateji Testi"
-            className="h-7 w-7 sm:h-8 sm:w-auto sm:px-2 rounded-lg bg-[#0F141C] hover:bg-[#172030] border border-[#1E2636] text-[11px] text-ink inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-gold shrink-0" />
-            <span className="hidden xl:inline">Test</span>
-          </button>
 
           <button
             type="button"

@@ -1,38 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronUp, Play } from "lucide-react";
+import Link from "next/link";
+import { ChevronUp, FlaskConical } from "lucide-react";
 import { useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
+import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
-import type {
-  PersonalChartMarker,
-  PersonalTestRun,
-  PersonalTrade,
-} from "@/lib/personalApi";
+import type { PersonalChartMarker, PersonalTrade } from "@/lib/personalApi";
 
-type BottomTab = "open" | "signals" | "test";
+type BottomTab = "open" | "signals";
 
 export function PersonalBottomDock({
   openTrades,
   markers,
-  latestTest,
-  testRunning,
-  showTestMarkers,
+  activeSymbol,
+  activeTimeframe,
   liveTrendBySymbol = {},
-  onToggleTestMarkers,
-  onRunTest,
   onCloseTrade,
   onBreakevenTrade,
 }: {
   openTrades: PersonalTrade[];
   markers: PersonalChartMarker[];
-  latestTest: PersonalTestRun | null;
-  testRunning: boolean;
-  showTestMarkers: boolean;
+  activeSymbol?: string;
+  activeTimeframe?: string;
   liveTrendBySymbol?: Record<string, string | null>;
-  onToggleTestMarkers: () => void;
-  onRunTest: () => void;
   onCloseTrade: (id: string) => void;
   onBreakevenTrade?: (id: string) => void;
 }) {
@@ -59,9 +51,8 @@ export function PersonalBottomDock({
         <div className="flex items-center gap-1 shrink-0">
           {(
             [
-              ["open", `Açık İşlemler (${openTrades.length})`],
+              ["open", `Açık Gerçek İşlemler (${openTrades.length})`],
               ["signals", `Sinyal Geçmişi (${markers.length})`],
-              ["test", "Strateji Testi"],
             ] as [BottomTab, string][]
           ).map(([id, label]) => {
             const active = expanded && tab === id;
@@ -82,14 +73,25 @@ export function PersonalBottomDock({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="h-7 px-2 rounded-md text-[11px] text-muted hover:text-ink inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-        >
-          <span className="hidden sm:inline">{expanded ? "Daralt" : "Genişlet"}</span>
-          <ChevronUp className={`w-3.5 h-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Link
+            href={buildWorkspaceHref("/test", activeSymbol, activeTimeframe)}
+            onClick={() => saveSharedPairContext(activeSymbol, activeTimeframe)}
+            className="h-7 px-2.5 rounded-md bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/45 text-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            <FlaskConical className="w-3 h-3" />
+            <span>Test &amp; Simülasyon</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="h-7 px-2 rounded-md text-[11px] text-muted hover:text-ink inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+          >
+            <span className="hidden sm:inline">{expanded ? "Daralt" : "Genişlet"}</span>
+            <ChevronUp className={`w-3.5 h-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        </div>
       </div>
 
       {/* Expanded 220px Content Pane */}
@@ -99,7 +101,7 @@ export function PersonalBottomDock({
             <>
               {openTrades.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-muted text-[11px]">
-                  Açık kişisel pozisyon yok. Sağ panelden tek tıkla işlem açabilirsiniz.
+                  Açık gerçek borsa pozisyonu yok. Sanal denemeler için üst menüden 🧪 Test &amp; Simülasyon alanını kullanabilirsiniz.
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -122,50 +124,50 @@ export function PersonalBottomDock({
                       Boolean(t.notional_size)
                     );
                     return (
-                    <div
-                      key={t.id}
-                      className="px-3 py-2 rounded-lg bg-[#0F141C] border border-[#1E2636] space-y-1 font-mono text-[11px]"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-ink">{t.symbol}</span>
-                          <span className={t.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                            {t.direction}
-                          </span>
-                          <span className="px-1.5 py-0.2 rounded bg-[#141C28] border border-gold/40 text-[10px] text-gold font-bold">
-                            {sizeText}
-                          </span>
-                          <span className="text-muted">
-                            {t.broker_leverage_ratio || `${Math.round(t.leverage)}x`} · {t.broker}
-                          </span>
-                        </div>
+                      <div
+                        key={t.id}
+                        className="px-3 py-2 rounded-lg bg-[#0F141C] border border-[#1E2636] space-y-1 font-mono text-[11px]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-ink">{t.symbol}</span>
+                            <span className={t.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
+                              {t.direction}
+                            </span>
+                            <span className="px-1.5 py-0.2 rounded bg-[#141C28] border border-gold/40 text-[10px] text-gold font-bold">
+                              {sizeText}
+                            </span>
+                            <span className="text-muted">
+                              {t.broker_leverage_ratio || `${Math.round(t.leverage)}x`} · {t.broker}
+                            </span>
+                          </div>
 
-                        <div className="text-muted">
-                          Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}
-                        </div>
+                          <div className="text-muted">
+                            Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}
+                          </div>
 
-                        <div className="flex items-center gap-2.5 ml-auto">
-                          <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                            {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
-                            %{t.roe_pct.toFixed(1)})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onCloseTrade(t.id)}
-                            className="h-6 px-2 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-short font-sans text-[10px]"
-                          >
-                            1-Tık Kapat
-                          </button>
+                          <div className="flex items-center gap-2.5 ml-auto">
+                            <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
+                              {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
+                              %{t.roe_pct.toFixed(1)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onCloseTrade(t.id)}
+                              className="h-6 px-2 rounded bg-short/15 hover:bg-short/25 border border-short/40 text-short font-sans text-[10px]"
+                            >
+                              1-Tık Kapat
+                            </button>
+                          </div>
                         </div>
+                        <OpenPositionDistressBadge
+                          distress={distress}
+                          onMoveBreakeven={
+                            onBreakevenTrade ? () => onBreakevenTrade(t.id) : undefined
+                          }
+                        />
                       </div>
-                      <OpenPositionDistressBadge
-                        distress={distress}
-                        onMoveBreakeven={
-                          onBreakevenTrade ? () => onBreakevenTrade(t.id) : undefined
-                        }
-                      />
-                    </div>
-                  );
+                    );
                   })}
                 </div>
               )}
@@ -206,60 +208,6 @@ export function PersonalBottomDock({
                     </span>
                   </div>
                 ))}
-            </div>
-          )}
-
-          {tab === "test" && (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-muted">
-                  Seçili kişisel paritelerde izole Walk-Forward testi çalıştırır.
-                </span>
-                <div className="flex items-center gap-2">
-                  {latestTest && (
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={showTestMarkers}
-                        onChange={onToggleTestMarkers}
-                        className="accent-gold"
-                      />
-                      <span>Grafikte Test İşaretleri</span>
-                    </label>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onRunTest}
-                    disabled={testRunning}
-                    className="h-7 px-2.5 rounded-lg bg-long/20 hover:bg-long/30 border border-long/50 text-long text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <Play className="w-3 h-3" />
-                    <span>{testRunning ? "Test Ediliyor..." : "Testi Çalıştır"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {latestTest && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 font-mono">
-                  {latestTest.pairs.map((p) => (
-                    <div
-                      key={p.symbol}
-                      className="p-2 rounded-lg bg-[#0F141C] border border-[#1E2636] flex items-center justify-between text-[11px]"
-                    >
-                      <div>
-                        <div className="font-bold text-ink">{p.symbol}</div>
-                        <div className="text-[10px] text-muted">
-                          {p.trades} işlem · WR %{p.win_rate_pct} · PF {p.profit_factor.toFixed(2)}
-                        </div>
-                      </div>
-                      <span className={p.net_profit_pct >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                        {p.net_profit_pct >= 0 ? "+" : ""}
-                        %{p.net_profit_pct.toFixed(2)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           )}
         </div>

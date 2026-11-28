@@ -1,7 +1,7 @@
 export type AssetClass = "CRYPTO" | "COMMODITIES" | "FOREX" | "INDICES";
 export type Direction = "BUY" | "SELL" | "NEUTRAL";
 export type SignalStatus = "QUALIFIED" | "MONITORING" | "BLOCKED" | "EXPIRED";
-export type BrokerType = "PAPER" | "CCXT" | "XM_MT5";
+export type BrokerType = "PAPER" | "TEST_PAPER" | "CCXT" | "XM_MT5";
 export type NavTab =
   | "terminal"
   | "alpha"

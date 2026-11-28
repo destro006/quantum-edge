@@ -1,11 +1,13 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useShallow } from "zustand/react/shallow";
-import { Briefcase, ChevronDown, ChevronUp, GripHorizontal, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
+import { Briefcase, ChevronDown, ChevronUp, FlaskConical, GripHorizontal, PlugZap, ShieldCheck, X } from "lucide-react";
 import { LeverageBadge } from "@/components/LeverageBadge";
 import { useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
+import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { formatBroker, type Locale } from "@/lib/i18n";
 import {
   evaluateOpenPositionDistress,
@@ -276,27 +278,29 @@ export function PositionsDock() {
   const {
     execution,
     signals,
+    selectedSymbol,
+    timeframe,
+    setActiveTab,
     closePosition,
     closeAllPositions,
     movePositionBreakeven,
-    resetPaperAccount,
     showToast,
     locale,
   } = useTerminalStore(
     useShallow((s) => ({
       execution: s.execution,
       signals: s.signals,
+      selectedSymbol: s.selectedSymbol,
+      timeframe: s.timeframe,
+      setActiveTab: s.setActiveTab,
       closePosition: s.closePosition,
       closeAllPositions: s.closeAllPositions,
       movePositionBreakeven: s.movePositionBreakeven,
-      resetPaperAccount: s.resetPaperAccount,
       showToast: s.showToast,
       locale: s.locale,
     }))
   );
   const [sizeMode] = useSizeDisplayMode();
-  const [editSimBal, setEditSimBal] = useState(false);
-  const [simBalText, setSimBalText] = useState<string>("100");
   const distressAlertedRef = useRef<Set<string>>(new Set());
   const [tab, setTab] = useState<"open" | "history">("open");
   const [compactViewport, setCompactViewport] = useState<boolean>(false);
@@ -436,7 +440,11 @@ export function PositionsDock() {
 
         <div className="flex items-center gap-2 shrink-0">
           <span className="hidden sm:inline text-[11px] font-mono text-muted">
-            {formatBroker(execution?.guardrails.active_broker ?? "PAPER", locale)}
+            {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER"
+              ? isTr
+                ? "Gerçek Borsa Bekleniyor"
+                : "Live Broker Only"
+              : formatBroker(execution?.guardrails.active_broker ?? "XM_MT5", locale)}
           </span>
           <button
             type="button"
@@ -509,67 +517,15 @@ export function PositionsDock() {
           </div>
 
           <div className="text-[11px] font-mono text-muted flex items-center gap-3 tabular-nums shrink-0">
-            {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER" && (
-              <div className="flex items-center gap-1.5 bg-canvas px-2 py-0.5 rounded border border-hairline">
-                <Wallet className="w-3 h-3 text-gold shrink-0" />
-                <span>Sim: <strong className="text-ink">${simEquity.toFixed(2)}</strong></span>
-                {editSimBal ? (
-                  <>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={simBalText}
-                      onChange={(e) => setSimBalText(e.target.value.replace(",", "."))}
-                      onBlur={() => {
-                        const p = Number(simBalText);
-                        const clean = Number.isFinite(p) && simBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setSimBalText(String(clean));
-                      }}
-                      className="w-16 h-5 px-1 rounded bg-elevated border border-gold/50 text-ink text-[10px] outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const p = Number(simBalText);
-                        const clean = Number.isFinite(p) && simBalText.trim() !== "" ? Math.max(1, Number(p.toFixed(2))) : 1;
-                        setSimBalText(String(clean));
-                        void resetPaperAccount(clean);
-                        setEditSimBal(false);
-                      }}
-                      className="px-1.5 py-0.5 rounded bg-gold/20 text-gold text-[10px] font-sans font-semibold"
-                    >
-                      Uygula
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSimBalText(String(execution?.balance?.starting_equity ?? 100));
-                        setEditSimBal(true);
-                      }}
-                      className="text-[10px] text-gold hover:underline font-sans"
-                    >
-                      Düzenle
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void resetPaperAccount(100)}
-                      className="text-[10px] text-short hover:underline font-sans inline-flex items-center gap-0.5"
-                    >
-                      <RotateCcw className="w-2.5 h-2.5" />
-                      <span>Sıfırla</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
             <div className="hidden lg:flex items-center gap-3">
               <span>
                 {isTr ? "Borsa:" : "Broker:"}{" "}
                 <strong className="text-ink">
-                  {formatBroker(execution?.guardrails.active_broker ?? "PAPER", locale)}
+                  {(execution?.guardrails.active_broker ?? "PAPER") === "PAPER"
+                    ? isTr
+                      ? "Gerçek Borsa Bağlı Değil"
+                      : "Unlinked"
+                    : formatBroker(execution?.guardrails.active_broker ?? "XM_MT5", locale)}
                 </strong>
               </span>
               <span>
@@ -606,14 +562,36 @@ export function PositionsDock() {
 
         <div className="flex-1 overflow-y-auto">
           {rows.length === 0 ? (
-            <div className="py-8 px-4 flex items-center justify-center text-xs text-muted text-center">
-              {tab === "open"
-                ? isTr
-                  ? "Açık pozisyon yok. Risk boyutlu emir göndermek için onaylı bir kurulumda 'İşleme Gir' butonuna tıklayın."
-                  : "No open positions. Click Execute on any qualified setup to route a risk-sized order."
-                : isTr
-                  ? "Henüz kapatılmış işlem kaydı yok."
-                  : "No closed trades recorded yet."}
+            <div className="py-5 px-4 flex flex-col items-center justify-center gap-2 text-xs text-muted text-center">
+              <span>
+                {tab === "open"
+                  ? isTr
+                    ? "Açık gerçek borsa pozisyonu yok. Pro alanında yalnızca gerçek borsa (Binance, Bybit, OKX, XM MT5) emirleri listelenir."
+                    : "No open live broker positions. Pro displays strictly real broker positions."
+                  : isTr
+                    ? "Henüz kapatılmış gerçek borsa işlemi yok."
+                    : "No closed live broker trades recorded yet."}
+              </span>
+              {tab === "open" && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("execution")}
+                    className="h-7 px-2.5 rounded-lg bg-elevated hover:bg-hairline border border-gold/45 text-gold text-[11px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <PlugZap className="w-3 h-3" />
+                    <span>{isTr ? "Gerçek Borsa Bağla" : "Connect Live Broker"}</span>
+                  </button>
+                  <Link
+                    href={buildWorkspaceHref("/test", selectedSymbol, timeframe)}
+                    onClick={() => saveSharedPairContext(selectedSymbol, timeframe)}
+                    className="h-7 px-2.5 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/55 text-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <FlaskConical className="w-3 h-3" />
+                    <span>{isTr ? "Test & Simülasyon'da Aç" : "Open Test & Sim"}</span>
+                  </Link>
+                </div>
+              )}
             </div>
           ) : (
             <>

@@ -171,15 +171,14 @@ export function ExecutionSettingsView() {
               <label className="space-y-1">
                 <span className="text-muted">{isTr ? "Aktif İşlem Borsası" : "Active Execution Broker"}</span>
                 <select
-                  value={guard.active_broker}
+                  value={guard.active_broker === "PAPER" ? "XM_MT5" : guard.active_broker}
                   onChange={(e) =>
                     setGuard({ ...guard, active_broker: e.target.value as BrokerType })
                   }
                   className="w-full h-8 px-2 rounded bg-canvas border border-hairline text-ink font-mono"
                 >
-                  <option value="PAPER">{isTr ? "Simülasyon ($100 Standart)" : "PAPER ($100 Sim)"}</option>
-                  <option value="CCXT">CCXT (Binance/Bybit)</option>
                   <option value="XM_MT5">{isTr ? "XM MetaTrader 5 (Canlı)" : "XM MetaTrader 5"}</option>
+                  <option value="CCXT">CCXT (Binance / Bybit / OKX)</option>
                 </select>
               </label>
 

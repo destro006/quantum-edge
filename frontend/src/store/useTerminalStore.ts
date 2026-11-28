@@ -1,11 +1,12 @@
 "use client";
 
 import { create } from "zustand";
-import { api, setApiLocale } from "@/lib/api";
+import { api, isRealBrokerRequiredError, setApiLocale } from "@/lib/api";
 import { playSignalChime } from "@/lib/audioChime";
 import { DEFAULT_LOCALE, formatDirection, type Locale } from "@/lib/i18n";
 import { formatLotLabel, getLotSpec, normalizeLot } from "@/lib/lots";
 import type { LeverageChoice } from "@/components/LeverageBadge";
+import { saveSharedPairContext, type TestOrderDraftHandoff } from "@/components/WorkspaceSwitcher";
 import type {
   AlphaFilterConfig,
   AlphaScannerResponse,
@@ -121,6 +122,7 @@ interface TerminalState {
   selectedLeverage: LeverageChoice;
   selectedLotBySymbol: Record<string, number>;
   receiptDrawerOpen: boolean;
+  realBrokerPrompt: { messageTr?: string; draft: TestOrderDraftHandoff } | null;
   overlays: OverlayToggles;
   toast: { message: string; tone: "ok" | "err" | "warn" } | null;
   loadingAnalysis: boolean;
@@ -128,6 +130,7 @@ interface TerminalState {
   setActiveTab: (tab: NavTab) => void;
   setSelectedSymbol: (symbol: string) => void;
   setTimeframe: (tf: string) => void;
+  setRealBrokerPrompt: (prompt: { messageTr?: string; draft: TestOrderDraftHandoff } | null) => void;
   toggleOverlay: (key: keyof OverlayToggles) => void;
   showToast: (message: string, tone?: "ok" | "err" | "warn") => void;
 
@@ -258,6 +261,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   selectedLeverage: "AUTO",
   selectedLotBySymbol: {},
   receiptDrawerOpen: false,
+  realBrokerPrompt: null,
   overlays: {
     emaRibbon: true,
     vwap: true,
@@ -272,14 +276,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
 
   setSelectedSymbol: (symbol) => {
+    saveSharedPairContext(symbol, get().timeframe);
     set({ selectedSymbol: symbol, activeAnalysisStyle: null });
     void get().fetchAnalysis(symbol, get().timeframe, null);
   },
 
   setTimeframe: (tf) => {
+    saveSharedPairContext(get().selectedSymbol, tf);
     set({ timeframe: tf, activeAnalysisStyle: null });
     void get().fetchAnalysis(get().selectedSymbol, tf, null);
   },
+
+  setRealBrokerPrompt: (realBrokerPrompt) => set({ realBrokerPrompt }),
 
   toggleOverlay: (key) =>
     set((s) => ({ overlays: { ...s.overlays, [key]: !s.overlays[key] } })),
@@ -328,7 +336,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         api.get<EconomicEvent[]>("/api/news/calendar"),
         api.get<RecipientRecord[]>("/api/recipients"),
         api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40"),
-        api.get<ExecutionStateResponse>("/api/execution/state"),
+        api.get<ExecutionStateResponse>("/api/execution/state?scope=PRO"),
         api.get<AlphaScannerResponse>("/api/alpha/opportunities"),
         api.get<SimStateResponse>("/api/sim/state"),
         api.get<FeedStatusResponse>("/api/feeds/status"),
@@ -342,9 +350,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         if (inst.tick) latestTicks[inst.symbol] = inst.tick;
       }
       const currentSym = get().selectedSymbol;
-      const currentHasData = instruments.some((i) => i.symbol === currentSym && i.tick !== null);
+      const currentValid = instruments.some((i) => i.symbol === currentSym);
       const fallbackLive = instruments.find((i) => i.tick !== null)?.symbol ?? currentSym;
-      const initialSymbol = currentHasData ? currentSym : fallbackLive;
+      const initialSymbol = currentValid ? currentSym : fallbackLive;
+      saveSharedPairContext(initialSymbol, get().timeframe);
       set({
         selectedSymbol: initialSymbol,
         feedStatus,
@@ -538,7 +547,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   fetchExecution: async () => {
     migrateLegacyGuardrailsStorage();
-    const execution = await api.get<ExecutionStateResponse>("/api/execution/state");
+    const execution = await api.get<ExecutionStateResponse>("/api/execution/state?scope=PRO");
     set({
       execution: { ...execution, guardrails: normalizeGuardrails(execution.guardrails) },
     });
@@ -570,12 +579,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }
     const chosen = leverageOverride ?? get().selectedLeverage;
     const levPayload = chosen === "AUTO" ? null : chosen;
-    const lotVal = lotSizeOverride ?? get().selectedLotBySymbol[sig.symbol];
+    const lotVal = lotSizeOverride ?? get().selectedLotBySymbol[sig.symbol] ?? getLotSpec(sig.symbol).minLot;
+    const midEntry = (sig.entry_low + sig.entry_high) / 2;
     try {
-      const pos = await api.post<TradePosition>("/api/execution/order", {
+      const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
         symbol: sig.symbol,
         direction: sig.direction,
-        entry_price: (sig.entry_low + sig.entry_high) / 2,
+        entry_price: midEntry,
         stop_loss: sig.stop_loss,
         tp1: sig.tp1,
         tp2: sig.tp2,
@@ -592,6 +602,25 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         "ok"
       );
     } catch (err) {
+      if (isRealBrokerRequiredError(err)) {
+        set({
+          realBrokerPrompt: {
+            messageTr: err.message_tr || err.message,
+            draft: {
+              symbol: sig.symbol,
+              timeframe: get().timeframe,
+              direction: sig.direction === "SELL" ? "SELL" : "BUY",
+              lot_size: lotVal,
+              entry_price: midEntry,
+              stop_loss: sig.stop_loss,
+              tp1: sig.tp1,
+              tp2: sig.tp2,
+              leverage: typeof levPayload === "number" ? levPayload : undefined,
+            },
+          },
+        });
+        return;
+      }
       get().showToast((err as Error).message, "err");
     }
   },
@@ -622,7 +651,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const chosen = get().selectedLeverage;
     const levPayload = chosen === "AUTO" ? null : chosen;
     try {
-      const pos = await api.post<TradePosition>("/api/execution/order", {
+      const pos = await api.post<TradePosition>("/api/execution/order?scope=PRO", {
         symbol,
         direction,
         entry_price: entry,
@@ -639,6 +668,25 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         "ok"
       );
     } catch (err) {
+      if (isRealBrokerRequiredError(err)) {
+        set({
+          realBrokerPrompt: {
+            messageTr: err.message_tr || err.message,
+            draft: {
+              symbol,
+              timeframe: get().timeframe,
+              direction,
+              lot_size: cleanLot,
+              entry_price: entry,
+              stop_loss: sl,
+              tp1,
+              tp2,
+              leverage: typeof levPayload === "number" ? levPayload : undefined,
+            },
+          },
+        });
+        return;
+      }
       get().showToast((err as Error).message, "err");
     }
   },

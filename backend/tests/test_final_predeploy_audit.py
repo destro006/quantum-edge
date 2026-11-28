@@ -141,12 +141,18 @@ async def test_defect1_news_guard_active_and_pro_autostream_execution(
         assert sig_guarded.news_guard_active is True
 
         # Pro autonomous account must open a TradePosition inside auto_stream.evaluate_styles (no silent AttributeError)
+        monkeypatch.setattr(config.settings, "allow_live_broker_orders", True)
+        monkeypatch.setattr(
+            "app.execution.paper_broker.place_mt5_order",
+            lambda *a, **k: {"ok": True, "ticket": 1001, "order_id": "mt5-1001"},
+        )
         account_autonomy_service._explicit_storage = st
         acct = await account_autonomy_service.create_account(
             {
                 "scope": "PRO",
-                "label": "Pro Auto Test",
-                "exchange": "PAPER",
+                "label": "Pro Auto Live MT5",
+                "exchange": "XM_MT5",
+                "credentials": {"mt5_login": "80412991", "mt5_password": "secret", "mt5_server": "XMGlobal-MT5 2"},
                 "is_autonomous_enabled": True,
                 "intensity_preset": "ACTIVE",
                 "allowed_styles": ["INTRADAY"],
@@ -327,13 +333,19 @@ async def test_defect3_ozel_autonomy_sync_freshness_and_quarantine(
     orig_quar = set(brain_service.pruner.quarantined_set)
     orig_focus = list(brain_service.pruner.focus_set)
     try:
+        monkeypatch.setattr(config.settings, "allow_live_broker_orders", True)
+        monkeypatch.setattr(
+            "app.personal.service.place_mt5_order",
+            lambda *a, **k: {"ok": True, "ticket": 2002, "order_id": "mt5-2002"},
+        )
         svc = PersonalWorkspaceService(storage=st)
         acct_svc = AccountAutonomyService(storage=st)
         acct = await acct_svc.create_account(
             {
                 "scope": "PERSONAL",
                 "label": "Özel Hesap",
-                "exchange": "PAPER",
+                "exchange": "XM_MT5",
+                "credentials": {"mt5_login": "80412991", "mt5_password": "secret", "mt5_server": "XMGlobal-MT5 2"},
                 "is_autonomous_enabled": False,
                 "market_scope": "CUSTOM",
                 "custom_symbols": ["XAUUSD", "ETH/USDT"],

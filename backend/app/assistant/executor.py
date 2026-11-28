@@ -37,10 +37,16 @@ class SpecialistExecutor:
         pro_accts = copy.deepcopy(await st.list_account_profiles(scope="PRO"))
         pers_accts = copy.deepcopy(await st.list_account_profiles(scope="PERSONAL"))
         alpha_cfg = (await get_alpha_filter_config()).model_dump()
+        raw_route = str(ctx.get("route") or "/")
+        inferred_ws = (
+            "TEST"
+            if "/test" in raw_route
+            else ("PERSONAL" if "/ozel" in raw_route else "PRO")
+        )
         return {
             "ui_view": {
-                "workspace": str(ctx.get("workspace") or ("PERSONAL" if "/ozel" in str(ctx.get("route", "")) else "PRO")),
-                "route": str(ctx.get("route") or "/"),
+                "workspace": str(ctx.get("workspace") or inferred_ws).upper(),
+                "route": raw_route,
                 "active_tab": str(ctx.get("active_tab") or "terminal"),
                 "symbol": str(ctx.get("symbol") or pers_cfg.get("default_symbol") or "XAUUSD"),
                 "timeframe": str(ctx.get("timeframe") or pers_cfg.get("default_timeframe") or "15m"),
@@ -71,13 +77,18 @@ class SpecialistExecutor:
             await save_alpha_filter_config(AlphaFilterConfig(**bundle["alpha_filter"]))
 
         for tr in trades_to_close or []:
-            if tr.get("workspace") == "PERSONAL":
+            if tr.get("workspace") == "TEST":
+                from app.simulation.test_workspace import test_workspace_service
+
+                await test_workspace_service.close_order(tr["id"], reason="ASSISTANT_UNDO")
+            elif tr.get("workspace") == "PERSONAL":
                 await personal_service.close_order(tr["id"], reason="ASSISTANT_UNDO")
             else:
                 await paper_broker.close_position(tr["id"], reason="ASSISTANT_UNDO")
 
         ui = bundle.get("ui_view") or {}
-        target_route = "/ozel" if ui.get("workspace") == "PERSONAL" else str(ui.get("route") or "/")
+        ws_ui = str(ui.get("workspace") or "PRO").upper()
+        target_route = "/test" if ws_ui == "TEST" else ("/ozel" if ws_ui == "PERSONAL" else str(ui.get("route") or "/"))
         return {
             "navigate_route": target_route,
             "select_tab": ui.get("active_tab") or "terminal",
@@ -98,10 +109,10 @@ class SpecialistExecutor:
         receipts: list[dict[str, Any]] = []
         opened_trades: list[dict[str, str]] = []
 
-        cur_ws = str(prior_bundle["ui_view"]["workspace"])
+        cur_ws = str(prior_bundle["ui_view"]["workspace"]).upper()
         cur_sym = str(prior_bundle["ui_view"]["symbol"])
         cur_tf = str(prior_bundle["ui_view"]["timeframe"])
-        target_route = "/ozel" if cur_ws == "PERSONAL" else "/"
+        target_route = "/test" if cur_ws == "TEST" else ("/ozel" if cur_ws == "PERSONAL" else "/")
         target_tab = str(prior_bundle["ui_view"]["active_tab"] or "terminal")
         open_drawer: str | None = None
 
@@ -119,8 +130,8 @@ class SpecialistExecutor:
                         pass
                 if tf_in and str(tf_in) in ALLOWED_TIMEFRAMES:
                     cur_tf = str(tf_in)
-                cur_ws = "PERSONAL" if ws == "PERSONAL" else "PRO"
-                target_route = "/ozel" if cur_ws == "PERSONAL" else "/"
+                cur_ws = "TEST" if ws == "TEST" else ("PERSONAL" if ws == "PERSONAL" else "PRO")
+                target_route = "/test" if cur_ws == "TEST" else ("/ozel" if cur_ws == "PERSONAL" else "/")
 
                 if cur_ws == "PERSONAL":
                     cfg = await personal_service.get_config()
@@ -129,12 +140,17 @@ class SpecialistExecutor:
                     if cur_sym not in enabled:
                         patch["enabled_pairs"] = [cur_sym, *enabled]
                     await personal_service.update_config(patch)
+                elif cur_ws == "TEST":
+                    from app.simulation.test_workspace import test_workspace_service
 
+                    await test_workspace_service.update_config({"default_symbol": cur_sym, "default_timeframe": cur_tf})
+
+                ws_label = "Test & Simülasyon" if cur_ws == "TEST" else ("Kişisel Alan" if cur_ws == "PERSONAL" else "Pro Terminal")
                 receipts.append(
                     {
                         "action": act,
                         "status": "APPLIED",
-                        "label_tr": f"Grafik Görünümü: {cur_sym} · {cur_tf.upper()} ({'Kişisel Alan' if cur_ws == 'PERSONAL' else 'Pro Terminal'})",
+                        "label_tr": f"Grafik Görünümü: {cur_sym} · {cur_tf.upper()} ({ws_label})",
                         "before": f"{prior_bundle['ui_view']['symbol']} ({prior_bundle['ui_view']['timeframe']})",
                         "after": f"{cur_sym} ({cur_tf})",
                     }
@@ -365,24 +381,24 @@ class SpecialistExecutor:
                         }
                     )
                 elif scope == "SIGNAL_REPORT":
-                    cur_ws = "PRO"
-                    target_route = "/"
-                    target_tab = "simulation"
+                    cur_ws = "TEST"
+                    target_route = "/test"
+                    target_tab = "simulator"
                     rep = signal_learner.build_report()
                     k = rep["kpis"]
                     receipts.append(
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": "Onaylı Sinyal Simülatörü Raporu Açıldı",
+                            "label_tr": "Onaylı Sinyal Simülatörü Raporu Açıldı (/test)",
                             "before": f"Açık: {k['open_count']} · Kapanan: {k['closed_count']}",
                             "after": f"Net Kâr: ${k['net_pnl_usd']:+.2f} · PF: {k['profit_factor']:.2f}",
                         }
                     )
                 else:
-                    cur_ws = "PERSONAL"
-                    target_route = "/ozel"
-                    open_drawer = "strategy"
+                    cur_ws = "TEST"
+                    target_route = "/test"
+                    target_tab = "backtest"
                     tf_test = str(raw_step.get("timeframe") or cur_tf)
                     if tf_test == "1m":
                         tf_test = "5m"
@@ -391,14 +407,15 @@ class SpecialistExecutor:
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": f"Kişisel Walk-Forward Strateji Testi Tamamlandı ({tf_test.upper()})",
+                            "label_tr": f"Strateji Testi Tamamlandı ({tf_test.upper()} · /test)",
                             "before": ", ".join(run_res.get("symbols") or []),
                             "after": f"{run_res['total_trades']} işlem · Net {run_res['net_profit_pct']:+.2f}%",
                         }
                     )
 
             elif act == "execute_guarded_trade":
-                ws = "PERSONAL" if str(raw_step.get("workspace") or cur_ws).upper() == "PERSONAL" else "PRO"
+                raw_target_ws = str(raw_step.get("workspace") or cur_ws).upper()
+                ws = "TEST" if raw_target_ws == "TEST" else ("PERSONAL" if raw_target_ws == "PERSONAL" else "PRO")
                 sym_t = get_instrument(str(raw_step.get("symbol") or cur_sym)).symbol
                 direction = "SELL" if str(raw_step.get("direction") or "BUY").upper() == "SELL" else "BUY"
 
@@ -409,7 +426,7 @@ class SpecialistExecutor:
                         "spotlight": build_spotlight_directive(
                             "dock-quarantine-badge" if ws == "PERSONAL" else "quarantine-shield-row",
                             f"{sym_t} Walk-Forward testinde negatif beklenti ürettiği için Karantina Korumasında; sermaye güvenliği için emir engellendi.",
-                            workspace=ws,
+                            workspace="PERSONAL" if ws == "PERSONAL" else "PRO",
                         ),
                         "receipts": receipts,
                     }
@@ -420,12 +437,42 @@ class SpecialistExecutor:
                         "spotlight": build_spotlight_directive(
                             "ozel-autonomous-switch" if ws == "PERSONAL" else "focus-filter-row",
                             f"{sym_t} canlı fiyat akışı uygun değil ({reason}); gerçek spot fiyat gelmeden emir açılmaz.",
-                            workspace=ws,
+                            workspace="PERSONAL" if ws == "PERSONAL" else "PRO",
                         ),
                         "receipts": receipts,
                     }
 
-                if ws == "PERSONAL":
+                from app.execution.ccxt_adapter import live_orders_enabled
+                from app.simulation.test_workspace import test_workspace_service
+
+                # In 3-workspace boundary: if user is in TEST (or no real live broker is enabled), route test trades cleanly to /test!
+                if ws == "TEST" or not live_orders_enabled():
+                    cur_ws = "TEST"
+                    target_route = "/test"
+                    tr = await test_workspace_service.place_order(
+                        symbol=sym_t,
+                        direction=direction,
+                        timeframe=str(raw_step.get("timeframe") or cur_tf),
+                        stop_loss=raw_step.get("sl"),
+                        tp1=raw_step.get("tp1"),
+                        tp2=raw_step.get("tp2"),
+                        budget_usd=raw_step.get("budget_usd"),
+                        risk_pct_override=raw_step.get("risk_pct"),
+                        leverage_override=raw_step.get("leverage"),
+                        lot_size=raw_step.get("lot_size"),
+                        strategy_source="ASSISTANT_TEST",
+                    )
+                    opened_trades.append({"workspace": "TEST", "id": tr["id"]})
+                    receipts.append(
+                        {
+                            "action": act,
+                            "status": "APPLIED",
+                            "label_tr": f"🧪 Test & Simülasyon {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} İşlemi Açıldı",
+                            "before": "Pro & Kişisel Alan'dan %100 İzole Test Kasası",
+                            "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']}",
+                        }
+                    )
+                elif ws == "PERSONAL":
                     cur_ws = "PERSONAL"
                     target_route = "/ozel"
                     tr = await personal_service.place_order(
@@ -439,14 +486,15 @@ class SpecialistExecutor:
                         risk_pct_override=raw_step.get("risk_pct"),
                         leverage_override=raw_step.get("leverage"),
                         lot_size=raw_step.get("lot_size"),
+                        require_real_broker=True,
                     )
                     opened_trades.append({"workspace": "PERSONAL", "id": tr["id"]})
                     receipts.append(
                         {
                             "action": act,
                             "status": "APPLIED",
-                            "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Emri Açıldı",
-                            "before": "Korumalı Geometri Doğrulandı",
+                            "label_tr": f"Kişisel {sym_t} {'AL (Long)' if direction == 'BUY' else 'SAT (Short)'} Canlı Emri Açıldı",
+                            "before": "Gerçek Borsa API Doğrulandı",
                             "after": f"{tr.get('lot_size', tr['quantity'])} Lot · Giriş {tr['entry_price']} · SL {tr['stop_loss']} · TP2 {tr['tp2']}",
                         }
                     )

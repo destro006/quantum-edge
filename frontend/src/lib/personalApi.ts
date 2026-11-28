@@ -1,6 +1,6 @@
 /** Isolated Personal Client Workspace (`/ozel`) frontend API client & types. */
 
-import { getApiBase } from "@/lib/api";
+import { getApiBase, type RealBrokerRequiredErrorShape } from "@/lib/api";
 
 export type PersonalIndicatorType =
   | "EMA"
@@ -346,8 +346,19 @@ async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
     cache: "no-store",
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `HTTP ${res.status}`);
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const msg =
+      (typeof body.message_tr === "string" && body.message_tr) ||
+      (typeof body.detail === "string" && body.detail) ||
+      `HTTP ${res.status}`;
+    const richErr = new Error(msg) as RealBrokerRequiredErrorShape;
+    richErr.status = res.status;
+    if (typeof body.code === "string") richErr.code = body.code;
+    if (typeof body.message_tr === "string") richErr.message_tr = body.message_tr;
+    if (body.order_draft && typeof body.order_draft === "object") {
+      richErr.order_draft = body.order_draft as Record<string, unknown>;
+    }
+    throw richErr;
   }
   return res.json() as Promise<T>;
 }

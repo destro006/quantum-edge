@@ -167,6 +167,21 @@ function appendLocale(path: string): string {
   return `${path}${sep}locale=${activeLocale}`;
 }
 
+export interface RealBrokerRequiredErrorShape extends Error {
+  code?: string;
+  message_tr?: string;
+  order_draft?: Record<string, unknown>;
+  status?: number;
+}
+
+export function isRealBrokerRequiredError(err: unknown): err is RealBrokerRequiredErrorShape {
+  return (
+    err instanceof Error &&
+    ((err as RealBrokerRequiredErrorShape).code === "REAL_BROKER_REQUIRED" ||
+      err.message.includes("REAL_BROKER_REQUIRED"))
+  );
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${getApiBase()}${appendLocale(path)}`;
   const res = await fetch(url, {
@@ -180,13 +195,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    let errBody: Record<string, unknown> = {};
     try {
-      const err = await res.json();
-      detail = err.detail || detail;
+      errBody = (await res.json()) as Record<string, unknown>;
+      const rawDetail = errBody.detail ?? errBody.message_tr;
+      if (typeof rawDetail === "string" && rawDetail.trim()) {
+        detail = rawDetail;
+      } else if (rawDetail && typeof rawDetail === "object") {
+        const nested = rawDetail as Record<string, unknown>;
+        if (typeof nested.message_tr === "string") detail = nested.message_tr;
+      }
     } catch {
       // ignore
     }
-    throw new Error(detail);
+    const richErr = new Error(detail) as RealBrokerRequiredErrorShape;
+    richErr.status = res.status;
+    if (typeof errBody.code === "string") richErr.code = errBody.code;
+    if (typeof errBody.message_tr === "string") richErr.message_tr = errBody.message_tr;
+    if (errBody.order_draft && typeof errBody.order_draft === "object") {
+      richErr.order_draft = errBody.order_draft as Record<string, unknown>;
+    }
+    throw richErr;
   }
   return res.json() as Promise<T>;
 }

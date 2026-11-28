@@ -15,8 +15,14 @@ import { PersonalFoldableHub } from "@/components/personal/PersonalFoldableHub";
 import { PersonalParameterModal } from "@/components/personal/PersonalParameterModal";
 import { PersonalTopBar } from "@/components/personal/PersonalTopBar";
 import { PersonalWatchlistRail } from "@/components/personal/PersonalWatchlistRail";
+import { RealBrokerRequiredPrompt } from "@/components/RealBrokerRequiredPrompt";
+import {
+  readSharedPairContext,
+  saveSharedPairContext,
+  type TestOrderDraftHandoff,
+} from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
-import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
+import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
 import {
   evaluateOpenPositionDistress,
   formatLotLabel,
@@ -94,8 +100,13 @@ export function PersonalWorkspaceView() {
   const [testRunning, setTestRunning] = useState(false);
   const [showTestMarkers, setShowTestMarkers] = useState(false);
   const [ordering, setOrdering] = useState(false);
+  const [realBrokerPrompt, setRealBrokerPrompt] = useState<{
+    messageTr?: string;
+    draft: TestOrderDraftHandoff;
+  } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const configReqSeqRef = useRef(0);
+  const requestedInitialSymRef = useRef<string | null>(null);
   const distressAlertedRef = useRef<Set<string>>(new Set());
   const [liveTicks, setLiveTicks] = useState<
     Record<string, { price: number; bid: number; ask: number; timestamp: number; change_24h_pct?: number }>
@@ -113,9 +124,25 @@ export function PersonalWorkspaceView() {
       if (configReqSeqRef.current !== seqAtStart) {
         return;
       }
+      const reqSym = requestedInitialSymRef.current;
+      const validAll = s.all_pairs.some((p) => p.symbol === reqSym);
+      if (reqSym && validAll && !s.config.enabled_pairs.includes(reqSym)) {
+        const nextPairs = [reqSym, ...s.config.enabled_pairs];
+        requestedInitialSymRef.current = null;
+        setState({
+          ...s,
+          config: { ...s.config, enabled_pairs: nextPairs },
+        });
+        setSelectedSymbol(reqSym);
+        void personalApi.updateConfig({ enabled_pairs: nextPairs }).catch(() => {});
+        return;
+      }
+      requestedInitialSymRef.current = null;
       setState(s);
       setSelectedSymbol((prev) =>
-        s.config.enabled_pairs.includes(prev) ? prev : s.config.default_symbol
+        s.config.enabled_pairs.includes(prev) || s.all_pairs.some((p) => p.symbol === prev)
+          ? prev
+          : s.config.default_symbol
       );
     } catch {
       // preserve current UI cleanly
@@ -135,6 +162,23 @@ export function PersonalWorkspaceView() {
   );
 
   useEffect(() => {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const symParam = qs.get("symbol")?.trim().toUpperCase();
+      const tfParam = qs.get("tf")?.trim().toLowerCase();
+      const shared = readSharedPairContext();
+      const targetSym = symParam || shared?.symbol;
+      const targetTf = tfParam || shared?.timeframe;
+      if (targetSym) {
+        requestedInitialSymRef.current = targetSym;
+        setSelectedSymbol(targetSym);
+      }
+      if (targetTf && ["1m", "5m", "15m", "1h", "4h", "1d"].includes(targetTf)) {
+        setTimeframe(targetTf);
+      }
+    } catch {
+      // ignore
+    }
     void refreshState();
   }, [refreshState]);
 
@@ -159,6 +203,7 @@ export function PersonalWorkspaceView() {
   }, [selectedSymbol, timeframe, cfg.ai_support_enabled, cfg.buy_sell_ai_mode, isCardVisible, refreshChart]);
 
   useEffect(() => {
+    saveSharedPairContext(selectedSymbol, timeframe);
     window.dispatchEvent(
       new CustomEvent("qe:personal-context", {
         detail: { symbol: selectedSymbol, timeframe },
@@ -466,6 +511,25 @@ export function PersonalWorkspaceView() {
       );
       await refreshState();
     } catch (err) {
+      if (isRealBrokerRequiredError(err)) {
+        setRealBrokerPrompt({
+          messageTr: err.message_tr || err.message,
+          draft: {
+            symbol: selectedSymbol,
+            timeframe,
+            direction,
+            lot_size: opts.lot_size,
+            budget_usd: opts.budget_usd,
+            entry_price: opts.entry_price,
+            stop_loss: opts.stop_loss,
+            tp1: opts.tp1,
+            tp2: opts.tp2,
+            leverage: opts.leverage,
+            mt5_margin_leverage: opts.mt5_margin_leverage,
+          },
+        });
+        return;
+      }
       flashToast(err instanceof Error ? err.message : "Emir iletilemedi", "err");
     } finally {
       setOrdering(false);
@@ -709,14 +773,11 @@ export function PersonalWorkspaceView() {
             <PersonalBottomDock
               openTrades={liveOpenTrades}
               markers={signalData?.markers ?? []}
-              latestTest={state?.latest_test ?? null}
-              testRunning={testRunning}
-              showTestMarkers={showTestMarkers}
+              activeSymbol={selectedSymbol}
+              activeTimeframe={timeframe}
               liveTrendBySymbol={Object.fromEntries(
                 (state?.instruments ?? []).map((i) => [i.symbol, i.trend_bias ?? null])
               )}
-              onToggleTestMarkers={() => setShowTestMarkers((v) => !v)}
-              onRunTest={() => void handleRunTest()}
               onCloseTrade={(id) => void handleCloseTrade(id)}
               onBreakevenTrade={(id) => void handleBreakevenTrade(id)}
             />
@@ -894,6 +955,19 @@ export function PersonalWorkspaceView() {
         onBreakevenTrade={(id) => void handleBreakevenTrade(id)}
         onResetPaper={(newBal) => void handleResetPaper(newBal)}
         onAccountsChanged={() => void refreshState()}
+      />
+
+      <RealBrokerRequiredPrompt
+        open={Boolean(realBrokerPrompt)}
+        workspaceLabel="Kişisel Alan"
+        messageTr={realBrokerPrompt?.messageTr}
+        draft={realBrokerPrompt?.draft ?? null}
+        onClose={() => setRealBrokerPrompt(null)}
+        onConnectBroker={() => {
+          setMobileActionOpen(false);
+          setDrawerSubTab("accounts");
+          setDrawer("trades");
+        }}
       />
 
       {toast && (
