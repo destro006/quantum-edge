@@ -27,12 +27,13 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r /app/backend/requirements.txt
 
 # WhatsApp Baileys bridge
-COPY whatsapp-bridge/package.json /app/whatsapp-bridge/package.json
-RUN cd /app/whatsapp-bridge && npm install --omit=dev
+# (lockfiles copied + `npm ci` => byte-identical, reproducible dependency trees on every Railway build)
+COPY whatsapp-bridge/package.json whatsapp-bridge/package-lock.json /app/whatsapp-bridge/
+RUN cd /app/whatsapp-bridge && npm ci --omit=dev --no-audit --no-fund
 
 # Next.js frontend build
-COPY frontend/package.json /app/frontend/package.json
-RUN cd /app/frontend && npm install
+COPY frontend/package.json frontend/package-lock.json /app/frontend/
+RUN cd /app/frontend && npm ci --no-audit --no-fund
 COPY frontend /app/frontend
 RUN cd /app/frontend && npm run build
 
@@ -41,7 +42,9 @@ COPY backend /app/backend
 COPY whatsapp-bridge /app/whatsapp-bridge
 COPY docker /app/docker
 
-RUN sed -i 's/\r$//' /app/docker/start.sh && chmod +x /app/docker/start.sh
+RUN sed -i 's/\r$//' /app/docker/start.sh && chmod +x /app/docker/start.sh \
+    && find /app/backend -name '__pycache__' -type d -prune -exec rm -rf {} + \
+    && rm -f /app/backend/quantum_brain.db*
 
 EXPOSE 8080
 

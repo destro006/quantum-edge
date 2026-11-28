@@ -1,4 +1,4 @@
-﻿"""Canonical multi-asset instrument specifications."""
+"""Canonical multi-asset instrument specifications."""
 
 from __future__ import annotations
 

@@ -618,7 +618,7 @@ class TestSimulationWorkspaceService:
         spec = get_instrument(symbol)
         d = str(direction or "").upper()
         if d not in ("BUY", "SELL"):
-            raise ValueError("Direction must be BUY or SELL")
+            raise ValueError("Yön BUY (AL) veya SELL (SAT) olmalıdır.")
 
         tick = await market_feed.get_latest_tick(spec.symbol)
         live_ref = (tick.ask if d == "BUY" else tick.bid) or tick.price

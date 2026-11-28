@@ -11,8 +11,72 @@ from app.config import settings
 from app.database import init_db
 from app.execution.paper_broker import PaperBroker
 from app.main import app
+from app.market.feed import Quote, market_feed
 from app.market.lots import usd_budget_to_lots_and_units
 from app.models import ManualOrderRequest
+
+
+_SEED_QUOTES = {
+    "BTC/USDT": (75000.0, "binance", "BINANCE WS"),
+    "XAUUSD": (2400.0, "spot", "SWISSQUOTE SPOT"),
+    "EURUSD": (1.1000, "spot", "SWISSQUOTE SPOT"),
+}
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_live_quotes():
+    """Seed real-shaped live quotes so the suite never depends on outbound exchange network."""
+    import time as _t
+
+    saved = {s: (market_feed.quotes.get(s), market_feed.owner.get(s)) for s in _SEED_QUOTES}
+    now = _t.time()
+    for sym, (px, prov, lbl) in _SEED_QUOTES.items():
+        market_feed.owner[sym] = prov
+        market_feed.providers()[prov].health.mark_ok()
+        half = px * 0.00002
+        market_feed.quotes[sym] = Quote(
+            symbol=sym,
+            price=px,
+            bid=px - half,
+            ask=px + half,
+            change_pct=0.2,
+            volume_24h=25000.0,
+            quote_ts=now,
+            received_ts=now,
+            provider=prov,
+            provider_label=lbl,
+            provider_symbol=sym,
+            is_fallback=False,
+            is_spot=True,
+        )
+    from app.database import ring_store
+
+    saved_bars = {}
+    for sym, (px, _prov, _lbl) in _SEED_QUOTES.items():
+        for tf, step in (("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600), ("4h", 14400)):
+            saved_bars[(sym, tf)] = ring_store.get_candles(sym, tf)
+            t0 = int(now) - 300 * step
+            bars = []
+            for i in range(300):
+                c = px * (1.0 + 0.0004 * (((i % 7) - 3) / 3.0))
+                o = c * 0.99985
+                bars.append({
+                    "time": t0 + i * step, "open": o, "high": max(o, c) * 1.0004,
+                    "low": min(o, c) * 0.9996, "close": c, "volume": 1000.0 + i,
+                })
+            ring_store.set_candles(sym, tf, bars)
+    yield
+    for (sym, tf), bars in saved_bars.items():
+        ring_store.set_candles(sym, tf, bars or [])
+    for sym, (q, own) in saved.items():
+        if q is None:
+            market_feed.quotes.pop(sym, None)
+        else:
+            market_feed.quotes[sym] = q
+        if own is None:
+            market_feed.owner.pop(sym, None)
+        else:
+            market_feed.owner[sym] = own
 
 
 @pytest.mark.parametrize(

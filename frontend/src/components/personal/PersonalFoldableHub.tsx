@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { LocaleNumberInput } from "@/lib/num";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -670,12 +671,9 @@ export function PersonalFoldableHub({
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-muted block">Giriş</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.entry}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    onValueChange={(v) => {
                       if (v > 0) {
                         onLevelSyncModeChange?.("locked");
                         onLevelsChange({ ...activeNormLevels, entry: v });
@@ -686,12 +684,9 @@ export function PersonalFoldableHub({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-short block">SL</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.sl}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    onValueChange={(v) => {
                       if (v > 0) {
                         onLevelSyncModeChange?.("locked");
                         onLevelsChange({ ...activeNormLevels, sl: v });
@@ -702,12 +697,9 @@ export function PersonalFoldableHub({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-long block">TP1</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.tp1}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    onValueChange={(v) => {
                       if (v > 0) {
                         onLevelSyncModeChange?.("locked");
                         onLevelsChange({ ...activeNormLevels, tp1: v });
@@ -718,12 +710,9 @@ export function PersonalFoldableHub({
                 </label>
                 <label className="space-y-0.5">
                   <span className="text-[10px] text-long block">TP2</span>
-                  <input
-                    type="number"
-                    step="any"
+                  <LocaleNumberInput
                     value={activeNormLevels.tp2}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
+                    onValueChange={(v) => {
                       if (v > 0) {
                         onLevelSyncModeChange?.("locked");
                         onLevelsChange({ ...activeNormLevels, tp2: v });

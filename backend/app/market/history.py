@@ -79,7 +79,7 @@ _cache_table_ready_path: Path | None = None
 
 
 def _brain_db_path() -> Path:
-    p = Path(settings.data_dir) / "quantum_brain.db"
+    p = Path(settings.brain_db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -112,6 +112,32 @@ async def ensure_ohlcv_cache_table() -> None:
         cols = {str(r[1]) for r in await cur.fetchall()}
         if "volume" not in cols:
             await conn.execute("ALTER TABLE ohlcv_cache ADD COLUMN volume REAL NOT NULL DEFAULT 0.0")
+        # One-time purge (`purge_synthetic_ohlcv_v1`): older builds persisted synthetic continuity bars
+        # into this cache, which are indistinguishable from real provider bars and blocked re-fetching.
+        # The cache is fully regenerable from Binance/Yahoo/vault, so a single wipe is safe.
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS ohlcv_cache_migrations (key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        cur_m = await conn.execute(
+            "SELECT key FROM ohlcv_cache_migrations WHERE key = 'purge_synthetic_ohlcv_v1'"
+        )
+        if await cur_m.fetchone() is None:
+            await conn.execute("DELETE FROM ohlcv_cache")
+            await conn.execute(
+                "INSERT INTO ohlcv_cache_migrations (key, applied_at) VALUES ('purge_synthetic_ohlcv_v1', datetime('now'))"
+            )
+        cur_ml = await conn.execute(
+            "SELECT key FROM ohlcv_cache_migrations WHERE key = 'purge_synthetic_ledger_v1'"
+        )
+        if await cur_ml.fetchone() is None:
+            cur_tbl = await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='signal_history_ledger'"
+            )
+            if await cur_tbl.fetchone() is not None:
+                await conn.execute("DELETE FROM signal_history_ledger")
+                await conn.execute(
+                    "INSERT INTO ohlcv_cache_migrations (key, applied_at) VALUES ('purge_synthetic_ledger_v1', datetime('now'))"
+                )
         await conn.commit()
         _cache_table_ready_path = db_path
     finally:
@@ -465,11 +491,12 @@ async def load_deep_chart_history(
         )
         prefix = _synthesize_Anchored_prefix(spec, eff_tf, fetch_start_ts, earliest_after, anchor_px)
         if prefix:
-            await _write_cached_bars(spec.symbol, eff_tf, prefix)
+            # HONESTY GUARD: synthetic continuity bars are display-only. They are NEVER written to the
+            # persistent `ohlcv_cache` (otherwise `need_more` would stay False forever and real provider
+            # history would never replace them), and are tagged so the immutable signal ledger, combo
+            # scanner and AI training skip them.
             for pb in prefix:
-                merged.setdefault(int(pb["time"]), pb)
-            if source == "SQLITE_OHLCV_CACHE" and not cached:
-                source = "CACHED_DEEP_CONTINUITY"
+                merged.setdefault(int(pb["time"]), {**pb, "synthetic": True})
 
     latest_after = max(merged.keys()) if merged else 0
     if merged and latest_after < end_ts - step * 4:
@@ -489,14 +516,24 @@ async def load_deep_chart_history(
                 }
                 for sb in suffix_raw
             ]
-            await _write_cached_bars(spec.symbol, eff_tf, suffix)
             for sb in suffix:
-                merged.setdefault(int(sb["time"]), sb)
+                merged.setdefault(int(sb["time"]), {**sb, "synthetic": True})
 
     ordered_all = [merged[t] for t in sorted(merged) if t <= end_ts + step]
     visible = [b for b in ordered_all if int(b["time"]) >= window_start_ts]
     if len(visible) > MAX_CANDLES_CAP:
         visible = visible[-MAX_CANDLES_CAP:]
+
+    synthetic_count = sum(1 for b in visible if b.get("synthetic"))
+    if synthetic_count > 0:
+        synth_note = (
+            f"⚠️ {synthetic_count} / {len(visible)} mum gerçek veri sağlayıcısından alınamadı; grafik "
+            "sürekliliği için tahmini (sentetik) mum olarak gösteriliyor. Bu mumlar silinmez sinyal "
+            "defterine, kombinasyon taramasına ve AI eğitimine yazılmaz."
+        )
+        res_note = f"{res_note} {synth_note}" if res_note else synth_note
+        if source == "SQLITE_OHLCV_CACHE" and not cached:
+            source = "CACHED_DEEP_CONTINUITY"
 
     return {
         "symbol": spec.symbol,
@@ -508,6 +545,8 @@ async def load_deep_chart_history(
         "window_start_ts": window_start_ts,
         "resolution_note_tr": res_note,
         "source": source,
+        "synthetic_bar_count": synthetic_count,
+        "real_bar_count": len(visible) - synthetic_count,
         "bar_count": len(visible),
         "candles": visible,
         "_all_with_warmup": ordered_all,

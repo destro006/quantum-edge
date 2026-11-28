@@ -46,7 +46,7 @@ _ledger_ready_path: Path | None = None
 
 
 def _brain_db_path() -> Path:
-    p = Path(settings.data_dir) / "quantum_brain.db"
+    p = Path(settings.brain_db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -99,6 +99,20 @@ async def ensure_signal_ledger_table() -> None:
         ):
             if col_name not in cols:
                 await conn.execute(f"ALTER TABLE signal_history_ledger ADD COLUMN {col_name} {col_ddl}")
+        # One-time purge (`purge_synthetic_ledger_v1`): wipe pre-fix ledger rows that may have been
+        # generated from cached synthetic candles; once set, `signal_history_ledger` remains 100%
+        # append-only and immutable forever.
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS ohlcv_cache_migrations (key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        cur_ml = await conn.execute(
+            "SELECT key FROM ohlcv_cache_migrations WHERE key = 'purge_synthetic_ledger_v1'"
+        )
+        if await cur_ml.fetchone() is None:
+            await conn.execute("DELETE FROM signal_history_ledger")
+            await conn.execute(
+                "INSERT INTO ohlcv_cache_migrations (key, applied_at) VALUES ('purge_synthetic_ledger_v1', datetime('now'))"
+            )
         await conn.commit()
         _ledger_ready_path = db_path
     finally:
@@ -515,13 +529,40 @@ async def get_immutable_signals_history(
         personal_config=p_cfg,
         window_start_ts=win_start,
     )
+    # Only signals fired AND resolved on REAL provider bars enter the append-only immutable ledger.
+    # Signals on display-only synthetic continuity bars are returned flagged (`synthetic: True`) and
+    # never persisted, so a later real-data load can never be contradicted by a frozen fake signal.
+    synthetic_ts = {int(b["time"]) for b in all_bars if b.get("synthetic")}
+    persistable: list[dict[str, Any]] = []
+    transient: list[dict[str, Any]] = []
+    for s_row in eval_res["signals"]:
+        if int(s_row["bar_ts"]) in synthetic_ts:
+            transient.append(
+                {
+                    **s_row,
+                    "synthetic": True,
+                    "outcome_label_tr": f"🧪 Tahmini Mum · {s_row['outcome_label_tr']}",
+                }
+            )
+            continue
+        if s_row.get("resolved_ts") is not None and int(s_row["resolved_ts"]) in synthetic_ts:
+            # resolved on a synthetic bar -> keep it OPEN in the ledger until real bars resolve it
+            s_row = {**s_row, "outcome": "OPEN", "resolved_ts": None}
+        persistable.append(s_row)
+
     merged_signals = await persist_and_merge_immutable_ledger(
         symbol=spec.symbol,
         timeframe=eff_tf,
         mode=mode,
         window_start_ts=win_start,
-        computed_signals=eval_res["signals"],
+        computed_signals=persistable,
     )
+    if transient:
+        known_ts = {int(m["bar_ts"]) for m in merged_signals}
+        merged_signals = sorted(
+            merged_signals + [t for t in transient if int(t["bar_ts"]) not in known_ts],
+            key=lambda r: int(r["bar_ts"]),
+        )
 
     wins = sum(1 for s in merged_signals if s["outcome"] == "TP_HIT")
     losses = sum(1 for s in merged_signals if s["outcome"] == "SL_HIT")
@@ -542,6 +583,7 @@ async def get_immutable_signals_history(
             "losses": losses,
             "open_count": open_cnt,
             "win_rate_pct": round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0,
+            "synthetic_count": sum(1 for m in merged_signals if m.get("synthetic")),
         },
         "signals": merged_signals,
     }

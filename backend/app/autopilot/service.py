@@ -163,7 +163,7 @@ class AIAutopilotController:
         self._lock = asyncio.Lock()
 
     def _brain_db_path(self) -> Path:
-        p = Path(settings.data_dir) / "quantum_brain.db"
+        p = Path(settings.brain_db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 

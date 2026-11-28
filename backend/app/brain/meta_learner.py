@@ -1348,7 +1348,10 @@ class QuantumMetaLearner:
         realized_r = round(max(-3.5, min(6.0, realized_pnl / init_risk_usd)), 4)
         roe_pct = round((realized_pnl / margin_used) * 100.0, 2)
         mfe_r = round(max(float(trade.get("mfe_r") or 0.0), max(0.0, realized_r)), 4)
-        mae_r = round(min(float(trade.get("mae_r") or 0.0), min(0.0, realized_r)), 4)
+        # Canonical lesson convention (PaperBroker, SignalLearner, SimulationEngine, Pruner stop-hunt
+        # detector `mae_r >= 0.85`, post-mortem text "MAE -{x}R"): MAE is a POSITIVE adverse magnitude.
+        # Callers (test workspace / 72H) may pass a signed (negative) excursion -> normalise with abs().
+        mae_r = round(max(abs(float(trade.get("mae_r") or 0.0)), max(0.0, -realized_r)), 4)
 
         conf_score = float(ctx.get("confluence_score") if ctx.get("confluence_score") is not None else 62.0)
         if strat_src in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL"):

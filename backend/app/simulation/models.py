@@ -122,6 +122,7 @@ class SimPosition(BaseModel):
     regime_mode: str = "TREND"
     fee_usd: float = 0.0
     brain_trained: bool = False
+    train_attempts: int = 0
     ai_lesson_tr: str = ""
     lesson_id: str = ""
 

@@ -103,6 +103,7 @@ export default function HomePage() {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
     let alertRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let executionRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let tickFlushTimer: ReturnType<typeof setTimeout> | null = null;
     let bootstrapRetryTimer: ReturnType<typeof setInterval> | null = null;
     let rafId: number | null = null;
@@ -242,6 +243,14 @@ export default function HomePage() {
             if (Array.isArray(msg.data.assets) && msg.data.assets.includes(stNow.selectedSymbol)) {
               stNow.showToast(`🚨 Son Dakika 𝕏/Makro Şoku (${stNow.selectedSymbol}): ${msg.data.title}`, "err");
             }
+          } else if (msg.type === "execution_update") {
+            // Backend engine loop opened/closed/managed a ⚡ Pro position (SL/TP/BE) -> refresh the
+            // execution book (debounced so bursts of TP1/BE/TP2 updates trigger a single fetch).
+            if (executionRefreshTimer) clearTimeout(executionRefreshTimer);
+            executionRefreshTimer = setTimeout(() => {
+              executionRefreshTimer = null;
+              void useTerminalStore.getState().fetchExecution();
+            }, 400);
           } else if (msg.type === "signal_alert") {
             if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
             alertRefreshTimer = setTimeout(() => {
@@ -276,6 +285,7 @@ export default function HomePage() {
       wakeHandle.dispose();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (alertRefreshTimer) clearTimeout(alertRefreshTimer);
+      if (executionRefreshTimer) clearTimeout(executionRefreshTimer);
       if (tickFlushTimer) clearTimeout(tickFlushTimer);
       if (bootstrapRetryTimer) clearInterval(bootstrapRetryTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);

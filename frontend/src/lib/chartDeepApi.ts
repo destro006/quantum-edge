@@ -12,6 +12,8 @@ export interface DeepHistoryCandle {
   low: number;
   close: number;
   volume?: number;
+  /** Display-only continuity bar (provider gap); never persisted / never used for signals or AI. */
+  synthetic?: boolean;
 }
 
 export interface DeepMarketHistoryResponse {
@@ -25,6 +27,8 @@ export interface DeepMarketHistoryResponse {
   resolution_note_tr: string | null;
   source: string;
   bar_count: number;
+  synthetic_bar_count?: number;
+  real_bar_count?: number;
   candles: DeepHistoryCandle[];
 }
 
@@ -45,6 +49,8 @@ export interface ImmutableSignalRecord {
   outcome_label_tr: string;
   realized_r: number;
   resolved_ts: number | null;
+  /** Fired on a synthetic continuity bar: shown for context, NOT stored in the immutable ledger. */
+  synthetic?: boolean;
 }
 
 export interface SignalsHistoryResponse {
@@ -61,6 +67,7 @@ export interface SignalsHistoryResponse {
     losses: number;
     open_count: number;
     win_rate_pct: number;
+    synthetic_count?: number;
   };
   signals: ImmutableSignalRecord[];
 }

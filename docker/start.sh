@@ -13,6 +13,7 @@ WA_WATCHDOG_PID=""
 NGINX_PID=""
 
 cleanup() {
+  local exit_code="${1:-0}"
   if [ "${SHUTTING_DOWN}" -eq 1 ]; then
     return
   fi
@@ -29,10 +30,12 @@ cleanup() {
   pkill -TERM -f "uvicorn app.main:app" 2>/dev/null || true
   pkill -TERM -f "next-server" 2>/dev/null || true
   wait 2>/dev/null || true
-  exit 0
+  # Propagate the real exit code: a failed readiness gate MUST exit non-zero so Railway's
+  # `restartPolicyType: ON_FAILURE` restarts the container (exit 0 = "finished" = stays down = 502).
+  exit "${exit_code}"
 }
 
-trap cleanup SIGTERM SIGINT
+trap 'cleanup 0' SIGTERM SIGINT
 
 # 1. Auto-healing WhatsApp Baileys Bridge Supervisor
 (
@@ -69,9 +72,12 @@ BACKEND_WATCHDOG_PID=$!
 ) &
 FRONTEND_WATCHDOG_PID=$!
 
-# 4. Zero-502 Strict Upstream Readiness Gate (poll every 0.25s up to 35s BEFORE opening Nginx on $PORT)
+# 4. Zero-502 Strict Upstream Readiness Gate (poll every 0.25s up to READINESS_TIMEOUT_SEC, default 150s,
+#    BEFORE opening Nginx on $PORT). Must stay below railway.json `healthcheckTimeout` (180s): the
+#    Volume Guard may compact a large SQLite WAL on first boot, which can take longer than 35s.
+READINESS_TIMEOUT_SEC="${READINESS_TIMEOUT_SEC:-150}"
 READY=0
-for _ in $(seq 1 140); do
+for _ in $(seq 1 $((READINESS_TIMEOUT_SEC * 4))); do
   if curl -fsS --max-time 2 http://127.0.0.1:8000/api/health >/dev/null 2>&1 && \
      curl -fsS --max-time 2 http://127.0.0.1:3000 >/dev/null 2>&1; then
     READY=1
@@ -81,9 +87,8 @@ for _ in $(seq 1 140); do
 done
 
 if [ "${READY}" -ne 1 ]; then
-  echo "[FATAL] Backend (:8000/api/health) or Frontend (:3000) failed readiness gate within 35s! Aborting before Nginx starts so Railway keeps previous healthy deployment live." >&2
-  cleanup
-  exit 1
+  echo "[FATAL] Backend (:8000/api/health) or Frontend (:3000) failed readiness gate within ${READINESS_TIMEOUT_SEC}s! Aborting before Nginx starts so Railway keeps previous healthy deployment live." >&2
+  cleanup 1
 fi
 
 echo "[QUANTUM EDGE] Backend (:8000) & Frontend (:3000) verified 200 OK — opening Nginx on port ${PORT}."
@@ -91,4 +96,10 @@ echo "[QUANTUM EDGE] Backend (:8000) & Frontend (:3000) verified 200 OK — open
 nginx -g 'daemon off;' &
 NGINX_PID=$!
 
-wait "${NGINX_PID}"
+# If Nginx dies unexpectedly, exit non-zero so the platform restarts the container.
+NGINX_RC=0
+wait "${NGINX_PID}" || NGINX_RC=$?
+if [ "${SHUTTING_DOWN}" -eq 0 ]; then
+  echo "[FATAL] Nginx exited unexpectedly (${NGINX_RC}); restarting container." >&2
+  cleanup 1
+fi

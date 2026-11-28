@@ -229,10 +229,17 @@ def format_whatsapp_signal(signal: SignalRecord, workspace: str = "PRO") -> str:
     )
 
     if is_actionable:
+        # Turkish-first action header + broker order-side token (matches trade lifecycle messages)
         if signal.direction == "BUY":
-            action_line = f"🟢 İŞLEM: BUY (AL) | Güven Skoru: %{signal.confidence}"
+            action_line = (
+                f"🟢 İŞLEM: AL (LONG) | Güven Skoru: %{signal.confidence}\n"
+                f"🧾 Broker Emri: BUY (AL)"
+            )
         else:
-            action_line = f"🔴 İŞLEM: SELL (SAT) | Güven Skoru: %{signal.confidence}"
+            action_line = (
+                f"🔴 İŞLEM: SAT (SHORT) | Güven Skoru: %{signal.confidence}\n"
+                f"🧾 Broker Emri: SELL (SAT)"
+            )
 
         ratio_suffix = f" ({signal.broker_leverage_ratio})" if signal.broker_leverage_ratio else ""
         if signal.projected_roe_tp2_pct > signal.projected_roe_pct and signal.projected_roe_pct > 0:

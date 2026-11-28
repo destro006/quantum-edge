@@ -26,6 +26,7 @@ import type {
   TrialIntensityMode,
 } from "@/lib/types";
 import { api } from "@/lib/api";
+import { parseLocaleNumber } from "@/lib/num";
 import { usdPerPriceUnitPerLot } from "@/lib/lots";
 import {
   fmtClock,
@@ -660,11 +661,10 @@ export function SimulationLabView() {
               <div className="relative">
                 <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs font-mono text-muted">$</span>
                 <input
-                  type="number"
-                  min={1}
-                  step={10}
+                  type="text"
+                  inputMode="decimal"
                   value={capitalInput}
-                  onChange={(e) => setCapitalInput(e.target.value)}
+                  onChange={(e) => setCapitalInput(e.target.value.replace(/[^0-9.,]/g, ""))}
                   className="w-24 h-7 pl-5 pr-2 rounded bg-panel border border-hairline font-mono text-xs text-ink"
                   aria-label="Test başlangıç sermayesi"
                 />
@@ -672,7 +672,7 @@ export function SimulationLabView() {
               <button
                 type="button"
                 disabled={simBusy === "capital"}
-                onClick={() => void setSimCapital(Math.max(1, Number(capitalInput) || 100), "ALL")}
+                onClick={() => void setSimCapital(Math.max(1, parseLocaleNumber(capitalInput, 100)), "ALL")}
                 className="h-7 px-2.5 rounded bg-gold/15 hover:bg-gold/25 border border-gold/40 text-[11px] font-semibold text-gold disabled:opacity-50"
               >
                 {isTr ? "Uygula" : "Set"}

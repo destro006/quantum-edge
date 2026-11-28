@@ -354,8 +354,11 @@ async def apply_sqlite_turbo_pragmas(conn: aiosqlite.Connection) -> None:
             pass
 
 
-async def get_db() -> aiosqlite.Connection:
-    db_path = Path(settings.database_path)
+# Paths whose core schema (signals/trades/runtime_settings ...) is verified in this process.
+_SCHEMA_READY_PATHS: set[str] = set()
+
+
+async def _connect_raw(db_path: Path) -> aiosqlite.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     conn.row_factory = aiosqlite.Row
@@ -364,9 +367,42 @@ async def get_db() -> aiosqlite.Connection:
     return conn
 
 
+async def get_db() -> aiosqlite.Connection:
+    """Open a connection; self-heal the core schema when the DB file is fresh/missing tables.
+
+    Prevents `OperationalError: no such table: runtime_settings` (HTTP 500) when a request or
+    background loop reaches the DB before `init_db()` finished, after the Volume Guard recycled
+    the file, or when `DATABASE_PATH` points to a brand-new volume.
+    """
+    db_path = Path(settings.database_path)
+    key = str(db_path.resolve()) if db_path.parent.exists() else str(db_path)
+    if not db_path.exists():
+        _SCHEMA_READY_PATHS.discard(key)
+    conn = await _connect_raw(db_path)
+    if key in _SCHEMA_READY_PATHS:
+        return conn
+    try:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='runtime_settings'"
+        )
+        has_core = await cur.fetchone() is not None
+    except Exception:
+        has_core = False
+    if has_core:
+        _SCHEMA_READY_PATHS.add(key)
+        return conn
+    await conn.close()
+    await _create_core_schema(db_path)
+    return await _connect_raw(db_path)
+
+
 async def init_db() -> None:
     _reclaim_volume_headroom_sync(Path(settings.database_path))
-    conn = await get_db()
+    await _create_core_schema(Path(settings.database_path))
+
+
+async def _create_core_schema(db_path: Path) -> None:
+    conn = await _connect_raw(db_path)
     try:
         await conn.executescript(
             """
@@ -661,6 +697,7 @@ async def init_db() -> None:
             )
 
         await conn.commit()
+        _SCHEMA_READY_PATHS.add(str(db_path.resolve()))
     finally:
         await conn.close()
 

@@ -127,7 +127,7 @@ async def place_personal_order(body: PersonalOrderRequest) -> Any:
 async def close_personal_position(trade_id: str) -> dict[str, Any]:
     closed = await personal_service.close_order(trade_id)
     if not closed:
-        raise HTTPException(status_code=404, detail="Open personal trade not found")
+        raise HTTPException(status_code=404, detail="Açık kişisel işlem bulunamadı.")
     return closed
 
 
@@ -135,7 +135,7 @@ async def close_personal_position(trade_id: str) -> dict[str, Any]:
 async def breakeven_personal_position(trade_id: str) -> dict[str, Any]:
     updated = await personal_service.move_stop_to_breakeven(trade_id)
     if not updated:
-        raise HTTPException(status_code=404, detail="Open personal trade not found")
+        raise HTTPException(status_code=404, detail="Açık kişisel işlem bulunamadı.")
     return updated
 
 

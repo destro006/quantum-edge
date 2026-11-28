@@ -1364,6 +1364,19 @@ class BrainStorage:
                 await conn.execute("PRAGMA mmap_size=268435456;")
                 await conn.execute("PRAGMA busy_timeout=5000;")
                 await conn.execute("PRAGMA foreign_keys=ON;")
+                # Self-healing schema: a fresh / recycled `quantum_brain.db` (or a request that
+                # arrives before `init()`) must never raise `no such table: ai_brain_state`.
+                try:
+                    cur_chk = await conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_brain_state'"
+                    )
+                    if await cur_chk.fetchone() is None:
+                        await conn.executescript(SQLITE_DDL)
+                        await self._run_sqlite_migrations(conn)
+                        await conn.commit()
+                        logger.warning("Brain SQLite schema self-healed on %s", target)
+                except Exception as exc:  # pragma: no cover - logged, never fatal
+                    logger.warning("Brain SQLite schema self-heal failed on %s: %s", target, exc)
                 self._shared_conn = conn
                 self._shared_conn_loop = loop
                 self._shared_conn_path = target

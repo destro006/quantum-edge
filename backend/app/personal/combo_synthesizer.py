@@ -435,13 +435,19 @@ async def run_personal_combo_synthesizer_scan(
             range_key="1A",
             allow_network=False,
         )
-        candles = hist["candles"]
+        real_candles = [c for c in hist["candles"] if not c.get("synthetic")]
+        # Combination ranking must be learned from REAL market bars only (never synthetic continuity)
+        candles = real_candles if len(real_candles) >= 60 else hist["candles"]
         tk = ticks_map.get(sym)
         live_px = float(tk.price) if tk and tk.price > 0 else None
         sched = evaluate_market_schedule(sym)
         m_open = bool(getattr(tk, "market_open", sched.market_open)) and bool(sched.market_open)
 
         item = await asyncio.to_thread(_evaluate_pair_combos_sync, candles, spec, combos, live_px)
+        item["real_bar_count"] = len(real_candles)
+        item["data_quality_tr"] = (
+            "Gerçek veri" if len(real_candles) >= 60 else "⚠️ Yetersiz gerçek mum — sonuç tahmini veriye dayanıyor"
+        )
         item["market_open"] = m_open
         item["feed_status"] = "LIVE" if m_open else "MARKET_CLOSED"
         item["status_badge_tr"] = "🟢 CANLI" if m_open else "🌙 Piyasa Kapalı"

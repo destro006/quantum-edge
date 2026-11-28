@@ -47,7 +47,8 @@ async def compute_clicked_chart_ai_levels(
     bars = ring_store.get_candles(spec.symbol, timeframe) or []
     if len(bars) < 25:
         pack = await load_deep_chart_history(spec.symbol, timeframe=timeframe, range_key="1H", allow_network=False)
-        bars = pack["candles"]
+        real_bars = [b for b in pack["candles"] if not b.get("synthetic")]
+        bars = real_bars if len(real_bars) >= 25 else pack["candles"]
 
     closes = np.array([float(b["close"]) for b in bars[-140:]], dtype=np.float64)
     highs = np.array([float(b["high"]) for b in bars[-140:]], dtype=np.float64)

@@ -132,7 +132,7 @@ async def place_test_workspace_order(body: TestWorkspaceOrderRequest) -> dict[st
 async def close_test_workspace_position(trade_id: str) -> dict[str, Any]:
     closed = await test_workspace_service.close_order(trade_id)
     if not closed:
-        raise HTTPException(status_code=404, detail="Open test position not found")
+        raise HTTPException(status_code=404, detail="Açık test pozisyonu bulunamadı.")
     return closed
 
 
@@ -140,7 +140,7 @@ async def close_test_workspace_position(trade_id: str) -> dict[str, Any]:
 async def breakeven_test_workspace_position(trade_id: str) -> dict[str, Any]:
     updated = await test_workspace_service.move_stop_to_breakeven(trade_id)
     if not updated:
-        raise HTTPException(status_code=404, detail="Open test position not found")
+        raise HTTPException(status_code=404, detail="Açık test pozisyonu bulunamadı.")
     return updated
 
 

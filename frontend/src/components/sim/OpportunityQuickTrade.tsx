@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LocaleNumberInput } from "@/lib/num";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowDownRight, ArrowUpRight, Zap } from "lucide-react";
 import type { SimOpportunity } from "@/lib/types";
@@ -427,12 +428,11 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
 
                 <div className="mt-2 flex items-center gap-2">
                   {sizeMode === "LOT" && (
-                    <input
-                      type="number"
-                      step={getLotSpec(opp.symbol).step}
-                      min={getLotSpec(opp.symbol).minLot}
+                    <LocaleNumberInput
                       value={effLot}
-                      onChange={(e) => setSelectedLot(opp.symbol, Math.max(0.001, Number(e.target.value) || 0.01))}
+                      onValueChange={(v) => setSelectedLot(opp.symbol, Math.max(0.001, v || 0.01))}
+                      minVal={0}
+                      fallbackOnBlur={getLotSpec(opp.symbol).minLot}
                       className="w-20 h-8 px-2 rounded bg-canvas border border-hairline font-mono text-xs text-ink"
                       aria-label={`${opp.symbol} lot`}
                     />

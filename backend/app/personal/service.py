@@ -1941,7 +1941,7 @@ class PersonalWorkspaceService:
         spec = get_instrument(symbol)
         d = direction.upper()
         if d not in ("BUY", "SELL"):
-            raise ValueError("Direction must be BUY or SELL")
+            raise ValueError("Yön BUY (AL) veya SELL (SAT) olmalıdır.")
         if is_auto or require_real_broker or str(cfg.get("execution_mode", "PAPER")).upper() == "BROKER_API":
             from app.execution.paper_broker import paper_broker
 

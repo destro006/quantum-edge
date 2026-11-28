@@ -330,7 +330,7 @@ class VeteranMasterService:
         if not snap:
             raise KeyError("Snapshot not found")
         if snap.rolled_back:
-            raise ValueError("Snapshot already rolled back")
+            raise ValueError("Bu anlık görüntü zaten geri alındı.")
 
         restored = snap.prior_profile.model_copy(
             update={"updated_at": datetime.now(timezone.utc).isoformat()}

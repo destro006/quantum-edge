@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LocaleNumberInput } from "@/lib/num";
 import { Sparkles, Target, X } from "lucide-react";
 import type {
   PersonalBuySellSettings,
@@ -278,15 +279,12 @@ export function PersonalBuySellModal({
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <label className="space-y-1">
                 <span className="text-[10px] text-muted block">Supertrend ATR Çarpanı</span>
-                <input
-                  type="number"
-                  step={0.1}
-                  min={0.8}
-                  max={6.0}
+                <LocaleNumberInput
                   value={draft.supertrend_mult}
-                  onChange={(e) =>
-                    setDraft({ ...draft, preset: "CUSTOM", supertrend_mult: Number(e.target.value) || 3.0 })
-                  }
+                  onValueChange={(v) => setDraft({ ...draft, preset: "CUSTOM", supertrend_mult: v })}
+                  minVal={0.8}
+                  maxVal={6.0}
+                  fallbackOnBlur={3.0}
                   className="w-full h-8 px-2.5 rounded-lg bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
                 />
               </label>
@@ -324,26 +322,20 @@ export function PersonalBuySellModal({
               <label className="space-y-1">
                 <span className="text-[10px] text-muted block">SL ATR / TP2 R:R</span>
                 <div className="grid grid-cols-2 gap-1">
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={0.8}
-                    max={3.0}
+                  <LocaleNumberInput
                     value={draft.sl_atr_mult}
-                    onChange={(e) =>
-                      setDraft({ ...draft, preset: "CUSTOM", sl_atr_mult: Number(e.target.value) || 1.35 })
-                    }
+                    onValueChange={(v) => setDraft({ ...draft, preset: "CUSTOM", sl_atr_mult: v })}
+                    minVal={0.8}
+                    maxVal={3.0}
+                    fallbackOnBlur={1.35}
                     className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] font-mono text-short"
                   />
-                  <input
-                    type="number"
-                    step={0.1}
-                    min={1.4}
-                    max={6.0}
+                  <LocaleNumberInput
                     value={draft.tp2_rr_mult}
-                    onChange={(e) =>
-                      setDraft({ ...draft, preset: "CUSTOM", tp2_rr_mult: Number(e.target.value) || 2.75 })
-                    }
+                    onValueChange={(v) => setDraft({ ...draft, preset: "CUSTOM", tp2_rr_mult: v })}
+                    minVal={1.4}
+                    maxVal={6.0}
+                    fallbackOnBlur={2.75}
                     className="w-full h-8 px-2 rounded-lg bg-[#0F141C] border border-[#1E2636] font-mono text-long"
                   />
                 </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LocaleNumberInput } from "@/lib/num";
 import { Eye, EyeOff, Plus, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
 import type {
   IndicatorType,
@@ -228,17 +229,15 @@ export function PersonalParameterModal({
                       {Object.entries(ind.params || {}).map(([pKey, pVal]) => (
                         <label key={pKey} className="inline-flex items-center gap-1 text-[10px] text-muted">
                           <span>{pKey}:</span>
-                          <input
-                            type="number"
-                            step={pKey === "multiplier" || pKey === "std" ? 0.1 : 1}
-                            value={pVal}
-                            onChange={(e) => {
-                              const num = Number(e.target.value);
+                          <LocaleNumberInput
+                            value={Number(pVal)}
+                            onValueChange={(num) => {
                               updateInd(ind.id, (it) => ({
                                 ...it,
                                 params: { ...it.params, [pKey]: Number.isFinite(num) ? num : pVal },
                               }));
                             }}
+                            inputMode={pKey === "multiplier" || pKey === "std" ? "decimal" : "numeric"}
                             className="w-14 h-7 px-1.5 rounded bg-[#0F141C] border border-[#1E2636] text-ink text-center"
                           />
                         </label>
@@ -264,52 +263,48 @@ export function PersonalParameterModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <label className="p-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1">
                   <span className="text-[11px] text-muted block">Minimum R:R Eşiği (1.2 – 4.0)</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={1.2}
-                    max={4.0}
+                  <LocaleNumberInput
                     value={strategy.min_rr}
-                    onChange={(e) => setStrategy((s) => ({ ...s, min_rr: Number(e.target.value) || 1.65 }))}
+                    onValueChange={(v) => setStrategy((s) => ({ ...s, min_rr: v }))}
+                    minVal={1.2}
+                    maxVal={4.0}
+                    fallbackOnBlur={1.65}
                     className="w-full h-8 px-2 rounded bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
                   />
                 </label>
 
                 <label className="p-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1">
                   <span className="text-[11px] text-muted block">SL ATR Çarpanı (0.8 – 3.0)</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={0.8}
-                    max={3.0}
+                  <LocaleNumberInput
                     value={strategy.sl_atr_mult}
-                    onChange={(e) => setStrategy((s) => ({ ...s, sl_atr_mult: Number(e.target.value) || 1.35 }))}
+                    onValueChange={(v) => setStrategy((s) => ({ ...s, sl_atr_mult: v }))}
+                    minVal={0.8}
+                    maxVal={3.0}
+                    fallbackOnBlur={1.35}
                     className="w-full h-8 px-2 rounded bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
                   />
                 </label>
 
                 <label className="p-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1">
                   <span className="text-[11px] text-muted block">TP1 R:R Çarpanı</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={1.0}
-                    max={3.5}
+                  <LocaleNumberInput
                     value={strategy.tp1_rr_mult}
-                    onChange={(e) => setStrategy((s) => ({ ...s, tp1_rr_mult: Number(e.target.value) || 1.65 }))}
+                    onValueChange={(v) => setStrategy((s) => ({ ...s, tp1_rr_mult: v }))}
+                    minVal={1.0}
+                    maxVal={3.5}
+                    fallbackOnBlur={1.65}
                     className="w-full h-8 px-2 rounded bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
                   />
                 </label>
 
                 <label className="p-2.5 rounded-xl bg-[#080B0F] border border-[#1E2636] space-y-1">
                   <span className="text-[11px] text-muted block">TP2 R:R Çarpanı</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={1.6}
-                    max={6.0}
+                  <LocaleNumberInput
                     value={strategy.tp2_rr_mult}
-                    onChange={(e) => setStrategy((s) => ({ ...s, tp2_rr_mult: Number(e.target.value) || 2.75 }))}
+                    onValueChange={(v) => setStrategy((s) => ({ ...s, tp2_rr_mult: v }))}
+                    minVal={1.6}
+                    maxVal={6.0}
+                    fallbackOnBlur={2.75}
                     className="w-full h-8 px-2 rounded bg-[#0F141C] border border-[#1E2636] font-mono text-ink"
                   />
                 </label>

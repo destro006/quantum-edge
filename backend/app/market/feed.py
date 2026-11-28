@@ -467,8 +467,8 @@ class MarketDataFeed:
                     return daily
         if len(bars) < MIN_HISTORY_BARS and not (tf in ("1m", "1d") and len(bars) >= 5):
             raise FeedUnavailableError(
-                f"FEED DISCONNECTED — no real {timeframe} candle history for {spec.symbol} "
-                f"({len(bars)} bars from {self.owner.get(spec.symbol, '?')})"
+                f"VERİ AKIŞI BAĞLI DEĞİL — {spec.symbol} için yeterli gerçek {timeframe} mum geçmişi yok "
+                f"({self.owner.get(spec.symbol, '?')} kaynağından {len(bars)} mum)"
             )
         return bars
 
@@ -481,7 +481,7 @@ class MarketDataFeed:
         status, age = self.quote_status(spec.symbol, now_ts=now_ts)
         q = self.quotes.get(spec.symbol)
         if q is None:
-            raise FeedUnavailableError(f"FEED DISCONNECTED — no real quote received for {spec.symbol}")
+            raise FeedUnavailableError(f"VERİ AKIŞI BAĞLI DEĞİL — {spec.symbol} için henüz gerçek fiyat kotasyonu alınamadı")
         parity = self.evaluate_parity(spec.symbol, now_ts=now_ts)
         dec = spec.decimals
 

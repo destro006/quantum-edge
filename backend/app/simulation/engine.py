@@ -502,6 +502,7 @@ class SimulationEngine:
             book.closed = book.closed[-MAX_CLOSED:]
 
         self.pending_closed_positions.append((book.name, pos))
+        self._queue_lesson_preview(book.name, pos, reason)
 
         reason_labels_tr = {
             "TRAILING_STOP": "İz Süren Stop",
@@ -523,6 +524,53 @@ class SimulationEngine:
             news_driven=news_driven,
             pnl=pnl,
         )
+
+    def _queue_lesson_preview(self, book_name: str, pos: SimPosition, reason: str) -> None:
+        """Build the 13-feature closed-trade lesson (MFE/MAE as positive R magnitudes) for Brain v8.
+
+        `pending_lessons` is the in-memory audit trail of what the closed-loop learner receives
+        (Sim Lab "Son Dersler" + tests); the durable write happens in `flush_closed_training_queue`.
+        """
+        try:
+            from app.brain.signal_learner import unpack_entry_snapshot
+            from app.brain.storage import normalize_trade_source
+
+            snap = unpack_entry_snapshot(
+                pos.entry_snapshot_json,
+                fallback_symbol=pos.symbol,
+                fallback_style="SCALP" if pos.regime_mode == "RANGE_SCALP" else "INTRADAY",
+                fallback_regime="LOW_VOL" if pos.regime_mode == "RANGE_SCALP" else "STRONG_TREND",
+            )
+            src = "SIM_TRIAL" if book_name == "TRIAL" else "SIM_MANUAL"
+            lesson = {
+                "id": f"72h-{pos.id}" if book_name == "TRIAL" else f"sim-{pos.id}",
+                "symbol": pos.symbol,
+                "style": snap.get("style", "INTRADAY"),
+                "regime": snap.get("regime", "LOW_VOL"),
+                "direction": pos.direction,
+                "leverage": pos.leverage,
+                "pnl_r": round(float(pos.r_multiple), 3),
+                "roe_pct": float(pos.roe_pct),
+                "mfe_r": round(abs(float(pos.mfe_r)), 4),
+                "mae_r": round(abs(float(pos.mae_r)), 4),
+                "close_reason": reason,
+                "outcome": 1 if pos.r_multiple > 0 else 0,
+                "source": src,
+                "trade_source": normalize_trade_source(None, src),
+                "created_at": pos.closed_at or _iso(),
+            }
+            for feat in (
+                "atr_ratio", "adx", "chop", "ewo", "rsi4", "vwap_dist", "relative_vol",
+                "spread_ratio", "news_sentiment", "utc_hour", "htf_alignment",
+            ):
+                if feat in snap:
+                    lesson[feat] = snap[feat]
+            self.pending_lessons.append(lesson)
+            if len(self.pending_lessons) > MAX_CLOSED:
+                self.pending_lessons = self.pending_lessons[-MAX_CLOSED:]
+        except Exception:
+            # A lesson preview must never block a position close
+            pass
 
     def close_all(self, book_name: str, prices: dict[str, float], reason: str, kind: str) -> None:
         book = self.books[book_name]
@@ -711,8 +759,11 @@ class SimulationEngine:
 
         trained_n = 0
         while self.pending_closed_positions:
-            book_name, pos = self.pending_closed_positions.pop(0)
+            # Peek (do not pop) so a transient DB error ("database is locked") never silently drops
+            # a closed trade from the closed-loop learner; it is retried on the next 1s sim tick.
+            book_name, pos = self.pending_closed_positions[0]
             if pos.brain_trained:
+                self.pending_closed_positions.pop(0)
                 continue
             snap = unpack_entry_snapshot(
                 pos.entry_snapshot_json,
@@ -749,11 +800,19 @@ class SimulationEngine:
                 "realized_pnl": pos.realized_pnl,
                 "initial_risk_usd": max(0.05, pos.initial_risk_usd),
                 "mfe_r": pos.mfe_r,
-                "mae_r": -abs(pos.mae_r),
+                "mae_r": abs(pos.mae_r),
             }
-            delta = await brain_service.ingest_closed_test_trade(
-                trade_payload, entry_ctx=entry_ctx, pathology=pathology
-            )
+            try:
+                delta = await brain_service.ingest_closed_test_trade(
+                    trade_payload, entry_ctx=entry_ctx, pathology=pathology
+                )
+            except Exception:
+                pos.train_attempts = int(pos.train_attempts or 0) + 1
+                if pos.train_attempts >= 5:
+                    self.pending_closed_positions.pop(0)  # poison trade: give up after 5 tries
+                    pos.brain_trained = True
+                break
+            self.pending_closed_positions.pop(0)
             pos.brain_trained = True
             pos.ai_lesson_tr = str(delta.get("ai_lesson_tr") or "")
             pos.lesson_id = str(delta.get("lesson_id") or "")

@@ -245,7 +245,7 @@ def _build_exchange(ccxt_mod: Any, raw_ex: str, key: str, secret: str, sandbox: 
     eff_ex = "binance" if raw_ex in ("binance_futures", "binanceusdm") else raw_ex
     exchange_cls = getattr(ccxt_mod, eff_ex, None)
     if not exchange_cls:
-        raise ValueError(f"Unsupported exchange: {raw_ex}")
+        raise ValueError(f"Desteklenmeyen borsa: {raw_ex}")
     opts: dict[str, Any] = {"apiKey": key, "secret": secret, "enableRateLimit": True}
     if is_futures:
         opts["options"] = {"defaultType": "future"}
@@ -423,7 +423,7 @@ async def test_ccxt_connection(
 
     exchange_cls = getattr(ccxt, eff_ex, None)
     if not exchange_cls:
-        return {"connected": False, "broker": "CCXT", "message": f"Unsupported exchange: {raw_ex}"}
+        return {"connected": False, "broker": "CCXT", "message": f"Desteklenmeyen borsa: {raw_ex}"}
 
     opts: dict[str, Any] = {
         "apiKey": eff_key,

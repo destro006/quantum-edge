@@ -815,7 +815,7 @@ async def trigger_signal_scan(
 async def dispatch_signal_whatsapp(signal_id: str) -> dict[str, Any]:
     sig = await find_signal_by_id(signal_id)
     if not sig:
-        raise HTTPException(status_code=404, detail="Signal not found")
+        raise HTTPException(status_code=404, detail="Sinyal bulunamadı.")
     deliveries = await dispatch_signal_to_recipients(sig, force_all=True, manual_trigger=True)
     return {
         "signal_id": signal_id,
@@ -979,7 +979,7 @@ async def api_update_recipient(recipient_id: str, body: RecipientCreate) -> dict
         cur = await conn.execute("SELECT created_at FROM recipients WHERE id = ?", (recipient_id,))
         row = await cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Recipient not found")
+            raise HTTPException(status_code=404, detail="Alıcı bulunamadı.")
         await conn.execute(
             """
             UPDATE recipients SET name = ?, phone = ?, assigned_pairs_json = ?, min_confidence = ?, enabled = ?
@@ -1186,7 +1186,7 @@ async def close_all_trade_positions() -> dict[str, Any]:
 async def close_trade_position(position_id: str) -> dict[str, Any]:
     closed = await paper_broker.close_position(position_id)
     if not closed:
-        raise HTTPException(status_code=404, detail="Open position not found")
+        raise HTTPException(status_code=404, detail="Açık pozisyon bulunamadı.")
     return closed.model_dump()
 
 
@@ -1194,7 +1194,7 @@ async def close_trade_position(position_id: str) -> dict[str, Any]:
 async def breakeven_trade_position(position_id: str) -> dict[str, Any]:
     updated = await paper_broker.move_stop_to_breakeven(position_id)
     if not updated:
-        raise HTTPException(status_code=404, detail="Open position not found")
+        raise HTTPException(status_code=404, detail="Açık pozisyon bulunamadı.")
     await ws_hub.broadcast("execution_update", updated.model_dump())
     return updated.model_dump()
 
@@ -1739,7 +1739,10 @@ async def get_mobile_digest(
     pnl_sign = "+" if daily_pnl_val >= 0 else ""
 
     # Deduplicated Breaking Market Shock Push (`urgency_score >= 88`, 60-min per-symbol cooldown)
-    if eff_shock_alerts and len(push_cards) < 3:
+    # A verified breaking shock has PRIORITY over routine signal/trigger cards: it is placed first and
+    # displaces the lowest-priority card (those are stateless and re-sent on the next 15s poll), so a
+    # busy market with 3 pending signal cards can no longer silently swallow an urgency>=88 shock.
+    if eff_shock_alerts:
         watch_syms: set[str] = set(brain_service.pruner.focus_set or set())
         for p in all_broker_open:
             watch_syms.add(str(p.symbol))
@@ -1764,8 +1767,6 @@ async def get_mobile_digest(
             now_ts=now_ts,
         )
         for sh in shocks:
-            if len(push_cards) >= 3:
-                break
             primary_sym = next((s for s in sh.affected_symbols if s in watch_syms), sh.affected_symbols[0] if sh.affected_symbols else "XAUUSD")
             prev_sh = _mobile_shock_notified.get(primary_sym)
             if prev_sh is not None:
@@ -1784,7 +1785,7 @@ async def get_mobile_digest(
                 if prev_sh is not None and prev_sh[0] != f"SHOCK-{primary_sym}-{sh.id}" and (now_ts - prev_sh[1]) < MOBILE_SHOCK_COOLDOWN_SEC:
                     continue
                 src_badge = "𝕏" if sh.source_type == "X_TWEET" else "Makro"
-                push_cards.append(
+                shock_card = (
                     {
                         "event_uid": shock_uid,
                         "kind": "SHOCK",
@@ -1800,6 +1801,7 @@ async def get_mobile_digest(
                         "deep_link": f"/?symbol={primary_sym}",
                     }
                 )
+                push_cards = [shock_card] + push_cards[: max(2, len(push_cards) - 1)]
                 break
 
     show_ongoing_bar = bool(open_total > 0 or not eff_hide_idle)

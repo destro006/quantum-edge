@@ -476,30 +476,33 @@ export const PersonalChart = memo(function PersonalChart({
     if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
       for (const s of immutablePack.signals) {
         const isBuy = s.direction === "BUY";
+        // Signals on display-only synthetic continuity bars are muted & tagged 🧪 (never stored in the ledger)
+        const synthTag = s.synthetic ? " 🧪" : "";
+        const synthColor = s.synthetic ? "#64748B" : null;
         if (s.outcome === "TP_HIT") {
           markers.push({
             time: s.bar_ts as unknown as Time,
             position: isBuy ? "belowBar" : "aboveBar",
-            color: isBuy ? "#00C896" : "#38BDF8",
+            color: synthColor ?? (isBuy ? "#00C896" : "#38BDF8"),
             shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ✅`,
+            text: `${s.direction} ✅${synthTag}`,
           });
         } else if (s.outcome === "SL_HIT") {
           // Failed signals remain permanently visible with distinct ❌ (SL) styling!
           markers.push({
             time: s.bar_ts as unknown as Time,
             position: isBuy ? "belowBar" : "aboveBar",
-            color: "#F59E0B",
+            color: synthColor ?? "#F59E0B",
             shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ❌ (SL)`,
+            text: `${s.direction} ❌ (SL)${synthTag}`,
           });
         } else {
           markers.push({
             time: s.bar_ts as unknown as Time,
             position: isBuy ? "belowBar" : "aboveBar",
-            color: "#D4A84B",
+            color: synthColor ?? "#D4A84B",
             shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ⏳`,
+            text: `${s.direction} ⏳${synthTag}`,
           });
         }
       }
