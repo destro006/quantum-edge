@@ -308,6 +308,51 @@ export function BacktestLabView({
     }
   };
 
+  const handleTrainAndVerifyEvolution = async () => {
+    if (running) return;
+    setIsPlaying(false);
+    setVisualTab("EQUITY");
+    setRunning(true);
+
+    const payload: BlindBacktestConfig = {
+      ...cfg,
+      mode_ui: topMode === "ADVANCED" ? "ADVANCED" : "EASY",
+      selected_symbol: selectedSymbol || cfg.selected_symbol || "XAUUSD",
+      ml_blind_mode: "TRAIN_AND_VERIFY_2STAGE",
+      persist_lessons_to_brain: true,
+    };
+
+    setProgress({
+      progress_pct: 6,
+      current_symbol: `Aşama 1 Keşif: ${payload.selected_symbol}`,
+      completed_pairs: 0,
+      total_pairs:
+        payload.scope_preset === "ALL_17"
+          ? 17
+          : payload.scope_preset === "METAL_FX_9"
+          ? 9
+          : payload.scope_preset === "CRYPTO_6"
+          ? 6
+          : 1,
+      bars_scanned: 0,
+      trades_found: 0,
+      elapsed_ms: 0,
+      status: "RUNNING",
+    });
+
+    try {
+      const env = await backtestApi.trainAndVerify(payload, false);
+      setActiveJobId(env.job_id);
+      if (env.status === "COMPLETED" && env.result) {
+        hydrateResult(env.result);
+        setRunning(false);
+      }
+    } catch (err) {
+      setRunning(false);
+      toast(err instanceof Error ? err.message : "2-Aşamalı AI eğitimi başlatılamadı", "err");
+    }
+  };
+
   // Switch Replay Symbol & fetch its blind candles
   const handleSelectReplaySymbol = useCallback(
     async (sym: string, jumpToTrade?: BlindTradeRecord | null) => {
@@ -820,15 +865,15 @@ export function BacktestLabView({
 
             {/* Row 2: Timeframe + Duration + $100 Capital + $25 Stake + Run CTA */}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
-              <div className="xl:col-span-3 space-y-1">
+              <div className="xl:col-span-2 space-y-1">
                 <span className="text-[11px] text-muted block">Zaman Dilimi</span>
-                <div className="grid grid-cols-6 gap-1 bg-[#080B0F] p-1 rounded-xl border border-[#1E2636]">
+                <div className="grid grid-cols-4 sm:grid-cols-8 xl:grid-cols-4 gap-1 bg-[#080B0F] p-1 rounded-xl border border-[#1E2636]">
                   {TF_PILLS.map((tf) => (
                     <button
                       key={tf.id}
                       type="button"
                       onClick={() => setCfg((p) => ({ ...p, timeframe: tf.id }))}
-                      className={`h-7 rounded-lg font-mono text-[11px] font-bold ${
+                      className={`h-7 rounded-lg font-mono text-[10.5px] font-bold ${
                         cfg.timeframe === tf.id
                           ? "bg-[#151C28] text-[#38BDF8] border border-[#38BDF8]/50"
                           : "text-muted hover:text-ink"
@@ -934,16 +979,27 @@ export function BacktestLabView({
                 )}
               </div>
 
-              <div className="xl:col-span-2">
+              <div className="xl:col-span-3 flex flex-col sm:flex-row gap-1.5">
                 <button
                   type="button"
                   data-testid="run-backtest-btn"
                   disabled={running}
                   onClick={() => void handleRunBlindBacktest()}
-                  className="w-full h-9 px-4 rounded-xl bg-[#38BDF8]/25 hover:bg-[#38BDF8]/35 border border-[#38BDF8] text-[#38BDF8] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-[#38BDF8]/10 disabled:opacity-55"
+                  className="flex-1 h-9 px-3 rounded-xl bg-[#38BDF8]/25 hover:bg-[#38BDF8]/35 border border-[#38BDF8] text-[#38BDF8] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-[#38BDF8]/10 disabled:opacity-55 whitespace-nowrap"
                 >
                   {running ? <Activity className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                  <span>{running ? "Taranıyor..." : "▷ Kör Testi Başlat"}</span>
+                  <span>{running ? "Taranıyor..." : "▷ Kör Test"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="train-and-verify-btn"
+                  disabled={running}
+                  onClick={() => void handleTrainAndVerifyEvolution()}
+                  title="%60 geçmişte kör hataları teşhis edip Kurumsal Beyin v8'i eğitir, kalan dokunulmamış %40 mumda Eğitim Öncesi vs Sonrası kanıtlar"
+                  className="flex-[1.35] h-9 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 disabled:opacity-55 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>🧬 Kör Hatalardan Beyni Eğit &amp; Doğrula</span>
                 </button>
               </div>
             </div>
@@ -1172,9 +1228,10 @@ export function BacktestLabView({
                         }
                         className="w-full h-8 px-2 rounded-lg bg-[#080B0F] border border-[#1E2636] text-ink"
                       >
-                        <option value="STRICT_FROZEN_PRIOR">%100 Saf Kör (Dondurulmuş Önceki Model)</option>
-                        <option value="EXPANDING_WALK_FORWARD">Yürüyen Kör Öğrenme (Sadece Kapananlardan)</option>
-                        <option value="RAW_NO_AI_BASELINE">Saf Kural Testi (AI/ML Tamamen Kapalı)</option>
+                        <option value="EXPANDING_WALK_FORWARD">🔄 Yürüyen Kör Öğrenme &amp; Evrim (Varsayılan)</option>
+                        <option value="TRAIN_AND_VERIFY_2STAGE">🧬 2-Aşamalı Evrim (%60 Eğit → %40 Saf Kör Kanıt)</option>
+                        <option value="STRICT_FROZEN_PRIOR">%100 Dondurulmuş Önceki Model</option>
+                        <option value="RAW_NO_AI_BASELINE">Saf Kural Testi (AI/ML Kapalı)</option>
                       </select>
                     </label>
 
@@ -1530,7 +1587,7 @@ export function BacktestLabView({
                         checked={cfg.breakeven_lock_enabled}
                         onChange={(e) => setCfg((p) => ({ ...p, breakeven_lock_enabled: e.target.checked }))}
                       />
-                      <span>+0.85R / TP1 Başabaş + Komisyon Kilidi</span>
+                      <span>+1.15R Kapanış / TP1 (≥1.50R) Başabaş + Komisyon Kilidi</span>
                     </label>
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-ink cursor-pointer">
                       <input
@@ -1641,7 +1698,17 @@ export function BacktestLabView({
               )}
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                data-testid="train-and-verify-adv-btn"
+                disabled={running}
+                onClick={() => void handleTrainAndVerifyEvolution()}
+                className="h-9 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold inline-flex items-center gap-2 disabled:opacity-55"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>🧬 Kör Hatalardan Beyni Eğit &amp; Doğrula (2-Aşamalı Evrim)</span>
+              </button>
               <button
                 type="button"
                 data-testid="run-backtest-adv-btn"
@@ -1855,6 +1922,133 @@ export function BacktestLabView({
             {/* TAB 1: EQUITY CURVE + UNDERWATER DRAWDOWN + A/B OVERLAY */}
             {visualTab === "EQUITY" && (
               <div data-testid="bt-panel-equity" className="p-4 space-y-4">
+                {/* 2-STAGE CAUSAL EVOLUTION SIDE-BY-SIDE UNSEEN PROOF CARD */}
+                {result.two_stage_evolution?.enabled && (() => {
+                  const evo = result.two_stage_evolution;
+                  const bSum = evo.stage2_unseen_proof.before_summary;
+                  const aSum = evo.stage2_unseen_proof.after_summary;
+                  const d = evo.stage2_unseen_proof.deltas;
+                  return (
+                    <div
+                      data-testid="bt-two-stage-proof-card"
+                      className="p-3.5 rounded-xl bg-[#081218] border border-emerald-400/50 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-300">
+                          <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span>
+                            🧬 2-Aşamalı Evrim Kanıtı (%{evo.split_train_pct} Hata Keşfi &amp; Eğitim → %{evo.split_verify_pct} Dokunulmamış Saf Kör Test)
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-bold">
+                            Beyin v{evo.stage1_discovery.brain_version_before} → v{evo.stage1_discovery.brain_version_after}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#0F1824] border border-[#38BDF8]/40 text-[#38BDF8]">
+                            +{evo.stage1_discovery.lessons_persisted} Ders · +{evo.stage1_discovery.rules_persisted} Kalıcı Kural
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs font-mono">
+                        <div className="p-3 rounded-xl bg-[#0D131D] border border-[#243044] space-y-1.5">
+                          <div className="text-[11px] font-sans font-semibold text-slate-300">
+                            📐 Eğitim Öncesi (Kalibrasyonsuz Ham Baz — Son %40 Mum)
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-[11px]">
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">Net Kâr</span>
+                              <strong className={bSum.net_profit_usd >= 0 ? "text-long" : "text-short"}>
+                                {bSum.net_profit_usd >= 0 ? "+" : ""}${bSum.net_profit_usd.toFixed(2)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">WR / R:R</span>
+                              <strong className="text-ink">
+                                %{bSum.win_rate_pct.toFixed(1)} · 1:{bSum.realized_rr.toFixed(2)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">PF / Komisyon</span>
+                              <strong className="text-ink">
+                                {bSum.profit_factor.toFixed(2)} · -${bSum.total_fees_usd.toFixed(2)}
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="text-[10.5px] text-muted font-sans">
+                            İşlem: {bSum.total_trades} · Kârlı Parite: {evo.stage2_unseen_proof.profitable_pairs_before}/{bSum.pairs_evaluated}
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/45 space-y-1.5">
+                          <div className="text-[11px] font-sans font-semibold text-emerald-300">
+                            🧬 AI Hataları Öğrendikten Sonra (Dokunulmamış Son %40 Mum)
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-[11px]">
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">Net Kâr</span>
+                              <strong className={aSum.net_profit_usd >= 0 ? "text-long" : "text-short"}>
+                                {aSum.net_profit_usd >= 0 ? "+" : ""}${aSum.net_profit_usd.toFixed(2)} ({d.net_profit_usd_delta >= 0 ? "+" : ""}${d.net_profit_usd_delta.toFixed(2)})
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">WR / R:R</span>
+                              <strong className="text-emerald-200">
+                                %{aSum.win_rate_pct.toFixed(1)} · 1:{aSum.realized_rr.toFixed(2)} ({d.realized_rr_delta >= 0 ? "+" : ""}{d.realized_rr_delta.toFixed(2)})
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-muted block text-[10px] font-sans">PF / Tasarruf</span>
+                              <strong className="text-gold">
+                                {aSum.profit_factor.toFixed(2)} · Kom -${aSum.total_fees_usd.toFixed(2)}
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="text-[10.5px] text-emerald-200/90 font-sans">
+                            İşlem: {aSum.total_trades} · Kârlı Parite: {evo.stage2_unseen_proof.profitable_pairs_after}/{aSum.pairs_evaluated} · Komisyon Tasarrufu:{" "}
+                            <strong>+${Math.max(0, d.fees_saved_usd).toFixed(2)}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* LEARNED & APPLIED CAUSAL RULES CARD (`🧬 Bu Kör Testten Öğrenilen ve Uygulanan Kurallar`) */}
+                {result.learned_rules && result.learned_rules.length > 0 && (
+                  <div
+                    data-testid="bt-learned-rules-card"
+                    className="p-3.5 rounded-xl bg-[#090E16] border border-[#38BDF8]/40 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#38BDF8] inline-flex items-center gap-1.5">
+                        <Bot className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                        <span>🧬 Bu Kör Testten Öğrenilen ve Uygulanan Kurallar (Sıfır Gelecek Sızıntısı)</span>
+                      </span>
+                      <span className="text-[10.5px] font-mono text-emerald-300">
+                        {result.learned_rules.length} Aktif Nedensel Kural
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {result.learned_rules.map((rl) => (
+                        <div
+                          key={rl.rule_id}
+                          className="p-2.5 rounded-lg bg-[#0F141C] border border-[#1E2636] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="font-semibold text-gold">{rl.category_tr}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
+                              {rl.badge_tr}
+                            </span>
+                          </div>
+                          <div className="text-[11.5px] font-semibold text-ink">{rl.title_tr}</div>
+                          <div className="text-[10.5px] text-muted">{rl.impact_tr}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {result.ab_comparison?.enabled && (
                   <div className="p-3 rounded-xl bg-[#090E16] border border-emerald-400/35 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

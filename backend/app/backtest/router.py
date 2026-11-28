@@ -13,7 +13,11 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
-from app.backtest.blind_engine import BlindBacktestConfig, run_blind_portfolio_backtest
+from app.backtest.blind_engine import (
+    BlindBacktestConfig,
+    run_blind_portfolio_backtest,
+    train_and_verify_blind_mistakes,
+)
 
 router = APIRouter(prefix="/api/backtest", tags=["blind-backtest"])
 
@@ -101,6 +105,8 @@ async def start_blind_backtest(
     body: BlindBacktestConfig = BlindBacktestConfig(),
     wait: bool = Query(default=False),
 ) -> dict[str, Any]:
+    if body.ml_blind_mode in ("EXPANDING_WALK_FORWARD", "TRAIN_AND_VERIFY_2STAGE"):
+        body = body.model_copy(update={"persist_lessons_to_brain": True})
     job_id = f"bt-{uuid.uuid4().hex[:10]}"
     _prune_old_jobs()
     _jobs[job_id] = {
@@ -136,6 +142,24 @@ async def start_blind_backtest(
         "status": "RUNNING",
         "progress": _jobs[job_id]["progress"],
     }
+
+
+@router.post("/train-and-verify")
+async def start_two_stage_blind_evolution(
+    body: BlindBacktestConfig = BlindBacktestConfig(),
+    wait: bool = Query(default=False),
+) -> dict[str, Any]:
+    """
+    1-Click `🧬 Kör Hatalardan Beyni Eğit & Doğrula (2-Aşamalı Evrim)` endpoint:
+    Splits history into 60% Stage-1 Error Diagnosis & Brain Training + 40% Unseen Out-of-Sample Proof.
+    """
+    evo_cfg = body.model_copy(
+        update={
+            "ml_blind_mode": "TRAIN_AND_VERIFY_2STAGE",
+            "persist_lessons_to_brain": True,
+        }
+    )
+    return await start_blind_backtest(body=evo_cfg, wait=wait)
 
 
 @router.get("/result/{job_id}")
@@ -196,10 +220,11 @@ async def get_latest_blind_backtest(
             compare_ab=True,
             timeframe="15m",
             lookback_days=30,
-            ml_blind_mode="STRICT_FROZEN_PRIOR",
+            ml_blind_mode="EXPANDING_WALK_FORWARD",
             starting_capital_usd=100.0,
             stake_usd=25.0,
             leverage=3,
+            persist_lessons_to_brain=False,
         )
         job_id = f"bt-init-{uuid.uuid4().hex[:8]}"
         _prune_old_jobs()

@@ -49,9 +49,9 @@ logger = logging.getLogger("quantum_edge.autopilot")
 AutopilotScope = Literal["PRO", "PERSONAL", "TEST"]
 
 PRESET_THRESHOLDS: dict[str, dict[str, float]] = {
-    "CONSERVATIVE": {"min_confluence_score": 72.0, "min_ml_win_prob": 62.0, "min_net_rr": 1.80},
-    "BALANCED": {"min_confluence_score": 62.0, "min_ml_win_prob": 55.0, "min_net_rr": 1.55},
-    "ACTIVE": {"min_confluence_score": 54.0, "min_ml_win_prob": 50.0, "min_net_rr": 1.40},
+    "CONSERVATIVE": {"min_confluence_score": 72.0, "min_ml_win_prob": 62.0, "min_net_rr": 1.95},
+    "BALANCED": {"min_confluence_score": 64.0, "min_ml_win_prob": 55.0, "min_net_rr": 1.75},
+    "ACTIVE": {"min_confluence_score": 58.0, "min_ml_win_prob": 52.0, "min_net_rr": 1.75},
 }
 
 
@@ -73,9 +73,9 @@ class AIAutopilotConfig(BaseModel):
 
     # Intelligence Preset & Custom Brain Overrides
     intelligence_preset: Literal["CONSERVATIVE", "BALANCED", "ACTIVE", "CUSTOM"] = "BALANCED"
-    min_confluence_score: float = Field(default=62.0, ge=45.0, le=90.0)
+    min_confluence_score: float = Field(default=64.0, ge=45.0, le=90.0)
     min_ml_win_prob: float = Field(default=55.0, ge=45.0, le=85.0)
-    min_net_rr: float = Field(default=1.55, ge=1.2, le=3.5)
+    min_net_rr: float = Field(default=1.75, ge=1.2, le=3.5)
     use_brain_calibration_rules: bool = True
     use_x_news_shield: bool = True
 
@@ -107,12 +107,12 @@ class AIAutopilotConfig(BaseModel):
     )
     direction_mode: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] = "BOTH"
 
-    # Autonomous Exit & Daily Circuit Breakers
-    half_risk_at_055r: bool = True
+    # Autonomous Exit & Daily Circuit Breakers (Winner Protection: +1.15R BE, 25% TP1 @ >=1.5R, 2.6x ATR Chandelier)
+    half_risk_at_055r: bool = False
     breakeven_and_tp1_at_085r: bool = True
-    tp1_close_pct: int = Field(default=30, ge=10, le=80)
+    tp1_close_pct: int = Field(default=25, ge=10, le=80)
     chandelier_atr_trail: bool = True
-    atr_mult: float = Field(default=2.0, ge=0.8, le=5.0)
+    atr_mult: float = Field(default=2.6, ge=0.8, le=5.0)
     exit_on_opposing_shockwave: bool = True
     daily_max_loss_usd: float = Field(default=15.0, ge=1.0, le=1_000_000.0)
     daily_profit_target_usd: Optional[float] = Field(default=None, ge=1.0, le=1_000_000.0)
@@ -156,6 +156,7 @@ class AIAutopilotController:
             "TEST": None,
         }
         self._last_entry_ts_by_sym: dict[tuple[AutopilotScope, str], float] = {}
+        self._pair_chop_cooldown_until: dict[tuple[AutopilotScope, str], float] = {}
         self._last_skip_log_ts: dict[tuple[AutopilotScope, str], float] = {}
         self._last_scan_ts: dict[AutopilotScope, float] = {"PRO": 0.0, "PERSONAL": 0.0, "TEST": 0.0}
         self._last_scanned_count: dict[AutopilotScope, int] = {"PRO": 0, "PERSONAL": 0, "TEST": 0}
@@ -727,13 +728,12 @@ class AIAutopilotController:
             direction = str(best_sig.direction).upper()
             conf_score = float(best_sig.confidence)
             d_sign = 1.0 if direction == "BUY" else -1.0
-            sl_dist = max(abs(float(best_sig.entry_price) - float(best_sig.stop_loss)), atr_val * 1.15)
-            tp1_dist = max(abs(float(best_sig.tp1) - float(best_sig.entry_price)), sl_dist * 1.15)
-            tp2_dist = max(abs(float(best_sig.tp2) - float(best_sig.entry_price)), sl_dist * max(cfg.min_net_rr, 1.6))
+            sl_dist = max(abs(float(best_sig.entry_price) - float(best_sig.stop_loss)), atr_val * 1.25)
+            tp1_dist = max(abs(float(best_sig.tp1) - float(best_sig.entry_price)), sl_dist * 1.55)
+            tp2_dist = max(abs(float(best_sig.tp2) - float(best_sig.entry_price)), sl_dist * max(cfg.min_net_rr, 2.75))
             sl_px = round(px - d_sign * sl_dist, spec.decimals)
             tp1_px = round(px + d_sign * tp1_dist, spec.decimals)
             tp2_px = round(px + d_sign * tp2_dist, spec.decimals)
-            net_rr = round(tp2_dist / max(sl_dist, 1e-9), 2)
         else:
             # Live momentum + EMA fallback when auto_stream hasn't cached a style card yet
             if len(bars) < 20:
@@ -742,18 +742,32 @@ class AIAutopilotController:
             ema9 = sum(closes[-9:]) / 9.0
             ema21 = sum(closes[-21:]) / 21.0
             diff_ratio = (ema9 - ema21) / max(atr_val, 1e-9)
-            if abs(diff_ratio) < 0.12:
+            if abs(diff_ratio) < 0.16:
                 return None, None
             direction = "BUY" if diff_ratio > 0 else "SELL"
             d_sign = 1.0 if direction == "BUY" else -1.0
-            conf_score = min(84.0, 56.0 + min(22.0, abs(diff_ratio) * 18.0))
-            sl_dist = atr_val * 1.30
-            tp1_dist = sl_dist * 1.25
-            tp2_dist = sl_dist * max(cfg.min_net_rr, 1.85)
+            conf_score = min(84.0, 58.0 + min(22.0, abs(diff_ratio) * 18.0))
+            sl_dist = atr_val * 1.35
+            tp1_dist = sl_dist * 1.55
+            tp2_dist = sl_dist * max(cfg.min_net_rr, 2.85)
             sl_px = round(px - d_sign * sl_dist, spec.decimals)
             tp1_px = round(px + d_sign * tp1_dist, spec.decimals)
             tp2_px = round(px + d_sign * tp2_dist, spec.decimals)
-            net_rr = round(tp2_dist / max(sl_dist, 1e-9), 2)
+
+        # Regime & Fee-Coverage Discipline (`CHOP <= 50`, `ADX >= 18`, `ATR >= 2.2x cost`, `TP1 >= 4.5x cost`, `Net R:R >= 1.75`)
+        chop_live = float(feats.get("chop", 46.0))
+        adx_live = float(feats.get("adx", 22.0))
+        if chop_live > 50.0 or adx_live < 18.0:
+            return None, f"🛡️ {sym} elendi — Testere kalkanı (CHOP {chop_live:.0f} / ADX {adx_live:.0f})"
+
+        spread_px = max(float(getattr(tick, "spread_pips", 0.6) or 0.6) * spec.pip_size, px * 0.00012)
+        fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+        roundtrip_cost_px = spread_px + (px * fee_rate)
+        if atr_val < 2.2 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px:
+            return None, f"💸 {sym} elendi — Beklenen ATR hareketi komisyon/spread maliyetinin 2.2x altında"
+
+        net_rr = round((tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9), 2)
+        eff_min_rr = max(1.75, float(cfg.min_net_rr))
 
         if cfg.direction_mode == "BUY_ONLY" and direction != "BUY":
             return None, None
@@ -809,8 +823,8 @@ class AIAutopilotController:
             return None, f"⏳ {sym} izleniyor — Konfluens %{conf_score:.0f} < %{cfg.min_confluence_score:.0f}"
         if ml_prob_pct < cfg.min_ml_win_prob:
             return None, f"🧠 {sym} elendi — Beyin v8 ML %{ml_prob_pct:.0f} < %{cfg.min_ml_win_prob:.0f}"
-        if net_rr < cfg.min_net_rr:
-            return None, f"📐 {sym} elendi — Net R:R 1:{net_rr:.2f} < 1:{cfg.min_net_rr:.2f}"
+        if net_rr < eff_min_rr:
+            return None, f"📐 {sym} elendi — Komisyon sonrası Net R:R 1:{net_rr:.2f} < 1:{eff_min_rr:.2f}"
 
         # Dynamic AI Sizing (`0.75x .. 1.25x` scaled by Brain ML edge & Bandit)
         stake_final = float(cfg.stake_usd)
@@ -924,10 +938,40 @@ class AIAutopilotController:
         candidates: list[dict[str, Any]] = []
         open_market_count = 0
 
+        # Dynamic 24-Hour Rolling Pair Circuit-Breaker (`3 consecutive losses` or `5-trade PF < 0.85` & `exp < -0.15R`)
+        if scope == "TEST":
+            try:
+                from app.simulation.test_workspace import test_workspace_service
+
+                st_closed = (await test_workspace_service.get_state()).get("closed_trades", [])
+                by_s: dict[str, list[float]] = {}
+                for ct in st_closed:
+                    s_c = str(ct.get("symbol", ""))
+                    if not s_c:
+                        continue
+                    r_u = max(0.05, float(ct.get("initial_risk_usd") or 1.0))
+                    by_s.setdefault(s_c, []).append(float(ct.get("realized_pnl") or 0.0) / r_u)
+                for s_c, r_list in by_s.items():
+                    recent = r_list[:5]  # closed_trades is newest-first
+                    streak3 = len(recent) >= 3 and all(x < 0 for x in recent[:3])
+                    low_pf5 = False
+                    if len(recent) >= 5:
+                        gw5 = sum(x for x in recent if x > 0)
+                        gl5 = abs(sum(x for x in recent if x < 0))
+                        pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
+                        if pf5 < 0.85 and (sum(recent) / 5.0) < -0.15:
+                            low_pf5 = True
+                    if (streak3 or low_pf5) and self._pair_chop_cooldown_until.get((scope, s_c), 0.0) <= now:
+                        self._pair_chop_cooldown_until[(scope, s_c)] = now + 86400.0
+            except Exception:
+                pass
+
         for sym in universe:
             if open_by_sym.get(sym, 0) >= cfg.max_per_symbol:
                 continue
-            if now - self._last_entry_ts_by_sym.get((scope, sym), 0.0) < 45.0:
+            if self._pair_chop_cooldown_until.get((scope, sym), 0.0) > now:
+                continue
+            if now - self._last_entry_ts_by_sym.get((scope, sym), 0.0) < 1800.0:
                 continue
 
             tk = ticks_by_sym.get(sym)

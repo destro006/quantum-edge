@@ -48,12 +48,12 @@ from app.utils.fast_json import dumps_str as fast_dumps_str
 logger = logging.getLogger("quantum_edge.test_workspace")
 
 COUNTERFACTUAL_WINDOW_SEC = 2700.0  # 45-minute post-SL counterfactual observation window
-AUTONOMOUS_DIRECTION_COOLDOWN_SEC = 1200.0  # 20-minute anti-overtrading cooldown per (symbol, direction)
+AUTONOMOUS_DIRECTION_COOLDOWN_SEC = 1800.0  # 30-minute (6x5m) anti-overtrading cooldown per (symbol, direction)
 
 AUTONOMOUS_MODE_PRESETS: dict[str, tuple[float, float]] = {
-    "ACTIVE": (56.0, 1.45),
-    "BALANCED": (68.0, 1.75),
-    "SNIPER": (78.0, 2.10),
+    "ACTIVE": (60.0, 1.75),
+    "BALANCED": (68.0, 1.85),
+    "SNIPER": (78.0, 2.15),
 }
 
 
@@ -97,6 +97,7 @@ class TestSimulationWorkspaceService:
         self._explicit_storage = storage
         self._config_cache: dict[str, Any] | None = None
         self._cooldowns: dict[tuple[str, str], float] = {}
+        self._pair_chop_cooldown_until: dict[str, float] = {}
         self._counterfactual_watchers: dict[str, dict[str, Any]] = {}
         self._trader_activity_log: list[dict[str, Any]] = []
         self._lock = asyncio.Lock()
@@ -641,8 +642,8 @@ class TestSimulationWorkspaceService:
                 else max(atr_clamped * float(sp.get("sl_atr_mult", 1.35)), spec.pip_size * 6.0)
             )
             sl_dist = max(sl_dist, spec.pip_size * 5.0)
-            tp1_m = float(sp.get("tp1_rr_mult", 1.65))
-            tp2_m = max(float(sp.get("min_rr", 1.65)), float(sp.get("tp2_rr_mult", 2.75)))
+            tp1_m = max(1.55, float(sp.get("tp1_rr_mult", 1.65)))
+            tp2_m = max(2.75, float(sp.get("min_rr", 1.75)), float(sp.get("tp2_rr_mult", 2.85)))
             stop_loss = (
                 stop_loss
                 if stop_loss is not None
@@ -1202,13 +1203,13 @@ class TestSimulationWorkspaceService:
             await self._finalize_closed_test_trade(pos, now_ts=now_ts)
             return True
 
-        # 3. Check TP1 hit -> Bank 30% partial profit + Lock SL at Breakeven + Commission (+0.12R)
+        # 3. Check TP1 (>=1.50R) hit -> Bank 25% partial profit + Lock SL at Breakeven + Commission (+0.12R)
         tp1_reached = (px >= tp1) if d == "BUY" else (px <= tp1)
         if (not pos.get("tp1_hit")) and tp1_reached:
-            close_qty = round(qty0 * 0.30, 6)
+            close_qty = round(qty0 * 0.25, 6)
             rem_qty = max(1e-6, round(qty - close_qty, 6))
             part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, tp1)
-            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), 0.30, qty=qty0)
+            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), 0.25, qty=qty0)
             pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + part_fee, 2)
             pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + part_gross - part_fee, 2)
             pos["quantity"] = rem_qty
@@ -1226,42 +1227,41 @@ class TestSimulationWorkspaceService:
             self._append_trader_log(
                 sym,
                 "MANAGE",
-                f"✅ {sym} TP1 Alındı (%30 kâr kilitlendi) · SL Başabaş+Komisyon ({cur_sl}) seviyesine çekildi",
+                f"✅ {sym} TP1 Alındı (%25 kâr kilitlendi) · SL Başabaş+Komisyon ({cur_sl}) seviyesine çekildi",
             )
 
-        # 4. At +0.55R (before TP1), tighten SL to -0.45R (cut stop risk in half)
+        # 4. Winner Protection: Do NOT move SL to breakeven before +1.15R excursion is reached!
         elif (
             (not pos.get("tp1_hit"))
             and (not pos.get("breakeven_armed"))
-            and (not pos.get("sl_tightened_half"))
-            and float(pos.get("mfe_r") or 0.0) >= 0.55
+            and cur_r >= 1.15
         ):
-            half_sl = round(
-                (entry - 0.45 * one_r) if d == "BUY" else (entry + 0.45 * one_r),
+            be_plus = round(
+                (entry + 0.12 * one_r) if d == "BUY" else max(spec.pip_size, entry - 0.12 * one_r),
                 spec.decimals,
             )
-            if (d == "BUY" and half_sl > cur_sl and half_sl < px - spec.pip_size) or (
-                d == "SELL" and half_sl < cur_sl and half_sl > px + spec.pip_size
+            if (d == "BUY" and be_plus > cur_sl and be_plus < px - spec.pip_size) or (
+                d == "SELL" and be_plus < cur_sl and be_plus > px + spec.pip_size
             ):
-                pos["stop_loss"] = half_sl
-                pos["sl_tightened_half"] = True
-                cur_sl = half_sl
+                pos["stop_loss"] = be_plus
+                pos["breakeven_armed"] = True
+                cur_sl = be_plus
                 transitioned = True
                 self._append_trader_log(
                     sym,
                     "MANAGE",
-                    f"🛡️ {sym} +0.55R ulaştı -> SL -0.45R ({half_sl}) seviyesine daraltıldı (risk yarıya indirildi)",
+                    f"🛡️ {sym} +1.15R aşıldı -> SL Başabaş+Komisyon ({be_plus}) seviyesine kilitlendi",
                 )
 
-        # 5. Trail remaining 70% runner toward TP2 with 2.0x ATR Chandelier stop
-        if pos.get("tp1_hit"):
+        # 5. Trail remaining 75% runner toward TP2 with looser 2.6x ATR Chandelier stop
+        if pos.get("tp1_hit") or cur_r >= 1.50:
             if d == "BUY":
-                trail_cand = round(best_px - 2.0 * atr_val, spec.decimals)
+                trail_cand = round(best_px - 2.6 * atr_val, spec.decimals)
                 if trail_cand > cur_sl + spec.pip_size and trail_cand < px - spec.pip_size:
                     pos["stop_loss"] = trail_cand
                     transitioned = True
             else:
-                trail_cand = round(best_px + 2.0 * atr_val, spec.decimals)
+                trail_cand = round(best_px + 2.6 * atr_val, spec.decimals)
                 if trail_cand < cur_sl - spec.pip_size and trail_cand > px + spec.pip_size:
                     pos["stop_loss"] = trail_cand
                     transitioned = True
@@ -1392,10 +1392,36 @@ class TestSimulationWorkspaceService:
 
         tf_cur = str(cfg.get("default_timeframe") or "5m")
 
+        # Rolling Pair Circuit-Breaker (`3 consecutive losses` or `5-trade PF < 0.85` -> 24h chop cooldown)
+        try:
+            closed_recent = await self._storage().load_test_workspace_trades(status="CLOSED", limit=60)
+            by_s_r: dict[str, list[float]] = {}
+            for ct in closed_recent:
+                s_k = str(ct.get("symbol") or "")
+                if s_k:
+                    r_u = max(0.05, float(ct.get("initial_risk_usd") or 1.0))
+                    by_s_r.setdefault(s_k, []).append(float(ct.get("realized_pnl") or 0.0) / r_u)
+            for s_k, r_vals in by_s_r.items():
+                rec5 = r_vals[:5]
+                trip3 = len(rec5) >= 3 and all(x < 0 for x in rec5[:3])
+                trip5 = False
+                if len(rec5) >= 5:
+                    gw5 = sum(x for x in rec5 if x > 0)
+                    gl5 = abs(sum(x for x in rec5 if x < 0))
+                    pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
+                    if pf5 < 0.85 and (sum(rec5) / 5.0) < -0.15:
+                        trip5 = True
+                if (trip3 or trip5) and self._pair_chop_cooldown_until.get(s_k, 0.0) <= now_ts:
+                    self._pair_chop_cooldown_until[s_k] = now_ts + 86400.0
+        except Exception:
+            pass
+
         for sym in candidate_syms:
             if len(ai_open) >= max_open:
                 break
             if sym in open_symbols:
+                continue
+            if self._pair_chop_cooldown_until.get(sym, 0.0) > now_ts:
                 continue
             if not is_symbol_market_open(sym):
                 # NEVER open autonomous positions on frozen weekend markets

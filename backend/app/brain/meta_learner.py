@@ -1616,6 +1616,148 @@ class QuantumMetaLearner:
             pass
         return note_tr
 
+    async def ingest_blind_backtest_lessons(
+        self,
+        lessons: list[dict[str, Any]],
+        calibration_rules: list[dict[str, Any]],
+        summary_tr: str,
+    ) -> dict[str, Any]:
+        """
+        Persists Stage-1 Causal Blind-Test lessons & calibration rules into `Path(settings.brain_db_path)`,
+        refits `OnlineMetaLearner` + `ThompsonBandit`, bumps `brain_version`, and broadcasts over WebSocket.
+        """
+        from pathlib import Path
+        from app.brain.signal_learner import signal_learner
+        from app.services.engine_loop import ws_hub
+
+        target_db = Path(settings.brain_db_path)
+        target_db.parent.mkdir(parents=True, exist_ok=True)
+        if self.storage._pool is None and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db:
+            self.storage = BrainStorage()
+            await self.storage.init()
+        elif self.storage._pool is None and not target_db.exists():
+            await self.storage.init()
+
+        now_iso = _now_iso()
+        saved_lessons = 0
+        async with self._lock:
+            existing_ids = {str(x.get("id")) for x in self.lessons_cache[:600]}
+            for lsn in lessons[-160:]:
+                lid = str(lsn.get("id") or f"blind-{uuid.uuid4().hex[:10]}")
+                if lid in existing_ids:
+                    continue
+                existing_ids.add(lid)
+                clean_lsn = {**lsn, "id": lid, "created_at": str(lsn.get("created_at") or now_iso)}
+                await self.storage.record_lesson(clean_lsn)
+                await self.storage.insert_ml_training_sample(
+                    {
+                        "id": f"mls-{lid}",
+                        "trade_id": lid,
+                        "symbol": str(clean_lsn.get("symbol", "XAUUSD")),
+                        "style": str(clean_lsn.get("style", "INTRADAY")),
+                        "regime": str(clean_lsn.get("regime", "LOW_VOL")),
+                        "strategy_source": "BLIND_STAGE1",
+                        "features": {
+                            k: clean_lsn.get(k, 0.0)
+                            for k in (
+                                "symbol",
+                                "style",
+                                "regime",
+                                "atr_ratio",
+                                "adx",
+                                "chop",
+                                "ewo",
+                                "rsi4",
+                                "vwap_dist",
+                                "relative_vol",
+                                "spread_ratio",
+                                "news_sentiment",
+                                "utc_hour",
+                                "htf_alignment",
+                            )
+                        },
+                        "win_target": int(clean_lsn.get("outcome", 0)),
+                        "realized_r": float(clean_lsn.get("pnl_r", 0.0)),
+                        "sample_weight": float(clean_lsn.get("sample_weight", 0.9)),
+                        "created_at": now_iso,
+                    }
+                )
+                self.lessons_cache.insert(0, clean_lsn)
+                self.total_lessons += 1
+                self.ml_training_samples_count = int(getattr(self, "ml_training_samples_count", 0)) + 1
+                self.source_counts["HISTORICAL_REPLAY"] = int(self.source_counts.get("HISTORICAL_REPLAY", 0)) + 1
+                saved_lessons += 1
+
+            self.lessons_cache = self.lessons_cache[:2000]
+
+            for rl in calibration_rules:
+                rid = str(rl.get("rule_id") or "")
+                if rid:
+                    signal_learner._calibration_rules[rid] = rl
+            if signal_learner._calibration_rules:
+                await self.storage.replace_calibration_rules(list(signal_learner._calibration_rules.values()))
+
+            if len(self.lessons_cache) >= 8:
+                try:
+                    self.meta_filter.fit_sync(self.lessons_cache)
+                except Exception:
+                    pass
+            self.meta_filter.trained_samples = max(int(self.meta_filter.trained_samples or 0), len(self.lessons_cache))
+            self.meta_filter.last_trained_at = now_iso
+
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+            self.pruner.update(self.lessons_cache, self.wf_pair_metrics, bandit_priorities=self.bandit._scores)
+            self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)
+
+            self.brain_version = int(self.brain_version) + 1
+            self.active_champion_id = f"champion-v{self.brain_version}"
+            self.last_learned_lesson_tr = summary_tr
+            self.last_evolution_at = now_iso
+
+            audit_entry = await self.storage.append_audit_log(
+                brain_version=self.brain_version,
+                event_type="BLIND_MISTAKE_EVOLUTION",
+                symbol="PORTFOLIO",
+                style="INTRADAY",
+                summary_tr=summary_tr,
+                metrics={
+                    "lessons_saved": saved_lessons,
+                    "rules_saved": len(calibration_rules),
+                    "active_rules_total": len(signal_learner._calibration_rules),
+                },
+            )
+            self.audit_log.insert(0, audit_entry)
+            self.audit_log = self.audit_log[:80]
+
+            self.last_saved_at = await self.storage.save_brain_state(
+                brain_version=self.brain_version,
+                cumulative_profit_gain=self.cumulative_profit_gain,
+                total_lessons=self.total_lessons,
+                active_champion_id=self.active_champion_id,
+                total_promotions=self.total_promotions,
+                extra_payload=self._extra_state_payload(),
+            )
+            b_state = self.build_brain_state()
+
+        delta_payload = {
+            "lesson_id": f"blind-evo-v{self.brain_version}",
+            "symbol": "PORTFOLIO",
+            "ai_lesson_tr": summary_tr,
+            "lessons_saved": saved_lessons,
+            "rules_saved": len(calibration_rules),
+            "total_lessons": self.total_lessons,
+            "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
+            "brain_version": self.brain_version,
+            "active_rules_count": len(signal_learner._calibration_rules),
+            "brain_state": b_state,
+        }
+        try:
+            await ws_hub.broadcast("brain_learning_delta", delta_payload)
+            await ws_hub.broadcast("brain_update", b_state)
+        except Exception:
+            pass
+        return delta_payload
+
     async def evaluate_shadow_on_ticks(self, prices: dict[str, float], now_ts: float | None = None) -> None:
         """
         Market-Hours-Aware Live Shadow A/B Gate (Two-Tier Promotion + Closed-Market Pause):

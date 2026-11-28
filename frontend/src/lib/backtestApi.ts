@@ -6,7 +6,11 @@ import type { TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
 export type BlindModeUi = "EASY" | "ADVANCED";
 export type BlindScopePreset = "SELECTED_PAIR" | "CRYPTO_6" | "METAL_FX_9" | "ALL_17" | "CUSTOM";
 export type BlindStrategySource = "PRO_BRAIN" | "PERSONAL" | "AB_COMPARE" | "CUSTOM_RULES";
-export type MlBlindMode = "STRICT_FROZEN_PRIOR" | "EXPANDING_WALK_FORWARD" | "RAW_NO_AI_BASELINE";
+export type MlBlindMode =
+  | "STRICT_FROZEN_PRIOR"
+  | "EXPANDING_WALK_FORWARD"
+  | "RAW_NO_AI_BASELINE"
+  | "TRAIN_AND_VERIFY_2STAGE";
 export type SizingMode = "FIXED_USD" | "RISK_PCT" | "FIXED_LOT";
 export type SlModel = "ATR_MULT" | "SWING_OB" | "FIXED_PCT";
 export type CostProfile = "REAL_EXCHANGE" | "STRESS_2X" | "ZERO_COST";
@@ -57,6 +61,7 @@ export interface BlindBacktestConfig {
   tp1_partial_pct: number;
   half_risk_lock_enabled: boolean;
   breakeven_lock_enabled: boolean;
+  breakeven_trigger_r?: number;
   tp2_rr: number;
   trailing_atr_mult: number;
   max_hold_bars: number;
@@ -66,6 +71,9 @@ export interface BlindBacktestConfig {
   block_dead_hours: boolean;
   cost_profile: CostProfile;
   intrabar_tie_breaker: IntrabarTieBreaker;
+  enforce_fee_coverage_gate?: boolean;
+  enable_pair_circuit_breaker?: boolean;
+  persist_lessons_to_brain?: boolean;
   wait_for_completion?: boolean;
 }
 
@@ -217,6 +225,47 @@ export interface BlindAbComparison {
   };
 }
 
+export interface BlindLearnedRuleCard {
+  rule_id: string;
+  category_tr: string;
+  badge_tr: string;
+  title_tr: string;
+  impact_tr: string;
+}
+
+export interface BlindTwoStageEvolution {
+  enabled: boolean;
+  split_train_pct: number;
+  split_verify_pct: number;
+  stage1_discovery: {
+    bars_scanned: number;
+    trades_analyzed: number;
+    losses_diagnosed: number;
+    pathology_counts: Record<string, number>;
+    muted_pairs: string[];
+    blocked_hours: number[];
+    brain_version_before: number;
+    brain_version_after: number;
+    lessons_persisted: number;
+    rules_persisted: number;
+  };
+  stage2_unseen_proof: {
+    before_summary: BlindBacktestSummary;
+    after_summary: BlindBacktestSummary;
+    profitable_pairs_before: number;
+    profitable_pairs_after: number;
+    deltas: {
+      net_profit_usd_delta: number;
+      win_rate_pct_delta: number;
+      realized_rr_delta: number;
+      profit_factor_delta: number;
+      fees_saved_usd: number;
+      expectancy_r_delta: number;
+      profitable_pairs_delta: number;
+    };
+  };
+}
+
 export interface BlindBacktestResult {
   job_id: string;
   status: string;
@@ -240,6 +289,8 @@ export interface BlindBacktestResult {
   by_session: BlindMatrixRow[];
   trades: BlindTradeRecord[];
   ab_comparison: BlindAbComparison | null;
+  learned_rules?: BlindLearnedRuleCard[];
+  two_stage_evolution?: BlindTwoStageEvolution | null;
   replay: BlindReplayPayload;
   available_replay_symbols: string[];
 }
@@ -261,7 +312,7 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   compare_ab: true,
   timeframe: "15m",
   lookback_days: 30,
-  ml_blind_mode: "STRICT_FROZEN_PRIOR",
+  ml_blind_mode: "EXPANDING_WALK_FORWARD",
   train_split_pct: 35,
 
   engines_enabled: ["SQUEEZE_VOL", "SMC_ICT", "ORB_EMA_ADX"],
@@ -272,10 +323,10 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   supertrend_period: 10,
   supertrend_mult: 3.0,
   use_vwap_filter: true,
-  min_confluence_score: 58,
-  min_ml_prob_pct: 51,
-  min_adx: 15,
-  max_chop: 62.5,
+  min_confluence_score: 62,
+  min_ml_prob_pct: 53,
+  min_adx: 18,
+  max_chop: 50,
   rsi_buy_max: 74,
   rsi_sell_min: 26,
   require_mtf_alignment: true,
@@ -288,24 +339,27 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   fixed_lot: 0.01,
   leverage: 3,
   max_concurrent_trades: 3,
-  cooldown_bars: 3,
+  cooldown_bars: 6,
   sl_model: "ATR_MULT",
   sl_atr_mult: 1.35,
   sl_fixed_pct: 0.65,
-  min_rr: 1.5,
-  tp1_rr: 1.15,
-  tp1_partial_pct: 40,
-  half_risk_lock_enabled: true,
+  min_rr: 1.75,
+  tp1_rr: 1.6,
+  tp1_partial_pct: 25,
+  half_risk_lock_enabled: false,
   breakeven_lock_enabled: true,
-  tp2_rr: 2.35,
-  trailing_atr_mult: 1.85,
-  max_hold_bars: 36,
+  breakeven_trigger_r: 1.25,
+  tp2_rr: 3.0,
+  trailing_atr_mult: 2.6,
+  max_hold_bars: 56,
   exit_on_opposite_signal: true,
 
   sessions_enabled: ["ASIA", "LONDON", "NEW_YORK", "WEEKEND_CRYPTO"],
-  block_dead_hours: false,
+  block_dead_hours: true,
   cost_profile: "REAL_EXCHANGE",
   intrabar_tie_breaker: "CONSERVATIVE_SL_FIRST",
+  enforce_fee_coverage_gate: true,
+  enable_pair_circuit_breaker: true,
 };
 
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -329,6 +383,12 @@ export const backtestApi = {
     reqJson<BlindJobEnvelope>(`/api/backtest/run?wait=${wait ? "true" : "false"}`, {
       method: "POST",
       body: JSON.stringify(cfg),
+    }),
+
+  trainAndVerify: (cfg: BlindBacktestConfig, wait: boolean = false) =>
+    reqJson<BlindJobEnvelope>(`/api/backtest/train-and-verify?wait=${wait ? "true" : "false"}`, {
+      method: "POST",
+      body: JSON.stringify({ ...cfg, ml_blind_mode: "TRAIN_AND_VERIFY_2STAGE" }),
     }),
 
   getJobResult: (jobId: string) =>

@@ -42,8 +42,8 @@ MAX_CLOSED = 400
 MAX_CURVE_POINTS = 4320  # 72h at one point per minute
 CURVE_INTERVAL_SEC = 60
 MIN_HOLD_FOR_STRUCTURE_EXIT_SEC = 120
-TP1_SCALE_FRACTION = 0.40
-TP2_SCALE_FRACTION = 0.30
+TP1_SCALE_FRACTION = 0.25
+TP2_SCALE_FRACTION = 0.25
 NEWS_SHIFT_TIGHTEN = 0.5
 
 
@@ -72,6 +72,7 @@ class SimulationEngine:
         }
         self.contexts: dict[str, MarketContext] = {}
         self.news_cache: dict[tuple[str, str], NewsSyncDecision] = {}
+        self.pair_chop_cooldown_until: dict[str, float] = {}
         self.pending_lessons: list[dict] = []
         self.pending_closed_positions: list[tuple[str, SimPosition]] = []
 
@@ -284,6 +285,9 @@ class SimulationEngine:
             book.news_blocked_entries += 1
             raise ValueError(f"Haber Kalkanı girişi engelledi: {news.rationale}")
 
+        if book_name == "TRIAL" and self.pair_chop_cooldown_until.get(spec.symbol, 0.0) > time.time():
+            raise ValueError(f"{spec.symbol} 24 saatlik dinamik testere soğuma kalkanında (PF < 0.85 / 3 ardışık SL).")
+
         ctx = self.contexts.get(spec.symbol) or await self.refresh_context(spec.symbol)
         d = 1.0 if direction == "BUY" else -1.0
         dec = spec.decimals
@@ -291,11 +295,11 @@ class SimulationEngine:
         price = round(live_price, dec)
         new_stop = round(price - d * sl_dist, dec)
         new_tps = [round(price + (tp - entry_mid), dec) for tp in (tp1, tp2, tp3)]
-        if any(d * (tp - price) <= 0 for tp in new_tps):
+        if any(d * (tp - price) <= 0 for tp in new_tps) or abs(new_tps[0] - price) < sl_dist * 1.45:
             new_tps = [
-                round(price + d * sl_dist * 1.5, dec),
-                round(price + d * sl_dist * 2.4, dec),
-                round(price + d * sl_dist * 3.5, dec),
+                round(price + d * sl_dist * 1.55, dec),
+                round(price + d * sl_dist * 2.75, dec),
+                round(price + d * sl_dist * 3.60, dec),
             ]
 
         book_eq = max(self.book_equity(book), 1.0)
@@ -501,6 +505,19 @@ class SimulationEngine:
         if len(book.closed) > MAX_CLOSED:
             book.closed = book.closed[-MAX_CLOSED:]
 
+        if book.name == "TRIAL":
+            sym_closed = [c.r_multiple for c in book.closed if c.symbol == pos.symbol][-5:]
+            streak3 = len(sym_closed) >= 3 and all(r < 0 for r in sym_closed[-3:])
+            low_pf5 = False
+            if len(sym_closed) >= 5:
+                gw5 = sum(r for r in sym_closed if r > 0)
+                gl5 = abs(sum(r for r in sym_closed if r < 0))
+                pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
+                if pf5 < 0.85 and (sum(sym_closed) / 5.0) < -0.15:
+                    low_pf5 = True
+            if streak3 or low_pf5:
+                self.pair_chop_cooldown_until[pos.symbol] = now + 86400.0
+
         self.pending_closed_positions.append((book.name, pos))
         self._queue_lesson_preview(book.name, pos, reason)
 
@@ -663,9 +680,9 @@ class SimulationEngine:
                 )
                 return
 
-        # 5. Momentum exhaustion
+        # 5. Momentum exhaustion (never arm BE before +1.15R!)
         profit_r = d * (price - pos.entry_price) / max(pos.risk_per_unit, 1e-12)
-        if ctx and profit_r >= 1.0:
+        if ctx and profit_r >= 1.15:
             if is_buy:
                 exhausted = (ctx.rsi >= 76 and ctx.delta_z < -0.3) or ctx.rsi >= 82
             else:
@@ -682,23 +699,24 @@ class SimulationEngine:
                     )
                     return
                 if not pos.breakeven_active:
-                    be = round(pos.entry_price + d * atr_v * 0.05, dec)
+                    be = round(pos.entry_price + d * atr_v * 0.08, dec)
                     if d * (be - pos.stop_loss) > 0:
                         pos.stop_loss = be
                     pos.breakeven_active = True
-                    self._event(book, pos, "BREAKEVEN", "Momentum yorulması — stop başa başa (BE) çekildi", news.news_weight)
+                    self._event(book, pos, "BREAKEVEN", "Momentum yorulması (+1.15R+) — stop başa başa (BE) çekildi", news.news_weight)
 
-        # 6. TP1 -> scale out 40%, stop to breakeven
+        # 6. TP1 (>=1.55R) -> scale out 25%, stop to breakeven
         if pos.stage == "INITIAL" and d * (price - pos.tp1) >= 0:
             self._scale_out(book, pos, TP1_SCALE_FRACTION, price, "TP1")
-            be = round(pos.entry_price + d * atr_v * 0.05, dec)
+            be = round(pos.entry_price + d * atr_v * 0.08, dec)
             if d * (be - pos.stop_loss) > 0:
                 pos.stop_loss = be
             pos.breakeven_active = True
             pos.stage = "TP1_SCALED"
             self._event(book, pos, "BREAKEVEN", f"Stop başa başa (BE) çekildi: {pos.stop_loss:.{dec}f}", news.news_weight)
 
-        # 7. TP2 -> scale out 30%, arm chandelier trailing
+        # 7. TP2 -> scale out 25%, arm looser 2.6x ATR chandelier trailing on remaining runner
+        eff_trail_mult = max(2.6, float(news.trail_atr_mult))
         if pos.stage == "TP1_SCALED" and d * (price - pos.tp2) >= 0:
             self._scale_out(book, pos, TP2_SCALE_FRACTION, price, "TP2")
             pos.trailing_active = True
@@ -708,14 +726,14 @@ class SimulationEngine:
                 book,
                 pos,
                 "TRAIL",
-                f"Kalan %30 pozisyon için {news.trail_atr_mult:.1f}×ATR Chandelier iz süren stop aktif",
+                f"Kalan runner pozisyon için {eff_trail_mult:.1f}×ATR Chandelier iz süren stop aktif",
                 news.news_weight,
                 news_driven=news.trail_atr_mult != 2.2,
             )
 
-        # 8. Chandelier trailing stop
+        # 8. Chandelier trailing stop (2.6x+ ATR)
         if pos.trailing_active:
-            chandelier = round(pos.best_price - d * atr_v * news.trail_atr_mult, dec)
+            chandelier = round(pos.best_price - d * atr_v * eff_trail_mult, dec)
             if d * (chandelier - pos.stop_loss) > 0:
                 pos.stop_loss = chandelier
                 if pos.last_trail_logged is None or abs(chandelier - pos.last_trail_logged) >= atr_v * 0.5:

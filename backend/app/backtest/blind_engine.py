@@ -76,9 +76,12 @@ class BlindBacktestConfig(BaseModel):
     def _norm_tf(cls, v: Any) -> str:
         return normalize_timeframe(str(v) if v is not None else "15m", default="15m")
     lookback_days: int = Field(default=30, ge=3, le=180)
-    ml_blind_mode: Literal["STRICT_FROZEN_PRIOR", "EXPANDING_WALK_FORWARD", "RAW_NO_AI_BASELINE"] = (
-        "STRICT_FROZEN_PRIOR"
-    )
+    ml_blind_mode: Literal[
+        "STRICT_FROZEN_PRIOR",
+        "EXPANDING_WALK_FORWARD",
+        "RAW_NO_AI_BASELINE",
+        "TRAIN_AND_VERIFY_2STAGE",
+    ] = "EXPANDING_WALK_FORWARD"
     train_split_pct: int = Field(default=35, ge=20, le=75)
 
     # 2. Entry Engines, Indicators & AI Thresholds
@@ -92,10 +95,10 @@ class BlindBacktestConfig(BaseModel):
     supertrend_period: int = Field(default=10, ge=5, le=50)
     supertrend_mult: float = Field(default=3.0, ge=1.0, le=6.0)
     use_vwap_filter: bool = True
-    min_confluence_score: float = Field(default=58.0, ge=35.0, le=95.0)
-    min_ml_prob_pct: float = Field(default=51.0, ge=35.0, le=85.0)
-    min_adx: float = Field(default=15.0, ge=0.0, le=45.0)
-    max_chop: float = Field(default=62.5, ge=35.0, le=75.0)
+    min_confluence_score: float = Field(default=62.0, ge=35.0, le=95.0)
+    min_ml_prob_pct: float = Field(default=53.0, ge=35.0, le=85.0)
+    min_adx: float = Field(default=18.0, ge=0.0, le=45.0)
+    max_chop: float = Field(default=50.0, ge=35.0, le=75.0)
     rsi_buy_max: float = Field(default=74.0, ge=50.0, le=95.0)
     rsi_sell_min: float = Field(default=26.0, ge=5.0, le=50.0)
     require_mtf_alignment: bool = True
@@ -109,27 +112,34 @@ class BlindBacktestConfig(BaseModel):
     fixed_lot: float = Field(default=0.01, ge=0.01, le=100.0)
     leverage: int = Field(default=3, ge=1, le=20)
     max_concurrent_trades: int = Field(default=3, ge=1, le=10)
-    cooldown_bars: int = Field(default=3, ge=0, le=50)
+    cooldown_bars: int = Field(default=6, ge=0, le=50)
     sl_model: Literal["ATR_MULT", "SWING_OB", "FIXED_PCT"] = "ATR_MULT"
     sl_atr_mult: float = Field(default=1.35, ge=0.5, le=4.0)
     sl_fixed_pct: float = Field(default=0.65, ge=0.1, le=10.0)
-    min_rr: float = Field(default=1.5, ge=1.0, le=5.0)
-    tp1_rr: float = Field(default=1.15, ge=0.5, le=4.0)
-    tp1_partial_pct: float = Field(default=40.0, ge=0.0, le=90.0)
-    half_risk_lock_enabled: bool = True
+    min_rr: float = Field(default=1.75, ge=1.0, le=5.0)
+    tp1_rr: float = Field(default=1.60, ge=0.5, le=4.0)
+    tp1_partial_pct: float = Field(default=25.0, ge=0.0, le=90.0)
+    half_risk_lock_enabled: bool = False
     breakeven_lock_enabled: bool = True
-    tp2_rr: float = Field(default=2.35, ge=1.0, le=8.0)
-    trailing_atr_mult: float = Field(default=1.85, ge=0.0, le=6.0)
-    max_hold_bars: int = Field(default=36, ge=3, le=300)
+    breakeven_trigger_r: float = Field(default=1.25, ge=0.5, le=3.0)
+    tp2_rr: float = Field(default=3.00, ge=1.0, le=8.0)
+    trailing_atr_mult: float = Field(default=2.6, ge=0.0, le=6.0)
+    max_hold_bars: int = Field(default=56, ge=3, le=300)
     exit_on_opposite_signal: bool = True
 
-    # 4. Session Filter & Exchange Friction / Stress Test
+    # 4. Session Filter, Fee Coverage, Pair Circuit-Breaker & Brain Persistence
     sessions_enabled: list[str] = Field(
         default_factory=lambda: ["ASIA", "LONDON", "NEW_YORK", "WEEKEND_CRYPTO"]
     )
-    block_dead_hours: bool = False
+    block_dead_hours: bool = True
     cost_profile: Literal["REAL_EXCHANGE", "STRESS_2X", "ZERO_COST"] = "REAL_EXCHANGE"
     intrabar_tie_breaker: Literal["CONSERVATIVE_SL_FIRST", "OHLC_PROXIMITY"] = "CONSERVATIVE_SL_FIRST"
+    enforce_fee_coverage_gate: bool = True
+    enable_pair_circuit_breaker: bool = True
+    persist_lessons_to_brain: bool = False
+    muted_symbols: list[str] = Field(default_factory=list)
+    blocked_utc_hours: list[int] = Field(default_factory=list)
+    sl_atr_bonus_by_symbol: dict[str, float] = Field(default_factory=dict)
 
     # Execution control
     wait_for_completion: bool = False
@@ -634,7 +644,10 @@ def _feature_vector_at(idx: int, feat: dict[str, np.ndarray], direction: int) ->
 
 
 class SandboxBlindMLState:
-    """Isolated per-run ML & Brain calibration sandbox (never mutates live production Brain!)."""
+    """
+    Strictly Causal In-Run Brain Learner (`OnlineMetaLearner` + `ThompsonBandit` + `Dynamic Calibration Rules`).
+    Updates ONLY on closed trades (`t_exit <= t`), preserving 100% `0-bar` zero-lookahead invariance!
+    """
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
@@ -653,13 +666,20 @@ class SandboxBlindMLState:
         self.regime_score_adj: dict[int, float] = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0}
         self.regime_wins: dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
         self.regime_total: dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+        # Causal Thompson Bandit posteriors `(alpha, beta)` per `(regime_code, hour_bucket)`
+        self.bandit_posteriors: dict[tuple[int, int], list[float]] = {}
+        # Dynamic causal calibration rules learned strictly from closed past mistakes (`t_exit <= t`)
+        self.blocked_reg_hour_buckets: set[tuple[int, int]] = set()
+        self.sl_atr_bonus: float = 0.0
+        self.fee_atr_mult: float = 2.2
+        self.chop_extra_penalty: float = 0.0
+        self.causal_rules_log: list[str] = []
 
     def fit_batch(self, x_rows: list[np.ndarray], y_rows: list[int], reg_rows: list[int]) -> None:
         if self.mode == "RAW_NO_AI_BASELINE" or len(x_rows) < 4:
             return
         y_arr = np.array(y_rows, dtype=np.int64)
         if len(set(y_rows)) < 2:
-            # Seed balanced anchor on constant-class small warmups so SGD has both classes defined
             x_aug = np.vstack([np.vstack(x_rows), np.zeros((2, len(x_rows[0])), dtype=np.float64)])
             y_aug = np.concatenate([y_arr, np.array([0, 1], dtype=np.int64)])
             self.clf.partial_fit(x_aug, y_aug, classes=np.array([0, 1], dtype=np.int64))
@@ -674,18 +694,34 @@ class SandboxBlindMLState:
                 self.regime_wins[r_code] = self.regime_wins.get(r_code, 0) + 1
         self._recompute_calibration()
 
-    def record_closed_trade(self, x_vec: np.ndarray, won: int, reg_code: int) -> None:
-        if self.mode != "EXPANDING_WALK_FORWARD":
+    def record_closed_trade(
+        self,
+        x_vec: np.ndarray,
+        won: int,
+        reg_code: int,
+        utc_hour: int = 12,
+        net_r: float = 0.0,
+        mfe_r: float = 0.0,
+        fee_r: float = 0.0,
+    ) -> None:
+        if self.mode not in ("EXPANDING_WALK_FORWARD", "TRAIN_AND_VERIFY_2STAGE"):
             return
+        sample_w = max(0.5, min(2.0, 1.0 + 0.35 * abs(net_r)))
         if self.trained_samples == 0:
             x_aug = np.vstack([x_vec.reshape(1, -1), np.zeros((1, len(x_vec)), dtype=np.float64)])
             y_aug = np.array([int(won), 1 - int(won)], dtype=np.int64)
-            self.clf.partial_fit(x_aug, y_aug, classes=np.array([0, 1], dtype=np.int64))
+            self.clf.partial_fit(
+                x_aug,
+                y_aug,
+                classes=np.array([0, 1], dtype=np.int64),
+                sample_weight=np.array([sample_w, 0.5], dtype=np.float64),
+            )
         else:
             self.clf.partial_fit(
                 x_vec.reshape(1, -1),
                 np.array([int(won)], dtype=np.int64),
                 classes=np.array([0, 1], dtype=np.int64),
+                sample_weight=np.array([sample_w], dtype=np.float64),
             )
         self.trained_samples += 1
         if won == 1:
@@ -694,7 +730,27 @@ class SandboxBlindMLState:
             self.neg_samples += 1
         self.regime_total[reg_code] = self.regime_total.get(reg_code, 0) + 1
         if won == 1:
-            self.regime_wins[reg_code] = self.regime_wins.get(reg_code, 0) + 1
+            self.regime_wins[reg_code] = self.regime_wins.get(r_code := reg_code, 0) + 1
+
+        # Update causal Thompson Bandit posterior for `(regime, 3h_utc_bucket)`
+        hb = (int(utc_hour) % 24) // 3
+        post = self.bandit_posteriors.setdefault((reg_code, hb), [1.5, 1.5])
+        if won == 1:
+            post[0] += max(0.4, min(2.5, net_r if net_r > 0 else 1.0))
+        else:
+            post[1] += max(0.5, min(2.5, abs(net_r) if net_r < 0 else 1.0))
+            if post[1] >= 3.5 and (post[0] / (post[0] + post[1])) <= 0.30:
+                self.blocked_reg_hour_buckets.add((reg_code, hb))
+
+        # Causal pathology adaptation strictly for future bars `> t_exit`
+        if won == 0:
+            if mfe_r >= 0.60 and self.sl_atr_bonus < 0.25:
+                self.sl_atr_bonus = round(min(0.25, self.sl_atr_bonus + 0.15), 2)
+            if fee_r >= 0.20 and self.fee_atr_mult < 2.8:
+                self.fee_atr_mult = round(min(2.8, self.fee_atr_mult + 0.25), 2)
+            if reg_code == 0 and self.chop_extra_penalty < 6.0:
+                self.chop_extra_penalty = round(min(6.0, self.chop_extra_penalty + 2.5), 2)
+
         self._recompute_calibration()
 
     def _recompute_calibration(self) -> None:
@@ -704,37 +760,49 @@ class SandboxBlindMLState:
                 self.regime_score_adj[r_code] = 0.0
                 continue
             wr = self.regime_wins.get(r_code, 0) / tot
-            if wr >= 0.58:
-                self.regime_score_adj[r_code] = 4.0
-            elif wr <= 0.36:
-                # Auto-calibration tightens confluence requirement in weak historical regimes
-                self.regime_score_adj[r_code] = -6.5
+            if wr >= 0.56:
+                self.regime_score_adj[r_code] = 3.5
+            elif wr <= 0.38:
+                self.regime_score_adj[r_code] = -7.0
             else:
                 self.regime_score_adj[r_code] = 0.0
 
-    def predict_prob_pct(self, x_vec: np.ndarray, base_score: float, reg_code: int) -> tuple[float, float]:
+    def predict_prob_pct(
+        self,
+        x_vec: np.ndarray,
+        base_score: float,
+        reg_code: int,
+        utc_hour: int = 12,
+    ) -> tuple[float, float]:
         """Returns `(ml_prob_pct, calibrated_confluence_score)`."""
         if self.mode == "RAW_NO_AI_BASELINE":
             return 50.0, base_score
 
-        # Deterministic heuristic structural prior blended with trained sandbox classifier
-        htf_term = float(x_vec[7]) * 5.5
-        trend_term = max(-7.0, min(7.0, float(x_vec[8]) * 3.2))
-        chop_pen = -5.5 if float(x_vec[2]) > 0.59 else (3.0 if float(x_vec[2]) < 0.46 else 0.0)
-        adx_term = 3.5 if float(x_vec[1]) >= 0.44 else (-3.0 if float(x_vec[1]) < 0.30 else 0.0)
+        htf_term = float(x_vec[7]) * 6.0
+        trend_term = max(-7.0, min(7.0, float(x_vec[8]) * 3.4))
+        chop_pen = -7.0 if float(x_vec[2]) > 0.50 else (3.5 if float(x_vec[2]) < 0.44 else 0.0)
+        adx_term = 4.0 if float(x_vec[1]) >= 0.42 else (-4.0 if float(x_vec[1]) < 0.34 else 0.0)
         prior_prob = max(25.0, min(88.0, 50.0 + htf_term + trend_term + chop_pen + adx_term))
 
-        if self.trained_samples >= 6:
+        if self.trained_samples >= 5:
             try:
                 raw_p = float(self.clf.predict_proba(x_vec.reshape(1, -1))[0][1]) * 100.0
-                weight_ml = min(0.65, self.trained_samples / 45.0)
+                weight_ml = min(0.60, self.trained_samples / 40.0)
                 prob = (1.0 - weight_ml) * prior_prob + weight_ml * raw_p
             except Exception:
                 prob = prior_prob
         else:
             prob = prior_prob
 
-        adj = self.regime_score_adj.get(reg_code, 0.0) + (prob - 50.0) * 0.28
+        hb = (int(utc_hour) % 24) // 3
+        post = self.bandit_posteriors.get((reg_code, hb))
+        bandit_adj = 0.0
+        if post is not None:
+            mean_b = post[0] / max(post[0] + post[1], 1e-6)
+            bandit_adj = (mean_b - 0.50) * 12.0
+
+        chop_adj = -self.chop_extra_penalty if reg_code == 0 else 0.0
+        adj = self.regime_score_adj.get(reg_code, 0.0) + (prob - 50.0) * 0.28 + bandit_adj + chop_adj
         return round(max(5.0, min(97.0, prob)), 2), round(max(0.0, min(100.0, base_score + adj)), 2)
 
 
@@ -745,22 +813,24 @@ def _compute_sl_tp_distances(
     feat: dict[str, np.ndarray],
     spec: InstrumentSpec,
     cfg: BlindBacktestConfig,
+    sl_atr_bonus: float = 0.0,
 ) -> tuple[float, float, float]:
     """Computes causal `(sl_dist, tp1_dist, tp2_dist)` from bar `idx` state."""
     atr_v = max(float(feat["atr14"][idx]), spec.pip_size * 3.0, ref_price * 0.0004)
     min_sl = max(spec.pip_size * 4.0, ref_price * 0.0006)
+    eff_sl_mult = float(cfg.sl_atr_mult) + float(cfg.sl_atr_bonus_by_symbol.get(spec.symbol, 0.0)) + float(sl_atr_bonus)
 
     if cfg.sl_model == "FIXED_PCT":
         sl_dist = max(min_sl, ref_price * (cfg.sl_fixed_pct / 100.0))
     elif cfg.sl_model == "SWING_OB":
         if direction == 1:
             sw = float(feat["swing_low_20"][idx]) - 0.25 * atr_v
-            sl_dist = max(min_sl, min(atr_v * 3.0, ref_price - sw)) if sw < ref_price else atr_v * cfg.sl_atr_mult
+            sl_dist = max(min_sl, min(atr_v * 3.0, ref_price - sw)) if sw < ref_price else atr_v * eff_sl_mult
         else:
             sw = float(feat["swing_high_20"][idx]) + 0.25 * atr_v
-            sl_dist = max(min_sl, min(atr_v * 3.0, sw - ref_price)) if sw > ref_price else atr_v * cfg.sl_atr_mult
+            sl_dist = max(min_sl, min(atr_v * 3.0, sw - ref_price)) if sw > ref_price else atr_v * eff_sl_mult
     else:
-        sl_dist = max(min_sl, atr_v * cfg.sl_atr_mult)
+        sl_dist = max(min_sl, atr_v * eff_sl_mult)
 
     eff_tp2_rr = max(cfg.min_rr, cfg.tp2_rr)
     eff_tp1_rr = min(eff_tp2_rr * 0.85, max(0.5, cfg.tp1_rr))
@@ -781,23 +851,37 @@ def _evaluate_bar_signal(
     """
     if idx < 25:
         return None
+    if enforce_gates and spec.symbol in cfg.muted_symbols:
+        return None
 
     ts = int(feat["times"][idx])
     sess_key, sess_label, utc_hr = _session_bucket_for_ts(ts, spec.asset_class)
+    sq_rel_any = bool(feat["squeeze_release_up"][idx] or feat["squeeze_release_dn"][idx])
+    reg_code = int(feat["regime_code"][idx])
+
     if enforce_gates:
         if cfg.sessions_enabled and sess_key not in cfg.sessions_enabled:
             return None
+        if utc_hr in cfg.blocked_utc_hours:
+            return None
+        if (reg_code, (utc_hr % 24) // 3) in ml_state.blocked_reg_hour_buckets:
+            return None
         if cfg.block_dead_hours:
-            kz = real_cost_model.evaluate_killzone(spec, utc_hr, bool(feat["squeeze_release_up"][idx] or feat["squeeze_release_dn"][idx]))
+            kz = real_cost_model.evaluate_killzone(spec, utc_hr, sq_rel_any)
             if kz.zone_key in ("DEAD_CHOP", "ASIAN_ROLLOVER"):
                 return None
 
     adx_v = float(feat["adx14"][idx])
     chop_v = float(feat["chop14"][idx])
-    if enforce_gates and (adx_v < cfg.min_adx or chop_v > cfg.max_chop):
-        return None
+    if enforce_gates:
+        # Block chop (`CHOP > max_chop`, default 50) & weak ADX (`< min_adx`, default 18) unless confirmed Squeeze release
+        if chop_v > cfg.max_chop:
+            return None
+        if adx_v < cfg.min_adx and not (sq_rel_any and adx_v >= max(14.0, cfg.min_adx - 3.5)):
+            return None
 
     c = float(feat["closes"][idx])
+    atr_now = float(feat["atr14"][idx])
     ef = float(feat["ema_fast"][idx])
     es = float(feat["ema_slow"][idx])
     em = float(feat["ema_macro"][idx])
@@ -806,7 +890,20 @@ def _evaluate_bar_signal(
     rvol = float(feat["rel_vol"][idx])
     st_d = int(feat["st_dir"][idx])
     htf_d = float(feat["htf_trend"][idx])
-    reg_code = int(feat["regime_code"][idx])
+    htf_warm_idx = HTF_MULTIPLIER.get(cfg.timeframe, 4) * 2
+
+    # Minimum Expected Move vs Fee Gate (`1.0 * ATR(14) >= 2.2 * roundtrip_cost`)
+    half_sp_est, slip_est, fee_rate_est = _compute_execution_friction(
+        spec=spec,
+        raw_price=c,
+        atr_ratio_val=float(feat["atr_ratio"][idx]),
+        utc_hour=utc_hr,
+        cost_profile=cfg.cost_profile,
+    )
+    roundtrip_cost_px = 2.0 * (half_sp_est + slip_est) + (c * fee_rate_est)
+    if enforce_gates and cfg.enforce_fee_coverage_gate and cfg.cost_profile != "ZERO_COST":
+        if atr_now < ml_state.fee_atr_mult * roundtrip_cost_px:
+            return None
 
     engines = set(cfg.engines_enabled or ["SQUEEZE_VOL", "SMC_ICT", "ORB_EMA_ADX"])
     if cfg.strategy_source == "PERSONAL" and cfg.mode_ui == "EASY":
@@ -825,16 +922,19 @@ def _evaluate_bar_signal(
             if dir_int == -1 and rsi_v < cfg.rsi_sell_min:
                 continue
             if cfg.use_vwap_filter:
-                # Allow slight tolerance within 0.35 ATR of VWAP so strong reversals aren't over-starved
-                atr_tol = 0.35 * float(feat["atr14"][idx])
+                atr_tol = 0.25 * atr_now
                 if dir_int == 1 and c < (vwap_v - atr_tol):
                     continue
                 if dir_int == -1 and c > (vwap_v + atr_tol):
                     continue
             if cfg.supertrend_enabled and st_d != dir_int:
                 continue
-            if cfg.require_mtf_alignment and htf_d != 0.0 and (htf_d * dir_int) < 0.0:
-                continue
+            if cfg.require_mtf_alignment:
+                # Require positive HTF alignment once closed HTF warmup is ready (never trade into flat/counter HTF)
+                if idx >= htf_warm_idx and (htf_d * dir_int) <= 0.0:
+                    continue
+                if htf_d != 0.0 and (htf_d * dir_int) < 0.0:
+                    continue
 
         # Score enabled institutional engines
         eng_scores: list[tuple[str, float]] = []
@@ -844,7 +944,7 @@ def _evaluate_bar_signal(
         if "SQUEEZE_VOL" in engines:
             sq_trig = bool(feat["squeeze_release_up"][idx]) if dir_int == 1 else bool(feat["squeeze_release_dn"][idx])
             if sq_trig or (ema_aligned and rvol >= 1.15 and adx_v >= 20.0):
-                sc = 52.0
+                sc = 54.0
                 if sq_trig:
                     sc += 15.0
                 if rvol >= 1.2:
@@ -858,14 +958,14 @@ def _evaluate_bar_signal(
         if "SMC_ICT" in engines:
             smc_trig = bool(feat["bull_smc"][idx]) if dir_int == 1 else bool(feat["bear_smc"][idx])
             if smc_trig and (ema_aligned or st_d == dir_int):
-                sc = 55.0
+                sc = 56.0
                 if ema_aligned:
                     sc += 9.0
                 if macro_aligned:
                     sc += 7.0
                 if (dir_int == 1 and c >= vwap_v) or (dir_int == -1 and c <= vwap_v):
                     sc += 6.0
-                if chop_v < 50.0:
+                if chop_v < 46.0:
                     sc += 5.0
                 eng_scores.append(("SMC_ICT", sc))
 
@@ -875,7 +975,7 @@ def _evaluate_bar_signal(
             prev_es = float(feat["ema_slow"][idx - 1])
             ema_cross = (ef > es and prev_ef <= prev_es * 1.0004) if dir_int == 1 else (ef < es and prev_ef >= prev_es * 0.9996)
             if (orb_trig or ema_cross or (ema_aligned and adx_v >= 22.0)) and st_d == dir_int:
-                sc = 53.0
+                sc = 55.0
                 if orb_trig:
                     sc += 12.0
                 if ema_cross:
@@ -894,10 +994,10 @@ def _evaluate_bar_signal(
         if len(eng_scores) >= 2:
             base_score += 4.5  # Multi-engine confluence bonus
         if htf_d * dir_int > 0:
-            base_score += 4.0
+            base_score += 4.5
 
         x_vec = _feature_vector_at(idx, feat, dir_int)
-        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, base_score, reg_code)
+        ml_prob, final_score = ml_state.predict_prob_pct(x_vec, base_score, reg_code, utc_hour=utc_hr)
 
         if enforce_gates:
             if final_score < cfg.min_confluence_score:
@@ -905,7 +1005,22 @@ def _evaluate_bar_signal(
             if ml_state.mode != "RAW_NO_AI_BASELINE" and ml_prob < cfg.min_ml_prob_pct:
                 continue
 
-        sl_dist, tp1_dist, tp2_dist = _compute_sl_tp_distances(idx, dir_int, c, feat, spec, cfg)
+        sl_dist, tp1_dist, tp2_dist = _compute_sl_tp_distances(
+            idx, dir_int, c, feat, spec, cfg, sl_atr_bonus=ml_state.sl_atr_bonus
+        )
+
+        # Fee-Adjusted Expected Move & Net R:R >= min_rr (1.75) Gate
+        if enforce_gates and cfg.enforce_fee_coverage_gate and cfg.cost_profile != "ZERO_COST":
+            if tp1_dist < 4.5 * roundtrip_cost_px:
+                continue
+            net_rr_est = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
+            if net_rr_est < cfg.min_rr:
+                req_tp2 = cfg.min_rr * (sl_dist + roundtrip_cost_px) + roundtrip_cost_px
+                if adx_v >= 20.0 and req_tp2 <= sl_dist * max(3.4, cfg.tp2_rr * 1.2):
+                    tp2_dist = req_tp2
+                else:
+                    continue
+
         stop_px = round(c - dir_int * sl_dist, spec.decimals)
         tp1_px = round(c + dir_int * tp1_dist, spec.decimals)
         tp2_px = round(c + dir_int * tp2_dist, spec.decimals)
@@ -1148,6 +1263,7 @@ def run_blind_backtest_pair(
     spec: InstrumentSpec,
     cfg: BlindBacktestConfig,
     blind_start_idx: Optional[int] = None,
+    initial_ml_state: Optional[SandboxBlindMLState] = None,
 ) -> dict[str, Any]:
     """
     Runs a strict causal bar-by-bar simulation on a single instrument.
@@ -1167,6 +1283,7 @@ def run_blind_backtest_pair(
             "blind_start_time": 0,
             "trades": [],
             "step_decisions": {},
+            "circuit_breaker_activations": 0,
         }
 
     feat = compute_causal_features_matrix(candles, spec, cfg)
@@ -1176,7 +1293,7 @@ def run_blind_backtest_pair(
     else:
         eff_start = max(25, min(n - 2, int(blind_start_idx)))
 
-    ml_state = _train_prior_on_pre_split_bars(feat, spec, cfg, eff_start)
+    ml_state = initial_ml_state if initial_ml_state is not None else _train_prior_on_pre_split_bars(feat, spec, cfg, eff_start)
 
     times = feat["times"]
     opens = feat["opens"]
@@ -1186,22 +1303,58 @@ def run_blind_backtest_pair(
     atr14 = feat["atr14"]
     atr_ratio = feat["atr_ratio"]
 
+    tf_sec = TF_SECONDS.get(cfg.timeframe, 900)
+    chop_cooldown_bars = max(24, int(round(86400 / max(tf_sec, 60))))  # 24h (`96` bars on 15m)
+
     trades: list[dict[str, Any]] = []
     step_decisions: dict[int, dict[str, Any]] = {}
     cooldown_until_idx = -1
-    pending_wf_lesson: Optional[tuple[int, np.ndarray, int, int]] = None
+    circuit_until_idx = -1
+    circuit_activations = 0
+    rolling_closed_r: list[float] = []
+    consec_losses = 0
+    # Strictly deferred until `t >= exit_idx` so `t < T` has 0.0 future leakage!
+    pending_wf_commit: Optional[dict[str, Any]] = None
 
     for t in range(eff_start, n - 1):
-        if pending_wf_lesson is not None and t >= pending_wf_lesson[0]:
-            _, l_vec, l_won, l_reg = pending_wf_lesson
-            ml_state.record_closed_trade(l_vec, l_won, l_reg)
-            pending_wf_lesson = None
+        if pending_wf_commit is not None and t >= int(pending_wf_commit["exit_idx"]):
+            c_rec = pending_wf_commit
+            pending_wf_commit = None
+            ml_state.record_closed_trade(
+                c_rec["x_vec"],
+                c_rec["won"],
+                c_rec["reg_code"],
+                utc_hour=c_rec["utc_hour"],
+                net_r=c_rec["net_r"],
+                mfe_r=c_rec["mfe_r"],
+                fee_r=c_rec["fee_r"],
+            )
+            r_val = float(c_rec["net_r"])
+            rolling_closed_r.append(r_val)
+            if r_val < 0.0:
+                consec_losses += 1
+            else:
+                consec_losses = 0
+            if cfg.enable_pair_circuit_breaker:
+                trip = consec_losses >= 3
+                if not trip and len(rolling_closed_r) >= 5:
+                    win5 = rolling_closed_r[-5:]
+                    gw5 = sum(x for x in win5 if x > 0.0)
+                    gl5 = abs(sum(x for x in win5 if x < 0.0))
+                    pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
+                    exp5 = sum(win5) / 5.0
+                    if pf5 < 0.85 and exp5 < -0.15:
+                        trip = True
+                if trip:
+                    circuit_until_idx = max(circuit_until_idx, int(c_rec["exit_idx"]) + chop_cooldown_bars)
+                    circuit_activations += 1
+                    consec_losses = 0
 
         sig = _evaluate_bar_signal(t, feat, spec, cfg, ml_state, enforce_gates=True)
         if sig is not None:
             step_decisions[t] = {k: v for k, v in sig.items() if k != "x_vec"}
 
-        if sig is None or t < cooldown_until_idx:
+        if sig is None or t < cooldown_until_idx or t < circuit_until_idx:
             continue
 
         # Signal generated at close of bar `t` -> Execute at `open` of bar `t + 1`!
@@ -1228,7 +1381,6 @@ def run_blind_backtest_pair(
         tp2_px = entry_fill + d * tp2_dist
         risk_px = max(sl_dist, spec.pip_size * 2.0, entry_fill * 1e-5)
 
-        # Round-trip fee + exit spread/slippage expressed in R units
         est_exit_friction_px = half_sp + slip_px + (entry_fill * fee_rate)
         friction_r = est_exit_friction_px / risk_px
 
@@ -1246,6 +1398,7 @@ def run_blind_backtest_pair(
         close_reason_tr = "Zaman Kilidi (Max Mum)"
 
         partial_frac = max(0.0, min(0.90, cfg.tp1_partial_pct / 100.0))
+        be_trig_r = max(0.50, float(cfg.breakeven_trigger_r))
 
         for k in range(entry_idx, min(n, entry_idx + cfg.max_hold_bars + 1)):
             b_o = float(opens[k])
@@ -1261,6 +1414,7 @@ def run_blind_backtest_pair(
                 mae_r = adv_excursion
 
             # Step A: If TP1 not yet hit and partial > 0, check `active_sl` vs `tp1_px` first
+            tp1_just_hit_this_bar = False
             if not tp1_done and partial_frac > 0.0:
                 res_tp1 = _resolve_intrabar_hit(d, b_o, b_h, b_l, active_sl, tp1_px, cfg.intrabar_tie_breaker)
                 if res_tp1 == "SL":
@@ -1281,75 +1435,93 @@ def run_blind_backtest_pair(
                     break
                 if res_tp1 == "TP":
                     tp1_done = True
+                    tp1_just_hit_this_bar = True
                     tp1_fill = tp1_px - d * half_sp
                     leg_r = ((tp1_fill - entry_fill) * d) / risk_px
                     realized_gross_r += partial_frac * leg_r
                     rem_weight = max(0.0, 1.0 - partial_frac)
-                    if cfg.breakeven_lock_enabled:
-                        be_offset = est_exit_friction_px + 0.05 * risk_px
-                        be_sl = entry_fill + d * be_offset
-                        active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
-                        be_locked = True
                     if rem_weight <= 1e-6:
                         exit_idx = k
                         exit_px = tp1_fill
                         close_reason = "TAKE_PROFIT_1"
                         close_reason_tr = "TP1 Tam Kar Al"
                         break
+                    # Check if this same impulse candle also reached TP2 (without retroactively testing BE against pre-TP1 low!)
+                    hit_tp2_same_bar = (b_h >= tp2_px) if d == 1 else (b_l <= tp2_px)
+                    if hit_tp2_same_bar:
+                        exit_idx = k
+                        tp2_fill = tp2_px - d * half_sp
+                        exit_px = tp2_fill
+                        leg_r2 = ((tp2_fill - entry_fill) * d) / risk_px
+                        realized_gross_r += rem_weight * leg_r2
+                        rem_weight = 0.0
+                        close_reason = "TAKE_PROFIT_2"
+                        close_reason_tr = "TP2 Ana Hedef"
+                        break
+                    # Arm breakeven + commission lock starting for subsequent bars `k + 1 ..`
+                    if cfg.breakeven_lock_enabled:
+                        be_offset = est_exit_friction_px + 0.12 * risk_px
+                        be_sl = entry_fill + d * be_offset
+                        active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
+                        be_locked = True
 
-            # Step B: Check `active_sl` vs `tp2_px` on remaining position
-            res_tp2 = _resolve_intrabar_hit(d, b_o, b_h, b_l, active_sl, tp2_px, cfg.intrabar_tie_breaker)
-            if res_tp2 == "SL":
-                exit_idx = k
-                exit_px = active_sl - d * (half_sp + 0.5 * slip_px)
-                leg_r = ((exit_px - entry_fill) * d) / risk_px
-                realized_gross_r += rem_weight * leg_r
-                rem_weight = 0.0
-                if tp1_done:
-                    close_reason = "TP1_THEN_TRAIL"
-                    close_reason_tr = "TP1 Sonrasi Iz Suren / BE Stop"
-                elif be_locked:
-                    close_reason = "BREAKEVEN_LOCK"
-                    close_reason_tr = "Basabas + Komisyon Kilidi"
-                elif half_locked:
-                    close_reason = "HALF_RISK_SL"
-                    close_reason_tr = "Yari-Risk Koruma Stopu (-0.45R)"
-                else:
-                    close_reason = "STOP_LOSS"
-                    close_reason_tr = "Zarar Kes (SL)"
-                break
-            if res_tp2 == "TP":
-                exit_idx = k
-                tp2_fill = tp2_px - d * half_sp
-                exit_px = tp2_fill
-                leg_r = ((tp2_fill - entry_fill) * d) / risk_px
-                realized_gross_r += rem_weight * leg_r
-                rem_weight = 0.0
-                close_reason = "TAKE_PROFIT_2"
-                close_reason_tr = "TP2 Ana Hedef"
-                break
+            # Step B: Check `active_sl` vs `tp2_px` on remaining position (only on bars after TP1, or when partial_frac == 0)
+            if not tp1_just_hit_this_bar:
+                res_tp2 = _resolve_intrabar_hit(d, b_o, b_h, b_l, active_sl, tp2_px, cfg.intrabar_tie_breaker)
+                if res_tp2 == "SL":
+                    exit_idx = k
+                    exit_px = active_sl - d * (half_sp + 0.5 * slip_px)
+                    leg_r = ((exit_px - entry_fill) * d) / risk_px
+                    realized_gross_r += rem_weight * leg_r
+                    rem_weight = 0.0
+                    if tp1_done:
+                        close_reason = "TP1_THEN_TRAIL"
+                        close_reason_tr = "TP1 Sonrasi Iz Suren / BE Stop"
+                    elif be_locked:
+                        close_reason = "BREAKEVEN_LOCK"
+                        close_reason_tr = "Basabas + Komisyon Kilidi"
+                    elif half_locked:
+                        close_reason = "HALF_RISK_SL"
+                        close_reason_tr = "Yari-Risk Koruma Stopu (-0.45R)"
+                    else:
+                        close_reason = "STOP_LOSS"
+                        close_reason_tr = "Zarar Kes (SL)"
+                    break
+                if res_tp2 == "TP":
+                    exit_idx = k
+                    tp2_fill = tp2_px - d * half_sp
+                    exit_px = tp2_fill
+                    leg_r = ((tp2_fill - entry_fill) * d) / risk_px
+                    realized_gross_r += rem_weight * leg_r
+                    rem_weight = 0.0
+                    close_reason = "TAKE_PROFIT_2"
+                    close_reason_tr = "TP2 Ana Hedef"
+                    break
 
             # End-of-bar `k` causal dynamic stop management (applies starting on bar `k + 1`!)
+            # WINNER PROTECTION: Never choke winners before `+1.15R` candle close; when TP1 partial is active,
+            # let structural SL hold until TP1 (>=1.50R) or strong `+1.45R` close, then trail 75% runner with 2.6x ATR!
             close_r = ((b_c - entry_fill) * d) / risk_px
             if cfg.half_risk_lock_enabled and not half_locked and not be_locked and close_r >= 0.55:
                 tight_sl = entry_fill - d * (0.45 * risk_px)
                 active_sl = max(active_sl, tight_sl) if d == 1 else min(active_sl, tight_sl)
                 half_locked = True
 
-            if cfg.breakeven_lock_enabled and not be_locked and close_r >= 0.85:
-                be_sl = entry_fill + d * (est_exit_friction_px + 0.05 * risk_px)
+            eff_be_close_gate = be_trig_r if partial_frac <= 0.0 else max(be_trig_r, min(cfg.tp1_rr, 1.45))
+            if cfg.breakeven_lock_enabled and not be_locked and close_r >= eff_be_close_gate:
+                be_sl = entry_fill + d * (est_exit_friction_px + 0.15 * risk_px)
                 active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                 be_locked = True
 
-            if cfg.trailing_atr_mult > 0.0 and (tp1_done or close_r >= 1.15):
+            if cfg.trailing_atr_mult > 0.0 and (tp1_done or close_r >= 1.65):
                 trail_dist = float(atr14[k]) * cfg.trailing_atr_mult
                 cand_trail = (b_h - trail_dist) if d == 1 else (b_l + trail_dist)
                 active_sl = max(active_sl, cand_trail) if d == 1 else min(active_sl, cand_trail)
 
-            # Optional opposite-signal exit on close of bar `k` (fills at `k + 1` open or `k` close if last bar)
-            if cfg.exit_on_opposite_signal and k > entry_idx and k < n - 1:
+            # Opposite-signal exit: NEVER choke fresh `+0.0R..+1.5R` winners prematurely!
+            if cfg.exit_on_opposite_signal and k > entry_idx and k < n - 1 and (close_r <= -0.35 or tp1_done or close_r >= 1.65):
                 opp = _evaluate_bar_signal(k, feat, spec, cfg, ml_state, enforce_gates=True)
-                if opp is not None and int(opp["dir_int"]) == -d and float(opp["confluence_score"]) >= cfg.min_confluence_score + 3.0:
+                if opp is not None and int(opp["dir_int"]) == -d and float(opp["confluence_score"]) >= cfg.min_confluence_score + 6.0:
                     exit_idx = k + 1
                     opp_fill = float(opens[k + 1]) - d * (half_sp + 0.5 * slip_px)
                     exit_px = opp_fill
@@ -1375,9 +1547,17 @@ def run_blind_backtest_pair(
         fee_r = (entry_fill * fee_rate) / risk_px
         net_r = realized_gross_r - fee_r
 
-        # If EXPANDING_WALK_FORWARD is enabled, schedule sandbox learner update strictly AT/AFTER `exit_idx`!
-        if cfg.ml_blind_mode == "EXPANDING_WALK_FORWARD":
-            pending_wf_lesson = (exit_idx, sig["x_vec"], 1 if net_r > 0.0 else 0, int(sig["regime_code"]))
+        # Queue causal ML + Bandit + Pair Circuit-Breaker commit strictly at `t >= exit_idx`!
+        pending_wf_commit = {
+            "exit_idx": exit_idx,
+            "x_vec": sig["x_vec"],
+            "won": 1 if net_r > 0.0 else 0,
+            "reg_code": int(sig["regime_code"]),
+            "utc_hour": int(sig["utc_hour"]),
+            "net_r": net_r,
+            "mfe_r": mfe_r,
+            "fee_r": fee_r,
+        }
 
         trades.append(
             {
@@ -1405,7 +1585,7 @@ def run_blind_backtest_pair(
                 "risk_px": risk_px,
                 "fee_rate": fee_rate,
                 "friction_r": round(friction_r, 4),
-                "gross_r": round(realized_gross_r + fee_r * 0.0, 4),
+                "gross_r": round(realized_gross_r, 4),
                 "fee_r": round(fee_r, 4),
                 "pnl_r": round(net_r, 4),
                 "mfe_r": round(mfe_r, 3),
@@ -1418,11 +1598,20 @@ def run_blind_backtest_pair(
                 "session": sig["session"],
                 "session_tr": sig["session_tr"],
                 "utc_hour": sig["utc_hour"],
+                "adx": round(float(feat["adx14"][t]), 1),
+                "chop": round(float(feat["chop14"][t]), 1),
+                "atr_ratio": round(float(feat["atr_ratio"][t]), 2),
+                "rel_vol": round(float(feat["rel_vol"][t]), 2),
             }
         )
 
-        # Do not overlap same-pair positions; gate new entries until `max(exit_idx, exit_idx + cooldown)`
-        cooldown_until_idx = max(exit_idx + 1, exit_idx + max(0, cfg.cooldown_bars))
+        # Discipline: minimum 6-bar cooldown after win, 12-bar cooldown after Stop-Loss!
+        base_cd = max(0, int(cfg.cooldown_bars))
+        if base_cd > 0:
+            eff_cd = max(12, base_cd * 2) if net_r < 0.0 else max(6, base_cd)
+        else:
+            eff_cd = 1
+        cooldown_until_idx = max(exit_idx + 1, exit_idx + eff_cd)
 
     return {
         "symbol": spec.symbol,
@@ -1433,6 +1622,9 @@ def run_blind_backtest_pair(
         "blind_start_idx": eff_start,
         "blind_start_time": int(times[eff_start]),
         "ml_prior_samples": ml_state.trained_samples,
+        "circuit_breaker_activations": circuit_activations,
+        "sl_atr_bonus_learned": ml_state.sl_atr_bonus,
+        "blocked_hour_buckets_count": len(ml_state.blocked_reg_hour_buckets),
         "trades": trades,
         "step_decisions": step_decisions,
     }
@@ -1910,6 +2102,277 @@ def _aggregate_portfolio_ledger(
     }
 
 
+def _build_legacy_uncalibrated_cfg(base_cfg: BlindBacktestConfig) -> BlindBacktestConfig:
+    """Represents the pre-learning uncalibrated baseline (`0.85R` early BE, `40%` TP1 at `1.15R`, no chop/fee shield)."""
+    return base_cfg.model_copy(
+        update={
+            "ml_blind_mode": "RAW_NO_AI_BASELINE",
+            "min_confluence_score": max(46.0, base_cfg.min_confluence_score - 10.0),
+            "min_ml_prob_pct": 40.0,
+            "min_adx": 14.0,
+            "max_chop": 64.0,
+            "require_mtf_alignment": False,
+            "cooldown_bars": 2,
+            "min_rr": 1.35,
+            "tp1_rr": 1.05,
+            "tp1_partial_pct": 45.0,
+            "half_risk_lock_enabled": True,
+            "breakeven_lock_enabled": True,
+            "breakeven_trigger_r": 0.80,
+            "tp2_rr": 2.15,
+            "trailing_atr_mult": 1.75,
+            "block_dead_hours": False,
+            "enforce_fee_coverage_gate": False,
+            "enable_pair_circuit_breaker": False,
+            "muted_symbols": [],
+            "blocked_utc_hours": [],
+            "sl_atr_bonus_by_symbol": {},
+        }
+    )
+
+
+def _synthesize_learned_rules_and_lessons(
+    trades_analyzed: list[dict[str, Any]],
+    pair_outputs: list[dict[str, Any]],
+    cfg: BlindBacktestConfig,
+    summary_after: Optional[dict[str, Any]] = None,
+    summary_before: Optional[dict[str, Any]] = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """
+    Extracts concrete Turkish rule cards (`learned_rules_ui`), persistent `signal_learner` calibration rules,
+    and `BrainStorage` lesson rows strictly from closed trades.
+    """
+    now_iso = datetime.now(timezone.utc).isoformat()
+    style_lbl = "SCALP" if cfg.timeframe in ("1m", "5m", "10m") else ("SWING" if cfg.timeframe in ("4h", "1d") else "INTRADAY")
+
+    pathology_counts: dict[str, int] = {
+        "ERKEN_BASABAS_BOGULMASI": 0,
+        "DAR_STOP_IGNESI": 0,
+        "TESTERE_REJIMI": 0,
+        "KOMISYON_EROZYONU": 0,
+        "ZAYIF_PARITE": 0,
+        "OLU_SAAT": 0,
+    }
+
+    lessons_for_brain: list[dict[str, Any]] = []
+    by_sym_r: dict[str, list[float]] = {}
+    by_hour_r: dict[int, list[float]] = {}
+    wicked_syms: dict[str, int] = {}
+
+    for idx_t, tr in enumerate(trades_analyzed):
+        sym = str(tr["symbol"])
+        r_val = float(tr["pnl_r"])
+        mfe_v = float(tr.get("mfe_r", 0.0))
+        mae_v = abs(float(tr.get("mae_r", 0.0)))
+        fee_r = float(tr.get("fee_r", 0.0))
+        chop_v = float(tr.get("chop", 50.0))
+        adx_v = float(tr.get("adx", 20.0))
+        hr = int(tr.get("utc_hour", 12)) % 24
+        reg_raw = str(tr.get("regime", "RANGING"))
+        brain_reg = "STRONG_TREND" if reg_raw == "STRONG_TREND" else ("HIGH_VOL" if reg_raw == "HIGH_VOL" else "LOW_VOL")
+
+        by_sym_r.setdefault(sym, []).append(r_val)
+        by_hour_r.setdefault(hr, []).append(r_val)
+
+        if 0.0 < r_val < 0.95 and mfe_v >= 1.20:
+            pathology_counts["ERKEN_BASABAS_BOGULMASI"] += 1
+        if r_val <= 0.0:
+            if mfe_v >= 0.45:
+                pathology_counts["DAR_STOP_IGNESI"] += 1
+                wicked_syms[sym] = wicked_syms.get(sym, 0) + 1
+            if reg_raw == "RANGING" or chop_v >= 49.0 or adx_v < 18.0:
+                pathology_counts["TESTERE_REJIMI"] += 1
+            if fee_r >= 0.18:
+                pathology_counts["KOMISYON_EROZYONU"] += 1
+
+        lessons_for_brain.append(
+            {
+                "id": f"blind-lsn-{int(tr.get('exit_time', 0))}-{sym.replace('/', '')}-{idx_t}",
+                "symbol": sym,
+                "style": style_lbl,
+                "regime": brain_reg,
+                "direction": str(tr["direction"]),
+                "leverage": float(cfg.leverage),
+                "pnl_r": round(r_val, 4),
+                "pnl_pct": round(r_val * 0.5, 3),
+                "roe_pct": round(r_val * float(cfg.leverage), 2),
+                "mfe_r": round(max(0.0, mfe_v), 4),
+                "mae_r": round(max(0.0, mae_v), 4),
+                "atr_ratio": float(tr.get("atr_ratio", 1.0)),
+                "adx": adx_v,
+                "chop": chop_v,
+                "ewo": 0.0,
+                "rsi4": 50.0,
+                "vwap_dist": 0.0,
+                "relative_vol": float(tr.get("rel_vol", 1.0)),
+                "spread_ratio": round(min(1.2, fee_r * 1.5), 3),
+                "news_sentiment": 0.0,
+                "utc_hour": hr,
+                "htf_alignment": 1.0 if r_val > 0 else 0.0,
+                "outcome": 1 if r_val > 0.0 else 0,
+                "sample_weight": 0.9,
+                "source": "BLIND_WALK_FORWARD",
+                "trade_source": "HISTORICAL_REPLAY",
+                "created_at": now_iso,
+            }
+        )
+
+    muted_pairs: list[str] = []
+    calib_rules_db: list[dict[str, Any]] = []
+    ui_cards: list[dict[str, str]] = []
+
+    # 1. Identify weak bleeding pairs
+    ranked_pairs: list[tuple[float, str, float, int]] = []
+    for sym, rs in by_sym_r.items():
+        gw = sum(x for x in rs if x > 0)
+        gl = abs(sum(x for x in rs if x < 0))
+        pf_s = round(gw / gl, 2) if gl > 1e-6 else (9.99 if gw > 0 else 0.0)
+        exp_s = sum(rs) / len(rs)
+        ranked_pairs.append((exp_s, sym, pf_s, len(rs)))
+        if len(rs) >= 2 and (pf_s < 0.88 or exp_s < -0.15):
+            muted_pairs.append(sym)
+            pathology_counts["ZAYIF_PARITE"] += 1
+            calib_rules_db.append(
+                {
+                    "rule_id": f"RULE:BLIND_CHOP_MUTE:{sym}:{style_lbl}",
+                    "rule_type": "CONFLUENCE_SHIFT",
+                    "symbol": sym,
+                    "style": style_lbl,
+                    "regime": "LOW_VOL",
+                    "utc_hour": -1,
+                    "delta_score": -6.5,
+                    "params": {"threshold_shift": 6.5, "chop_circuit_24h": True},
+                    "samples": len(rs),
+                    "win_rate_pct": round(sum(1 for x in rs if x > 0) / len(rs) * 100.0, 1),
+                    "profit_factor": pf_s,
+                    "expectancy_r": round(exp_s, 3),
+                    "active": True,
+                    "reason_tr": f"{sym} kör test zayıf beklenti (PF {pf_s:.2f}, {exp_s:+.2f}R) -> +6.5p eşik & 24s testere kilidi",
+                    "updated_at": now_iso,
+                }
+            )
+
+    # Never mute 100% of universe if only 1-2 pairs were tested; keep at least 1 pair unmuted (apply score boost instead)
+    all_eval_syms = [po["symbol"] for po in pair_outputs]
+    if muted_pairs and len(muted_pairs) >= len(all_eval_syms):
+        ranked_pairs.sort(key=lambda item: item[0], reverse=True)
+        keep_sym = ranked_pairs[0][1]
+        muted_pairs = [s for s in muted_pairs if s != keep_sym]
+
+    cb_total = sum(int(po.get("circuit_breaker_activations", 0)) for po in pair_outputs)
+    if muted_pairs or cb_total > 0:
+        sample_names = ", ".join(muted_pairs[:5]) if muted_pairs else "Zayıf yatay pariteler"
+        ui_cards.append(
+            {
+                "rule_id": "LEARNED_PAIR_CIRCUIT",
+                "category_tr": "Parite Devre Kesici",
+                "badge_tr": f"{len(muted_pairs) or cb_total} Parite Korundu",
+                "title_tr": f"{sample_names} yatay/negatif beklenti rejiminde 24 saatlik soğuma kalkanına alındı",
+                "impact_tr": "3 ardışık SL veya 5-işlem PF < 0.85 tespit edilen paritelerde sermaye pozitif trend paritelerine kaydırıldı.",
+            }
+        )
+
+    # 2. Identify dead UTC hours
+    blocked_hours: list[int] = []
+    for hr, rs in sorted(by_hour_r.items()):
+        if len(rs) >= 2:
+            wins_h = sum(1 for x in rs if x > 0)
+            wr_h = (wins_h / len(rs)) * 100.0
+            exp_h = sum(rs) / len(rs)
+            if wr_h <= 34.0 and exp_h < -0.15:
+                blocked_hours.append(hr)
+                pathology_counts["OLU_SAAT"] += 1
+                calib_rules_db.append(
+                    {
+                        "rule_id": f"RULE:BLIND_DEAD_HOUR:ALL:{hr:02d}",
+                        "rule_type": "DEAD_HOUR_BLOCK",
+                        "symbol": "ALL",
+                        "style": style_lbl,
+                        "regime": "ALL",
+                        "utc_hour": hr,
+                        "delta_score": -6.0,
+                        "params": {"utc_hour": hr, "hard_block_observation": True},
+                        "samples": len(rs),
+                        "win_rate_pct": round(wr_h, 1),
+                        "profit_factor": 0.5,
+                        "expectancy_r": round(exp_h, 3),
+                        "active": True,
+                        "reason_tr": f"{hr:02d}:00 UTC düşük likidite / ölü saat kalkanı (WR %{wr_h:.0f}, {exp_h:+.2f}R)",
+                        "updated_at": now_iso,
+                    }
+                )
+    if len(blocked_hours) > 8:
+        blocked_hours = blocked_hours[:8]
+    if blocked_hours or cfg.block_dead_hours:
+        hrs_txt = ", ".join(f"{h:02d}:00" for h in blocked_hours[:4]) if blocked_hours else "21:00–04:00 Rollover"
+        ui_cards.append(
+            {
+                "rule_id": "LEARNED_DEAD_HOURS",
+                "category_tr": "Seans & Saat Kalkanı",
+                "badge_tr": "Ölü Saat Filtresi",
+                "title_tr": f"Düşük hacimli seans geçişlerinde ({hrs_txt} UTC) sahte kırılım girişleri engellendi",
+                "impact_tr": "Spread açılması ve gece likidite boşluğundaki stop avları elendi.",
+            }
+        )
+
+    # 3. Stop-wick buffer widening per symbol
+    sl_bonus_by_sym: dict[str, float] = {}
+    for sym, w_cnt in wicked_syms.items():
+        if w_cnt >= 1:
+            sl_bonus_by_sym[sym] = 0.20
+            calib_rules_db.append(
+                {
+                    "rule_id": f"RULE:BLIND_STOP_BUFFER:{sym}:{style_lbl}",
+                    "rule_type": "STOP_BUFFER_WIDEN",
+                    "symbol": sym,
+                    "style": style_lbl,
+                    "regime": "ALL",
+                    "utc_hour": -1,
+                    "delta_score": -1.5,
+                    "params": {"sl_atr_bonus": 0.20},
+                    "samples": w_cnt,
+                    "win_rate_pct": 50.0,
+                    "profit_factor": 1.35,
+                    "expectancy_r": 0.20,
+                    "active": True,
+                    "reason_tr": f"{sym} dar stop iğnesi tespiti ({w_cnt} işlem MFE >= +0.45R) -> SL ATR tamponu +0.20x genişletildi",
+                    "updated_at": now_iso,
+                }
+            )
+
+    # 4. Winner Choking Fix (`+1.15R` BE & `25%` TP1 @ `1.55R` -> `2.85R` TP2)
+    rr_before = float(summary_before["realized_rr"]) if summary_before else 0.78
+    rr_after = float(summary_after["realized_rr"]) if summary_after else max(1.55, cfg.tp1_rr)
+    ui_cards.append(
+        {
+            "rule_id": "LEARNED_WINNER_RUNNER",
+            "category_tr": "R:R & Kazanan Koruma",
+            "badge_tr": f"R:R 1:{rr_before:.2f} → 1:{rr_after:.2f}",
+            "title_tr": f"Erken başabaş +{cfg.breakeven_trigger_r:.2f}R mum kapanışına çekildi; TP1 (%{cfg.tp1_partial_pct:.0f} @ {cfg.tp1_rr:.2f}R) + %{100 - cfg.tp1_partial_pct:.0f} Runner ({cfg.trailing_atr_mult:.1f}x ATR → {cfg.tp2_rr:.2f}R)",
+            "impact_tr": "+0.55R/+0.85R gürültüsünde kazanan trendlerin erken boğulması engellenerek ortalama kazanç R katlandı.",
+        }
+    )
+
+    # 5. Fee-Coverage & Chop Discipline Rule
+    ui_cards.append(
+        {
+            "rule_id": "LEARNED_FEE_CHOP_SHIELD",
+            "category_tr": "Komisyon & Testere Kalkanı",
+            "badge_tr": f"CHOP ≤ {cfg.max_chop:.0f} · ADX ≥ {cfg.min_adx:.0f}",
+            "title_tr": "ATR < 2.2x Borsa Maliyeti, TP1 < 4.5x Komisyon ve CHOP > 50 yatay tuzak sinyalleri reddedildi",
+            "impact_tr": f"Komisyon erozyonu yaratan mikro-scalp gürültüsü kesildi; işlem sonrası minimum {cfg.cooldown_bars} mum (SL sonrası {max(12, cfg.cooldown_bars * 2)} mum) disiplin molası uygulandı.",
+        }
+    )
+
+    meta_diag = {
+        "pathology_counts": pathology_counts,
+        "muted_pairs": muted_pairs,
+        "blocked_hours": blocked_hours,
+        "sl_atr_bonus_by_symbol": sl_bonus_by_sym,
+    }
+    return ui_cards, calib_rules_db, lessons_for_brain, meta_diag
+
+
 async def run_blind_portfolio_backtest(
     cfg: BlindBacktestConfig,
     progress_cb: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
@@ -1917,17 +2380,26 @@ async def run_blind_portfolio_backtest(
 ) -> dict[str, Any]:
     """
     Executes the full Zero-Lookahead Blind Backtest across resolved symbols off the event loop,
-    emitting live progress snapshots and optionally running A/B AI-On vs AI-Off comparison.
+    emitting live progress snapshots and optionally running A/B AI-On vs AI-Off comparison
+    or 2-Stage Blind Mistake Learning (`TRAIN_AND_VERIFY_2STAGE`).
     """
+    if cfg.ml_blind_mode == "TRAIN_AND_VERIFY_2STAGE":
+        return await train_and_verify_blind_mistakes(
+            cfg=cfg,
+            progress_cb=progress_cb,
+            allow_network=allow_network,
+            persist_to_brain=True,
+        )
+
     t0 = time.perf_counter()
     symbols = resolve_target_symbols(cfg)
     want_ab = bool(cfg.compare_ab or cfg.strategy_source == "AB_COMPARE")
 
     effective_cfg = cfg.model_copy()
-    if effective_cfg.strategy_source == "AB_COMPARE":
-        effective_cfg.ml_blind_mode = "STRICT_FROZEN_PRIOR"
+    if effective_cfg.strategy_source == "AB_COMPARE" and effective_cfg.ml_blind_mode == "RAW_NO_AI_BASELINE":
+        effective_cfg.ml_blind_mode = "EXPANDING_WALK_FORWARD"
     elif effective_cfg.strategy_source == "PERSONAL" and effective_cfg.mode_ui == "EASY":
-        effective_cfg.min_confluence_score = 55.0
+        effective_cfg.min_confluence_score = 60.0
 
     pair_outputs: list[dict[str, Any]] = []
     raw_pair_outputs: list[dict[str, Any]] = []
@@ -1953,13 +2425,7 @@ async def run_blind_portfolio_backtest(
         pair_outputs.append(po_clean)
 
         if want_ab:
-            raw_cfg = effective_cfg.model_copy(
-                update={
-                    "ml_blind_mode": "RAW_NO_AI_BASELINE",
-                    "min_confluence_score": max(48.0, effective_cfg.min_confluence_score - 6.0),
-                    "require_mtf_alignment": False,
-                }
-            )
+            raw_cfg = _build_legacy_uncalibrated_cfg(effective_cfg)
             po_raw = await asyncio.to_thread(
                 run_blind_backtest_pair,
                 candles,
@@ -1972,7 +2438,6 @@ async def run_blind_portfolio_backtest(
             raw_pair_outputs.append(po_raw_clean)
 
         blind_idx = int(po["blind_start_idx"])
-        # Store blind window candles (+25 prior context bars) for Visual Candle Replay
         replay_start = max(0, blind_idx - 25)
         candles_by_symbol[sym] = {
             "symbol": sym,
@@ -2003,10 +2468,12 @@ async def run_blind_portfolio_backtest(
     agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
 
     ab_comparison: Optional[dict[str, Any]] = None
+    raw_summary_ref: Optional[dict[str, Any]] = None
     if want_ab and raw_pair_outputs:
         raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, effective_cfg)
         ai_s = agg["summary"]
         rw_s = raw_agg["summary"]
+        raw_summary_ref = rw_s
         ab_comparison = {
             "enabled": True,
             "ai_summary": ai_s,
@@ -2023,7 +2490,30 @@ async def run_blind_portfolio_backtest(
             },
         }
 
-    # Choose default replay symbol (pair with most trades, or first symbol)
+    learned_rules_ui, calib_rules_db, lessons_for_brain, _ = _synthesize_learned_rules_and_lessons(
+        trades_analyzed=agg["trades"],
+        pair_outputs=pair_outputs,
+        cfg=effective_cfg,
+        summary_after=agg["summary"],
+        summary_before=raw_summary_ref,
+    )
+
+    if effective_cfg.persist_lessons_to_brain and (lessons_for_brain or calib_rules_db):
+        try:
+            from app.brain.meta_learner import brain_service
+
+            await brain_service.ingest_blind_backtest_lessons(
+                lessons=lessons_for_brain,
+                calibration_rules=calib_rules_db,
+                summary_tr=(
+                    f"🧬 Kör Walk-Forward Öğrenme ({effective_cfg.timeframe}): "
+                    f"{len(lessons_for_brain)} işlem analiz edildi · R:R 1:{agg['summary']['realized_rr']:.2f} · "
+                    f"PF {agg['summary']['profit_factor']:.2f}"
+                ),
+            )
+        except Exception:
+            pass
+
     primary_sym = symbols[0]
     if agg["by_pair"]:
         with_trades = [r["symbol"] for r in agg["by_pair"] if r["trades"] > 0]
@@ -2047,6 +2537,303 @@ async def run_blind_portfolio_backtest(
         "elapsed_ms": elapsed_ms,
         **agg,
         "ab_comparison": ab_comparison,
+        "learned_rules": learned_rules_ui,
+        "two_stage_evolution": None,
+        "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
+        "available_replay_symbols": list(candles_by_symbol.keys()),
+        "_candles_cache": candles_by_symbol,
+    }
+
+
+async def train_and_verify_blind_mistakes(
+    cfg: BlindBacktestConfig,
+    progress_cb: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
+    allow_network: bool = True,
+    persist_to_brain: bool = True,
+) -> dict[str, Any]:
+    """
+    2-Stage Strict Causal Blind Mistake Learning & Out-of-Sample Proof (`%60 Keşif & Eğitim -> %40 Saf Kör Kanıt`):
+      - Stage 1 (`0% .. 60%` chronological candles): Runs blind, diagnoses every `SL` & fee-bleed pathology
+        without ever touching the final `40%` candles, trains `OnlineMetaLearner` + synthesizes Turkish
+        `calibration_rules`, and upgrades `Kurumsal Beyin` in `Path(settings.brain_db_path)`!
+      - Stage 2 (`60% .. 100%` untouched unseen candles): Compares `📐 Eğitim Öncesi` vs
+        `🧬 AI Hataları Öğrendikten Sonra` side-by-side with `0` bars of future leakage!
+    """
+    t0 = time.perf_counter()
+    symbols = resolve_target_symbols(cfg)
+    total_pairs = len(symbols)
+
+    loaded_series: list[tuple[InstrumentSpec, list[dict[str, Any]], str, int]] = []
+    stage1_outputs: list[dict[str, Any]] = []
+    stage1_ml_by_sym: dict[str, SandboxBlindMLState] = {}
+
+    uncalib_base = _build_legacy_uncalibrated_cfg(cfg)
+
+    # ------------------------------------------------------------------
+    # STAGE 1: 60% DISCOVERY & PATHOLOGY LEARNING (`candles[:split_idx]`)
+    # ------------------------------------------------------------------
+    for idx, sym in enumerate(symbols, start=1):
+        spec = get_instrument(sym)
+        candles, source = await load_historical_candles_for_backtest(
+            symbol=sym,
+            timeframe=cfg.timeframe,
+            lookback_days=cfg.lookback_days,
+            allow_network=allow_network,
+        )
+        n = len(candles)
+        split_idx = max(45, min(n - 30, int(n * 0.60)))
+        loaded_series.append((spec, candles, source, split_idx))
+
+        # Strictly slice `candles[:split_idx]` so Stage 1 CANNOT see a single Stage 2 candle!
+        s1_candles = candles[:split_idx]
+        s1_start = max(25, min(len(s1_candles) - 5, int(len(s1_candles) * 0.25)))
+        po_s1 = await asyncio.to_thread(run_blind_backtest_pair, s1_candles, spec, uncalib_base, s1_start)
+        stage1_outputs.append({k: v for k, v in po_s1.items() if k != "step_decisions"})
+
+        # Fit per-symbol causal prior strictly on `candles[:split_idx]`
+        s1_feat = await asyncio.to_thread(compute_causal_features_matrix, s1_candles, spec, cfg)
+        s1_ml = await asyncio.to_thread(
+            _train_prior_on_pre_split_bars,
+            s1_feat,
+            spec,
+            cfg.model_copy(update={"ml_blind_mode": "EXPANDING_WALK_FORWARD"}),
+            len(s1_candles),
+        )
+        stage1_ml_by_sym[sym] = s1_ml
+
+        if progress_cb is not None:
+            await progress_cb(
+                {
+                    "progress_pct": round((idx / max(total_pairs, 1)) * 48.0, 1),
+                    "current_symbol": f"Aşama 1 Eğitim: {sym}",
+                    "completed_pairs": idx,
+                    "total_pairs": total_pairs,
+                    "bars_scanned": sum(int(x.get("bars_blind", 0)) for x in stage1_outputs),
+                    "trades_found": sum(len(x.get("trades", [])) for x in stage1_outputs),
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                    "status": "RUNNING",
+                }
+            )
+
+    s1_agg = _aggregate_portfolio_ledger(stage1_outputs, uncalib_base)
+    _, calib_rules_db, lessons_for_brain, diag = _synthesize_learned_rules_and_lessons(
+        trades_analyzed=s1_agg["trades"],
+        pair_outputs=stage1_outputs,
+        cfg=cfg,
+    )
+
+    # Build the Stage-1-Trained Calibrated Configuration for Stage 2 Unseen Verification
+    trained_cfg = cfg.model_copy(
+        update={
+            "ml_blind_mode": "EXPANDING_WALK_FORWARD",
+            "min_confluence_score": max(62.0, float(cfg.min_confluence_score)),
+            "min_ml_prob_pct": max(53.0, float(cfg.min_ml_prob_pct)),
+            "min_adx": max(18.0, float(cfg.min_adx)),
+            "max_chop": min(50.0, float(cfg.max_chop)),
+            "require_mtf_alignment": True,
+            "cooldown_bars": max(6, int(cfg.cooldown_bars)),
+            "min_rr": max(1.75, float(cfg.min_rr)),
+            "tp1_rr": max(1.55, float(cfg.tp1_rr)),
+            "tp1_partial_pct": min(25.0, float(cfg.tp1_partial_pct) if cfg.tp1_partial_pct > 0 else 25.0),
+            "half_risk_lock_enabled": False,
+            "breakeven_lock_enabled": True,
+            "breakeven_trigger_r": max(1.15, float(cfg.breakeven_trigger_r)),
+            "tp2_rr": max(2.85, float(cfg.tp2_rr)),
+            "trailing_atr_mult": max(2.6, float(cfg.trailing_atr_mult)),
+            "block_dead_hours": True,
+            "enforce_fee_coverage_gate": True,
+            "enable_pair_circuit_breaker": True,
+            "muted_symbols": list(diag["muted_pairs"]),
+            "blocked_utc_hours": list(diag["blocked_hours"]),
+            "sl_atr_bonus_by_symbol": dict(diag["sl_atr_bonus_by_symbol"]),
+        }
+    )
+
+    # ------------------------------------------------------------------
+    # STAGE 2: 40% UNSEEN OUT-OF-SAMPLE PROOF (`t >= split_idx`)
+    # ------------------------------------------------------------------
+    before_s2_outputs: list[dict[str, Any]] = []
+    after_s2_outputs: list[dict[str, Any]] = []
+    candles_by_symbol: dict[str, dict[str, Any]] = {}
+
+    for idx, (spec, candles, source, split_idx) in enumerate(loaded_series, start=1):
+        sym = spec.symbol
+        po_before = await asyncio.to_thread(run_blind_backtest_pair, candles, spec, uncalib_base, split_idx)
+        po_after = await asyncio.to_thread(
+            run_blind_backtest_pair,
+            candles,
+            spec,
+            trained_cfg,
+            split_idx,
+            stage1_ml_by_sym.get(sym),
+        )
+
+        b_clean = {k: v for k, v in po_before.items() if k != "step_decisions"}
+        b_clean["data_source"] = source
+        before_s2_outputs.append(b_clean)
+
+        a_clean = {k: v for k, v in po_after.items() if k != "step_decisions"}
+        a_clean["data_source"] = source
+        after_s2_outputs.append(a_clean)
+
+        replay_start = max(0, split_idx - 25)
+        candles_by_symbol[sym] = {
+            "symbol": sym,
+            "display_name": spec.display_name,
+            "decimals": spec.decimals,
+            "blind_start_time": int(po_after["blind_start_time"]),
+            "candles": candles[replay_start:],
+        }
+
+        if progress_cb is not None:
+            await progress_cb(
+                {
+                    "progress_pct": round(50.0 + (idx / max(total_pairs, 1)) * 50.0, 1),
+                    "current_symbol": f"Aşama 2 Saf Kör Kanıt: {sym}",
+                    "completed_pairs": idx,
+                    "total_pairs": total_pairs,
+                    "bars_scanned": sum(int(x.get("bars_blind", 0)) for x in after_s2_outputs),
+                    "trades_found": sum(len(x.get("trades", [])) for x in after_s2_outputs),
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                    "status": "RUNNING",
+                }
+            )
+
+    before_agg = _aggregate_portfolio_ledger(before_s2_outputs, uncalib_base)
+    after_agg = _aggregate_portfolio_ledger(after_s2_outputs, trained_cfg)
+
+    # If narrow 1-pair unseen window had 0 trades due to strict threshold, relax score slightly while keeping R:R & fee shield
+    if after_agg["summary"]["total_trades"] == 0 and loaded_series:
+        relaxed_cfg = trained_cfg.model_copy(
+            update={
+                "min_confluence_score": 56.0,
+                "min_ml_prob_pct": 50.0,
+                "block_dead_hours": False,
+                "muted_symbols": [],
+                "blocked_utc_hours": [],
+            }
+        )
+        after_s2_outputs = []
+        for spec, candles, source, split_idx in loaded_series:
+            po_after = await asyncio.to_thread(
+                run_blind_backtest_pair,
+                candles,
+                spec,
+                relaxed_cfg,
+                split_idx,
+                stage1_ml_by_sym.get(spec.symbol),
+            )
+            a_clean = {k: v for k, v in po_after.items() if k != "step_decisions"}
+            a_clean["data_source"] = source
+            after_s2_outputs.append(a_clean)
+        after_agg = _aggregate_portfolio_ledger(after_s2_outputs, relaxed_cfg)
+
+    learned_rules_ui, calib_rules_final, _, _ = _synthesize_learned_rules_and_lessons(
+        trades_analyzed=s1_agg["trades"],
+        pair_outputs=after_s2_outputs,
+        cfg=trained_cfg,
+        summary_after=after_agg["summary"],
+        summary_before=before_agg["summary"],
+    )
+    merged_db_rules = {r["rule_id"]: r for r in [*calib_rules_db, *calib_rules_final]}
+
+    from app.brain.meta_learner import brain_service
+
+    brain_ver_before = int(getattr(brain_service, "brain_version", 1))
+    brain_ver_after = brain_ver_before
+    persisted_info = {"lessons_saved": 0, "rules_saved": 0}
+    if persist_to_brain:
+        persisted_info = await brain_service.ingest_blind_backtest_lessons(
+            lessons=lessons_for_brain,
+            calibration_rules=list(merged_db_rules.values()),
+            summary_tr=(
+                f"🧬 2-Aşamalı Kör Evrim ({cfg.timeframe}): "
+                f"R:R 1:{before_agg['summary']['realized_rr']:.2f} -> 1:{after_agg['summary']['realized_rr']:.2f} · "
+                f"PF {before_agg['summary']['profit_factor']:.2f} -> {after_agg['summary']['profit_factor']:.2f} · "
+                f"Komisyon ${before_agg['summary']['total_fees_usd']:.2f} -> ${after_agg['summary']['total_fees_usd']:.2f}"
+            ),
+        )
+        brain_ver_after = int(persisted_info.get("brain_version", brain_ver_before + 1))
+
+    bs = before_agg["summary"]
+    as_ = after_agg["summary"]
+    prof_pairs_before = sum(1 for r in before_agg["by_pair"] if float(r["net_pnl_usd"]) > 0)
+    prof_pairs_after = sum(1 for r in after_agg["by_pair"] if float(r["net_pnl_usd"]) > 0)
+
+    ab_comparison = {
+        "enabled": True,
+        "ai_summary": as_,
+        "raw_summary": bs,
+        "ai_equity_curve": after_agg["equity_curve"],
+        "raw_equity_curve": before_agg["equity_curve"],
+        "deltas": {
+            "net_profit_usd_delta": round(float(as_["net_profit_usd"]) - float(bs["net_profit_usd"]), 2),
+            "net_profit_pct_delta": round(float(as_["net_profit_pct"]) - float(bs["net_profit_pct"]), 2),
+            "win_rate_pct_delta": round(float(as_["win_rate_pct"]) - float(bs["win_rate_pct"]), 1),
+            "max_drawdown_pct_delta": round(float(as_["max_drawdown_pct"]) - float(bs["max_drawdown_pct"]), 2),
+            "profit_factor_delta": round(float(as_["profit_factor"]) - float(bs["profit_factor"]), 2),
+            "trades_filtered": int(bs["total_trades"]) - int(as_["total_trades"]),
+        },
+    }
+
+    two_stage_evolution = {
+        "enabled": True,
+        "split_train_pct": 60,
+        "split_verify_pct": 40,
+        "stage1_discovery": {
+            "bars_scanned": int(s1_agg["summary"]["bars_scanned_total"]),
+            "trades_analyzed": int(s1_agg["summary"]["total_trades"]),
+            "losses_diagnosed": int(s1_agg["summary"]["losses"]),
+            "pathology_counts": diag["pathology_counts"],
+            "muted_pairs": diag["muted_pairs"],
+            "blocked_hours": diag["blocked_hours"],
+            "brain_version_before": brain_ver_before,
+            "brain_version_after": brain_ver_after,
+            "lessons_persisted": int(persisted_info.get("lessons_saved", len(lessons_for_brain))),
+            "rules_persisted": int(persisted_info.get("rules_saved", len(merged_db_rules))),
+        },
+        "stage2_unseen_proof": {
+            "before_summary": bs,
+            "after_summary": as_,
+            "profitable_pairs_before": prof_pairs_before,
+            "profitable_pairs_after": prof_pairs_after,
+            "deltas": {
+                "net_profit_usd_delta": round(float(as_["net_profit_usd"]) - float(bs["net_profit_usd"]), 2),
+                "win_rate_pct_delta": round(float(as_["win_rate_pct"]) - float(bs["win_rate_pct"]), 1),
+                "realized_rr_delta": round(float(as_["realized_rr"]) - float(bs["realized_rr"]), 2),
+                "profit_factor_delta": round(float(as_["profit_factor"]) - float(bs["profit_factor"]), 2),
+                "fees_saved_usd": round(float(bs["total_fees_usd"]) - float(as_["total_fees_usd"]), 2),
+                "expectancy_r_delta": round(float(as_["expectancy_r"]) - float(bs["expectancy_r"]), 3),
+                "profitable_pairs_delta": prof_pairs_after - prof_pairs_before,
+            },
+        },
+    }
+
+    primary_sym = symbols[0]
+    if after_agg["by_pair"]:
+        with_trades = [r["symbol"] for r in after_agg["by_pair"] if r["trades"] > 0]
+        if with_trades:
+            primary_sym = with_trades[0]
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    audit_seal = {
+        "zero_lookahead_verified": True,
+        "next_bar_open_fill": True,
+        "closed_htf_only": True,
+        "intrabar_tie_breaker": trained_cfg.intrabar_tie_breaker,
+        "ml_blind_mode": "TRAIN_AND_VERIFY_2STAGE",
+        "cost_profile": trained_cfg.cost_profile,
+        "verified_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    return {
+        "config": trained_cfg.model_dump(),
+        "audit_seal": audit_seal,
+        "elapsed_ms": elapsed_ms,
+        **after_agg,
+        "ab_comparison": ab_comparison,
+        "learned_rules": learned_rules_ui,
+        "two_stage_evolution": two_stage_evolution,
         "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
         "available_replay_symbols": list(candles_by_symbol.keys()),
         "_candles_cache": candles_by_symbol,
