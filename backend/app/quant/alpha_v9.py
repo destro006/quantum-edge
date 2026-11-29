@@ -44,8 +44,10 @@ QUANT_REGIME_LABELS_TR: dict[str, str] = {
 }
 
 EV_MIN_GATE_R: float = 0.18
+QUANT_ENGINE_VERSION: str = "v10"
 
 QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
+    "engine_version": "v10",
     "tp1_trigger_r": 1.4,
     "tp1_partial_pct": 30,
     "mr_tp1_partial_pct": 60,
@@ -58,6 +60,7 @@ QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
     "stagnation_er_max": 0.18,
     "ev_min_r": EV_MIN_GATE_R,
 }
+QUANT_V10_EXIT_PARAMS = QUANT_V9_EXIT_PARAMS
 
 NAN_SAFE_DERIVATIVE_FEATURES: tuple[str, ...] = (
     "oi_delta_pct",
@@ -923,27 +926,30 @@ def evaluate_ev_and_quarter_kelly(
     pair_rolling_trades: int = 0,
     regime_reset: bool = False,
     min_ev_r: float = EV_MIN_GATE_R,
+    expected_net_loss_r: float = 0.88,
 ) -> dict[str, Any]:
     """
-    Mandatory Institutional Expected-Value (`EV_R >= +0.18R`) Gate & Fractional Quarter-Kelly Position Sizing:
-        EV_R = p * b - (1 - p) * 1.0 - cost_R
-        f*   = max(0, (p * b - (1 - p)) / b)
-        f_qk = 0.25 * f*
-    If `EV_R < min_ev_r` (default `+0.18R`) or rolling 8-trade pair expectancy is deeply negative
-    without a regime reset, returns `action="PASS"`, `approved=False`, `recommended_stake_usd=0.0`!
+    Calibrated Empirical Institutional Expected-Value Gate & Fractional Quarter-Kelly Position Sizing:
+        EV_R(x) = p(x) * b_emp - (1 - p(x)) * l_emp - cost_R
+        f*      = max(0, (p(x) * b_emp - (1 - p(x)) * l_emp) / b_emp)
+        f_qk    = 0.25 * f*
+    Under Quant v10 `16-bar` vertical time-barrier & runner physics, empirical loss `l_emp` averages
+    `~0.78R..0.92R` (`expected_net_loss_r`, bounded `[0.65, 1.05]`) rather than naive `-1.00R`.
     """
-    raw_p = float(meta_prob_pct) if isinstance(meta_prob_pct, (int, float)) and math.isfinite(float(meta_prob_pct)) else 50.0
+    raw_p = float(meta_prob_pct) if isinstance(meta_prob_pct, (int, float)) and math.isfinite(float(meta_prob_pct)) else 52.0
     raw_b = float(expected_net_win_r) if isinstance(expected_net_win_r, (int, float)) and math.isfinite(float(expected_net_win_r)) else 1.85
+    raw_l = float(expected_net_loss_r) if isinstance(expected_net_loss_r, (int, float)) and math.isfinite(float(expected_net_loss_r)) else 0.88
     raw_c = float(cost_r) if isinstance(cost_r, (int, float)) and math.isfinite(float(cost_r)) else 0.05
     clean_base = max(1.0, float(base_stake_usd) if isinstance(base_stake_usd, (int, float)) and math.isfinite(float(base_stake_usd)) else 25.0)
     clean_max = max(clean_base, float(max_stake_usd) if isinstance(max_stake_usd, (int, float)) and math.isfinite(float(max_stake_usd)) else clean_base * 1.5)
 
     p = _clamp(raw_p / 100.0, 0.01, 0.99)
     b = max(0.50, raw_b)
+    l_mag = _clamp(abs(raw_l), 0.65, 1.05)
     c_r = max(0.0, raw_c)
 
-    ev_r = (p * b) - ((1.0 - p) * 1.0) - c_r
-    kelly_full = max(0.0, ((p * b) - (1.0 - p)) / b)
+    ev_r = (p * b) - ((1.0 - p) * l_mag) - c_r
+    kelly_full = max(0.0, ((p * b) - ((1.0 - p) * l_mag)) / b)
     quarter_kelly = 0.25 * kelly_full
 
     deeply_negative_pair = bool(
@@ -954,8 +960,10 @@ def evaluate_ev_and_quarter_kelly(
         return {
             "approved": False,
             "action": "PASS",
+            "engine_version": "v10",
             "meta_prob": round(p, 4),
             "payoff_b": round(b, 3),
+            "loss_l": round(l_mag, 3),
             "cost_r": round(c_r, 4),
             "ev_r": round(ev_r, 4),
             "kelly_full": round(kelly_full, 4),
@@ -966,7 +974,7 @@ def evaluate_ev_and_quarter_kelly(
             "reason_tr": (
                 f"Parite son {pair_rolling_trades} işlemde negatif beklenti ({pair_rolling_expectancy_r:+.2f}R)"
                 if deeply_negative_pair
-                else f"Matematiksel Beklenti EV ({ev_r:+.2f}R) < +{min_ev_r:.2f}R kurumsal eşiği"
+                else f"Matematiksel Beklenti EV ({ev_r:+.2f}R) < {min_ev_r:+.2f}R kurumsal eşiği"
             ),
         }
 
@@ -978,8 +986,10 @@ def evaluate_ev_and_quarter_kelly(
     return {
         "approved": True,
         "action": "EXECUTE",
+        "engine_version": "v10",
         "meta_prob": round(p, 4),
         "payoff_b": round(b, 3),
+        "loss_l": round(l_mag, 3),
         "cost_r": round(c_r, 4),
         "ev_r": round(ev_r, 4),
         "kelly_full": round(kelly_full, 4),
@@ -987,7 +997,7 @@ def evaluate_ev_and_quarter_kelly(
         "kelly_mult": round(kelly_mult, 3),
         "recommended_stake_usd": stake_sized,
         "fallback_stake_usd": stake_sized,
-        "reason_tr": f"EV {ev_r:+.2f}R ≥ +{min_ev_r:.2f}R · Quarter-Kelly {kelly_mult:.2f}x",
+        "reason_tr": f"EV {ev_r:+.2f}R ≥ {min_ev_r:+.2f}R · Quarter-Kelly {kelly_mult:.2f}x",
     }
 
 
@@ -1354,16 +1364,26 @@ def evaluate_quant_v9_entry(
 
     roll_exp_r = 0.0
     roll_cnt = 0
-    emp_b = 1.85
+    emp_b = 1.90
+    emp_l = 0.86
+    opt_ev_tau = float(min_ev_r)
+    tail_prob_cut_pct = 42.0
+    filter_mode = "SURGICAL_TAIL_ONLY"
     bandit_mult = 1.0
-    ml_prob_pct = 56.0
+    ml_prob_pct = 58.0
     active_reg_legacy = "STRONG_TREND" if quant_regime == "TREND_EXPANSION" else "LOW_VOL"
 
     try:
         from app.brain.meta_learner import brain_service
 
         roll_exp_r, roll_cnt = brain_service.causal_pair_rolling_expectancy(sym, window=8)
-        emp_b = max(1.55, min(3.40, float(getattr(brain_service.meta_filter, "empirical_win_b", 1.85) or 1.85)))
+        mf_live = brain_service.meta_filter
+        emp_b = max(1.55, min(3.40, float(getattr(mf_live, "empirical_win_b", 1.90) or 1.90)))
+        emp_l = max(0.65, min(1.05, float(getattr(mf_live, "empirical_loss_l", 0.86) or 0.86)))
+        filter_mode = str(getattr(mf_live, "meta_filter_mode", "SURGICAL_TAIL_ONLY") or "SURGICAL_TAIL_ONLY")
+        tail_prob_cut_pct = float(getattr(mf_live, "tail_prob_cutoff", 0.42) or 0.42) * 100.0
+        if filter_mode == "CALIBRATED_OPTIMAL_OOS":
+            opt_ev_tau = min(float(min_ev_r), max(0.05, float(getattr(mf_live, "optimal_ev_threshold", 0.14) or 0.14)))
         arm = getattr(brain_service.bandit, "arms", {}).get(f"{sym}:{eff_style}") if hasattr(brain_service.bandit, "arms") else None
         if arm is not None:
             mean_w = float(arm.alpha) / max(float(arm.alpha + arm.beta), 1.0)
@@ -1487,17 +1507,29 @@ def evaluate_quant_v9_entry(
         except Exception:
             pass
 
+    struct_prob_pct = _clamp(51.0 + (conf_score - 55.0) * 0.62, 45.0, 84.0)
+    raw_pred_pct = struct_prob_pct
     try:
         from app.brain.meta_learner import brain_service
 
         sig_ml_hint = getattr(base_signal, "ml_win_prob", None) if base_signal is not None else None
-        pred_pct = float(brain_service.meta_filter.predict_prob(feats))
-        if sig_ml_hint is not None and len(candle_list) < 24:
-            ml_prob_pct = round(0.5 * pred_pct + 0.5 * float(sig_ml_hint), 1)
+        raw_pred_pct = float(brain_service.meta_filter.predict_prob(feats))
+        if filter_mode == "SURGICAL_TAIL_ONLY":
+            # Mandatory `Do-No-Harm` Guard: when `< 150` clean v10 samples or OOS validation < raw,
+            # prevent uncalibrated probability base-rates from starving valid Quant v10 setups!
+            if sig_ml_hint is not None and len(candle_list) < 24:
+                ml_prob_pct = round(0.55 * struct_prob_pct + 0.45 * float(sig_ml_hint), 1)
+            elif raw_pred_pct < tail_prob_cut_pct and conf_score < 66.0:
+                ml_prob_pct = round(raw_pred_pct, 1)
+            else:
+                ml_prob_pct = round(0.72 * struct_prob_pct + 0.28 * raw_pred_pct, 1)
         else:
-            ml_prob_pct = round(pred_pct, 1)
+            if sig_ml_hint is not None and len(candle_list) < 24:
+                ml_prob_pct = round(0.5 * raw_pred_pct + 0.5 * float(sig_ml_hint), 1)
+            else:
+                ml_prob_pct = round(raw_pred_pct, 1)
     except Exception:
-        ml_prob_pct = round(_clamp(48.0 + (conf_score - 55.0) * 0.65, 42.0, 82.0), 1)
+        ml_prob_pct = round(struct_prob_pct, 1)
 
     if use_calibration_rules:
         try:
@@ -1515,6 +1547,7 @@ def evaluate_quant_v9_entry(
                 return {
                     "approved": False,
                     "action": "PASS",
+                    "engine_version": "v10",
                     "symbol": sym,
                     "quant_regime": quant_regime,
                     "quant_regime_tr": quant_regime_tr,
@@ -1525,7 +1558,7 @@ def evaluate_quant_v9_entry(
                     "kelly_mult": 0.0,
                     "recommended_stake_usd": 0.0,
                     "features": feats,
-                    "skip_reason_tr": f"🧠 {sym} Beyin v9 Kalibrasyon Kalkanı: {cal_reasons[0]}",
+                    "skip_reason_tr": f"🧠 {sym} Beyin v10 Kalibrasyon Kalkanı: {cal_reasons[0]}",
                 }
         except Exception:
             pass
@@ -1534,6 +1567,7 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
+            "engine_version": "v10",
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1546,10 +1580,12 @@ def evaluate_quant_v9_entry(
             "features": feats,
             "skip_reason_tr": f"⏳ {sym} izleniyor — Konfluens %{conf_score:.0f} < %{min_confluence_score:.0f}",
         }
-    if ml_prob_pct < float(min_ml_win_prob):
+    eff_min_ml_prob = min(float(min_ml_win_prob), tail_prob_cut_pct) if filter_mode == "SURGICAL_TAIL_ONLY" else min(float(min_ml_win_prob), 48.0)
+    if ml_prob_pct < eff_min_ml_prob:
         return {
             "approved": False,
             "action": "PASS",
+            "engine_version": "v10",
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1560,12 +1596,13 @@ def evaluate_quant_v9_entry(
             "kelly_mult": 0.0,
             "recommended_stake_usd": 0.0,
             "features": feats,
-            "skip_reason_tr": f"🧠 {sym} elendi — Meta-Label Olasılık %{ml_prob_pct:.0f} < %{min_ml_win_prob:.0f}",
+            "skip_reason_tr": f"🧠 {sym} elendi — Meta-Label Kuyruk Filtresi %{ml_prob_pct:.0f} < %{eff_min_ml_prob:.0f}",
         }
     if net_rr < float(min_net_rr):
         return {
             "approved": False,
             "action": "PASS",
+            "engine_version": "v10",
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1581,6 +1618,7 @@ def evaluate_quant_v9_entry(
 
     payoff_b = 0.55 * emp_b + 0.45 * min(3.40, max(1.55, net_rr * 0.80))
     cost_r_live = roundtrip_cost_px / max(sl_dist, 1e-9)
+    eff_ev_floor = min(float(min_ev_r), 0.12) if filter_mode == "SURGICAL_TAIL_ONLY" else opt_ev_tau
     ev_gate = evaluate_ev_and_quarter_kelly(
         meta_prob_pct=ml_prob_pct,
         expected_net_win_r=payoff_b,
@@ -1589,7 +1627,8 @@ def evaluate_quant_v9_entry(
         max_stake_usd=float(max_stake_usd),
         pair_rolling_expectancy_r=roll_exp_r,
         pair_rolling_trades=roll_cnt,
-        min_ev_r=float(min_ev_r),
+        min_ev_r=eff_ev_floor,
+        expected_net_loss_r=emp_l,
     )
     ev_r_val = float(ev_gate["ev_r"])
     kelly_mult = float(ev_gate["kelly_mult"])
@@ -1597,6 +1636,7 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
+            "engine_version": "v10",
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1622,8 +1662,10 @@ def evaluate_quant_v9_entry(
         "approved": True,
         "action": "EXECUTE",
         "status": "CONFIRMED",
+        "engine_version": "v10",
+        "meta_filter_mode": filter_mode,
         "skip_reason_tr": None,
-        "expert_commentary_tr": v10_reason_tr or f"{sym} kapalı mum kurumsal onaylı {direction} kurulumu",
+        "expert_commentary_tr": v10_reason_tr or f"{sym} kapalı mum kurumsal Quant v10 onaylı {direction} kurulumu",
         "candidate_preview": cand_preview,
         "closed_bar_ts": int(sub_b[-1]["time"]) if sub_b else 0,
         "symbol": sym,

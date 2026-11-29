@@ -269,7 +269,30 @@ def evaluate_symbol_causal_blind_sync(
     half_spread_frac = max(0.00005, (spread_bps / 10000.0) * 0.5)
 
     from app.quant.alpha_v9 import compute_causal_quant_v9_arrays, evaluate_primary_alpha_v9_at
+    from app.quant.crypto_orderflow import extract_taker_buy_array, split_closed_vs_forming_candles
 
+    closed_candles, *_ = split_closed_vs_forming_candles(candles, 900)
+    if len(closed_candles) >= 45:
+        candles = closed_candles
+        n = len(candles)
+        times = np.array([int(c["time"]) for c in candles], dtype=np.int64)
+        opens = np.array([float(c["open"]) for c in candles], dtype=np.float64)
+        highs = np.array([float(c["high"]) for c in candles], dtype=np.float64)
+        lows = np.array([float(c["low"]) for c in candles], dtype=np.float64)
+        closes = np.array([float(c["close"]) for c in candles], dtype=np.float64)
+        vols = np.array([float(c.get("volume", 0.0)) for c in candles], dtype=np.float64)
+        ema9 = _causal_ema(closes, 9)
+        ema21 = _causal_ema(closes, 21)
+        ema55 = _causal_ema(closes, 55)
+        rsi14 = _causal_rsi(closes, 14)
+        adx14 = _causal_adx(highs, lows, closes, 14)
+        chop14 = _causal_chop(highs, lows, closes, 14)
+        tr_arr = _causal_true_range(highs, lows, closes)
+        atr14 = _causal_rma(tr_arr, 14)
+        st_dir, _st_line = _causal_supertrend(highs, lows, closes, _causal_rma(tr_arr, 10), 3.0)
+        vol_ema = _causal_ema(vols, 20)
+
+    taker_buy_vols = extract_taker_buy_array(candles)
     cost_arr_px = closes * fee_rate
     q9 = compute_causal_quant_v9_arrays(
         times=times,
@@ -281,6 +304,8 @@ def evaluate_symbol_causal_blind_sync(
         roundtrip_cost_px_arr=cost_arr_px,
         asset_class=spec.asset_class,
         block_dead_hours=False,
+        taker_buy_vols=taker_buy_vols,
+        tf_sec=900,
     )
 
     family_results: dict[str, dict[str, Any]] = {}
@@ -347,7 +372,22 @@ def evaluate_symbol_causal_blind_sync(
                         sig_dir = "SELL"
 
             if sig_dir is None:
-                continue
+                # Check Quant v10 SFP / Killzone Judas primary alpha even when ribbon hasn't crossed yet
+                v10_cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=float(cost_arr_px[t]))
+                if v10_cand is not None:
+                    sig_dir = str(v10_cand["direction"])
+                    is_mean_rev_entry = v10_cand["quant_regime"] == "MEAN_REVERSION_RANGE"
+                else:
+                    continue
+
+            # Quant v10 Dealing-Range (`PDH/PDL`) + Taker CVD Anti-Trap Gate
+            rng_p = float(q9["range_pct"][t]) if "range_pct" in q9 else 0.50
+            cvd_z_p = float(q9["taker_cvd_zscore"][t]) if "taker_cvd_zscore" in q9 else 0.0
+            if not is_mean_rev_entry:
+                if sig_dir == "BUY" and (cvd_z_p < -1.15 or (rng_p > 0.90 and h_t < 0.58)):
+                    continue
+                if sig_dir == "SELL" and (cvd_z_p > 1.15 or (rng_p < 0.10 and h_t < 0.58)):
+                    continue
 
             # Next-bar open fill (`t + 1`) — ZERO LOOKAHEAD + Asymmetric Triple-Barrier Physics!
             raw_open_next = float(opens[t + 1])

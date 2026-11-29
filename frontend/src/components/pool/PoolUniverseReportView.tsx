@@ -271,7 +271,7 @@ export function PoolUniverseReportView({
               🌐 80-Parite Çoklu Borsa Havuzu &amp; Kör İşlem Raporu
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-emerald-300 text-[10.5px] font-mono font-semibold">
-              Zero-Lookahead · 5&apos;li Bellek Korumalı Parti
+              Quant v10 (Orderflow + SMC + Killzone) · Zero-Lookahead · 5&apos;li Parti
             </span>
           </div>
           <p className="text-xs text-muted max-w-3xl">

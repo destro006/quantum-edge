@@ -2862,7 +2862,10 @@ export function TestSimulationWorkspaceView() {
           <span>
             Beyin:{" "}
             <strong className="text-[#38BDF8]">
-              {aiTelemetry?.version ?? `v${Math.max(9, aiTelemetry?.brain_version ?? 9)}`} (Meta-Label)
+              {aiTelemetry?.version === "v9"
+                ? "v10"
+                : aiTelemetry?.version ?? `v${Math.max(10, aiTelemetry?.brain_version ?? 10)}`}{" "}
+              (Orderflow + Meta-Label)
             </strong>
           </span>
           <span>·</span>
@@ -2875,7 +2878,12 @@ export function TestSimulationWorkspaceView() {
           </span>
           <span>·</span>
           <span>
-            Rejim Filtresi: <strong className="text-emerald-200">{aiTelemetry?.regime_filter ?? "Hurst + EV"}</strong>
+            Motor:{" "}
+            <strong className="text-emerald-200">
+              {aiTelemetry?.regime_filter && aiTelemetry.regime_filter !== "Hurst + EV"
+                ? aiTelemetry.regime_filter
+                : "SFP + CVD + Killzone"}
+            </strong>
           </span>
         </div>
 

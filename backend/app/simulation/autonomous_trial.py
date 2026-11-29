@@ -530,7 +530,7 @@ class AutonomousTrialEngine:
         so Beyin v9 can collect fresh forward outcomes and calibrate quarantined pairs!
         """
         from app.database import ring_store
-        from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+        from app.quant.alpha_v10 import EV_MIN_GATE_R, QUANT_ENGINE_VERSION, evaluate_quant_v10_entry
 
         spec = get_instrument(pair.symbol)
         opp = self._opp_cache.get(pair.symbol)
@@ -558,7 +558,7 @@ class AutonomousTrialEngine:
         book = self.sim.books["TRIAL"]
         base_stake = round(max(1.0, min(25.0, book.starting_equity * 0.20)), 2)
 
-        q9 = evaluate_quant_v9_entry(
+        q9 = evaluate_quant_v10_entry(
             spec=spec,
             live_price=live_px,
             spread_pips=float(pair.spread_pips or 0.5),
@@ -623,11 +623,12 @@ class AutonomousTrialEngine:
             "tp2": tp2_px,
             "tp3": tp3_px,
             "signal": opp.signal if opp is not None else None,
+            "engine_version": QUANT_ENGINE_VERSION,
             "qualifies": bool(q9.get("approved")),
         }
 
     def build_scan_telemetry(self) -> TrialScanTelemetry:
-        from app.quant.alpha_v9 import get_pool80_universe_telemetry
+        from app.quant.alpha_v10 import get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
         all_u = [*self.state.elite_pairs, *self.state.standby_pairs]
@@ -659,7 +660,7 @@ class AutonomousTrialEngine:
             top_score=top_sc,
             top_rr=top_rr,
             top_regime=top_reg,
-            last_action_tr=self.state.last_action_tr or "80-parite Quant v9 evreni canlı taranıyor",
+            last_action_tr=self.state.last_action_tr or "80-parite Quant v10 evreni canlı taranıyor",
             lessons_from_72h=trained_72h,
             last_scan_ts_ms=int(time.time() * 1000),
         )

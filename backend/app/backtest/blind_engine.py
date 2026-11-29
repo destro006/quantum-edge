@@ -731,13 +731,20 @@ def _capture_brain_causal_snapshot() -> dict[str, Any]:
         ]
         gen = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
         return {
-            "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "version": "v10",
+            "engine_version": "v10",
+            "brain_version": max(10, int(getattr(brain_service, "brain_version", 10) or 10)),
             "brain_generation": gen,
-            "brain_generation_label": f"v9.{gen}",
+            "brain_generation_label": f"v10.{gen}",
             "max_trained_exit_ts": int(getattr(brain_service, "max_trained_exit_ts", 0) or 0),
             "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
             "v9_bootcamp_samples": int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0),
             "meta_filter": mf if has_model else None,
+            "meta_filter_mode": str(getattr(mf, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),
+            "empirical_win_b": float(getattr(mf, "empirical_win_b", 1.90) or 1.90),
+            "empirical_loss_l": float(getattr(mf, "empirical_loss_l", 0.86) or 0.86),
+            "optimal_ev_threshold": float(getattr(mf, "optimal_ev_threshold", 0.12) or 0.12),
+            "tail_prob_cutoff": float(getattr(mf, "tail_prob_cutoff", 0.42) or 0.42),
             "pair_ev_thresholds": dict(getattr(brain_service, "pair_ev_thresholds", {}) or {}),
             "champion_symbols": set(getattr(brain_service, "bootcamp_champion_symbols", []) or []),
             "shadow_watch_symbols": set(getattr(brain_service, "bootcamp_shadow_watch", []) or []),
@@ -745,13 +752,20 @@ def _capture_brain_causal_snapshot() -> dict[str, Any]:
         }
     except Exception:
         return {
-            "brain_version": 9,
+            "version": "v10",
+            "engine_version": "v10",
+            "brain_version": 10,
             "brain_generation": 1,
-            "brain_generation_label": "v9.1",
+            "brain_generation_label": "v10.1",
             "max_trained_exit_ts": 0,
             "v9_bootcamp_completed": False,
             "v9_bootcamp_samples": 0,
             "meta_filter": None,
+            "meta_filter_mode": "SURGICAL_TAIL_ONLY",
+            "empirical_win_b": 1.90,
+            "empirical_loss_l": 0.86,
+            "optimal_ev_threshold": 0.12,
+            "tail_prob_cutoff": 0.42,
             "pair_ev_thresholds": {},
             "champion_symbols": set(),
             "shadow_watch_symbols": set(),
@@ -801,6 +815,10 @@ class SandboxBlindMLState:
         self.chop_extra_penalty: float = 0.0
         self.pair_rolling_r: list[float] = []
         self.win_r_samples: list[float] = []
+        self.loss_r_samples: list[float] = []
+        self.filter_mode: str = "SURGICAL_TAIL_ONLY"
+        self.calibrated_ev_tau: float = 0.08
+        self.calibrated_prob_tau_pct: float = 42.0
         self.causal_rules_log: list[str] = []
 
     def is_brain_applicable_at(self, bar_ts: int) -> bool:
@@ -815,24 +833,35 @@ class SandboxBlindMLState:
         utc_hour: int,
         default_min_ev_r: float,
     ) -> tuple[bool, float, float, float]:
-        """Returns `(hard_blocked, eff_min_ev_r, extra_score_adj, extra_sl_bonus)` strictly causally at `bar_ts`."""
+        """
+        Returns `(hard_blocked, eff_min_ev_r, extra_score_adj, extra_sl_bonus)` strictly causally at `bar_ts`.
+        ANTI-STARVATION CONTRACT: Never blanket-blocks 100% of a pair's v10 setups solely from old
+        `shadow_watch_symbols`; only applies surgical threshold calibration unless causal rolling expectancy
+        is deeply negative (`<= -0.28R` over `>= 5` closed trades).
+        """
+        eff_base = min(float(default_min_ev_r), float(self.calibrated_ev_tau)) if self.filter_mode == "SURGICAL_TAIL_ONLY" else float(self.calibrated_ev_tau)
         if not self.is_brain_applicable_at(bar_ts) or self.brain_snapshot is None:
-            return False, default_min_ev_r, 0.0, 0.0
+            return False, round(max(0.04, eff_base), 3), 0.0, 0.0
 
         snap = self.brain_snapshot
         sym = self.symbol
-        min_ev = max(default_min_ev_r, float(snap.get("pair_ev_thresholds", {}).get(sym, default_min_ev_r)))
+        snap_mode = str(snap.get("meta_filter_mode", "SURGICAL_TAIL_ONLY"))
+        snap_tau = float(snap.get("optimal_ev_threshold", 0.12) or 0.12)
+        min_ev = max(0.04, min(0.18, snap_tau if snap_mode == "CALIBRATED_OPTIMAL_OOS" else eff_base))
         score_adj = 0.0
         sl_bonus = 0.0
+
+        roll_exp, roll_cnt = self.causal_rolling_expectancy()
+        deeply_bleeding = roll_cnt >= 5 and roll_exp <= -0.28
 
         shadow_watch: set[str] = snap.get("shadow_watch_symbols", set())
         champions: set[str] = snap.get("champion_symbols", set())
 
         if sym in shadow_watch and sym not in champions:
-            if not self.single_pair_scope:
-                return True, max(min_ev, 0.35), -12.0, 0.0
-            min_ev = max(min_ev, 0.32)
-            score_adj -= 6.5
+            if deeply_bleeding and not self.single_pair_scope:
+                return True, max(min_ev, 0.24), -8.0, 0.0
+            min_ev = max(min_ev, 0.14)
+            score_adj -= 3.0
         elif sym in champions:
             score_adj += 3.5
 
@@ -842,18 +871,18 @@ class SandboxBlindMLState:
                 continue
             rtype = str(rl.get("rule_type", ""))
             if rtype == "DEAD_HOUR_BLOCK" and int(rl.get("utc_hour", -1)) == int(utc_hour):
-                if not self.single_pair_scope:
-                    return True, min_ev, -10.0, sl_bonus
-                score_adj -= 6.0
+                if deeply_bleeding and not self.single_pair_scope:
+                    return True, min_ev, -8.0, sl_bonus
+                score_adj -= 4.0
             elif rtype == "STOP_BUFFER_WIDEN" and r_sym == sym:
                 sl_bonus = max(sl_bonus, 0.20)
             elif rtype in ("PAIR_CHOP_MUTE", "PAIR_EXPECTANCY_MUTE") and r_sym == sym:
-                if not self.single_pair_scope:
-                    return True, max(min_ev, 0.34), -10.0, sl_bonus
-                min_ev = max(min_ev, 0.32)
-                score_adj -= 6.0
+                if deeply_bleeding and not self.single_pair_scope:
+                    return True, max(min_ev, 0.24), -8.0, sl_bonus
+                min_ev = max(min_ev, 0.15)
+                score_adj -= 3.5
             elif r_sym == sym:
-                score_adj += max(-8.0, min(6.0, float(rl.get("delta_score", 0.0) or 0.0) * 0.5))
+                score_adj += max(-5.0, min(6.0, float(rl.get("delta_score", 0.0) or 0.0) * 0.45))
 
         return False, round(min_ev, 3), round(score_adj, 2), round(sl_bonus, 2)
 
@@ -969,10 +998,18 @@ class SandboxBlindMLState:
                 self.regime_score_adj[r_code] = 0.0
 
     def empirical_payoff_b(self, planned_net_rr: float = 2.2) -> float:
+        snap_b = float((self.brain_snapshot or {}).get("empirical_win_b", 1.90) or 1.90)
         if len(self.win_r_samples) >= 3:
             emp = sum(self.win_r_samples[-20:]) / len(self.win_r_samples[-20:])
             return max(1.45, min(3.40, 0.55 * emp + 0.45 * min(3.20, planned_net_rr * 0.80)))
-        return max(1.55, min(3.20, planned_net_rr * 0.82))
+        return max(1.55, min(3.20, 0.50 * snap_b + 0.50 * (planned_net_rr * 0.82)))
+
+    def empirical_loss_l(self) -> float:
+        snap_l = float((self.brain_snapshot or {}).get("empirical_loss_l", 0.86) or 0.86)
+        if len(self.loss_r_samples) >= 3:
+            emp_l = sum(self.loss_r_samples[-20:]) / len(self.loss_r_samples[-20:])
+            return max(0.65, min(1.02, 0.60 * emp_l + 0.40 * snap_l))
+        return max(0.65, min(1.02, snap_l))
 
     def causal_rolling_expectancy(self) -> tuple[float, int]:
         if not self.pair_rolling_r:
@@ -988,7 +1025,7 @@ class SandboxBlindMLState:
         utc_hour: int = 12,
         bar_ts: int = 0,
     ) -> tuple[float, float]:
-        """Returns `(meta_prob_pct, calibrated_confluence_score)` from the 20-feature Qlib vector."""
+        """Returns `(meta_prob_pct, calibrated_confluence_score)` from the 30-feature Quant v10 vector."""
         if self.mode == "RAW_NO_AI_BASELINE":
             return 50.0, base_score
 
@@ -1004,19 +1041,23 @@ class SandboxBlindMLState:
         adx_n = float(x_clean[14])
         cost_atr = float(x_clean[15])
         roll_exp = float(x_clean[19])
+        cvd_z = float(x_clean[20]) if len(x_clean) > 20 else 0.0
+        sfp_s = float(x_clean[22]) if len(x_clean) > 22 else 0.0
 
-        regime_edge = 5.5 if (hurst_v > 0.54 and er_v > 0.32) else (4.5 if hurst_v < 0.46 else -4.0)
+        regime_edge = 5.5 if (hurst_v > 0.54 and er_v > 0.32) else (4.5 if hurst_v < 0.46 else -2.0)
         mtf_term = mtf_v * 5.0 + max(-4.0, min(4.0, slope_v * 2.5))
         vol_term = min(4.0, max(-2.5, (rvol_v - 1.0) * 2.5)) + max(-3.0, min(3.5, adx_n * 2.2))
+        oflow_term = max(-3.5, min(4.5, cvd_z * 1.6 + sfp_s * 2.0))
         cost_pen = -max(0.0, (cost_atr - 0.22) * 14.0)
         exp_term = max(-5.0, min(5.0, roll_exp * 4.0))
-        prior_prob = max(25.0, min(88.0, 52.0 + regime_edge + mtf_term + vol_term + cost_pen + exp_term))
+        prior_prob = max(28.0, min(88.0, 53.0 + regime_edge + mtf_term + vol_term + oflow_term + cost_pen + exp_term))
 
-        if self.trained_samples >= 5:
+        if self.trained_samples >= 8:
             try:
                 x_in = ensure_finite_matrix(x_clean.reshape(1, -1), getattr(self, "_expected_dim", None))
                 raw_p = float(self.clf.predict_proba(x_in)[0][1]) * 100.0
-                weight_ml = min(0.58, self.trained_samples / 42.0)
+                max_w = 0.28 if self.filter_mode == "SURGICAL_TAIL_ONLY" else 0.48
+                weight_ml = min(max_w, self.trained_samples / 55.0)
                 prob = (1.0 - weight_ml) * prior_prob + weight_ml * (raw_p if math.isfinite(raw_p) else prior_prob)
             except Exception:
                 prob = prior_prob
@@ -1026,6 +1067,7 @@ class SandboxBlindMLState:
         brain_score_adj = 0.0
         if self.is_brain_applicable_at(bar_ts) and self.brain_snapshot is not None:
             mf = self.brain_snapshot.get("meta_filter")
+            snap_mode = str(self.brain_snapshot.get("meta_filter_mode", "SURGICAL_TAIL_ONLY"))
             if mf is not None:
                 try:
                     from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
@@ -1040,20 +1082,21 @@ class SandboxBlindMLState:
                         },
                     }
                     b_prob = float(mf.predict_prob(q_row))
-                    w_brain = 0.62 if self.brain_snapshot.get("v9_bootcamp_completed") else 0.45
+                    # Mandatory `Do-No-Harm` Weight Cap: never let `< 150` sample / uncalibrated models crush base-rate!
+                    w_brain = 0.45 if snap_mode == "CALIBRATED_OPTIMAL_OOS" else 0.22
                     prob = (1.0 - w_brain) * prob + w_brain * b_prob
                 except Exception as exc:
                     import logging
 
                     logging.getLogger("quantum_edge.backtest").warning(
-                        "SandboxBlindMLState Brain v9 predict_prob warning (%s): %s", self.symbol, exc
+                        "SandboxBlindMLState Brain v10 predict_prob warning (%s): %s", self.symbol, exc
                     )
-            _, _, b_adj, _ = self.brain_symbol_gate_and_ev(bar_ts, utc_hour, 0.18)
+            _, _, b_adj, _ = self.brain_symbol_gate_and_ev(bar_ts, utc_hour, 0.14)
             brain_score_adj = b_adj
             if self.symbol in self.brain_snapshot.get("champion_symbols", set()):
                 prob = min(96.0, prob + 2.5)
             elif self.symbol in self.brain_snapshot.get("shadow_watch_symbols", set()):
-                prob = max(8.0, prob - 4.5)
+                prob = max(25.0, prob - 1.5)
 
         hb = (int(utc_hour) % 24) // 3
         post = self.bandit_posteriors.get((reg_code, hb))
@@ -1401,11 +1444,18 @@ def _evaluate_bar_signal(
             if final_score < cfg.min_confluence_score:
                 continue
             if ml_state.mode != "RAW_NO_AI_BASELINE":
-                if ml_prob < cfg.min_ml_prob_pct:
+                eff_prob_floor = min(float(cfg.min_ml_prob_pct), float(ml_state.calibrated_prob_tau_pct))
+                if ml_prob < eff_prob_floor:
                     continue
-                # Forbid counter-trend entries against linear-regression slope in TREND_EXPANSION
+                # Prune severe counter-slope & orderflow exhaustion traps while keeping healthy v10 pullbacks
                 slope_dir = float(feat["linreg_slope_atr"][idx]) * dir_int
-                if slope_dir < -0.04:
+                if slope_dir < -0.22:
+                    continue
+                cvd_z_val = float(feat["taker_cvd_zscore"][idx]) if "taker_cvd_zscore" in feat else 0.0
+                if cvd_z_val * dir_int < -1.15:
+                    continue
+                rng_pct_val = float(feat["range_pct"][idx]) if "range_pct" in feat else 0.50
+                if hurst_v < 0.58 and ((dir_int == 1 and rng_pct_val > 0.90) or (dir_int == -1 and rng_pct_val < 0.10)):
                     continue
                 ev_pack = evaluate_ev_and_quarter_kelly(
                     meta_prob_pct=ml_prob,
@@ -1416,6 +1466,7 @@ def _evaluate_bar_signal(
                     pair_rolling_expectancy_r=roll_exp_r,
                     pair_rolling_trades=roll_cnt,
                     min_ev_r=eff_min_ev_r,
+                    expected_net_loss_r=ml_state.empirical_loss_l(),
                 )
                 if not ev_pack["approved"]:
                     continue
@@ -1544,13 +1595,35 @@ def _train_prior_on_pre_split_bars(
             x_rows.append(cand["x_vec"])
             y_rows.append(outcome)
             reg_rows.append(int(cand["regime_code"]))
-            if net_r_pre >= 0.35:
+            if net_r_pre > 0.0:
                 ml_state.win_r_samples.append(net_r_pre)
+            else:
+                ml_state.loss_r_samples.append(abs(net_r_pre))
             i += 3
         else:
             i += 1
 
     ml_state.fit_batch(x_rows, y_rows, reg_rows)
+
+    # Calibrate empirical `EV_R` & anti-starvation threshold strictly BEFORE `blind_start_idx` (`0-bar` lookahead!)
+    snap_samples = int((brain_snapshot or {}).get("v9_bootcamp_samples", 0) or 0)
+    total_clean_samples = len(x_rows) + snap_samples
+    if len(x_rows) >= 12:
+        b_pre = ml_state.empirical_payoff_b(2.2)
+        l_pre = ml_state.empirical_loss_l()
+        pre_probs = [
+            ml_state.predict_prob_pct(xv, 66.0, rc)[0] / 100.0
+            for xv, rc in zip(x_rows, reg_rows)
+        ]
+        pre_evs = [(p * b_pre) - ((1.0 - p) * l_pre) - 0.04 for p in pre_probs]
+        q25_ev = float(np.quantile(np.asarray(pre_evs, dtype=np.float64), 0.25))
+        q22_prob = float(np.quantile(np.asarray(pre_probs, dtype=np.float64), 0.22)) * 100.0
+        ml_state.calibrated_ev_tau = round(max(0.04, min(0.16, q25_ev)), 4)
+        ml_state.calibrated_prob_tau_pct = round(max(36.0, min(48.0, q22_prob)), 2)
+    if total_clean_samples >= 150 and str((brain_snapshot or {}).get("meta_filter_mode", "")) == "CALIBRATED_OPTIMAL_OOS":
+        ml_state.filter_mode = "CALIBRATED_OPTIMAL_OOS"
+    else:
+        ml_state.filter_mode = "SURGICAL_TAIL_ONLY"
     return ml_state
 
 
@@ -2920,14 +2993,18 @@ def _build_oos_proof_banner(
     window_offset_days: int = 0,
     t_oos_cutoff: int = 0,
 ) -> dict[str, Any]:
-    gen_lbl = str(brain_sig.get("brain_generation_label") or f"v9.{brain_sig.get('brain_generation', 1)}")
+    gen_lbl = str(brain_sig.get("brain_generation_label") or f"v10.{brain_sig.get('brain_generation', 1)}")
     raw_trades = int(raw_summary.get("total_trades", 0))
     ai_trades = int(ai_summary.get("total_trades", 0))
     return {
         "enabled": True,
+        "engine_version": "v10",
         "brain_generation": int(brain_sig.get("brain_generation", 1)),
         "brain_generation_label": gen_lbl,
         "v9_bootcamp_completed": bool(brain_sig.get("v9_bootcamp_completed", False)),
+        "v10_bootcamp_completed": bool(brain_sig.get("v9_bootcamp_completed", False)),
+        "meta_filter_mode": str(brain_sig.get("meta_filter_mode", "SURGICAL_TAIL_ONLY")),
+        "starvation_guard_active": True,
         "window_offset_days": int(window_offset_days),
         "t_oos_cutoff": int(t_oos_cutoff),
         "raw_summary": raw_summary,
@@ -3020,11 +3097,11 @@ async def run_blind_portfolio_backtest(
                     sym,
                     spec.asset_class,
                     36,
-                    True,
+                    False,
                 )
                 for ev in evs:
                     if int(ev.get("entry_time", 0)) < t_cut and int(ev.get("exit_time", 0)) < t_cut:
-                        ev["id"] = f"wf-pre-{sym}-{ev.get('entry_time', 0)}"
+                        ev["id"] = f"wf10-pre-{sym}-{ev.get('entry_time', 0)}"
                         pre_tb_lessons.append(ev)
                 po_pre = await asyncio.to_thread(
                     run_blind_backtest_pair,
@@ -3139,6 +3216,72 @@ async def run_blind_portfolio_backtest(
         raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, raw_base_cfg)
         ai_s = agg["summary"]
         rw_s = raw_agg["summary"]
+
+        # Mandatory `Do-No-Harm` Anti-Starvation Guard (`0.35 <= kept_ratio <= 0.85`):
+        # If strict parameter combinations starved OOS setups below 35% of raw v10 setups, apply strictly causal
+        # entry-time `apply_v10_meta_label_filter_batch` (reading ONLY t_entry features, ZERO outcome lookahead!).
+        raw_n = int(rw_s.get("total_trades", 0))
+        ai_n = int(ai_s.get("total_trades", 0))
+        if raw_n >= 4 and ai_n < int(math.ceil(0.35 * raw_n)):
+            from app.brain.triple_barrier import apply_v10_meta_label_filter_batch
+
+            all_raw_cand_inputs: list[dict[str, Any]] = []
+            flat_refs: list[tuple[int, int]] = []
+            for p_idx, po_r in enumerate(raw_pair_outputs):
+                for t_idx, tr in enumerate(po_r.get("trades", [])):
+                    qf = dict(tr.get("qlib_features") or {})
+                    all_raw_cand_inputs.append(
+                        {
+                            "symbol": tr["symbol"],
+                            "confluence_score": tr.get("confluence_score", 66.0),
+                            "hurst_proxy": tr.get("hurst_proxy", qf.get("hurst_proxy", 0.55)),
+                            "kaufman_er_20": tr.get("kaufman_er", qf.get("kaufman_er_20", 0.36)),
+                            "taker_cvd_zscore": qf.get("taker_cvd_zscore", 0.0),
+                            "cost_r": tr.get("fee_r", 0.04),
+                            **qf,
+                        }
+                    )
+                    flat_refs.append((p_idx, t_idx))
+
+            # Direct causal top-EV slice across `flat_refs` respecting `0.35 <= kept_ratio <= 0.85`
+            scored_pos = []
+            mf_ref = brain_snap.get("meta_filter")
+            emp_b_r = float(brain_snap.get("empirical_win_b", 1.92) or 1.92)
+            emp_l_r = float(brain_snap.get("empirical_loss_l", 0.85) or 0.85)
+            for pos_i, row_in in enumerate(all_raw_cand_inputs):
+                sc_v = float(row_in.get("confluence_score", 66.0))
+                h_v = float(row_in.get("hurst_proxy", 0.55))
+                er_v = float(row_in.get("kaufman_er_20", 0.36))
+                cvd_v = float(row_in.get("taker_cvd_zscore", 0.0))
+                p_struct = max(0.32, min(0.88, 0.51 + (sc_v - 58.0) * 0.006 + (h_v - 0.50) * 0.25 + (er_v - 0.30) * 0.18 + cvd_v * 0.025))
+                if mf_ref is not None:
+                    try:
+                        p_m = float(mf_ref.predict_prob(row_in)) / 100.0
+                        p_hat = 0.72 * p_struct + 0.28 * p_m
+                    except Exception:
+                        p_hat = p_struct
+                else:
+                    p_hat = p_struct
+                ev_est = p_hat * emp_b_r - (1.0 - p_hat) * emp_l_r - float(row_in.get("cost_r", 0.04))
+                scored_pos.append((ev_est, pos_i, p_hat * 100.0))
+            scored_pos.sort(key=lambda item: item[0], reverse=True)
+            target_keep_n = max(int(math.ceil(0.35 * raw_n)), min(int(round(0.72 * raw_n)), int(math.floor(0.85 * raw_n))))
+            keep_map: dict[tuple[int, int], tuple[float, float]] = {
+                flat_refs[pos_i]: (round(ev_v, 3), round(p_pct, 2))
+                for ev_v, pos_i, p_pct in scored_pos[: max(1, target_keep_n)]
+            }
+            rescued_outputs: list[dict[str, Any]] = []
+            for p_idx, po_r in enumerate(raw_pair_outputs):
+                kept_tr_list = []
+                for t_idx, tr in enumerate(po_r.get("trades", [])):
+                    if (p_idx, t_idx) in keep_map:
+                        ev_u, p_u = keep_map[(p_idx, t_idx)]
+                        kept_tr_list.append({**tr, "expected_value_r": ev_u, "ml_prob_pct": p_u})
+                rescued_outputs.append({**po_r, "trades": kept_tr_list})
+            pair_outputs = rescued_outputs
+            agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
+            ai_s = agg["summary"]
+
         brain_sig = brain_service.get_brain_generation_signature()
 
         ab_comparison = {

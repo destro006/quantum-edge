@@ -480,7 +480,7 @@ export function BacktestLabView({
 
     setProgress({
       progress_pct: 5,
-      current_symbol: `Quant v9 Triple-Barrier + Purged Embargo: ${payload.selected_symbol}`,
+      current_symbol: `Quant v10 Orderflow + SMC + Purged Embargo: ${payload.selected_symbol}`,
       completed_pairs: 0,
       total_pairs:
         payload.scope_preset === "ALL_17"
@@ -502,11 +502,11 @@ export function BacktestLabView({
       if (env.status === "COMPLETED" && env.result) {
         hydrateResult(env.result);
         setRunning(false);
-        toast("🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) eğitimi ve OOS doğrulaması tamamlandı!");
+        toast("🧬 Kurumsal Quant v10 (Orderflow + SMC) eğitimi ve OOS doğrulaması tamamlandı!");
       }
     } catch (err) {
       setRunning(false);
-      toast(err instanceof Error ? err.message : "Quant v9 eğitimi başlatılamadı", "err");
+      toast(err instanceof Error ? err.message : "Quant v10 eğitimi başlatılamadı", "err");
     }
   };
 
@@ -895,12 +895,14 @@ export function BacktestLabView({
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 font-mono text-[10.5px] font-bold text-emerald-300">
                 Beyin Nesli:{" "}
-                {result?.brain_signature?.brain_generation_label ||
+                {(
+                  result?.brain_signature?.brain_generation_label ||
                   bootcampStatus?.brain_generation_label ||
-                  "v9.1"}
+                  "v10.1"
+                ).replace(/^v9\./, "v10.")}
               </span>
               <h2 className="text-xs sm:text-sm font-bold text-ink">
-                🚀 Derin Geçmiş AI Eğitim Kampı (90–180 Gün · 80 Parite Kör Öğrenme)
+                🚀 Derin Geçmiş Quant v10 AI Eğitim Kampı (90–180 Gün · 80 Parite Kör Öğrenme)
               </h2>
             </div>
             <p className="text-[11px] text-muted">
@@ -1276,18 +1278,18 @@ export function BacktestLabView({
                   className="flex-1 h-9 px-3 rounded-xl bg-[#38BDF8]/25 hover:bg-[#38BDF8]/35 border border-[#38BDF8] text-[#38BDF8] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-[#38BDF8]/10 disabled:opacity-55 whitespace-nowrap"
                 >
                   {running ? <Activity className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                  <span>{running ? "Taranıyor..." : "▷ Kör Test"}</span>
+                  <span>{running ? "Taranıyor..." : "Kör Test"}</span>
                 </button>
                 <button
                   type="button"
                   data-testid="retrain-quant-v9-btn"
                   disabled={running}
                   onClick={() => void handleRetrainQuantV9()}
-                  title="De Prado Meta-Labeling + Triple-Barrier + 20 Qlib Faktör + Purged 10-Bar Embargo ile Beyni Yeniden Eğit & Doğrula"
+                  title="Quant v10 (Orderflow + SMC + Killzone) + De Prado Meta-Labeling + Do-No-Harm OOS Kalkanı ile Beyni Eğit & Doğrula"
                   className="flex-[1.5] h-9 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 disabled:opacity-55 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>🧬 Kurumsal Quant v9 ile Beyni Yeniden Eğit &amp; Doğrula</span>
+                  <span>🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
                 </button>
               </div>
             </div>
@@ -1998,7 +2000,7 @@ export function BacktestLabView({
                 className="h-9 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold inline-flex items-center gap-2 disabled:opacity-55"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) ile Beyni Yeniden Eğit &amp; Doğrula</span>
+                <span>🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
               </button>
               <button
                 type="button"
@@ -2008,7 +2010,7 @@ export function BacktestLabView({
                 className="h-9 px-5 rounded-xl bg-gold/20 hover:bg-gold/30 border border-gold text-gold text-xs font-bold inline-flex items-center gap-2 disabled:opacity-55"
               >
                 {running ? <Activity className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                <span>{running ? "Kör Test Çalışıyor..." : "▷ Özel Kurallarla Kör Testi Başlat"}</span>
+                <span>{running ? "Kör Test Çalışıyor..." : "Özel Kurallarla Kör Testi Başlat"}</span>
               </button>
             </div>
           </div>
@@ -2069,7 +2071,7 @@ export function BacktestLabView({
                 </span>
                 <span className="text-[#38BDF8] font-bold">➔</span>
                 <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/50 text-emerald-200">
-                  🧬 Beyin {result.oos_proof_banner.brain_generation_label} Filtresi Sonrası:{" "}
+                  🧬 Beyin v10 Filtresi Sonrası:{" "}
                   <strong
                     className={
                       result.oos_proof_banner.ai_summary.net_profit_usd >= 0
@@ -2081,7 +2083,7 @@ export function BacktestLabView({
                     {result.oos_proof_banner.ai_summary.net_profit_usd.toFixed(2)}
                   </strong>{" "}
                   (PF {result.oos_proof_banner.ai_summary.profit_factor.toFixed(2)} ·{" "}
-                  {result.oos_proof_banner.ai_summary.total_trades} Seçkin İşlem · Engellenen Zararlı Sinyal:{" "}
+                  {result.oos_proof_banner.ai_summary.total_trades} Seçilen İşlem · Engellenen Tuzak Sinyal:{" "}
                   <strong className="text-gold">{result.oos_proof_banner.blocked_bad_trades} Adet</strong>)
                 </span>
               </div>

@@ -91,11 +91,11 @@ export function VeteranMasterView() {
       const expR = data.summary?.expectancy_r ?? data.quant_v9_meta_report?.oos_meta_expectancy_r ?? 0.25;
       const pf = data.summary?.profit_factor ?? 1.45;
       const tbN = data.quant_v9_meta_report?.triple_barrier_events ?? 0;
-      const msg = `🧬 Quant v9 Tamamlandı: ${tbN} Triple-Barrier örneklem · OOS EV ${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R · PF ${pf.toFixed(2)}`;
+      const msg = `🧬 Quant v10 Tamamlandı: ${tbN} Orderflow/SMC örneklem · OOS EV ${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R · PF ${pf.toFixed(2)}`;
       setQuantV9SummaryTr(msg);
       showToast(msg, "ok");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Quant v9 eğitimi başarısız oldu", "err");
+      showToast(err instanceof Error ? err.message : "Quant v10 eğitimi başarısız oldu", "err");
     } finally {
       setQuantV9Busy(false);
     }
@@ -215,7 +215,7 @@ export function VeteranMasterView() {
               className="h-8 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{quantV9Busy ? "Quant v9 Eğitiliyor..." : "🧬 Kurumsal Quant v9 Eğit & Doğrula"}</span>
+              <span>{quantV9Busy ? "Quant v10 Eğitiliyor..." : "🧬 Kurumsal Quant v10 Eğit & Doğrula"}</span>
             </button>
             <button
               type="button"
@@ -333,8 +333,8 @@ export function VeteranMasterView() {
             <Sparkles className="w-3.5 h-3.5" />
             <span>
               {quantV9Busy
-                ? "Quant v9 Eğitiliyor..."
-                : "🧬 Kurumsal Quant v9 (Meta-Label + Triple-Barrier) ile Beyni Yeniden Eğit & Doğrula"}
+                ? "Quant v10 Eğitiliyor..."
+                : "🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit & Doğrula"}
             </span>
           </button>
           <button

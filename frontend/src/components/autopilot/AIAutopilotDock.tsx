@@ -119,7 +119,7 @@ export function AIAutopilotMasterButton({
       title={
         isOn
           ? `🤖 AI Otopilot AKTİF (${openCnt}/${maxPos} açık · Günlük ${pnlStr}) — Ayarlar için tıklayın`
-          : "🤖 AI Otopilot: Kurumsal Beyin v9 (Meta-Label + EV ≥ +0.18R) ile tam otonom işlem & sağ kontrol panelini aç"
+          : "🤖 AI Otopilot: Kurumsal Beyin v10 (Orderflow + SMC + Meta-Label) ile tam otonom işlem & sağ kontrol panelini aç"
       }
       data-symbol={symbol}
       data-tf={timeframe}
@@ -240,7 +240,7 @@ export function AIAutopilotDock({
     if (res.status === "NEEDS_BROKER") {
       setNeedsBrokerBanner(res.prompt_tr || "🔌 Gerçek borsa bağlantısı gerekli.");
     } else {
-      onToast?.("🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin v9 (Meta-Label) devrede!", "ok");
+      onToast?.("🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin v10 (Orderflow + Meta-Label) devrede!", "ok");
     }
   };
 
@@ -268,7 +268,7 @@ export function AIAutopilotDock({
         className="flex-1 p-4 flex items-center justify-center text-xs text-muted gap-2"
       >
         <Activity className="w-4 h-4 animate-spin text-[#38BDF8]" />
-        <span>Kurumsal Beyin v9 Otopilot yükleniyor...</span>
+        <span>Kurumsal Beyin v10 Otopilot yükleniyor...</span>
       </div>
     );
   }
@@ -469,7 +469,7 @@ export function AIAutopilotDock({
           }`}
         >
           {isOn ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          <span>{isOn ? "⏸️ AI Otopilotu Durdur" : "🚀 AI Otopilotu Başlat (Beyin v9)"}</span>
+          <span>{isOn ? "⏸️ AI Otopilotu Durdur" : "🚀 AI Otopilotu Başlat (Beyin v10)"}</span>
         </button>
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -501,7 +501,7 @@ export function AIAutopilotDock({
       </section>
 
       {/* ================================================================= */}
-      {/* SECTION 1: ZEKÂ & BEYİN v8 SEÇİCİLİK EŞİKLERİ                     */}
+      {/* SECTION 1: ZEKÂ & BEYİN v10 SEÇİCİLİK EŞİKLERİ                    */}
       {/* ================================================================= */}
       <section className="rounded-xl bg-[#0F141C] border border-[#1E2636] overflow-hidden">
         <button
@@ -511,7 +511,7 @@ export function AIAutopilotDock({
         >
           <span className="inline-flex items-center gap-1.5">
             <Brain className="w-3.5 h-3.5 text-emerald-400" />
-            <span>1. Beyin v9 (Meta-Label) &amp; EV Eşikleri</span>
+            <span>1. Beyin v10 (Orderflow + Meta-Label) &amp; EV Eşikleri</span>
           </span>
           {openSec.intel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
@@ -522,7 +522,7 @@ export function AIAutopilotDock({
               {(
                 [
                   ["CONSERVATIVE", "🛡️ Muhafazakâr (72p)"],
-                  ["BALANCED", "⚖️ Dengeli (Beyin v9)"],
+                  ["BALANCED", "⚖️ Dengeli (Beyin v10)"],
                   ["ACTIVE", "⚡ Aktif (58p)"],
                   ["CUSTOM", "🎛️ Özel Ayar"],
                 ] as [AutopilotPreset, string][]
@@ -969,7 +969,7 @@ export function AIAutopilotDock({
         <div className="max-h-48 overflow-y-auto divide-y divide-[#151D2B] text-[10.5px]">
           {!state?.decision_feed || state.decision_feed.length === 0 ? (
             <div className="p-3 text-center text-muted">
-              Otopilot başlatıldığında Beyin v9 (Meta-Label + EV ≥ +0.18R) giriş, %30 TP1 (+0.20R kilit), 2.8x ATR Runner ve eleme kararları anlık burada akar.
+              Otopilot başlatıldığında Beyin v10 (Orderflow + SMC + Meta-Label) giriş, %30 TP1 (+0.20R kilit), 2.8x ATR Runner ve eleme kararları anlık burada akar.
             </div>
           ) : (
             state.decision_feed.map((d) => (

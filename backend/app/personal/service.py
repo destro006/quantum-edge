@@ -1259,9 +1259,44 @@ def _build_personal_ai_insight(
         if isinstance(feats_dict, dict) and feats_dict:
             raw_prob = float(brain_service.meta_filter.predict_prob(feats_dict))
             if math.isfinite(raw_prob) and 5.0 <= raw_prob <= 99.0:
-                ml_win_prob_pct = round(raw_prob, 1)
+                if getattr(brain_service.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY") == "SURGICAL_TAIL_ONLY":
+                    ml_win_prob_pct = round(0.70 * ml_win_prob_pct + 0.30 * raw_prob, 1)
+                else:
+                    ml_win_prob_pct = round(raw_prob, 1)
     except Exception as exc:
-        logger.warning("Personal AI Brain v9 Meta-Labeling inference warning (%s): %s", spec.symbol, exc)
+        logger.warning("Personal AI Brain v10 Meta-Labeling inference warning (%s): %s", spec.symbol, exc)
+
+    # Quant v10 Closed-Bar + PDH/PDL Dealing-Range & Orderflow Guard on Personal setup
+    v10_personal_veto = ""
+    if latest_setup and len(bars) >= 26:
+        try:
+            from app.quant.crypto_orderflow import (
+                compute_causal_cvd_arrays,
+                compute_causal_pdh_pdl_and_range,
+                extract_taker_buy_array,
+                split_closed_vs_forming_candles,
+            )
+
+            closed_p, *_ = split_closed_vs_forming_candles(bars, timeframe=timeframe)
+            if len(closed_p) >= 24:
+                sub_p = closed_p[-96:]
+                t_p = np.array([int(x.get("time", 0)) for x in sub_p], dtype=np.int64)
+                o_p = np.array([float(x["open"]) for x in sub_p], dtype=np.float64)
+                h_p = np.array([float(x["high"]) for x in sub_p], dtype=np.float64)
+                l_p = np.array([float(x["low"]) for x in sub_p], dtype=np.float64)
+                c_p = np.array([float(x["close"]) for x in sub_p], dtype=np.float64)
+                v_p = np.array([float(x.get("volume", 1.0) or 1.0) for x in sub_p], dtype=np.float64)
+                dr_p = compute_causal_pdh_pdl_and_range(t_p, h_p, l_p, c_p)
+                cvd_p = compute_causal_cvd_arrays(o_p, h_p, l_p, c_p, v_p, extract_taker_buy_array(sub_p))
+                rng_now = float(dr_p["range_pct"][-1])
+                cvd_now = float(cvd_p["taker_cvd_zscore"][-1])
+                s_dir = str(latest_setup["direction"])
+                if s_dir == "BUY" and (rng_now > 0.90 or cvd_now < -1.15):
+                    v10_personal_veto = "🛡️ Quant v10 Kalkanı: Üst bant (PDH/Direnç) tavanda veya negatif CVD akışı — geri çekilme bekleniyor."
+                elif s_dir == "SELL" and (rng_now < 0.10 or cvd_now > 1.15):
+                    v10_personal_veto = "🛡️ Quant v10 Kalkanı: Alt bant (PDL/Destek) dipte veya pozitif alıcı CVD akışı — tepki riski yüksek."
+        except Exception:
+            v10_personal_veto = ""
 
     is_really_delayed = bool(
         not is_market_closed
@@ -1290,6 +1325,8 @@ def _build_personal_ai_insight(
             f"Komisyon/Spread Reddi: Maliyet TP1'in %{cost_erosion_pct:.1f}'ini eritiyor "
             f"(Spread {tick.spread_pips:.1f}p, Sınır %{max_fee_pct:.0f})."
         )
+    elif v10_personal_veto:
+        veto_reason_tr = v10_personal_veto
     elif latest_setup:
         bias = "BUY" if latest_setup["direction"] == "BUY" else "SELL"
     else:

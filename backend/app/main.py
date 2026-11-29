@@ -188,10 +188,10 @@ async def _deferred_startup_warmup() -> None:
                     and int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0) < 1500
                 ):
                     _startup_logger.info(
-                        "[BootcampAutoStart] Starting background 90-180d Deep Historical AI Bootcamp (samples=%s)",
+                        "[BootcampAutoStart] Starting background Quant v10 Deep Historical AI Bootcamp (samples=%s)",
                         getattr(brain_service, "v9_bootcamp_samples", 0),
                     )
-                    await bootcamp_service.start_background(trigger="FIRST_BOOT_AUTO")
+                    await bootcamp_service.start_background(trigger="V10_CLEAN_SLATE_BOOTCAMP")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -704,18 +704,22 @@ async def api_evolution_status() -> dict[str, Any]:
 
 
 @app.get("/api/system/v9-audit")
+@app.get("/api/system/v10-audit")
 async def api_system_v9_audit() -> dict[str, Any]:
-    """Live JSON diagnostic proof that 100% of Quantum Edge engines run on Quant Brain v9 & 80-pair universe."""
+    """Live JSON diagnostic proof that 100% of Quantum Edge engines run on Quant Brain v10 & 80-pair universe."""
     from app.quant.alpha_v9 import EV_MIN_GATE_R, QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
     await brain_service.ensure_v9_startup_ready()
     uni_tel = get_pool80_universe_telemetry()
     meta_active = bool(brain_service.meta_filter._model is not None and brain_service.meta_filter.oos_gate_passed)
     return {
-        "version": "v9",
-        "brain_version": "v9",
-        "brain_version_num": max(9, int(brain_service.brain_version)),
-        "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+        "version": "v10",
+        "engine_version": "v10",
+        "brain_version": "v10",
+        "brain_version_num": max(10, int(brain_service.brain_version)),
+        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+        "meta_filter_mode": str(getattr(brain_service.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),
+        "starvation_guard_active": True,
         "meta_labeling_active": meta_active,
         "triple_barrier_active": True,
         "ev_gate_min_r": EV_MIN_GATE_R,

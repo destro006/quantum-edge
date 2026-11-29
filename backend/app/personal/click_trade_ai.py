@@ -371,11 +371,12 @@ def compute_clicked_chart_ai_levels_sync(
     )
     prefix_tr = "⚠️ Trend Tersi Seçim — " if is_counter_trend else ""
     rationale_tr = (
-        f"{prefix_tr}{struct_tr} · 20-bar salınım hedefi R:R 1:{active_plan['net_rr']} · "
+        f"{prefix_tr}{struct_tr} · Beyin v10 (Orderflow + SMC) R:R 1:{active_plan['net_rr']} · "
         f"AI Uyum %{alignment_score:.0f} (ATR {_round_px(atr_now, dec)})."
     )
 
     return {
+        "engine_version": "v10",
         "symbol": symbol,
         "decimals": dec,
         "timeframe": timeframe,

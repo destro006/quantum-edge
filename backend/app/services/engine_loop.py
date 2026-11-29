@@ -295,7 +295,7 @@ async def analyze_pair(
             allow_cold_bars_signal=True,
         )
         if signal.direction in ("BUY", "SELL") and len(closed_ltf_bars) >= 24 and not q9_check.get("approved"):
-            veto_txt = str(q9_check.get("skip_reason_tr") or "Quant v10.1 filtresi aktif")
+            veto_txt = str(q9_check.get("skip_reason_tr") or "Quant v10 Orderflow/SMC filtresi aktif")
             signal = signal.model_copy(
                 update={
                     "direction": "NEUTRAL",
@@ -305,6 +305,34 @@ async def analyze_pair(
                     "reasoning": veto_txt,
                 }
             )
+        elif q9_check.get("approved") and len(closed_ltf_bars) >= 24 and signal.direction == "NEUTRAL":
+            q_dir = str(q9_check.get("direction", "NEUTRAL")).upper()
+            if q_dir in ("BUY", "SELL"):
+                entry_q = float(q9_check.get("entry_price", tick.price))
+                half_band = max(float(q9_check.get("atr_val", entry_q * 0.001)) * 0.08, spec.pip_size)
+                signal = signal.model_copy(
+                    update={
+                        "direction": q_dir,
+                        "status": "QUALIFIED",
+                        "can_execute": True,
+                        "confidence": int(round(float(q9_check.get("confluence_score", 72.0)))),
+                        "entry_low": round(entry_q - half_band, spec.decimals),
+                        "entry_high": round(entry_q + half_band, spec.decimals),
+                        "stop_loss": float(q9_check.get("stop_loss", signal.stop_loss)),
+                        "tp1": float(q9_check.get("tp1", signal.tp1)),
+                        "tp2": float(q9_check.get("tp2", signal.tp2)),
+                        "rr_ratio": float(q9_check.get("net_rr", signal.rr_ratio)),
+                        "expected_value_r": float(q9_check.get("expected_value_r", 0.24)),
+                        "kelly_mult": float(q9_check.get("kelly_mult", 1.0)),
+                        "quant_regime": str(q9_check.get("quant_regime", signal.quant_regime)),
+                        "quant_regime_tr": str(q9_check.get("quant_regime_tr", signal.quant_regime_tr)),
+                        "hurst_proxy": float(q9_check.get("hurst_proxy", signal.hurst_proxy)),
+                        "kaufman_er": float(q9_check.get("kaufman_er", signal.kaufman_er)),
+                        "meta_prob_pct": float(q9_check.get("ml_prob_pct", signal.meta_prob_pct)),
+                        "block_reason": None,
+                        "reasoning": str(q9_check.get("expert_commentary_tr") or signal.reasoning),
+                    }
+                )
         elif q9_check.get("approved") and signal.direction in ("BUY", "SELL"):
             signal = signal.model_copy(
                 update={
@@ -339,6 +367,7 @@ async def analyze_pair(
 
         strat.engine_metrics = {
             **strat.engine_metrics,
+            "engine_version": "v10",
             "candidate_preview": cand_preview,
             "expert_commentary": exp_comm,
             "closed_bar_ts": int(closed_ltf_bars[-1]["time"]) if closed_ltf_bars else 0,

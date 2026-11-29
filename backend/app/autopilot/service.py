@@ -388,19 +388,21 @@ class AIAutopilotController:
         ]
         if not focus_syms:
             focus_syms = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT"]
-        from app.quant.alpha_v9 import get_pool80_universe_telemetry
+        from app.quant.alpha_v10 import QUANT_ENGINE_VERSION, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
         qv9 = self._last_quant_telemetry.get(scope, {})
         gen = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
         return {
-            "version": "v9",
-            "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "version": QUANT_ENGINE_VERSION,
+            "engine_version": QUANT_ENGINE_VERSION,
+            "brain_version": max(10, int(getattr(brain_service, "brain_version", 10) or 10)),
             "brain_generation": gen,
-            "brain_generation_label": f"v9.{gen}",
+            "brain_generation_label": f"v10.{gen}",
             "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
             "champion_symbols": list(getattr(brain_service, "bootcamp_champion_symbols", [])[:12]),
-            "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "regime_filter": "SFP + CVD + Killzone",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],
             "total_lessons": int(getattr(brain_service, "total_lessons", 0)),
@@ -702,7 +704,7 @@ class AIAutopilotController:
         Returns `(candidate_dict, skip_reason_tr)`.
         """
         from app.brain.meta_learner import brain_service
-        from app.quant.alpha_v9 import EV_MIN_GATE_R, evaluate_quant_v9_entry
+        from app.quant.alpha_v10 import EV_MIN_GATE_R, evaluate_quant_v10_entry
         from app.services.auto_stream import auto_stream
 
         spec = get_instrument(sym)
@@ -725,7 +727,7 @@ class AIAutopilotController:
                     best_style = st_name
 
         bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m") or []
-        q9_eval = evaluate_quant_v9_entry(
+        q9_eval = evaluate_quant_v10_entry(
             spec=spec,
             live_price=px,
             spread_pips=float(getattr(tick, "spread_pips", 0.6) or 0.6),

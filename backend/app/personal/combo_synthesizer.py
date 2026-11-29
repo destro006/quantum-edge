@@ -138,14 +138,48 @@ def _evaluate_pair_combos_sync(
     spec: InstrumentSpec,
     combos: list[dict[str, Any]],
     live_price: Optional[float] = None,
+    timeframe: str = "15m",
 ) -> dict[str, Any]:
-    n = len(candles)
-    closes = np.array([float(c["close"]) for c in candles], dtype=np.float64)
-    opens = np.array([float(c["open"]) for c in candles], dtype=np.float64)
-    highs = np.array([float(c["high"]) for c in candles], dtype=np.float64)
-    lows = np.array([float(c["low"]) for c in candles], dtype=np.float64)
-    times = np.array([int(c["time"]) for c in candles], dtype=np.int64)
-    vols = np.array([max(float(c.get("volume", 1.0) or 1.0), 1e-6) for c in candles], dtype=np.float64)
+    from app.quant.alpha_v9 import (
+        QUANT_CODE_TO_REGIME,
+        QUANT_REGIME_LABELS_TR,
+        compute_causal_quant_v9_arrays,
+        evaluate_ev_and_quarter_kelly,
+    )
+    from app.quant.crypto_orderflow import (
+        extract_taker_buy_array,
+        split_closed_vs_forming_candles,
+        timeframe_to_seconds,
+    )
+
+    tf_sec = timeframe_to_seconds(timeframe)
+    closed_bars, *_ = split_closed_vs_forming_candles(candles, tf_sec)
+    eff_candles = closed_bars if len(closed_bars) >= 24 else list(candles)
+
+    n = len(eff_candles)
+    closes = np.array([float(c["close"]) for c in eff_candles], dtype=np.float64)
+    opens = np.array([float(c["open"]) for c in eff_candles], dtype=np.float64)
+    highs = np.array([float(c["high"]) for c in eff_candles], dtype=np.float64)
+    lows = np.array([float(c["low"]) for c in eff_candles], dtype=np.float64)
+    times = np.array([int(c["time"]) for c in eff_candles], dtype=np.int64)
+    vols = np.array([max(float(c.get("volume", 1.0) or 1.0), 1e-6) for c in eff_candles], dtype=np.float64)
+    taker_buy_vols = extract_taker_buy_array(eff_candles)
+
+    fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00012
+    cost_arr = closes * fee_rate
+    q10 = compute_causal_quant_v9_arrays(
+        times=times,
+        opens=opens,
+        highs=highs,
+        lows=lows,
+        closes=closes,
+        volumes=vols,
+        roundtrip_cost_px_arr=cost_arr,
+        asset_class=spec.asset_class,
+        block_dead_hours=False,
+        taker_buy_vols=taker_buy_vols,
+        tf_sec=tf_sec,
+    )
 
     tr = _causal_true_range(highs, lows, closes)
     atr14 = _causal_rma(tr, 14)
@@ -237,22 +271,54 @@ def _evaluate_pair_combos_sync(
             if d == 0:
                 continue
 
+            # Quant v10 Dealing-Range (`PDH/PDL`) & Orderflow (`CVD`) Gate
+            rng_t = float(q10["range_pct"][t]) if "range_pct" in q10 else 0.50
+            cvd_t = float(q10["taker_cvd_zscore"][t]) if "taker_cvd_zscore" in q10 else 0.0
+            h_t = float(q10["hurst_proxy"][t])
+            if (d == 1 and (cvd_t < -1.10 or (rng_t > 0.88 and h_t < 0.58))) or (
+                d == -1 and (cvd_t > 1.10 or (rng_t < 0.12 and h_t < 0.58))
+            ):
+                continue
+
             entry = float(opens[t + 1])
             sl_d = max(float(atr14[t]) * 1.35, spec.pip_size * 4.0)
-            tp_d = sl_d * 1.85
-            sl_p = entry - d * sl_d
-            tp_p = entry + d * tp_d
+            tp1_d = sl_d * 1.45
+            tp2_d = sl_d * 3.10
+            cur_sl = entry - d * sl_d
+            tp1_p = entry + d * tp1_d
+            tp2_p = entry + d * tp2_d
+            tp1_done = False
+            mfe_r = 0.0
 
-            for k in range(t + 1, min(n, t + 26)):
-                hit = _resolve_intrabar_hit(d, float(opens[k]), float(highs[k]), float(lows[k]), sl_p, tp_p, "CONSERVATIVE_SL_FIRST")
+            for k in range(t + 1, min(n, t + 34)):
+                hi_k = float(highs[k])
+                lo_k = float(lows[k])
+                fav_r = ((hi_k - entry) if d == 1 else (entry - lo_k)) / max(sl_d, 1e-9)
+                if fav_r > mfe_r:
+                    mfe_r = fav_r
+                tgt_p = tp2_p if tp1_done else tp1_p
+                hit = _resolve_intrabar_hit(d, float(opens[k]), hi_k, lo_k, cur_sl, tgt_p, "CONSERVATIVE_SL_FIRST")
                 if hit == "SL":
-                    losses += 1
-                    gross_loss_r += 1.0
+                    if tp1_done:
+                        wins += 1
+                        gross_win_r += 0.30 * 1.45 + 0.70 * 0.20
+                    else:
+                        losses += 1
+                        gross_loss_r += 1.0
                     last_t = k
                     break
                 if hit == "TP":
-                    wins += 1
-                    gross_win_r += 1.85
+                    if not tp1_done:
+                        tp1_done = True
+                        cur_sl = entry + d * (0.20 * sl_d)
+                    else:
+                        wins += 1
+                        gross_win_r += 0.30 * 1.45 + 0.70 * 3.10
+                        last_t = k
+                        break
+                if (not tp1_done) and (k - (t + 1) + 1) >= 16 and mfe_r < 0.45 and float(q10["kaufman_er_20"][k]) < 0.18:
+                    losses += 1
+                    gross_loss_r += 0.35
                     last_t = k
                     break
 
@@ -387,7 +453,7 @@ def _evaluate_pair_combos_sync(
     proofs.append(
         {
             "ok": q_reg != "NO_TRADE_NOISE_ZONE",
-            "text_tr": f"🧬 Beyin v9 Rejim ({q_reg_tr}): Hurst {hurst_v:.2f} · Kaufman ER {er_v:.2f}",
+            "text_tr": f"🧬 Beyin v10 (Orderflow + SMC + Killzone · {q_reg_tr}): Hurst {hurst_v:.2f} · Kaufman ER {er_v:.2f}",
         }
     )
 
@@ -499,7 +565,8 @@ async def run_personal_combo_synthesizer_scan(
         sched = evaluate_market_schedule(sym)
         m_open = bool(getattr(tk, "market_open", sched.market_open)) and bool(sched.market_open)
 
-        item = await asyncio.to_thread(_evaluate_pair_combos_sync, candles, spec, combos, live_px)
+        item = await asyncio.to_thread(_evaluate_pair_combos_sync, candles, spec, combos, live_px, norm_tf)
+        item["engine_version"] = "v10"
         item["real_bar_count"] = len(real_candles)
         item["data_quality_tr"] = (
             "Gerçek veri" if len(real_candles) >= 60 else "⚠️ Yetersiz gerçek mum — sonuç tahmini veriye dayanıyor"

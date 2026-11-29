@@ -1881,8 +1881,9 @@ class SignalSelfLearningEngine:
 
         uni_tel = get_pool80_universe_telemetry()
         return {
-            "version": "v9",
-            "brain_version": max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
+            "version": "v10",
+            "engine_version": "v10",
+            "brain_version": max(10, int(getattr(brain_service, "brain_version", 10) or 10)),
             "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],

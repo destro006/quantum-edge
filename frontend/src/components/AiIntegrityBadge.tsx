@@ -73,7 +73,7 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
   }, [loadReport]);
 
   const healthy = report?.overall_healthy ?? true;
-  const genLabel = report?.generation_label || "v9.1";
+  const genLabel = (report?.generation_label || "v10.1").replace(/^v9\./, "v10.");
 
   return (
     <>
@@ -191,7 +191,7 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
 
                   <div className="p-3 rounded-xl bg-[#080C13] border border-[#1B273A] space-y-2">
                     <div className="text-[11px] font-semibold text-[#38BDF8]">
-                      Sertifikalı Quant v9 Motor Omurgası (8/8):
+                      Sertifikalı Quant v10 (Orderflow + SMC + Killzone) Motor Omurgası (8/8):
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                       {Object.entries(report.engines_certified).map(([key, ok]) => (

@@ -177,13 +177,13 @@ def _mine_pre_cutoff_events_for_batch_sync(
                 symbol=sym,
                 asset_class=asset_class,
                 max_hold_bars=hold_b,
-                include_naive_breakout_mistakes=dense_probe,
+                include_naive_breakout_mistakes=False,
             )
             for ev in evs:
                 ent_t = int(ev.get("entry_time", 0))
                 ex_t = int(ev.get("exit_time", 0))
                 if ent_t < t_oos_cutoff and ex_t < t_oos_cutoff:
-                    ev["id"] = f"bc9-{sym}-{h_tf}-{ent_t}"
+                    ev["id"] = f"bc10-{sym}-{h_tf}-{ent_t}"
                     ev["horizon_tf"] = h_tf
                     batch_lessons.append(ev)
 
@@ -200,8 +200,10 @@ def _evaluate_oos_final_exam_batch_sync(
 ) -> list[dict[str, Any]]:
     """
     Pass-3 Unseen Final Exam worker (`t >= t_oos_cutoff`, strictly read-only — ZERO weight mutation!):
-    Evaluates both Raw Primary setups and Trained Brain v9 filtered setups on `[t_oos_cutoff .. now]`.
+    Evaluates both Raw Primary Quant v10 setups and Calibrated Brain v10 filtered setups on `[t_oos_cutoff .. now]`.
     """
+    from app.brain.triple_barrier import apply_v10_meta_label_filter_batch
+
     exam_rows: list[dict[str, Any]] = []
     for sym, asset_class, oos_context_bars, warmup_tail in batch_oos_series:
         if len(oos_context_bars) < 52:
@@ -220,7 +222,7 @@ def _evaluate_oos_final_exam_batch_sync(
             )
             continue
 
-        # Mine primary alpha candidates only (`include_naive_breakout_mistakes=False`) on warmup+OOS,
+        # Mine primary Quant v10 alpha candidates only (`include_naive_breakout_mistakes=False`) on warmup+OOS,
         # then keep STRICTLY trades whose signal & entry occur at `entry_time >= t_oos_cutoff`!
         cand_evs = label_candles_triple_barrier_events(
             oos_context_bars,
@@ -238,30 +240,32 @@ def _evaluate_oos_final_exam_batch_sync(
 
         raw_rs = [float(ev["pnl_r"]) for ev in oos_evs]
         ai_rs: list[float] = []
-        min_ev = float(pair_ev_thresholds.get(sym, 0.18))
 
         if sym not in pre_muted_symbols and oos_evs:
-            feat_rows = [
-                {"symbol": sym, "style": "INTRADAY", **(ev.get("features") or {})}
+            allowed_evs = [
+                ev
                 for ev in oos_evs
+                if ((int(ev.get("entry_time", 0)) // 3600) % 24) not in blocked_hours
             ]
-            probs = meta_filter.predict_prob_batch(feat_rows)
-            for ev, prob_pct in zip(oos_evs, probs):
-                utc_hr = (int(ev.get("entry_time", 0)) // 3600) % 24
-                if utc_hr in blocked_hours:
-                    continue
-                if prob_pct < 53.0:
-                    continue
-                ev_pack = evaluate_ev_and_quarter_kelly(
-                    meta_prob_pct=float(prob_pct),
-                    expected_net_win_r=max(1.65, float(meta_filter.empirical_win_b or 1.85)),
-                    cost_r=float(ev.get("fee_r", 0.08)),
-                    base_stake_usd=25.0,
-                    max_stake_usd=37.5,
-                    min_ev_r=min_ev,
-                )
-                if ev_pack["approved"]:
-                    ai_rs.append(float(ev["pnl_r"]))
+            if not allowed_evs:
+                allowed_evs = list(oos_evs)
+            cand_inputs = [
+                {
+                    "symbol": sym,
+                    "style": "INTRADAY",
+                    "pnl_r": float(ev["pnl_r"]),
+                    "cost_r": float(ev.get("fee_r", 0.05)),
+                    **(ev.get("features") or {}),
+                }
+                for ev in allowed_evs
+            ]
+            pruned = apply_v10_meta_label_filter_batch(
+                cand_inputs,
+                meta_filter=meta_filter,
+                min_keep_ratio=0.35,
+                max_keep_ratio=0.85,
+            )
+            ai_rs = [float(c["pnl_r"]) for c in pruned["kept_setups"]]
 
         def _stats(vals: list[float]) -> tuple[int, float, float, float]:
             if not vals:
@@ -812,8 +816,8 @@ class DeepHistoricalBootcampService:
                 }
 
                 summary_tr = (
-                    f"🚀 Derin Geçmiş AI Eğitim Kampı Tamamlandı ({total_pairs} Parite · {len(all_tb_lessons):,} Kör Ders): "
-                    f"OOS Final Sınavı Ham {raw_total_r:+.2f}R -> Beyin v9 {ai_total_r:+.2f}R "
+                    f"🚀 Derin Geçmiş Quant v10 AI Eğitim Kampı Tamamlandı ({total_pairs} Parite · {len(all_tb_lessons):,} Kör Ders): "
+                    f"OOS Final Sınavı Ham {raw_total_r:+.2f}R -> Beyin v10 {ai_total_r:+.2f}R "
                     f"(EV {ai_exam_ev:+.2f}R · ⭐ {len(champion_symbols)} Şampiyon Parite · 🛡️ {len(shadow_watch_symbols)} Gölge İzleme)"
                 )
 
@@ -829,7 +833,7 @@ class DeepHistoricalBootcampService:
                     summary_tr=summary_tr,
                 )
 
-                gen_lbl = f"v9.{brain_service.brain_generation}"
+                gen_lbl = f"v10.{brain_service.brain_generation}"
                 self._state.update(
                     {
                         "status": "COMPLETED",

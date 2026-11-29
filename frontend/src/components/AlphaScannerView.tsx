@@ -490,13 +490,13 @@ export function AlphaScannerView() {
                 : "Alpha Scanner — Live Breakout & Profit Radar"}
             </h1>
             <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-elevated border border-hairline text-gold">
-              {isTr ? "Canlı Piyasa Öncelikli · Beyin v9 (Meta-Label)" : "Live-Market Priority · Brain v9 (Meta-Label)"}
+              {isTr ? "Canlı Piyasa Öncelikli · Beyin v10 (Orderflow + Meta-Label)" : "Live-Market Priority · Brain v10 (Orderflow + Meta-Label)"}
             </span>
           </div>
           <p className="text-xs text-muted mt-0.5">
             {isTr
-              ? "Açık piyasaları en üstte sıralar; her parite için gerçek Triple-Barrier WR·PF istatistiğini, Hurst/ER rejimini, EV ≥ +0.18R kapısını ve kırılım tetik fiyatını canlı hesaplar."
-              : "Prioritizes live open markets first with genuine Brain v9 Triple-Barrier WFO/PF statistics, Hurst/ER regime routing, and EV >= +0.18R qualification gates."}
+              ? "Açık piyasaları en üstte sıralar; her parite için Quant v10 (SFP + CVD + Killzone + Kapalı Mum), Hurst/ER rejimini ve kalibre edilmiş EV kapısını canlı hesaplar."
+              : "Prioritizes live open markets first with genuine Brain v10 Orderflow + SMC (SFP + CVD + Killzone), Hurst/ER regime routing, and calibrated EV qualification gates."}
           </p>
         </div>
 

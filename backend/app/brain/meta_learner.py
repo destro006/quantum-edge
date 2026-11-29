@@ -374,7 +374,13 @@ class MetaLabelingFilter:
         self.oos_meta_expectancy_r: float = 0.0
         self.oos_raw_pf: float = 1.0
         self.oos_meta_pf: float = 1.0
-        self.empirical_win_b: float = 1.85
+        self.empirical_win_b: float = 1.90
+        self.empirical_loss_l: float = 0.86
+        self.optimal_ev_threshold: float = 0.12
+        self.tail_prob_cutoff: float = 0.42
+        self.kept_ratio_oos: float = 0.65
+        self.meta_filter_mode: str = "SURGICAL_TAIL_ONLY"
+        self.starvation_guard_active: bool = True
         self.embargo_bars: int = 10
         self.oos_gate_passed: bool = False
         self.calibration: str = "NONE"
@@ -466,9 +472,17 @@ class MetaLabelingFilter:
         self.oos_meta_expectancy_r = float(res.get("oos_meta_expectancy_r", 0.0) or 0.0)
         self.oos_raw_pf = float(res.get("oos_raw_pf", 1.0) or 1.0)
         self.oos_meta_pf = float(res.get("oos_meta_pf", 1.0) or 1.0)
-        self.empirical_win_b = float(res.get("empirical_win_b", 1.85) or 1.85)
+        self.empirical_win_b = float(res.get("empirical_win_b", 1.90) or 1.90)
+        self.empirical_loss_l = float(res.get("empirical_loss_l", 0.86) or 0.86)
+        self.optimal_ev_threshold = float(res.get("optimal_ev_threshold", 0.12) or 0.12)
+        self.tail_prob_cutoff = float(res.get("tail_prob_cutoff", 0.42) or 0.42)
+        self.kept_ratio_oos = float(res.get("kept_ratio_oos", 0.68) or 0.68)
+        self.meta_filter_mode = str(res.get("meta_filter_mode", "SURGICAL_TAIL_ONLY") or "SURGICAL_TAIL_ONLY")
+        self.starvation_guard_active = bool(res.get("starvation_guard_active", True))
         self.embargo_bars = int(res.get("embargo_bars", 10) or 10)
         self.oos_gate_passed = bool(res.get("oos_gate_passed", False)) and self._model is not None
+        if not self.oos_gate_passed or self.trained_samples < 150:
+            self.meta_filter_mode = "SURGICAL_TAIL_ONLY"
         self.calibration = str(res.get("calibration", "NONE"))
         self.oos_train_samples = int(res.get("oos_train_samples", 0) or 0)
         self.oos_test_samples = int(res.get("oos_test_samples", 0) or 0)
@@ -476,6 +490,7 @@ class MetaLabelingFilter:
         if self._model is not None:
             self.last_trained_at = _now_iso()
         return {
+            "engine_version": "v10",
             "kind": self.model_kind,
             "samples": self.trained_samples,
             "feature_dim": self.feature_dim,
@@ -484,6 +499,11 @@ class MetaLabelingFilter:
             "brier_score": self.brier_score,
             "oos_raw_expectancy_r": self.oos_raw_expectancy_r,
             "oos_meta_expectancy_r": self.oos_meta_expectancy_r,
+            "empirical_win_b": self.empirical_win_b,
+            "empirical_loss_l": self.empirical_loss_l,
+            "optimal_ev_threshold": self.optimal_ev_threshold,
+            "meta_filter_mode": self.meta_filter_mode,
+            "starvation_guard_active": self.starvation_guard_active,
             "oos_gate_passed": self.oos_gate_passed,
         }
 
@@ -712,27 +732,39 @@ class QuantumMetaLearner:
             int(getattr(self.meta_filter, "trained_samples", 0) or 0),
         )
         return {
-            "brain_version": max(9, int(self.brain_version or 9)),
+            "version": "v10",
+            "engine_version": "v10",
+            "brain_version": max(10, int(self.brain_version or 10)),
             "brain_generation": gen,
-            "brain_generation_label": f"v9.{gen}",
+            "brain_generation_label": f"v10.{gen}",
             "total_lessons": int(self.total_lessons),
             "ml_samples": ml_cnt,
             "active_rules_count": len(getattr(signal_learner, "_calibration_rules", {})),
             "max_trained_exit_ts": int(self.max_trained_exit_ts),
             "v9_bootcamp_completed": bool(self.v9_bootcamp_completed),
+            "v10_bootcamp_completed": bool(self.v9_bootcamp_completed),
             "v9_bootcamp_samples": int(self.v9_bootcamp_samples),
+            "v10_bootcamp_samples": int(self.v9_bootcamp_samples),
+            "meta_filter_mode": str(getattr(self.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),
+            "starvation_guard_active": bool(getattr(self.meta_filter, "starvation_guard_active", True)),
+            "empirical_win_b": float(getattr(self.meta_filter, "empirical_win_b", 1.90)),
+            "empirical_loss_l": float(getattr(self.meta_filter, "empirical_loss_l", 0.86)),
+            "optimal_ev_threshold": float(getattr(self.meta_filter, "optimal_ev_threshold", 0.12)),
             "champions_count": len(self.bootcamp_champion_symbols),
             "shadow_watch_count": len(self.bootcamp_shadow_watch),
         }
 
     def _extra_state_payload(self) -> dict[str, Any]:
         return {
-            "version": "v9",
-            "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
+            "version": "v10",
+            "engine_version": "v10",
+            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
             "brain_generation": int(self.brain_generation),
             "max_trained_exit_ts": int(self.max_trained_exit_ts),
             "v9_bootcamp_completed": bool(self.v9_bootcamp_completed),
+            "v10_bootcamp_completed": bool(self.v9_bootcamp_completed),
             "v9_bootcamp_samples": int(self.v9_bootcamp_samples),
+            "v10_bootcamp_samples": int(self.v9_bootcamp_samples),
             "pair_ev_thresholds": dict(self.pair_ev_thresholds),
             "bootcamp_champion_symbols": list(self.bootcamp_champion_symbols),
             "bootcamp_shadow_watch": list(self.bootcamp_shadow_watch),
@@ -1177,13 +1209,13 @@ class QuantumMetaLearner:
                     symbol=sym,
                     asset_class=a_cls,
                     max_hold_bars=44,
-                    include_naive_breakout_mistakes=True,
+                    include_naive_breakout_mistakes=False,
                 )
                 tb_events.extend(evs)
 
         fit_res = (
             fit_purged_embargo_meta_labeler(tb_events, embargo_bars=DEFAULT_EMBARGO_BARS)
-            if len(tb_events) >= 40
+            if len(tb_events) >= 24
             else {"oos_gate_passed": False}
         )
         if not fit_res.get("oos_gate_passed"):
@@ -1196,7 +1228,7 @@ class QuantumMetaLearner:
                         symbol=sym,
                         asset_class=a_cls,
                         max_hold_bars=40,
-                        include_naive_breakout_mistakes=True,
+                        include_naive_breakout_mistakes=False,
                     )
                 )
             fit_res = fit_purged_embargo_meta_labeler(curr_events, embargo_bars=DEFAULT_EMBARGO_BARS)
@@ -1214,11 +1246,29 @@ class QuantumMetaLearner:
         if self.storage._pool is None and self.storage._sqlite_path != self.storage._effective_sqlite_path():
             await self.storage.init()
 
+        # One-time clean Quant v10 reset (`v10_clean_slate_v1`): purge 33,847 legacy v9 noisy probe samples & over-blocking rules
+        clean_v10 = await self.storage.purge_legacy_v9_samples_for_v10()
+        if clean_v10.get("migrated"):
+            from app.brain.signal_learner import signal_learner
+
+            signal_learner._calibration_rules.clear()
+            self.lessons_cache = await self.storage.load_lessons(limit=2000)
+            self.total_lessons = len(self.lessons_cache)
+            self.ml_training_samples_count = 0
+            self.v9_bootcamp_completed = False
+            self.v9_bootcamp_samples = 0
+            self.max_trained_exit_ts = 0
+            self.pair_ev_thresholds = {}
+            self.bootcamp_shadow_watch = []
+            self.meta_filter = MetaLabelingFilter()
+            logger.info("Executed v10_clean_slate_v1 migration: %s", clean_v10)
+
         saved = await self.storage.load_brain_state()
         if saved:
-            self.brain_version = max(int(self.brain_version or 1), int(saved.get("brain_version", 1)))
-            self.total_lessons = max(int(self.total_lessons or 0), int(saved.get("total_lessons", 0)))
-            self.brain_generation = max(int(self.brain_generation or 1), int(saved.get("brain_generation", 1) or 1))
+            self.brain_version = max(10, int(self.brain_version or 10), int(saved.get("brain_version", 10)))
+            if not clean_v10.get("migrated"):
+                self.total_lessons = max(int(self.total_lessons or 0), int(saved.get("total_lessons", 0)))
+            self.brain_generation = max(1, int(self.brain_generation or 1), int(saved.get("brain_generation", 1) or 1))
             self.max_trained_exit_ts = max(int(self.max_trained_exit_ts or 0), int(saved.get("max_trained_exit_ts", 0) or 0))
             self.v9_bootcamp_completed = bool(self.v9_bootcamp_completed or saved.get("v9_bootcamp_completed", False))
             self.v9_bootcamp_samples = max(int(self.v9_bootcamp_samples or 0), int(saved.get("v9_bootcamp_samples", 0) or 0))
@@ -1233,23 +1283,23 @@ class QuantumMetaLearner:
 
         from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
 
-        already_migrated = await self.storage.has_migration("upgrade_brain_to_v10_1_orderflow_meta")
-        needs_version_upgrade = int(self.brain_version) < 9
+        already_migrated = await self.storage.has_migration("upgrade_brain_to_v10_orderflow_smc_meta")
+        needs_version_upgrade = int(self.brain_version) < 10
         needs_meta_fit = (
             self.meta_filter._model is None
             or not self.meta_filter.oos_gate_passed
             or int(self.meta_filter.feature_dim) != len(QUANT_V9_FEATURE_NAMES)
         )
 
-        if not already_migrated or needs_version_upgrade or needs_meta_fit:
+        if not already_migrated or needs_version_upgrade or needs_meta_fit or clean_v10.get("migrated"):
             self.brain_version = max(10, int(self.brain_version))
-            self.engine_arch = "QUANT_V10_1_ORDERFLOW_META"
+            self.engine_arch = "QUANT_V10_ORDERFLOW_SMC_META"
             self.active_champion_id = f"champion-v{self.brain_version}"
 
-            if needs_meta_fit or not already_migrated:
-                fit_v9 = await asyncio.to_thread(self._fit_v9_triple_barrier_bootstrap_sync)
-                if fit_v9.get("model_bytes"):
-                    self.meta_filter.load_fitted_artifact(fit_v9)
+            if needs_meta_fit or not already_migrated or clean_v10.get("migrated"):
+                fit_v10 = await asyncio.to_thread(self._fit_v9_triple_barrier_bootstrap_sync)
+                if fit_v10.get("model_bytes"):
+                    self.meta_filter.load_fitted_artifact(fit_v10)
                     self.ml_training_samples_count = max(
                         int(getattr(self, "ml_training_samples_count", 0)),
                         int(self.meta_filter.trained_samples),
@@ -1267,27 +1317,37 @@ class QuantumMetaLearner:
             )
             if not already_migrated:
                 await self.storage.mark_migration(
-                    "upgrade_brain_to_v10_1_orderflow_meta",
+                    "upgrade_brain_to_v10_orderflow_smc_meta",
                     {
                         "brain_version": self.brain_version,
-                        "version": "v10.1",
-                        "engine_arch": "QUANT_V10_1_ORDERFLOW_META",
+                        "version": "v10",
+                        "engine_version": "v10",
+                        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
                         "meta_samples": int(self.meta_filter.trained_samples),
+                        "meta_filter_mode": self.meta_filter.meta_filter_mode,
                         "oos_gate_passed": bool(self.meta_filter.oos_gate_passed),
                     },
                 )
 
         return {
-            "version": "v9",
+            "version": "v10",
+            "engine_version": "v10",
             "brain_version": self.brain_version,
+            "meta_filter_mode": self.meta_filter.meta_filter_mode,
+            "starvation_guard_active": True,
             "meta_labeling_active": bool(self.meta_filter._model is not None and self.meta_filter.oos_gate_passed),
         }
 
+    upgrade_brain_to_v10_meta = upgrade_brain_to_v9_meta
+
     async def ensure_v9_startup_ready(self) -> None:
-        """Fast idempotent guard ensuring DB binding, `v7/v8 -> v9` upgrade, and active Meta-Labeler."""
+        """Fast idempotent guard ensuring DB binding, `v10_clean_slate_v1` migration, and active Quant v10 Meta-Labeler."""
         need_rebind = self.storage._pool is None and self.storage._sqlite_path != self.storage._effective_sqlite_path()
-        if need_rebind or int(self.brain_version) < 9 or not self.meta_filter.oos_gate_passed:
+        has_clean_v10 = await self.storage.has_migration("v10_clean_slate_v1")
+        if need_rebind or not has_clean_v10 or int(self.brain_version) < 10 or not self.meta_filter.oos_gate_passed:
             await self.upgrade_brain_to_v9_meta()
+
+    ensure_v10_startup_ready = ensure_v9_startup_ready
 
     async def close(self) -> None:
         await self.storage.close()
@@ -2219,6 +2279,8 @@ class QuantumMetaLearner:
         delta_payload = {
             "lesson_id": f"blind-evo-v{self.brain_version}",
             "symbol": "PORTFOLIO",
+            "version": "v10",
+            "engine_version": "v10",
             "ai_lesson_tr": summary_tr,
             "lessons_saved": saved_lessons,
             "rules_saved": len(calibration_rules),
@@ -2226,7 +2288,7 @@ class QuantumMetaLearner:
             "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
             "brain_version": self.brain_version,
             "brain_generation": self.brain_generation,
-            "brain_generation_label": f"v9.{self.brain_generation}",
+            "brain_generation_label": f"v10.{self.brain_generation}",
             "active_rules_count": len(signal_learner._calibration_rules),
             "brain_state": b_state,
         }
@@ -3143,7 +3205,7 @@ class QuantumMetaLearner:
         from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
-        eff_ver_num = max(9, int(self.brain_version or 9))
+        eff_ver_num = max(10, int(self.brain_version or 10))
         ml_table_cnt = int(getattr(self, "ml_training_samples_count", 0))
         eff_ml_samples = max(int(self.meta_filter.trained_samples or 0), ml_table_cnt)
         last_lesson_tr = str(getattr(self, "last_learned_lesson_tr", "") or self.last_post_mortem_tr or "")
@@ -3151,19 +3213,27 @@ class QuantumMetaLearner:
         eff_gen_num = max(1, int(getattr(self, "brain_generation", 1) or 1))
 
         return {
-            "version": "v9",
+            "version": "v10",
+            "engine_version": "v10",
             "brain_version": eff_ver_num,
             "brain_generation": eff_gen_num,
-            "brain_generation_label": f"v9.{eff_gen_num}",
+            "brain_generation_label": f"v10.{eff_gen_num}",
             "max_trained_exit_ts": int(getattr(self, "max_trained_exit_ts", 0) or 0),
             "v9_bootcamp_completed": bool(getattr(self, "v9_bootcamp_completed", False)),
+            "v10_bootcamp_completed": bool(getattr(self, "v9_bootcamp_completed", False)),
             "v9_bootcamp_samples": int(getattr(self, "v9_bootcamp_samples", 0) or 0),
+            "v10_bootcamp_samples": int(getattr(self, "v9_bootcamp_samples", 0) or 0),
+            "meta_filter_mode": str(getattr(self.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),
+            "starvation_guard_active": bool(getattr(self.meta_filter, "starvation_guard_active", True)),
+            "empirical_win_b": float(getattr(self.meta_filter, "empirical_win_b", 1.90)),
+            "empirical_loss_l": float(getattr(self.meta_filter, "empirical_loss_l", 0.86)),
+            "optimal_ev_threshold": float(getattr(self.meta_filter, "optimal_ev_threshold", 0.12)),
             "pair_ev_thresholds": dict(getattr(self, "pair_ev_thresholds", {})),
             "bootcamp_champion_symbols": list(getattr(self, "bootcamp_champion_symbols", [])),
             "bootcamp_shadow_watch": list(getattr(self, "bootcamp_shadow_watch", [])),
             "bootcamp_last_exam": dict(getattr(self, "bootcamp_last_exam", {})),
-            "engine_arch": "QUANT_V9_TRIPLE_BARRIER_META",
-            "regime_filter": "Hurst + EV",
+            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "regime_filter": "SFP + CVD + Killzone",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],
             "exit_physics": dict(QUANT_V9_EXIT_PARAMS),

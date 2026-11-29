@@ -90,10 +90,10 @@ export function PersonalStrategyScannerPanel({
               <div className="min-w-0">
                 <div className="text-sm font-bold text-emerald-300 inline-flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-gold shrink-0" />
-                  <span>🧠 Akıllı İndikatör Sentezleyici &amp; 17-Parite Strateji Tarayıcısı</span>
+                  <span>🧠 Quant v10 Akıllı İndikatör Sentezleyici &amp; 17-Parite Strateji Tarayıcısı</span>
                 </div>
                 <p className="text-[11px] text-muted mt-0.5">
-                  Seçtiğiniz indikatörler çelişmeyecek şekilde (Trend Omurgası + Giriş Tetikleyicisi + Güç Filtresi)
+                  Seçtiğiniz indikatörler Quant v10 (Kapalı Mum + PDH/PDL Bölge Kilidi + CVD + Killzone) ile çelişmeyecek şekilde
                   eşleştirildi; paritelerin üzerine gelerek hangi kombinasyonun neden seçildiğini inceleyin.
                 </p>
               </div>
