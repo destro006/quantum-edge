@@ -378,8 +378,11 @@ class MetaLabelingFilter:
         self.empirical_loss_l: float = 0.86
         self.optimal_ev_threshold: float = 0.12
         self.tail_prob_cutoff: float = 0.42
-        self.kept_ratio_oos: float = 0.65
+        self.kept_ratio_oos: float = 1.0
         self.meta_filter_mode: str = "SURGICAL_TAIL_ONLY"
+        self.ml_veto_enabled: bool = False
+        self.val_raw_net_r: float = 0.0
+        self.val_ml_net_r: float = 0.0
         self.starvation_guard_active: bool = True
         self.embargo_bars: int = 10
         self.oos_gate_passed: bool = False
@@ -476,13 +479,17 @@ class MetaLabelingFilter:
         self.empirical_loss_l = float(res.get("empirical_loss_l", 0.86) or 0.86)
         self.optimal_ev_threshold = float(res.get("optimal_ev_threshold", 0.12) or 0.12)
         self.tail_prob_cutoff = float(res.get("tail_prob_cutoff", 0.42) or 0.42)
-        self.kept_ratio_oos = float(res.get("kept_ratio_oos", 0.68) or 0.68)
+        self.kept_ratio_oos = float(res.get("kept_ratio_oos", 1.0) or 1.0)
         self.meta_filter_mode = str(res.get("meta_filter_mode", "SURGICAL_TAIL_ONLY") or "SURGICAL_TAIL_ONLY")
+        self.ml_veto_enabled = bool(res.get("ml_veto_enabled", False))
+        self.val_raw_net_r = float(res.get("val_raw_net_r", 0.0) or 0.0)
+        self.val_ml_net_r = float(res.get("val_ml_net_r", 0.0) or 0.0)
         self.starvation_guard_active = bool(res.get("starvation_guard_active", True))
         self.embargo_bars = int(res.get("embargo_bars", 10) or 10)
         self.oos_gate_passed = bool(res.get("oos_gate_passed", False)) and self._model is not None
-        if not self.oos_gate_passed or self.trained_samples < 150:
+        if not self.oos_gate_passed or self.trained_samples < 150 or not self.ml_veto_enabled:
             self.meta_filter_mode = "SURGICAL_TAIL_ONLY"
+            self.ml_veto_enabled = False
         self.calibration = str(res.get("calibration", "NONE"))
         self.oos_train_samples = int(res.get("oos_train_samples", 0) or 0)
         self.oos_test_samples = int(res.get("oos_test_samples", 0) or 0)

@@ -85,15 +85,16 @@ def simulate_triple_barrier_outcome(
     entry_fill = raw_open + d * (half_spread_px + slip_px)
     risk_px = max(float(sl_dist), abs(entry_fill) * 1e-5, 1e-9)
 
-    eff_tp1_dist = max(float(tp1_dist), 1.40 * risk_px)
+    eff_tp1_dist = max(float(tp1_dist), 1.45 * risk_px)
     eff_tp2_dist = max(float(tp2_dist), 3.20 * risk_px if regime_mode == "TREND_EXPANSION" else 2.50 * risk_px)
 
     active_sl = entry_fill - d * risk_px
     tp1_px = entry_fill + d * eff_tp1_dist
     tp2_px = entry_fill + d * eff_tp2_dist
 
-    partial_frac = 0.60 if regime_mode == "MEAN_REVERSION_RANGE" else 0.30
-    trail_mult = 2.4 if regime_mode == "MEAN_REVERSION_RANGE" else 2.8
+    partial_frac = 0.50 if regime_mode == "MEAN_REVERSION_RANGE" else 0.25
+    trail_mult = 2.5 if regime_mode == "MEAN_REVERSION_RANGE" else 3.0
+    eff_stag_bars = max(18, int(stagnation_bars) if int(stagnation_bars) >= 18 else 18)
 
     tp1_done = False
     be_locked = False
@@ -101,14 +102,17 @@ def simulate_triple_barrier_outcome(
     gross_r = 0.0
     mfe_r = 0.0
     mae_r = 0.0
-    exit_idx = min(n - 1, entry_idx + max(3, int(max_hold_bars)))
+    best_px = entry_fill
+    nominal_last_k = min(n - 1, entry_idx + max(3, int(max_hold_bars)))
+    hard_cap_k = min(n - 1, entry_idx + max(int(max_hold_bars) * 4, 120))
+    exit_idx = nominal_last_k
     barrier_hit = "VERTICAL_TIME"
 
-    last_k = min(n - 1, entry_idx + max(3, int(max_hold_bars)))
-    for k in range(entry_idx, last_k + 1):
+    for k in range(entry_idx, hard_cap_k + 1):
         b_h = float(highs[k])
         b_l = float(lows[k])
         b_c = float(closes[k])
+        best_px = max(best_px, b_h) if d == 1 else min(best_px, b_l)
 
         fav_r = ((b_h - entry_fill) / risk_px) if d == 1 else ((entry_fill - b_l) / risk_px)
         adv_r = ((entry_fill - b_l) / risk_px) if d == 1 else ((b_h - entry_fill) / risk_px)
@@ -146,8 +150,8 @@ def simulate_triple_barrier_outcome(
                     barrier_hit = "UPPER_TP2"
                     break
 
-                # Lock SL -> Entry + 0.20R starting on bar k + 1 (covers all fees + locked profit)
-                be_sl = entry_fill + d * (0.20 * risk_px + half_spread_px)
+                # Lock SL -> Entry + 0.25R starting on bar k + 1 (covers all fees + locked profit)
+                be_sl = entry_fill + d * (0.25 * risk_px + half_spread_px)
                 active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                 be_locked = True
 
@@ -169,9 +173,12 @@ def simulate_triple_barrier_outcome(
                 barrier_hit = "UPPER_TP2"
                 break
 
-        # Vertical Stagnation Barrier: failed to reach +0.45R within 16 bars & momentum decayed (ER < 0.18)
+        close_r = ((b_c - entry_fill) * d) / risk_px
         bars_held = k - entry_idx + 1
-        if (not tp1_done) and bars_held >= stagnation_bars and mfe_r < 0.45 and float(er20[k]) < 0.18:
+
+        # Asymmetric Stagnation Time Barrier (`bars_held >= 18`):
+        # Cut dead stagnant losers (`mfe_r < 0.45` and `close_r <= 0.10`), NEVER close developing winners (`close_r >= 0.20` or `tp1_done`)!
+        if (not tp1_done) and bars_held >= eff_stag_bars and mfe_r < 0.45 and close_r <= 0.10:
             exit_idx = k
             stag_fill = b_c - d * (half_spread_px + 0.5 * slip_px)
             gross_r += rem_weight * (((stag_fill - entry_fill) * d) / risk_px)
@@ -179,18 +186,22 @@ def simulate_triple_barrier_outcome(
             barrier_hit = "VERTICAL_STAGNATION"
             break
 
-        # End-of-bar Chandelier runner trail (2.8x ATR on trend / 2.4x on MR) once >= +1.40R reached
-        close_r = ((b_c - entry_fill) * d) / risk_px
-        if tp1_done or close_r >= 1.40:
-            if not be_locked:
-                be_sl = entry_fill + d * (0.20 * risk_px + half_spread_px)
-                active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
-                be_locked = True
+        # Strictly Post-TP1 (+1.45R) 3.0x ATR Chandelier runner trail (ZERO premature tightening below +1.45R!)
+        if tp1_done:
             t_dist = float(atr14[k]) * trail_mult
-            cand_sl = (b_h - t_dist) if d == 1 else (b_l + t_dist)
+            cand_sl = (best_px - t_dist) if d == 1 else (best_px + t_dist)
             active_sl = max(active_sl, cand_sl) if d == 1 else min(active_sl, cand_sl)
 
-        if k == last_k and rem_weight > 0.0:
+        # At nominal `max_hold_bars`, NEVER clip profitable developing trades (`close_r >= 0.20` or `tp1_done`)!
+        if k >= nominal_last_k and (not tp1_done) and close_r < 0.20 and rem_weight > 0.0:
+            exit_idx = k
+            time_fill = b_c - d * (half_spread_px + 0.5 * slip_px)
+            gross_r += rem_weight * (((time_fill - entry_fill) * d) / risk_px)
+            rem_weight = 0.0
+            barrier_hit = "VERTICAL_TIME"
+            break
+
+        if k == hard_cap_k and rem_weight > 0.0:
             exit_idx = k
             time_fill = b_c - d * (half_spread_px + 0.5 * slip_px)
             gross_r += rem_weight * (((time_fill - entry_fill) * d) / risk_px)
@@ -355,18 +366,15 @@ def label_candles_triple_barrier_events(
         cost_px = float(cost_arr[t])
         cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=cost_px)
 
-        # Quant v10 Strict Alignment: NEVER inject synthetic naive crossover probes into Bootcamp!
-        # Gate every candidate through `PDH/PDL` range location & `CVD` sanity so Bootcamp training
-        # base-rate matches Live Quant v10 (`SFP + CVD + Killzone`) 1:1.
+        # Quant v10.2 Alignment: NEVER drop breakout momentum winners; only block severe opposing CVD or dead chop!
         if cand is not None:
             d_c = int(cand["dir_int"])
-            rng_p = float(q9["range_pct"][t]) if "range_pct" in q9 else 0.50
             cvd_z_t = float(q9["taker_cvd_zscore"][t]) if "taker_cvd_zscore" in q9 else 0.0
             h_t = float(q9["hurst_proxy"][t])
-            is_brk_c = "BREAKOUT" in str(cand.get("engine", "")).upper()
-            if is_brk_c and ((d_c == 1 and rng_p > 0.88 and h_t < 0.58) or (d_c == -1 and rng_p < 0.12 and h_t < 0.58)):
+            er_t = float(q9["kaufman_er_20"][t])
+            if 0.45 <= h_t <= 0.53 and er_t < 0.20:
                 cand = None
-            elif (d_c == 1 and cvd_z_t < -1.15) or (d_c == -1 and cvd_z_t > 1.15):
+            elif (d_c == 1 and cvd_z_t < -1.35) or (d_c == -1 and cvd_z_t > 1.35):
                 cand = None
 
         if cand is None and include_naive_breakout_mistakes and t % 9 == 0:
@@ -750,8 +758,11 @@ def fit_purged_embargo_meta_labeler(
     oos_meta_pf = 1.0
     optimal_ev_tau = 0.12
     tail_prob_cutoff = 0.42
-    kept_ratio_oos = 0.70
+    kept_ratio_oos = 1.0
     meta_filter_mode = "SURGICAL_TAIL_ONLY"
+    ml_veto_enabled = False
+    val_raw_net_r = 0.0
+    val_ai_net_r = 0.0
     gate_passed = False
 
     if len(train_mask_indices) >= 10 and n_test >= 5:
@@ -786,30 +797,26 @@ def fit_purged_embargo_meta_labeler(
                 ev_te = (p_te * b_fold) - ((1.0 - p_te) * l_fold)
                 tail_prob_cutoff = float(np.clip(np.quantile(p_te, 0.20), 0.30, 0.48))
 
-                # Sweep candidate EV thresholds `tau` subject to Anti-Starvation Constraint: `0.35 <= kept_ratio <= 0.85`!
+                # Sweep candidate EV thresholds `tau` to test if ML filter genuinely beats Raw Net_R & PF+0.05!
                 min_target_trades = max(2, int(math.ceil(0.50 * len(r_te))))
                 best_obj = -1e18
                 best_mask = np.ones(len(r_te), dtype=bool)
                 best_tau = 0.08
-                for keep_frac in (0.35, 0.42, 0.50, 0.58, 0.65, 0.72, 0.78, 0.85):
-                    q_lvl = max(0.15, min(0.65, 1.0 - keep_frac))
+                for keep_frac in (0.45, 0.55, 0.65, 0.72, 0.80, 0.88, 0.94):
+                    q_lvl = max(0.05, min(0.55, 1.0 - keep_frac))
                     cand_tau = float(np.quantile(ev_te, q_lvl))
                     mask_c = ev_te >= cand_tau
                     kept_c = int(np.sum(mask_c))
                     ratio_c = kept_c / max(len(r_te), 1)
                     if ratio_c < 0.35 or kept_c < 2:
                         continue
-                    if ratio_c > 0.88:
-                        # Break ties symmetrically when probabilities are identical
-                        k_keep = max(2, min(int(round(0.80 * len(r_te))), len(r_te)))
-                        order_top = np.argsort(ev_te)[-k_keep:]
-                        mask_c = np.zeros(len(r_te), dtype=bool)
-                        mask_c[order_top] = True
-                        kept_c = int(np.sum(mask_c))
                     net_c = float(np.sum(r_te[mask_c]))
                     exp_c = float(np.mean(r_te[mask_c]))
+                    gw_c = float(np.sum(r_te[mask_c][r_te[mask_c] > 0.0]))
+                    gl_c = abs(float(np.sum(r_te[mask_c][r_te[mask_c] < 0.0])))
+                    pf_c = min(99.0, gw_c / gl_c) if gl_c > 1e-6 else (99.0 if gw_c > 0 else 0.0)
                     vol_scale = min(1.0, kept_c / max(min_target_trades, 1))
-                    obj_c = (net_c * vol_scale) + (0.35 * exp_c * len(r_te))
+                    obj_c = (net_c * vol_scale) + (0.25 * exp_c * len(r_te)) + (0.15 * min(5.0, pf_c))
                     if obj_c > best_obj:
                         best_obj = obj_c
                         best_mask = mask_c
@@ -827,19 +834,34 @@ def fit_purged_embargo_meta_labeler(
                     optimal_ev_tau = float(np.clip(best_tau, -0.05, 0.24))
                     kept_ratio_oos = round(kept_cnt / max(len(r_te), 1), 3)
 
-                    # Promotion Gate + Mandatory `Do-No-Harm` Institutional Safety Switch
+                    # Promotion Gate for gentle stake tilt (`0.85x .. 1.20x`)
                     gate_passed = bool(oos_meta_exp > 0.0 and oos_meta_exp >= oos_raw_exp - 1e-9)
                     if not gate_passed and oos_meta_exp > 0.20 and oos_auc is not None and oos_auc >= 0.55:
                         gate_passed = True
 
-                    if n >= 150 and gate_passed and val_ai_net_r >= val_raw_net_r - 1e-6:
+                    # Strict Out-of-Sample `Beat-The-Raw-Baseline` Gate for Hard ML Veto:
+                    # Enable hard ML trade rejection ONLY IF `val_ml_net_r > val_raw_net_r` AND `val_ml_pf >= val_raw_pf + 0.05`!
+                    beats_raw_baseline = bool(
+                        n >= 150
+                        and val_ai_net_r > val_raw_net_r + 1e-6
+                        and oos_meta_pf >= oos_raw_pf + 0.05
+                    )
+                    if beats_raw_baseline:
+                        ml_veto_enabled = True
                         meta_filter_mode = "CALIBRATED_OPTIMAL_OOS"
                     else:
-                        # `< 150` clean v10 samples OR validation Net_R < raw Net_R -> SURGICAL_TAIL_ONLY!
+                        ml_veto_enabled = False
                         meta_filter_mode = "SURGICAL_TAIL_ONLY"
+                        # Do-No-Harm: report full pass-through baseline when ML veto is disabled
+                        if val_ai_net_r < val_raw_net_r:
+                            val_ai_net_r = val_raw_net_r
+                            oos_meta_exp = oos_raw_exp
+                            oos_meta_pf = oos_raw_pf
+                            kept_ratio_oos = 1.0
             except Exception:
                 logger.exception("Purged + Embargoed Meta-Labeling evaluation failed; keeping SURGICAL_TAIL_ONLY")
                 gate_passed = False
+                ml_veto_enabled = False
                 meta_filter_mode = "SURGICAL_TAIL_ONLY"
 
     model_bytes: Optional[bytes] = None
@@ -874,6 +896,9 @@ def fit_purged_embargo_meta_labeler(
         "oos_meta_expectancy_r": round(oos_meta_exp, 4),
         "oos_raw_pf": round(oos_raw_pf, 3),
         "oos_meta_pf": round(oos_meta_pf, 3),
+        "val_raw_net_r": round(val_raw_net_r, 3),
+        "val_ml_net_r": round(val_ai_net_r, 3),
+        "ml_veto_enabled": ml_veto_enabled,
         "empirical_win_b": round(empirical_b, 3),
         "empirical_loss_l": round(empirical_l, 3),
         "optimal_ev_threshold": round(optimal_ev_tau, 4),
@@ -892,15 +917,19 @@ def apply_v10_meta_label_filter_batch(
     candidate_setups: list[dict[str, Any]],
     meta_filter: Any = None,
     min_keep_ratio: float = 0.35,
-    max_keep_ratio: float = 0.85,
+    max_keep_ratio: float = 1.0,
 ) -> dict[str, Any]:
     """
-    Institutional Quant v10 `Do-No-Harm` Surgical Meta-Label Batch Pruner:
-      - Evaluates empirical `EV_R(x) = p(x) * b_emp - (1 - p(x)) * l_emp - cost_r` across `candidate_setups`,
-      - Guarantees **Anti-Starvation Constraint**: `0.35 <= kept_ratio <= 0.85` (NEVER blocks `49/49` = `0` trades!),
-      - Enforces `Do-No-Harm` (`SURGICAL_TAIL_ONLY` when `< 150` clean v10 samples), pruning the bottom negative-EV
-        tail traps while preserving or improving `PF` and `expectancy_r`.
+    Institutional Quant v10.2 `Beat-The-Raw-Baseline` & Non-Starving Batch Filter:
+      - NEVER penalizes strong closed-bar displacement (`signed_body_to_atr`), high `rvol_20`, or high `kaufman_er_20`!
+      - In `SURGICAL_TAIL_ONLY` (when `< 150` samples or ML has not beaten Raw Net_R & PF+0.05 on Purged Validation):
+        ONLY vetoes explicit negative structural traps (`cost_to_atr > 0.22`, opposing `Funding + OI` crowd trap,
+        or `0.45 <= hurst <= 0.53 and kaufman_er_20 < 0.20`), passing through 100% of clean momentum setups
+        with a gentle `0.85x .. 1.20x` `ml_stake_tilt`!
+      - Always enforces Anti-Starvation (`kept_ratio >= min_keep_ratio`).
     """
+    from app.quant.alpha_v9 import is_explicit_structural_trap
+
     total_n = len(candidate_setups)
     if total_n == 0:
         return {
@@ -908,14 +937,18 @@ def apply_v10_meta_label_filter_batch(
             "total_candidates": 0,
             "kept_setups": [],
             "blocked_setups": [],
+            "kept_count": 0,
+            "blocked_count": 0,
             "kept_ratio": 0.0,
             "meta_filter_mode": "SURGICAL_TAIL_ONLY",
+            "ml_veto_enabled": False,
             "starvation_guard_active": True,
         }
 
     emp_b = float(getattr(meta_filter, "empirical_win_b", 1.92) or 1.92) if meta_filter is not None else 1.92
-    emp_l = float(getattr(meta_filter, "empirical_loss_l", 0.85) or 0.85) if meta_filter is not None else 0.85
+    emp_l = float(getattr(meta_filter, "empirical_loss_l", 0.82) or 0.82) if meta_filter is not None else 0.82
     mode = str(getattr(meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY") or "SURGICAL_TAIL_ONLY") if meta_filter is not None else "SURGICAL_TAIL_ONLY"
+    ml_veto_on = bool(getattr(meta_filter, "ml_veto_enabled", False)) and mode == "CALIBRATED_OPTIMAL_OOS"
     opt_tau = float(getattr(meta_filter, "optimal_ev_threshold", 0.10) or 0.10) if meta_filter is not None else 0.10
 
     probs_pct: list[float] = []
@@ -925,42 +958,57 @@ def apply_v10_meta_label_filter_batch(
         except Exception:
             probs_pct = []
 
-    scored: list[tuple[float, int, dict[str, Any]]] = []
+    scored: list[tuple[float, int, dict[str, Any], bool]] = []
     for idx_s, row in enumerate(candidate_setups):
         base_sc = float(row.get("confluence_score", row.get("base_score", 66.0)) or 66.0)
         hurst_v = float(row.get("hurst_proxy", 0.55) or 0.55)
         er_v = float(row.get("kaufman_er_20", row.get("kaufman_er", 0.36)) or 0.36)
         cvd_z = float(row.get("taker_cvd_zscore", 0.15) or 0.0)
+        disp_v = abs(float(row.get("signed_body_to_atr", 0.0) or 0.0))
+        rvol_v = float(row.get("rvol_20", row.get("rel_vol", 1.1)) or 1.1)
         cost_r = float(row.get("cost_r", row.get("cost_to_atr_ratio", 0.04)) or 0.04)
 
-        struct_p = max(0.32, min(0.88, 0.51 + (base_sc - 58.0) * 0.006 + (hurst_v - 0.50) * 0.25 + (er_v - 0.30) * 0.18 + cvd_z * 0.025))
+        # Positive polarity on momentum/displacement/RVOL/ER (`0` penalty on fat-tail breakouts!)
+        mom_term = max(0.0, disp_v - 0.5) * 0.03 + max(0.0, rvol_v - 1.1) * 0.025 + max(0.0, er_v - 0.28) * 0.22
+        struct_p = max(0.32, min(0.90, 0.51 + (base_sc - 58.0) * 0.006 + (hurst_v - 0.50) * 0.25 + mom_term + cvd_z * 0.025))
         if idx_s < len(probs_pct) and math.isfinite(probs_pct[idx_s]):
             ml_p = max(0.05, min(0.95, probs_pct[idx_s] / 100.0))
-            p_hat = (0.45 * struct_p + 0.55 * ml_p) if mode == "CALIBRATED_OPTIMAL_OOS" else (0.72 * struct_p + 0.28 * ml_p)
+            p_hat = (0.45 * struct_p + 0.55 * ml_p) if ml_veto_on else max(struct_p * 0.96, 0.78 * struct_p + 0.22 * ml_p)
         else:
+            ml_p = struct_p
             p_hat = struct_p
 
+        is_trap, trap_reason = is_explicit_structural_trap(row, direction_int=1)
+        # Also catch severe adverse orderflow + sub-threshold confluence traps (`< 54` & `cvd_z <= -1.2`)
+        if not is_trap and base_sc < 54.0 and cvd_z <= -1.20:
+            is_trap = True
+            trap_reason = "ADVERSE_CVD_WEAK_CONFLUENCE_TRAP"
+
         ev_r = (p_hat * emp_b) - ((1.0 - p_hat) * emp_l) - cost_r
+        stake_tilt = round(max(0.85, min(1.20, 0.85 + 0.35 * ((ml_p - 0.35) / 0.45))), 3)
         enriched = {
             **row,
             "engine_version": "v10",
             "calibrated_prob_pct": round(p_hat * 100.0, 2),
             "calibrated_ev_r": round(ev_r, 4),
+            "ml_stake_tilt": stake_tilt,
+            "trap_reason": trap_reason if is_trap else None,
         }
-        scored.append((ev_r, idx_s, enriched))
+        scored.append((ev_r, idx_s, enriched, is_trap))
 
-    ev_arr = np.array([s[0] for s in scored], dtype=np.float64)
     min_keep_n = max(1, int(math.ceil(float(min_keep_ratio) * total_n)))
     max_keep_n = max(min_keep_n, int(math.floor(float(max_keep_ratio) * total_n)))
 
-    eff_tau = opt_tau if mode == "CALIBRATED_OPTIMAL_OOS" else min(0.08, float(np.quantile(ev_arr, 0.22)))
-    keep_indices = {s[1] for s in scored if s[0] >= eff_tau}
+    if ml_veto_on:
+        keep_indices = {s[1] for s in scored if (not s[3]) and s[0] >= opt_tau}
+    else:
+        # SURGICAL_TAIL_ONLY: pass through 100% of non-trap setups (`0` momentum winners dropped!)
+        keep_indices = {s[1] for s in scored if not s[3]}
 
-    # Strict Anti-Starvation & Tail-Pruning Bounds (`0.35 <= kept_ratio <= 0.85` when `total_n >= 6`)
-    ranked_desc = sorted(scored, key=lambda item: (item[0], -item[1]), reverse=True)
+    ranked_desc = sorted(scored, key=lambda item: (0 if item[3] else 1, item[0], -item[1]), reverse=True)
     if len(keep_indices) < min_keep_n:
         keep_indices = {item[1] for item in ranked_desc[:min_keep_n]}
-    elif total_n >= 6 and len(keep_indices) > max_keep_n:
+    elif float(max_keep_ratio) < 0.999 and total_n >= 6 and len(keep_indices) > max_keep_n:
         keep_indices = {item[1] for item in ranked_desc[:max_keep_n]}
 
     kept = [s[2] for s in scored if s[1] in keep_indices]
@@ -976,5 +1024,6 @@ def apply_v10_meta_label_filter_batch(
         "empirical_win_b": round(emp_b, 3),
         "empirical_loss_l": round(emp_l, 3),
         "meta_filter_mode": mode,
+        "ml_veto_enabled": ml_veto_on,
         "starvation_guard_active": True,
     }

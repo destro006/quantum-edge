@@ -48,19 +48,129 @@ QUANT_ENGINE_VERSION: str = "v10"
 
 QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
     "engine_version": "v10",
-    "tp1_trigger_r": 1.4,
-    "tp1_partial_pct": 30,
-    "mr_tp1_partial_pct": 60,
-    "be_lock_r": 0.2,
-    "runner_pct": 70,
-    "atr_trail_mult": 2.8,
-    "mr_atr_trail_mult": 2.4,
-    "stagnation_bars": 16,
+    "tp1_trigger_r": 1.45,
+    "tp1_partial_pct": 25,
+    "mr_tp1_partial_pct": 50,
+    "be_lock_r": 0.25,
+    "runner_pct": 75,
+    "atr_trail_mult": 3.0,
+    "mr_atr_trail_mult": 2.5,
+    "tp2_rr": 3.2,
+    "stagnation_bars": 18,
     "stagnation_mfe_max_r": 0.45,
-    "stagnation_er_max": 0.18,
+    "stagnation_cur_r_max": 0.10,
+    "stagnation_er_max": 0.22,
     "ev_min_r": EV_MIN_GATE_R,
 }
 QUANT_V10_EXIT_PARAMS = QUANT_V9_EXIT_PARAMS
+
+
+def get_correlation_cluster(symbol: str) -> str:
+    """
+    Maps any instrument in the 17-core or 80-pair universe to one of 4 institutional
+    correlation clusters (`max_per_cluster = 1`):
+      - `CRYPTO_MAJOR_ALT`
+      - `METALS`
+      - `FX_USD`
+      - `INDICES_TECH`
+    """
+    sym_u = str(symbol or "").strip().upper()
+    if "/" in sym_u or sym_u.endswith("USDT") or sym_u.endswith("USDC") or sym_u in ("BTCUSD", "ETHUSD", "SOLUSD"):
+        return "CRYPTO_MAJOR_ALT"
+    if sym_u in ("XAUUSD", "XAGUSD", "WTIUSD", "BRENTUSD", "XPTUSD", "XPDUSD", "COPPER"):
+        return "METALS"
+    if sym_u in ("NAS100", "US30", "SPX500", "US500", "GER40", "DE40", "UK100", "JPN225", "HK50", "AUS200") or any(
+        sym_u == tk for tk in ("AAPL", "NVDA", "MSFT", "TSLA", "AMZN", "META", "GOOGL")
+    ):
+        return "INDICES_TECH"
+    try:
+        from app.market.instruments import get_instrument
+
+        spec = get_instrument(sym_u)
+        if spec.asset_class == "CRYPTO":
+            return "CRYPTO_MAJOR_ALT"
+        if spec.asset_class == "COMMODITIES":
+            return "METALS"
+        if spec.asset_class == "INDICES":
+            return "INDICES_TECH"
+    except Exception:
+        pass
+    return "FX_USD"
+
+
+def is_explicit_structural_trap(row: dict[str, Any], direction_int: int = 1) -> tuple[bool, str]:
+    """
+    `SURGICAL_TAIL_ONLY` Explicit Negative Structural Trap Detector (Quant v10.2):
+    NEVER penalizes high displacement (`signed_body_to_atr`), high `rvol_20`, or high `kaufman_er_20`!
+    ONLY vetoes:
+      (a) `cost_to_atr_ratio > 0.22` (fee trap),
+      (b) Crowded opposing perpetual `Funding + OI` trap, or
+      (c) `0.45 <= hurst <= 0.53` AND `kaufman_er_20 < 0.20` (pure dead chop).
+    """
+    cost_atr = float(row.get("cost_to_atr_ratio", row.get("cost_r", 0.04)) or 0.04)
+    if math.isfinite(cost_atr) and cost_atr > 0.22:
+        return True, "COST_TO_ATR_FEE_TRAP"
+
+    fund_z = row.get("funding_crowding_z")
+    oi_d = row.get("oi_delta_pct")
+    if fund_z is not None and oi_d is not None:
+        try:
+            fz = float(fund_z)
+            oid = float(oi_d)
+            # In feature vectors `funding_crowding_z` is already direction-signed (`> +1.8` = crowded same-side longs/shorts about to be squeezed!)
+            if math.isfinite(fz) and math.isfinite(oid) and fz * float(direction_int) > 1.80 and oid > 1.50:
+                return True, "CROWDED_FUNDING_OI_TRAP"
+        except (TypeError, ValueError):
+            pass
+
+    h_raw = row.get("hurst_proxy", 0.55)
+    er_raw = row.get("kaufman_er_20", row.get("kaufman_er", 0.35))
+    h_val = float(h_raw) if (h_raw is not None and math.isfinite(float(h_raw))) else 0.55
+    er_val = float(er_raw) if (er_raw is not None and math.isfinite(float(er_raw))) else 0.35
+    if 0.45 <= h_val <= 0.53 and er_val < 0.20:
+        return True, "PURE_DEAD_CHOP_TRAP"
+
+    return False, ""
+
+
+def compute_stop_distance_risk_sizing_usd(
+    equity_usd: float,
+    entry_price: float,
+    sl_dist: float,
+    risk_pct: float = 1.0,
+    ml_tilt_mult: float = 1.0,
+    max_leverage: float = 3.0,
+    asset_class: str = "CRYPTO",
+) -> dict[str, float]:
+    """
+    True Stop-Distance Risk Normalization (`1R = equity_usd * (risk_pct / 100.0)` = `$1.00` on `$100` equity):
+    Computes exact `risk_usd`, `notional_usd`, and `margin_stake_usd` capped safely by `max_leverage`.
+    """
+    eq = max(1.0, float(equity_usd))
+    ep = max(float(entry_price), 1e-9)
+    sd = max(float(sl_dist), ep * 1e-5, 1e-9)
+    rel_stop = sd / ep
+    tilt = max(0.85, min(1.20, float(ml_tilt_mult) if math.isfinite(float(ml_tilt_mult)) else 1.0))
+    eff_risk_frac = max(0.001, min(0.05, float(risk_pct) / 100.0))
+    target_risk_usd = eq * eff_risk_frac * tilt
+
+    cfd_scale = 1.0
+    if asset_class == "FOREX":
+        cfd_scale = 8.0
+    elif asset_class in ("COMMODITIES", "INDICES"):
+        cfd_scale = 4.0
+
+    max_notional = eq * max(1.0, float(max_leverage)) * cfd_scale
+    req_notional = target_risk_usd / max(rel_stop, 1e-6)
+    capped_notional = min(req_notional, max_notional)
+    actual_risk_usd = max(0.15, min(capped_notional * rel_stop, eq * 0.015))
+    margin_stake_usd = max(1.0, min(eq * 0.95, capped_notional / max(1.0, float(max_leverage) * cfd_scale)))
+    return {
+        "risk_usd": round(actual_risk_usd, 4),
+        "notional_usd": round(capped_notional, 2),
+        "margin_stake_usd": round(margin_stake_usd, 2),
+        "tilt_mult": round(tilt, 3),
+    }
 
 NAN_SAFE_DERIVATIVE_FEATURES: tuple[str, ...] = (
     "oi_delta_pct",
@@ -1507,22 +1617,26 @@ def evaluate_quant_v9_entry(
         except Exception:
             pass
 
-    struct_prob_pct = _clamp(51.0 + (conf_score - 55.0) * 0.62, 45.0, 84.0)
+    # Positive feature polarity boost: NEVER penalize strong displacement, high RVOL, or high ER!
+    disp_v = abs(float(feats.get("signed_body_to_atr", 0.0) or 0.0))
+    rvol_f = float(feats.get("rvol_20", 1.0) or 1.0)
+    mom_boost = max(0.0, min(6.0, max(0.0, disp_v - 0.6) * 2.2 + max(0.0, rvol_f - 1.2) * 2.0 + max(0.0, er_live - 0.32) * 8.0))
+    struct_prob_pct = _clamp(52.0 + (conf_score - 55.0) * 0.62 + mom_boost, 46.0, 86.0)
     raw_pred_pct = struct_prob_pct
+    ml_veto_enabled = False
     try:
         from app.brain.meta_learner import brain_service
 
+        ml_veto_enabled = bool(getattr(brain_service.meta_filter, "ml_veto_enabled", False)) and filter_mode == "CALIBRATED_OPTIMAL_OOS"
         sig_ml_hint = getattr(base_signal, "ml_win_prob", None) if base_signal is not None else None
         raw_pred_pct = float(brain_service.meta_filter.predict_prob(feats))
-        if filter_mode == "SURGICAL_TAIL_ONLY":
-            # Mandatory `Do-No-Harm` Guard: when `< 150` clean v10 samples or OOS validation < raw,
-            # prevent uncalibrated probability base-rates from starving valid Quant v10 setups!
+        if not ml_veto_enabled:
+            # Beat-The-Raw-Baseline Guard: until ML strictly beats Raw Net_R & PF+0.05 on Purged Validation,
+            # NEVER let uncalibrated probabilities drop valid Quant v10 momentum winners!
             if sig_ml_hint is not None and len(candle_list) < 24:
-                ml_prob_pct = round(0.55 * struct_prob_pct + 0.45 * float(sig_ml_hint), 1)
-            elif raw_pred_pct < tail_prob_cut_pct and conf_score < 66.0:
-                ml_prob_pct = round(raw_pred_pct, 1)
+                ml_prob_pct = round(0.65 * struct_prob_pct + 0.35 * float(sig_ml_hint), 1)
             else:
-                ml_prob_pct = round(0.72 * struct_prob_pct + 0.28 * raw_pred_pct, 1)
+                ml_prob_pct = round(max(struct_prob_pct, 0.78 * struct_prob_pct + 0.22 * raw_pred_pct), 1)
         else:
             if sig_ml_hint is not None and len(candle_list) < 24:
                 ml_prob_pct = round(0.5 * raw_pred_pct + 0.5 * float(sig_ml_hint), 1)
@@ -1530,6 +1644,50 @@ def evaluate_quant_v9_entry(
                 ml_prob_pct = round(raw_pred_pct, 1)
     except Exception:
         ml_prob_pct = round(struct_prob_pct, 1)
+
+    # Explicit Structural Trap Veto in `SURGICAL_TAIL_ONLY` (cost/ATR > 0.22, opposing Funding+OI crowd trap, or dead chop)
+    if len(candle_list) >= 24:
+        is_trap, trap_code = is_explicit_structural_trap(feats, direction_int=1)
+        if is_trap:
+            return {
+                "approved": False,
+                "action": "PASS",
+                "engine_version": "v10",
+                "symbol": sym,
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": ml_prob_pct,
+                "expected_value_r": -0.10,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "features": feats,
+                "skip_reason_tr": f"🛡️ {sym} elendi — Yapısal Tuzak Kalkanı ({trap_code})",
+            }
+
+        # Pre-Entry Pair Trend/Sweep Readiness Gate
+        adx_live = float(q9_arr["adx14"][-1]) if q9_arr is not None and "adx14" in q9_arr else 22.0
+        sfp_live = abs(float(feats.get("sfp_sweep_strength", 0.0) or 0.0)) > 0.15 or quant_regime == "MEAN_REVERSION_RANGE"
+        trend_ready = (er_live >= 0.26) or (adx_live >= 20.0)
+        sweep_ready = sfp_live and (rvol_f >= 1.35) and (net_rr >= 1.85)
+        if not (trend_ready or sweep_ready):
+            return {
+                "approved": False,
+                "action": "PASS",
+                "engine_version": "v10",
+                "symbol": sym,
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": ml_prob_pct,
+                "expected_value_r": -0.05,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "features": feats,
+                "skip_reason_tr": f"⏳ {sym} izleniyor — Trend/Sweep hazırlığı yetersiz (ER {er_live:.2f} · ADX {adx_live:.1f})",
+            }
 
     if use_calibration_rules:
         try:
@@ -1580,24 +1738,25 @@ def evaluate_quant_v9_entry(
             "features": feats,
             "skip_reason_tr": f"⏳ {sym} izleniyor — Konfluens %{conf_score:.0f} < %{min_confluence_score:.0f}",
         }
-    eff_min_ml_prob = min(float(min_ml_win_prob), tail_prob_cut_pct) if filter_mode == "SURGICAL_TAIL_ONLY" else min(float(min_ml_win_prob), 48.0)
-    if ml_prob_pct < eff_min_ml_prob:
-        return {
-            "approved": False,
-            "action": "PASS",
-            "engine_version": "v10",
-            "symbol": sym,
-            "quant_regime": quant_regime,
-            "quant_regime_tr": quant_regime_tr,
-            "hurst_proxy": round(hurst_live, 3),
-            "kaufman_er": round(er_live, 3),
-            "ml_prob_pct": ml_prob_pct,
-            "expected_value_r": 0.0,
-            "kelly_mult": 0.0,
-            "recommended_stake_usd": 0.0,
-            "features": feats,
-            "skip_reason_tr": f"🧠 {sym} elendi — Meta-Label Kuyruk Filtresi %{ml_prob_pct:.0f} < %{eff_min_ml_prob:.0f}",
-        }
+    if ml_veto_enabled:
+        eff_min_ml_prob = min(float(min_ml_win_prob), 48.0)
+        if ml_prob_pct < eff_min_ml_prob:
+            return {
+                "approved": False,
+                "action": "PASS",
+                "engine_version": "v10",
+                "symbol": sym,
+                "quant_regime": quant_regime,
+                "quant_regime_tr": quant_regime_tr,
+                "hurst_proxy": round(hurst_live, 3),
+                "kaufman_er": round(er_live, 3),
+                "ml_prob_pct": ml_prob_pct,
+                "expected_value_r": 0.0,
+                "kelly_mult": 0.0,
+                "recommended_stake_usd": 0.0,
+                "features": feats,
+                "skip_reason_tr": f"🧠 {sym} elendi — Doğrulanmış Meta-Label Filtresi %{ml_prob_pct:.0f} < %{eff_min_ml_prob:.0f}",
+            }
     if net_rr < float(min_net_rr):
         return {
             "approved": False,
@@ -1616,9 +1775,9 @@ def evaluate_quant_v9_entry(
             "skip_reason_tr": f"📐 {sym} elendi — Komisyon sonrası Net R:R 1:{net_rr:.2f} < 1:{min_net_rr:.2f}",
         }
 
-    payoff_b = 0.55 * emp_b + 0.45 * min(3.40, max(1.55, net_rr * 0.80))
+    payoff_b = 0.55 * emp_b + 0.45 * min(3.40, max(1.55, net_rr * 0.85))
     cost_r_live = roundtrip_cost_px / max(sl_dist, 1e-9)
-    eff_ev_floor = min(float(min_ev_r), 0.12) if filter_mode == "SURGICAL_TAIL_ONLY" else opt_ev_tau
+    eff_ev_floor = opt_ev_tau if ml_veto_enabled else min(float(min_ev_r), 0.06)
     ev_gate = evaluate_ev_and_quarter_kelly(
         meta_prob_pct=ml_prob_pct,
         expected_net_win_r=payoff_b,
@@ -1631,8 +1790,7 @@ def evaluate_quant_v9_entry(
         expected_net_loss_r=emp_l,
     )
     ev_r_val = float(ev_gate["ev_r"])
-    kelly_mult = float(ev_gate["kelly_mult"])
-    if not ev_gate["approved"]:
+    if ml_veto_enabled and not ev_gate["approved"]:
         return {
             "approved": False,
             "action": "PASS",
@@ -1650,12 +1808,16 @@ def evaluate_quant_v9_entry(
             "skip_reason_tr": f"💰 {sym} pas geçildi (PASS) — {ev_gate['reason_tr']}",
         }
 
+    # Gentle 0.85x .. 1.20x ML stake tilt when `ml_veto_enabled` is False (`0` winners dropped!)
+    gentle_tilt = _clamp(0.85 + 0.35 * ((raw_pred_pct - 35.0) / 45.0), 0.85, 1.20)
+    kelly_mult = float(ev_gate["kelly_mult"]) if (ml_veto_enabled and ev_gate["approved"]) else round(gentle_tilt, 3)
+    stake_base_rec = float(ev_gate["recommended_stake_usd"]) if (ml_veto_enabled and ev_gate["approved"]) else float(base_stake_usd) * gentle_tilt
     stake_final = round(
-        min(max(float(base_stake_usd), float(max_stake_usd)), max(1.0, float(ev_gate["recommended_stake_usd"]) * bandit_mult)),
+        min(max(float(base_stake_usd), float(max_stake_usd)), max(1.0, stake_base_rec * bandit_mult)),
         2,
     )
-    tp1_part = 60.0 if quant_regime == "MEAN_REVERSION_RANGE" else 30.0
-    trail_mult = 2.4 if quant_regime == "MEAN_REVERSION_RANGE" else 2.8
+    tp1_part = 50.0 if quant_regime == "MEAN_REVERSION_RANGE" else 25.0
+    trail_mult = 2.5 if quant_regime == "MEAN_REVERSION_RANGE" else 3.0
     edge_rank = ev_r_val * 45.0 + conf_score * 0.35 + ml_prob_pct * 0.25 + (bandit_mult - 1.0) * 15.0
 
     return {
@@ -1783,23 +1945,25 @@ def manage_quant_v9_open_position(
     eff_trail = bool(trailing_active)
     new_sl = cur_sl
 
-    # 2. Asymmetric TP1 Trigger (>= +1.40R; ZERO premature partial or SL choke below +1.40R!)
+    # 2. Asymmetric TP1 Trigger (>= +1.45R; ZERO premature partial or SL tightening below +1.45R!)
     tp1_px_hit = (px >= float(tp1_price)) if is_buy else (px <= float(tp1_price))
-    if (not eff_tp1_hit) and (cur_r >= 1.40 or (tp1_px_hit and cur_r >= 1.38)):
+    if (not eff_tp1_hit) and (cur_r >= 1.45 or (tp1_px_hit and cur_r >= 1.43)):
         scale_tp1 = True
-        scale_frac = 0.60 if quant_regime == "MEAN_REVERSION_RANGE" else 0.30
+        scale_frac = 0.50 if quant_regime == "MEAN_REVERSION_RANGE" else 0.25
         eff_tp1_hit = True
         eff_be = True
         eff_trail = True
-        be_cand = round((entry + 0.20 * risk_px) if is_buy else max(step, entry - 0.20 * risk_px), decimals)
+        be_cand = round((entry + 0.25 * risk_px) if is_buy else max(step, entry - 0.25 * risk_px), decimals)
         safe_be = min(be_cand, round(px - step, decimals)) if is_buy else max(be_cand, round(px + step, decimals))
         ratcheted = max(new_sl, safe_be) if is_buy else min(new_sl, safe_be)
         if abs(ratcheted - new_sl) > 1e-12:
             new_sl = round(ratcheted, decimals)
         stage_changed = True
 
-    # 3. Vertical Stagnation Time Barrier (`16` bars without reaching `+0.45R` and decayed `ER < 0.18`)
-    if (not eff_tp1_hit) and float(hold_bars) >= 16.0 and new_mfe < 0.45 and float(kaufman_er) < 0.18:
+    # 3. Asymmetric Stagnation Time Barrier (`hold_bars >= 18`):
+    # NEVER close developing winners (`cur_r >= +0.20R` or `tp1_hit == True`)!
+    # ONLY cut dead stagnant losers (`hold_bars >= 18` AND `mfe_r < +0.45R` AND `cur_r <= +0.10R`)!
+    if (not eff_tp1_hit) and float(hold_bars) >= 18.0 and new_mfe < 0.45 and cur_r <= 0.10:
         return {
             "action": "CLOSE",
             "exit_reason": "VERTICAL_STAGNATION",
@@ -1818,10 +1982,10 @@ def manage_quant_v9_open_position(
             "stage_changed": True,
         }
 
-    # 4. Wide 2.8x ATR Chandelier Trailing on the 70% Runner (2.4x in Mean-Reversion)
+    # 4. Strictly Post-TP1 Wide 3.0x ATR Chandelier Trailing on the 75% Runner (dormant below +1.45R!)
     eff_atr = float(atr_val) if (atr_val and math.isfinite(float(atr_val)) and float(atr_val) > 0) else (risk_px / 1.35)
-    trail_mult = 2.4 if quant_regime == "MEAN_REVERSION_RANGE" else 2.8
-    if eff_tp1_hit or eff_trail or cur_r >= 1.45:
+    trail_mult = 2.5 if quant_regime == "MEAN_REVERSION_RANGE" else 3.0
+    if eff_tp1_hit or eff_trail:
         eff_trail = True
         if is_buy:
             cand_sl = round(new_best - trail_mult * eff_atr, decimals)

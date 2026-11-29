@@ -10,6 +10,7 @@ export type BlindScopePreset =
   | "METAL_FX_9"
   | "ALL_17"
   | "ALL_80"
+  | "TOP_12_PROFITABLE_REGIME"
   | "CHAMPIONS"
   | "CUSTOM";
 export type BlindStrategySource = "PRO_BRAIN" | "PERSONAL" | "AB_COMPARE" | "CUSTOM_RULES";
@@ -442,7 +443,7 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   starting_capital_usd: 100,
   sizing_mode: "FIXED_USD",
   stake_usd: 25,
-  risk_pct: 1.5,
+  risk_pct: 1.0,
   fixed_lot: 0.01,
   leverage: 3,
   max_concurrent_trades: 3,
@@ -451,13 +452,13 @@ export const DEFAULT_BLIND_CONFIG: BlindBacktestConfig = {
   sl_atr_mult: 1.35,
   sl_fixed_pct: 0.65,
   min_rr: 1.75,
-  tp1_rr: 1.5,
-  tp1_partial_pct: 30,
+  tp1_rr: 1.45,
+  tp1_partial_pct: 25,
   half_risk_lock_enabled: false,
   breakeven_lock_enabled: true,
-  breakeven_trigger_r: 1.4,
-  tp2_rr: 3.5,
-  trailing_atr_mult: 2.8,
+  breakeven_trigger_r: 1.45,
+  tp2_rr: 3.2,
+  trailing_atr_mult: 3.0,
   max_hold_bars: 56,
   exit_on_opposite_signal: true,
   ai_dynamic_sizing: true,

@@ -84,12 +84,13 @@ class AIAutopilotConfig(BaseModel):
     stake_usd: float = Field(default=25.0, ge=1.0, le=100_000.0)
     max_stake_usd: float = Field(default=50.0, ge=1.0, le=200_000.0)
     fixed_lot: float = Field(default=0.01, ge=0.01, le=100.0)
-    risk_pct: float = Field(default=1.5, ge=0.1, le=25.0)
+    risk_pct: float = Field(default=1.0, ge=0.1, le=25.0)
     ai_dynamic_sizing: bool = True
     leverage: int = Field(default=3, ge=1, le=20)
     ai_auto_leverage: bool = True
     max_concurrent_positions: int = Field(default=3, ge=1, le=10)
     max_per_symbol: int = Field(default=1, ge=1, le=5)
+    max_per_cluster: int = Field(default=1, ge=1, le=5)
 
     # Universe, Styles & Direction
     universe_mode: Literal[
@@ -107,16 +108,16 @@ class AIAutopilotConfig(BaseModel):
     )
     direction_mode: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] = "BOTH"
 
-    # Autonomous Exit & Daily Circuit Breakers (Quant v9 Asymmetric Runner: +1.40R -> 30% TP1 + 0.20R BE, 70% 2.8x ATR Chandelier)
+    # Autonomous Exit & Daily Circuit Breakers (Quant v10.2 Asymmetric Runner: +1.45R -> 25% TP1 + 0.25R BE, 75% 3.0x ATR Chandelier)
     half_risk_at_055r: bool = False
     breakeven_and_tp1_at_085r: bool = True
-    tp1_close_pct: int = Field(default=30, ge=10, le=80)
+    tp1_close_pct: int = Field(default=25, ge=10, le=80)
     chandelier_atr_trail: bool = True
-    atr_mult: float = Field(default=2.8, ge=0.8, le=5.0)
+    atr_mult: float = Field(default=3.0, ge=0.8, le=5.0)
     exit_on_opposing_shockwave: bool = True
     daily_max_loss_usd: float = Field(default=15.0, ge=1.0, le=1_000_000.0)
     daily_profit_target_usd: Optional[float] = Field(default=None, ge=1.0, le=1_000_000.0)
-    cooldown_after_consecutive_losses: int = Field(default=3, ge=1, le=10)
+    cooldown_after_consecutive_losses: int = Field(default=2, ge=1, le=10)
 
 
 def normalize_autopilot_config(scope: AutopilotScope, raw: dict[str, Any] | None) -> AIAutopilotConfig:
@@ -864,15 +865,21 @@ class AIAutopilotController:
         if self._cooldown_until_ts.get(scope, 0.0) > now or cfg.pause_new_entries:
             return {"executed": 0, "status": "PAUSED_ENTRIES"}
 
+        from app.quant.alpha_v10 import get_correlation_cluster
+
         open_positions = telemetry["open_positions"]
         open_count = len(open_positions)
-        if open_count >= cfg.max_concurrent_positions:
+        eff_max_open = min(3, max(1, int(cfg.max_concurrent_positions)))
+        if open_count >= eff_max_open:
             return {"executed": 0, "status": "MAX_POSITIONS_FULL"}
 
         open_by_sym: dict[str, int] = {}
+        open_by_cluster: dict[str, int] = {}
         for op in open_positions:
             s_k = str(op.get("symbol", ""))
             open_by_sym[s_k] = open_by_sym.get(s_k, 0) + 1
+            cl_k = get_correlation_cluster(s_k)
+            open_by_cluster[cl_k] = open_by_cluster.get(cl_k, 0) + 1
 
         ticks_by_sym = {t.symbol: t for t in market_feed.latest_ticks()}
         universe = self._resolve_allowed_universe(cfg)
@@ -880,7 +887,7 @@ class AIAutopilotController:
         candidates: list[dict[str, Any]] = []
         open_market_count = 0
 
-        # Dynamic 24-Hour Rolling Pair Circuit-Breaker (`3 consecutive losses` or `5-trade PF < 0.85` & `exp < -0.15R`)
+        # Fast 16-Hour (`64` 15m bars) Pair Chop Breaker (`2 consecutive losses` or rolling 3-trade `net_r <= -1.40R`)
         if scope == "TEST":
             try:
                 from app.simulation.test_workspace import test_workspace_service
@@ -894,22 +901,18 @@ class AIAutopilotController:
                     r_u = max(0.05, float(ct.get("initial_risk_usd") or 1.0))
                     by_s.setdefault(s_c, []).append(float(ct.get("realized_pnl") or 0.0) / r_u)
                 for s_c, r_list in by_s.items():
-                    recent = r_list[:5]  # closed_trades is newest-first
-                    streak3 = len(recent) >= 3 and all(x < 0 for x in recent[:3])
-                    low_pf5 = False
-                    if len(recent) >= 5:
-                        gw5 = sum(x for x in recent if x > 0)
-                        gl5 = abs(sum(x for x in recent if x < 0))
-                        pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
-                        if pf5 < 0.85 and (sum(recent) / 5.0) < -0.15:
-                            low_pf5 = True
-                    if (streak3 or low_pf5) and self._pair_chop_cooldown_until.get((scope, s_c), 0.0) <= now:
-                        self._pair_chop_cooldown_until[(scope, s_c)] = now + 86400.0
+                    recent = r_list[:3]  # closed_trades is newest-first
+                    streak2 = len(recent) >= 2 and all(x < 0 for x in recent[:2])
+                    bleed3 = len(recent) >= 3 and sum(recent[:3]) <= -1.40
+                    if (streak2 or bleed3) and self._pair_chop_cooldown_until.get((scope, s_c), 0.0) <= now:
+                        self._pair_chop_cooldown_until[(scope, s_c)] = now + 57600.0
             except Exception:
                 pass
 
         for sym in universe:
             if open_by_sym.get(sym, 0) >= cfg.max_per_symbol:
+                continue
+            if open_by_cluster.get(get_correlation_cluster(sym), 0) >= cfg.max_per_cluster:
                 continue
             if self._pair_chop_cooldown_until.get((scope, sym), 0.0) > now:
                 continue

@@ -125,7 +125,7 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
     batch_guard = apply_v10_meta_label_filter_batch(probe_49, mf)
     starvation_guard_active = bool(
         batch_guard["starvation_guard_active"]
-        and 0.35 <= float(batch_guard["kept_ratio"]) <= 0.85
+        and 0.35 <= float(batch_guard["kept_ratio"]) <= 1.0
         and int(batch_guard["kept_count"]) >= 18
     )
 
@@ -188,7 +188,7 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
         "pro": str(q10_probe.get("engine_version") or QUANT_ENGINE_VERSION),
         "personal": str(click_levels.get("engine_version") or "v10"),
         "test_workspace": str(tel_probe.get("engine_version") or "v10"),
-        "sim_72h": "v10" if (sim_service is not None and abs(TP1_SCALE_FRACTION - 0.30) < 1e-6) else "legacy",
+        "sim_72h": "v10" if (sim_service is not None and abs(TP1_SCALE_FRACTION - 0.25) < 1e-6) else "legacy",
         "qualified_sim": str(sl_state.get("engine_version") or ("v10" if TP1_TRIGGER_R >= 1.40 and RUNNER_TRAIL_ATR >= 2.8 else "legacy")),
         "autopilot": "v10" if (autopilot_service is not None and (not ap_cfg_default.half_risk_at_055r) and ap_cfg_default.atr_mult >= 2.8) else "legacy",
         "blind_backtest": "v10" if (callable(run_blind_backtest_pair) and bt_cfg_default.ml_blind_mode == "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF") else "legacy",

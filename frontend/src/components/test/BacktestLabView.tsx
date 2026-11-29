@@ -360,6 +360,8 @@ export function BacktestLabView({
           ? 80
           : payload.scope_preset === "ALL_17"
           ? 17
+          : payload.scope_preset === "TOP_12_PROFITABLE_REGIME"
+          ? 12
           : payload.scope_preset === "METAL_FX_9"
           ? 9
           : payload.scope_preset === "CRYPTO_6"
@@ -438,8 +440,12 @@ export function BacktestLabView({
       current_symbol: `Aşama 1 Keşif: ${payload.selected_symbol}`,
       completed_pairs: 0,
       total_pairs:
-        payload.scope_preset === "ALL_17"
+        payload.scope_preset === "ALL_80"
+          ? 80
+          : payload.scope_preset === "ALL_17"
           ? 17
+          : payload.scope_preset === "TOP_12_PROFITABLE_REGIME"
+          ? 12
           : payload.scope_preset === "METAL_FX_9"
           ? 9
           : payload.scope_preset === "CRYPTO_6"
@@ -483,8 +489,12 @@ export function BacktestLabView({
       current_symbol: `Quant v10 Orderflow + SMC + Purged Embargo: ${payload.selected_symbol}`,
       completed_pairs: 0,
       total_pairs:
-        payload.scope_preset === "ALL_17"
+        payload.scope_preset === "ALL_80"
+          ? 80
+          : payload.scope_preset === "ALL_17"
           ? 17
+          : payload.scope_preset === "TOP_12_PROFITABLE_REGIME"
+          ? 12
           : payload.scope_preset === "METAL_FX_9"
           ? 9
           : payload.scope_preset === "CRYPTO_6"
@@ -1116,6 +1126,18 @@ export function BacktestLabView({
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  data-testid="bt-scope-TOP_12_PROFITABLE_REGIME"
+                  onClick={() => setCfg((p) => ({ ...p, scope_preset: "TOP_12_PROFITABLE_REGIME" }))}
+                  className={`w-full h-9 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    cfg.scope_preset === "TOP_12_PROFITABLE_REGIME"
+                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm shadow-emerald-500/15"
+                      : "bg-[#081218] border-emerald-500/35 text-emerald-300/90 hover:border-emerald-400/70 hover:bg-emerald-500/10"
+                  }`}
+                >
+                  <span>🏆 En Güçlü Kârlı Rejim Havuzu (Dinamik Top 12/80)</span>
+                </button>
               </div>
 
               {/* 2. Strategy Source */}

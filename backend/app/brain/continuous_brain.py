@@ -85,7 +85,7 @@ async def retrain_brain_quant_v9_and_verify(
             sym,
             spec.asset_class,
             44,
-            True,
+            False,
         )
         tb_events_all.extend(evs)
         if progress_cb is not None:
@@ -125,11 +125,11 @@ async def retrain_brain_quant_v9_and_verify(
         starting_capital_usd=starting_capital_usd,
         stake_usd=stake_usd,
         leverage=leverage,
-        tp1_rr=1.50,
-        tp1_partial_pct=30.0,
-        breakeven_trigger_r=1.40,
-        tp2_rr=3.50,
-        trailing_atr_mult=2.8,
+        tp1_rr=1.45,
+        tp1_partial_pct=25.0,
+        breakeven_trigger_r=1.45,
+        tp2_rr=3.20,
+        trailing_atr_mult=3.0,
         min_rr=1.75,
         persist_lessons_to_brain=persist_to_brain,
     )

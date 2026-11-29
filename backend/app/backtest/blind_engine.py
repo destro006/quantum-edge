@@ -70,6 +70,7 @@ class BlindBacktestConfig(BaseModel):
         "METAL_FX_9",
         "ALL_17",
         "ALL_80",
+        "TOP_12_PROFITABLE_REGIME",
         "CHAMPIONS",
         "CUSTOM",
     ] = "SELECTED_PAIR"
@@ -118,7 +119,7 @@ class BlindBacktestConfig(BaseModel):
     starting_capital_usd: float = Field(default=100.0, ge=1.0, le=1_000_000.0)
     sizing_mode: Literal["FIXED_USD", "RISK_PCT", "FIXED_LOT"] = "FIXED_USD"
     stake_usd: float = Field(default=25.0, ge=1.0, le=1_000_000.0)
-    risk_pct: float = Field(default=1.5, ge=0.1, le=25.0)
+    risk_pct: float = Field(default=1.0, ge=0.1, le=25.0)
     fixed_lot: float = Field(default=0.01, ge=0.01, le=100.0)
     leverage: int = Field(default=3, ge=1, le=20)
     max_concurrent_trades: int = Field(default=3, ge=1, le=10)
@@ -127,13 +128,13 @@ class BlindBacktestConfig(BaseModel):
     sl_atr_mult: float = Field(default=1.35, ge=0.5, le=4.0)
     sl_fixed_pct: float = Field(default=0.65, ge=0.1, le=10.0)
     min_rr: float = Field(default=1.75, ge=1.0, le=5.0)
-    tp1_rr: float = Field(default=1.50, ge=0.5, le=4.0)
-    tp1_partial_pct: float = Field(default=30.0, ge=0.0, le=90.0)
+    tp1_rr: float = Field(default=1.45, ge=0.5, le=4.0)
+    tp1_partial_pct: float = Field(default=25.0, ge=0.0, le=90.0)
     half_risk_lock_enabled: bool = False
     breakeven_lock_enabled: bool = True
-    breakeven_trigger_r: float = Field(default=1.40, ge=0.5, le=3.0)
-    tp2_rr: float = Field(default=3.50, ge=1.0, le=8.0)
-    trailing_atr_mult: float = Field(default=2.8, ge=0.0, le=6.0)
+    breakeven_trigger_r: float = Field(default=1.45, ge=0.5, le=3.0)
+    tp2_rr: float = Field(default=3.20, ge=1.0, le=8.0)
+    trailing_atr_mult: float = Field(default=3.0, ge=0.0, le=6.0)
     max_hold_bars: int = Field(default=56, ge=3, le=300)
     exit_on_opposite_signal: bool = True
     ai_dynamic_sizing: bool = True
@@ -181,6 +182,34 @@ def resolve_target_symbols(cfg: BlindBacktestConfig) -> list[str]:
         return all_syms
     if cfg.scope_preset == "ALL_80":
         return list(POOL_80_INSTRUMENTS.keys())
+    if cfg.scope_preset == "TOP_12_PROFITABLE_REGIME":
+        ranked_top12: list[str] = []
+        try:
+            from app.brain.meta_learner import brain_service
+
+            for s in getattr(brain_service, "bootcamp_champion_symbols", []):
+                if s in known_pool and s not in ranked_top12:
+                    ranked_top12.append(s)
+        except Exception:
+            pass
+        curated_regime_12 = [
+            "XAUUSD",
+            "BTC/USDT",
+            "ETH/USDT",
+            "SOL/USDT",
+            "NAS100",
+            "US30",
+            "EURUSD",
+            "GBPUSD",
+            "USDJPY",
+            "GBPJPY",
+            "XAGUSD",
+            "BNB/USDT",
+        ]
+        for s in curated_regime_12:
+            if s in known_pool and s not in ranked_top12:
+                ranked_top12.append(s)
+        return ranked_top12[:12]
     if cfg.scope_preset == "CHAMPIONS":
         try:
             from app.brain.meta_learner import brain_service
@@ -817,6 +846,9 @@ class SandboxBlindMLState:
         self.win_r_samples: list[float] = []
         self.loss_r_samples: list[float] = []
         self.filter_mode: str = "SURGICAL_TAIL_ONLY"
+        self.ml_veto_enabled: bool = False
+        self.val_raw_net_r: float = 0.0
+        self.val_ml_net_r: float = 0.0
         self.calibrated_ev_tau: float = 0.08
         self.calibrated_prob_tau_pct: float = 42.0
         self.causal_rules_log: list[str] = []
@@ -1036,6 +1068,7 @@ class SandboxBlindMLState:
         hurst_v = float(x_clean[0])
         er_v = float(x_clean[1])
         rvol_v = float(x_clean[3])
+        disp_v = abs(float(x_clean[7])) if len(x_clean) > 7 else 0.5
         slope_v = float(x_clean[11])
         mtf_v = float(x_clean[12])
         adx_n = float(x_clean[14])
@@ -1044,21 +1077,30 @@ class SandboxBlindMLState:
         cvd_z = float(x_clean[20]) if len(x_clean) > 20 else 0.0
         sfp_s = float(x_clean[22]) if len(x_clean) > 22 else 0.0
 
-        regime_edge = 5.5 if (hurst_v > 0.54 and er_v > 0.32) else (4.5 if hurst_v < 0.46 else -2.0)
-        mtf_term = mtf_v * 5.0 + max(-4.0, min(4.0, slope_v * 2.5))
-        vol_term = min(4.0, max(-2.5, (rvol_v - 1.0) * 2.5)) + max(-3.0, min(3.5, adx_n * 2.2))
+        # Positive polarity on high displacement (`signed_body_to_atr`), high `rvol_20`, and high `kaufman_er_20`!
+        regime_edge = 6.0 if (hurst_v > 0.54 and er_v > 0.30) else (4.5 if hurst_v < 0.45 else (-3.0 if er_v < 0.20 else 1.0))
+        disp_edge = min(4.5, max(0.0, (disp_v - 0.50) * 2.4 + max(0.0, er_v - 0.28) * 6.0))
+        mtf_term = mtf_v * 5.0 + max(-4.0, min(4.5, slope_v * 2.5))
+        vol_term = min(4.5, max(-1.5, (rvol_v - 1.0) * 2.8)) + max(-2.5, min(3.5, adx_n * 2.2))
         oflow_term = max(-3.5, min(4.5, cvd_z * 1.6 + sfp_s * 2.0))
-        cost_pen = -max(0.0, (cost_atr - 0.22) * 14.0)
+        cost_pen = -max(0.0, (cost_atr - 0.22) * 18.0)
         exp_term = max(-5.0, min(5.0, roll_exp * 4.0))
-        prior_prob = max(28.0, min(88.0, 53.0 + regime_edge + mtf_term + vol_term + oflow_term + cost_pen + exp_term))
+        prior_prob = max(30.0, min(90.0, 53.5 + regime_edge + disp_edge + mtf_term + vol_term + oflow_term + cost_pen + exp_term))
 
-        if self.trained_samples >= 8:
+        if self.trained_samples >= 8 and self.ml_veto_enabled:
             try:
                 x_in = ensure_finite_matrix(x_clean.reshape(1, -1), getattr(self, "_expected_dim", None))
                 raw_p = float(self.clf.predict_proba(x_in)[0][1]) * 100.0
-                max_w = 0.28 if self.filter_mode == "SURGICAL_TAIL_ONLY" else 0.48
-                weight_ml = min(max_w, self.trained_samples / 55.0)
+                weight_ml = min(0.45, self.trained_samples / 55.0)
                 prob = (1.0 - weight_ml) * prior_prob + weight_ml * (raw_p if math.isfinite(raw_p) else prior_prob)
+            except Exception:
+                prob = prior_prob
+        elif self.trained_samples >= 8:
+            # Beat-The-Raw-Baseline Guard: blend gently without letting unvalidated SGD crush momentum breakouts!
+            try:
+                x_in = ensure_finite_matrix(x_clean.reshape(1, -1), getattr(self, "_expected_dim", None))
+                raw_p = float(self.clf.predict_proba(x_in)[0][1]) * 100.0
+                prob = max(prior_prob * 0.96, 0.82 * prior_prob + 0.18 * (raw_p if math.isfinite(raw_p) else prior_prob))
             except Exception:
                 prob = prior_prob
         else:
@@ -1438,25 +1480,37 @@ def _evaluate_bar_signal(
             x_vec, base_score, reg_code, utc_hour=utc_hr, bar_ts=ts
         )
 
-        ev_r_cand = 0.0
+        ev_r_cand = 0.24
         kelly_mult_cand = 1.0
         if enforce_gates:
             if final_score < cfg.min_confluence_score:
                 continue
             if ml_state.mode != "RAW_NO_AI_BASELINE":
-                eff_prob_floor = min(float(cfg.min_ml_prob_pct), float(ml_state.calibrated_prob_tau_pct))
-                if ml_prob < eff_prob_floor:
+                from app.quant.alpha_v9 import is_explicit_structural_trap
+
+                # 1. Pre-Entry Pair Trend/Sweep Readiness (Step 3.1):
+                # Require clean directional efficiency (`er >= 0.26` or `adx >= 20`) OR institutional sweep (`RVOL >= 1.35` & `net_rr >= 1.85`)!
+                sfp_sig = abs(float(feat["sfp_sweep_strength"][idx])) > 0.12 if "sfp_sweep_strength" in feat else False
+                smc_or_sweep = bool(sfp_sig or top_engine == "SMC_ICT" or sq_rel_any)
+                if not ((er_v >= 0.26 or adx_v >= 20.0) or (smc_or_sweep and rvol >= 1.35 and net_rr_est >= 1.85)):
                     continue
-                # Prune severe counter-slope & orderflow exhaustion traps while keeping healthy v10 pullbacks
-                slope_dir = float(feat["linreg_slope_atr"][idx]) * dir_int
-                if slope_dir < -0.22:
+
+                # 2. Explicit Structural Trap Veto (`SURGICAL_TAIL_ONLY` — NEVER drops high-momentum breakouts!):
+                trap_row = {
+                    "cost_to_atr_ratio": (roundtrip_cost_px / max(atr_now, 1e-9)) if cfg.cost_profile != "ZERO_COST" else 0.0,
+                    "hurst_proxy": hurst_v,
+                    "kaufman_er_20": er_v,
+                    "funding_crowding_z": float(x_vec[26]) if len(x_vec) > 26 and int(round(float(x_vec[28]))) == 1 else None,
+                    "oi_delta_pct": float(x_vec[25]) if len(x_vec) > 25 and int(round(float(x_vec[27]))) == 1 else None,
+                }
+                is_trap, _ = is_explicit_structural_trap(trap_row, direction_int=1)
+                if is_trap:
                     continue
+
                 cvd_z_val = float(feat["taker_cvd_zscore"][idx]) if "taker_cvd_zscore" in feat else 0.0
-                if cvd_z_val * dir_int < -1.15:
+                if cvd_z_val * dir_int < -1.35 and er_v < 0.24:
                     continue
-                rng_pct_val = float(feat["range_pct"][idx]) if "range_pct" in feat else 0.50
-                if hurst_v < 0.58 and ((dir_int == 1 and rng_pct_val > 0.90) or (dir_int == -1 and rng_pct_val < 0.10)):
-                    continue
+
                 ev_pack = evaluate_ev_and_quarter_kelly(
                     meta_prob_pct=ml_prob,
                     expected_net_win_r=ml_state.empirical_payoff_b(net_rr_est),
@@ -1468,10 +1522,18 @@ def _evaluate_bar_signal(
                     min_ev_r=eff_min_ev_r,
                     expected_net_loss_r=ml_state.empirical_loss_l(),
                 )
-                if not ev_pack["approved"]:
-                    continue
                 ev_r_cand = float(ev_pack["ev_r"])
-                kelly_mult_cand = float(ev_pack["kelly_mult"])
+
+                # 3. Strict `Beat-The-Raw-Baseline` ML Veto Rule (Step 1.2):
+                # Hard ML probability / EV rejection ONLY fires if Purged Validation proved `val_ml_net_r > val_raw_net_r` & `PF +0.05`!
+                if ml_state.ml_veto_enabled:
+                    eff_prob_floor = min(float(cfg.min_ml_prob_pct), float(ml_state.calibrated_prob_tau_pct))
+                    if ml_prob < eff_prob_floor or not ev_pack["approved"]:
+                        continue
+                    kelly_mult_cand = float(ev_pack["kelly_mult"])
+                else:
+                    # Pass through 100% of clean Quant v10 primary signals with gentle `0.85x .. 1.20x` ML stake tilt!
+                    kelly_mult_cand = round(max(0.85, min(1.20, 0.85 + 0.35 * ((ml_prob - 35.0) / 45.0))), 3)
 
         stop_px = round(c - dir_int * sl_dist, spec.decimals)
         tp1_px = round(c + dir_int * tp1_dist, spec.decimals)
@@ -1539,6 +1601,7 @@ def _train_prior_on_pre_split_bars(
     x_rows: list[np.ndarray] = []
     y_rows: list[int] = []
     reg_rows: list[int] = []
+    r_rows: list[float] = []
 
     highs = feat["highs"]
     lows = feat["lows"]
@@ -1595,6 +1658,7 @@ def _train_prior_on_pre_split_bars(
             x_rows.append(cand["x_vec"])
             y_rows.append(outcome)
             reg_rows.append(int(cand["regime_code"]))
+            r_rows.append(net_r_pre)
             if net_r_pre > 0.0:
                 ml_state.win_r_samples.append(net_r_pre)
             else:
@@ -1603,26 +1667,54 @@ def _train_prior_on_pre_split_bars(
         else:
             i += 1
 
+    # Strict Purged Validation `Beat-The-Raw-Baseline` Gate (`[train_sub | embargo | val_sub]`, 100% `< blind_start_idx`!)
+    ml_veto_proven = False
+    if len(x_rows) >= 24:
+        split_v = max(12, int(len(x_rows) * 0.65))
+        emb_v = min(3, max(1, len(x_rows) - split_v - 6))
+        val_start = split_v + emb_v
+        if val_start < len(x_rows) - 4:
+            val_probe = SandboxBlindMLState("EXPANDING_WALK_FORWARD", symbol=spec.symbol, brain_snapshot=brain_snapshot)
+            val_probe.ml_veto_enabled = True
+            val_probe.fit_batch(x_rows[:split_v], y_rows[:split_v], reg_rows[:split_v])
+            r_val = np.asarray(r_rows[val_start:], dtype=np.float64)
+            p_val = np.asarray(
+                [val_probe.predict_prob_pct(xv, 66.0, rc)[0] / 100.0 for xv, rc in zip(x_rows[val_start:], reg_rows[val_start:])],
+                dtype=np.float64,
+            )
+            b_v = ml_state.empirical_payoff_b(2.2)
+            l_v = ml_state.empirical_loss_l()
+            ev_val = (p_val * b_v) - ((1.0 - p_val) * l_v) - 0.04
+            tau_v = float(np.quantile(ev_val, 0.25))
+            keep_m = ev_val >= tau_v
+            if int(np.sum(keep_m)) >= 3:
+                raw_net = float(np.sum(r_val))
+                ml_net = float(np.sum(r_val[keep_m]))
+                gw_r = float(np.sum(r_val[r_val > 0.0]))
+                gl_r = abs(float(np.sum(r_val[r_val < 0.0])))
+                raw_pf = (gw_r / gl_r) if gl_r > 1e-6 else (99.0 if gw_r > 0 else 0.0)
+                r_kept = r_val[keep_m]
+                gw_m = float(np.sum(r_kept[r_kept > 0.0]))
+                gl_m = abs(float(np.sum(r_kept[r_kept < 0.0])))
+                ml_pf = (gw_m / gl_m) if gl_m > 1e-6 else (99.0 if gw_m > 0 else 0.0)
+                ml_state.val_raw_net_r = round(raw_net, 3)
+                ml_state.val_ml_net_r = round(ml_net, 3)
+                if ml_net > raw_net + 1e-6 and ml_pf >= raw_pf + 0.05:
+                    ml_veto_proven = True
+                    ml_state.calibrated_ev_tau = round(max(0.04, min(0.16, tau_v)), 4)
+
     ml_state.fit_batch(x_rows, y_rows, reg_rows)
 
-    # Calibrate empirical `EV_R` & anti-starvation threshold strictly BEFORE `blind_start_idx` (`0-bar` lookahead!)
+    snap_mf = (brain_snapshot or {}).get("meta_filter")
+    snap_veto = bool(getattr(snap_mf, "ml_veto_enabled", False)) if snap_mf is not None else False
     snap_samples = int((brain_snapshot or {}).get("v9_bootcamp_samples", 0) or 0)
     total_clean_samples = len(x_rows) + snap_samples
-    if len(x_rows) >= 12:
-        b_pre = ml_state.empirical_payoff_b(2.2)
-        l_pre = ml_state.empirical_loss_l()
-        pre_probs = [
-            ml_state.predict_prob_pct(xv, 66.0, rc)[0] / 100.0
-            for xv, rc in zip(x_rows, reg_rows)
-        ]
-        pre_evs = [(p * b_pre) - ((1.0 - p) * l_pre) - 0.04 for p in pre_probs]
-        q25_ev = float(np.quantile(np.asarray(pre_evs, dtype=np.float64), 0.25))
-        q22_prob = float(np.quantile(np.asarray(pre_probs, dtype=np.float64), 0.22)) * 100.0
-        ml_state.calibrated_ev_tau = round(max(0.04, min(0.16, q25_ev)), 4)
-        ml_state.calibrated_prob_tau_pct = round(max(36.0, min(48.0, q22_prob)), 2)
-    if total_clean_samples >= 150 and str((brain_snapshot or {}).get("meta_filter_mode", "")) == "CALIBRATED_OPTIMAL_OOS":
+
+    if (ml_veto_proven and total_clean_samples >= 60) or (snap_veto and total_clean_samples >= 150):
+        ml_state.ml_veto_enabled = True
         ml_state.filter_mode = "CALIBRATED_OPTIMAL_OOS"
     else:
+        ml_state.ml_veto_enabled = False
         ml_state.filter_mode = "SURGICAL_TAIL_ONLY"
     return ml_state
 
@@ -1816,7 +1908,8 @@ def run_blind_backtest_pair(
     atr_ratio = feat["atr_ratio"]
 
     tf_sec = TF_SECONDS.get(cfg.timeframe, 900)
-    chop_cooldown_bars = max(24, int(round(86400 / max(tf_sec, 60))))  # 24h (`96` bars on 15m)
+    # Fast Pair Chop Breaker: 64 bars (`16h` on `15m`) cooldown after 2 consecutive losses or 3-trade `net_r <= -1.40R`!
+    chop_cooldown_bars = max(24, int(round((16 * 3600) / max(tf_sec, 60))))
 
     trades: list[dict[str, Any]] = []
     step_decisions: dict[int, dict[str, Any]] = {}
@@ -1848,14 +1941,9 @@ def run_blind_backtest_pair(
             else:
                 consec_losses = 0
             if cfg.enable_pair_circuit_breaker:
-                trip = consec_losses >= 3
-                if not trip and len(rolling_closed_r) >= 5:
-                    win5 = rolling_closed_r[-5:]
-                    gw5 = sum(x for x in win5 if x > 0.0)
-                    gl5 = abs(sum(x for x in win5 if x < 0.0))
-                    pf5 = (gw5 / gl5) if gl5 > 1e-6 else (9.99 if gw5 > 0 else 0.0)
-                    exp5 = sum(win5) / 5.0
-                    if pf5 < 0.85 and exp5 < -0.15:
+                trip = consec_losses >= 2
+                if not trip and len(rolling_closed_r) >= 3:
+                    if sum(rolling_closed_r[-3:]) <= -1.40:
                         trip = True
                 if trip:
                     circuit_until_idx = max(circuit_until_idx, int(c_rec["exit_idx"]) + chop_cooldown_bars)
@@ -1904,21 +1992,25 @@ def run_blind_backtest_pair(
         mfe_r = 0.0
         mae_r = 0.0
 
-        exit_idx = min(n - 1, entry_idx + cfg.max_hold_bars)
+        nominal_last_k = min(n - 1, entry_idx + cfg.max_hold_bars)
+        exit_idx = nominal_last_k
         exit_px = float(closes[exit_idx])
         close_reason = "TIME_STOP"
         close_reason_tr = "Zaman Kilidi (Max Mum)"
 
         eff_pct = float(sig["tp1_partial_override"]) if sig.get("tp1_partial_override") is not None else float(cfg.tp1_partial_pct)
         partial_frac = max(0.0, min(0.90, eff_pct / 100.0))
-        be_trig_r = max(0.50, float(cfg.breakeven_trigger_r))
-        is_v9_run = cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" and not cfg.half_risk_lock_enabled
+        is_v10_run = cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" and not cfg.half_risk_lock_enabled
+        best_px_since_entry = entry_fill
 
-        for k in range(entry_idx, min(n, entry_idx + cfg.max_hold_bars + 1)):
+        # Iterate up to `n - 1` so profitable developing trades (`current_r >= +0.20R` or `tp1_done`) are NEVER clipped early!
+        max_loop_k = (n - 1) if is_v10_run else nominal_last_k
+        for k in range(entry_idx, max_loop_k + 1):
             b_o = float(opens[k])
             b_h = float(highs[k])
             b_l = float(lows[k])
             b_c = float(closes[k])
+            best_px_since_entry = max(best_px_since_entry, b_h) if d == 1 else min(best_px_since_entry, b_l)
 
             fav_excursion = ((b_h - entry_fill) / risk_px) if d == 1 else ((entry_fill - b_l) / risk_px)
             adv_excursion = ((entry_fill - b_l) / risk_px) if d == 1 else ((b_h - entry_fill) / risk_px)
@@ -1927,7 +2019,7 @@ def run_blind_backtest_pair(
             if adv_excursion > mae_r:
                 mae_r = adv_excursion
 
-            # Step A: If TP1 not yet hit and partial > 0, check `active_sl` vs `tp1_px` first
+            # Step A: If TP1 not yet hit and partial > 0, check `active_sl` vs `tp1_px` (`+1.45R`) first
             tp1_just_hit_this_bar = False
             if not tp1_done and partial_frac > 0.0:
                 res_tp1 = _resolve_intrabar_hit(d, b_o, b_h, b_l, active_sl, tp1_px, cfg.intrabar_tie_breaker)
@@ -1972,9 +2064,9 @@ def run_blind_backtest_pair(
                         close_reason = "TAKE_PROFIT_2"
                         close_reason_tr = "TP2 Ana Hedef"
                         break
-                    # Arm SL -> Entry + 0.20R (covers all fees + locked profit) starting for subsequent bars `k + 1 ..`
+                    # Lock SL -> Entry + 0.25R starting for subsequent bars `k + 1 ..`
                     if cfg.breakeven_lock_enabled:
-                        be_offset = est_exit_friction_px + 0.20 * risk_px
+                        be_offset = max(est_exit_friction_px + 0.08 * risk_px, 0.25 * risk_px)
                         be_sl = entry_fill + d * be_offset
                         active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                         be_locked = True
@@ -1990,7 +2082,7 @@ def run_blind_backtest_pair(
                     rem_weight = 0.0
                     if tp1_done:
                         close_reason = "TP1_THEN_TRAIL"
-                        close_reason_tr = "TP1 Sonrasi Iz Suren / BE Stop"
+                        close_reason_tr = "TP1 Sonrasi 3.0x ATR Chandelier / +0.25R Stop"
                     elif be_locked:
                         close_reason = "BREAKEVEN_LOCK"
                         close_reason_tr = "Basabas + Komisyon Kilidi"
@@ -2012,9 +2104,13 @@ def run_blind_backtest_pair(
                     close_reason_tr = "TP2 Ana Hedef"
                     break
 
-            # Vertical Time Barrier (`Stagnation Exit`): if trade fails to reach +0.45R within 16 bars & ER < 0.18, exit near scratch!
+            close_r = ((b_c - entry_fill) * d) / risk_px
             bars_in_trade = k - entry_idx + 1
-            if is_v9_run and (not tp1_done) and bars_in_trade >= 16 and mfe_r < 0.45 and float(feat["kaufman_er_20"][k]) < 0.18:
+
+            # Asymmetric Stagnation Time Barrier (`bars_held >= 18`):
+            # NEVER close developing winners (`close_r >= +0.20R` or `tp1_done == True`)!
+            # ONLY cut dead stagnant losers (`bars_held >= 18` AND `mfe_r < +0.45R` AND `close_r <= +0.10R`)!
+            if is_v10_run and (not tp1_done) and bars_in_trade >= 18 and mfe_r < 0.45 and close_r <= 0.10:
                 exit_idx = k
                 stag_fill = b_c - d * (half_sp + 0.5 * slip_px)
                 exit_px = stag_fill
@@ -2022,32 +2118,32 @@ def run_blind_backtest_pair(
                 realized_gross_r += rem_weight * leg_r
                 rem_weight = 0.0
                 close_reason = "VERTICAL_STAGNATION"
-                close_reason_tr = "Dikey Zaman Bariyeri (16 Mum Ivmesiz Scratch)"
+                close_reason_tr = "Dikey Zaman Bariyeri (18 Mum İvmesiz Erken Kesim)"
                 break
 
             # End-of-bar `k` causal dynamic stop management (applies starting on bar `k + 1`!)
-            # ASYMMETRIC TRIPLE-BARRIER RUNNER: 0% premature tightening below +1.40R!
-            close_r = ((b_c - entry_fill) * d) / risk_px
-            if cfg.half_risk_lock_enabled and not half_locked and not be_locked and close_r >= 0.55:
+            # STRICTLY DORMANT BELOW `+1.45R` (`TP1`) in Quant v10.2 (`0` premature tightening at +0.5R / +0.8R!)
+            if (not is_v10_run) and cfg.half_risk_lock_enabled and not half_locked and not be_locked and close_r >= 0.55:
                 tight_sl = entry_fill - d * (0.45 * risk_px)
                 active_sl = max(active_sl, tight_sl) if d == 1 else min(active_sl, tight_sl)
                 half_locked = True
 
-            eff_be_close_gate = be_trig_r if partial_frac <= 0.0 else max(be_trig_r, min(cfg.tp1_rr, 1.40))
-            if cfg.breakeven_lock_enabled and not be_locked and close_r >= eff_be_close_gate:
-                be_sl = entry_fill + d * (est_exit_friction_px + 0.20 * risk_px)
+            if cfg.breakeven_lock_enabled and not be_locked and (tp1_done or (partial_frac <= 0.0 and close_r >= max(1.45, float(cfg.breakeven_trigger_r)))):
+                be_sl = entry_fill + d * max(est_exit_friction_px + 0.08 * risk_px, 0.25 * risk_px)
                 active_sl = max(active_sl, be_sl) if d == 1 else min(active_sl, be_sl)
                 be_locked = True
 
-            if cfg.trailing_atr_mult > 0.0 and (tp1_done or close_r >= 1.50):
-                trail_dist = float(atr14[k]) * cfg.trailing_atr_mult
-                cand_trail = (b_h - trail_dist) if d == 1 else (b_l + trail_dist)
+            # Strictly Post-TP1 (+1.45R) 3.0x ATR Chandelier Stop on the 75% runner!
+            if cfg.trailing_atr_mult > 0.0 and (tp1_done or (partial_frac <= 0.0 and close_r >= 1.45)):
+                eff_trail_m = max(3.0, float(cfg.trailing_atr_mult)) if is_v10_run else float(cfg.trailing_atr_mult)
+                trail_dist = float(atr14[k]) * eff_trail_m
+                cand_trail = (best_px_since_entry - trail_dist) if d == 1 else (best_px_since_entry + trail_dist)
                 active_sl = max(active_sl, cand_trail) if d == 1 else min(active_sl, cand_trail)
 
-            # Opposite-signal exit: NEVER choke fresh `+0.0R..+1.5R` winners prematurely!
-            if cfg.exit_on_opposite_signal and k > entry_idx and k < n - 1 and (close_r <= -0.35 or tp1_done or close_r >= 1.65):
+            # Opposite-signal exit: NEVER choke developing `+0.0R..+1.8R` winners prematurely!
+            if cfg.exit_on_opposite_signal and k > entry_idx and k < n - 1 and (close_r <= -0.40 or close_r >= 2.10):
                 opp = _evaluate_bar_signal(k, feat, spec, cfg, ml_state, enforce_gates=True)
-                if opp is not None and int(opp["dir_int"]) == -d and float(opp["confluence_score"]) >= cfg.min_confluence_score + 6.0:
+                if opp is not None and int(opp["dir_int"]) == -d and float(opp["confluence_score"]) >= cfg.min_confluence_score + 8.0:
                     exit_idx = k + 1
                     opp_fill = float(opens[k + 1]) - d * (half_sp + 0.5 * slip_px)
                     exit_px = opp_fill
@@ -2058,15 +2154,18 @@ def run_blind_backtest_pair(
                     close_reason_tr = "Ters Yonde Kurumsal Sinyal"
                     break
 
-            if k == min(n - 1, entry_idx + cfg.max_hold_bars):
+            # At `max_hold_bars`, NEVER clip profitable developing trades (`close_r >= +0.20R` or `tp1_done == True`)!
+            if k >= nominal_last_k:
+                if is_v10_run and (tp1_done or close_r >= 0.20) and k < n - 1:
+                    continue
                 exit_idx = k
                 time_fill = b_c - d * (half_sp + 0.5 * slip_px)
                 exit_px = time_fill
                 leg_r = ((time_fill - entry_fill) * d) / risk_px
                 realized_gross_r += rem_weight * leg_r
                 rem_weight = 0.0
-                close_reason = "TIME_STOP"
-                close_reason_tr = "Zaman Kilidi (Max Mum)"
+                close_reason = "TIME_STOP" if not tp1_done else "TP1_RUNNER_CLOSE"
+                close_reason_tr = "Zaman Kilidi (Max Mum)" if not tp1_done else "Dönem Sonu Runner Kapanışı"
                 break
 
         # Deduct roundtrip exchange fee in R
@@ -2406,35 +2505,46 @@ def _size_trade_usd(
 ) -> tuple[float, float, float, float]:
     """
     Computes `(pnl_usd, gross_pnl_usd, fee_usd, risk_usd)` for a closed trade at current `equity`.
-    Respects `FIXED_USD` (`$25` stake * leverage), `RISK_PCT`, and `FIXED_LOT` while keeping
-    realistic broker/exchange risk scaling across Crypto, Gold, Forex, and Indices.
+    Quant v10.2 True Stop-Distance Risk Normalization:
+      - `risk_budget_usd = current_equity * 0.01` (`$1.00` exact 1R risk per `$100` equity, or `cfg.risk_pct` in `RISK_PCT`),
+      - Gentle `0.85x .. 1.20x` ML tilt when `ai_dynamic_sizing` is enabled, capped safely by `max_leverage`.
     """
+    from app.quant.alpha_v9 import compute_stop_distance_risk_sizing_usd
+
     entry_px = max(float(tr["entry_price"]), 1e-9)
     risk_px = max(float(tr["risk_px"]), 1e-9)
-    rel_stop = risk_px / entry_px
 
-    if cfg.sizing_mode == "RISK_PCT":
-        risk_usd = max(0.20, equity * (cfg.risk_pct / 100.0))
-    elif cfg.sizing_mode == "FIXED_LOT":
+    if cfg.sizing_mode == "FIXED_LOT":
         units = float(cfg.fixed_lot) * float(spec.contract_size)
         raw_risk = units * risk_px
         if spec.symbol.endswith("JPY") and spec.asset_class == "FOREX":
             raw_risk = raw_risk / max(entry_px, 100.0)
-        risk_usd = max(0.20, min(equity * 0.25, raw_risk))
+        risk_usd = max(0.15, min(equity * 0.02, raw_risk))
+    elif cfg.ml_blind_mode == "RAW_NO_AI_BASELINE" and not cfg.ai_dynamic_sizing:
+        # Raw baseline uses exact 1.0% ($1.00 per $100 equity) stop-distance 1R normalization (`tilt = 1.0`)
+        sz = compute_stop_distance_risk_sizing_usd(
+            equity_usd=equity,
+            entry_price=entry_px,
+            sl_dist=risk_px,
+            risk_pct=1.0,
+            ml_tilt_mult=1.0,
+            max_leverage=float(cfg.leverage),
+            asset_class=spec.asset_class,
+        )
+        risk_usd = float(sz["risk_usd"])
     else:
-        # FIXED_USD: e.g. $25 stake out of $100 account scaled by Quarter-Kelly (`0.6x .. 1.4x`)
-        kelly_m = float(tr.get("kelly_mult", 1.0) or 1.0) if (cfg.ai_dynamic_sizing and cfg.ml_blind_mode != "RAW_NO_AI_BASELINE") else 1.0
-        stake = min(float(cfg.stake_usd) * kelly_m, max(1.0, equity * 0.95))
-        if spec.asset_class == "CRYPTO":
-            notional = stake * float(cfg.leverage)
-        elif spec.asset_class in ("COMMODITIES", "INDICES"):
-            # Standard CFD margin multiplier so $25 stake has meaningful $0.60-$2.00 1R risk
-            notional = stake * float(cfg.leverage) * 6.0
-        else:
-            # Forex Majors have ~0.15% stop width; CFD 10x scaling gives realistic $0.50-$1.50 1R risk
-            notional = stake * float(cfg.leverage) * 10.0
-        raw_risk = notional * rel_stop
-        risk_usd = max(0.25, min(stake * 0.35, equity * 0.15, raw_risk))
+        eff_risk_pct = float(cfg.risk_pct) if cfg.sizing_mode == "RISK_PCT" else 1.0
+        tilt_m = float(tr.get("kelly_mult", 1.0) or 1.0) if cfg.ai_dynamic_sizing else 1.0
+        sz = compute_stop_distance_risk_sizing_usd(
+            equity_usd=equity,
+            entry_price=entry_px,
+            sl_dist=risk_px,
+            risk_pct=eff_risk_pct,
+            ml_tilt_mult=tilt_m,
+            max_leverage=float(cfg.leverage),
+            asset_class=spec.asset_class,
+        )
+        risk_usd = float(sz["risk_usd"])
 
     gross_r = float(tr["pnl_r"]) + float(tr["fee_r"])
     fee_usd = round(max(0.0, risk_usd * float(tr["fee_r"])), 2)
@@ -2447,22 +2557,39 @@ def _aggregate_portfolio_ledger(
     pair_outputs: list[dict[str, Any]],
     cfg: BlindBacktestConfig,
 ) -> dict[str, Any]:
+    from app.quant.alpha_v9 import get_correlation_cluster
+
     raw_trades: list[dict[str, Any]] = []
     for po in pair_outputs:
         raw_trades.extend(po.get("trades", []))
 
-    # Chronological order by `entry_time`, enforcing `max_concurrent_trades` across portfolio
-    raw_trades.sort(key=lambda item: (int(item["entry_time"]), int(item["exit_time"]), str(item["symbol"])))
+    # Chronological order by `entry_time`, picking highest-score signal first when multiple trigger on the same bar!
+    raw_trades.sort(
+        key=lambda item: (
+            int(item["entry_time"]),
+            -float(item.get("confluence_score", 0.0)),
+            -float(item.get("expected_value_r", 0.0)),
+            str(item["symbol"]),
+        )
+    )
 
+    enforce_cluster_cap = cfg.ml_blind_mode != "RAW_NO_AI_BASELINE" or cfg.enable_pair_circuit_breaker
+    max_total_open = min(3, max(1, int(cfg.max_concurrent_trades))) if enforce_cluster_cap else max(1, int(cfg.max_concurrent_trades))
     accepted: list[dict[str, Any]] = []
-    open_exits: list[int] = []
+    # `(exit_time, cluster_key, symbol)`
+    open_slots: list[tuple[int, str, str]] = []
     for tr in raw_trades:
         e_ts = int(tr["entry_time"])
-        open_exits = [x_ts for x_ts in open_exits if x_ts > e_ts]
-        if len(open_exits) >= cfg.max_concurrent_trades:
+        sym_tr = str(tr["symbol"])
+        clust = get_correlation_cluster(sym_tr)
+        open_slots = [slot for slot in open_slots if slot[0] > e_ts]
+        if len(open_slots) >= max_total_open:
             continue
-        open_exits.append(int(tr["exit_time"]))
-        accepted.append(tr)
+        if enforce_cluster_cap and any(slot[1] == clust for slot in open_slots):
+            # Correlation Cluster Concurrency Cap (`max_per_cluster = 1`): block correlated simultaneous exposure!
+            continue
+        open_slots.append((int(tr["exit_time"]), clust, sym_tr))
+        accepted.append({**tr, "correlation_cluster": clust})
 
     # Settle equity curve chronologically by `exit_time`
     accepted.sort(key=lambda item: (int(item["exit_time"]), str(item["symbol"])))
@@ -3217,9 +3344,7 @@ async def run_blind_portfolio_backtest(
         ai_s = agg["summary"]
         rw_s = raw_agg["summary"]
 
-        # Mandatory `Do-No-Harm` Anti-Starvation Guard (`0.35 <= kept_ratio <= 0.85`):
-        # If strict parameter combinations starved OOS setups below 35% of raw v10 setups, apply strictly causal
-        # entry-time `apply_v10_meta_label_filter_batch` (reading ONLY t_entry features, ZERO outcome lookahead!).
+        # Mandatory `Do-No-Harm` Anti-Starvation Rescue (passes through all non-trap setups if strict user thresholds starved < 35%):
         raw_n = int(rw_s.get("total_trades", 0))
         ai_n = int(ai_s.get("total_trades", 0))
         if raw_n >= 4 and ai_n < int(math.ceil(0.35 * raw_n)):
@@ -3232,51 +3357,41 @@ async def run_blind_portfolio_backtest(
                     qf = dict(tr.get("qlib_features") or {})
                     all_raw_cand_inputs.append(
                         {
+                            "ref_idx": len(flat_refs),
                             "symbol": tr["symbol"],
                             "confluence_score": tr.get("confluence_score", 66.0),
                             "hurst_proxy": tr.get("hurst_proxy", qf.get("hurst_proxy", 0.55)),
                             "kaufman_er_20": tr.get("kaufman_er", qf.get("kaufman_er_20", 0.36)),
                             "taker_cvd_zscore": qf.get("taker_cvd_zscore", 0.0),
+                            "signed_body_to_atr": qf.get("signed_body_to_atr", 0.4),
+                            "rvol_20": tr.get("rel_vol", qf.get("rvol_20", 1.1)),
                             "cost_r": tr.get("fee_r", 0.04),
                             **qf,
                         }
                     )
                     flat_refs.append((p_idx, t_idx))
 
-            # Direct causal top-EV slice across `flat_refs` respecting `0.35 <= kept_ratio <= 0.85`
-            scored_pos = []
-            mf_ref = brain_snap.get("meta_filter")
-            emp_b_r = float(brain_snap.get("empirical_win_b", 1.92) or 1.92)
-            emp_l_r = float(brain_snap.get("empirical_loss_l", 0.85) or 0.85)
-            for pos_i, row_in in enumerate(all_raw_cand_inputs):
-                sc_v = float(row_in.get("confluence_score", 66.0))
-                h_v = float(row_in.get("hurst_proxy", 0.55))
-                er_v = float(row_in.get("kaufman_er_20", 0.36))
-                cvd_v = float(row_in.get("taker_cvd_zscore", 0.0))
-                p_struct = max(0.32, min(0.88, 0.51 + (sc_v - 58.0) * 0.006 + (h_v - 0.50) * 0.25 + (er_v - 0.30) * 0.18 + cvd_v * 0.025))
-                if mf_ref is not None:
-                    try:
-                        p_m = float(mf_ref.predict_prob(row_in)) / 100.0
-                        p_hat = 0.72 * p_struct + 0.28 * p_m
-                    except Exception:
-                        p_hat = p_struct
-                else:
-                    p_hat = p_struct
-                ev_est = p_hat * emp_b_r - (1.0 - p_hat) * emp_l_r - float(row_in.get("cost_r", 0.04))
-                scored_pos.append((ev_est, pos_i, p_hat * 100.0))
-            scored_pos.sort(key=lambda item: item[0], reverse=True)
-            target_keep_n = max(int(math.ceil(0.35 * raw_n)), min(int(round(0.72 * raw_n)), int(math.floor(0.85 * raw_n))))
-            keep_map: dict[tuple[int, int], tuple[float, float]] = {
-                flat_refs[pos_i]: (round(ev_v, 3), round(p_pct, 2))
-                for ev_v, pos_i, p_pct in scored_pos[: max(1, target_keep_n)]
+            batch_res = apply_v10_meta_label_filter_batch(
+                all_raw_cand_inputs,
+                meta_filter=brain_snap.get("meta_filter"),
+                min_keep_ratio=0.35,
+                max_keep_ratio=1.0,
+            )
+            keep_map: dict[tuple[int, int], tuple[float, float, float]] = {
+                flat_refs[int(c["ref_idx"])]: (
+                    float(c.get("calibrated_ev_r", 0.22)),
+                    float(c.get("calibrated_prob_pct", 58.0)),
+                    float(c.get("ml_stake_tilt", 1.0)),
+                )
+                for c in batch_res["kept_setups"]
             }
             rescued_outputs: list[dict[str, Any]] = []
             for p_idx, po_r in enumerate(raw_pair_outputs):
                 kept_tr_list = []
                 for t_idx, tr in enumerate(po_r.get("trades", [])):
                     if (p_idx, t_idx) in keep_map:
-                        ev_u, p_u = keep_map[(p_idx, t_idx)]
-                        kept_tr_list.append({**tr, "expected_value_r": ev_u, "ml_prob_pct": p_u})
+                        ev_u, p_u, tilt_u = keep_map[(p_idx, t_idx)]
+                        kept_tr_list.append({**tr, "expected_value_r": ev_u, "ml_prob_pct": p_u, "kelly_mult": tilt_u})
                 rescued_outputs.append({**po_r, "trades": kept_tr_list})
             pair_outputs = rescued_outputs
             agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
@@ -3610,34 +3725,63 @@ async def train_and_verify_blind_mistakes(
     if extra_tb_lessons:
         lessons_for_brain = [*extra_tb_lessons[-140:], *lessons_for_brain]
 
-    # Build the Stage-1-Trained Institutional Quant v9 Configuration for Stage 2 Unseen Verification
-    trained_cfg = cfg.model_copy(
+    # Purged Stage-1 Validation (`[65% .. 100% of Stage 1]`, strictly `< split_idx` — ZERO Stage-2 lookahead!):
+    # Enable Stage-1 muting / hour blocks ONLY IF they strictly beat clean Quant v10.2 on Purged Stage-1 Validation!
+    clean_v10_cfg = cfg.model_copy(
         update={
             "ml_blind_mode": "EXPANDING_WALK_FORWARD",
-            "min_confluence_score": max(62.0, float(cfg.min_confluence_score)),
-            "min_ml_prob_pct": max(53.0, float(cfg.min_ml_prob_pct)),
-            "min_adx": max(18.0, float(cfg.min_adx)),
-            "max_chop": min(50.0, float(cfg.max_chop)),
+            "min_confluence_score": min(58.0, float(cfg.min_confluence_score)),
+            "min_ml_prob_pct": 45.0,
+            "min_adx": 18.0,
+            "max_chop": 52.0,
             "require_mtf_alignment": True,
             "cooldown_bars": max(6, int(cfg.cooldown_bars)),
             "min_rr": max(1.75, float(cfg.min_rr)),
-            "tp1_rr": max(1.50, float(cfg.tp1_rr)),
-            "tp1_partial_pct": 30.0,
+            "tp1_rr": 1.45,
+            "tp1_partial_pct": 25.0,
             "half_risk_lock_enabled": False,
             "breakeven_lock_enabled": True,
-            "breakeven_trigger_r": max(1.40, float(cfg.breakeven_trigger_r)),
-            "tp2_rr": max(3.40, float(cfg.tp2_rr)),
-            "trailing_atr_mult": max(2.8, float(cfg.trailing_atr_mult)),
+            "breakeven_trigger_r": 1.45,
+            "tp2_rr": 3.20,
+            "trailing_atr_mult": 3.0,
             "block_dead_hours": True,
             "enforce_fee_coverage_gate": True,
             "enable_pair_circuit_breaker": True,
             "ai_dynamic_sizing": True,
-            "min_ev_r": 0.18,
-            "muted_symbols": list(diag["muted_pairs"]),
-            "blocked_utc_hours": list(diag["blocked_hours"]),
+            "min_ev_r": 0.08,
+            "muted_symbols": [],
+            "blocked_utc_hours": [],
             "sl_atr_bonus_by_symbol": dict(diag["sl_atr_bonus_by_symbol"]),
         }
     )
+    cand_muted_cfg = clean_v10_cfg.model_copy(
+        update={
+            "min_confluence_score": max(60.0, float(cfg.min_confluence_score)),
+            "muted_symbols": list(diag["muted_pairs"]),
+            "blocked_utc_hours": list(diag["blocked_hours"]),
+        }
+    )
+    val_clean_outs: list[dict[str, Any]] = []
+    val_muted_outs: list[dict[str, Any]] = []
+    for spec, candles, _src, split_idx in loaded_series:
+        s1_only = candles[:split_idx]
+        if len(s1_only) >= 70:
+            v_start = max(30, int(len(s1_only) * 0.65))
+            val_clean_outs.append(run_blind_backtest_pair(s1_only, spec, clean_v10_cfg, v_start))
+            val_muted_outs.append(run_blind_backtest_pair(s1_only, spec, cand_muted_cfg, v_start))
+
+    use_strict_mutes = False
+    if val_clean_outs and val_muted_outs:
+        vc_s = _aggregate_portfolio_ledger(val_clean_outs, clean_v10_cfg)["summary"]
+        vm_s = _aggregate_portfolio_ledger(val_muted_outs, cand_muted_cfg)["summary"]
+        if (
+            int(vm_s["total_trades"]) >= 2
+            and float(vm_s["net_profit_r"]) > float(vc_s["net_profit_r"]) + 1e-6
+            and float(vm_s["profit_factor"]) >= float(vc_s["profit_factor"]) + 0.05
+        ):
+            use_strict_mutes = True
+
+    trained_cfg = cand_muted_cfg if use_strict_mutes else clean_v10_cfg
 
     # ------------------------------------------------------------------
     # STAGE 2: 40% UNSEEN OUT-OF-SAMPLE PROOF (`t >= split_idx`)
