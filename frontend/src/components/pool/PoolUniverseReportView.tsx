@@ -23,6 +23,7 @@ import {
   type PoolOverviewResponse,
   type PoolPairEvaluationItem,
 } from "@/lib/poolApi";
+import { useEngineVersion } from "@/lib/version";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 type PoolFilterKey =
@@ -254,6 +255,7 @@ export function PoolUniverseReportView({
     });
   }, [trades, originFilter, outcomeFilter, searchQuery]);
 
+  const { version: engineVersion } = useEngineVersion();
   const summary = overview?.summary;
   const scanning = Boolean(summary?.scan_in_progress || busyScan);
 
@@ -271,7 +273,7 @@ export function PoolUniverseReportView({
               🌐 80-Parite Çoklu Borsa Havuzu &amp; Kör İşlem Raporu
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-emerald-300 text-[10.5px] font-mono font-semibold">
-              Quant v10 (Orderflow + SMC + Killzone) · Zero-Lookahead · 5&apos;li Parti
+              Quant {engineVersion} (Orderflow + SMC + Killzone) · Zero-Lookahead · 5&apos;li Parti
             </span>
           </div>
           <p className="text-xs text-muted max-w-3xl">

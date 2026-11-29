@@ -14,6 +14,7 @@ import {
 } from "@/lib/lots";
 import type { LeverageChoice } from "@/components/LeverageBadge";
 import { saveSharedPairContext, type TestOrderDraftHandoff } from "@/components/WorkspaceSwitcher";
+import { hydrateEngineVersion } from "@/lib/version";
 import type {
   AlphaFilterConfig,
   AlphaScannerResponse,
@@ -416,6 +417,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const fallbackLive = instruments.find((i) => i.tick !== null)?.symbol ?? currentSym;
       const initialSymbol = currentValid ? currentSym : fallbackLive;
       saveSharedPairContext(initialSymbol, get().timeframe);
+      hydrateEngineVersion(brainState);
       set({
         selectedSymbol: initialSymbol,
         feedStatus,
@@ -1214,12 +1216,16 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   fetchBrainState: async () => {
     try {
       const brainState = await api.get<BrainStateResponse>("/api/brain/state");
+      hydrateEngineVersion(brainState);
       set({ brainState });
     } catch {
       // ignore transient error
     }
   },
-  setBrainState: (brainState) => set({ brainState }),
+  setBrainState: (brainState) => {
+    hydrateEngineVersion(brainState);
+    set({ brainState });
+  },
   fetchPerfMetrics: async () => {
     try {
       const perfMetrics = await api.get<PerfMetricsResponse>("/api/perf/metrics");

@@ -294,8 +294,10 @@ async def analyze_pair(
             timeframe=effective_tf,
             allow_cold_bars_signal=True,
         )
+        from app.core.version import ENGINE_VERSION
+
         if signal.direction in ("BUY", "SELL") and len(closed_ltf_bars) >= 24 and not q9_check.get("approved"):
-            veto_txt = str(q9_check.get("skip_reason_tr") or "Quant v10 Orderflow/SMC filtresi aktif")
+            veto_txt = str(q9_check.get("skip_reason_tr") or f"Quant {ENGINE_VERSION} Orderflow/SMC filtresi aktif")
             signal = signal.model_copy(
                 update={
                     "direction": "NEUTRAL",
@@ -367,7 +369,7 @@ async def analyze_pair(
 
         strat.engine_metrics = {
             **strat.engine_metrics,
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "candidate_preview": cand_preview,
             "expert_commentary": exp_comm,
             "closed_bar_ts": int(closed_ltf_bars[-1]["time"]) if closed_ltf_bars else 0,

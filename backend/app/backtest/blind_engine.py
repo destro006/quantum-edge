@@ -758,13 +758,15 @@ def _capture_brain_causal_snapshot() -> dict[str, Any]:
             for r in list(getattr(signal_learner, "_calibration_rules", {}).values())
             if r.get("active", True)
         ]
+        from app.core.version import ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
+
         gen = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
         return {
-            "version": "v10",
-            "engine_version": "v10",
-            "brain_version": max(10, int(getattr(brain_service, "brain_version", 10) or 10)),
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "brain_version": max(ENGINE_VERSION_MAJOR, int(getattr(brain_service, "brain_version", ENGINE_VERSION_MAJOR) or ENGINE_VERSION_MAJOR)),
             "brain_generation": gen,
-            "brain_generation_label": f"v10.{gen}",
+            "brain_generation_label": format_engine_cycle_label_tr(gen),
             "max_trained_exit_ts": int(getattr(brain_service, "max_trained_exit_ts", 0) or 0),
             "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
             "v9_bootcamp_samples": int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0),
@@ -780,12 +782,14 @@ def _capture_brain_causal_snapshot() -> dict[str, Any]:
             "calibration_rules": rules_list,
         }
     except Exception:
+        from app.core.version import ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
+
         return {
-            "version": "v10",
-            "engine_version": "v10",
-            "brain_version": 10,
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "brain_version": ENGINE_VERSION_MAJOR,
             "brain_generation": 1,
-            "brain_generation_label": "v10.1",
+            "brain_generation_label": format_engine_cycle_label_tr(1),
             "max_trained_exit_ts": 0,
             "v9_bootcamp_completed": False,
             "v9_bootcamp_samples": 0,
@@ -3120,13 +3124,17 @@ def _build_oos_proof_banner(
     window_offset_days: int = 0,
     t_oos_cutoff: int = 0,
 ) -> dict[str, Any]:
-    gen_lbl = str(brain_sig.get("brain_generation_label") or f"v10.{brain_sig.get('brain_generation', 1)}")
+    from app.core.version import ENGINE_VERSION, format_engine_cycle_label_tr
+
+    gen_num = int(brain_sig.get("brain_generation", 1) or 1)
+    gen_lbl = format_engine_cycle_label_tr(gen_num)
     raw_trades = int(raw_summary.get("total_trades", 0))
     ai_trades = int(ai_summary.get("total_trades", 0))
     return {
         "enabled": True,
-        "engine_version": "v10",
-        "brain_generation": int(brain_sig.get("brain_generation", 1)),
+        "version": ENGINE_VERSION,
+        "engine_version": ENGINE_VERSION,
+        "brain_generation": gen_num,
         "brain_generation_label": gen_lbl,
         "v9_bootcamp_completed": bool(brain_sig.get("v9_bootcamp_completed", False)),
         "v10_bootcamp_completed": bool(brain_sig.get("v9_bootcamp_completed", False)),

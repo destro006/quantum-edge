@@ -496,8 +496,10 @@ class MetaLabelingFilter:
         self._pred_cache.clear()
         if self._model is not None:
             self.last_trained_at = _now_iso()
+        from app.core.version import ENGINE_VERSION
+
         return {
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "kind": self.model_kind,
             "samples": self.trained_samples,
             "feature_dim": self.feature_dim,
@@ -732,6 +734,7 @@ class QuantumMetaLearner:
 
     def get_brain_generation_signature(self) -> dict[str, Any]:
         from app.brain.signal_learner import signal_learner
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
 
         gen = max(1, int(getattr(self, "brain_generation", 1) or 1))
         ml_cnt = max(
@@ -739,11 +742,12 @@ class QuantumMetaLearner:
             int(getattr(self.meta_filter, "trained_samples", 0) or 0),
         )
         return {
-            "version": "v10",
-            "engine_version": "v10",
-            "brain_version": max(10, int(self.brain_version or 10)),
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "brain_version": max(ENGINE_VERSION_MAJOR, int(self.brain_version or ENGINE_VERSION_MAJOR)),
             "brain_generation": gen,
-            "brain_generation_label": f"v10.{gen}",
+            "brain_generation_label": format_engine_cycle_label_tr(gen),
+            "display_badge_tr": format_engine_cycle_label_tr(gen),
             "total_lessons": int(self.total_lessons),
             "ml_samples": ml_cnt,
             "active_rules_count": len(getattr(signal_learner, "_calibration_rules", {})),
@@ -762,10 +766,12 @@ class QuantumMetaLearner:
         }
 
     def _extra_state_payload(self) -> dict[str, Any]:
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION
+
         return {
-            "version": "v10",
-            "engine_version": "v10",
-            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "engine_arch": ENGINE_ARCH,
             "brain_generation": int(self.brain_generation),
             "max_trained_exit_ts": int(self.max_trained_exit_ts),
             "v9_bootcamp_completed": bool(self.v9_bootcamp_completed),
@@ -1314,6 +1320,9 @@ class QuantumMetaLearner:
                     if self.total_lessons < int(self.meta_filter.trained_samples):
                         self.total_lessons = int(self.meta_filter.trained_samples)
 
+            from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
+            self.brain_version = max(ENGINE_VERSION_MAJOR, int(self.brain_version or ENGINE_VERSION_MAJOR))
             self.last_saved_at = await self.storage.save_brain_state(
                 brain_version=self.brain_version,
                 cumulative_profit_gain=self.cumulative_profit_gain,
@@ -1327,18 +1336,20 @@ class QuantumMetaLearner:
                     "upgrade_brain_to_v10_orderflow_smc_meta",
                     {
                         "brain_version": self.brain_version,
-                        "version": "v10",
-                        "engine_version": "v10",
-                        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+                        "version": ENGINE_VERSION,
+                        "engine_version": ENGINE_VERSION,
+                        "engine_arch": ENGINE_ARCH,
                         "meta_samples": int(self.meta_filter.trained_samples),
                         "meta_filter_mode": self.meta_filter.meta_filter_mode,
                         "oos_gate_passed": bool(self.meta_filter.oos_gate_passed),
                     },
                 )
 
+        from app.core.version import ENGINE_VERSION
+
         return {
-            "version": "v10",
-            "engine_version": "v10",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "brain_version": self.brain_version,
             "meta_filter_mode": self.meta_filter.meta_filter_mode,
             "starvation_guard_active": True,
@@ -1348,11 +1359,15 @@ class QuantumMetaLearner:
     upgrade_brain_to_v10_meta = upgrade_brain_to_v9_meta
 
     async def ensure_v9_startup_ready(self) -> None:
-        """Fast idempotent guard ensuring DB binding, `v10_clean_slate_v1` migration, and active Quant v10 Meta-Labeler."""
+        """Fast idempotent guard ensuring DB binding, active `ENGINE_VERSION` sync, and Meta-Labeler readiness."""
+        from app.core.version import ENGINE_VERSION_MAJOR
+
         need_rebind = self.storage._pool is None and self.storage._sqlite_path != self.storage._effective_sqlite_path()
         has_clean_v10 = await self.storage.has_migration("v10_clean_slate_v1")
-        if need_rebind or not has_clean_v10 or int(self.brain_version) < 10 or not self.meta_filter.oos_gate_passed:
+        if need_rebind or not has_clean_v10 or int(self.brain_version) < ENGINE_VERSION_MAJOR or not self.meta_filter.oos_gate_passed:
             await self.upgrade_brain_to_v9_meta()
+        else:
+            await self.storage.sync_active_engine_version()
 
     ensure_v10_startup_ready = ensure_v9_startup_ready
 
@@ -2283,11 +2298,13 @@ class QuantumMetaLearner:
             )
             b_state = self.build_brain_state()
 
+        from app.core.version import ENGINE_VERSION, format_engine_cycle_label_tr
+
         delta_payload = {
-            "lesson_id": f"blind-evo-v{self.brain_version}",
+            "lesson_id": f"blind-evo-gen-{self.brain_generation}",
             "symbol": "PORTFOLIO",
-            "version": "v10",
-            "engine_version": "v10",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "ai_lesson_tr": summary_tr,
             "lessons_saved": saved_lessons,
             "rules_saved": len(calibration_rules),
@@ -2295,7 +2312,7 @@ class QuantumMetaLearner:
             "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
             "brain_version": self.brain_version,
             "brain_generation": self.brain_generation,
-            "brain_generation_label": f"v10.{self.brain_generation}",
+            "brain_generation_label": format_engine_cycle_label_tr(self.brain_generation),
             "active_rules_count": len(signal_learner._calibration_rules),
             "brain_state": b_state,
         }
@@ -2504,9 +2521,13 @@ class QuantumMetaLearner:
             )
             b_state = self.build_brain_state()
 
+        from app.core.version import ENGINE_VERSION, format_engine_cycle_label_tr
+
         delta_payload = {
-            "lesson_id": f"bootcamp-v9.{self.brain_generation}",
+            "lesson_id": f"bootcamp-gen-{self.brain_generation}",
             "symbol": "POOL_80",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "ai_lesson_tr": summary_tr,
             "lessons_saved": len(clean_batch),
             "rules_saved": len(calibration_rules),
@@ -2514,7 +2535,7 @@ class QuantumMetaLearner:
             "ml_samples": self.ml_training_samples_count,
             "brain_version": self.brain_version,
             "brain_generation": self.brain_generation,
-            "brain_generation_label": f"v9.{self.brain_generation}",
+            "brain_generation_label": format_engine_cycle_label_tr(self.brain_generation),
             "active_rules_count": len(signal_learner._calibration_rules),
             "brain_state": b_state,
         }
@@ -3209,10 +3230,11 @@ class QuantumMetaLearner:
             replay_cnt = self.total_lessons
 
         from app.brain.signal_learner import signal_learner
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
         from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
-        eff_ver_num = max(10, int(self.brain_version or 10))
+        eff_ver_num = max(ENGINE_VERSION_MAJOR, int(self.brain_version or ENGINE_VERSION_MAJOR))
         ml_table_cnt = int(getattr(self, "ml_training_samples_count", 0))
         eff_ml_samples = max(int(self.meta_filter.trained_samples or 0), ml_table_cnt)
         last_lesson_tr = str(getattr(self, "last_learned_lesson_tr", "") or self.last_post_mortem_tr or "")
@@ -3220,11 +3242,12 @@ class QuantumMetaLearner:
         eff_gen_num = max(1, int(getattr(self, "brain_generation", 1) or 1))
 
         return {
-            "version": "v10",
-            "engine_version": "v10",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "brain_version": eff_ver_num,
             "brain_generation": eff_gen_num,
-            "brain_generation_label": f"v10.{eff_gen_num}",
+            "brain_generation_label": format_engine_cycle_label_tr(eff_gen_num),
+            "display_badge_tr": format_engine_cycle_label_tr(eff_gen_num),
             "max_trained_exit_ts": int(getattr(self, "max_trained_exit_ts", 0) or 0),
             "v9_bootcamp_completed": bool(getattr(self, "v9_bootcamp_completed", False)),
             "v10_bootcamp_completed": bool(getattr(self, "v9_bootcamp_completed", False)),
@@ -3239,7 +3262,7 @@ class QuantumMetaLearner:
             "bootcamp_champion_symbols": list(getattr(self, "bootcamp_champion_symbols", [])),
             "bootcamp_shadow_watch": list(getattr(self, "bootcamp_shadow_watch", [])),
             "bootcamp_last_exam": dict(getattr(self, "bootcamp_last_exam", {})),
-            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "engine_arch": ENGINE_ARCH,
             "regime_filter": "SFP + CVD + Killzone",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],

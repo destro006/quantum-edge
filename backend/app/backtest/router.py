@@ -111,7 +111,9 @@ async def start_blind_backtest(
         "TRAIN_AND_VERIFY_2STAGE",
     ):
         body = body.model_copy(update={"persist_lessons_to_brain": True})
-    job_id = f"bt-qv10-{uuid.uuid4().hex[:8]}"
+    from app.core.version import ENGINE_VERSION, make_backtest_job_id
+
+    job_id = make_backtest_job_id(uuid.uuid4().hex[:8])
     _prune_old_jobs()
     _jobs[job_id] = {
         "job_id": job_id,
@@ -179,7 +181,9 @@ async def start_quant_v9_retrain_and_verify(
     from app.backtest.blind_engine import resolve_target_symbols
     from app.brain.continuous_brain import retrain_brain_quant_v9_and_verify
 
-    job_id = f"bt-qv10-{uuid.uuid4().hex[:8]}"
+    from app.core.version import ENGINE_VERSION, make_backtest_job_id
+
+    job_id = make_backtest_job_id(uuid.uuid4().hex[:8])
     _prune_old_jobs()
     syms = resolve_target_symbols(body)
     _jobs[job_id] = {
@@ -188,7 +192,7 @@ async def start_quant_v9_retrain_and_verify(
         "status": "RUNNING",
         "progress": {
             "progress_pct": 2.0,
-            "current_symbol": "Quant v10.2 Orderflow + SMC Başlatılıyor...",
+            "current_symbol": f"Quant {ENGINE_VERSION} Orderflow + SMC Başlatılıyor...",
             "completed_pairs": 0,
             "total_pairs": len(syms),
             "bars_scanned": 0,

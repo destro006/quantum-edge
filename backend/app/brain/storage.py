@@ -1168,6 +1168,7 @@ class BrainStorage:
                 await self.migrate_sqlite_to_postgres_if_needed()
                 await self.ensure_sim_balance_100_migration()
                 await self.ensure_strict_test_isolation_migration()
+                await self.sync_active_engine_version()
                 self._refresh_backup_metadata_sync()
                 return
             except Exception as exc:
@@ -1192,6 +1193,7 @@ class BrainStorage:
 
         await self.ensure_sim_balance_100_migration()
         await self.ensure_strict_test_isolation_migration()
+        await self.sync_active_engine_version()
 
         has_data_dir = bool((settings.data_dir or os.environ.get("DATA_DIR", "")).strip())
         on_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
@@ -1409,6 +1411,8 @@ class BrainStorage:
         return max(1, int(digits)) if digits else fallback
 
     async def load_brain_state(self) -> dict[str, Any] | None:
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
         if self._pool is not None:
             async with self._pool.acquire() as conn:
                 row = await conn.fetchrow("SELECT * FROM ai_brain_state WHERE id = 1")
@@ -1417,7 +1421,10 @@ class BrainStorage:
                 payload = json.loads(row["payload_json"])
                 row_ver = self._parse_brain_version_int(row["brain_version"], 1)
                 pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
-                payload["brain_version"] = max(1, row_ver, pay_ver)
+                payload["brain_version"] = max(ENGINE_VERSION_MAJOR, row_ver, pay_ver)
+                payload["version"] = ENGINE_VERSION
+                payload["engine_version"] = ENGINE_VERSION
+                payload["engine_arch"] = ENGINE_ARCH
                 self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
                 payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
                 payload["total_lessons"] = int(row["total_lessons"])
@@ -1435,7 +1442,10 @@ class BrainStorage:
             payload = json.loads(row["payload_json"])
             row_ver = self._parse_brain_version_int(row["brain_version"], 1)
             pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
-            payload["brain_version"] = max(1, row_ver, pay_ver)
+            payload["brain_version"] = max(ENGINE_VERSION_MAJOR, row_ver, pay_ver)
+            payload["version"] = ENGINE_VERSION
+            payload["engine_version"] = ENGINE_VERSION
+            payload["engine_arch"] = ENGINE_ARCH
             self._max_brain_version_seen = max(self._max_brain_version_seen, payload["brain_version"])
             payload["cumulative_profit_gain"] = float(row["cumulative_profit_gain"])
             payload["total_lessons"] = int(row["total_lessons"])
@@ -1491,16 +1501,21 @@ class BrainStorage:
         total_promotions: int,
         extra_payload: dict[str, Any] | None = None,
     ) -> str:
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
         t0 = time.perf_counter()
         if self._max_brain_version_seen <= 1:
             existing = await self.load_brain_state()
             if existing:
                 self._max_brain_version_seen = max(self._max_brain_version_seen, int(existing.get("brain_version", 1)))
-        safe_version = max(1, int(brain_version), self._max_brain_version_seen)
+        safe_version = max(ENGINE_VERSION_MAJOR, int(brain_version), self._max_brain_version_seen)
         self._max_brain_version_seen = safe_version
         now_iso = _now_iso()
         payload = {
             **(extra_payload or {}),
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "engine_arch": ENGINE_ARCH,
             "brain_version": safe_version,
             "cumulative_profit_gain": round(float(cumulative_profit_gain), 3),
             "total_lessons": int(total_lessons),
@@ -4648,9 +4663,12 @@ class BrainStorage:
           - Clears legacy `v9` over-blocking `calibration_rules`,
           - Transitions `ai_brain_state` to `version = "v10"` (`brain_version >= 10`, `engine_arch = "QUANT_V10_ORDERFLOW_SMC_META"`).
         """
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
         mig_key = "v10_clean_slate_v1"
         if await self.has_migration(mig_key):
-            return {"migrated": False, "already_migrated": True, "version": "v10", "migration_key": mig_key}
+            await self.sync_active_engine_version()
+            return {"migrated": False, "already_migrated": True, "version": ENGINE_VERSION, "migration_key": mig_key}
 
         now_iso = _now_iso()
         purged_ml = 0
@@ -4676,18 +4694,18 @@ class BrainStorage:
 
                 row_st = await conn.fetchrow("SELECT * FROM ai_brain_state WHERE id = 1")
                 payload: dict[str, Any] = {}
-                cur_bv = 10
+                cur_bv = ENGINE_VERSION_MAJOR
                 if row_st:
-                    cur_bv = max(10, int(row_st["brain_version"] or 10))
+                    cur_bv = max(ENGINE_VERSION_MAJOR, int(row_st["brain_version"] or ENGINE_VERSION_MAJOR))
                     try:
                         payload = json.loads(row_st["payload_json"] or "{}")
                     except Exception:
                         payload = {}
                 payload.update(
                     {
-                        "version": "v10",
-                        "engine_version": "v10",
-                        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+                        "version": ENGINE_VERSION,
+                        "engine_version": ENGINE_VERSION,
+                        "engine_arch": ENGINE_ARCH,
                         "v9_bootcamp_completed": False,
                         "v10_bootcamp_completed": False,
                         "v9_bootcamp_samples": 0,
@@ -4702,7 +4720,7 @@ class BrainStorage:
                     INSERT INTO ai_brain_state (id, brain_version, cumulative_profit_gain, total_lessons, active_champion_id, total_promotions, last_saved_at, payload_json)
                     VALUES (1, $1, 0.0, $2, $3, 0, $4, $5)
                     ON CONFLICT (id) DO UPDATE SET
-                        brain_version = GREATEST(10, ai_brain_state.brain_version),
+                        brain_version = GREATEST($1, ai_brain_state.brain_version),
                         total_lessons = $2,
                         active_champion_id = $3,
                         last_saved_at = $4,
@@ -4743,11 +4761,11 @@ class BrainStorage:
                 cur = await conn.execute("SELECT brain_version, cumulative_profit_gain, total_promotions, payload_json FROM ai_brain_state WHERE id = 1")
                 row_st = await cur.fetchone()
                 payload = {}
-                cur_bv = 10
+                cur_bv = ENGINE_VERSION_MAJOR
                 cum_gain = 0.0
                 tot_prom = 0
                 if row_st:
-                    cur_bv = max(10, int(row_st[0] or 10))
+                    cur_bv = max(ENGINE_VERSION_MAJOR, int(row_st[0] or ENGINE_VERSION_MAJOR))
                     cum_gain = float(row_st[1] or 0.0)
                     tot_prom = int(row_st[2] or 0)
                     try:
@@ -4756,9 +4774,9 @@ class BrainStorage:
                         payload = {}
                 payload.update(
                     {
-                        "version": "v10",
-                        "engine_version": "v10",
-                        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+                        "version": ENGINE_VERSION,
+                        "engine_version": ENGINE_VERSION,
+                        "engine_arch": ENGINE_ARCH,
                         "v9_bootcamp_completed": False,
                         "v10_bootcamp_completed": False,
                         "v9_bootcamp_samples": 0,
@@ -4784,7 +4802,7 @@ class BrainStorage:
             "migrated": True,
             "already_migrated": False,
             "migration_key": mig_key,
-            "version": "v10",
+            "version": ENGINE_VERSION,
             "purged_ml_samples": purged_ml,
             "purged_replay_lessons": purged_lessons,
             "purged_calibration_rules": purged_rules,
@@ -4792,3 +4810,138 @@ class BrainStorage:
         }
         await self.mark_migration(mig_key, details)
         return details
+
+    async def sync_active_engine_version(self) -> dict[str, Any]:
+        """Auto-syncs persisted `ai_brain_state` to `ENGINE_VERSION` on boot so stale SQLite rows never override active code."""
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
+        now_iso = _now_iso()
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT brain_version, payload_json FROM ai_brain_state WHERE id = 1")
+                if row:
+                    try:
+                        payload = json.loads(row["payload_json"] or "{}")
+                    except Exception:
+                        payload = {}
+                    cur_bv = max(ENGINE_VERSION_MAJOR, int(row["brain_version"] or ENGINE_VERSION_MAJOR))
+                    if payload.get("version") != ENGINE_VERSION or int(row["brain_version"] or 0) < ENGINE_VERSION_MAJOR:
+                        payload["version"] = ENGINE_VERSION
+                        payload["engine_version"] = ENGINE_VERSION
+                        payload["engine_arch"] = ENGINE_ARCH
+                        payload["brain_version"] = cur_bv
+                        await conn.execute(
+                            "UPDATE ai_brain_state SET brain_version = $1, last_saved_at = $2, payload_json = $3 WHERE id = 1",
+                            cur_bv,
+                            now_iso,
+                            fast_dumps_str(payload),
+                        )
+            return {"version": ENGINE_VERSION, "synced": True}
+
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute("SELECT brain_version, payload_json FROM ai_brain_state WHERE id = 1")
+            row = await cur.fetchone()
+            if row:
+                try:
+                    payload = json.loads(row[1] or "{}")
+                except Exception:
+                    payload = {}
+                cur_bv = max(ENGINE_VERSION_MAJOR, int(row[0] or ENGINE_VERSION_MAJOR))
+                if payload.get("version") != ENGINE_VERSION or int(row[0] or 0) < ENGINE_VERSION_MAJOR:
+                    payload["version"] = ENGINE_VERSION
+                    payload["engine_version"] = ENGINE_VERSION
+                    payload["engine_arch"] = ENGINE_ARCH
+                    payload["brain_version"] = cur_bv
+                    await conn.execute(
+                        "UPDATE ai_brain_state SET brain_version = ?, last_saved_at = ?, payload_json = ? WHERE id = 1",
+                        (cur_bv, now_iso, fast_dumps_str(payload)),
+                    )
+                    await conn.commit()
+            return {"version": ENGINE_VERSION, "synced": True}
+        finally:
+            await conn.close()
+
+    async def save_latest_one_click_report(self, report: dict[str, Any]) -> None:
+        """Persists the latest 1-Click Train + Blind Test report in SQLite/PG so mobile reloads retain it."""
+        now_iso = _now_iso()
+        raw_json = fast_dumps_str(report)
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS one_click_reports (
+                        id INTEGER PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO one_click_reports (id, payload_json, updated_at)
+                    VALUES (1, $1, $2)
+                    ON CONFLICT (id) DO UPDATE SET payload_json = $1, updated_at = $2
+                    """,
+                    raw_json,
+                    now_iso,
+                )
+            return
+
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS one_click_reports (
+                    id INTEGER PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            await conn.execute(
+                "INSERT OR REPLACE INTO one_click_reports (id, payload_json, updated_at) VALUES (1, ?, ?)",
+                (raw_json, now_iso),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def load_latest_one_click_report(self) -> dict[str, Any] | None:
+        """Loads the persisted 1-Click Train + Blind Test report, automatically stamping active `ENGINE_VERSION`."""
+        from app.core.version import ENGINE_VERSION
+
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                try:
+                    row = await conn.fetchrow("SELECT payload_json FROM one_click_reports WHERE id = 1")
+                except Exception:
+                    row = None
+                if not row:
+                    return None
+                data = json.loads(row["payload_json"])
+                data["version"] = ENGINE_VERSION
+                data["engine_version"] = ENGINE_VERSION
+                return data
+
+        conn = await self._sqlite_conn()
+        try:
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS one_click_reports (
+                    id INTEGER PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            cur = await conn.execute("SELECT payload_json FROM one_click_reports WHERE id = 1")
+            row = await cur.fetchone()
+            if not row:
+                return None
+            data = json.loads(row[0])
+            data["version"] = ENGINE_VERSION
+            data["engine_version"] = ENGINE_VERSION
+            return data
+        finally:
+            await conn.close()

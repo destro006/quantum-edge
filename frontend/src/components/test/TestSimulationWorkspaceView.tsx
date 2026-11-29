@@ -45,6 +45,7 @@ import { PoolUniverseReportView } from "@/components/pool/PoolUniverseReportView
 import { BacktestLabView } from "@/components/test/BacktestLabView";
 import { dispatchAutopilotDelta, openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { dispatchPoolDelta } from "@/lib/poolApi";
+import { formatEngineCycleBadgeTr, hydrateEngineVersion } from "@/lib/version";
 import {
   OpenPositionDistressBadge,
   TradeRiskWarningBanner,
@@ -292,6 +293,9 @@ export function TestSimulationWorkspaceView() {
       setState(s);
       if (s.latest_backtest && !personalBtResult) {
         setPersonalBtResult(s.latest_backtest);
+      }
+      if (s.ai_training_telemetry) {
+        hydrateEngineVersion(s.ai_training_telemetry);
       }
       if (!testBalFocused) {
         setTestBalText(String(s.summary.starting_balance_usd ?? 100));
@@ -653,6 +657,11 @@ export function TestSimulationWorkspaceView() {
             useTerminalStore.getState().applySimUpdate(msg.data);
           } else if (msg.type === "signal_sim_update") {
             useTerminalStore.getState().setSignalSimReport(msg.data);
+          } else if (msg.type === "system_version" && msg.data) {
+            hydrateEngineVersion(msg.data);
+          } else if (msg.type === "one_click_progress" || msg.type === "one_click_complete") {
+            if (msg.data) hydrateEngineVersion(msg.data);
+            window.dispatchEvent(new CustomEvent("qe:one-click-ws", { detail: msg }));
           } else if (msg.type === "backtest_progress" || msg.type === "backtest_complete") {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
           } else if (msg.type === "bootcamp_progress" || msg.type === "bootcamp_complete") {
@@ -2855,18 +2864,18 @@ export function TestSimulationWorkspaceView() {
             <Brain className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>🧬 Canlı AI Öz-Eğitim:</span>
           </span>
-          <span>
-            Eğitilen İşlem: <strong className="text-ink">{aiTelemetry?.total_lessons ?? 0}</strong>
+          <span
+            data-testid="test-unified-version-badge"
+            className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/50 text-emerald-300 font-bold"
+          >
+            {formatEngineCycleBadgeTr(
+              aiTelemetry?.engine_version || aiTelemetry?.version,
+              aiTelemetry?.brain_generation
+            )}
           </span>
           <span>·</span>
           <span>
-            Beyin:{" "}
-            <strong className="text-[#38BDF8]">
-              {aiTelemetry?.version === "v9"
-                ? "v10"
-                : aiTelemetry?.version ?? `v${Math.max(10, aiTelemetry?.brain_version ?? 10)}`}{" "}
-              (Orderflow + Meta-Label)
-            </strong>
+            Eğitilen İşlem: <strong className="text-ink">{aiTelemetry?.total_lessons ?? 0}</strong>
           </span>
           <span>·</span>
           <span>
@@ -2888,6 +2897,16 @@ export function TestSimulationWorkspaceView() {
         </div>
 
         <div className="flex items-center gap-2 min-w-0 max-w-full lg:max-w-[52%]">
+          {subView !== "backtest" && (
+            <button
+              type="button"
+              data-testid="test-quick-one-click-btn"
+              onClick={() => setSubView("backtest")}
+              className="h-6 px-2.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/70 text-emerald-300 font-bold text-[10.5px] inline-flex items-center gap-1 shrink-0"
+            >
+              <span>🚀 Tek Tık Eğit &amp; Rapor</span>
+            </button>
+          )}
           {subView === "live" && (
             <button
               type="button"

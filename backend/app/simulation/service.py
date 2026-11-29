@@ -402,6 +402,7 @@ class SimulationService:
         }
 
         from app.brain.meta_learner import brain_service
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
         from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
@@ -410,9 +411,10 @@ class SimulationService:
         )[:40]
         open_positions = sorted(self.sim.open_positions(), key=lambda p: p.opened_ts, reverse=True)
         state = SimStateResponse(
-            version="v9",
-            brain_version=max(9, int(getattr(brain_service, "brain_version", 9) or 9)),
-            engine_arch="QUANT_V9_TRIPLE_BARRIER_META",
+            version=ENGINE_VERSION,
+            engine_version=ENGINE_VERSION,
+            brain_version=max(ENGINE_VERSION_MAJOR, int(getattr(brain_service, "brain_version", ENGINE_VERSION_MAJOR) or ENGINE_VERSION_MAJOR)),
+            engine_arch=ENGINE_ARCH,
             pool_size=uni_tel["pool_size"],
             active_pairs_count=uni_tel["active_pairs_count"],
             tp1_trigger_r=QUANT_V9_EXIT_PARAMS["tp1_trigger_r"],

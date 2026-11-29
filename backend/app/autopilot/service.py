@@ -33,6 +33,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from app.config import settings
+from app.core.version import ENGINE_VERSION
 from app.database import ring_store
 from app.execution.account_autonomy import account_autonomy_service
 from app.execution.ccxt_adapter import live_order_guard_status, live_orders_enabled
@@ -389,6 +390,7 @@ class AIAutopilotController:
         ]
         if not focus_syms:
             focus_syms = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT"]
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
         from app.quant.alpha_v10 import QUANT_ENGINE_VERSION, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
@@ -397,12 +399,12 @@ class AIAutopilotController:
         return {
             "version": QUANT_ENGINE_VERSION,
             "engine_version": QUANT_ENGINE_VERSION,
-            "brain_version": max(10, int(getattr(brain_service, "brain_version", 10) or 10)),
+            "brain_version": max(ENGINE_VERSION_MAJOR, int(getattr(brain_service, "brain_version", ENGINE_VERSION_MAJOR) or ENGINE_VERSION_MAJOR)),
             "brain_generation": gen,
-            "brain_generation_label": f"v10.{gen}",
+            "brain_generation_label": format_engine_cycle_label_tr(gen),
             "v9_bootcamp_completed": bool(getattr(brain_service, "v9_bootcamp_completed", False)),
             "champion_symbols": list(getattr(brain_service, "bootcamp_champion_symbols", [])[:12]),
-            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "engine_arch": ENGINE_ARCH,
             "regime_filter": "SFP + CVD + Killzone",
             "pool_size": uni_tel["pool_size"],
             "active_pairs_count": uni_tel["active_pairs_count"],
@@ -592,7 +594,7 @@ class AIAutopilotController:
             "SYSTEM",
             "ALL",
             (
-                f"🟢 🤖 AI Otopilot AKTİF ({sc}) — Kurumsal Beyin v9 (Meta-Label + EV ≥ +0.18R) 1sn canlı taramaya başladı"
+                f"🟢 🤖 AI Otopilot AKTİF ({sc}) — Kurumsal Beyin {ENGINE_VERSION} (Meta-Label + EV ≥ +0.18R) 1sn canlı taramaya başladı"
                 if cur.enabled
                 else f"⏸️ 🤖 AI Otopilot DURDURULDU ({sc})"
             ),

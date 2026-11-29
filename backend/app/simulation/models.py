@@ -332,10 +332,14 @@ class DataMode(BaseModel):
     note: str
 
 
+from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+
+
 class SimStateResponse(BaseModel):
-    version: str = "v9"
-    brain_version: int = 9
-    engine_arch: str = "QUANT_V9_TRIPLE_BARRIER_META"
+    version: str = ENGINE_VERSION
+    engine_version: str = ENGINE_VERSION
+    brain_version: int = ENGINE_VERSION_MAJOR
+    engine_arch: str = ENGINE_ARCH
     pool_size: int = 80
     active_pairs_count: int = 50
     tp1_trigger_r: float = 1.4

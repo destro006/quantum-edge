@@ -27,6 +27,7 @@ export interface TestWorkspaceConfig {
 
 export interface TestAiTrainingTelemetry {
   version?: string;
+  engine_version?: string;
   engine_arch?: string;
   regime_filter?: string;
   pool_size?: number;
@@ -35,6 +36,8 @@ export interface TestAiTrainingTelemetry {
   test_trained_trades: number;
   ml_samples: number;
   brain_version: number;
+  brain_generation?: number;
+  brain_generation_label?: string;
   active_rules_count: number;
   last_lesson_tr: string;
   last_trained_at?: string | null;

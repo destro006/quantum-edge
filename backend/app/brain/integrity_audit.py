@@ -182,37 +182,37 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
         allow_cold_bars_signal=True,
     )
     tel_probe = test_workspace_service.build_ai_training_telemetry([])
-    sl_state = signal_learner.build_report() if hasattr(signal_learner, "build_report") else {"engine_version": "v10"}
+    sl_state = signal_learner.build_report() if hasattr(signal_learner, "build_report") else {"engine_version": QUANT_ENGINE_VERSION}
 
     module_versions: dict[str, str] = {
         "pro": str(q10_probe.get("engine_version") or QUANT_ENGINE_VERSION),
-        "personal": str(click_levels.get("engine_version") or "v10"),
-        "test_workspace": str(tel_probe.get("engine_version") or "v10"),
-        "sim_72h": "v10" if (sim_service is not None and abs(TP1_SCALE_FRACTION - 0.25) < 1e-6) else "legacy",
-        "qualified_sim": str(sl_state.get("engine_version") or ("v10" if TP1_TRIGGER_R >= 1.40 and RUNNER_TRAIL_ATR >= 2.8 else "legacy")),
-        "autopilot": "v10" if (autopilot_service is not None and (not ap_cfg_default.half_risk_at_055r) and ap_cfg_default.atr_mult >= 2.8) else "legacy",
-        "blind_backtest": "v10" if (callable(run_blind_backtest_pair) and bt_cfg_default.ml_blind_mode == "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF") else "legacy",
-        "pool_80": "v10" if (pool_engine is not None and hasattr(pool_engine, "tick_live_blind_pool")) else "legacy",
+        "personal": str(click_levels.get("engine_version") or QUANT_ENGINE_VERSION),
+        "test_workspace": str(tel_probe.get("engine_version") or QUANT_ENGINE_VERSION),
+        "sim_72h": QUANT_ENGINE_VERSION if (sim_service is not None and abs(TP1_SCALE_FRACTION - 0.25) < 1e-6) else "legacy",
+        "qualified_sim": str(sl_state.get("engine_version") or (QUANT_ENGINE_VERSION if TP1_TRIGGER_R >= 1.40 and RUNNER_TRAIL_ATR >= 2.8 else "legacy")),
+        "autopilot": QUANT_ENGINE_VERSION if (autopilot_service is not None and (not ap_cfg_default.half_risk_at_055r) and ap_cfg_default.atr_mult >= 2.8) else "legacy",
+        "blind_backtest": QUANT_ENGINE_VERSION if (callable(run_blind_backtest_pair) and bt_cfg_default.ml_blind_mode == "EVOLVING_WALK_FORWARD_WITH_OOS_PROOF") else "legacy",
+        "pool_80": QUANT_ENGINE_VERSION if (pool_engine is not None and hasattr(pool_engine, "tick_live_blind_pool")) else "legacy",
     }
     modules_detail: dict[str, dict[str, Any]] = {
-        k: {"engine_version": v, "active": v == "v10"} for k, v in module_versions.items()
+        k: {"engine_version": v, "active": v == QUANT_ENGINE_VERSION} for k, v in module_versions.items()
     }
     engines_certified: dict[str, bool] = {
-        "pro_live_engine": module_versions["pro"] == "v10",
-        "personal_ai_synthesizer": module_versions["personal"] == "v10" and callable(run_personal_combo_synthesizer_scan),
-        "test_workspace_autotrader": module_versions["test_workspace"] == "v10",
-        "sim_72h_autonomous": module_versions["sim_72h"] == "v10",
-        "qualified_signal_simulator": module_versions["qualified_sim"] == "v10",
-        "ai_autopilot_controller": module_versions["autopilot"] == "v10",
-        "blind_walk_forward_backtest": module_versions["blind_backtest"] == "v10",
-        "pool_80_multi_exchange": module_versions["pool_80"] == "v10",
+        "pro_live_engine": module_versions["pro"] == QUANT_ENGINE_VERSION,
+        "personal_ai_synthesizer": module_versions["personal"] == QUANT_ENGINE_VERSION and callable(run_personal_combo_synthesizer_scan),
+        "test_workspace_autotrader": module_versions["test_workspace"] == QUANT_ENGINE_VERSION,
+        "sim_72h_autonomous": module_versions["sim_72h"] == QUANT_ENGINE_VERSION,
+        "qualified_signal_simulator": module_versions["qualified_sim"] == QUANT_ENGINE_VERSION,
+        "ai_autopilot_controller": module_versions["autopilot"] == QUANT_ENGINE_VERSION,
+        "blind_walk_forward_backtest": module_versions["blind_backtest"] == QUANT_ENGINE_VERSION,
+        "pool_80_multi_exchange": module_versions["pool_80"] == QUANT_ENGINE_VERSION,
     }
-    all_engines_ok = all(engines_certified.values()) and all(v == "v10" for v in module_versions.values())
+    all_engines_ok = all(engines_certified.values()) and all(v == QUANT_ENGINE_VERSION for v in module_versions.values())
     checks.append(
         {
-            "name_tr": "8/8 Canlı Motor Omurgası (Quant v10 Orderflow + SMC + Killzone)",
+            "name_tr": f"8/8 Canlı Motor Omurgası (Quant {QUANT_ENGINE_VERSION} Orderflow + SMC + Killzone)",
             "passed": all_engines_ok,
-            "detail_tr": f"Sertifikalı v10 modüller: {sum(engines_certified.values())}/8 aktif ({', '.join(k for k, v in module_versions.items() if v == 'v10')})",
+            "detail_tr": f"Sertifikalı {QUANT_ENGINE_VERSION} modüller: {sum(engines_certified.values())}/8 aktif ({', '.join(k for k, v in module_versions.items() if v == QUANT_ENGINE_VERSION)})",
         }
     )
 
@@ -250,10 +250,10 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
     return {
         "overall_healthy": passed_all,
         "certified": passed_all,
-        "status": "CERTIFIED_V10" if passed_all else "DEGRADED",
-        "version": "v10",
-        "engine_version": "v10",
-        "brain_version": "v10",
+        "status": f"CERTIFIED_{QUANT_ENGINE_VERSION.upper().replace('.', '_')}" if passed_all else "DEGRADED",
+        "version": QUANT_ENGINE_VERSION,
+        "engine_version": QUANT_ENGINE_VERSION,
+        "brain_version": QUANT_ENGINE_VERSION,
         "brain_version_num": int(sig["brain_version"]),
         "generation": int(sig["brain_generation"]),
         "brain_generation": int(sig["brain_generation"]),

@@ -350,8 +350,12 @@ class DeepHistoricalBootcampService:
             )
         st["scanned_pairs"] = int(st.get("pairs_scanned", 0))
         st["scanned_candles"] = int(st.get("bars_scanned", 0))
+        from app.core.version import ENGINE_VERSION
+
         return {
             **st,
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "brain_version": sig["brain_version"],
             "brain_generation": sig["brain_generation"],
             "brain_generation_label": sig["brain_generation_label"],
@@ -815,9 +819,11 @@ class DeepHistoricalBootcampService:
                     "completed_at": _now_iso(),
                 }
 
+                from app.core.version import ENGINE_VERSION, format_engine_cycle_label_tr
+
                 summary_tr = (
-                    f"🚀 Derin Geçmiş Quant v10 AI Eğitim Kampı Tamamlandı ({total_pairs} Parite · {len(all_tb_lessons):,} Kör Ders): "
-                    f"OOS Final Sınavı Ham {raw_total_r:+.2f}R -> Beyin v10 {ai_total_r:+.2f}R "
+                    f"🚀 Derin Geçmiş Quant {ENGINE_VERSION} AI Eğitim Kampı Tamamlandı ({total_pairs} Parite · {len(all_tb_lessons):,} Kör Ders): "
+                    f"OOS Final Sınavı Ham {raw_total_r:+.2f}R -> Beyin {ENGINE_VERSION} {ai_total_r:+.2f}R "
                     f"(EV {ai_exam_ev:+.2f}R · ⭐ {len(champion_symbols)} Şampiyon Parite · 🛡️ {len(shadow_watch_symbols)} Gölge İzleme)"
                 )
 
@@ -833,7 +839,7 @@ class DeepHistoricalBootcampService:
                     summary_tr=summary_tr,
                 )
 
-                gen_lbl = f"v10.{brain_service.brain_generation}"
+                gen_lbl = format_engine_cycle_label_tr(brain_service.brain_generation)
                 self._state.update(
                     {
                         "status": "COMPLETED",
@@ -842,7 +848,7 @@ class DeepHistoricalBootcampService:
                         "lessons_generated": len(all_tb_lessons),
                         "completed_at": _now_iso(),
                         "phase_tr": (
-                            f"✅ Eğitim Tamamlandı · Beyin {gen_lbl} ({len(all_tb_lessons):,} Ders · "
+                            f"✅ Eğitim Tamamlandı · {gen_lbl} ({len(all_tb_lessons):,} Ders · "
                             f"⭐ {len(champion_symbols)} Şampiyon · 🛡️ {len(shadow_watch_symbols)} Karantina)"
                         ),
                     }

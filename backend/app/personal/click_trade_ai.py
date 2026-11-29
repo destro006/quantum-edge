@@ -370,13 +370,15 @@ def compute_clicked_chart_ai_levels_sync(
         else f"Kapalı mum yapısı SAT yönünde (Kapanış < EMA21, 4-mum ivmesi {net_body_atr:+.2f} ATR)"
     )
     prefix_tr = "⚠️ Trend Tersi Seçim — " if is_counter_trend else ""
+    from app.core.version import ENGINE_VERSION
+
     rationale_tr = (
-        f"{prefix_tr}{struct_tr} · Beyin v10 (Orderflow + SMC) R:R 1:{active_plan['net_rr']} · "
+        f"{prefix_tr}{struct_tr} · Beyin {ENGINE_VERSION} (Orderflow + SMC) R:R 1:{active_plan['net_rr']} · "
         f"AI Uyum %{alignment_score:.0f} (ATR {_round_px(atr_now, dec)})."
     )
 
     return {
-        "engine_version": "v10",
+        "engine_version": ENGINE_VERSION,
         "symbol": symbol,
         "decimals": dec,
         "timeframe": timeframe,

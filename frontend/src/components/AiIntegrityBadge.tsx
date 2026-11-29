@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
+import { formatEngineCycleBadgeTr, hydrateEngineVersion, useEngineVersion } from "@/lib/version";
 
 export interface AiIntegrityCheckItem {
   name_tr: string;
@@ -59,6 +60,10 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
       });
       if (res.ok) {
         const data = (await res.json()) as AiIntegrityReport;
+        hydrateEngineVersion({
+          version: data.brain_version,
+          generation: data.generation,
+        });
         setReport(data);
       }
     } catch {
@@ -72,8 +77,12 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
     void loadReport();
   }, [loadReport]);
 
+  const { version: ssotVersion, generation: ssotGen } = useEngineVersion();
   const healthy = report?.overall_healthy ?? true;
-  const genLabel = (report?.generation_label || "v10.1").replace(/^v9\./, "v10.");
+  const genLabel = formatEngineCycleBadgeTr(
+    report?.brain_version || ssotVersion,
+    report?.generation ?? ssotGen
+  );
 
   return (
     <>
@@ -95,8 +104,8 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
         {healthy ? <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> : <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
         <span className="truncate font-semibold">
           {healthy
-            ? `🛡️ AI Sistem Denetimi: %100 Sağlam (Beyin ${genLabel})`
-            : `⚠️ AI Sistem Denetimi: Kontrol Gerekli (Beyin ${genLabel})`}
+            ? `🛡️ AI Sistem Denetimi: %100 Sağlam (${genLabel})`
+            : `⚠️ AI Sistem Denetimi: Kontrol Gerekli (${genLabel})`}
         </span>
       </button>
 
@@ -114,7 +123,7 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-bold text-ink truncate">
-                  🛡️ Canlı Quant Beyin {genLabel} Kapalı-Döngü Bütünlük Sertifikası
+                  🛡️ Canlı Quant ({genLabel}) Kapalı-Döngü Bütünlük Sertifikası
                 </h3>
               </div>
               <div className="flex items-center gap-1.5">
@@ -191,7 +200,7 @@ export function AiIntegrityBadge({ compact = false }: { compact?: boolean }) {
 
                   <div className="p-3 rounded-xl bg-[#080C13] border border-[#1B273A] space-y-2">
                     <div className="text-[11px] font-semibold text-[#38BDF8]">
-                      Sertifikalı Quant v10 (Orderflow + SMC + Killzone) Motor Omurgası (8/8):
+                      Sertifikalı Quant {ssotVersion} (Orderflow + SMC + Killzone) Motor Omurgası (8/8):
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                       {Object.entries(report.engines_certified).map(([key, ok]) => (

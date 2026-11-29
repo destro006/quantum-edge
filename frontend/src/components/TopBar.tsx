@@ -24,6 +24,7 @@ import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
+import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 export function TopBar({
@@ -75,6 +76,7 @@ export function TopBar({
     }))
   );
 
+  const { version: engineVersion, generation: engineGeneration } = useEngineVersion();
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   useEffect(() => {
@@ -207,7 +209,15 @@ export function TopBar({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <AIAutopilotMasterButton
+            <span
+            data-testid="pro-topbar-version-badge"
+            title={formatEngineCycleBadgeTr(engineVersion, engineGeneration)}
+            className="hidden 2xl:inline-flex h-7 px-2 rounded bg-emerald-500/15 border border-emerald-400/50 text-[10.5px] font-mono font-bold text-emerald-300 items-center shrink-0 whitespace-nowrap"
+          >
+            {engineVersion} · #{engineGeneration}
+          </span>
+
+          <AIAutopilotMasterButton
               scope="PRO"
               symbol={selectedSymbol}
               timeframe={timeframe}
@@ -312,6 +322,14 @@ export function TopBar({
           <div className="hidden xl:block">
             <SizeDisplayToggle compact />
           </div>
+
+          <span
+            data-testid="pro-topbar-version-badge"
+            title={formatEngineCycleBadgeTr(engineVersion, engineGeneration)}
+            className="hidden 2xl:inline-flex h-7 px-2 rounded bg-emerald-500/15 border border-emerald-400/50 text-[10.5px] font-mono font-bold text-emerald-300 items-center shrink-0 whitespace-nowrap"
+          >
+            {engineVersion} · #{engineGeneration}
+          </span>
 
           <AIAutopilotMasterButton
             scope="PRO"

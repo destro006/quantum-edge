@@ -15,6 +15,7 @@ import {
 } from "@/lib/lots";
 import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
 import type { SignalRecord, SignalStyle } from "@/lib/types";
+import { useEngineVersion } from "@/lib/version";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 interface EngineSpec {
@@ -642,6 +643,7 @@ export function EnginesView() {
     };
   }, [dedupedSignals, closedSet, filterMode]);
 
+  const { version: engineVersion } = useEngineVersion();
   const cycleMs = Number(perfCycleMs || lastSignalCycleMs || 4.2);
 
   const resolveRowUsd = (sym: string) => selectedUsdBySymbol[sym] ?? DEFAULT_TRADE_USD;
@@ -656,8 +658,8 @@ export function EnginesView() {
           </h1>
           <p className="text-xs text-muted">
             {isTr
-              ? "80-parite çoklu borsa havuzu + 17 çekirdek akış × 3 stil (Scalp 5D · Gün İçi 15D · Swing 4S) Quant v10 (Orderflow + SMC + Meta-Label) onayı."
-              : "80-pair multi-exchange universe + 17 core streams × 3 styles (Scalp 5m · Intraday 15m · Swing 4H) with Quant v10 (Orderflow + SMC + Meta-Label)."}
+              ? `80-parite çoklu borsa havuzu + 17 çekirdek akış × 3 stil (Scalp 5D · Gün İçi 15D · Swing 4S) Quant ${engineVersion} (Orderflow + SMC + Meta-Label) onayı.`
+              : `80-pair multi-exchange universe + 17 core streams × 3 styles (Scalp 5m · Intraday 15m · Swing 4H) with Quant ${engineVersion} (Orderflow + SMC + Meta-Label).`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -15,6 +15,7 @@ import {
   type PersonalSynthesizedPairItem,
   type PersonalSynthesizeScanResponse,
 } from "@/lib/chartDeepApi";
+import { useEngineVersion } from "@/lib/version";
 
 export function PersonalStrategyScannerPanel({
   timeframe,
@@ -30,6 +31,7 @@ export function PersonalStrategyScannerPanel({
   ) => void;
   compactButton?: boolean;
 }) {
+  const { version: engineVersion } = useEngineVersion();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [scanData, setScanData] = useState<PersonalSynthesizeScanResponse | null>(null);
@@ -90,10 +92,10 @@ export function PersonalStrategyScannerPanel({
               <div className="min-w-0">
                 <div className="text-sm font-bold text-emerald-300 inline-flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-gold shrink-0" />
-                  <span>🧠 Quant v10 Akıllı İndikatör Sentezleyici &amp; 17-Parite Strateji Tarayıcısı</span>
+                  <span>🧠 Quant {engineVersion} Akıllı İndikatör Sentezleyici &amp; 17-Parite Strateji Tarayıcısı</span>
                 </div>
                 <p className="text-[11px] text-muted mt-0.5">
-                  Seçtiğiniz indikatörler Quant v10 (Kapalı Mum + PDH/PDL Bölge Kilidi + CVD + Killzone) ile çelişmeyecek şekilde
+                  Seçtiğiniz indikatörler Quant {engineVersion} (Kapalı Mum + PDH/PDL Bölge Kilidi + CVD + Killzone) ile çelişmeyecek şekilde
                   eşleştirildi; paritelerin üzerine gelerek hangi kombinasyonun neden seçildiğini inceleyin.
                 </p>
               </div>

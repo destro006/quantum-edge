@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BrainCircuit, RefreshCw, ShieldCheck, Sparkles, Target } from "lucide-react";
 import { formatShortDirection } from "@/lib/i18n";
+import { normalizeEngineVersion, useEngineVersion } from "@/lib/version";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
 type SubTab = "breakdown" | "calibrations" | "trades" | "reviews";
@@ -35,9 +36,10 @@ export function SignalSimulatorReportPanel({ compact = false }: { compact?: bool
   const latestReview = rep?.ai_reviews?.[0];
   const aiLessons = rep?.ai_lessons ?? [];
   const totalLessonsBadge = rep?.total_lessons_count ?? k?.total_lessons_count ?? (rep?.ai_reviews.length ?? 0) + aiLessons.length;
+  const { version: ssotVersion } = useEngineVersion();
   const activeCalibs = (rep?.active_calibrations ?? []).filter((c) => Math.abs(c.delta_score) >= 0.1);
   const activeRulesCount = k?.active_rules_count ?? activeCalibs.length;
-  const brainVerLabel = rep?.version ?? `v${Math.max(9, rep?.brain_version ?? 9)}`;
+  const brainVerLabel = normalizeEngineVersion(rep?.version || ssotVersion);
   const poolSize = rep?.pool_size ?? 80;
   const activePairsCount = rep?.active_pairs_count ?? rep?.by_pair.length ?? 50;
   const tp1Trig = rep?.exit_physics?.tp1_trigger_r ?? rep?.tp1_trigger_r ?? 1.4;

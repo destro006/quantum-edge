@@ -1290,11 +1290,13 @@ def _build_personal_ai_insight(
                 cvd_p = compute_causal_cvd_arrays(o_p, h_p, l_p, c_p, v_p, extract_taker_buy_array(sub_p))
                 rng_now = float(dr_p["range_pct"][-1])
                 cvd_now = float(cvd_p["taker_cvd_zscore"][-1])
+                from app.core.version import ENGINE_VERSION
+
                 s_dir = str(latest_setup["direction"])
                 if s_dir == "BUY" and (rng_now > 0.90 or cvd_now < -1.15):
-                    v10_personal_veto = "🛡️ Quant v10 Kalkanı: Üst bant (PDH/Direnç) tavanda veya negatif CVD akışı — geri çekilme bekleniyor."
+                    v10_personal_veto = f"🛡️ Quant {ENGINE_VERSION} Kalkanı: Üst bant (PDH/Direnç) tavanda veya negatif CVD akışı — geri çekilme bekleniyor."
                 elif s_dir == "SELL" and (rng_now < 0.10 or cvd_now > 1.15):
-                    v10_personal_veto = "🛡️ Quant v10 Kalkanı: Alt bant (PDL/Destek) dipte veya pozitif alıcı CVD akışı — tepki riski yüksek."
+                    v10_personal_veto = f"🛡️ Quant {ENGINE_VERSION} Kalkanı: Alt bant (PDL/Destek) dipte veya pozitif alıcı CVD akışı — tepki riski yüksek."
         except Exception:
             v10_personal_veto = ""
 

@@ -43,11 +43,13 @@ QUANT_REGIME_LABELS_TR: dict[str, str] = {
     "NO_TRADE_NOISE_ZONE": "🛑 Gürültü Filtresi",
 }
 
+from app.core.version import ENGINE_CODENAME, ENGINE_VERSION
+
 EV_MIN_GATE_R: float = 0.18
-QUANT_ENGINE_VERSION: str = "v10"
+QUANT_ENGINE_VERSION: str = ENGINE_VERSION
 
 QUANT_V9_EXIT_PARAMS: dict[str, Any] = {
-    "engine_version": "v10",
+    "engine_version": ENGINE_VERSION,
     "tp1_trigger_r": 1.45,
     "tp1_partial_pct": 25,
     "mr_tp1_partial_pct": 50,
@@ -1070,7 +1072,7 @@ def evaluate_ev_and_quarter_kelly(
         return {
             "approved": False,
             "action": "PASS",
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "meta_prob": round(p, 4),
             "payoff_b": round(b, 3),
             "loss_l": round(l_mag, 3),
@@ -1096,7 +1098,7 @@ def evaluate_ev_and_quarter_kelly(
     return {
         "approved": True,
         "action": "EXECUTE",
-        "engine_version": "v10",
+        "engine_version": ENGINE_VERSION,
         "meta_prob": round(p, 4),
         "payoff_b": round(b, 3),
         "loss_l": round(l_mag, 3),
@@ -1652,7 +1654,7 @@ def evaluate_quant_v9_entry(
             return {
                 "approved": False,
                 "action": "PASS",
-                "engine_version": "v10",
+                "engine_version": ENGINE_VERSION,
                 "symbol": sym,
                 "quant_regime": quant_regime,
                 "quant_regime_tr": quant_regime_tr,
@@ -1675,7 +1677,7 @@ def evaluate_quant_v9_entry(
             return {
                 "approved": False,
                 "action": "PASS",
-                "engine_version": "v10",
+                "engine_version": ENGINE_VERSION,
                 "symbol": sym,
                 "quant_regime": quant_regime,
                 "quant_regime_tr": quant_regime_tr,
@@ -1705,7 +1707,7 @@ def evaluate_quant_v9_entry(
                 return {
                     "approved": False,
                     "action": "PASS",
-                    "engine_version": "v10",
+                    "engine_version": ENGINE_VERSION,
                     "symbol": sym,
                     "quant_regime": quant_regime,
                     "quant_regime_tr": quant_regime_tr,
@@ -1716,7 +1718,7 @@ def evaluate_quant_v9_entry(
                     "kelly_mult": 0.0,
                     "recommended_stake_usd": 0.0,
                     "features": feats,
-                    "skip_reason_tr": f"🧠 {sym} Beyin v10 Kalibrasyon Kalkanı: {cal_reasons[0]}",
+                    "skip_reason_tr": f"🧠 {sym} Beyin {ENGINE_VERSION} Kalibrasyon Kalkanı: {cal_reasons[0]}",
                 }
         except Exception:
             pass
@@ -1725,7 +1727,7 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1744,7 +1746,7 @@ def evaluate_quant_v9_entry(
             return {
                 "approved": False,
                 "action": "PASS",
-                "engine_version": "v10",
+                "engine_version": ENGINE_VERSION,
                 "symbol": sym,
                 "quant_regime": quant_regime,
                 "quant_regime_tr": quant_regime_tr,
@@ -1761,7 +1763,7 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1794,7 +1796,7 @@ def evaluate_quant_v9_entry(
         return {
             "approved": False,
             "action": "PASS",
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "symbol": sym,
             "quant_regime": quant_regime,
             "quant_regime_tr": quant_regime_tr,
@@ -1824,10 +1826,10 @@ def evaluate_quant_v9_entry(
         "approved": True,
         "action": "EXECUTE",
         "status": "CONFIRMED",
-        "engine_version": "v10",
+        "engine_version": ENGINE_VERSION,
         "meta_filter_mode": filter_mode,
         "skip_reason_tr": None,
-        "expert_commentary_tr": v10_reason_tr or f"{sym} kapalı mum kurumsal Quant v10 onaylı {direction} kurulumu",
+        "expert_commentary_tr": v10_reason_tr or f"{sym} kapalı mum kurumsal Quant {ENGINE_VERSION} onaylı {direction} kurulumu",
         "candidate_preview": cand_preview,
         "closed_bar_ts": int(sub_b[-1]["time"]) if sub_b else 0,
         "symbol": sym,

@@ -33,6 +33,7 @@ import uuid
 import aiosqlite
 import numpy as np
 
+from app.core.version import ENGINE_VERSION
 from app.backtest.blind_engine import (
     _causal_adx,
     _causal_chop,
@@ -202,7 +203,7 @@ def _build_ai_trade_evaluation_tr(
     if pos_mae >= 0.85 and mfe_r >= 0.40:
         return (
             f"❌ Stop Avı / Likidite Süpürmesi: İşlem +{mfe_r:.2f}R kâra geçtikten sonra sert fitille "
-            f"SL tetiklendi ({net_r:.2f}R · MAE {pos_mae:.2f}R · CHOP {chop_val:.1f}) — Beyin v8 ATR tampon dersi kaydedildi."
+            f"SL tetiklendi ({net_r:.2f}R · MAE {pos_mae:.2f}R · CHOP {chop_val:.1f}) — Beyin {ENGINE_VERSION} ATR tampon dersi kaydedildi."
         )
     if chop_val >= 56.0 or adx_val < 17.5:
         return (

@@ -208,15 +208,19 @@ class TestSimulationWorkspaceService:
             or brain_service.last_post_mortem_tr
             or ""
         )
+        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR, format_engine_cycle_label_tr
         from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
         uni_tel = get_pool80_universe_telemetry()
-        eff_ver_num = max(10, int(brain_service.brain_version))
+        eff_ver_num = max(ENGINE_VERSION_MAJOR, int(brain_service.brain_version))
+        gen_num = max(1, int(getattr(brain_service, "brain_generation", 1) or 1))
         return {
-            "version": "v10",
-            "engine_version": "v10",
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
             "brain_version": eff_ver_num,
-            "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+            "brain_generation": gen_num,
+            "brain_generation_label": format_engine_cycle_label_tr(gen_num),
+            "engine_arch": ENGINE_ARCH,
             "regime_filter": "SFP + CVD + Killzone",
             "motor": "SFP + CVD + Killzone",
             "meta_filter_mode": str(getattr(brain_service.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),

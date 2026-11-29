@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { getApiBase } from "@/lib/api";
 import { formatAssetClass, formatDirection, formatTrendRegime } from "@/lib/i18n";
+import { useEngineVersion } from "@/lib/version";
 import { LeverageBadge } from "@/components/LeverageBadge";
 import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
 import {
@@ -476,6 +477,7 @@ export function AlphaScannerView() {
     () => sortedRows.filter((o) => o.passes_filter).length,
     [sortedRows]
   );
+  const { version: engineVersion } = useEngineVersion();
 
   return (
     <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 sm:space-y-5 bg-canvas">
@@ -490,13 +492,15 @@ export function AlphaScannerView() {
                 : "Alpha Scanner — Live Breakout & Profit Radar"}
             </h1>
             <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-elevated border border-hairline text-gold">
-              {isTr ? "Canlı Piyasa Öncelikli · Beyin v10 (Orderflow + Meta-Label)" : "Live-Market Priority · Brain v10 (Orderflow + Meta-Label)"}
+              {isTr
+                ? `Canlı Piyasa Öncelikli · Beyin ${engineVersion} (Orderflow + Meta-Label)`
+                : `Live-Market Priority · Brain ${engineVersion} (Orderflow + Meta-Label)`}
             </span>
           </div>
           <p className="text-xs text-muted mt-0.5">
             {isTr
-              ? "Açık piyasaları en üstte sıralar; her parite için Quant v10 (SFP + CVD + Killzone + Kapalı Mum), Hurst/ER rejimini ve kalibre edilmiş EV kapısını canlı hesaplar."
-              : "Prioritizes live open markets first with genuine Brain v10 Orderflow + SMC (SFP + CVD + Killzone), Hurst/ER regime routing, and calibrated EV qualification gates."}
+              ? `Açık piyasaları en üstte sıralar; her parite için Quant ${engineVersion} (SFP + CVD + Killzone + Kapalı Mum), Hurst/ER rejimini ve kalibre edilmiş EV kapısını canlı hesaplar.`
+              : `Prioritizes live open markets first with genuine Brain ${engineVersion} Orderflow + SMC (SFP + CVD + Killzone), Hurst/ER regime routing, and calibrated EV qualification gates.`}
           </p>
         </div>
 

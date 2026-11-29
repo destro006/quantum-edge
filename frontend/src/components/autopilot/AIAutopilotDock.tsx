@@ -30,6 +30,7 @@ import {
 } from "@/lib/autopilotApi";
 import { LocaleNumberInput } from "@/lib/num";
 import { AiIntegrityBadge } from "@/components/AiIntegrityBadge";
+import { useEngineVersion } from "@/lib/version";
 
 const CANONICAL_17_SYMBOLS = [
   "BTC/USDT",
@@ -80,6 +81,7 @@ export function AIAutopilotMasterButton({
   compact?: boolean;
   onOpenDock?: () => void;
 }) {
+  const { version: engineVersion } = useEngineVersion();
   const { state, busy, toggleMaster } = useAutopilotState(scope);
   const isOn = Boolean(state?.config?.enabled && state?.status !== "NEEDS_BROKER");
   const openCnt = state?.runtime?.open_ai_count ?? 0;
@@ -119,7 +121,7 @@ export function AIAutopilotMasterButton({
       title={
         isOn
           ? `🤖 AI Otopilot AKTİF (${openCnt}/${maxPos} açık · Günlük ${pnlStr}) — Ayarlar için tıklayın`
-          : "🤖 AI Otopilot: Kurumsal Beyin v10 (Orderflow + SMC + Meta-Label) ile tam otonom işlem & sağ kontrol panelini aç"
+          : `🤖 AI Otopilot: Kurumsal Beyin ${engineVersion} (Orderflow + SMC + Meta-Label) ile tam otonom işlem & sağ kontrol panelini aç`
       }
       data-symbol={symbol}
       data-tf={timeframe}
@@ -192,6 +194,7 @@ export function AIAutopilotDock({
   onToast?: (msg: string, tone?: "ok" | "err") => void;
 }) {
   const router = useRouter();
+  const { version: engineVersion } = useEngineVersion();
   const { state, busy, toggleMaster, patchConfig, triggerPanicClose } = useAutopilotState(scope);
   const [confirmRealStart, setConfirmRealStart] = useState(false);
   const [needsBrokerBanner, setNeedsBrokerBanner] = useState<string | null>(null);
@@ -240,7 +243,7 @@ export function AIAutopilotDock({
     if (res.status === "NEEDS_BROKER") {
       setNeedsBrokerBanner(res.prompt_tr || "🔌 Gerçek borsa bağlantısı gerekli.");
     } else {
-      onToast?.("🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin v10 (Orderflow + Meta-Label) devrede!", "ok");
+      onToast?.(`🟢 🤖 AI Otopilot AKTİF — Kurumsal Beyin ${engineVersion} (Orderflow + Meta-Label) devrede!`, "ok");
     }
   };
 
@@ -268,7 +271,7 @@ export function AIAutopilotDock({
         className="flex-1 p-4 flex items-center justify-center text-xs text-muted gap-2"
       >
         <Activity className="w-4 h-4 animate-spin text-[#38BDF8]" />
-        <span>Kurumsal Beyin v10 Otopilot yükleniyor...</span>
+        <span>Kurumsal Beyin {engineVersion} Otopilot yükleniyor...</span>
       </div>
     );
   }
@@ -511,7 +514,7 @@ export function AIAutopilotDock({
         >
           <span className="inline-flex items-center gap-1.5">
             <Brain className="w-3.5 h-3.5 text-emerald-400" />
-            <span>1. Beyin v10 (Orderflow + Meta-Label) &amp; EV Eşikleri</span>
+            <span>1. Beyin {engineVersion} (Orderflow + Meta-Label) &amp; EV Eşikleri</span>
           </span>
           {openSec.intel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
@@ -522,7 +525,7 @@ export function AIAutopilotDock({
               {(
                 [
                   ["CONSERVATIVE", "🛡️ Muhafazakâr (72p)"],
-                  ["BALANCED", "⚖️ Dengeli (Beyin v10)"],
+                  ["BALANCED", `⚖️ Dengeli (Beyin ${engineVersion})`],
                   ["ACTIVE", "⚡ Aktif (58p)"],
                   ["CUSTOM", "🎛️ Özel Ayar"],
                 ] as [AutopilotPreset, string][]
@@ -969,7 +972,7 @@ export function AIAutopilotDock({
         <div className="max-h-48 overflow-y-auto divide-y divide-[#151D2B] text-[10.5px]">
           {!state?.decision_feed || state.decision_feed.length === 0 ? (
             <div className="p-3 text-center text-muted">
-              Otopilot başlatıldığında Beyin v10 (Orderflow + SMC + Meta-Label) giriş, %30 TP1 (+0.20R kilit), 2.8x ATR Runner ve eleme kararları anlık burada akar.
+              Otopilot başlatıldığında Beyin {engineVersion} (Orderflow + SMC + Meta-Label) giriş, %25 TP1 (+0.25R kilit), 3.0x ATR Runner ve eleme kararları anlık burada akar.
             </div>
           ) : (
             state.decision_feed.map((d) => (

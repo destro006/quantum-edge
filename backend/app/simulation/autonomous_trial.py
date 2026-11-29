@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timezone
 import time
 
+from app.core.version import ENGINE_VERSION as QUANT_ENGINE_VERSION
 from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS, get_instrument
 from app.models import AlphaFilterConfig, AlphaOpportunity
@@ -660,7 +661,7 @@ class AutonomousTrialEngine:
             top_score=top_sc,
             top_rr=top_rr,
             top_regime=top_reg,
-            last_action_tr=self.state.last_action_tr or "80-parite Quant v10 evreni canlı taranıyor",
+            last_action_tr=self.state.last_action_tr or f"80-parite Quant {QUANT_ENGINE_VERSION} evreni canlı taranıyor",
             lessons_from_72h=trained_72h,
             last_scan_ts_ms=int(time.time() * 1000),
         )

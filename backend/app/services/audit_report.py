@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
+from app.core.version import ENGINE_VERSION
 from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS
 from app.services.perf_monitor import event_loop_monitor
@@ -107,13 +108,13 @@ def generate_performance_report_text() -> str:
 
     lines: list[str] = [
         "==========================================================================================",
-        "QUANTUM EDGE — KALICI 24/7 AI BEYNİ, ZERO-GIL PERFORMANS & KÂR DOĞRULAMA RAPORU (v2)",
+        f"QUANTUM EDGE — KALICI 24/7 AI BEYNİ, ZERO-GIL PERFORMANS & KÂR DOĞRULAMA RAPORU ({ENGINE_VERSION})",
         "==========================================================================================",
         "",
         "1. KALICI BEYİN & GENEL PERFORMANS ÖZETİ",
         "------------------------------------------------------------------------------------------",
         f"Rapor Oluşturma Zamanı          : {_now_tr_str()}",
-        f"Aktif Kalıcı Beyin Sürümü       : v{b_state['brain_version']} ({b_state['active_champion_id']})",
+        f"Aktif Kalıcı Beyin Sürümü       : {b_state.get('version', ENGINE_VERSION)} · Eğitim Turu: #{b_state.get('brain_generation', 1)} ({b_state['active_champion_id']})",
         f"Veritabanı / Depolama Modu      : {storage['status_label_tr']} [{storage['backend_type']}] -> {storage['db_target']}",
         f"Geçmiş Eğitim Dersi (Replay)    : {replay_cnt} örneklem (salt geçmiş simülasyon / ML başlangıcı)",
         f"Gerçek Zamanlı Canlı Test İşlemi: {live_fwd_cnt} / {target_fwd_cnt} işlem (dokunulmamış PAPER_LIVE_FORWARD / REAL_LIVE)",
@@ -393,7 +394,7 @@ def generate_audit_report_text() -> str:
         "                          Ön Yüz 60FPS Optimizasyonu ve Türkçe Lokalizasyon",
         f"Genel Durum             : BAŞARILI / DÜZELTİLDİ (Olay Döngüsü p50: {perf['p50_lag_ms']} ms)",
         f"Aktif Sinyal Akışı     : {stream['counts'].get('ALL', 0)} aktif kurulum | {stream['purged_total']} geçersiz sinyal temizlendi",
-        f"Aktif Kalıcı AI Beyni   : v{b_state['brain_version']} | {b_state['storage']['status_label_tr']}",
+        f"Aktif Kalıcı AI Beyni   : {b_state.get('version', ENGINE_VERSION)} · Eğitim Turu: #{b_state.get('brain_generation', 1)} | {b_state['storage']['status_label_tr']}",
         "",
         "2. CANLI VERİ & TRADINGVIEW EŞLEŞME TESTİ",
         "--------------------------------------------------------------------------------",

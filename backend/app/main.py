@@ -91,7 +91,14 @@ from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
 from app.api.test_workspace import router as test_workspace_router
 from app.autopilot import autopilot_router, background_autopilot_loop
+from app.backtest.one_click_pipeline import router as test_hub_router
 from app.backtest.router import router as backtest_router
+from app.core.version import (
+    ENGINE_ARCH,
+    ENGINE_VERSION,
+    ENGINE_VERSION_MAJOR,
+    build_system_version_payload,
+)
 from app.market.history import router as market_history_router
 from app.market.signal_ledger import router as signal_ledger_router
 from app.pool import background_pool80_loop, pool_router
@@ -288,6 +295,7 @@ app.include_router(personal_router)
 app.include_router(test_workspace_router)
 app.include_router(autopilot_router)
 app.include_router(backtest_router)
+app.include_router(test_hub_router)
 app.include_router(market_history_router)
 app.include_router(signal_ledger_router)
 app.include_router(pool_router)
@@ -359,6 +367,9 @@ async def health() -> dict[str, Any]:
         "warmup_ready": bool(_WARMUP_STATE.get("ready", False)),
         "warmup_stage": str(_WARMUP_STATE.get("stage", "READY")),
         "service": "quantum-edge-backend",
+        "version": ENGINE_VERSION,
+        "engine_version": ENGINE_VERSION,
+        "brain_generation": int(getattr(brain_service, "brain_generation", 1)),
         "release_sha": RELEASE_SHA,
         "native_core_version": REQUIRED_NATIVE_CORE_VERSION,
         "required_native_core_version": REQUIRED_NATIVE_CORE_VERSION,
@@ -371,6 +382,13 @@ async def health() -> dict[str, Any]:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
     }
+
+
+@app.get("/api/system/version")
+async def get_system_version() -> dict[str, Any]:
+    """Single Source of Truth (`SSOT`) Engine Version & AI Training Cycle endpoint."""
+    await brain_service.ensure_v9_startup_ready()
+    return build_system_version_payload(getattr(brain_service, "brain_generation", 1))
 
 
 @app.get("/api/system/source-zip-info")
@@ -689,7 +707,7 @@ async def api_brain_state() -> dict[str, Any]:
 
 @app.get("/api/evolution/status")
 async def api_evolution_status() -> dict[str, Any]:
-    """Unified Closed-Loop AI Self-Training & Beyin v9 status shared between `/test` and Kurumsal Beyin."""
+    """Unified Closed-Loop AI Self-Training & Kurumsal Beyin status shared between `/test` and Kurumsal Beyin."""
     from app.simulation.test_workspace import test_workspace_service
 
     await brain_service.ensure_v9_startup_ready()
@@ -698,6 +716,8 @@ async def api_evolution_status() -> dict[str, Any]:
     telemetry = test_workspace_service.build_ai_training_telemetry(closed_test)
     return {
         **b_state,
+        "version": ENGINE_VERSION,
+        "engine_version": ENGINE_VERSION,
         "ai_training_telemetry": telemetry,
         "calibration_rules": list(signal_learner._calibration_rules.values()),
     }
@@ -705,19 +725,21 @@ async def api_evolution_status() -> dict[str, Any]:
 
 @app.get("/api/system/v9-audit")
 @app.get("/api/system/v10-audit")
+@app.get("/api/system/v11-audit")
 async def api_system_v9_audit() -> dict[str, Any]:
-    """Live JSON diagnostic proof that 100% of Quantum Edge engines run on Quant Brain v10 & 80-pair universe."""
+    """Live JSON diagnostic proof that 100% of Quantum Edge engines run on unified SSOT Quant Brain & 80-pair universe."""
     from app.quant.alpha_v9 import EV_MIN_GATE_R, QUANT_V9_EXIT_PARAMS, get_pool80_universe_telemetry
 
     await brain_service.ensure_v9_startup_ready()
     uni_tel = get_pool80_universe_telemetry()
     meta_active = bool(brain_service.meta_filter._model is not None and brain_service.meta_filter.oos_gate_passed)
     return {
-        "version": "v10",
-        "engine_version": "v10",
-        "brain_version": "v10",
-        "brain_version_num": max(10, int(brain_service.brain_version)),
-        "engine_arch": "QUANT_V10_ORDERFLOW_SMC_META",
+        "version": ENGINE_VERSION,
+        "engine_version": ENGINE_VERSION,
+        "brain_version": ENGINE_VERSION,
+        "brain_version_num": max(ENGINE_VERSION_MAJOR, int(brain_service.brain_version)),
+        "brain_generation": int(getattr(brain_service, "brain_generation", 1)),
+        "engine_arch": ENGINE_ARCH,
         "meta_filter_mode": str(getattr(brain_service.meta_filter, "meta_filter_mode", "SURGICAL_TAIL_ONLY")),
         "starvation_guard_active": True,
         "meta_labeling_active": meta_active,
@@ -2001,6 +2023,15 @@ async def websocket_stream(ws: WebSocket) -> None:
     try:
         # Instant <50ms signal hydration + current kill switch state on every connect/reconnect
         await auto_stream.send_hydration(ws, locale="tr")
+        await ws.send_text(
+            fast_dumps_str(
+                {
+                    "type": "system_version",
+                    "server_ts_ms": int(time.time() * 1000),
+                    "data": build_system_version_payload(getattr(brain_service, "brain_generation", 1)),
+                }
+            )
+        )
         guard = await paper_broker.get_guardrails()
         await ws.send_text(
             fast_dumps_str(

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Download, FileText, RefreshCw, Share2, X } from "lucide-react";
 import { getApiBase } from "@/lib/api";
+import { useEngineVersion } from "@/lib/version";
 
 export type ReportModalKind = "performance" | "audit" | "brain_json" | null;
 
@@ -15,6 +16,7 @@ export function TxtReportViewerModal({
   kind: ReportModalKind;
   onClose: () => void;
 }) {
+  const { version: engineVersion } = useEngineVersion();
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -35,7 +37,7 @@ export function TxtReportViewerModal({
     kind === "performance"
       ? "⚡ Performans, Kâr & Onaylı Sinyal Raporu (.TXT)"
       : kind === "brain_json"
-        ? "🧠 Quantum Beyin v9 Kalıcı Hafıza Yedeği (.JSON)"
+        ? `🧠 Quantum Beyin ${engineVersion} Kalıcı Hafıza Yedeği (.JSON)`
         : "📄 Sistem Test & Düzeltme Denetim Raporu (.TXT)";
 
   const loadReport = async () => {

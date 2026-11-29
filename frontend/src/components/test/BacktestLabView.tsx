@@ -35,6 +35,7 @@ import {
   Zap,
 } from "lucide-react";
 import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { OneClickTestCommandCard } from "@/components/test/OneClickTestCommandCard";
 import {
   backtestApi,
   bootcampApi,
@@ -49,6 +50,7 @@ import {
 import { formatLotLabel, formatUsdAmount, normalizeLot, usdBudgetToLotsAndUnits } from "@/lib/lots";
 import { LocaleNumberInput } from "@/lib/num";
 import type { TestWorkspaceInstrument, TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
+import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
 
 interface BacktestLabViewProps {
   instruments: TestWorkspaceInstrument[];
@@ -122,6 +124,8 @@ export function BacktestLabView({
 }: BacktestLabViewProps) {
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
+  const { version: engineVersion, generation: engineGeneration } = useEngineVersion();
+  const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false);
 
   const [topMode, setTopMode] = useState<StudioTopMode>("EASY");
   const [visualTab, setVisualTab] = useState<ResultVisualTab>("EQUITY");
@@ -486,7 +490,7 @@ export function BacktestLabView({
 
     setProgress({
       progress_pct: 5,
-      current_symbol: `Quant v10 Orderflow + SMC + Purged Embargo: ${payload.selected_symbol}`,
+      current_symbol: `Quant ${engineVersion} Orderflow + SMC + Purged Embargo: ${payload.selected_symbol}`,
       completed_pairs: 0,
       total_pairs:
         payload.scope_preset === "ALL_80"
@@ -512,11 +516,11 @@ export function BacktestLabView({
       if (env.status === "COMPLETED" && env.result) {
         hydrateResult(env.result);
         setRunning(false);
-        toast("🧬 Kurumsal Quant v10 (Orderflow + SMC) eğitimi ve OOS doğrulaması tamamlandı!");
+        toast(`🧬 Kurumsal Quant ${engineVersion} (Orderflow + SMC) eğitimi ve OOS doğrulaması tamamlandı!`);
       }
     } catch (err) {
       setRunning(false);
-      toast(err instanceof Error ? err.message : "Quant v10 eğitimi başlatılamadı", "err");
+      toast(err instanceof Error ? err.message : `Quant ${engineVersion} eğitimi başlatılamadı`, "err");
     }
   };
 
@@ -894,27 +898,65 @@ export function BacktestLabView({
       className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5 space-y-4 bg-canvas pb-[calc(20px+var(--qe-safe-bottom))]"
     >
       {/* ===================================================================== */}
-      {/* AUTOMATED DEEP HISTORICAL AI BOOTCAMP CARD (`90-180D` × `80 PAIRS`)   */}
+      {/* 1-CLICK MASTER PIPELINE: EĞİT ➔ KÖR TEST ➔ KOPYALANABİLİR RAPOR       */}
       {/* ===================================================================== */}
-      <section
-        data-testid="deep-bootcamp-card"
-        className="rounded-2xl bg-gradient-to-r from-[#0C1422] via-[#0F1826] to-[#0B1717] border border-emerald-400/35 p-3.5 sm:p-4 space-y-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 font-mono text-[10.5px] font-bold text-emerald-300">
-                Beyin Nesli:{" "}
-                {(
-                  result?.brain_signature?.brain_generation_label ||
-                  bootcampStatus?.brain_generation_label ||
-                  "v10.1"
-                ).replace(/^v9\./, "v10.")}
-              </span>
-              <h2 className="text-xs sm:text-sm font-bold text-ink">
-                🚀 Derin Geçmiş Quant v10 AI Eğitim Kampı (90–180 Gün · 80 Parite Kör Öğrenme)
-              </h2>
-            </div>
+      <OneClickTestCommandCard
+        selectedSymbol={selectedSymbol || cfg.selected_symbol || "XAUUSD"}
+        scopePreset={cfg.scope_preset}
+        timeframe={cfg.timeframe}
+        lookbackDays={cfg.lookback_days}
+        startingCapitalUsd={cfg.starting_capital_usd}
+        onFlashToast={toast}
+        onPipelineComplete={() => {
+          void bootcampApi
+            .getStatus()
+            .then((st) => setBootcampStatus(st))
+            .catch(() => {});
+        }}
+      />
+
+      {/* COLLAPSIBLE ADVANCED TEST & SIMULATION SETTINGS ACCORDION (DECLUTTERED BY DEFAULT) */}
+      <div className="rounded-2xl bg-[#0B1018] border border-[#1E2636] overflow-hidden">
+        <button
+          type="button"
+          data-testid="toggle-advanced-test-settings-btn"
+          onClick={() => setAdvancedSettingsOpen((v) => !v)}
+          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-muted hover:text-ink bg-[#0D131D] transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Sliders className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>⚙️ Gelişmiş Test &amp; Simülasyon Ayarları (İsteğe Bağlı Aç)</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#38BDF8]">
+            <span>{advancedSettingsOpen ? "Gizle" : "Özel Kural / Replay / Kamp Ayarları"}</span>
+            {advancedSettingsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
+        </button>
+
+        {advancedSettingsOpen && (
+          <div className="p-3 sm:p-4 space-y-4 border-t border-[#1E2636]">
+            {/* ===================================================================== */}
+            {/* AUTOMATED DEEP HISTORICAL AI BOOTCAMP CARD (`90-180D` × `80 PAIRS`)   */}
+            {/* ===================================================================== */}
+            <section
+              data-testid="deep-bootcamp-card"
+              className="rounded-2xl bg-gradient-to-r from-[#0C1422] via-[#0F1826] to-[#0B1717] border border-emerald-400/35 p-3.5 sm:p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 font-mono text-[10.5px] font-bold text-emerald-300">
+                      {formatEngineCycleBadgeTr(
+                        engineVersion,
+                        result?.brain_signature?.brain_generation ??
+                          bootcampStatus?.brain_generation ??
+                          engineGeneration
+                      )}
+                    </span>
+                    <h2 className="text-xs sm:text-sm font-bold text-ink">
+                      🚀 Derin Geçmiş Quant {engineVersion} AI Eğitim Kampı (90–180 Gün · 80 Parite Kör Öğrenme)
+                    </h2>
+                  </div>
             <p className="text-[11px] text-muted">
               {bootcampStatus?.phase_tr ||
                 "Binance / OKX / Bybit + Emtia/FX çok-aylık mumlarında 2.000+ Triple-Barrier kör ders üretir; son 14 gün OOS sınavıyla Şampiyon pariteleri seçer."}
@@ -1307,11 +1349,11 @@ export function BacktestLabView({
                   data-testid="retrain-quant-v9-btn"
                   disabled={running}
                   onClick={() => void handleRetrainQuantV9()}
-                  title="Quant v10 (Orderflow + SMC + Killzone) + De Prado Meta-Labeling + Do-No-Harm OOS Kalkanı ile Beyni Eğit & Doğrula"
+                  title={`Quant ${engineVersion} (Orderflow + SMC + Killzone) + De Prado Meta-Labeling + Do-No-Harm OOS Kalkanı ile Beyni Eğit & Doğrula`}
                   className="flex-[1.5] h-9 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/10 disabled:opacity-55 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
+                  <span>🧬 Kurumsal Quant {engineVersion} (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
                 </button>
               </div>
             </div>
@@ -2022,7 +2064,7 @@ export function BacktestLabView({
                 className="h-9 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold inline-flex items-center gap-2 disabled:opacity-55"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
+                <span>🧬 Kurumsal Quant {engineVersion} (Orderflow + SMC) ile Beyni Eğit &amp; Doğrula</span>
               </button>
               <button
                 type="button"
@@ -2037,12 +2079,15 @@ export function BacktestLabView({
             </div>
           </div>
         )}
+      </section>
+          </div>
+        )}
 
-        {/* LIVE WEBSOCKET PROGRESS BAR */}
+        {/* LIVE WEBSOCKET PROGRESS BAR FOR MANUAL STUDIO RUNS */}
         {running && progress && (
           <div
             data-testid="bt-live-progress-bar"
-            className="p-3 rounded-xl bg-[#080C14] border border-[#38BDF8]/45 space-y-1.5"
+            className="m-3 p-3 rounded-xl bg-[#080C14] border border-[#38BDF8]/45 space-y-1.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
               <span className="text-[#38BDF8] font-semibold inline-flex items-center gap-1.5">
@@ -2065,7 +2110,7 @@ export function BacktestLabView({
             </div>
           </div>
         )}
-      </section>
+      </div>
 
       {/* ===================================================================== */}
       {/* AUDIT SEAL BANNER & 8-CARD EXECUTIVE ACCURACY KPI STRIP               */}
@@ -2093,7 +2138,7 @@ export function BacktestLabView({
                 </span>
                 <span className="text-[#38BDF8] font-bold">➔</span>
                 <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/50 text-emerald-200">
-                  🧬 Beyin v10 Filtresi Sonrası:{" "}
+                  🧬 Beyin {engineVersion} Filtresi Sonrası:{" "}
                   <strong
                     className={
                       result.oos_proof_banner.ai_summary.net_profit_usd >= 0

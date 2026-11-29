@@ -449,11 +449,13 @@ def _evaluate_pair_combos_sync(
         q_reg = "MEAN_REVERSION_RANGE"
     else:
         q_reg = "NO_TRADE_NOISE_ZONE"
+    from app.core.version import ENGINE_VERSION
+
     q_reg_tr = QUANT_REGIME_LABELS_TR.get(q_reg, "Trend Kırılım")
     proofs.append(
         {
             "ok": q_reg != "NO_TRADE_NOISE_ZONE",
-            "text_tr": f"🧬 Beyin v10 (Orderflow + SMC + Killzone · {q_reg_tr}): Hurst {hurst_v:.2f} · Kaufman ER {er_v:.2f}",
+            "text_tr": f"🧬 Beyin {ENGINE_VERSION} (Orderflow + SMC + Killzone · {q_reg_tr}): Hurst {hurst_v:.2f} · Kaufman ER {er_v:.2f}",
         }
     )
 
@@ -565,8 +567,10 @@ async def run_personal_combo_synthesizer_scan(
         sched = evaluate_market_schedule(sym)
         m_open = bool(getattr(tk, "market_open", sched.market_open)) and bool(sched.market_open)
 
+        from app.core.version import ENGINE_VERSION
+
         item = await asyncio.to_thread(_evaluate_pair_combos_sync, candles, spec, combos, live_px, norm_tf)
-        item["engine_version"] = "v10"
+        item["engine_version"] = ENGINE_VERSION
         item["real_bar_count"] = len(real_candles)
         item["data_quality_tr"] = (
             "Gerçek veri" if len(real_candles) >= 60 else "⚠️ Yetersiz gerçek mum — sonuç tahmini veriye dayanıyor"

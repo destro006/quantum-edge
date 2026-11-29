@@ -25,6 +25,7 @@ import { LeverageBadge } from "@/components/LeverageBadge";
 import { TxtReportViewerModal, type ReportModalKind } from "@/components/mobile/TxtReportViewerModal";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
 import { AiIntegrityBadge } from "@/components/AiIntegrityBadge";
+import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
 
 export function VeteranMasterView() {
   const {
@@ -67,6 +68,7 @@ export function VeteranMasterView() {
     }))
   );
 
+  const { version: ssotVersion, generation: ssotGen } = useEngineVersion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [reportModalKind, setReportModalKind] = useState<ReportModalKind>(null);
@@ -91,11 +93,11 @@ export function VeteranMasterView() {
       const expR = data.summary?.expectancy_r ?? data.quant_v9_meta_report?.oos_meta_expectancy_r ?? 0.25;
       const pf = data.summary?.profit_factor ?? 1.45;
       const tbN = data.quant_v9_meta_report?.triple_barrier_events ?? 0;
-      const msg = `🧬 Quant v10 Tamamlandı: ${tbN} Orderflow/SMC örneklem · OOS EV ${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R · PF ${pf.toFixed(2)}`;
+      const msg = `🧬 Quant ${ssotVersion} Tamamlandı: ${tbN} Orderflow/SMC örneklem · OOS EV ${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R · PF ${pf.toFixed(2)}`;
       setQuantV9SummaryTr(msg);
       showToast(msg, "ok");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Quant v10 eğitimi başarısız oldu", "err");
+      showToast(err instanceof Error ? err.message : `Quant ${ssotVersion} eğitimi başarısız oldu`, "err");
     } finally {
       setQuantV9Busy(false);
     }
@@ -179,7 +181,10 @@ export function VeteranMasterView() {
                 : "Veteran Market Master — Persistent 24/7 Quant Brain"}
             </h1>
             <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-gold/15 border border-gold/40 text-gold">
-              Beyin {brainState?.brain_generation_label ?? `v${brainState?.brain_version ?? veteranState?.version ?? 9}`}
+              {formatEngineCycleBadgeTr(
+                brainState?.version || ssotVersion,
+                brainState?.brain_generation ?? ssotGen
+              )}
             </span>
             <AiIntegrityBadge />
             <span
@@ -215,7 +220,7 @@ export function VeteranMasterView() {
               className="h-8 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400 text-emerald-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{quantV9Busy ? "Quant v10 Eğitiliyor..." : "🧬 Kurumsal Quant v10 Eğit & Doğrula"}</span>
+              <span>{quantV9Busy ? `Quant ${ssotVersion} Eğitiliyor...` : `🧬 Kurumsal Quant ${ssotVersion} Eğit & Doğrula`}</span>
             </button>
             <button
               type="button"
@@ -333,8 +338,8 @@ export function VeteranMasterView() {
             <Sparkles className="w-3.5 h-3.5" />
             <span>
               {quantV9Busy
-                ? "Quant v10 Eğitiliyor..."
-                : "🧬 Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit & Doğrula"}
+                ? `Quant ${ssotVersion} Eğitiliyor...`
+                : `🧬 Kurumsal Quant ${ssotVersion} (Orderflow + SMC) ile Beyni Eğit & Doğrula`}
             </span>
           </button>
           <button

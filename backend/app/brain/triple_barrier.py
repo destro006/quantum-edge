@@ -15,6 +15,7 @@ import warnings
 
 import numpy as np
 
+from app.core.version import ENGINE_VERSION
 from app.quant.alpha_v9 import (
     EV_MIN_GATE_R,
     NAN_SAFE_DERIVATIVE_FEATURES,
@@ -879,7 +880,7 @@ def fit_purged_embargo_meta_labeler(
 
     return {
         **default_out,
-        "engine_version": "v10",
+        "engine_version": ENGINE_VERSION,
         "kind": kind if gate_passed else "CALIBRATED_PRIOR",
         "samples": n,
         "model_bytes": model_bytes,
@@ -933,7 +934,7 @@ def apply_v10_meta_label_filter_batch(
     total_n = len(candidate_setups)
     if total_n == 0:
         return {
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "total_candidates": 0,
             "kept_setups": [],
             "blocked_setups": [],
@@ -988,7 +989,7 @@ def apply_v10_meta_label_filter_batch(
         stake_tilt = round(max(0.85, min(1.20, 0.85 + 0.35 * ((ml_p - 0.35) / 0.45))), 3)
         enriched = {
             **row,
-            "engine_version": "v10",
+            "engine_version": ENGINE_VERSION,
             "calibrated_prob_pct": round(p_hat * 100.0, 2),
             "calibrated_ev_r": round(ev_r, 4),
             "ml_stake_tilt": stake_tilt,
@@ -1014,7 +1015,7 @@ def apply_v10_meta_label_filter_batch(
     kept = [s[2] for s in scored if s[1] in keep_indices]
     blocked = [s[2] for s in scored if s[1] not in keep_indices]
     return {
-        "engine_version": "v10",
+        "engine_version": ENGINE_VERSION,
         "total_candidates": total_n,
         "kept_setups": kept,
         "blocked_setups": blocked,
