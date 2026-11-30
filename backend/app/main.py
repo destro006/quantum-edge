@@ -162,6 +162,13 @@ async def _deferred_startup_warmup() -> None:
     await _run_guarded_step("quant_pool.start", quant_pool.start())
     await _run_guarded_step("brain_service.initialize", brain_service.initialize())
     await _run_guarded_step("signal_learner.initialize", signal_learner.initialize())
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        from app.market.priority_hydrator import hydrate_priority_live_candles
+
+        await _run_guarded_step(
+            "priority_hydrator.hydrate_priority_live_candles",
+            hydrate_priority_live_candles(allow_network=True),
+        )
     await _run_guarded_step("paper_broker.sync_open_forward_count", paper_broker.sync_open_forward_count())
     await _run_guarded_step("sim_service.load", sim_service.load())
     await _run_guarded_step("market_feed.warm_all", market_feed.warm_all())
@@ -197,22 +204,30 @@ async def _deferred_startup_warmup() -> None:
     _WARMUP_STATE["ready"] = True
     _WARMUP_STATE["completed_ts"] = time.time()
 
-    # Auto-trigger Deep Historical AI Bootcamp once 5s after `/api/health` is warm if `< 1,500` v9 samples
+    # Auto-restore ML samples/rules (`v11_4_restore_samples`) + 1-time Arena 24h warmstart after `/api/health` is warm
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         async def _auto_bootcamp_after_ready() -> None:
             try:
+                await asyncio.sleep(2.0)
+                from app.market.priority_hydrator import restore_ml_samples_and_rules_v11_4
+                from app.simulation.live_arena_3mode import live_arena_engine
+
+                await restore_ml_samples_and_rules_v11_4(allow_network=True)
+                await live_arena_engine.maybe_auto_warmstart_24h(allow_network=True)
+
                 await asyncio.sleep(5.0)
                 from app.brain.deep_bootcamp import bootcamp_service
 
+                cur_ml = await brain_service.storage.count_ml_training_samples()
                 if (
                     not getattr(brain_service, "v9_bootcamp_completed", False)
-                    and int(getattr(brain_service, "v9_bootcamp_samples", 0) or 0) < 1500
+                    and int(cur_ml or 0) < 1500
                 ):
                     _startup_logger.info(
-                        "[BootcampAutoStart] Starting background Quant v10 Deep Historical AI Bootcamp (samples=%s)",
-                        getattr(brain_service, "v9_bootcamp_samples", 0),
+                        "[BootcampAutoStart] Starting background Deep Historical AI Bootcamp (samples=%s)",
+                        cur_ml,
                     )
-                    await bootcamp_service.start_background(trigger="V10_CLEAN_SLATE_BOOTCAMP")
+                    await bootcamp_service.start_background(trigger="V11_4_AUTO_BOOTCAMP")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

@@ -563,6 +563,14 @@ class HourlyAutonomousBlindTrainer:
         async with self._run_lock:
             self.is_running = True
             try:
+                if allow_network and candles_override is None:
+                    try:
+                        from app.market.priority_hydrator import hydrate_priority_live_candles
+
+                        await hydrate_priority_live_candles(allow_network=True)
+                    except Exception as hyd_exc:
+                        logger.warning("[HourlyAutoTrainer] Pre-cycle candle hydration warning: %s", hyd_exc)
+
                 await brain_service.ensure_v9_startup_ready()
                 run_ts = _now_utc_ts()
                 run_iso = datetime.fromtimestamp(run_ts, tz=timezone.utc).isoformat()
@@ -754,8 +762,21 @@ class HourlyAutonomousBlindTrainer:
                             f"+{len(unique_new_lessons)} yeni tekil ders · OOS PF {oos_pf:.2f}"
                         ),
                     )
-                    if do_no_harm_passed and meta_fit.get("oos_gate_passed"):
+                    # Anti-Wipe Guard: NEVER overwrite OnlineMetaLearner unless candidate dataset has >= 300 samples!
+                    existing_samples = max(
+                        int(getattr(brain_service, "ml_training_samples_count", 0)),
+                        int(getattr(brain_service.meta_filter, "trained_samples", 0) or 0),
+                    )
+                    if (
+                        do_no_harm_passed
+                        and meta_fit.get("oos_gate_passed")
+                        and (len(candidate_tb_events) >= 300 or existing_samples < 300)
+                    ):
                         brain_service.meta_filter.load_fitted_artifact(meta_fit)
+                        brain_service.meta_filter.trained_samples = max(
+                            int(brain_service.meta_filter.trained_samples or 0),
+                            existing_samples,
+                        )
                     elif not do_no_harm_passed:
                         brain_service.meta_filter.ml_veto_enabled = False
                         brain_service.meta_filter.meta_filter_mode = "SURGICAL_TAIL_ONLY"
@@ -764,9 +785,14 @@ class HourlyAutonomousBlindTrainer:
                         brain_service.max_trained_exit_ts = min_t_oos_cutoff - 1
                     await brain_service.storage.flush_pending_brain_state()
 
+                db_ml_cnt = await brain_service.storage.count_ml_training_samples()
+                brain_service.ml_training_samples_count = max(
+                    int(getattr(brain_service, "ml_training_samples_count", 0)),
+                    int(db_ml_cnt),
+                )
                 sig = brain_service.get_brain_generation_signature()
                 gen_num = int(sig["brain_generation"])
-                total_samples = max(int(sig["ml_samples"]), int(sig["total_lessons"]))
+                total_samples = max(int(db_ml_cnt), int(sig["ml_samples"]), int(sig["total_lessons"]))
                 active_rules = len(getattr(signal_learner, "_calibration_rules", {}))
 
                 by_pair = ai_agg.get("by_pair") or []

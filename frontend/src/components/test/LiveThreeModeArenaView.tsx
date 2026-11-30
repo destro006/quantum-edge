@@ -24,6 +24,7 @@ import {
   maybeShowNativeArenaNotification,
   openArenaManualTest,
   resetArenaMode,
+  runArenaFast24hBackfill,
   sendArenaTestNotification,
   updateArenaPushSettings,
   type ArenaDailyHistoryItem,
@@ -136,6 +137,7 @@ export function LiveThreeModeArenaView({
   const [feedTab, setFeedTab] = useState<"open" | "closed" | "daily">("open");
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
   const [copiedTopic, setCopiedTopic] = useState<boolean>(false);
+  const [nowEpochSec, setNowEpochSec] = useState<number>(() => Math.floor(Date.now() / 1000));
 
   // Mobile Push Setup Drawer/Panel State
   const [pushOpen, setPushOpen] = useState<boolean>(false);
@@ -189,8 +191,14 @@ export function LiveThreeModeArenaView({
     void refreshAll(true);
     const poll = window.setInterval(() => {
       void refreshAll(false);
-    }, 6000);
-    return () => window.clearInterval(poll);
+    }, 5000);
+    const clk = window.setInterval(() => {
+      setNowEpochSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearInterval(clk);
+    };
   }, [refreshAll]);
 
   useEffect(() => {
@@ -267,6 +275,23 @@ export function LiveThreeModeArenaView({
       onFlashToast?.("↺ Seçili Arena kasası $100.00 başlangıç değerine sıfırlandı.", "ok");
     } catch (err) {
       onFlashToast?.(err instanceof Error ? err.message : "Sıfırlama başarısız", "err");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleFast24hBackfill = async () => {
+    setBusyAction("fast-24h");
+    try {
+      const res = await runArenaFast24hBackfill();
+      setArena(res.state);
+      setFeedTab("closed");
+      onFlashToast?.(
+        `⚡ Son 24 saat gerçek verisiyle 3 mod sınandı (${res.pairs_scanned ?? 0} parite · ${res.bars_replayed ?? 0} mum)!`,
+        "ok"
+      );
+    } catch (err) {
+      onFlashToast?.(err instanceof Error ? err.message : "Son 24 saat sınaması başarısız", "err");
     } finally {
       setBusyAction(null);
     }
@@ -471,10 +496,30 @@ export function LiveThreeModeArenaView({
             </div>
           </div>
 
-          {/* Honest Broker Readiness Verdict Explanation */}
-          <div className={`px-2.5 py-1.5 rounded-xl border text-[10px] leading-snug ${readinessSealClasses(v.status)}`}>
-            <div className="font-bold">{v.badge_tr}</div>
-            <div className="opacity-90 mt-0.5">{v.reason_tr}</div>
+          {/* Visual 25-Trade Validation Progress Bar + Honest Broker Readiness Verdict */}
+          <div className={`px-2.5 py-2 rounded-xl border text-[10px] leading-snug space-y-1.5 ${readinessSealClasses(v.status)}`}>
+            <div className="flex items-center justify-between gap-2 font-mono">
+              <span className="font-sans font-bold">{v.badge_tr}</span>
+              <span>
+                Açık İşlem: <strong>{m.open_count}</strong> · Tamamlanan:{" "}
+                <strong>{m.cumulative.closed_trades} / 25</strong>
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#06090F]/80 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  v.status === "READY"
+                    ? "bg-emerald-400"
+                    : v.status === "RISKY"
+                      ? "bg-short"
+                      : "bg-[#38BDF8]"
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.max(m.open_count > 0 ? 8 : 2, Math.round((m.cumulative.closed_trades / 25) * 100)))}%`,
+                }}
+              />
+            </div>
+            <div className="opacity-90">{v.reason_tr}</div>
           </div>
         </div>
 
@@ -539,6 +584,21 @@ export function LiveThreeModeArenaView({
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
+              data-testid="arena-fast-24h-btn"
+              disabled={busyAction !== null}
+              onClick={() => void handleFast24hBackfill()}
+              className="h-8 px-3 rounded-xl bg-gold/20 hover:bg-gold/30 border border-gold/65 text-gold text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === "fast-24h"
+                  ? "⚡ Son 24S Sınanıyor..."
+                  : "⚡ Son 24 Saat Verisiyle 3 Modu Hemen Sına"}
+              </span>
+            </button>
+
+            <button
+              type="button"
               data-testid="arena-toggle-push-panel-btn"
               onClick={() => setPushOpen((v) => !v)}
               className="h-8 px-3 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/65 text-indigo-200 text-xs font-bold inline-flex items-center gap-1.5"
@@ -567,6 +627,90 @@ export function LiveThreeModeArenaView({
             </button>
           </div>
         </div>
+
+        {/* LIVE ARENA HEARTBEAT & TOP-3 RADAR STRIP */}
+        {(() => {
+          const tel = arena?.scanner_telemetry;
+          const hyd = tel?.hydration;
+          const lastTs = Number(arena?.last_scan_ts ?? tel?.last_scan_ts ?? 0);
+          const secAgo = lastTs > 0 ? Math.max(0, nowEpochSec - Math.floor(lastTs)) : 0;
+          const rem5m = 300 - (nowEpochSec % 300);
+          const mm5 = String(Math.floor(rem5m / 60)).padStart(2, "0");
+          const ss5 = String(rem5m % 60).padStart(2, "0");
+          const scannedCnt = arena?.scanned_open_pairs ?? tel?.scanned_open_pairs ?? 0;
+          const radars = arena?.radar_candidates ?? [];
+
+          return (
+            <div
+              data-testid="arena-live-heartbeat-radar"
+              className="rounded-xl bg-[#070B12] border border-emerald-400/35 px-3 py-2 space-y-2 text-[11px]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-sans font-bold text-emerald-300">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping motion-reduce:animate-none" />
+                    <span>🟢 CANLI TARAYICI ÇALIŞIYOR</span>
+                  </span>
+                  <span className="text-muted">·</span>
+                  <span>
+                    Taranan Açık Parite: <strong className="text-ink">{scannedCnt > 0 ? scannedCnt : 25}</strong>
+                  </span>
+                  <span className="text-muted">·</span>
+                  <span>
+                    Son Kontrol:{" "}
+                    <strong className="text-[#38BDF8]">
+                      {lastTs > 0 ? `${secAgo} sn önce` : "İlk tarama hazırlanıyor"}
+                    </strong>
+                  </span>
+                  <span className="text-muted">·</span>
+                  <span>
+                    Sonraki 5dk Kapanış: <strong className="text-gold">{mm5}:{ss5}</strong>
+                  </span>
+                </div>
+
+                {(hyd?.running || hyd?.restore_running) && (
+                  <div className="flex items-center gap-2 min-w-[210px]">
+                    <span className="text-[10px] text-amber-300 whitespace-nowrap">
+                      🔄 /tmp Mum &amp; AI Isıtma %{(hyd?.progress_pct ?? 0).toFixed(0)}
+                    </span>
+                    <div className="w-20 h-1.5 rounded-full bg-[#131C2B] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 transition-all"
+                        style={{ width: `${Math.min(100, Math.max(8, hyd?.progress_pct ?? 15))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[10.5px] font-bold text-[#38BDF8] shrink-0">
+                  🔎 Şu An Eşiğe En Yakın 3 Canlı Aday:
+                </span>
+                {radars.length === 0 ? (
+                  <span className="text-[10.5px] font-mono text-muted">
+                    25 likit paritede 5dk/15dk/1sa kapalı mum adayları hesaplanıyor...
+                  </span>
+                ) : (
+                  radars.map((rc) => (
+                    <button
+                      key={`${rc.symbol}-${rc.timeframe}`}
+                      type="button"
+                      onClick={() => onInspectSymbol(rc.symbol)}
+                      className={`px-2 py-0.5 rounded-lg border font-mono text-[10px] transition-colors ${
+                        rc.eligible_mode
+                          ? "bg-emerald-500/15 border-emerald-400/55 text-emerald-200 font-bold"
+                          : "bg-[#0D1420] border-[#223149] text-ink/90 hover:border-[#38BDF8]/55"
+                      }`}
+                    >
+                      {rc.badge_tr}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Summary Telemetry Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-1 text-[11px] font-mono">

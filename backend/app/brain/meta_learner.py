@@ -1310,15 +1310,22 @@ class QuantumMetaLearner:
             self.active_champion_id = f"champion-v{self.brain_version}"
 
             if needs_meta_fit or not already_migrated or clean_v10.get("migrated"):
-                fit_v10 = await asyncio.to_thread(self._fit_v9_triple_barrier_bootstrap_sync)
-                if fit_v10.get("model_bytes"):
-                    self.meta_filter.load_fitted_artifact(fit_v10)
-                    self.ml_training_samples_count = max(
-                        int(getattr(self, "ml_training_samples_count", 0)),
-                        int(self.meta_filter.trained_samples),
-                    )
-                    if self.total_lessons < int(self.meta_filter.trained_samples):
-                        self.total_lessons = int(self.meta_filter.trained_samples)
+                db_ml_existing = await self.storage.count_ml_training_samples()
+                if int(self.meta_filter.trained_samples or 0) < 300:
+                    fit_v10 = await asyncio.to_thread(self._fit_v9_triple_barrier_bootstrap_sync)
+                    if fit_v10.get("model_bytes"):
+                        self.meta_filter.load_fitted_artifact(fit_v10)
+                self.ml_training_samples_count = max(
+                    int(getattr(self, "ml_training_samples_count", 0)),
+                    int(db_ml_existing),
+                    int(self.meta_filter.trained_samples or 0),
+                )
+                self.meta_filter.trained_samples = max(
+                    int(self.meta_filter.trained_samples or 0),
+                    int(self.ml_training_samples_count),
+                )
+                if self.total_lessons < int(self.meta_filter.trained_samples):
+                    self.total_lessons = int(self.meta_filter.trained_samples)
 
             from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
 
@@ -1359,7 +1366,8 @@ class QuantumMetaLearner:
     upgrade_brain_to_v10_meta = upgrade_brain_to_v9_meta
 
     async def ensure_v9_startup_ready(self) -> None:
-        """Fast idempotent guard ensuring DB binding, active `ENGINE_VERSION` sync, and Meta-Labeler readiness."""
+        """Fast idempotent guard ensuring DB binding, active `ENGINE_VERSION` sync, non-zero ML/rule hydration, and Meta-Labeler readiness."""
+        from app.brain.signal_learner import signal_learner
         from app.core.version import ENGINE_VERSION_MAJOR
 
         need_rebind = self.storage._pool is None and self.storage._sqlite_path != self.storage._effective_sqlite_path()
@@ -1368,6 +1376,20 @@ class QuantumMetaLearner:
             await self.upgrade_brain_to_v9_meta()
         else:
             await self.storage.sync_active_engine_version()
+
+        try:
+            db_ml_cnt = await self.storage.count_ml_training_samples()
+            self.ml_training_samples_count = max(int(getattr(self, "ml_training_samples_count", 0)), int(db_ml_cnt))
+            if int(self.meta_filter.trained_samples or 0) < int(self.ml_training_samples_count):
+                self.meta_filter.trained_samples = int(self.ml_training_samples_count)
+            if not signal_learner._calibration_rules:
+                saved_rules = await self.storage.load_calibration_rules(active_only=True)
+                for r_item in saved_rules:
+                    rid = str(r_item.get("rule_id") or "")
+                    if rid:
+                        signal_learner._calibration_rules[rid] = r_item
+        except Exception:
+            pass
 
     ensure_v10_startup_ready = ensure_v9_startup_ready
 
@@ -2245,19 +2267,38 @@ class QuantumMetaLearner:
 
             self.lessons_cache = self.lessons_cache[:2000]
 
+            # Hydrate persisted calibration_rules into RAM first so additive updates NEVER wipe prior rules!
+            if not signal_learner._calibration_rules:
+                try:
+                    prior_rules = await self.storage.load_calibration_rules(active_only=True)
+                    for pr in prior_rules:
+                        pr_id = str(pr.get("rule_id") or "")
+                        if pr_id:
+                            signal_learner._calibration_rules[pr_id] = pr
+                except Exception:
+                    pass
+
             for rl in calibration_rules:
                 rid = str(rl.get("rule_id") or "")
                 if rid:
                     signal_learner._calibration_rules[rid] = rl
-            if signal_learner._calibration_rules:
+            if calibration_rules and signal_learner._calibration_rules:
                 await self.storage.replace_calibration_rules(list(signal_learner._calibration_rules.values()))
 
-            if len(self.lessons_cache) >= 8:
+            db_ml_now = await self.storage.count_ml_training_samples()
+            self.ml_training_samples_count = max(
+                int(getattr(self, "ml_training_samples_count", 0)),
+                int(db_ml_now),
+            )
+
+            # Anti-Wipe Guard: NEVER overwrite a >= 300-sample fitted OnlineMetaLearner with a tiny (< 300) cache!
+            prev_trained = max(int(self.meta_filter.trained_samples or 0), int(db_ml_now))
+            if len(self.lessons_cache) >= 300 or (len(self.lessons_cache) >= 8 and prev_trained < 300):
                 try:
                     self.meta_filter.fit_sync(self.lessons_cache)
                 except Exception as exc:
                     logger.warning("ingest_blind_backtest_lessons MetaLabelingFilter refit warning: %s", exc)
-            self.meta_filter.trained_samples = max(int(self.meta_filter.trained_samples or 0), len(self.lessons_cache))
+            self.meta_filter.trained_samples = max(prev_trained, len(self.lessons_cache))
             self.meta_filter.last_trained_at = now_iso
 
             self.bandit.update_from_lessons(self.lessons_cache, self.pruner.quarantined_set)

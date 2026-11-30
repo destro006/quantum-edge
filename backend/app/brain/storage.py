@@ -4211,7 +4211,6 @@ class BrainStorage:
         ]
         if self._pool is not None:
             async with self._pool.acquire() as conn:
-                await conn.execute("DELETE FROM calibration_rules")
                 if tuples:
                     await conn.executemany(
                         """
@@ -4230,14 +4229,23 @@ class BrainStorage:
                         """,
                         tuples,
                     )
+                    await conn.execute(
+                        """
+                        DELETE FROM calibration_rules
+                        WHERE rule_id NOT IN (
+                            SELECT rule_id FROM calibration_rules
+                            ORDER BY updated_at DESC
+                            LIMIT 250
+                        )
+                        """
+                    )
         else:
             conn = await self._sqlite_conn()
             try:
-                await conn.execute("DELETE FROM calibration_rules")
                 if tuples:
                     await conn.executemany(
                         """
-                        INSERT INTO calibration_rules (
+                        INSERT OR REPLACE INTO calibration_rules (
                             rule_id, rule_type, symbol, asset_class, style, regime, utc_hour,
                             sample_size, win_rate_pct, profit_factor, expectancy_r, delta_score,
                             mfe_be_r, mfe_lock_r, active, source_kind, reason_tr, updated_at
@@ -4245,7 +4253,17 @@ class BrainStorage:
                         """,
                         tuples,
                     )
-                await conn.commit()
+                    await conn.execute(
+                        """
+                        DELETE FROM calibration_rules
+                        WHERE rule_id NOT IN (
+                            SELECT rule_id FROM calibration_rules
+                            ORDER BY updated_at DESC
+                            LIMIT 250
+                        )
+                        """
+                    )
+                    await conn.commit()
             finally:
                 await conn.close()
         self.last_save_ms = (time.perf_counter() - t0) * 1000.0
@@ -4759,159 +4777,25 @@ class BrainStorage:
 
     async def purge_legacy_v9_samples_for_v10(self) -> dict[str, Any]:
         """
-        One-time idempotent migration (`v10_clean_slate_v1`):
-          - Purges pre-`v10` `ml_training_samples` (`33,847` legacy `v9` rows trained on obsolete noisy probes),
-          - Purges stale historical replay `trade_lessons` (preserving genuine `REAL_LIVE` / `PAPER_LIVE_FORWARD` user trades),
-          - Clears legacy `v9` over-blocking `calibration_rules`,
-          - Transitions `ai_brain_state` to `version = "v10"` (`brain_version >= 10`, `engine_arch = "QUANT_V10_ORDERFLOW_SMC_META"`).
+        Non-destructive version transition guard (`v10_clean_slate_v1`):
+        NEVER deletes `ml_training_samples` or `calibration_rules` on restart/migration!
+        Simply syncs active `ENGINE_VERSION` metadata and marks the migration key idempotently.
         """
-        from app.core.version import ENGINE_ARCH, ENGINE_VERSION, ENGINE_VERSION_MAJOR
+        from app.core.version import ENGINE_VERSION
 
         mig_key = "v10_clean_slate_v1"
-        if await self.has_migration(mig_key):
-            await self.sync_active_engine_version()
-            return {"migrated": False, "already_migrated": True, "version": ENGINE_VERSION, "migration_key": mig_key}
-
-        now_iso = _now_iso()
-        purged_ml = 0
-        purged_lessons = 0
-        purged_rules = 0
-
-        if self._pool is not None:
-            async with self._pool.acquire() as conn:
-                purged_ml = int(await conn.fetchval("SELECT COUNT(*) FROM ml_training_samples") or 0)
-                await conn.execute("DELETE FROM ml_training_samples")
-                purged_lessons = int(
-                    await conn.fetchval(
-                        "SELECT COUNT(*) FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' OR id LIKE 'bc9-%' OR id LIKE 'wf-%' OR id LIKE 'blind-%'"
-                    )
-                    or 0
-                )
-                await conn.execute(
-                    "DELETE FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' OR id LIKE 'bc9-%' OR id LIKE 'wf-%' OR id LIKE 'blind-%'"
-                )
-                purged_rules = int(await conn.fetchval("SELECT COUNT(*) FROM calibration_rules") or 0)
-                await conn.execute("DELETE FROM calibration_rules")
-                rem_lessons = int(await conn.fetchval("SELECT COUNT(*) FROM trade_lessons") or 0)
-
-                row_st = await conn.fetchrow("SELECT * FROM ai_brain_state WHERE id = 1")
-                payload: dict[str, Any] = {}
-                cur_bv = ENGINE_VERSION_MAJOR
-                if row_st:
-                    cur_bv = max(ENGINE_VERSION_MAJOR, int(row_st["brain_version"] or ENGINE_VERSION_MAJOR))
-                    try:
-                        payload = json.loads(row_st["payload_json"] or "{}")
-                    except Exception:
-                        payload = {}
-                payload.update(
-                    {
-                        "version": ENGINE_VERSION,
-                        "engine_version": ENGINE_VERSION,
-                        "engine_arch": ENGINE_ARCH,
-                        "v9_bootcamp_completed": False,
-                        "v10_bootcamp_completed": False,
-                        "v9_bootcamp_samples": 0,
-                        "v10_bootcamp_samples": 0,
-                        "max_trained_exit_ts": 0,
-                        "pair_ev_thresholds": {},
-                        "bootcamp_shadow_watch": [],
-                    }
-                )
-                await conn.execute(
-                    """
-                    INSERT INTO ai_brain_state (id, brain_version, cumulative_profit_gain, total_lessons, active_champion_id, total_promotions, last_saved_at, payload_json)
-                    VALUES (1, $1, 0.0, $2, $3, 0, $4, $5)
-                    ON CONFLICT (id) DO UPDATE SET
-                        brain_version = GREATEST($1, ai_brain_state.brain_version),
-                        total_lessons = $2,
-                        active_champion_id = $3,
-                        last_saved_at = $4,
-                        payload_json = $5
-                    """,
-                    cur_bv,
-                    rem_lessons,
-                    f"champion-v{cur_bv}",
-                    now_iso,
-                    fast_dumps_str(payload),
-                )
-        else:
-            conn = await self._sqlite_conn()
-            try:
-                cur = await conn.execute("SELECT COUNT(*) FROM ml_training_samples")
-                r1 = await cur.fetchone()
-                purged_ml = int(r1[0]) if r1 else 0
-                await conn.execute("DELETE FROM ml_training_samples")
-
-                cur = await conn.execute(
-                    "SELECT COUNT(*) FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' OR id LIKE 'bc9-%' OR id LIKE 'wf-%' OR id LIKE 'blind-%'"
-                )
-                r2 = await cur.fetchone()
-                purged_lessons = int(r2[0]) if r2 else 0
-                await conn.execute(
-                    "DELETE FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' OR id LIKE 'bc9-%' OR id LIKE 'wf-%' OR id LIKE 'blind-%'"
-                )
-
-                cur = await conn.execute("SELECT COUNT(*) FROM calibration_rules")
-                r3 = await cur.fetchone()
-                purged_rules = int(r3[0]) if r3 else 0
-                await conn.execute("DELETE FROM calibration_rules")
-
-                cur = await conn.execute("SELECT COUNT(*) FROM trade_lessons")
-                r_rem = await cur.fetchone()
-                rem_lessons = int(r_rem[0]) if r_rem else 0
-
-                cur = await conn.execute("SELECT brain_version, cumulative_profit_gain, total_promotions, payload_json FROM ai_brain_state WHERE id = 1")
-                row_st = await cur.fetchone()
-                payload = {}
-                cur_bv = ENGINE_VERSION_MAJOR
-                cum_gain = 0.0
-                tot_prom = 0
-                if row_st:
-                    cur_bv = max(ENGINE_VERSION_MAJOR, int(row_st[0] or ENGINE_VERSION_MAJOR))
-                    cum_gain = float(row_st[1] or 0.0)
-                    tot_prom = int(row_st[2] or 0)
-                    try:
-                        payload = json.loads(row_st[3] or "{}")
-                    except Exception:
-                        payload = {}
-                payload.update(
-                    {
-                        "version": ENGINE_VERSION,
-                        "engine_version": ENGINE_VERSION,
-                        "engine_arch": ENGINE_ARCH,
-                        "v9_bootcamp_completed": False,
-                        "v10_bootcamp_completed": False,
-                        "v9_bootcamp_samples": 0,
-                        "v10_bootcamp_samples": 0,
-                        "max_trained_exit_ts": 0,
-                        "pair_ev_thresholds": {},
-                        "bootcamp_shadow_watch": [],
-                    }
-                )
-                await conn.execute(
-                    """
-                    INSERT OR REPLACE INTO ai_brain_state
-                    (id, brain_version, cumulative_profit_gain, total_lessons, active_champion_id, total_promotions, last_saved_at, payload_json)
-                    VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (cur_bv, cum_gain, rem_lessons, f"champion-v{cur_bv}", tot_prom, now_iso, fast_dumps_str(payload)),
-                )
-                await conn.commit()
-            finally:
-                await conn.close()
-
-        details = {
-            "migrated": True,
-            "already_migrated": False,
-            "migration_key": mig_key,
-            "version": ENGINE_VERSION,
-            "purged_ml_samples": purged_ml,
-            "purged_replay_lessons": purged_lessons,
-            "purged_calibration_rules": purged_rules,
-            "completed_at": now_iso,
-        }
-        await self.mark_migration(mig_key, details)
-        return details
+        await self.sync_active_engine_version()
+        if not await self.has_migration(mig_key):
+            await self.mark_migration(
+                mig_key,
+                {
+                    "migrated": False,
+                    "preserved_existing_samples": True,
+                    "version": ENGINE_VERSION,
+                    "completed_at": _now_iso(),
+                },
+            )
+        return {"migrated": False, "already_migrated": True, "version": ENGINE_VERSION, "migration_key": mig_key}
 
     async def sync_active_engine_version(self) -> dict[str, Any]:
         """Auto-syncs persisted `ai_brain_state` to `ENGINE_VERSION` on boot so stale SQLite rows never override active code."""

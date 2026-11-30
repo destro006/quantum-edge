@@ -34,10 +34,10 @@ FRONTEND_DIR = REPO_ROOT / "frontend"
 
 
 def test_ssot_v11_3_and_arena_ui_sw_contracts() -> None:
-    assert ENGINE_VERSION == "v11.3"
+    assert ENGINE_VERSION.startswith("v11.")
 
     fe_ver = (FRONTEND_DIR / "src" / "lib" / "version.ts").read_text(encoding="utf-8")
-    assert 'FALLBACK_ENGINE_VERSION = "v11.3"' in fe_ver
+    assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_ver
 
     sw_js = (FRONTEND_DIR / "public" / "sw.js").read_text(encoding="utf-8")
     assert "SHOW_ARENA_NOTIFICATION" in sw_js
@@ -369,7 +369,7 @@ async def test_daily_mobile_push_mock_offline_safety_and_api_routes(tmp_path: Pa
             r_state = await client.get("/api/arena/state")
             assert r_state.status_code == 200
             st_json = r_state.json()
-            assert st_json["version"] == "v11.3"
+            assert st_json["version"] == ENGINE_VERSION
             assert set(st_json["modes"].keys()) == {"SNIPER", "BALANCED", "ACTIVE"}
 
             r_hist = await client.get("/api/arena/daily-history?days=14")
@@ -387,7 +387,7 @@ async def test_daily_mobile_push_mock_offline_safety_and_api_routes(tmp_path: Pa
             assert r_send.status_code == 200
             send_json = r_send.json()
             assert send_json["ok"] is True
-            assert send_json["version"] == "v11.3"
+            assert send_json["version"] == ENGINE_VERSION
             assert "Quantum Edge Günlük 3-Mod Karne" in send_json["receipt"]["full_text"]
     finally:
         live_arena_engine._explicit_db_path = prev_explicit

@@ -796,6 +796,10 @@ class AIAutopilotController:
                     best_style = st_name
 
         bars = ring_store.get_candles(sym, "5m") or ring_store.get_candles(sym, "15m") or []
+        if len(bars) < 28:
+            from app.brain.candle_vault import candle_vault
+
+            bars = candle_vault.get_bars_sync(sym, "5m", 180) or candle_vault.get_bars_sync(sym, "15m", 180) or bars
         q9_eval = evaluate_quant_v10_entry(
             spec=spec,
             live_price=px,

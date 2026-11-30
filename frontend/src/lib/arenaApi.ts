@@ -127,9 +127,43 @@ export interface ArenaClosedTrade {
   mfe_r: number;
   mae_r: number;
   tp1_hit: boolean;
+  source?: string;
   close_reason: string;
   brain_unique_ingested: boolean;
   ai_lesson_tr: string;
+}
+
+export interface ArenaRadarCandidate {
+  symbol: string;
+  timeframe: string;
+  direction: "BUY" | "SELL" | "NEUTRAL";
+  score: number;
+  eligible_mode: ArenaModeId | null;
+  meta_prob_pct?: number;
+  ev_r?: number;
+  badge_tr: string;
+}
+
+export interface ArenaScannerTelemetry {
+  status: "HYDRATING" | "SCANNING_LIVE";
+  scanned_open_pairs: number;
+  last_scan_ts: number;
+  seconds_since_last_scan: number;
+  seconds_until_next_5m_close: number;
+  warmstart_24h_done: boolean;
+  warmstart_24h_running: boolean;
+  hydration: {
+    running: boolean;
+    completed: boolean;
+    hydrated_pairs: number;
+    total_pairs: number;
+    progress_pct: number;
+    current_symbol?: string;
+    restore_running?: boolean;
+    restore_completed?: boolean;
+    restored_samples?: number;
+    restored_rules?: number;
+  };
 }
 
 export interface ArenaBrowserNotificationPayload {
@@ -206,6 +240,10 @@ export interface ArenaStateResponse {
   overall_readiness_banner_tr: string;
   unique_lessons_today: number;
   unique_lessons_total: number;
+  last_scan_ts?: number;
+  scanned_open_pairs?: number;
+  radar_candidates?: ArenaRadarCandidate[];
+  scanner_telemetry?: ArenaScannerTelemetry;
   ai_mode_recommendation: {
     recommended_mode: ArenaModeId;
     recommended_label_tr: string;
@@ -374,6 +412,30 @@ export async function resetArenaMode(
     throw new Error(`Arena sıfırlanamadı (HTTP ${res.status})`);
   }
   return (await res.json()) as { ok: boolean; state: ArenaStateResponse };
+}
+
+export async function runArenaFast24hBackfill(): Promise<{
+  ok: boolean;
+  bars_replayed?: number;
+  pairs_scanned?: number;
+  trades_by_mode?: Record<ArenaModeId, number>;
+  state: ArenaStateResponse;
+}> {
+  const res = await fetch(`${getApiBase()}/api/arena/fast-24h-backfill`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error(`Son 24 saat doğrulaması çalıştırılamadı (HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as {
+    ok: boolean;
+    bars_replayed?: number;
+    pairs_scanned?: number;
+    trades_by_mode?: Record<ArenaModeId, number>;
+    state: ArenaStateResponse;
+  };
+  if (data.state) hydrateEngineVersion(data.state);
+  return data;
 }
 
 export async function updateArenaPushSettings(

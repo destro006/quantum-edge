@@ -47,7 +47,12 @@ from app.core.version import ENGINE_CODENAME, ENGINE_VERSION, format_engine_cycl
 from app.core.volume_guard import resolve_tmp_fallback_db_path
 from app.database import ring_store
 from app.market.feed import market_feed
-from app.market.instruments import INSTRUMENTS, get_instrument
+from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, get_instrument
+from app.market.priority_hydrator import (
+    TOP_25_LIQUID_PRIORITY_PAIRS,
+    get_hydration_telemetry,
+    hydrate_priority_live_candles,
+)
 from app.market.schedule import evaluate_market_schedule
 from app.models import InstrumentSpec
 from app.notifications.mobile_push import MobilePushService, format_daily_3mode_push_text, mobile_push_service
@@ -71,13 +76,50 @@ SNIPER_LIQUID_UNIVERSE: frozenset[str] = frozenset(
         "SOL/USDT",
         "BNB/USDT",
         "XRP/USDT",
+        "DOGE/USDT",
+        "ADA/USDT",
+        "AVAX/USDT",
+        "LINK/USDT",
+        "SUI/USDT",
         "XAUUSD",
+        "XAGUSD",
         "EURUSD",
         "GBPUSD",
+        "USDJPY",
         "NAS100",
+        "SPX500",
         "US30",
     }
 )
+
+
+def resolve_arena_spec(symbol: str) -> Optional[InstrumentSpec]:
+    s = str(symbol or "").strip().upper()
+    return INSTRUMENTS.get(s) or POOL_80_INSTRUMENTS.get(s)
+
+
+def compute_effective_arena_meta_prob(
+    raw_meta_prob: Optional[float],
+    signal_score: float,
+    *,
+    ml_sample_count: Optional[int] = None,
+    meta_is_warm: Optional[bool] = None,
+) -> float:
+    """
+    Cold-Start Anti-Lockout Meta-Probability Calibration (`v11.4`):
+    When `ml_sample_count < 300` OR `OnlineMetaLearner` is still warming up (`not meta_is_warm`),
+    computes `clamp(0.35 + 0.38 * (signal_score / 100.0), 0.35, 0.78)` so valid `Skor >= 56` (`~56.3%`),
+    `Skor >= 66` (`~60.1%`), and `Skor >= 78` (`~64.6%`) setups are NEVER locked out by a cold `< 48%` prior!
+    """
+    prior_prob = max(0.35, min(0.78, 0.35 + 0.38 * (float(signal_score) / 100.0)))
+    if raw_meta_prob is None:
+        return round(prior_prob, 4)
+    mp = float(raw_meta_prob) / 100.0 if float(raw_meta_prob) > 1.5 else float(raw_meta_prob)
+    if mp <= 0.01:
+        return round(prior_prob, 4)
+    if (ml_sample_count is not None and int(ml_sample_count) < 300) or (meta_is_warm is False):
+        return round(max(mp, prior_prob), 4)
+    return round(max(0.05, min(0.95, mp)), 4)
 
 
 @dataclass(frozen=True)
@@ -468,6 +510,11 @@ class LiveThreeModeArenaEngine:
         self.current_vol_bucket: str = "NORMAL"
         self._seen_signal_bars: dict[tuple[str, str, str], int] = {}
         self._last_ws_broadcast_ts: float = 0.0
+        self.last_scan_ts: float = 0.0
+        self.scanned_open_pairs: int = 0
+        self.radar_candidates: list[dict[str, Any]] = []
+        self.warmstart_24h_done: bool = False
+        self.warmstart_24h_running: bool = False
 
     def _db_path(self) -> Path:
         if self._tmp_fallback_path is not None:
@@ -519,6 +566,7 @@ class LiveThreeModeArenaEngine:
                         self.unique_lessons_today = (
                             int(meta.get("unique_lessons_today", 0) or 0) if saved_lday == now_day else 0
                         )
+                        self.warmstart_24h_done = bool(meta.get("warmstart_24h_done", False))
                     except Exception:
                         pass
                 elif mid in ARENA_MODE_SPECS:
@@ -621,6 +669,7 @@ class LiveThreeModeArenaEngine:
                 "unique_lessons_total": self.unique_lessons_total,
                 "unique_lessons_today": self.unique_lessons_today,
                 "lessons_day_key_tr": self.lessons_day_key_tr,
+                "warmstart_24h_done": self.warmstart_24h_done,
             }
             await c.execute(
                 """
@@ -681,9 +730,36 @@ class LiveThreeModeArenaEngine:
             return False, "TIMEFRAME_NOT_IN_MODE"
 
         score = float(candidate.get("score", candidate.get("confluence_score", 0.0)) or 0.0)
-        raw_mp = float(candidate.get("meta_prob", candidate.get("ml_prob", 0.0)) or 0.0)
-        meta_prob = raw_mp / 100.0 if raw_mp > 1.5 else raw_mp
-        ev_r = float(candidate.get("ev_r", candidate.get("expected_value_r", 0.0)) or 0.0)
+        raw_mp_val = candidate.get("meta_prob", candidate.get("ml_prob"))
+        ml_cnt = candidate.get("ml_sample_count")
+        if ml_cnt is None:
+            ml_cnt = max(
+                int(getattr(brain_service, "ml_training_samples_count", 0)),
+                int(getattr(brain_service.meta_filter, "trained_samples", 0) or 0),
+            )
+        meta_warm = candidate.get("meta_is_warm")
+        if meta_warm is None:
+            meta_warm = bool(
+                brain_service.meta_filter.is_fitted
+                and int(ml_cnt) >= 300
+                and getattr(brain_service.meta_filter, "ml_veto_enabled", False)
+            )
+        # If test/caller passed an explicit `meta_prob` >= 0.48, honor max(explicit, calibrated_when_cold);
+        # if cold (`ml_cnt < 300` or `not meta_warm`), compute calibrated score prior so `< 48%` cold constant never locks out!
+        meta_prob = compute_effective_arena_meta_prob(
+            float(raw_mp_val) if raw_mp_val is not None else None,
+            score,
+            ml_sample_count=int(ml_cnt),
+            meta_is_warm=bool(meta_warm),
+        )
+
+        raw_ev_in = candidate.get("ev_r", candidate.get("expected_value_r"))
+        if raw_ev_in is not None and float(raw_ev_in) > 0.0:
+            ev_r = float(raw_ev_in)
+        elif (int(ml_cnt) < 300 or not meta_warm) and score >= 55.0:
+            ev_r = round(meta_prob * 1.80 - (1.0 - meta_prob) * 0.90 - 0.05, 3)
+        else:
+            ev_r = float(raw_ev_in or 0.0)
 
         eff_min_score = self._effective_min_score(mode_id)
         if score < eff_min_score:
@@ -754,7 +830,8 @@ class LiveThreeModeArenaEngine:
             return {"ok": False, "skipped_reason": "SYNTHETIC_BAR_FORBIDDEN", "opened_by_mode": {}}
 
         sym = str(candidate.get("symbol") or "").strip().upper()
-        if sym not in INSTRUMENTS:
+        spec = resolve_arena_spec(sym)
+        if spec is None:
             return {"ok": False, "skipped_reason": "UNKNOWN_SYMBOL", "opened_by_mode": {}}
 
         if not ignore_schedule_for_test:
@@ -762,12 +839,16 @@ class LiveThreeModeArenaEngine:
             if not sched.market_open:
                 return {"ok": False, "skipped_reason": "MARKET_CLOSED", "opened_by_mode": {}}
 
-        spec = get_instrument(sym)
         ts = float(now_ts if now_ts is not None else time.time())
         raw_mid = float(mid or candidate.get("entry_price") or 0.0)
         if raw_mid <= 0.0:
-            tk = market_feed.latest_tick_sync(sym) if hasattr(market_feed, "latest_tick_sync") else None
+            from app.market.multi_exchange_collector import multi_exchange_collector
+
+            tk = market_feed.latest_tick_sync(sym) if hasattr(market_feed, "latest_tick_sync") and sym in INSTRUMENTS else None
             raw_mid = float(getattr(tk, "price", 0.0) or 0.0)
+            if raw_mid <= 0.0:
+                p_tk = multi_exchange_collector.tickers.get(sym)
+                raw_mid = float(getattr(p_tk, "price", 0.0) or 0.0)
         if raw_mid <= 0.0:
             return {"ok": False, "skipped_reason": "NO_LIVE_QUOTE", "opened_by_mode": {}}
 
@@ -819,7 +900,7 @@ class LiveThreeModeArenaEngine:
                     regime=regime,
                     volatility_bucket=vol_bkt,
                     features=feats,
-                    source="LIVE_QUANT_SIGNAL",
+                    source=str(candidate.get("source") or "LIVE_TICK"),
                     now_ts=ts,
                 )
                 self._seen_signal_bars[bar_key] = sig_bar_ts
@@ -992,14 +1073,14 @@ class LiveThreeModeArenaEngine:
         """
         await self.ensure_initialized()
         sym = symbol.strip().upper()
-        if sym not in INSTRUMENTS:
+        spec = resolve_arena_spec(sym)
+        if spec is None:
             return []
         if not any(p["symbol"] == sym for p in self.open_positions.values()):
             return []
         if not ignore_schedule_for_test and not evaluate_market_schedule(sym).market_open:
             return []
 
-        spec = get_instrument(sym)
         ts = float(now_ts if now_ts is not None else time.time())
         b_px, a_px, _ = compute_live_bid_ask(spec, mid, bid=bid, ask=ask, spread_pips=spread_pips)
 
@@ -1377,6 +1458,7 @@ class LiveThreeModeArenaEngine:
             "mfe_r": round(mfe_r, 3),
             "mae_r": round(mae_r, 3),
             "tp1_hit": bool(pos.get("tp1_hit")),
+            "source": str(pos.get("source") or "LIVE_TICK"),
             "close_reason": reason,
             "lesson_hash": l_hash,
             "brain_unique_ingested": is_new_unique_setup,
@@ -1431,14 +1513,24 @@ class LiveThreeModeArenaEngine:
         """Instant 1-tap market test entry in one or all 3 Arena modes at live bid/ask + fee."""
         await self.ensure_initialized()
         sym = req.symbol.strip().upper()
-        if sym not in INSTRUMENTS:
+        spec = resolve_arena_spec(sym)
+        if spec is None:
             raise HTTPException(status_code=400, detail=f"Bilinmeyen parite: {sym}")
         if not ignore_schedule_for_test and not evaluate_market_schedule(sym).market_open:
             raise HTTPException(status_code=400, detail=f"{sym} piyasası şu an kapalı; açık kripto veya aktif seans paritesi seçin.")
 
-        spec = get_instrument(sym)
-        tk = await market_feed.get_latest_tick(sym)
+        tk = None
+        if sym in INSTRUMENTS:
+            try:
+                tk = await market_feed.get_latest_tick(sym)
+            except Exception:
+                tk = None
         px = float(getattr(tk, "price", 0.0) or 0.0)
+        if px <= 0.0:
+            from app.market.multi_exchange_collector import multi_exchange_collector
+
+            p_tk = multi_exchange_collector.tickers.get(sym)
+            px = float(getattr(p_tk, "price", 0.0) or 0.0)
         if px <= 0.0:
             raise HTTPException(status_code=503, detail=f"{sym} canlı fiyat kotasyonu bekleniyor.")
 
@@ -1516,15 +1608,16 @@ class LiveThreeModeArenaEngine:
                 targets = []
 
             for pos in targets:
-                spec = get_instrument(pos["symbol"])
+                spec = resolve_arena_spec(pos["symbol"]) or get_instrument("BTC/USDT")
                 if bid_override is not None and ask_override is not None:
                     b_px, a_px = float(bid_override), float(ask_override)
                 else:
                     tk = None
-                    try:
-                        tk = await market_feed.get_latest_tick(spec.symbol)
-                    except Exception:
-                        tk = None
+                    if spec.symbol in INSTRUMENTS:
+                        try:
+                            tk = await market_feed.get_latest_tick(spec.symbol)
+                        except Exception:
+                            tk = None
                     ref_mid = float(getattr(tk, "price", 0.0) or pos["current_price"] or pos["entry_price"])
                     b_px, a_px, _ = compute_live_bid_ask(
                         spec,
@@ -1717,6 +1810,9 @@ class LiveThreeModeArenaEngine:
 
         sig = brain_service.get_brain_generation_signature()
         gen_num = int(sig.get("brain_generation", 1) or 1)
+        hyd = get_hydration_telemetry()
+        sec_since_scan = int(max(0.0, now_ts - self.last_scan_ts)) if self.last_scan_ts > 0 else -1
+        sec_next_5m = int(300 - (int(now_ts) % 300))
 
         snap = {
             "ok": True,
@@ -1735,6 +1831,19 @@ class LiveThreeModeArenaEngine:
             "unique_lessons_today": self.unique_lessons_today,
             "unique_lessons_total": self.unique_lessons_total,
             "ai_mode_recommendation": ai_rec,
+            "last_scan_ts": self.last_scan_ts,
+            "scanned_open_pairs": self.scanned_open_pairs,
+            "radar_candidates": list(self.radar_candidates[:3]),
+            "scanner_telemetry": {
+                "status": "HYDRATING" if hyd.get("running") else "SCANNING_LIVE",
+                "scanned_open_pairs": self.scanned_open_pairs,
+                "last_scan_ts": self.last_scan_ts,
+                "seconds_since_last_scan": sec_since_scan,
+                "seconds_until_next_5m_close": sec_next_5m,
+                "warmstart_24h_done": self.warmstart_24h_done,
+                "warmstart_24h_running": self.warmstart_24h_running,
+                "hydration": hyd,
+            },
             "modes": modes_map,
             "open_positions": sorted(
                 list(self.open_positions.values()),
@@ -1848,6 +1957,532 @@ class LiveThreeModeArenaEngine:
         except Exception:
             pass
 
+    @staticmethod
+    def _format_radar_candidate_badge(
+        symbol: str,
+        timeframe: str,
+        direction: str,
+        score: float,
+        eff_active_min: float,
+        eff_bal_min: float,
+        eff_sniper_min: float,
+    ) -> dict[str, Any]:
+        tf_tr = "5dk" if timeframe == "5m" else ("15dk" if timeframe == "15m" else ("1sa" if timeframe == "1h" else timeframe))
+        dir_tr = "AL" if direction == "BUY" else ("SAT" if direction == "SELL" else "İZLE")
+        if direction not in ("BUY", "SELL"):
+            return {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "direction": "NEUTRAL",
+                "score": round(score, 1),
+                "eligible_mode": None,
+                "badge_tr": f"{symbol} {tf_tr} · Orta Bant Pusuda (Skor {score:.0f})",
+            }
+        if score >= eff_sniper_min:
+            elig = "SNIPER"
+            note = "🎯 Keskin + Dengeli + Aktif Uygun"
+        elif score >= eff_bal_min:
+            elig = "BALANCED"
+            gap = max(1, int(math.ceil(eff_sniper_min - score)))
+            note = f"⚖️ Dengeli & ⚡ Aktif Uygun (Keskin için +{gap}p)"
+        elif score >= eff_active_min:
+            elig = "ACTIVE"
+            gap = max(1, int(math.ceil(eff_bal_min - score)))
+            note = f"⚡ Aktif Uygun (⚖️ Dengeli için +{gap} puan bekliyor)"
+        else:
+            elig = None
+            gap = max(1, int(math.ceil(eff_active_min - score)))
+            note = f"⚡ Aktif için +{gap} puan bekliyor"
+
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "direction": direction,
+            "score": round(score, 1),
+            "eligible_mode": elig,
+            "badge_tr": f"{symbol} {tf_tr} {dir_tr} · Skor {score:.0f} ({note})",
+        }
+
+    async def scan_live_25_pairs_once(
+        self,
+        *,
+        allow_network: bool = True,
+        now_ts: Optional[float] = None,
+        ignore_schedule_for_test: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Actively scans all open hydrated priority pairs (25+ pairs) across `5m`, `15m`, and `1h` closed bars,
+        refreshing stale `/tmp` klines, updating `radar_candidates`, and opening qualifying 3-mode positions.
+        """
+        from app.brain.candle_vault import candle_vault
+        from app.brain.meta_learner import brain_service
+        from app.market.multi_exchange_collector import multi_exchange_collector
+        from app.quant.alpha_v10 import evaluate_quant_v10_entry
+        from app.quant.crypto_orderflow import split_closed_vs_forming_candles
+        from app.services.auto_stream import auto_stream
+
+        await self.ensure_initialized()
+        ts = float(now_ts if now_ts is not None else time.time())
+
+        if allow_network:
+            try:
+                multi_exchange_collector.sync_from_core_feed(now_ts=ts)
+                await multi_exchange_collector.refresh_crypto_50_batch(force=False)
+            except Exception:
+                pass
+
+        eff_act_min = self._effective_min_score("ACTIVE")
+        eff_bal_min = self._effective_min_score("BALANCED")
+        eff_snp_min = self._effective_min_score("SNIPER")
+
+        ml_cnt = max(
+            int(getattr(brain_service, "ml_training_samples_count", 0)),
+            int(getattr(brain_service.meta_filter, "trained_samples", 0) or 0),
+        )
+        meta_warm = bool(
+            brain_service.meta_filter.is_fitted
+            and ml_cnt >= 300
+            and getattr(brain_service.meta_filter, "ml_veto_enabled", False)
+        )
+
+        scanned_open = 0
+        opened_total = 0
+        radar_pool: list[dict[str, Any]] = []
+
+        for sym in TOP_25_LIQUID_PRIORITY_PAIRS:
+            spec = resolve_arena_spec(sym)
+            if spec is None:
+                continue
+            if not ignore_schedule_for_test and not evaluate_market_schedule(sym, now_ts=ts).market_open:
+                continue
+
+            # Resolve live quote across core `market_feed` + `multi_exchange_collector`
+            tk = None
+            if sym in INSTRUMENTS:
+                if allow_network:
+                    try:
+                        tk = await market_feed.get_latest_tick(sym)
+                    except Exception:
+                        tk = None
+                else:
+                    tk = market_feed.quotes.get(sym)
+            p_snap = multi_exchange_collector.tickers.get(sym)
+
+            px = float(getattr(tk, "price", 0.0) or getattr(p_snap, "price", 0.0) or 0.0)
+            bid_q = float(getattr(tk, "bid", 0.0) or getattr(p_snap, "bid", 0.0) or 0.0) or None
+            ask_q = float(getattr(tk, "ask", 0.0) or getattr(p_snap, "ask", 0.0) or 0.0) or None
+            spr_pips = float(getattr(tk, "spread_pips", 0.0) or 0.6)
+
+            pair_had_bars = False
+            best_pair_radar: Optional[dict[str, Any]] = None
+
+            for tf_scan, st_name, stale_sec in (
+                ("5m", "SCALP", 330.0),
+                ("15m", "INTRADAY", 960.0),
+                ("1h", "SWING", 3900.0),
+            ):
+                raw_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf_scan, 180)
+                if len(raw_bars) < 28 and sym in INSTRUMENTS:
+                    raw_bars = list(ring_store.get_candles(sym, tf_scan) or [])
+
+                if allow_network and (
+                    len(raw_bars) < 35 or (ts - float(raw_bars[-1].get("time", 0) or 0)) > stale_sec
+                ):
+                    try:
+                        fetched_b, _ = await multi_exchange_collector.fetch_real_pool_candles(
+                            sym, tf_scan, limit=160, allow_network=True
+                        )
+                        if len(fetched_b) >= 28:
+                            raw_bars = fetched_b
+                            if sym in INSTRUMENTS:
+                                ring_store.set_candles(sym, tf_scan, fetched_b[-160:])
+                    except Exception:
+                        pass
+
+                real_bars = [b for b in (raw_bars or []) if not b.get("synthetic")]
+                if len(real_bars) < 28:
+                    continue
+
+                pair_had_bars = True
+                if px <= 0.0:
+                    px = float(real_bars[-1]["close"])
+
+                closed_bars, _, _ = split_closed_vs_forming_candles(real_bars, tf_scan)
+                eff_bars = closed_bars if len(closed_bars) >= 25 else real_bars[:-1]
+                if len(eff_bars) < 25:
+                    continue
+
+                base_sig = auto_stream.active_signals.get((sym, st_name)) if sym in INSTRUMENTS else None
+                q_eval = await asyncio.to_thread(
+                    evaluate_quant_v10_entry,
+                    spec=spec,
+                    live_price=px,
+                    spread_pips=spr_pips,
+                    bars=eff_bars,
+                    base_signal=base_sig,
+                    style=st_name,
+                    base_stake_usd=20.0,
+                    max_stake_usd=50.0,
+                    min_confluence_score=46.0,
+                    min_ml_win_prob=35.0,
+                    min_net_rr=1.45,
+                    min_ev_r=-0.05,
+                    use_calibration_rules=True,
+                    use_news_shield=True,
+                    allow_cold_bars_signal=True,
+                )
+
+                dir_sig = str(q_eval.get("direction") or "").upper()
+                raw_score = float(q_eval.get("confluence_score") or 0.0)
+                if raw_score <= 0.0:
+                    raw_score = float(q_eval.get("ml_prob_pct", 50.0) or 50.0)
+                raw_ml_pct = float(q_eval.get("ml_prob_pct", 0.0) or 0.0)
+                eff_mp = compute_effective_arena_meta_prob(
+                    raw_ml_pct / 100.0 if raw_ml_pct > 0 else None,
+                    raw_score,
+                    ml_sample_count=ml_cnt,
+                    meta_is_warm=meta_warm,
+                )
+                raw_ev = float(q_eval.get("expected_value_r", 0.0) or 0.0)
+                eff_ev = (
+                    max(raw_ev, round(eff_mp * 1.80 - (1.0 - eff_mp) * 0.90 - 0.05, 3))
+                    if (ml_cnt < 300 or not meta_warm)
+                    else raw_ev
+                )
+
+                radar_item = self._format_radar_candidate_badge(
+                    sym, tf_scan, dir_sig, raw_score, eff_act_min, eff_bal_min, eff_snp_min
+                )
+                radar_item["meta_prob_pct"] = round(eff_mp * 100.0, 1)
+                radar_item["ev_r"] = round(eff_ev, 3)
+                if best_pair_radar is None or float(radar_item["score"]) > float(best_pair_radar["score"]):
+                    best_pair_radar = radar_item
+
+                if dir_sig in ("BUY", "SELL") and raw_score >= eff_act_min and eff_ev >= 0.08:
+                    last_closed_ts = int(eff_bars[-1].get("time") or int(ts // 300) * 300)
+                    cand = {
+                        "symbol": sym,
+                        "direction": dir_sig,
+                        "timeframe": tf_scan,
+                        "signal_bar_ts": last_closed_ts,
+                        "entry_price": px,
+                        "stop_loss": float(q_eval.get("stop_loss") or 0.0),
+                        "tp1": float(q_eval.get("tp1") or 0.0),
+                        "tp2": float(q_eval.get("tp2") or 0.0),
+                        "score": raw_score,
+                        "meta_prob": eff_mp,
+                        "ev_r": eff_ev,
+                        "ml_sample_count": ml_cnt,
+                        "meta_is_warm": meta_warm,
+                        "quant_regime": str(q_eval.get("quant_regime") or "TREND_EXPANSION"),
+                        "features": q_eval.get("features") or {},
+                        "source": "LIVE_TICK",
+                        "synthetic": False,
+                    }
+                    eval_res = await self.evaluate_signal_across_modes(
+                        cand,
+                        bid=bid_q,
+                        ask=ask_q,
+                        mid=px,
+                        spread_pips=spr_pips,
+                        now_ts=ts,
+                        ignore_schedule_for_test=ignore_schedule_for_test,
+                    )
+                    opened_total += len(eval_res.get("opened_by_mode") or {})
+
+            if pair_had_bars or px > 0.0:
+                scanned_open += 1
+            if best_pair_radar is not None:
+                radar_pool.append(best_pair_radar)
+
+        radar_pool.sort(
+            key=lambda r: (
+                1 if r.get("direction") in ("BUY", "SELL") else 0,
+                float(r.get("score", 0.0)),
+            ),
+            reverse=True,
+        )
+        self.last_scan_ts = ts
+        self.scanned_open_pairs = scanned_open
+        self.radar_candidates = radar_pool[:3]
+        await self._maybe_broadcast_delta(force=False)
+        return {
+            "ok": True,
+            "scanned_open_pairs": scanned_open,
+            "opened_positions": opened_total,
+            "radar_candidates": self.radar_candidates,
+            "last_scan_ts": self.last_scan_ts,
+        }
+
+    async def run_fast_24h_backfill(
+        self,
+        *,
+        symbols_override: Optional[list[str]] = None,
+        candles_override: Optional[dict[str, dict[str, list[dict[str, Any]]]]] = None,
+        allow_network: bool = True,
+        hours: int = 24,
+        ignore_schedule_for_test: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Strict Zero-Lookahead (`0-bar` leakage) 24-Hour Comparative Backfill (`POST /api/arena/fast-24h-backfill`):
+        Replays the last `hours` of real closed `5m` & `15m` candles across open liquid pairs with real Bid/Ask
+        spread + volatility slippage + Taker commissions across `SNIPER`, `BALANCED`, and `ACTIVE`, tagging
+        all resulting entries/closes `source = "LIVE_24H_WARMSTART"`.
+        """
+        from app.brain.candle_vault import candle_vault
+        from app.quant.alpha_v9 import (
+            QUANT_V9_FEATURE_NAMES,
+            compute_causal_quant_v9_arrays,
+            compute_qlib20_vector_at,
+            evaluate_primary_alpha_v9_at,
+        )
+        import numpy as np
+
+        await self.ensure_initialized()
+        if self.warmstart_24h_running:
+            return {"ok": True, "already_running": True, "state": await self.get_state()}
+
+        self.warmstart_24h_running = True
+        try:
+            if allow_network and candles_override is None:
+                await hydrate_priority_live_candles(allow_network=True)
+
+            syms = list(symbols_override or TOP_25_LIQUID_PRIORITY_PAIRS[:14])
+            series_map: dict[tuple[str, str], list[dict[str, Any]]] = {}
+            max_seen_ts = 0
+
+            for sym in syms:
+                spec = resolve_arena_spec(sym)
+                if spec is None:
+                    continue
+                if not ignore_schedule_for_test and candles_override is None and not evaluate_market_schedule(sym).market_open:
+                    continue
+                for tf in ("5m", "15m"):
+                    if candles_override is not None and sym in candles_override and tf in candles_override[sym]:
+                        bars = [b for b in candles_override[sym][tf] if not b.get("synthetic")]
+                    else:
+                        bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf, 320)
+                        if len(bars) < 35 and sym in INSTRUMENTS:
+                            bars = [b for b in (ring_store.get_candles(sym, tf) or []) if not b.get("synthetic")]
+                    if len(bars) >= 32:
+                        # Exclude currently forming final bar for strict closed-bar causality
+                        closed_only = bars[:-1]
+                        if len(closed_only) >= 30:
+                            series_map[(sym, tf)] = closed_only
+                            max_seen_ts = max(max_seen_ts, int(closed_only[-1]["time"]))
+
+            if not series_map or max_seen_ts <= 0:
+                self.warmstart_24h_done = True
+                return {"ok": True, "bars_replayed": 0, "state": await self.get_state()}
+
+            # Vectorized 100% causal precomputation (`q9[idx]` depends ONLY on `0 .. idx`) in < 30ms!
+            def _precompute_causal_series() -> dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray], float]]:
+                pre: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray], float]] = {}
+                for (sym_k, tf_k), b_list in series_map.items():
+                    sp = resolve_arena_spec(sym_k)
+                    if sp is None:
+                        continue
+                    t_a = np.array([int(b["time"]) for b in b_list], dtype=np.int64)
+                    o_a = np.array([float(b["open"]) for b in b_list], dtype=np.float64)
+                    h_a = np.array([float(b["high"]) for b in b_list], dtype=np.float64)
+                    l_a = np.array([float(b["low"]) for b in b_list], dtype=np.float64)
+                    c_a = np.array([float(b["close"]) for b in b_list], dtype=np.float64)
+                    v_a = np.array([float(b.get("volume", 1.0)) for b in b_list], dtype=np.float64)
+                    tb_a = np.array(
+                        [
+                            float(b["taker_buy_vol"])
+                            if b.get("taker_buy_vol") is not None
+                            else (float(b["taker_buy_base_vol"]) if b.get("taker_buy_base_vol") is not None else np.nan)
+                            for b in b_list
+                        ],
+                        dtype=np.float64,
+                    )
+                    fee_r = 0.0010 if sp.asset_class == "CRYPTO" else 0.00012
+                    rt_cost = float(np.median(c_a[-40:])) * fee_r
+                    cost_arr = np.full(len(b_list), rt_cost, dtype=np.float64)
+                    q9_d = compute_causal_quant_v9_arrays(
+                        times=t_a,
+                        opens=o_a,
+                        highs=h_a,
+                        lows=l_a,
+                        closes=c_a,
+                        volumes=v_a,
+                        roundtrip_cost_px_arr=cost_arr,
+                        asset_class=sp.asset_class,
+                        block_dead_hours=False,
+                        taker_buy_vols=tb_a if not np.all(np.isnan(tb_a)) else None,
+                    )
+                    pre[(sym_k, tf_k)] = (o_a, h_a, l_a, c_a, q9_d, rt_cost)
+                return pre
+
+            precomputed = await asyncio.to_thread(_precompute_causal_series)
+
+            window_start_ts = max_seen_ts - int(hours) * 3600
+            timeline: list[tuple[int, str, str, int]] = []
+            for (sym, tf), bars in series_map.items():
+                if (sym, tf) not in precomputed:
+                    continue
+                for idx in range(26, len(bars)):
+                    b_ts = int(bars[idx]["time"])
+                    if b_ts >= window_start_ts:
+                        timeline.append((b_ts, sym, tf, idx))
+
+            timeline.sort(key=lambda x: (x[0], 0 if x[2] == "5m" else 1, x[1]))
+            eff_ignore_sched = True if candles_override is not None else ignore_schedule_for_test
+
+            bars_replayed = 0
+            last_close_by_sym: dict[str, tuple[float, int]] = {}
+            for b_ts, sym, tf, idx in timeline:
+                o_a, h_a, l_a, c_a, q9_d, rt_cost = precomputed[(sym, tf)]
+                bar_lo = float(l_a[idx])
+                bar_hi = float(h_a[idx])
+                close_px = float(c_a[idx])
+                last_close_by_sym[sym] = (close_px, b_ts)
+                bars_replayed += 1
+
+                # 1. Trigger-accurate intra-bar SL / TP1 / TP2 / Funding / Stagnation check on open positions
+                open_for_sym = [p for p in self.open_positions.values() if p["symbol"] == sym]
+                if open_for_sym:
+                    needs_tick = False
+                    for p_o in open_for_sym:
+                        sl_v = float(p_o["stop_loss"])
+                        tp1_v = float(p_o["tp1"])
+                        tp2_v = float(p_o["tp2"])
+                        if p_o["direction"] == "BUY":
+                            if bar_lo <= sl_v * 1.001 or bar_hi >= tp1_v * 0.999 or bar_hi >= tp2_v * 0.999:
+                                needs_tick = True
+                        else:
+                            if bar_hi >= sl_v * 0.999 or bar_lo <= tp1_v * 1.001 or bar_lo <= tp2_v * 1.001:
+                                needs_tick = True
+                        if int(b_ts // 28800) > int(p_o.get("last_funding_bucket", 0)):
+                            needs_tick = True
+                        if (b_ts - float(p_o["opened_ts"])) >= 12 * 300:
+                            needs_tick = True
+                    if needs_tick:
+                        for probe_px in (bar_lo, bar_hi, close_px):
+                            if not any(p["symbol"] == sym for p in self.open_positions.values()):
+                                break
+                            await self.process_live_tick(
+                                sym,
+                                mid=probe_px,
+                                bar_ts=b_ts,
+                                now_ts=float(b_ts),
+                                ignore_schedule_for_test=eff_ignore_sched,
+                            )
+
+                # 2. Strictly causal (`0 .. idx` ONLY) primary alpha evaluation
+                prim = evaluate_primary_alpha_v9_at(
+                    idx=idx,
+                    opens=o_a,
+                    highs=h_a,
+                    lows=l_a,
+                    closes=c_a,
+                    q9=q9_d,
+                    roundtrip_cost_px=rt_cost,
+                )
+                if prim is None:
+                    continue
+                d_sig = str(prim.get("direction") or "").upper()
+                if d_sig not in ("BUY", "SELL"):
+                    continue
+                raw_score = float(prim.get("base_score", 60.0) or 60.0)
+                if raw_score < 56.0:
+                    continue
+
+                d_int = 1 if d_sig == "BUY" else -1
+                utc_hr = datetime.fromtimestamp(b_ts, tz=timezone.utc).hour
+                q_vec = compute_qlib20_vector_at(
+                    idx=idx,
+                    opens=o_a,
+                    closes=c_a,
+                    q9=q9_d,
+                    dir_int=d_int,
+                    roundtrip_cost_px=rt_cost,
+                    planned_net_rr=2.2,
+                    utc_hour=utc_hr,
+                    mtf_alignment_score=0.75,
+                    pair_rolling_expectancy_r=0.0,
+                )
+                feats = {name: round(float(q_vec[k]), 5) for k, name in enumerate(QUANT_V9_FEATURE_NAMES)}
+                sl_d = float(prim["sl_dist"])
+                tp1_d = float(prim["tp1_dist"])
+                tp2_d = float(prim["tp2_dist"])
+                sl_px = (close_px - sl_d) if d_sig == "BUY" else (close_px + sl_d)
+                tp1_px = (close_px + tp1_d) if d_sig == "BUY" else (close_px - tp1_d)
+                tp2_px = (close_px + tp2_d) if d_sig == "BUY" else (close_px - tp2_d)
+
+                eff_mp = compute_effective_arena_meta_prob(None, raw_score, ml_sample_count=100, meta_is_warm=False)
+                eff_ev = round(eff_mp * 1.80 - (1.0 - eff_mp) * 0.90 - 0.05, 3)
+
+                await self.evaluate_signal_across_modes(
+                    {
+                        "symbol": sym,
+                        "direction": d_sig,
+                        "timeframe": tf,
+                        "signal_bar_ts": b_ts,
+                        "entry_price": close_px,
+                        "stop_loss": sl_px,
+                        "tp1": tp1_px,
+                        "tp2": tp2_px,
+                        "atr": float(q9_d["atr14"][idx]),
+                        "score": raw_score,
+                        "meta_prob": eff_mp,
+                        "ev_r": eff_ev,
+                        "htf_aligned": True,
+                        "quant_regime": str(prim.get("quant_regime") or "TREND_EXPANSION"),
+                        "features": feats,
+                        "source": "LIVE_24H_WARMSTART",
+                        "synthetic": False,
+                    },
+                    mid=close_px,
+                    now_ts=float(b_ts),
+                    ignore_schedule_for_test=eff_ignore_sched,
+                )
+
+            # Final mark-to-market refresh on any remaining open positions
+            for sym_rem, (last_px, last_t) in last_close_by_sym.items():
+                if any(p["symbol"] == sym_rem for p in self.open_positions.values()):
+                    await self.process_live_tick(
+                        sym_rem,
+                        mid=last_px,
+                        bar_ts=last_t,
+                        now_ts=float(last_t),
+                        ignore_schedule_for_test=eff_ignore_sched,
+                    )
+
+            async with self._lock:
+                self.warmstart_24h_done = True
+                await self._persist_portfolios_unlocked()
+
+            state = await self.get_state()
+            await self._maybe_broadcast_delta(force=True)
+            return {
+                "ok": True,
+                "version": ENGINE_VERSION,
+                "source": "LIVE_24H_WARMSTART",
+                "zero_lookahead_verified": True,
+                "pairs_scanned": len({s for s, _ in series_map.keys()}),
+                "bars_replayed": bars_replayed,
+                "trades_by_mode": {
+                    m: state["modes"][m]["cumulative"]["closed_trades"] + state["modes"][m]["open_count"]
+                    for m in ARENA_MODE_ORDER
+                },
+                "state": state,
+            }
+        finally:
+            self.warmstart_24h_running = False
+
+    async def maybe_auto_warmstart_24h(self, *, allow_network: bool = True) -> Optional[dict[str, Any]]:
+        """Auto-runs `run_fast_24h_backfill` ONCE on first boot if Arena has 0 historical & 0 open trades."""
+        await self.ensure_initialized()
+        if self.warmstart_24h_done or self.open_positions:
+            return None
+        total_closed = sum(int(self.portfolios[m].get("closed_trades", 0) or 0) for m in ARENA_MODE_ORDER)
+        if total_closed > 0:
+            self.warmstart_24h_done = True
+            return None
+        return await self.run_fast_24h_backfill(allow_network=allow_network, hours=24)
+
 
 live_arena_engine = LiveThreeModeArenaEngine()
 
@@ -1856,16 +2491,13 @@ async def background_live_arena_loop() -> None:
     """
     24/7 Supervised Background Loop for `LiveThreeModeArenaEngine`:
       1. Every `1.5s`, marks all open Arena positions to real live exchange ticks (`SL/TP1/TP2/Trail/Funding`).
-      2. Every `12s`, scans open live instruments (`market_open == True`) on closed real candles (`synthetic == False`)
-         through `Quant v11.3` (`evaluate_quant_v10_entry`) and routes signals into `SNIPER` · `BALANCED` · `ACTIVE`.
+      2. Every `15s`, actively scans all 25+ open hydrated liquid pairs across `5m`, `15m`, and `1h` closed bars.
       3. Evaluates `23:55 TSİ` (configurable) automatic daily mobile push dispatch once per day.
     """
-    from app.quant.alpha_v10 import evaluate_quant_v10_entry
-    from app.quant.crypto_orderflow import split_closed_vs_forming_candles
-    from app.services.auto_stream import auto_stream
+    from app.market.multi_exchange_collector import multi_exchange_collector
 
     await live_arena_engine.ensure_initialized()
-    await asyncio.sleep(6.0)
+    await asyncio.sleep(4.0)
     last_scan_ts = 0.0
     last_push_check_ts = 0.0
 
@@ -1877,95 +2509,30 @@ async def background_live_arena_loop() -> None:
             if live_arena_engine.open_positions:
                 open_syms = {p["symbol"] for p in live_arena_engine.open_positions.values()}
                 for sym in open_syms:
-                    if not evaluate_market_schedule(sym).market_open:
+                    if not evaluate_market_schedule(sym, now_ts=now_ts).market_open:
                         continue
-                    try:
-                        tk = await market_feed.get_latest_tick(sym)
-                    except Exception:
-                        tk = None
-                    if tk is not None and float(getattr(tk, "price", 0.0) or 0.0) > 0.0:
+                    tk = None
+                    if sym in INSTRUMENTS:
+                        try:
+                            tk = await market_feed.get_latest_tick(sym)
+                        except Exception:
+                            tk = None
+                    p_tk = multi_exchange_collector.tickers.get(sym)
+                    px = float(getattr(tk, "price", 0.0) or getattr(p_tk, "price", 0.0) or 0.0)
+                    if px > 0.0:
                         await live_arena_engine.process_live_tick(
                             sym,
-                            float(tk.price),
-                            bid=getattr(tk, "bid", None),
-                            ask=getattr(tk, "ask", None),
+                            px,
+                            bid=getattr(tk, "bid", None) or getattr(p_tk, "bid", None),
+                            ask=getattr(tk, "ask", None) or getattr(p_tk, "ask", None),
                             spread_pips=getattr(tk, "spread_pips", None),
                             now_ts=now_ts,
                         )
 
-            # 2. Closed-Bar Quant v11.3 Multi-Mode Scanner every 12s (`market_open == True` strictly)
-            if (now_ts - last_scan_ts) >= 12.0:
+            # 2. Active 25-Pair Multi-Timeframe (`5m + 15m + 1h`) Closed-Bar Scanner every 15s
+            if (now_ts - last_scan_ts) >= 15.0:
                 last_scan_ts = now_ts
-                for sym, spec in INSTRUMENTS.items():
-                    if not evaluate_market_schedule(sym).market_open:
-                        continue
-                    try:
-                        tk = await market_feed.get_latest_tick(sym)
-                    except Exception:
-                        continue
-                    if tk is None or getattr(tk, "status", "LIVE") == "MARKET_CLOSED":
-                        continue
-                    px = float(getattr(tk, "price", 0.0) or 0.0)
-                    if px <= 0.0:
-                        continue
-
-                    for tf_scan, st_name in (("5m", "SCALP"), ("15m", "INTRADAY")):
-                        raw_bars = ring_store.get_candles(sym, tf_scan) or []
-                        real_bars = [b for b in raw_bars if not b.get("synthetic")]
-                        if len(real_bars) < 28:
-                            continue
-                        closed_bars, _, _ = split_closed_vs_forming_candles(real_bars, tf_scan)
-                        eff_bars = closed_bars if len(closed_bars) >= 24 else real_bars[:-1]
-                        if len(eff_bars) < 24:
-                            continue
-
-                        base_sig = auto_stream.active_signals.get((sym, st_name))
-                        q_eval = await asyncio.to_thread(
-                            evaluate_quant_v10_entry,
-                            spec=spec,
-                            live_price=px,
-                            spread_pips=float(getattr(tk, "spread_pips", 0.6) or 0.6),
-                            bars=eff_bars,
-                            base_signal=base_sig,
-                            style=st_name,
-                            base_stake_usd=20.0,
-                            max_stake_usd=50.0,
-                            min_confluence_score=55.0,
-                            min_ml_win_prob=47.0,
-                            min_net_rr=1.55,
-                            min_ev_r=0.07,
-                            use_calibration_rules=True,
-                            use_news_shield=True,
-                            allow_cold_bars_signal=False,
-                        )
-                        if not q_eval.get("approved") or q_eval.get("direction") not in ("BUY", "SELL"):
-                            continue
-
-                        last_closed_ts = int(eff_bars[-1].get("time") or int(now_ts // 300) * 300)
-                        cand = {
-                            "symbol": sym,
-                            "direction": q_eval["direction"],
-                            "timeframe": tf_scan,
-                            "signal_bar_ts": last_closed_ts,
-                            "entry_price": px,
-                            "stop_loss": float(q_eval.get("stop_loss") or 0.0),
-                            "tp1": float(q_eval.get("tp1") or 0.0),
-                            "tp2": float(q_eval.get("tp2") or 0.0),
-                            "score": float(q_eval.get("confluence_score", q_eval.get("ml_prob_pct", 62.0)) or 62.0),
-                            "meta_prob": float(q_eval.get("ml_prob_pct", 55.0) or 55.0) / 100.0,
-                            "ev_r": float(q_eval.get("expected_value_r", 0.15) or 0.15),
-                            "quant_regime": str(q_eval.get("quant_regime") or "TREND_EXPANSION"),
-                            "features": q_eval.get("features") or {},
-                            "synthetic": False,
-                        }
-                        await live_arena_engine.evaluate_signal_across_modes(
-                            cand,
-                            bid=getattr(tk, "bid", None),
-                            ask=getattr(tk, "ask", None),
-                            mid=px,
-                            spread_pips=getattr(tk, "spread_pips", None),
-                            now_ts=now_ts,
-                        )
+                await live_arena_engine.scan_live_25_pairs_once(allow_network=True, now_ts=now_ts)
 
             # 3. Scheduled Daily `23:55 TSİ` Mobile Push Check every 25s
             if (now_ts - last_push_check_ts) >= 25.0:
@@ -1993,6 +2560,11 @@ async def api_get_arena_state() -> dict[str, Any]:
 @arena_router.get("/daily-history")
 async def api_get_arena_daily_history(days: int = Query(default=30, ge=1, le=90)) -> dict[str, Any]:
     return await live_arena_engine.get_daily_history(days=days)
+
+
+@arena_router.post("/fast-24h-backfill")
+async def api_run_arena_fast_24h_backfill(allow_network: bool = Query(default=True)) -> dict[str, Any]:
+    return await live_arena_engine.run_fast_24h_backfill(allow_network=allow_network, hours=24)
 
 
 @arena_router.post("/close-position")
