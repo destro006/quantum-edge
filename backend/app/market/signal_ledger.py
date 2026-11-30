@@ -43,9 +43,12 @@ from app.models import InstrumentSpec
 router = APIRouter(prefix="/api/signals", tags=["signals-history"])
 
 _ledger_ready_path: Path | None = None
+_ledger_tmp_fallback_path: Path | None = None
 
 
 def _brain_db_path() -> Path:
+    if _ledger_tmp_fallback_path is not None:
+        return _ledger_tmp_fallback_path
     p = Path(settings.brain_db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
@@ -60,10 +63,11 @@ async def ensure_signal_ledger_table() -> None:
     db_path = _brain_db_path()
     if _ledger_ready_path == db_path and db_path.exists():
         return
+    from app.core.volume_guard import apply_lean_wal_pragmas_async
+
     conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
-        await conn.execute("PRAGMA busy_timeout=15000;")
-        await conn.execute("PRAGMA journal_mode=WAL;")
+        await apply_lean_wal_pragmas_async(conn)
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS signal_history_ledger (
@@ -516,78 +520,111 @@ async def persist_and_merge_immutable_ledger(
     signal direction/entry/SL/TP at `bar_ts` is NEVER overwritten or deleted) and updates
     `OPEN -> TP_HIT | SL_HIT` outcomes forward.
     """
+    from app.core.volume_guard import (
+        MAX_SIGNAL_HISTORY_LEDGER,
+        apply_lean_wal_pragmas_async,
+        enforce_data_volume_cap_sync,
+        is_sqlite_disk_full_error,
+        resolve_tmp_fallback_db_path,
+    )
+
+    global _ledger_tmp_fallback_path, _ledger_ready_path
     await ensure_signal_ledger_table()
     now = _now_iso()
-    conn = await aiosqlite.connect(str(_brain_db_path()), timeout=15.0)
-    conn.row_factory = aiosqlite.Row
-    try:
-        if computed_signals:
-            await conn.executemany(
-                """
-                INSERT OR IGNORE INTO signal_history_ledger (
-                    id, symbol, timeframe, mode, bar_ts, direction,
-                    entry_price, sl_price, tp1_price, tp2_price,
-                    score, combo_label_tr, outcome, realized_r, resolved_ts, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
+
+    async def _write_and_read_ledger(target_p: Path) -> list[Any]:
+        conn = await aiosqlite.connect(str(target_p), timeout=15.0)
+        conn.row_factory = aiosqlite.Row
+        try:
+            await apply_lean_wal_pragmas_async(conn)
+            if computed_signals:
+                await conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO signal_history_ledger (
+                        id, symbol, timeframe, mode, bar_ts, direction,
+                        entry_price, sl_price, tp1_price, tp2_price,
+                        score, combo_label_tr, outcome, realized_r, resolved_ts, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            s["id"],
+                            s["symbol"],
+                            s["timeframe"],
+                            s["mode"],
+                            int(s["bar_ts"]),
+                            s["direction"],
+                            float(s["entry_price"]),
+                            float(s["sl_price"]),
+                            float(s["tp1_price"]),
+                            float(s["tp2_price"]),
+                            float(s["score"]),
+                            str(s["combo_label_tr"]),
+                            str(s["outcome"]),
+                            float(s["realized_r"]),
+                            s["resolved_ts"],
+                            now,
+                        )
+                        for s in computed_signals
+                    ],
+                )
+                resolved_updates = [
                     (
-                        s["id"],
+                        str(s["outcome"]),
+                        float(s["realized_r"]),
+                        s["resolved_ts"],
                         s["symbol"],
                         s["timeframe"],
                         s["mode"],
                         int(s["bar_ts"]),
-                        s["direction"],
-                        float(s["entry_price"]),
-                        float(s["sl_price"]),
-                        float(s["tp1_price"]),
-                        float(s["tp2_price"]),
-                        float(s["score"]),
-                        str(s["combo_label_tr"]),
-                        str(s["outcome"]),
-                        float(s["realized_r"]),
-                        s["resolved_ts"],
-                        now,
                     )
                     for s in computed_signals
-                ],
-            )
-            # Only transition OPEN rows to resolved TP_HIT / SL_HIT; never delete or alter entry/direction!
-            resolved_updates = [
-                (
-                    str(s["outcome"]),
-                    float(s["realized_r"]),
-                    s["resolved_ts"],
-                    s["symbol"],
-                    s["timeframe"],
-                    s["mode"],
-                    int(s["bar_ts"]),
-                )
-                for s in computed_signals
-                if s["outcome"] in ("TP_HIT", "SL_HIT")
-            ]
-            if resolved_updates:
-                await conn.executemany(
+                    if s["outcome"] in ("TP_HIT", "SL_HIT")
+                ]
+                if resolved_updates:
+                    await conn.executemany(
+                        """
+                        UPDATE signal_history_ledger
+                        SET outcome = ?, realized_r = ?, resolved_ts = ?
+                        WHERE symbol = ? AND timeframe = ? AND mode = ? AND bar_ts = ? AND outcome = 'OPEN'
+                        """,
+                        resolved_updates,
+                    )
+                await conn.execute(
+                    f"""
+                    DELETE FROM signal_history_ledger
+                    WHERE id NOT IN (
+                        SELECT id FROM signal_history_ledger
+                        ORDER BY bar_ts DESC
+                        LIMIT {MAX_SIGNAL_HISTORY_LEDGER}
+                    )
                     """
-                    UPDATE signal_history_ledger
-                    SET outcome = ?, realized_r = ?, resolved_ts = ?
-                    WHERE symbol = ? AND timeframe = ? AND mode = ? AND bar_ts = ? AND outcome = 'OPEN'
-                    """,
-                    resolved_updates,
                 )
-            await conn.commit()
+                await conn.commit()
 
-        cur = await conn.execute(
-            """
-            SELECT * FROM signal_history_ledger
-            WHERE symbol = ? AND timeframe = ? AND mode = ? AND bar_ts >= ?
-            ORDER BY bar_ts ASC
-            """,
-            (symbol, timeframe, mode, int(window_start_ts)),
-        )
-        rows = await cur.fetchall()
-    finally:
-        await conn.close()
+            cur = await conn.execute(
+                """
+                SELECT * FROM signal_history_ledger
+                WHERE symbol = ? AND timeframe = ? AND mode = ? AND bar_ts >= ?
+                ORDER BY bar_ts ASC
+                """,
+                (symbol, timeframe, mode, int(window_start_ts)),
+            )
+            return await cur.fetchall()
+        finally:
+            await conn.close()
+
+    try:
+        rows = await _write_and_read_ledger(_brain_db_path())
+    except BaseException as exc:
+        if not is_sqlite_disk_full_error(exc):
+            raise
+        cur_p = _brain_db_path()
+        await asyncio.to_thread(enforce_data_volume_cap_sync, cur_p.parent, brain_db=cur_p, force_compact=True)
+        _ledger_tmp_fallback_path = resolve_tmp_fallback_db_path("qe_signal_ledger_fallback.db")
+        _ledger_ready_path = None
+        await ensure_signal_ledger_table()
+        rows = await _write_and_read_ledger(_brain_db_path())
 
     out: list[dict[str, Any]] = []
     for r in rows:

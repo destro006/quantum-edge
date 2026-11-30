@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-ENGINE_VERSION: str = "v11.0"
+ENGINE_VERSION: str = "v11.1"
 ENGINE_VERSION_MAJOR: int = 11
 ENGINE_CODENAME: str = "Kurumsal Quant"
 ENGINE_ARCH: str = "QUANT_V11_ORDERFLOW_SMC_META"

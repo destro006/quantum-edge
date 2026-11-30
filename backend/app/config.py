@@ -62,6 +62,13 @@ class Settings(BaseSettings):
     def brain_db_path(self) -> str:
         return str(self.resolved_data_dir / "quantum_brain.db")
 
+    @property
+    def ephemeral_candles_db_path(self) -> str:
+        """Heavy OHLCV, Bootcamp & Derivatives caches live in `/tmp/qe_candles.db` (never on `/data`!)."""
+        from app.core.volume_guard import resolve_ephemeral_candles_db_path
+
+        return str(resolve_ephemeral_candles_db_path())
+
     def model_post_init(self, _context) -> None:
         if self.data_dir.strip():
             default_path = str(BASE_DIR / "data" / "quantum_edge.db")

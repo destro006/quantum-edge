@@ -473,7 +473,13 @@ async def execute_one_click_pipeline(
         },
     }
 
-    await brain_service.storage.save_latest_one_click_report(report_payload)
+    # Persist a compact `< 150 KB` copy in SQLite `one_click_reports` so `/data` stays lean forever
+    compact_db_report = {
+        **report_payload,
+        "equity_curve": (ai_agg["equity_curve"] or [])[-240:],
+        "trades": (ai_agg["trades"] or [])[-120:],
+    }
+    await brain_service.storage.save_latest_one_click_report(compact_db_report)
     await _broadcast_hub_event(
         "one_click_complete",
         {

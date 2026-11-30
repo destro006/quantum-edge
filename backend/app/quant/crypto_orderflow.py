@@ -685,13 +685,14 @@ class DerivativesHistoryStore:
         self._ready_path: Optional[str] = None
 
     def _connect(self) -> sqlite3.Connection:
-        p = Path(settings.brain_db_path)
+        from app.core.volume_guard import apply_lean_wal_pragmas_sync
+
+        p = Path(settings.ephemeral_candles_db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(p), timeout=10.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA busy_timeout=10000;")
-        if self._ready_path != str(p):
+        apply_lean_wal_pragmas_sync(conn, is_tmp=True)
+        if self._ready_path != str(p) or not p.exists():
             conn.executescript(self.DDL)
             conn.commit()
             self._ready_path = str(p)

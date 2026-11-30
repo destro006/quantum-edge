@@ -26,6 +26,12 @@ from fastapi import APIRouter, Query
 from app.backtest.blind_engine import TF_SECONDS, _resample_bars, build_deterministic_fallback_candles
 from app.brain.candle_vault import candle_vault
 from app.config import settings
+from app.core.volume_guard import (
+    TMP_CANDLES_HARD_CAP_BYTES,
+    apply_lean_wal_pragmas_async,
+    enforce_ephemeral_candles_cap_sync,
+    sqlite_family_size_bytes,
+)
 from app.database import ring_store
 from app.market.feed import market_feed
 from app.market.instruments import POOL_80_EXCHANGE_ROUTING, get_instrument
@@ -68,21 +74,21 @@ YAHOO_SYMBOL_MAP: dict[str, str] = {
 _cache_table_ready_path: Path | None = None
 
 
-def _brain_db_path() -> Path:
-    p = Path(settings.brain_db_path)
+def _candles_db_path() -> Path:
+    """Routes heavy `ohlcv_cache` exclusively to `/tmp/qe_candles.db` (never onto `/data`!)."""
+    p = Path(settings.ephemeral_candles_db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
 
 async def ensure_ohlcv_cache_table() -> None:
     global _cache_table_ready_path
-    db_path = _brain_db_path()
+    db_path = _candles_db_path()
     if _cache_table_ready_path == db_path and db_path.exists():
         return
     conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
-        await conn.execute("PRAGMA busy_timeout=15000;")
-        await conn.execute("PRAGMA journal_mode=WAL;")
+        await apply_lean_wal_pragmas_async(conn, is_tmp=True)
         await conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ohlcv_cache (
@@ -175,7 +181,7 @@ def resolve_effective_timeframe(requested_tf: str, range_key: str) -> tuple[str,
 
 async def _read_cached_bars(symbol: str, timeframe: str, start_ts: int) -> list[dict[str, Any]]:
     await ensure_ohlcv_cache_table()
-    conn = await aiosqlite.connect(str(_brain_db_path()), timeout=15.0)
+    conn = await aiosqlite.connect(str(_candles_db_path()), timeout=15.0)
     try:
         cur = await conn.execute(
             """
@@ -224,8 +230,10 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
     ]
     if not payload:
         return
-    conn = await aiosqlite.connect(str(_brain_db_path()), timeout=15.0)
+    db_path = _candles_db_path()
+    conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
+        await apply_lean_wal_pragmas_async(conn, is_tmp=True)
         await conn.executemany(
             """
             INSERT OR REPLACE INTO ohlcv_cache (symbol, timeframe, bar_ts, open, high, low, close, volume, taker_buy_vol)
@@ -236,6 +244,11 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
         await conn.commit()
     finally:
         await conn.close()
+
+    if sqlite_family_size_bytes(db_path) > TMP_CANDLES_HARD_CAP_BYTES:
+        global _cache_table_ready_path
+        await asyncio.to_thread(enforce_ephemeral_candles_cap_sync, db_path)
+        _cache_table_ready_path = None
 
 
 async def _fetch_binance_paginated(symbol: str, tf: str, start_ts: int, end_ts: int) -> list[dict[str, Any]]:

@@ -17,6 +17,14 @@ import uuid
 import aiosqlite
 
 from app.config import settings
+from app.core.volume_guard import (
+    MAX_ML_TRAINING_SAMPLES,
+    MAX_TRADE_LESSONS,
+    WAL_JOURNAL_SIZE_LIMIT_BYTES,
+    clone_essential_brain_to_tmp_fallback_sync,
+    enforce_data_volume_cap_sync,
+    is_sqlite_disk_full_error,
+)
 from app.utils.fast_json import dumps_str as fast_dumps_str
 
 try:
@@ -947,12 +955,53 @@ def _stop_aiosqlite_quietly(raw: aiosqlite.Connection) -> None:
 
 
 class _PooledSqliteConn:
-    """Zero-spike reusable WAL SQLite connection wrapper; `close()` releases the async lock instead of tearing down worker threads."""
+    """
+    Zero-spike reusable WAL SQLite connection wrapper with automatic `SQLITE_FULL` recovery & `/tmp` fallback;
+    `close()` releases the async lock instead of tearing down worker threads.
+    """
 
-    def __init__(self, raw: aiosqlite.Connection, lock: Any) -> None:
+    def __init__(self, raw: aiosqlite.Connection, lock: Any, storage: "BrainStorage | None" = None) -> None:
         self._raw = raw
         self._lock = lock
+        self._storage = storage
         self._released = False
+
+    async def _call_with_disk_full_guard(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
+        fn = getattr(self._raw, method_name)
+        try:
+            return await fn(*args, **kwargs)
+        except BaseException as exc:
+            if self._storage is None or not is_sqlite_disk_full_error(exc):
+                raise
+            logger.warning("[VolumeGuard] SQLITE_FULL on `%s` (%s) — trimming /data & retrying...", method_name, exc)
+            await self._storage._handle_sqlite_full_locked(force_tmp_fallback=False)
+            self._raw = self._storage._shared_conn  # type: ignore[assignment]
+            try:
+                return await getattr(self._raw, method_name)(*args, **kwargs)
+            except BaseException as exc2:
+                if not is_sqlite_disk_full_error(exc2):
+                    raise
+                logger.warning(
+                    "[VolumeGuard] /data still full after trim (%s) — activating /tmp fallback DB!",
+                    exc2,
+                )
+                await self._storage._handle_sqlite_full_locked(force_tmp_fallback=True)
+                self._raw = self._storage._shared_conn  # type: ignore[assignment]
+                return await getattr(self._raw, method_name)(*args, **kwargs)
+
+    async def execute(self, sql: str, parameters: Any = None) -> Any:
+        if parameters is None:
+            return await self._call_with_disk_full_guard("execute", sql)
+        return await self._call_with_disk_full_guard("execute", sql, parameters)
+
+    async def executemany(self, sql: str, parameters: Any) -> Any:
+        return await self._call_with_disk_full_guard("executemany", sql, parameters)
+
+    async def executescript(self, sql_script: str) -> Any:
+        return await self._call_with_disk_full_guard("executescript", sql_script)
+
+    async def commit(self) -> Any:
+        return await self._call_with_disk_full_guard("commit")
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._raw, item)
@@ -1179,17 +1228,31 @@ class BrainStorage:
         self._sqlite_path = self._effective_sqlite_path()
         Path(self._sqlite_path).parent.mkdir(parents=True, exist_ok=True)
         self._ensure_volume_headroom_sync()
-        async with aiosqlite.connect(self._sqlite_path) as conn:
-            await conn.execute("PRAGMA journal_mode=WAL;")
-            await conn.execute("PRAGMA synchronous=NORMAL;")
-            await conn.execute("PRAGMA temp_store=MEMORY;")
-            await conn.execute("PRAGMA cache_size=-64000;")
-            await conn.execute("PRAGMA mmap_size=268435456;")
-            await conn.execute("PRAGMA busy_timeout=5000;")
-            await conn.execute("PRAGMA foreign_keys=ON;")
-            await conn.executescript(SQLITE_DDL)
-            await self._run_sqlite_migrations(conn)
-            await conn.commit()
+        try:
+            async with aiosqlite.connect(self._sqlite_path) as conn:
+                await conn.execute("PRAGMA journal_mode=WAL;")
+                await conn.execute("PRAGMA synchronous=NORMAL;")
+                await conn.execute("PRAGMA temp_store=MEMORY;")
+                await conn.execute("PRAGMA wal_autocheckpoint=200;")
+                await conn.execute(f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};")
+                await conn.execute("PRAGMA cache_size=-32000;")
+                await conn.execute("PRAGMA mmap_size=134217728;")
+                await conn.execute("PRAGMA busy_timeout=5000;")
+                await conn.execute("PRAGMA foreign_keys=ON;")
+                await conn.executescript(SQLITE_DDL)
+                await self._run_sqlite_migrations(conn)
+                await conn.commit()
+        except BaseException as exc:
+            if not is_sqlite_disk_full_error(exc):
+                raise
+            fallback_p = clone_essential_brain_to_tmp_fallback_sync(Path(self._sqlite_path))
+            self._sqlite_path = str(fallback_p)
+            async with aiosqlite.connect(self._sqlite_path) as conn:
+                await conn.execute("PRAGMA journal_mode=WAL;")
+                await conn.execute("PRAGMA temp_store=MEMORY;")
+                await conn.executescript(SQLITE_DDL)
+                await self._run_sqlite_migrations(conn)
+                await conn.commit()
 
         await self.ensure_sim_balance_100_migration()
         await self.ensure_strict_test_isolation_migration()
@@ -1219,62 +1282,19 @@ class BrainStorage:
             logger.warning(self.multi_instance_warning_tr)
         self._refresh_backup_metadata_sync()
 
-    def _ensure_volume_headroom_sync(self) -> None:
-        """Guarantee free disk space on `/data` before SQLite WAL migrations (never deletes quantum_brain.db)."""
+    def _ensure_volume_headroom_sync(self, force_compact: bool = False) -> None:
+        """Guarantee `/data` stays strictly `< 120 MB` (`500 MB` Railway volume safe) and free of WAL/OHLCV bloat."""
         try:
-            data_dir = Path(self._sqlite_path).parent
+            target = Path(self._sqlite_path or self._effective_sqlite_path())
+            data_dir = target.parent
             if not data_dir.exists():
                 return
-            usage = shutil.disk_usage(str(data_dir))
-            min_free = 100 * 1024 * 1024  # 100 MB safety floor
-            if usage.free >= min_free:
-                return
-
-            top_entries = sorted(
-                [(p.name, p.stat().st_size) for p in data_dir.rglob("*") if p.is_file()],
-                key=lambda x: x[1],
-                reverse=True,
-            )[:8]
-            logger.warning(
-                "Low disk space on %s (%.1f MB free / %.1f MB total). Largest files: %s",
+            enforce_data_volume_cap_sync(
                 data_dir,
-                usage.free / (1024 * 1024),
-                usage.total / (1024 * 1024),
-                [(n, round(sz / (1024 * 1024), 1)) for n, sz in top_entries],
+                brain_db=target,
+                edge_db=data_dir / "quantum_edge.db",
+                force_compact=force_compact,
             )
-
-            # 1. Trim older backup snapshots (keep 1 newest JSON backup when disk is tight)
-            bdir = self._backup_dir()
-            if bdir.exists():
-                bfiles = sorted(bdir.glob("*"), key=lambda p: p.stat().st_mtime)
-                for old_f in bfiles[:-1]:
-                    try:
-                        if old_f.is_file():
-                            old_f.unlink()
-                    except Exception:
-                        pass
-
-            # 2. Recycle regenerable OHLCV cache `quantum_vault.db*`
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                vp = data_dir / f"quantum_vault.db{suffix}"
-                if vp.exists():
-                    try:
-                        vp.unlink()
-                        logger.warning("Recycled regenerable OHLCV cache file %s", vp.name)
-                    except Exception:
-                        pass
-
-            # 3. Truncate SQLite WAL journals in-place on quantum_brain.db & quantum_edge.db (frees bloated -wal to 0B)
-            for db_candidate in (Path(self._sqlite_path), data_dir / "quantum_edge.db"):
-                if db_candidate.exists():
-                    try:
-                        c = sqlite3.connect(str(db_candidate), timeout=8.0)
-                        try:
-                            c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                        finally:
-                            c.close()
-                    except Exception:
-                        pass
         except Exception as exc:
             logger.warning("Volume headroom check skipped: %s", exc)
 
@@ -1323,6 +1343,80 @@ class BrainStorage:
             await self._pool.close()
             self._pool = None
 
+    async def _open_fresh_shared_conn_locked(self, target: str) -> aiosqlite.Connection:
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+        raw_conn = aiosqlite.connect(target)
+        if hasattr(raw_conn, "_thread"):
+            raw_conn._thread.daemon = True
+        conn = await raw_conn
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA journal_mode=WAL;")
+        await conn.execute("PRAGMA synchronous=NORMAL;")
+        await conn.execute("PRAGMA temp_store=MEMORY;")
+        await conn.execute("PRAGMA wal_autocheckpoint=200;")
+        await conn.execute(f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};")
+        await conn.execute("PRAGMA cache_size=-32000;")
+        await conn.execute("PRAGMA mmap_size=134217728;")
+        await conn.execute("PRAGMA busy_timeout=5000;")
+        await conn.execute("PRAGMA foreign_keys=ON;")
+        try:
+            cur_chk = await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_brain_state'"
+            )
+            if await cur_chk.fetchone() is None:
+                await conn.executescript(SQLITE_DDL)
+                await self._run_sqlite_migrations(conn)
+                await conn.commit()
+                logger.warning("Brain SQLite schema self-healed on %s", target)
+        except Exception as exc:  # pragma: no cover - logged, never fatal
+            logger.warning("Brain SQLite schema self-heal failed on %s: %s", target, exc)
+        self._shared_conn = conn
+        self._shared_conn_loop = loop
+        self._shared_conn_path = target
+        return conn
+
+    async def _handle_sqlite_full_locked(self, *, force_tmp_fallback: bool = False) -> None:
+        """
+        Called while `self._sqlite_lock` is already held when a write hits `SQLITE_FULL`:
+        1. Closes the shared handle so WAL truncate & `/tmp` `VACUUM INTO` can reclaim 100% of `/data` bloat.
+        2. If `force_tmp_fallback=True` (or `/data` remains physically full), clones essential Brain state
+           into `/tmp/qe_brain_fallback_<id>.db` and seamlessly switches active writes to `/tmp`.
+        """
+        import asyncio
+        import hashlib
+
+        await self._close_shared_sqlite()
+        cur_target = Path(self._sqlite_path or self._effective_sqlite_path())
+        if not force_tmp_fallback:
+            await asyncio.to_thread(
+                enforce_data_volume_cap_sync,
+                cur_target.parent,
+                brain_db=cur_target,
+                edge_db=cur_target.parent / "quantum_edge.db",
+                force_compact=True,
+            )
+            try:
+                await self._open_fresh_shared_conn_locked(str(cur_target))
+                return
+            except BaseException as exc:
+                if not is_sqlite_disk_full_error(exc):
+                    raise
+
+        # Activate `/tmp` write-through fallback DB (`0` crash guarantee)
+        short_hash = hashlib.sha1(str(cur_target).encode("utf-8")).hexdigest()[:8]
+        from app.core.volume_guard import resolve_tmp_fallback_db_path
+
+        dst_tmp = resolve_tmp_fallback_db_path(f"qe_brain_fallback_{short_hash}.db")
+        fallback_path = await asyncio.to_thread(clone_essential_brain_to_tmp_fallback_sync, cur_target, dst_tmp)
+        self._sqlite_path = str(fallback_path)
+        self._explicit_db_path = str(fallback_path)
+        self.backend_type = "EPHEMERAL_SQLITE"
+        self.status_label_tr = "Kalıcı Hafıza: /tmp Acil Yedek Önbellek (Disk Dolu Koruması)"
+        self.last_error = "SQLITE_FULL_TMP_FALLBACK_ACTIVE"
+        await self._open_fresh_shared_conn_locked(str(fallback_path))
+
     async def _sqlite_conn(self) -> Any:
         import asyncio
 
@@ -1354,35 +1448,13 @@ class BrainStorage:
                             _stop_aiosqlite_quietly(old_raw)
                     else:
                         _stop_aiosqlite_quietly(old_raw)
-                raw_conn = aiosqlite.connect(target)
-                if hasattr(raw_conn, "_thread"):
-                    raw_conn._thread.daemon = True
-                conn = await raw_conn
-                conn.row_factory = aiosqlite.Row
-                await conn.execute("PRAGMA journal_mode=WAL;")
-                await conn.execute("PRAGMA synchronous=NORMAL;")
-                await conn.execute("PRAGMA temp_store=MEMORY;")
-                await conn.execute("PRAGMA cache_size=-64000;")
-                await conn.execute("PRAGMA mmap_size=268435456;")
-                await conn.execute("PRAGMA busy_timeout=5000;")
-                await conn.execute("PRAGMA foreign_keys=ON;")
-                # Self-healing schema: a fresh / recycled `quantum_brain.db` (or a request that
-                # arrives before `init()`) must never raise `no such table: ai_brain_state`.
                 try:
-                    cur_chk = await conn.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_brain_state'"
-                    )
-                    if await cur_chk.fetchone() is None:
-                        await conn.executescript(SQLITE_DDL)
-                        await self._run_sqlite_migrations(conn)
-                        await conn.commit()
-                        logger.warning("Brain SQLite schema self-healed on %s", target)
-                except Exception as exc:  # pragma: no cover - logged, never fatal
-                    logger.warning("Brain SQLite schema self-heal failed on %s: %s", target, exc)
-                self._shared_conn = conn
-                self._shared_conn_loop = loop
-                self._shared_conn_path = target
-            return _PooledSqliteConn(self._shared_conn, self._sqlite_lock)  # type: ignore[arg-type]
+                    await self._open_fresh_shared_conn_locked(target)
+                except BaseException as exc:
+                    if not is_sqlite_disk_full_error(exc):
+                        raise
+                    await self._handle_sqlite_full_locked(force_tmp_fallback=True)
+            return _PooledSqliteConn(self._shared_conn, self._sqlite_lock, self)  # type: ignore[arg-type]
         except BaseException:
             if self._sqlite_lock.locked():
                 self._sqlite_lock.release()
@@ -1800,6 +1872,17 @@ class BrainStorage:
                     """,
                     tuples,
                 )
+                await conn.execute(
+                    f"""
+                    DELETE FROM trade_lessons
+                    WHERE id NOT IN (
+                        SELECT id FROM trade_lessons
+                        ORDER BY CASE WHEN trade_source IN ('REAL_LIVE', 'PAPER_LIVE_FORWARD') THEN 0 ELSE 1 END,
+                                 created_at DESC
+                        LIMIT {MAX_TRADE_LESSONS}
+                    )
+                    """
+                )
                 await conn.commit()
             finally:
                 await conn.close()
@@ -2091,9 +2174,9 @@ class BrainStorage:
             "schema": "quantum-brain-v2",
             "brain_state": await self.load_brain_state(),
             "pair_rule_profiles": await self.load_pair_profiles(),
-            "trade_lessons": await self.load_lessons(limit=2500),
-            "shadow_experiments": await self.load_shadow_experiments(limit=80),
-            "evolution_audit_log": await self.load_audit_log(limit=120),
+            "trade_lessons": await self.load_lessons(limit=500),
+            "shadow_experiments": await self.load_shadow_experiments(limit=40),
+            "evolution_audit_log": await self.load_audit_log(limit=60),
         }
 
     async def import_backup(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2175,12 +2258,12 @@ class BrainStorage:
             await self._close_shared_sqlite()
 
             def _wal_ckpt_sync() -> None:
-                c = sqlite3.connect(sqlite_target, timeout=10.0)
-                try:
-                    c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    c.commit()
-                finally:
-                    c.close()
+                t_path = Path(sqlite_target)
+                enforce_data_volume_cap_sync(
+                    t_path.parent,
+                    brain_db=t_path,
+                    edge_db=t_path.parent / "quantum_edge.db",
+                )
 
             await asyncio.to_thread(_wal_ckpt_sync)
 
@@ -2195,7 +2278,8 @@ class BrainStorage:
             tmp.write_bytes(fast_dumps_bytes(snap))
             os.replace(tmp, target)
             existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
-            while len(existing) > 7:
+            # Keep only 1 compact rolling backup on `/data` so 500MB Railway volume stays < 120MB forever
+            while len(existing) > 1:
                 oldest = existing.pop(0)
                 try:
                     oldest.unlink(missing_ok=True)
@@ -3510,6 +3594,16 @@ class BrainStorage:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     tuples,
+                )
+                await conn.execute(
+                    f"""
+                    DELETE FROM ml_training_samples
+                    WHERE id NOT IN (
+                        SELECT id FROM ml_training_samples
+                        ORDER BY created_at DESC
+                        LIMIT {MAX_ML_TRAINING_SAMPLES}
+                    )
+                    """
                 )
                 await conn.commit()
             finally:

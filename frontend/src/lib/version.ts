@@ -14,7 +14,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { getApiBase } from "@/lib/api";
 
-export const FALLBACK_ENGINE_VERSION = "v11.0";
+export const FALLBACK_ENGINE_VERSION = "v11.1";
 export const ENGINE_CODENAME = "Kurumsal Quant";
 
 interface VersionSnapshot {

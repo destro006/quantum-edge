@@ -65,22 +65,22 @@ def _make_trending_candles(base_price: float, count: int = 380, start_ts: int = 
 
 
 def test_ssot_version_constants_and_repo_hygiene() -> None:
-    assert ENGINE_VERSION == "v11.0"
+    assert ENGINE_VERSION == "v11.1"
     badge = format_engine_cycle_label_tr(9)
-    assert badge == "Motor: v11.0 · Eğitim Turu: #9"
-    # Strictly forbid concatenating generation as a decimal onto version (`v10.9` / `v11.0.9`)
+    assert badge == f"Motor: {ENGINE_VERSION} · Eğitim Turu: #9"
+    # Strictly forbid concatenating generation as a decimal onto version (`v10.9` / `v11.1.9`)
     assert "v10.9" not in badge
-    assert "v11.0.9" not in badge
+    assert f"{ENGINE_VERSION}.9" not in badge
 
     jid = make_backtest_job_id("a1b2c3d4")
-    assert jid == "bt-v11_0-a1b2c3d4"
+    assert jid == f"bt-{ENGINE_VERSION.replace('.', '_')}-a1b2c3d4"
     assert "bt-qv9" not in jid
 
     payload = build_system_version_payload(12)
     assert payload["version"] == ENGINE_VERSION
     assert payload["engine_version"] == ENGINE_VERSION
     assert payload["generation"] == 12
-    assert payload["display_badge_tr"] == "Motor: v11.0 · Eğitim Turu: #12"
+    assert payload["display_badge_tr"] == f"Motor: {ENGINE_VERSION} · Eğitim Turu: #12"
 
     fe_version_ts = (FRONTEND_SRC_DIR / "lib" / "version.ts").read_text(encoding="utf-8")
     assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_version_ts
@@ -226,7 +226,7 @@ async def test_one_click_pipeline_zero_lookahead_and_copyable_report(
             assert data["has_report"] is True
             assert data["version"] == ENGINE_VERSION
             assert data["engine_version"] == ENGINE_VERSION
-            assert str(data["job_id"]).startswith("bt-v11_0-")
+            assert str(data["job_id"]).startswith(f"bt-{ENGINE_VERSION.replace('.', '_')}-")
             assert data["zero_lookahead_verified"] is True
             assert int(data["generation"]) >= 1
 

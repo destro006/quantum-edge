@@ -13,6 +13,12 @@ from typing import Any
 import httpx
 
 from app.config import settings
+from app.core.volume_guard import (
+    TMP_CANDLES_HARD_CAP_BYTES,
+    apply_lean_wal_pragmas_sync,
+    enforce_ephemeral_candles_cap_sync,
+    sqlite_family_size_bytes,
+)
 from app.market.instruments import INSTRUMENTS
 from app.market.providers.binance import VENUES as BINANCE_VENUES, _pair as binance_pair
 from app.market.providers.yahoo import HEADERS as YAHOO_HEADERS, YAHOO_CRYPTO_HISTORY, YAHOO_SYMBOLS
@@ -59,8 +65,9 @@ class HistoricalCandleVault:
 
     SYNC_TTL_SEC = 6 * 3600.0
 
-    def __init__(self, db_path: str | None = None) -> None:
+    def __init__(self, db_path: str | None = None, max_tmp_bytes: int = TMP_CANDLES_HARD_CAP_BYTES) -> None:
         self._explicit_db_path = db_path
+        self.max_tmp_bytes = int(max_tmp_bytes)
         self._initialized_path: str | None = None
         self._last_full_sync_ts: float = 0.0
         self._cached_summary: dict[str, Any] | None = None
@@ -69,7 +76,7 @@ class HistoricalCandleVault:
     def db_path(self) -> str:
         if self._explicit_db_path:
             return self._explicit_db_path
-        return str(settings.resolved_data_dir / "quantum_vault.db")
+        return settings.ephemeral_candles_db_path
 
     def _connect(self) -> sqlite3.Connection:
         p = Path(self.db_path)
@@ -77,9 +84,7 @@ class HistoricalCandleVault:
         p.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(p), timeout=10.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        conn.execute("PRAGMA busy_timeout=10000;")
+        apply_lean_wal_pragmas_sync(conn, is_tmp=True)
         conn.execute("PRAGMA foreign_keys=ON;")
         if was_missing or self._initialized_path != str(p):
             conn.executescript(VAULT_DDL)
@@ -118,8 +123,8 @@ class HistoricalCandleVault:
                 """,
                 rows,
             )
-            # Keep 190-day deep history for 15m/30m/1h/4h/1d Bootcamp & Walk-Forward; bound 1m/5m to 45d for disk safety
-            retention_days = 45 if timeframe in ("1m", "5m") else 190
+            # Keep 120-day deep history for 15m+ Bootcamp & Walk-Forward; bound 1m/5m to 30d inside `/tmp/qe_candles.db`
+            retention_days = 30 if timeframe in ("1m", "5m") else 120
             cutoff_ts = int(last_bar_ts - retention_days * 86400)
             conn.execute(
                 "DELETE FROM vault_candles WHERE symbol = ? AND timeframe = ? AND ts < ?",
@@ -144,9 +149,14 @@ class HistoricalCandleVault:
             except Exception:
                 pass
             self._cached_summary = None
-            return total_cnt
         finally:
             conn.close()
+
+        db_p = Path(self.db_path)
+        if sqlite_family_size_bytes(db_p) > self.max_tmp_bytes:
+            enforce_ephemeral_candles_cap_sync(db_p, max_bytes=self.max_tmp_bytes)
+            self._initialized_path = None
+        return total_cnt
 
     def get_bars_sync(self, symbol: str, timeframe: str, limit: int = 8640) -> list[dict[str, Any]]:
         conn = self._connect()

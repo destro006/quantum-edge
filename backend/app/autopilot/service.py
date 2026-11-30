@@ -229,23 +229,57 @@ class AIAutopilotController:
         return norm.model_copy(deep=True)
 
     async def _save_config_db(self, cfg: AIAutopilotConfig) -> None:
+        from app.core.volume_guard import (
+            apply_lean_wal_pragmas_async,
+            enforce_data_volume_cap_sync,
+            is_sqlite_disk_full_error,
+            resolve_tmp_fallback_db_path,
+        )
+
         await self._ensure_table()
         payload_str = json.dumps(cfg.model_dump(), ensure_ascii=False)
-        conn = await aiosqlite.connect(str(self._brain_db_path()), timeout=15.0)
+        target_p = self._brain_db_path()
         try:
-            await conn.execute(
-                """
-                INSERT INTO ai_autopilot_configs (scope, payload_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(scope) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (cfg.scope, payload_str, _now_iso()),
-            )
-            await conn.commit()
-        finally:
-            await conn.close()
+            conn = await aiosqlite.connect(str(target_p), timeout=15.0)
+            try:
+                await apply_lean_wal_pragmas_async(conn)
+                await conn.execute(
+                    """
+                    INSERT INTO ai_autopilot_configs (scope, payload_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(scope) DO UPDATE SET
+                        payload_json = excluded.payload_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (cfg.scope, payload_str, _now_iso()),
+                )
+                await conn.commit()
+            finally:
+                await conn.close()
+        except BaseException as exc:
+            if not is_sqlite_disk_full_error(exc):
+                raise
+            await asyncio.to_thread(enforce_data_volume_cap_sync, target_p.parent, brain_db=target_p, force_compact=True)
+            fb_p = resolve_tmp_fallback_db_path("qe_autopilot_fallback.db")
+            conn2 = await aiosqlite.connect(str(fb_p), timeout=15.0)
+            try:
+                await apply_lean_wal_pragmas_async(conn2, is_tmp=True)
+                await conn2.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_autopilot_configs (
+                        scope TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                await conn2.execute(
+                    "INSERT OR REPLACE INTO ai_autopilot_configs (scope, payload_json, updated_at) VALUES (?, ?, ?)",
+                    (cfg.scope, payload_str, _now_iso()),
+                )
+                await conn2.commit()
+            finally:
+                await conn2.close()
 
     def _append_decision(
         self,

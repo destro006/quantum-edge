@@ -3360,7 +3360,7 @@ async def background_brain_loop() -> None:
 
 
 async def background_storage_maintenance_loop() -> None:
-    """6-hour SQLite WAL TRUNCATE checkpoint & rolling 7-day JSON snapshot backup."""
+    """30-minute `/data` `< 120MB` ceiling guard, WAL TRUNCATE checkpoint & single compact JSON snapshot."""
     await asyncio.sleep(20.0)
     while True:
         try:
@@ -3369,4 +3369,4 @@ async def background_storage_maintenance_loop() -> None:
             break
         except Exception:
             logger.exception("Background storage maintenance & backup failed")
-        await asyncio.sleep(6 * 3600.0)
+        await asyncio.sleep(1800.0)

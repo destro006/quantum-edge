@@ -17,6 +17,13 @@ import uuid
 import aiosqlite
 
 from app.config import settings
+from app.core.volume_guard import (
+    WAL_JOURNAL_SIZE_LIMIT_BYTES,
+    compact_sqlite_via_tmp_sync,
+    enforce_data_volume_cap_sync,
+    is_sqlite_disk_full_error,
+    resolve_tmp_fallback_db_path,
+)
 
 logger = logging.getLogger("quantum_edge.database")
 
@@ -59,109 +66,19 @@ def _compact_sqlite_via_tmp(target_db: Path, prune_queries: list[str]) -> None:
 
 
 def _reclaim_volume_headroom_sync(db_path: Path, force_compact: bool = False) -> None:
-    """Ensure SQLite volume has abundant free space before running schema migrations."""
+    """Ensure `/data` stays strictly `< 120 MB` (`500 MB` volume safe) before schema migrations."""
     data_dir = db_path.parent
-    data_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        usage = shutil.disk_usage(str(data_dir))
-        free_mb = usage.free / (1024 * 1024)
-        total_mb = usage.total / (1024 * 1024)
-    except Exception:
-        free_mb, total_mb = 9999.0, 9999.0
-
-    # 1. Prune excess backup snapshots (keep newest 1 compact snapshot) & temp/bak files
-    backups_dir = data_dir / "backups"
-    if backups_dir.is_dir():
-        b_files = sorted(
-            [f for f in backups_dir.iterdir() if f.is_file()],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        keep_cnt = 0 if free_mb < 80.0 else 1
-        for old_b in b_files[keep_cnt:]:
-            try:
-                old_b.unlink(missing_ok=True)
-            except Exception:
-                pass
-
-    for pattern in ("*.tmp", "*.bak*", "*-journal"):
-        for extra in data_dir.glob(pattern):
-            try:
-                extra.unlink(missing_ok=True)
-            except Exception:
-                pass
-
-    # 2. Reclaim replaceable OHLCV cache (`quantum_vault.db`) when volume headroom < 180MB
-    vault_db = data_dir / "quantum_vault.db"
-    vault_wal = data_dir / "quantum_vault.db-wal"
-    vault_shm = data_dir / "quantum_vault.db-shm"
-    vault_bytes = sum(p.stat().st_size for p in (vault_db, vault_wal, vault_shm) if p.exists())
-    if vault_db.exists() and (force_compact or free_mb < 180.0 or vault_bytes > 60 * 1024 * 1024):
-        for vp in (vault_wal, vault_shm, vault_db):
-            try:
-                vp.unlink(missing_ok=True)
-            except Exception:
-                pass
-        print("[VolumeGuard] Removed replaceable quantum_vault.db OHLCV cache.", flush=True)
-
-    try:
-        free_mb = shutil.disk_usage(str(data_dir)).free / (1024 * 1024)
-    except Exception:
-        pass
-
-    # 3. When volume free space is still < 180MB (or DB files + WAL > 120MB), compact DBs via /tmp!
-    edge_bytes = sum(
-        Path(f"{db_path}{s}").stat().st_size
-        for s in ("", "-wal", "-shm")
-        if Path(f"{db_path}{s}").exists()
+    res = enforce_data_volume_cap_sync(
+        data_dir,
+        brain_db=data_dir / "quantum_brain.db",
+        edge_db=db_path,
+        force_compact=force_compact,
     )
-    brain_path = data_dir / "quantum_brain.db"
-    brain_bytes = sum(
-        Path(f"{brain_path}{s}").stat().st_size
-        for s in ("", "-wal", "-shm")
-        if Path(f"{brain_path}{s}").exists()
-    )
-
-    if force_compact or free_mb < 180.0 or (edge_bytes + brain_bytes) > 120 * 1024 * 1024:
+    if res.get("compacted_brain") or res.get("compacted_edge"):
         print(
-            f"[VolumeGuard] Low volume headroom ({free_mb:.1f}MB / {total_mb:.1f}MB; "
-            f"edge={edge_bytes / 1048576:.1f}MB, brain={brain_bytes / 1048576:.1f}MB) -> compacting via /tmp...",
+            f"[VolumeGuard] /data compacted: {res['before_bytes'] / 1048576:.1f}MB -> {res['after_bytes'] / 1048576:.1f}MB",
             flush=True,
         )
-        # List top files in data_dir for clear diagnostics
-        try:
-            items = sorted(
-                [(p.name, p.stat().st_size / 1048576) for p in data_dir.rglob("*") if p.is_file()],
-                key=lambda x: x[1],
-                reverse=True,
-            )[:10]
-            print(f"[VolumeGuard] Largest files before compact: {items}", flush=True)
-        except Exception:
-            pass
-
-        _compact_sqlite_via_tmp(
-            brain_path,
-            [
-                "DELETE FROM evolution_audit_log WHERE id NOT IN (SELECT id FROM evolution_audit_log ORDER BY created_at DESC LIMIT 800)",
-                "DELETE FROM personal_chart_signals WHERE id NOT IN (SELECT id FROM personal_chart_signals ORDER BY trigger_time DESC LIMIT 1500)",
-                "DELETE FROM shadow_experiments WHERE status != 'RUNNING' AND id NOT IN (SELECT id FROM shadow_experiments ORDER BY updated_at DESC LIMIT 200)",
-                "DELETE FROM simulated_signal_trades WHERE id NOT IN (SELECT id FROM simulated_signal_trades ORDER BY opened_at DESC LIMIT 400)",
-                "DELETE FROM test_workspace_trades WHERE id NOT IN (SELECT id FROM test_workspace_trades ORDER BY opened_at DESC LIMIT 400)",
-                "DELETE FROM trade_lessons WHERE trade_source = 'HISTORICAL_REPLAY' AND id NOT IN (SELECT id FROM trade_lessons ORDER BY created_at DESC LIMIT 12000)",
-            ],
-        )
-        _compact_sqlite_via_tmp(
-            db_path,
-            [
-                "DELETE FROM signals WHERE id NOT IN (SELECT id FROM signals ORDER BY created_at DESC LIMIT 250)",
-                "DELETE FROM whatsapp_deliveries WHERE id NOT IN (SELECT id FROM whatsapp_deliveries ORDER BY sent_at DESC LIMIT 150)",
-            ],
-        )
-        try:
-            after_mb = shutil.disk_usage(str(data_dir)).free / (1024 * 1024)
-            print(f"[VolumeGuard] Compaction complete! Free space now: {after_mb:.1f}MB / {total_mb:.1f}MB", flush=True)
-        except Exception:
-            pass
 
 
 class RingBufferStore:
@@ -339,8 +256,10 @@ SQLITE_TURBO_PRAGMAS: tuple[str, ...] = (
     "PRAGMA journal_mode=WAL;",
     "PRAGMA synchronous=NORMAL;",
     "PRAGMA temp_store=MEMORY;",
-    "PRAGMA cache_size=-64000;",
-    "PRAGMA mmap_size=268435456;",
+    "PRAGMA wal_autocheckpoint=200;",
+    f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};",
+    "PRAGMA cache_size=-32000;",
+    "PRAGMA mmap_size=134217728;",
     "PRAGMA busy_timeout=5000;",
 )
 
@@ -725,5 +644,28 @@ async def set_setting(key: str, value: Any) -> None:
             (key, json.dumps(value)),
         )
         await conn.commit()
-    finally:
+    except Exception as exc:
+        if not is_sqlite_disk_full_error(exc):
+            raise
         await conn.close()
+        _reclaim_volume_headroom_sync(Path(settings.database_path), force_compact=True)
+        fallback_db = resolve_tmp_fallback_db_path("qe_edge_fallback.db")
+        settings.database_path = str(fallback_db)
+        conn2 = await get_db()
+        try:
+            await conn2.execute(
+                """
+                INSERT INTO runtime_settings (key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
+                """,
+                (key, json.dumps(value)),
+            )
+            await conn2.commit()
+        finally:
+            await conn2.close()
+        return
+    finally:
+        try:
+            await conn.close()
+        except Exception:
+            pass
