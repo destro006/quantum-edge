@@ -74,6 +74,9 @@ BRAIN_DB_PRUNE_SQL: tuple[str, ...] = (
     "DELETE FROM hourly_blind_runs WHERE run_id NOT IN (SELECT run_id FROM hourly_blind_runs ORDER BY run_ts_utc DESC LIMIT 168);",
     "DELETE FROM daily_blind_reports WHERE day_key_tr NOT IN (SELECT day_key_tr FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT 90);",
     "DELETE FROM hourly_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM hourly_lesson_dedup ORDER BY entry_ts DESC LIMIT 12000);",
+    "DELETE FROM arena_closed_trades WHERE id NOT IN (SELECT id FROM arena_closed_trades ORDER BY closed_ts DESC LIMIT 2500);",
+    "DELETE FROM arena_daily_summaries WHERE day_key_tr NOT IN (SELECT day_key_tr FROM arena_daily_summaries ORDER BY day_key_tr DESC LIMIT 90);",
+    "DELETE FROM arena_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM arena_lesson_dedup ORDER BY signal_bar_ts DESC LIMIT 10000);",
 )
 
 EDGE_DB_PRUNE_SQL: tuple[str, ...] = (

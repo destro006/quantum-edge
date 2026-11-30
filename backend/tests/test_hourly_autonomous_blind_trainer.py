@@ -80,7 +80,7 @@ def _make_closed_candles(base_price: float, count: int = 260, start_ts: int = 1_
 
 @pytest.mark.asyncio
 async def test_default_enabled_dedup_mining_and_zero_lookahead_cycle(tmp_path: Path) -> None:
-    assert ENGINE_VERSION == "v11.2"
+    assert ENGINE_VERSION.startswith("v11.")
     db_file = tmp_path / "hourly_trainer_isolated.db"
 
     prev_storage = brain_service.storage

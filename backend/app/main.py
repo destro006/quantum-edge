@@ -106,6 +106,7 @@ from app.pool import background_pool80_loop, pool_router
 from app.assistant.registry import specialist_registry
 from app.assistant.router import router as assistant_router
 from app.strategies.registry import strategy_registry
+from app.simulation.live_arena_3mode import arena_router, background_live_arena_loop
 from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest, SetTrialModeRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
@@ -270,6 +271,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("autopilot_loop", background_autopilot_loop)),
         asyncio.create_task(_supervised_loop("pool80_loop", background_pool80_loop)),
         asyncio.create_task(_supervised_loop("hourly_blind_trainer", background_hourly_blind_trainer_loop)),
+        asyncio.create_task(_supervised_loop("live_arena_3mode", background_live_arena_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
     ]
@@ -317,6 +319,7 @@ app.include_router(test_hub_router)
 app.include_router(market_history_router)
 app.include_router(signal_ledger_router)
 app.include_router(pool_router)
+app.include_router(arena_router)
 app.include_router(assistant_router)
 specialist_registry.bind_app(app)
 

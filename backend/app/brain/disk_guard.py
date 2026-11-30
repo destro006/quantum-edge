@@ -162,6 +162,56 @@ CREATE TABLE IF NOT EXISTS daily_blind_reports (
     muted_chop_pairs_json TEXT NOT NULL DEFAULT '[]',
     daily_copyable_report_text TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS arena_mode_portfolios (
+    mode_id TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS arena_open_positions (
+    id TEXT PRIMARY KEY,
+    mode_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    opened_ts REAL NOT NULL,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arena_closed_trades (
+    id TEXT PRIMARY KEY,
+    mode_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    day_key_tr TEXT NOT NULL,
+    closed_ts REAL NOT NULL,
+    net_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    fee_usd REAL NOT NULL DEFAULT 0.0,
+    realized_r REAL NOT NULL DEFAULT 0.0,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arena_daily_summaries (
+    day_key_tr TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    engine_version TEXT NOT NULL,
+    best_mode_id TEXT NOT NULL DEFAULT 'SNIPER',
+    lessons_learned INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    report_text TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS arena_lesson_dedup (
+    lesson_hash TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    signal_bar_ts INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS arena_push_settings (
+    id INTEGER PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 RESCUE_BRAIN_PRUNE_SQL: tuple[str, ...] = (
@@ -189,6 +239,9 @@ RESCUE_BRAIN_PRUNE_SQL: tuple[str, ...] = (
     "DELETE FROM hourly_blind_runs WHERE run_id NOT IN (SELECT run_id FROM hourly_blind_runs ORDER BY run_ts_utc DESC LIMIT 168);",
     "DELETE FROM daily_blind_reports WHERE day_key_tr NOT IN (SELECT day_key_tr FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT 90);",
     "DELETE FROM hourly_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM hourly_lesson_dedup ORDER BY entry_ts DESC LIMIT 12000);",
+    "DELETE FROM arena_closed_trades WHERE id NOT IN (SELECT id FROM arena_closed_trades ORDER BY closed_ts DESC LIMIT 2500);",
+    "DELETE FROM arena_daily_summaries WHERE day_key_tr NOT IN (SELECT day_key_tr FROM arena_daily_summaries ORDER BY day_key_tr DESC LIMIT 90);",
+    "DELETE FROM arena_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM arena_lesson_dedup ORDER BY signal_bar_ts DESC LIMIT 10000);",
 )
 
 RESCUE_EDGE_PRUNE_SQL: tuple[str, ...] = (

@@ -43,6 +43,8 @@ import { SimulationLabView } from "@/components/SimulationLabView";
 import { AIAutopilotDock, AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { PoolUniverseReportView } from "@/components/pool/PoolUniverseReportView";
 import { BacktestLabView } from "@/components/test/BacktestLabView";
+import { LiveThreeModeArenaView } from "@/components/test/LiveThreeModeArenaView";
+import { ensureArenaServiceWorkerRegistered, maybeShowNativeArenaNotification } from "@/lib/arenaApi";
 import { dispatchAutopilotDelta, openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { dispatchPoolDelta } from "@/lib/poolApi";
 import { formatEngineCycleBadgeTr, hydrateEngineVersion } from "@/lib/version";
@@ -85,7 +87,7 @@ import {
 } from "@/lib/testWorkspaceApi";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
-export type TestSubViewId = "live" | "autosim" | "backtest" | "pool";
+export type TestSubViewId = "live" | "arena" | "autosim" | "backtest" | "pool";
 
 const TF_OPTIONS = [
   { id: "1m", label: "1dk" },
@@ -186,7 +188,13 @@ export function TestSimulationWorkspaceView() {
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
 
-  const [subView, setSubView] = useState<TestSubViewId>("live");
+  const [subView, setSubView] = useState<TestSubViewId>(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "arena") return "arena";
+    }
+    return "live";
+  });
   const [state, setState] = useState<TestWorkspaceStateResponse | null>(() => _cachedTestState);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(
     () => readSharedPairContext()?.symbol || _cachedTestState?.config.default_symbol || "XAUUSD"
@@ -532,6 +540,7 @@ export function TestSimulationWorkspaceView() {
 
   // Live 60fps WebSocket tick stream + test_workspace_update listener
   useEffect(() => {
+    void ensureArenaServiceWorkerRegistered();
     let ws: WebSocket | null = null;
     let alive = true;
     let attempt = 0;
@@ -665,6 +674,12 @@ export function TestSimulationWorkspaceView() {
           } else if (msg.type === "hourly_blind_completed") {
             if (msg.data) hydrateEngineVersion(msg.data);
             window.dispatchEvent(new CustomEvent("qe:hourly-blind-ws", { detail: msg }));
+          } else if (msg.type === "arena_delta" || msg.type === "arena_daily_push") {
+            if (msg.data) hydrateEngineVersion(msg.data);
+            if (msg.type === "arena_daily_push" && msg.data) {
+              void maybeShowNativeArenaNotification(msg.data, false);
+            }
+            window.dispatchEvent(new CustomEvent("qe:arena-ws", { detail: msg }));
           } else if (msg.type === "backtest_progress" || msg.type === "backtest_complete") {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
           } else if (msg.type === "bootcamp_progress" || msg.type === "bootcamp_complete") {
@@ -2686,17 +2701,18 @@ export function TestSimulationWorkspaceView() {
             </div>
           </div>
 
-          {/* CENTER (xl+): 4 Sub-View Switcher inside TopBar */}
+          {/* CENTER (xl+): 5 Sub-View Switcher inside TopBar */}
           <div
             data-testid="test-subview-desktop-switcher"
             className="hidden xl:flex items-center gap-1 p-0.5 rounded-xl bg-[#080B0F] border border-[#1E2636] shrink-0 text-xs font-semibold"
           >
             {(
               [
-                ["live", "📈 Canlı Test İşlemi"],
-                ["autosim", "🤖 Oto-Sinyal & 72S"],
+                ["live", "📈 Canlı Test"],
+                ["arena", "🏟️ 3-Mod Arena"],
+                ["autosim", "🤖 72S Simülatör"],
                 ["backtest", "📊 Strateji Testi"],
-                ["pool", "🌐 80-Parite Havuz"],
+                ["pool", "🌐 80 Havuz"],
               ] as [TestSubViewId, string][]
             ).map(([id, label]) => (
               <button
@@ -2805,7 +2821,7 @@ export function TestSimulationWorkspaceView() {
         </div>
       </header>
 
-      {/* ROW 3: COMPACT SUB-BAR (< xl): 4 Sub-View Tabs + Timeframes */}
+      {/* ROW 3: COMPACT SUB-BAR (< xl): 5 Sub-View Tabs + Timeframes */}
       <div
         data-testid="test-subview-compact-bar"
         className="xl:hidden min-h-[38px] py-1 bg-[#090D14] border-b border-[#1E2636] px-2 flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar shrink-0"
@@ -2814,6 +2830,7 @@ export function TestSimulationWorkspaceView() {
           {(
             [
               ["live", "📈 Canlı Test"],
+              ["arena", "🏟️ 3-Mod Arena"],
               ["autosim", "🤖 72S Simülatör"],
               ["backtest", "📊 Strateji Testi"],
               ["pool", "🌐 80 Havuz"],
@@ -3328,6 +3345,21 @@ export function TestSimulationWorkspaceView() {
             </div>
           )}
         </>
+      )}
+
+      {/* SUB-VIEW 1B: 🏟️ 3-MOD CANLI BORSA İKİZİ ARENASI */}
+      {subView === "arena" && (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <LiveThreeModeArenaView
+            selectedSymbol={selectedSymbol}
+            onInspectSymbol={(sym) => {
+              hasExplicitSymbolRef.current = true;
+              setSelectedSymbol(sym);
+              setSubView("live");
+            }}
+            onFlashToast={flashToast}
+          />
+        </div>
       )}
 
       {/* SUB-VIEW 2: 🤖 OTO-SİNYAL & 72S SİMÜLATÖR */}
