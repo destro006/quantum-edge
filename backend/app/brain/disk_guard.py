@@ -104,6 +104,64 @@ CREATE TABLE IF NOT EXISTS one_click_reports (
     payload_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS hourly_trainer_state (
+    id INTEGER PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_ts REAL NOT NULL DEFAULT 0.0,
+    last_run_iso TEXT NOT NULL DEFAULT '',
+    next_run_ts REAL NOT NULL DEFAULT 0.0,
+    rotation_cursor INTEGER NOT NULL DEFAULT 0,
+    total_runs_all_time INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS hourly_blind_runs (
+    run_id TEXT PRIMARY KEY,
+    run_ts_utc REAL NOT NULL,
+    run_iso_utc TEXT NOT NULL,
+    hour_label_tr TEXT NOT NULL,
+    day_key_tr TEXT NOT NULL,
+    engine_version TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    new_lessons_learned INTEGER NOT NULL DEFAULT 0,
+    rules_updated INTEGER NOT NULL DEFAULT 0,
+    trades_count INTEGER NOT NULL DEFAULT 0,
+    wins_count INTEGER NOT NULL DEFAULT 0,
+    losses_count INTEGER NOT NULL DEFAULT 0,
+    win_rate_pct REAL NOT NULL DEFAULT 0.0,
+    rr_ratio REAL NOT NULL DEFAULT 0.0,
+    profit_factor REAL NOT NULL DEFAULT 0.0,
+    net_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    ending_equity_usd REAL NOT NULL DEFAULT 100.0,
+    ev_r REAL NOT NULL DEFAULT 0.0,
+    max_dd_pct REAL NOT NULL DEFAULT 0.0,
+    passing_pairs_str TEXT NOT NULL DEFAULT '0/0',
+    promoted_weights INTEGER NOT NULL DEFAULT 1,
+    top_pairs_json TEXT NOT NULL DEFAULT '[]',
+    muted_pairs_json TEXT NOT NULL DEFAULT '[]',
+    ai_note_tr TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS daily_blind_reports (
+    day_key_tr TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    engine_version TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    runs_completed INTEGER NOT NULL DEFAULT 0,
+    first_run_pf REAL NOT NULL DEFAULT 0.0,
+    first_run_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    latest_run_pf REAL NOT NULL DEFAULT 0.0,
+    latest_run_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    latest_equity_usd REAL NOT NULL DEFAULT 100.0,
+    best_run_pnl_usd REAL NOT NULL DEFAULT 0.0,
+    avg_pf REAL NOT NULL DEFAULT 0.0,
+    avg_ev_r REAL NOT NULL DEFAULT 0.0,
+    total_new_lessons_today INTEGER NOT NULL DEFAULT 0,
+    promoted_pairs_json TEXT NOT NULL DEFAULT '[]',
+    muted_chop_pairs_json TEXT NOT NULL DEFAULT '[]',
+    daily_copyable_report_text TEXT NOT NULL DEFAULT ''
+);
 """
 
 RESCUE_BRAIN_PRUNE_SQL: tuple[str, ...] = (
@@ -128,6 +186,9 @@ RESCUE_BRAIN_PRUNE_SQL: tuple[str, ...] = (
     "DELETE FROM simulated_signal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM simulated_signal_trades ORDER BY opened_at DESC LIMIT 300);",
     "DELETE FROM test_workspace_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM test_workspace_trades ORDER BY opened_at DESC LIMIT 300);",
     "DELETE FROM personal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM personal_trades ORDER BY opened_at DESC LIMIT 300);",
+    "DELETE FROM hourly_blind_runs WHERE run_id NOT IN (SELECT run_id FROM hourly_blind_runs ORDER BY run_ts_utc DESC LIMIT 168);",
+    "DELETE FROM daily_blind_reports WHERE day_key_tr NOT IN (SELECT day_key_tr FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT 90);",
+    "DELETE FROM hourly_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM hourly_lesson_dedup ORDER BY entry_ts DESC LIMIT 12000);",
 )
 
 RESCUE_EDGE_PRUNE_SQL: tuple[str, ...] = (

@@ -2159,10 +2159,14 @@ class QuantumMetaLearner:
 
         target_db = Path(settings.brain_db_path)
         target_db.parent.mkdir(parents=True, exist_ok=True)
-        if self.storage._pool is None and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db:
+        if (
+            self.storage._pool is None
+            and not getattr(self.storage, "_explicit_db_path", None)
+            and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db
+        ):
             self.storage = BrainStorage()
             await self.storage.init()
-        elif self.storage._pool is None and not target_db.exists():
+        elif self.storage._pool is None and not getattr(self.storage, "_sqlite_path", "") and not target_db.exists():
             await self.storage.init()
 
         now_iso = _now_iso()
@@ -2348,10 +2352,14 @@ class QuantumMetaLearner:
 
         target_db = Path(settings.brain_db_path)
         target_db.parent.mkdir(parents=True, exist_ok=True)
-        if self.storage._pool is None and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db:
+        if (
+            self.storage._pool is None
+            and not getattr(self.storage, "_explicit_db_path", None)
+            and Path(str(getattr(self.storage, "_sqlite_path", "") or "")) != target_db
+        ):
             self.storage = BrainStorage()
             await self.storage.init()
-        elif self.storage._pool is None and not target_db.exists():
+        elif self.storage._pool is None and not getattr(self.storage, "_sqlite_path", "") and not target_db.exists():
             await self.storage.init()
 
         now_iso = _now_iso()

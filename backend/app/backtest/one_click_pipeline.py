@@ -644,3 +644,50 @@ async def get_latest_one_click_report() -> dict[str, Any]:
         "progress": running_prog,
         "copyable_report_text": idle_report,
     }
+
+
+@router.get("/daily-reports")
+async def get_daily_autonomous_reports(
+    days: int = Query(default=14, ge=1, le=90),
+) -> dict[str, Any]:
+    from app.backtest.hourly_auto_trainer import hourly_auto_trainer
+
+    return await hourly_auto_trainer.get_daily_reports(days=days)
+
+
+@router.post("/auto-hourly/toggle")
+async def toggle_auto_hourly_trainer(
+    body: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    from app.backtest.hourly_auto_trainer import hourly_auto_trainer
+
+    desired: Optional[bool] = None
+    if isinstance(body, dict) and "enabled" in body and body["enabled"] is not None:
+        desired = bool(body["enabled"])
+    return await hourly_auto_trainer.set_enabled(desired)
+
+
+@router.post("/auto-hourly/run-now")
+async def run_auto_hourly_trainer_now(
+    wait: bool = Query(default=False),
+) -> dict[str, Any]:
+    from app.backtest.hourly_auto_trainer import hourly_auto_trainer
+
+    if wait:
+        res = await hourly_auto_trainer.run_hourly_cycle(
+            allow_network=True,
+            trigger_source="MANUAL_HOURLY_RUN_NOW",
+        )
+        reports = await hourly_auto_trainer.get_daily_reports(days=14)
+        return {**reports, "latest_cycle": res}
+
+    if not hourly_auto_trainer.is_running:
+        asyncio.create_task(
+            hourly_auto_trainer.run_hourly_cycle(
+                allow_network=True,
+                trigger_source="MANUAL_HOURLY_RUN_NOW",
+            )
+        )
+    reports = await hourly_auto_trainer.get_daily_reports(days=14)
+    reports["scheduler_state"]["is_running"] = True
+    return reports

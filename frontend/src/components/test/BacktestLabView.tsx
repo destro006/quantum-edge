@@ -35,6 +35,7 @@ import {
   Zap,
 } from "lucide-react";
 import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker";
+import { DailyAutonomousReportCard } from "@/components/test/DailyAutonomousReportCard";
 import { OneClickTestCommandCard } from "@/components/test/OneClickTestCommandCard";
 import {
   backtestApi,
@@ -914,6 +915,11 @@ export function BacktestLabView({
             .catch(() => {});
         }}
       />
+
+      {/* ===================================================================== */}
+      {/* 24/7 AUTONOMOUS HOURLY BLIND-TEST & DAILY CONSOLIDATED REPORT CARD    */}
+      {/* ===================================================================== */}
+      <DailyAutonomousReportCard onFlashToast={toast} />
 
       {/* COLLAPSIBLE ADVANCED TEST & SIMULATION SETTINGS ACCORDION (DECLUTTERED BY DEFAULT) */}
       <div className="rounded-2xl bg-[#0B1018] border border-[#1E2636] overflow-hidden">

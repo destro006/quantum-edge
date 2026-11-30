@@ -91,6 +91,7 @@ from app.api.accounts import router as accounts_router
 from app.api.personal import router as personal_router
 from app.api.test_workspace import router as test_workspace_router
 from app.autopilot import autopilot_router, background_autopilot_loop
+from app.backtest.hourly_auto_trainer import background_hourly_blind_trainer_loop
 from app.backtest.one_click_pipeline import router as test_hub_router
 from app.backtest.router import router as backtest_router
 from app.core.version import (
@@ -268,6 +269,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("test_workspace_loop", background_test_workspace_loop)),
         asyncio.create_task(_supervised_loop("autopilot_loop", background_autopilot_loop)),
         asyncio.create_task(_supervised_loop("pool80_loop", background_pool80_loop)),
+        asyncio.create_task(_supervised_loop("hourly_blind_trainer", background_hourly_blind_trainer_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
     ]

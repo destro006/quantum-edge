@@ -79,6 +79,78 @@ export interface OneClickStartRequest {
   starting_capital_usd?: number;
 }
 
+export interface HourlyBlindRunItem {
+  run_id: string;
+  run_ts_utc: number;
+  run_iso_utc: string;
+  hour_label_tr: string;
+  day_key_tr: string;
+  version: string;
+  engine_version: string;
+  generation: number;
+  new_lessons_learned: number;
+  rules_updated: number;
+  trades_count: number;
+  wins_count: number;
+  losses_count: number;
+  win_rate_pct: number;
+  rr_ratio: number;
+  profit_factor: number;
+  net_pnl_usd: number;
+  ending_equity_usd: number;
+  ev_r: number;
+  max_dd_pct: number;
+  passing_pairs_str: string;
+  promoted_weights: boolean;
+  top_pairs: { symbol: string; net_pnl_usd: number }[];
+  muted_pairs: string[];
+  ai_note_tr: string;
+}
+
+export interface DailyBlindReportItem {
+  day_key_tr: string;
+  updated_at: string;
+  version: string;
+  engine_version: string;
+  generation: number;
+  runs_completed: number;
+  first_run_pf: number;
+  first_run_pnl_usd: number;
+  latest_run_pf: number;
+  latest_run_pnl_usd: number;
+  latest_equity_usd: number;
+  best_run_pnl_usd: number;
+  avg_pf: number;
+  avg_ev_r: number;
+  total_new_lessons_today: number;
+  promoted_pairs: string[];
+  muted_chop_pairs: string[];
+  daily_copyable_report_text: string;
+  hourly_runs: HourlyBlindRunItem[];
+}
+
+export interface AutoHourlySchedulerState {
+  enabled: boolean;
+  is_running: boolean;
+  last_run_at: string | null;
+  last_run_time_tr: string;
+  next_run_at: string | null;
+  seconds_until_next_run: number | null;
+  total_runs_all_time: number;
+}
+
+export interface DailyAutonomousReportsResponse {
+  ok: boolean;
+  version: string;
+  engine_version: string;
+  codename?: string;
+  generation: number;
+  display_badge_tr: string;
+  scheduler_state: AutoHourlySchedulerState;
+  today_report: DailyBlindReportItem;
+  history_days: DailyBlindReportItem[];
+}
+
 async function reqHubJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetchWithSilentRetry(`${getApiBase()}${path}`, {
     ...init,
@@ -138,4 +210,19 @@ export const oneClickHubApi = {
     reqHubJson<OneClickJobStatusEnvelope>(`/api/test-hub/status/${encodeURIComponent(jobId)}`),
 
   getLatestReport: () => reqHubJson<OneClickPipelineReport>("/api/test-hub/latest-report"),
+
+  getDailyReports: (days = 14) =>
+    reqHubJson<DailyAutonomousReportsResponse>(`/api/test-hub/daily-reports?days=${days}`),
+
+  toggleAutoHourly: (enabled?: boolean) =>
+    reqHubJson<DailyAutonomousReportsResponse>("/api/test-hub/auto-hourly/toggle", {
+      method: "POST",
+      body: JSON.stringify(enabled === undefined ? {} : { enabled }),
+    }),
+
+  runAutoHourlyNow: (wait = false) =>
+    reqHubJson<DailyAutonomousReportsResponse>(`/api/test-hub/auto-hourly/run-now${wait ? "?wait=true" : ""}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 };

@@ -662,6 +662,9 @@ export function TestSimulationWorkspaceView() {
           } else if (msg.type === "one_click_progress" || msg.type === "one_click_complete") {
             if (msg.data) hydrateEngineVersion(msg.data);
             window.dispatchEvent(new CustomEvent("qe:one-click-ws", { detail: msg }));
+          } else if (msg.type === "hourly_blind_completed") {
+            if (msg.data) hydrateEngineVersion(msg.data);
+            window.dispatchEvent(new CustomEvent("qe:hourly-blind-ws", { detail: msg }));
           } else if (msg.type === "backtest_progress" || msg.type === "backtest_complete") {
             window.dispatchEvent(new CustomEvent("qe:backtest-ws", { detail: msg }));
           } else if (msg.type === "bootcamp_progress" || msg.type === "bootcamp_complete") {
