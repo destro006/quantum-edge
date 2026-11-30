@@ -652,12 +652,16 @@ def evaluate_primary_alpha_v9_at(
     judas_bear = float(q9["judas_bear"][idx]) if "judas_bear" in q9 else 0.0
     cvd_z = float(q9["taker_cvd_zscore"][idx]) if "taker_cvd_zscore" in q9 else 0.0
 
+    # v11.5 Adaptive Intraday Fee Shield (`3.2x` roundtrip cost when `RVOL >= 1.25` so fast 5m/10m sweeps aren't starved)
+    atr_cost_floor_mult = 2.8 if rvol >= 1.25 else 3.5
+    tp1_cost_floor_mult = 3.2 if rvol >= 1.25 else 4.5
+
     # v10.1 High-Priority Institutional Liquidity Sweeps (`PDH/PDL SFP` & `London/NY Killzone Judas Raid`)
-    if atr_v > 3.5 * roundtrip_cost_px:
+    if atr_v > atr_cost_floor_mult * roundtrip_cost_px:
         if (judas_bull >= 0.85 or (sfp_bull >= 0.85 and rng_pct <= 0.30)) and cvd_z >= -0.45:
             raw_sl = (c - l) + 0.30 * atr_v
             sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
-            tp1_dist = max(abs(vwap_v - c), 1.65 * sl_dist, 5.0 * roundtrip_cost_px)
+            tp1_dist = max(abs(vwap_v - c), 1.65 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
             tp2_dist = max(3.00 * sl_dist, tp1_dist * 1.65)
             score = 72.0 + min(18.0, max(sfp_bull, judas_bull) * 7.5 + max(0.0, rvol - 1.0) * 4.0)
             return {
@@ -676,7 +680,7 @@ def evaluate_primary_alpha_v9_at(
         if (judas_bear >= 0.85 or (sfp_bear >= 0.85 and rng_pct >= 0.70)) and cvd_z <= 0.45:
             raw_sl = (h - c) + 0.30 * atr_v
             sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
-            tp1_dist = max(abs(c - vwap_v), 1.65 * sl_dist, 5.0 * roundtrip_cost_px)
+            tp1_dist = max(abs(c - vwap_v), 1.65 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
             tp2_dist = max(3.00 * sl_dist, tp1_dist * 1.65)
             score = 72.0 + min(18.0, max(sfp_bear, judas_bear) * 7.5 + max(0.0, rvol - 1.0) * 4.0)
             return {
@@ -721,7 +725,7 @@ def evaluate_primary_alpha_v9_at(
                 swing_low = float(np.min(lows[max(0, idx - 6) : idx + 1]))
                 raw_sl = (c - swing_low) + 0.30 * atr_v
                 sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
-                tp1_dist = max(1.50 * sl_dist, 4.5 * roundtrip_cost_px)
+                tp1_dist = max(1.50 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
                 tp2_dist = max(3.20 * sl_dist, tp1_dist * 1.85)
                 score = 64.0 + min(18.0, (h_val - 0.50) * 55.0 + er_val * 16.0 + max(0.0, rvol - 1.0) * 5.0)
                 if sq_rel:
@@ -747,7 +751,7 @@ def evaluate_primary_alpha_v9_at(
                 swing_high = float(np.max(highs[max(0, idx - 6) : idx + 1]))
                 raw_sl = (swing_high - c) + 0.30 * atr_v
                 sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
-                tp1_dist = max(1.50 * sl_dist, 4.5 * roundtrip_cost_px)
+                tp1_dist = max(1.50 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
                 tp2_dist = max(3.20 * sl_dist, tp1_dist * 1.85)
                 score = 64.0 + min(18.0, (h_val - 0.50) * 55.0 + er_val * 16.0 + max(0.0, rvol - 1.0) * 5.0)
                 if sq_rel:
@@ -768,7 +772,7 @@ def evaluate_primary_alpha_v9_at(
         return None
 
     # 2. MEAN_REVERSION_RANGE: Breakouts FORBIDDEN! ONLY Liquidity-Sweep / VWAP +-2.2sigma Reversals
-    if reg_name == "MEAN_REVERSION_RANGE" and adx_v < 23.0 and atr_v > 3.5 * roundtrip_cost_px:
+    if reg_name == "MEAN_REVERSION_RANGE" and adx_v < 23.0 and atr_v > atr_cost_floor_mult * roundtrip_cost_px:
         lower_band = vwap_v - 2.2 * std20
         upper_band = vwap_v + 2.2 * std20
 
@@ -777,7 +781,7 @@ def evaluate_primary_alpha_v9_at(
             raw_sl = (c - l) + 0.30 * atr_v
             sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
             dist_to_vwap = max(vwap_v - c, 0.0)
-            tp1_dist = max(dist_to_vwap, 1.60 * sl_dist, 4.5 * roundtrip_cost_px)
+            tp1_dist = max(dist_to_vwap, 1.60 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
             tp2_dist = max(2.60 * sl_dist, tp1_dist * 1.45)
             score = 65.0 + min(18.0, (0.48 - h_val) * 55.0 + lo_wick * 14.0 + abs(vwap_z) * 2.5)
             return {
@@ -799,7 +803,7 @@ def evaluate_primary_alpha_v9_at(
             raw_sl = (h - c) + 0.30 * atr_v
             sl_dist = _clamp(raw_sl, 1.20 * atr_v, 2.20 * atr_v)
             dist_to_vwap = max(c - vwap_v, 0.0)
-            tp1_dist = max(dist_to_vwap, 1.60 * sl_dist, 4.5 * roundtrip_cost_px)
+            tp1_dist = max(dist_to_vwap, 1.60 * sl_dist, tp1_cost_floor_mult * roundtrip_cost_px)
             tp2_dist = max(2.60 * sl_dist, tp1_dist * 1.45)
             score = 65.0 + min(18.0, (0.48 - h_val) * 55.0 + up_wick * 14.0 + abs(vwap_z) * 2.5)
             return {

@@ -320,7 +320,11 @@ class HourlyAutonomousBlindTrainer:
         self.next_run_ts: float = compute_next_hourly_slot_ts()
         self.rotation_cursor: int = 0
         self.total_runs_all_time: int = 0
+        self._today_lessons_cache: dict[str, int] = {}
         self._state_loaded: bool = False
+
+    def get_today_lessons_cached(self, day_key_tr: str) -> int:
+        return int(self._today_lessons_cache.get(str(day_key_tr), 0) or 0)
 
     def _db_path(self) -> Path:
         if self._tmp_fallback_path is not None:
@@ -391,6 +395,14 @@ class HourlyAutonomousBlindTrainer:
                     self.next_run_ts = saved_next
                 else:
                     self.next_run_ts = compute_next_hourly_slot_ts(now_ts)
+            try:
+                cur_dl = await conn.execute(
+                    "SELECT day_key_tr, total_new_lessons_today FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT 5"
+                )
+                for r_dl in await cur_dl.fetchall():
+                    self._today_lessons_cache[str(r_dl["day_key_tr"])] = int(r_dl["total_new_lessons_today"] or 0)
+            except Exception:
+                pass
             self._state_loaded = True
         finally:
             await conn.close()
@@ -971,6 +983,7 @@ class HourlyAutonomousBlindTrainer:
             avg_pf = round(sum(float(x["profit_factor"]) for x in day_runs) / max(1, len(day_runs)), 2)
             avg_ev = round(sum(float(x["ev_r"]) for x in day_runs) / max(1, len(day_runs)), 3)
             new_today = sum(int(x["new_lessons_learned"]) for x in day_runs)
+            self._today_lessons_cache[day_tr] = int(new_today)
 
             promo_syms: list[str] = []
             muted_syms: list[str] = []

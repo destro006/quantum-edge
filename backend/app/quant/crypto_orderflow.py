@@ -1057,15 +1057,17 @@ def evaluate_v10_1_bar_gate(
             score_delta += 5.0
             reasons_tr.append(f"{kz_name} Killzone kurumsal likidite penceresi aktif")
 
-    # ---- E. Timeframe-Adaptive `1m / 5m / 10m` `HTF POI` & `5.0x` Roundtrip Cost Shield
+    # ---- E. Timeframe-Adaptive `1m / 5m / 10m` `HTF POI` & Roundtrip Cost Shield
+    # v11.5: `3.2x` roundtrip cost when `RVOL >= 1.25` (real participation), else the strict `5.0x` shield.
     if tf_norm in ("1m", "5m", "10m"):
-        if tp1_dist < 5.0 * roundtrip_cost_px:
+        fee_shield_mult = 3.2 if float(rvol_val) >= 1.25 else 5.0
+        if tp1_dist < fee_shield_mult * roundtrip_cost_px:
             return {
                 "approved": False,
                 "veto_code": "FAST_TF_FEE_SHIELD",
                 "score_delta": -25.0,
                 "reason_tr": (
-                    f"{symbol} ({tf_norm}) beklenen TP1 mesafesi komisyon/spread maliyetinin 5.0x altında — "
+                    f"{symbol} ({tf_norm}) beklenen TP1 mesafesi komisyon/spread maliyetinin {fee_shield_mult:.1f}x altında — "
                     f"hızlı grafik komisyon erimesi engellendi"
                 ),
             }

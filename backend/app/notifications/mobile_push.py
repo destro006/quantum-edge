@@ -74,13 +74,22 @@ def format_daily_3mode_push_text(
     modes = arena_snapshot.get("modes") or {}
 
     def _m_line(mode_key: str, icon_title: str) -> str:
+        # v11.5: Total = Closed (realized, incl. TP1 partials) + Open (floating). Never print
+        # a floating `+$1.01` next to `0 İşl` without saying it is an open position.
         m_data = modes.get(mode_key) or {}
         daily = m_data.get("today") or {}
-        pnl = _fmt_signed_usd(float(daily.get("net_pnl_usd", 0.0) or 0.0))
+        tot_val = float(daily.get("net_pnl_usd", 0.0) or 0.0)
+        real_val = float(daily.get("realized_pnl_usd", tot_val) or 0.0)
+        open_val = float(daily.get("unrealized_pnl_usd", tot_val - real_val) or 0.0)
         wr = float(daily.get("win_rate_pct", 0.0) or 0.0)
         pf = float(daily.get("profit_factor", 0.0) or 0.0)
-        n_trd = int(daily.get("closed_trades", 0) or 0)
-        return f"{icon_title}: {pnl} (%{wr:.0f} WR · PF {pf:.2f} · {n_trd} İşl)"
+        n_closed = int(daily.get("closed_trades", 0) or 0)
+        n_open = int(m_data.get("open_count", 0) or 0)
+        return (
+            f"{icon_title}: Toplam {_fmt_signed_usd(tot_val)} "
+            f"(Kapanan: {_fmt_signed_usd(real_val)} [{n_closed} İşl · %{wr:.0f} WR · PF {pf:.2f}] | "
+            f"Açık: {_fmt_signed_usd(open_val)} [{n_open} Poz])"
+        )
 
     sniper_line = _m_line("SNIPER", "🎯 Keskin Nişancı")
     bal_line = _m_line("BALANCED", "⚖️ Dengeli")
@@ -91,19 +100,30 @@ def format_daily_3mode_push_text(
         or (arena_snapshot.get("ai_mode_recommendation") or {}).get("recommended_label_tr")
         or "🎯 Keskin Nişancı"
     )
-    readiness_short_tr = str(
-        arena_snapshot.get("overall_readiness_short_tr")
-        or "🟡 Doğrulama Sürüyor"
+    max_closed = int(
+        arena_snapshot.get("max_closed_trades")
+        or max(
+            (int(((modes.get(k) or {}).get("cumulative") or {}).get("closed_trades", 0) or 0) for k in modes),
+            default=0,
+        )
     )
-    lessons_today = int(arena_snapshot.get("unique_lessons_today", 0) or 0)
+    total_open = int(
+        arena_snapshot.get("total_open_positions")
+        or sum(int((modes.get(k) or {}).get("open_count", 0) or 0) for k in modes)
+    )
+    arena_lessons = int(
+        arena_snapshot.get("arena_lessons_today", arena_snapshot.get("unique_lessons_today", 0)) or 0
+    )
+    hourly_lessons = int(arena_snapshot.get("hourly_lessons_today", 0) or 0)
+    total_lessons = int(arena_snapshot.get("total_daily_lessons", arena_lessons + hourly_lessons) or 0)
 
     header = f"📊 Quantum Edge Günlük 3-Mod Karne ({day_str})"
     body_lines = [
         sniper_line,
         bal_line,
         act_line,
-        f"🏆 Lider: {best_mode_tr} | 🛡️ Borsa Durumu: {readiness_short_tr}",
-        f"🧬 Bugün AI Beyne Eklenen Yeni Ders: +{lessons_today}",
+        f"🏆 Lider: {best_mode_tr} | 🛡️ Doğrulama: {max_closed}/25 Kapanan ({total_open} Canlı Açık)",
+        f"🧬 Bugün AI Beyne Eklenen Ders: +{total_lessons} (Arena: +{arena_lessons} · Saatlik Kör Eğitim: +{hourly_lessons})",
     ]
     body_tr = "\n".join(body_lines)
     full_text = f"{header}\n{body_tr}"

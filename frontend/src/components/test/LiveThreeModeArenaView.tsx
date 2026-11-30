@@ -100,7 +100,7 @@ function fmtShortTrTime(iso: string | null | undefined): string {
 function closeReasonBadge(reason: string): { label: string; cls: string } {
   const r = String(reason || "").toUpperCase();
   if (r.includes("TAKE_PROFIT_2")) {
-    return { label: "TP2 Ana Hedef (+3.2R)", cls: "bg-long/15 border-long/50 text-long" };
+    return { label: "TP2 Ana Hedef (Mod Hedefi)", cls: "bg-long/15 border-long/50 text-long" };
   }
   if (r.includes("TRAILING")) {
     return { label: "TP1 + İz Süren Kâr Kilidi", cls: "bg-emerald-500/15 border-emerald-400/50 text-emerald-300" };
@@ -441,9 +441,18 @@ export function LiveThreeModeArenaView({
                   m.today.net_pnl_pct >= 0 ? "text-long/90" : "text-short/90"
                 }`}
               >
-                {m.today.net_pnl_pct >= 0 ? "+" : ""}
-                {m.today.net_pnl_pct.toFixed(2)}% · {m.today.closed_trades} Kapanan
+                Toplam {m.today.net_pnl_pct >= 0 ? "+" : ""}
+                {m.today.net_pnl_pct.toFixed(2)}%
               </span>
+              <div className="mt-1 space-y-0.5 text-[9.5px] leading-tight">
+                <div className={(m.today.realized_pnl_usd ?? 0) >= 0 ? "text-long/90" : "text-short/90"}>
+                  Kapanan: {fmtSignedUsd(m.today.realized_pnl_usd ?? 0)} [{m.today.closed_trades} İşl · %
+                  {m.today.win_rate_pct.toFixed(0)} WR · PF {m.today.profit_factor.toFixed(2)}]
+                </div>
+                <div className={(m.today.unrealized_pnl_usd ?? 0) >= 0 ? "text-[#38BDF8]" : "text-short/90"}>
+                  Açık: {fmtSignedUsd(m.today.unrealized_pnl_usd ?? 0)} [{m.open_count} Poz]
+                </div>
+              </div>
             </div>
 
             <div className="p-2 rounded-xl bg-[#070B11] border border-[#1B2536]">
@@ -723,9 +732,13 @@ export function LiveThreeModeArenaView({
             <strong className="text-emerald-300 truncate">{aiRec?.recommended_label_tr || "🎯 Keskin Nişancı"}</strong>
           </div>
           <div className="px-2.5 py-1.5 rounded-xl bg-[#070B12] border border-[#1B2638] flex items-center justify-between gap-2">
-            <span className="font-sans text-muted">🧬 Tekil Öğrenilen Ders:</span>
-            <strong className="text-[#38BDF8]">
-              +{arena?.unique_lessons_today ?? 0} Bugün ({arena?.unique_lessons_total ?? 0} Toplam)
+            <span className="font-sans text-muted">🧬 Bugün Eklenen Ders:</span>
+            <strong
+              className="text-[#38BDF8] truncate"
+              title={`Arena: +${arena?.arena_lessons_today ?? 0} · Saatlik Kör Eğitim: +${arena?.hourly_lessons_today ?? 0}`}
+            >
+              +{arena?.total_daily_lessons ?? arena?.unique_lessons_today ?? 0} (Arena +
+              {arena?.arena_lessons_today ?? 0} · Saatlik +{arena?.hourly_lessons_today ?? 0})
             </strong>
           </div>
           <div className="px-2.5 py-1.5 rounded-xl bg-[#070B12] border border-[#1B2638] flex items-center justify-between gap-2">

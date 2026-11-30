@@ -83,7 +83,7 @@ def _make_wave_candles(
 
 
 def test_ssot_v11_4_and_radar_ui_contracts() -> None:
-    assert ENGINE_VERSION == "v11.4"
+    assert ENGINE_VERSION.startswith("v11.")
     assert len(TOP_25_LIQUID_PRIORITY_PAIRS) == 25
     assert "PEPE/USDT" in TOP_25_LIQUID_PRIORITY_PAIRS
     assert "SOL/USDT" in TOP_25_LIQUID_PRIORITY_PAIRS
@@ -91,7 +91,7 @@ def test_ssot_v11_4_and_radar_ui_contracts() -> None:
     assert "SPX500" in TOP_25_LIQUID_PRIORITY_PAIRS
 
     fe_ver = (FRONTEND_DIR / "src" / "lib" / "version.ts").read_text(encoding="utf-8")
-    assert 'FALLBACK_ENGINE_VERSION = "v11.4"' in fe_ver
+    assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_ver
 
     arena_tsx = (FRONTEND_DIR / "src" / "components" / "test" / "LiveThreeModeArenaView.tsx").read_text(encoding="utf-8")
     assert "CANLI TARAYICI ÇALIŞIYOR" in arena_tsx
@@ -310,7 +310,7 @@ async def test_cold_meta_prob_unblocks_3_modes_live_radar_and_fast_24h_backfill(
             ignore_schedule_for_test=True,
         )
         assert bf_res["ok"] is True
-        assert bf_res["version"] == "v11.4"
+        assert bf_res["version"] == ENGINE_VERSION
         assert bf_res["zero_lookahead_verified"] is True
         assert bf_res["bars_replayed"] > 0
         assert bf_res["trades_by_mode"]["ACTIVE"] >= bf_res["trades_by_mode"]["SNIPER"]
@@ -325,7 +325,7 @@ async def test_cold_meta_prob_unblocks_3_modes_live_radar_and_fast_24h_backfill(
             assert r_api.status_code == 200
             body = r_api.json()
             assert body["ok"] is True
-            assert body["state"]["version"] == "v11.4"
+            assert body["state"]["version"] == ENGINE_VERSION
     finally:
         candle_vault._explicit_db_path = prev_vault_explicit
         candle_vault._initialized_path = None

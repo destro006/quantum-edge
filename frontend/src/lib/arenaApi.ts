@@ -240,6 +240,11 @@ export interface ArenaStateResponse {
   overall_readiness_banner_tr: string;
   unique_lessons_today: number;
   unique_lessons_total: number;
+  arena_lessons_today?: number;
+  hourly_lessons_today?: number;
+  total_daily_lessons?: number;
+  max_closed_trades?: number;
+  total_open_positions?: number;
   last_scan_ts?: number;
   scanned_open_pairs?: number;
   radar_candidates?: ArenaRadarCandidate[];

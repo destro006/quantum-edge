@@ -137,6 +137,13 @@ class ArenaModeSpec:
     max_open: int
     max_per_cluster: int
     risk_pct: float
+    early_be_trigger_r: float
+    early_be_lock_r: float
+    tp1_trigger_r: float
+    tp1_partial_pct: float
+    tp1_lock_r: float
+    tp2_rr: float
+    trail_atr_mult: float
     stagnation_bars: int
     allowed_timeframes: tuple[str, ...]
 
@@ -146,16 +153,23 @@ ARENA_MODE_SPECS: dict[ArenaModeId, ArenaModeSpec] = {
         mode_id="SNIPER",
         label_tr="🎯 Keskin Nişancı",
         short_tr="Keskin Nişancı",
-        subtitle_tr="Skor ≥78 · Meta ≥%62 · EV ≥+0.30R · Tam HTF+SFP+CVD",
+        subtitle_tr="Skor ≥78 · Meta ≥%62 · EV ≥+0.28R · +1.0R Kilit · TP2 +2.75R",
         min_score=78.0,
         min_meta_prob=0.62,
-        min_ev_r=0.30,
+        min_ev_r=0.28,
         require_full_smc_cvd=True,
         require_htf_orderflow=True,
         liquid_only=True,
         max_open=2,
         max_per_cluster=1,
         risk_pct=1.0,
+        early_be_trigger_r=1.00,
+        early_be_lock_r=0.15,
+        tp1_trigger_r=1.30,
+        tp1_partial_pct=0.35,
+        tp1_lock_r=0.20,
+        tp2_rr=2.75,
+        trail_atr_mult=2.5,
         stagnation_bars=20,
         allowed_timeframes=("15m", "30m", "1h", "4h"),
     ),
@@ -163,7 +177,7 @@ ARENA_MODE_SPECS: dict[ArenaModeId, ArenaModeSpec] = {
         mode_id="BALANCED",
         label_tr="⚖️ Dengeli",
         short_tr="Dengeli",
-        subtitle_tr="Skor ≥66 · Meta ≥%54 · EV ≥+0.18R · HTF+Orderflow",
+        subtitle_tr="Skor ≥66 · Meta ≥%54 · EV ≥+0.18R · +1.0R %35 Kâr Al · TP2 +2.20R",
         min_score=66.0,
         min_meta_prob=0.54,
         min_ev_r=0.18,
@@ -173,15 +187,22 @@ ARENA_MODE_SPECS: dict[ArenaModeId, ArenaModeSpec] = {
         max_open=3,
         max_per_cluster=1,
         risk_pct=1.0,
-        stagnation_bars=18,
+        early_be_trigger_r=1.00,
+        early_be_lock_r=0.20,
+        tp1_trigger_r=1.00,
+        tp1_partial_pct=0.35,
+        tp1_lock_r=0.20,
+        tp2_rr=2.20,
+        trail_atr_mult=2.2,
+        stagnation_bars=16,
         allowed_timeframes=("15m", "30m", "1h", "4h"),
     ),
     "ACTIVE": ArenaModeSpec(
         mode_id="ACTIVE",
         label_tr="⚡ Aktif",
         short_tr="Aktif",
-        subtitle_tr="Skor ≥56 · Meta ≥%48 · EV ≥+0.08R · 5dk/15dk İvme+Sweep",
-        min_score=56.0,
+        subtitle_tr="Skor ≥54 · Meta ≥%48 · EV ≥+0.08R · +0.85R %50 Kâr Al · TP2 +1.65R",
+        min_score=54.0,
         min_meta_prob=0.48,
         min_ev_r=0.08,
         require_full_smc_cvd=False,
@@ -190,7 +211,14 @@ ARENA_MODE_SPECS: dict[ArenaModeId, ArenaModeSpec] = {
         max_open=5,
         max_per_cluster=2,
         risk_pct=0.75,
-        stagnation_bars=12,
+        early_be_trigger_r=0.85,
+        early_be_lock_r=0.15,
+        tp1_trigger_r=0.85,
+        tp1_partial_pct=0.50,
+        tp1_lock_r=0.15,
+        tp2_rr=1.65,
+        trail_atr_mult=1.8,
+        stagnation_bars=10,
         allowed_timeframes=("5m", "10m", "15m", "30m", "1h", "4h"),
     ),
 }
@@ -703,15 +731,12 @@ class LiveThreeModeArenaEngine:
         eff_act = min(eff_bal - 1.0, ARENA_MODE_SPECS["ACTIVE"].min_score + act_bonus)
         return round(eff_act, 2)
 
-    def is_candidate_eligible_for_mode(
+    def _meets_raw_signal_criteria(
         self,
         mode_id: ArenaModeId,
         candidate: dict[str, Any],
     ) -> tuple[bool, str]:
-        """
-        Evaluates whether a closed-bar `Quant v11.3` signal candidate satisfies `mode_id`'s
-        ascending selectivity & portfolio correlation caps.
-        """
+        """Evaluates intrinsic signal quality (`score`, `meta_prob`, `ev_r`, `tf`, `SMC/CVD`) for `mode_id`."""
         from app.brain.meta_learner import brain_service
 
         m_spec = ARENA_MODE_SPECS[mode_id]
@@ -744,8 +769,6 @@ class LiveThreeModeArenaEngine:
                 and int(ml_cnt) >= 300
                 and getattr(brain_service.meta_filter, "ml_veto_enabled", False)
             )
-        # If test/caller passed an explicit `meta_prob` >= 0.48, honor max(explicit, calibrated_when_cold);
-        # if cold (`ml_cnt < 300` or `not meta_warm`), compute calibrated score prior so `< 48%` cold constant never locks out!
         meta_prob = compute_effective_arena_meta_prob(
             float(raw_mp_val) if raw_mp_val is not None else None,
             score,
@@ -756,7 +779,7 @@ class LiveThreeModeArenaEngine:
         raw_ev_in = candidate.get("ev_r", candidate.get("expected_value_r"))
         if raw_ev_in is not None and float(raw_ev_in) > 0.0:
             ev_r = float(raw_ev_in)
-        elif (int(ml_cnt) < 300 or not meta_warm) and score >= 55.0:
+        elif (int(ml_cnt) < 300 or not meta_warm) and score >= 54.0:
             ev_r = round(meta_prob * 1.80 - (1.0 - meta_prob) * 0.90 - 0.05, 3)
         else:
             ev_r = float(raw_ev_in or 0.0)
@@ -796,19 +819,77 @@ class LiveThreeModeArenaEngine:
         if m_spec.require_htf_orderflow and not (htf_aligned and (sfp_or_ob or cvd_ok)):
             return False, "REQUIRES_HTF_ORDERFLOW"
 
-        # Check open positions & correlation cluster caps in this mode
+        return True, "APPROVED"
+
+    def meets_superset_signal_criteria(
+        self,
+        mode_id: ArenaModeId,
+        candidate: dict[str, Any],
+    ) -> tuple[bool, str, bool]:
+        """
+        Enforces strict mathematical superset (`ACTIVE ⊇ BALANCED ⊇ SNIPER`):
+        - Any signal qualifying for `SNIPER` automatically qualifies for `BALANCED` and `ACTIVE`.
+        - Any signal qualifying for `BALANCED` automatically qualifies for `ACTIVE`.
+        Returns `(qualified, reason, inherited_from_higher_mode)`.
+        """
+        ok_sniper, r_sniper = self._meets_raw_signal_criteria("SNIPER", candidate)
+        if mode_id == "SNIPER":
+            return ok_sniper, r_sniper, False
+
+        if ok_sniper:
+            return True, "APPROVED_SUPERSET_SNIPER", True
+
+        ok_bal, r_bal = self._meets_raw_signal_criteria("BALANCED", candidate)
+        if mode_id == "BALANCED":
+            return ok_bal, r_bal, False
+
+        if ok_bal:
+            return True, "APPROVED_SUPERSET_BALANCED", True
+
+        ok_act, r_act = self._meets_raw_signal_criteria("ACTIVE", candidate)
+        return ok_act, r_act, False
+
+    def _has_portfolio_capacity_for_mode(
+        self,
+        mode_id: ArenaModeId,
+        sym: str,
+        *,
+        inherited_from_higher_mode: bool = False,
+    ) -> tuple[bool, str]:
+        m_spec = ARENA_MODE_SPECS[mode_id]
         mode_open = [p for p in self.open_positions.values() if p["mode_id"] == mode_id]
         if any(p["symbol"] == sym for p in mode_open):
             return False, "ALREADY_OPEN_ON_SYMBOL"
         if len(mode_open) >= m_spec.max_open:
             return False, "MAX_OPEN_REACHED"
 
-        cluster = get_correlation_cluster(sym)
-        same_cluster = sum(1 for p in mode_open if p.get("cluster") == cluster)
-        if same_cluster >= m_spec.max_per_cluster:
-            return False, "MAX_CLUSTER_REACHED"
+        if not inherited_from_higher_mode:
+            cluster = get_correlation_cluster(sym)
+            same_cluster = sum(1 for p in mode_open if p.get("cluster") == cluster)
+            if same_cluster >= m_spec.max_per_cluster:
+                return False, "MAX_CLUSTER_REACHED"
 
         return True, "APPROVED"
+
+    def is_candidate_eligible_for_mode(
+        self,
+        mode_id: ArenaModeId,
+        candidate: dict[str, Any],
+    ) -> tuple[bool, str]:
+        """
+        Evaluates whether a closed-bar `Quant v11.5` signal candidate satisfies `mode_id`'s
+        strict superset selectivity (`ACTIVE ⊇ BALANCED ⊇ SNIPER`) & portfolio capacity caps.
+        """
+        sym = str(candidate.get("symbol") or "").strip().upper()
+        ok_sig, reason_sig, inherited = self.meets_superset_signal_criteria(mode_id, candidate)
+        if not ok_sig:
+            return False, reason_sig
+        ok_cap, reason_cap = self._has_portfolio_capacity_for_mode(
+            mode_id, sym, inherited_from_higher_mode=inherited
+        )
+        if not ok_cap:
+            return False, reason_cap
+        return True, reason_sig
 
     async def evaluate_signal_across_modes(
         self,
@@ -956,14 +1037,14 @@ class LiveThreeModeArenaEngine:
             sl_px = sl_hint if (0.0 < sl_hint < unit_fill) else (unit_fill - eff_atr * 1.45)
             risk_dist = max(unit_fill - sl_px, unit_fill * 0.0012, spec.pip_size * 4.0)
             sl_px = unit_fill - risk_dist
-            tp1_px = tp1_hint if tp1_hint > unit_fill else (unit_fill + risk_dist * 1.45)
-            tp2_px = tp2_hint if tp2_hint > tp1_px else (unit_fill + risk_dist * 3.20)
+            tp1_px = unit_fill + risk_dist * m_spec.tp1_trigger_r
+            tp2_px = unit_fill + risk_dist * m_spec.tp2_rr
         else:
             sl_px = sl_hint if sl_hint > unit_fill else (unit_fill + eff_atr * 1.45)
             risk_dist = max(sl_px - unit_fill, unit_fill * 0.0012, spec.pip_size * 4.0)
             sl_px = unit_fill + risk_dist
-            tp1_px = tp1_hint if (0.0 < tp1_hint < unit_fill) else (unit_fill - risk_dist * 1.45)
-            tp2_px = tp2_hint if (0.0 < tp2_hint < tp1_px) else (unit_fill - risk_dist * 3.20)
+            tp1_px = unit_fill - risk_dist * m_spec.tp1_trigger_r
+            tp2_px = unit_fill - risk_dist * m_spec.tp2_rr
 
         # Stop-distance sizing capped by 5x max leverage so notional never exceeds 5x equity
         raw_qty = risk_budget_usd / max(risk_dist, 1e-9)
@@ -1019,10 +1100,18 @@ class LiveThreeModeArenaEngine:
             "entry_fee_usd": round(entry_fee_usd, 5),
             "realized_partial_pnl_usd": 0.0,
             "partial_exit_fee_usd": 0.0,
+            "banked_to_portfolio_usd": 0.0,
+            "banked_entry_fee_usd": 0.0,
+            "banked_fees_usd": 0.0,
+            "banked_slippage_usd": 0.0,
             "entry_slippage_usd": round(entry_slip_usd, 5),
             "funding_fee_usd": 0.0,
             "last_funding_bucket": int(now_ts // 28800),
+            "be_locked": False,
             "tp1_hit": False,
+            "v11_5_targets_synced": True,
+            "brain_lesson_ingested_early": False,
+            "early_ai_lesson_tr": "",
             "highest_favorable_px": mark_px,
             "mfe_r": 0.0,
             "mae_r": 0.0,
@@ -1053,6 +1142,101 @@ class LiveThreeModeArenaEngine:
             await conn.close()
         return pos
 
+    async def _ingest_unique_arena_lesson_unlocked(
+        self,
+        *,
+        pos: dict[str, Any],
+        spec: InstrumentSpec,
+        realized_pnl_usd: float,
+        realized_r: float,
+        mfe_r: float,
+        mae_r: float,
+        pathology_reason: str,
+        now_iso: str,
+    ) -> tuple[str, bool, str]:
+        """Deduplicated setup lesson ingestion (`0` 3x duplication across modes or TP1->Close)."""
+        from app.brain.meta_learner import brain_service
+
+        d = str(pos["direction"])
+        mode_id: ArenaModeId = pos["mode_id"]
+        init_risk = max(0.05, float(pos.get("initial_risk_usd", 1.0)))
+        l_hash = compute_arena_lesson_hash(
+            spec.symbol,
+            str(pos.get("timeframe") or "15m"),
+            int(pos.get("signal_bar_ts") or 0),
+            d,
+        )
+
+        if pos.get("brain_lesson_ingested_early"):
+            return l_hash, True, str(pos.get("early_ai_lesson_tr") or "")
+
+        conn = await self._connect()
+        is_new_unique_setup = False
+        try:
+            cur_h = await conn.execute(
+                "SELECT lesson_hash FROM arena_lesson_dedup WHERE lesson_hash = ?",
+                (l_hash,),
+            )
+            if await cur_h.fetchone() is None:
+                is_new_unique_setup = True
+                await conn.execute(
+                    """
+                    INSERT OR IGNORE INTO arena_lesson_dedup (lesson_hash, symbol, timeframe, signal_bar_ts, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (l_hash, spec.symbol, str(pos.get("timeframe") or "15m"), int(pos.get("signal_bar_ts") or 0), now_iso),
+                )
+                await conn.execute(
+                    f"""
+                    DELETE FROM arena_lesson_dedup
+                    WHERE lesson_hash NOT IN (
+                        SELECT lesson_hash FROM arena_lesson_dedup
+                        ORDER BY signal_bar_ts DESC
+                        LIMIT {MAX_ARENA_LESSON_DEDUP}
+                    )
+                    """
+                )
+                await conn.commit()
+        finally:
+            await conn.close()
+
+        ai_lesson_tr = ""
+        if is_new_unique_setup:
+            self.unique_lessons_total += 1
+            self.unique_lessons_today += 1
+            try:
+                trade_for_brain = {
+                    "id": f"arena-{l_hash[:14]}",
+                    "symbol": spec.symbol,
+                    "direction": d,
+                    "strategy_source": "AI_TRADER",
+                    "realized_pnl": round(realized_pnl_usd, 4),
+                    "margin_used": float(pos.get("margin_used_usd", 5.0)),
+                    "initial_risk_usd": init_risk,
+                    "leverage": 5.0,
+                    "mfe_r": round(mfe_r, 4),
+                    "mae_r": round(mae_r, 4),
+                    "entry_context": {
+                        **(pos.get("features") if isinstance(pos.get("features"), dict) else {}),
+                        "style": "SCALP" if pos.get("timeframe") in ("5m", "10m") else "INTRADAY",
+                        "regime": str(pos.get("regime") or "LOW_VOL"),
+                        "confluence_score": float(pos.get("score", 68.0)),
+                        "initial_risk_usd": init_risk,
+                    },
+                }
+                delta = await brain_service.ingest_closed_test_trade(
+                    trade=trade_for_brain,
+                    pathology=pathology_reason,
+                )
+                ai_lesson_tr = str(delta.get("ai_lesson_tr") or "")
+            except Exception as exc:
+                logger.warning("[Arena3Mode] Brain lesson ingest warning: %s", exc)
+                ai_lesson_tr = (
+                    f"🧬 Tekil kurulum ({spec.symbol} {realized_r:+.2f}R) kaydedildi · "
+                    f"Mod Öğrenici ({ARENA_MODE_SPECS[mode_id].short_tr}) güncellendi."
+                )
+        return l_hash, is_new_unique_setup, ai_lesson_tr
+
     async def process_live_tick(
         self,
         symbol: str,
@@ -1068,8 +1252,9 @@ class LiveThreeModeArenaEngine:
         ignore_schedule_for_test: bool = False,
     ) -> list[dict[str, Any]]:
         """
-        Evaluates all open Arena positions on `symbol` at tick speed (`SL`, `+1.45R TP1` `25%` partial +
-        `+0.25R` BE lock, `3.0x ATR` Chandelier runner, `TP2`, 8h funding, and mode stagnation scratch).
+        Evaluates all open Arena positions on `symbol` at tick speed with `v11.5` mode-specific
+        intraday profit locks (`+0.85R 50%` Active, `+1.00R 35%` Balanced, `+1.00R BE / +1.30R 35%` Sniper),
+        mode-specific `TP2` (`+1.65R / +2.20R / +2.75R`), Chandelier runner, and stagnation scratch.
         """
         await self.ensure_initialized()
         sym = symbol.strip().upper()
@@ -1082,13 +1267,16 @@ class LiveThreeModeArenaEngine:
             return []
 
         ts = float(now_ts if now_ts is not None else time.time())
+        day_tr_now = _day_key_tr(ts)
+        now_iso = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
         b_px, a_px, _ = compute_live_bid_ask(spec, mid, bid=bid, ask=ask, spread_pips=spread_pips)
 
         closed_batch: list[dict[str, Any]] = []
         dirty_open: list[dict[str, Any]] = []
+        portfolios_dirty = False
 
         async with self._lock:
-            await self._roll_day_if_needed_unlocked(_day_key_tr(ts))
+            await self._roll_day_if_needed_unlocked(day_tr_now)
             matching_ids = [pid for pid, p in self.open_positions.items() if p["symbol"] == sym]
 
             for pid in matching_ids:
@@ -1104,6 +1292,22 @@ class LiveThreeModeArenaEngine:
                 atr_ratio = float(pos.get("atr_ratio", 1.0) or 1.0)
                 m_spec = ARENA_MODE_SPECS[pos["mode_id"]]
 
+                # Live migration sync for pre-v11.5 open positions so +1.0R positions immediately lock profit
+                if not pos.get("v11_5_targets_synced"):
+                    pos["tp1"] = round(
+                        (entry_px + m_spec.tp1_trigger_r * risk_dist)
+                        if d == "BUY"
+                        else (entry_px - m_spec.tp1_trigger_r * risk_dist),
+                        max(spec.decimals, 2),
+                    )
+                    pos["tp2"] = round(
+                        (entry_px + m_spec.tp2_rr * risk_dist)
+                        if d == "BUY"
+                        else (entry_px - m_spec.tp2_rr * risk_dist),
+                        max(spec.decimals, 2),
+                    )
+                    pos["v11_5_targets_synced"] = True
+
                 # 8-Hour Perpetual Funding Settlement (`00:00, 08:00, 16:00 UTC`) on Crypto
                 if spec.asset_class == "CRYPTO":
                     cur_bucket = int(ts // 28800)
@@ -1111,7 +1315,6 @@ class LiveThreeModeArenaEngine:
                     if cur_bucket > prev_bucket:
                         intervals = cur_bucket - prev_bucket
                         notional_cur = rem_qty * ((b_px + a_px) * 0.5)
-                        # Longs pay positive funding; shorts pay when funding is negative
                         signed_rate = float(funding_rate_8h) if d == "BUY" else -float(funding_rate_8h)
                         fund_delta = notional_cur * signed_rate * intervals
                         pos["funding_fee_usd"] = round(float(pos.get("funding_fee_usd", 0.0)) + fund_delta, 6)
@@ -1141,20 +1344,20 @@ class LiveThreeModeArenaEngine:
                 else:
                     pos["highest_favorable_px"] = min(float(pos.get("highest_favorable_px", mark_px)), mark_px)
 
-                # 1. Check Instant Stop-Loss / Trailing Stop Hit
+                # 1. Check Instant Stop-Loss / Profit-Locked Stop / Trailing Stop Hit
                 cur_sl = float(pos["stop_loss"])
                 sl_triggered = (mark_px <= cur_sl) if d == "BUY" else (mark_px >= cur_sl)
                 if sl_triggered:
-                    reason = "TRAILING_STOP" if pos.get("tp1_hit") else "STOP_LOSS"
+                    reason = "TRAILING_STOP" if (pos.get("tp1_hit") or pos.get("be_locked")) else "STOP_LOSS"
                     closed_tr = await self._close_position_unlocked(
                         pos, spec, b_px, a_px, reason=reason, is_stop_market=True, now_ts=ts
                     )
                     closed_batch.append(closed_tr)
                     continue
 
-                # 2. Check Instant TP2 Full Runner Target Hit
+                # 2. Check Instant Mode-Specific TP2 Full Runner Target Hit (`+1.65R` Active, `+2.20R` Balanced, `+2.75R` Sniper)
                 tp2_px = float(pos["tp2"])
-                tp2_triggered = (mark_px >= tp2_px) if d == "BUY" else (mark_px <= tp2_px)
+                tp2_triggered = (excursion_r >= m_spec.tp2_rr) or ((mark_px >= tp2_px) if d == "BUY" else (mark_px <= tp2_px))
                 if tp2_triggered:
                     closed_tr = await self._close_position_unlocked(
                         pos, spec, b_px, a_px, reason="TAKE_PROFIT_2", is_stop_market=False, now_ts=ts
@@ -1162,18 +1365,37 @@ class LiveThreeModeArenaEngine:
                     closed_batch.append(closed_tr)
                     continue
 
-                # 3. Check Instant +1.45R TP1 (`25%` Partial Close + `SL -> Entry + 0.25R` Lock)
+                # 3. Check Early Risk-Free Profit Lock (`+1.00R` -> `Entry + 0.15R` on Sniper before `+1.30R` TP1!)
+                if (not pos.get("be_locked")) and excursion_r >= m_spec.early_be_trigger_r:
+                    early_lock_px = (
+                        (entry_px + m_spec.early_be_lock_r * risk_dist)
+                        if d == "BUY"
+                        else (entry_px - m_spec.early_be_lock_r * risk_dist)
+                    )
+                    pos["stop_loss"] = round(
+                        max(float(pos["stop_loss"]), early_lock_px)
+                        if d == "BUY"
+                        else min(float(pos["stop_loss"]), early_lock_px),
+                        max(spec.decimals, 2),
+                    )
+                    pos["be_locked"] = True
+
+                # 4. Check Mode-Specific TP1 Partial Profit Bank + SL Lock + Immediate AI Lesson Ingestion
                 tp1_px = float(pos["tp1"])
                 tp1_triggered = (not pos.get("tp1_hit")) and (
-                    excursion_r >= 1.45 or ((mark_px >= tp1_px) if d == "BUY" else (mark_px <= tp1_px))
+                    excursion_r >= m_spec.tp1_trigger_r or ((mark_px >= tp1_px) if d == "BUY" else (mark_px <= tp1_px))
                 )
                 if tp1_triggered:
-                    part_qty = rem_qty * 0.25
+                    part_pct = float(m_spec.tp1_partial_pct)
+                    part_qty = rem_qty * part_pct
                     exit_act: Literal["BUY", "SELL"] = "SELL" if d == "BUY" else "BUY"
                     part_fill, part_fee, part_slip = compute_broker_fill_and_fee(
                         spec, exit_act, b_px, a_px, part_qty, atr_ratio=atr_ratio, is_stop_market=False
                     )
                     part_gross = ((part_fill - entry_px) if d == "BUY" else (entry_px - part_fill)) * part_qty
+                    entry_fee_share = float(pos.get("entry_fee_usd", 0.0) or 0.0) * part_pct
+                    part_net_banked = part_gross - part_fee - entry_fee_share
+
                     pos["realized_partial_pnl_usd"] = round(
                         float(pos.get("realized_partial_pnl_usd", 0.0)) + (part_gross - part_fee), 6
                     )
@@ -1183,34 +1405,83 @@ class LiveThreeModeArenaEngine:
                     pos["entry_slippage_usd"] = round(
                         float(pos.get("entry_slippage_usd", 0.0)) + part_slip, 6
                     )
+                    pos["banked_to_portfolio_usd"] = round(
+                        float(pos.get("banked_to_portfolio_usd", 0.0)) + part_net_banked, 6
+                    )
+                    pos["banked_entry_fee_usd"] = round(
+                        float(pos.get("banked_entry_fee_usd", 0.0)) + entry_fee_share, 6
+                    )
+                    pos["banked_fees_usd"] = round(
+                        float(pos.get("banked_fees_usd", 0.0)) + part_fee + entry_fee_share, 6
+                    )
+                    pos["banked_slippage_usd"] = round(
+                        float(pos.get("banked_slippage_usd", 0.0)) + part_slip, 6
+                    )
+
+                    # Immediately credit realized partial P&L into mode portfolio (`Kapanan` / `realized_pnl_usd`)
+                    port = self.portfolios[pos["mode_id"]]
+                    port["realized_equity_usd"] = round(float(port["realized_equity_usd"]) + part_net_banked, 4)
+                    port["today_net_pnl_usd"] = round(float(port["today_net_pnl_usd"]) + part_net_banked, 4)
+                    port["total_fees_usd"] = round(float(port["total_fees_usd"]) + part_fee + entry_fee_share, 4)
+                    port["today_fees_usd"] = round(float(port["today_fees_usd"]) + part_fee + entry_fee_share, 4)
+                    port["total_slippage_usd"] = round(float(port["total_slippage_usd"]) + part_slip, 4)
+                    port["today_slippage_usd"] = round(float(port["today_slippage_usd"]) + part_slip, 4)
+                    d_map_p = dict(port.get("daily_pnl_map") or {})
+                    d_map_p[day_tr_now] = round(float(port["today_net_pnl_usd"]), 4)
+                    port["daily_pnl_map"] = d_map_p
+                    portfolios_dirty = True
+
                     pos["remaining_qty"] = max(1e-9, rem_qty - part_qty)
                     rem_qty = float(pos["remaining_qty"])
                     pos["tp1_hit"] = True
-                    # Lock stop at Entry + 0.25R so runner is guaranteed fee-positive!
-                    be_lock = (entry_px + 0.25 * risk_dist) if d == "BUY" else (entry_px - 0.25 * risk_dist)
+                    pos["be_locked"] = True
+
+                    tp1_lock_px = (
+                        (entry_px + m_spec.tp1_lock_r * risk_dist)
+                        if d == "BUY"
+                        else (entry_px - m_spec.tp1_lock_r * risk_dist)
+                    )
                     pos["stop_loss"] = round(
-                        max(cur_sl, be_lock) if d == "BUY" else min(cur_sl, be_lock),
+                        max(float(pos["stop_loss"]), tp1_lock_px)
+                        if d == "BUY"
+                        else min(float(pos["stop_loss"]), tp1_lock_px),
                         max(spec.decimals, 2),
                     )
 
-                # 4. Chandelier 3.0x ATR Runner Ratchet after TP1
+                    # Immediately ingest deduplicated setup lesson at TP1 profit-lock milestone
+                    _, ingested_tp1, lesson_tp1_tr = await self._ingest_unique_arena_lesson_unlocked(
+                        pos=pos,
+                        spec=spec,
+                        realized_pnl_usd=max(0.01, part_net_banked),
+                        realized_r=max(0.5, m_spec.tp1_trigger_r),
+                        mfe_r=float(pos.get("mfe_r", m_spec.tp1_trigger_r)),
+                        mae_r=float(pos.get("mae_r", 0.0)),
+                        pathology_reason="TAKE_PROFIT_1_LOCK",
+                        now_iso=now_iso,
+                    )
+                    if ingested_tp1:
+                        pos["brain_lesson_ingested_early"] = True
+                        pos["early_ai_lesson_tr"] = lesson_tp1_tr
+
+                # 5. Mode-Specific Chandelier ATR Runner Ratchet after TP1 (`1.8x` Active, `2.2x` Balanced, `2.5x` Sniper)
                 if pos.get("tp1_hit"):
                     fav_px = float(pos["highest_favorable_px"])
                     if d == "BUY":
-                        cand_trail = fav_px - 3.0 * eff_atr
+                        cand_trail = fav_px - m_spec.trail_atr_mult * eff_atr
                         if cand_trail > float(pos["stop_loss"]):
                             pos["stop_loss"] = round(cand_trail, max(spec.decimals, 2))
                     else:
-                        cand_trail = fav_px + 3.0 * eff_atr
+                        cand_trail = fav_px + m_spec.trail_atr_mult * eff_atr
                         if cand_trail < float(pos["stop_loss"]):
                             pos["stop_loss"] = round(cand_trail, max(spec.decimals, 2))
 
-                # 5. Mode-Specific Stagnation Scratch Exit
+                # 6. Mode-Specific Stagnation Scratch Exit (`10` Active, `16` Balanced, `20` Sniper if `< +0.15R`)
                 if (
                     not pos.get("tp1_hit")
+                    and not pos.get("be_locked")
                     and int(pos.get("bars_held", 0)) >= m_spec.stagnation_bars
-                    and float(pos.get("mfe_r", 0.0)) < 0.45
-                    and -0.35 <= excursion_r <= 0.12
+                    and float(pos.get("mfe_r", 0.0)) < m_spec.tp1_trigger_r
+                    and -0.45 <= excursion_r < 0.15
                 ):
                     closed_tr = await self._close_position_unlocked(
                         pos, spec, b_px, a_px, reason="STAGNATION_EXIT", is_stop_market=False, now_ts=ts
@@ -1218,22 +1489,20 @@ class LiveThreeModeArenaEngine:
                     closed_batch.append(closed_tr)
                     continue
 
-                # Refresh live unrealized P&L (including partial banked P&L, entry fee, and funding)
+                # 7. Refresh Remaining Unbanked Floating P&L (`Toplam = Kapanan + Açık` with zero double-counting)
                 rem_gross = ((mark_px - entry_px) if d == "BUY" else (entry_px - mark_px)) * rem_qty
-                est_exit_fee = rem_qty * mark_px * (0.00050 if spec.asset_class == "CRYPTO" else 0.00004)
-                net_unrl = (
-                    float(pos.get("realized_partial_pnl_usd", 0.0))
-                    + rem_gross
-                    - float(pos.get("entry_fee_usd", 0.0))
-                    - est_exit_fee
-                    - float(pos.get("funding_fee_usd", 0.0))
+                rem_entry_fee = max(
+                    0.0, float(pos.get("entry_fee_usd", 0.0)) - float(pos.get("banked_entry_fee_usd", 0.0))
                 )
+                est_exit_fee = rem_qty * mark_px * (0.00050 if spec.asset_class == "CRYPTO" else 0.00004)
+                rem_unrl = rem_gross - rem_entry_fee - est_exit_fee - float(pos.get("funding_fee_usd", 0.0))
                 init_risk = max(0.05, float(pos.get("initial_risk_usd", 1.0)))
-                pos["unrealized_pnl_usd"] = round(net_unrl, 3)
-                pos["unrealized_r"] = round(net_unrl / init_risk, 3)
+                total_live_r = (rem_unrl + float(pos.get("banked_to_portfolio_usd", 0.0))) / init_risk
+                pos["unrealized_pnl_usd"] = round(rem_unrl, 3)
+                pos["unrealized_r"] = round(total_live_r, 3)
                 dirty_open.append(pos)
 
-            if dirty_open:
+            if dirty_open or portfolios_dirty:
                 conn = await self._connect()
                 try:
                     for dp in dirty_open:
@@ -1241,6 +1510,8 @@ class LiveThreeModeArenaEngine:
                             "UPDATE arena_open_positions SET payload_json = ? WHERE id = ?",
                             (json.dumps(dp, ensure_ascii=False), dp["id"]),
                         )
+                    if portfolios_dirty:
+                        await self._persist_portfolios_unlocked(conn=conn)
                     await conn.commit()
                 finally:
                     await conn.close()
@@ -1295,16 +1566,23 @@ class LiveThreeModeArenaEngine:
         day_tr = _day_key_tr(now_ts)
         now_iso = datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()
 
-        # 1. Update Mode Portfolio Accounting (Daily + Cumulative)
+        # 1. Update Mode Portfolio Accounting (Daily + Cumulative — subtracting any already-banked TP1 partial!)
+        banked_pnl = float(pos.get("banked_to_portfolio_usd", 0.0) or 0.0)
+        banked_fees = float(pos.get("banked_fees_usd", 0.0) or 0.0)
+        banked_slip = float(pos.get("banked_slippage_usd", 0.0) or 0.0)
+        unbanked_pnl_delta = net_pnl_usd - banked_pnl
+        unbanked_fee_delta = max(0.0, total_fees_usd - banked_fees)
+        unbanked_slip_delta = max(0.0, total_slip_usd - banked_slip)
+
         port = self.portfolios[mode_id]
         port["closed_trades"] = int(port["closed_trades"]) + 1
         port["today_closed_trades"] = int(port["today_closed_trades"]) + 1
-        port["realized_equity_usd"] = round(float(port["realized_equity_usd"]) + net_pnl_usd, 4)
-        port["today_net_pnl_usd"] = round(float(port["today_net_pnl_usd"]) + net_pnl_usd, 4)
-        port["total_fees_usd"] = round(float(port["total_fees_usd"]) + total_fees_usd, 4)
-        port["today_fees_usd"] = round(float(port["today_fees_usd"]) + total_fees_usd, 4)
-        port["total_slippage_usd"] = round(float(port["total_slippage_usd"]) + total_slip_usd, 4)
-        port["today_slippage_usd"] = round(float(port["today_slippage_usd"]) + total_slip_usd, 4)
+        port["realized_equity_usd"] = round(float(port["realized_equity_usd"]) + unbanked_pnl_delta, 4)
+        port["today_net_pnl_usd"] = round(float(port["today_net_pnl_usd"]) + unbanked_pnl_delta, 4)
+        port["total_fees_usd"] = round(float(port["total_fees_usd"]) + unbanked_fee_delta, 4)
+        port["today_fees_usd"] = round(float(port["today_fees_usd"]) + unbanked_fee_delta, 4)
+        port["total_slippage_usd"] = round(float(port["total_slippage_usd"]) + unbanked_slip_delta, 4)
+        port["today_slippage_usd"] = round(float(port["today_slippage_usd"]) + unbanked_slip_delta, 4)
         port["total_funding_usd"] = round(float(port.get("total_funding_usd", 0.0)) + funding_fee, 4)
 
         if net_pnl_usd > 0.0:
@@ -1356,78 +1634,19 @@ class LiveThreeModeArenaEngine:
         prev_slip = real_cost_model.live_slippage_pct.get(spec.symbol, slip_ratio)
         real_cost_model.live_slippage_pct[spec.symbol] = round(0.8 * prev_slip + 0.2 * slip_ratio, 6)
 
-        # 3. Deduplicated Setup Feature Ingestion into Brain `v11.3` (`Zero 3x Duplication`!)
-        l_hash = compute_arena_lesson_hash(
-            spec.symbol,
-            str(pos.get("timeframe") or "15m"),
-            int(pos.get("signal_bar_ts") or 0),
-            d,
+        # 3. Deduplicated Setup Feature Ingestion into Brain `v11.5` (`Zero 3x Duplication`!)
+        l_hash, is_new_unique_setup, early_or_new_lesson_tr = await self._ingest_unique_arena_lesson_unlocked(
+            pos=pos,
+            spec=spec,
+            realized_pnl_usd=net_pnl_usd,
+            realized_r=realized_r,
+            mfe_r=mfe_r,
+            mae_r=mae_r,
+            pathology_reason=reason,
+            now_iso=now_iso,
         )
-        conn = await self._connect()
-        is_new_unique_setup = False
-        try:
-            cur_h = await conn.execute(
-                "SELECT lesson_hash FROM arena_lesson_dedup WHERE lesson_hash = ?",
-                (l_hash,),
-            )
-            if await cur_h.fetchone() is None:
-                is_new_unique_setup = True
-                await conn.execute(
-                    """
-                    INSERT OR IGNORE INTO arena_lesson_dedup (lesson_hash, symbol, timeframe, signal_bar_ts, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (l_hash, spec.symbol, str(pos.get("timeframe") or "15m"), int(pos.get("signal_bar_ts") or 0), now_iso),
-                )
-                await conn.execute(
-                    f"""
-                    DELETE FROM arena_lesson_dedup
-                    WHERE lesson_hash NOT IN (
-                        SELECT lesson_hash FROM arena_lesson_dedup
-                        ORDER BY signal_bar_ts DESC
-                        LIMIT {MAX_ARENA_LESSON_DEDUP}
-                    )
-                    """
-                )
-                await conn.commit()
-        finally:
-            await conn.close()
-
-        ai_lesson_tr = ""
-        if is_new_unique_setup:
-            self.unique_lessons_total += 1
-            self.unique_lessons_today += 1
-            try:
-                trade_for_brain = {
-                    "id": f"arena-{l_hash[:14]}",
-                    "symbol": spec.symbol,
-                    "direction": d,
-                    "strategy_source": "AI_TRADER",
-                    "realized_pnl": round(net_pnl_usd, 4),
-                    "margin_used": float(pos.get("margin_used_usd", 5.0)),
-                    "initial_risk_usd": init_risk,
-                    "leverage": 5.0,
-                    "mfe_r": round(mfe_r, 4),
-                    "mae_r": round(mae_r, 4),
-                    "entry_context": {
-                        **(pos.get("features") if isinstance(pos.get("features"), dict) else {}),
-                        "style": "SCALP" if pos.get("timeframe") in ("5m", "10m") else "INTRADAY",
-                        "regime": str(pos.get("regime") or "LOW_VOL"),
-                        "confluence_score": float(pos.get("score", 68.0)),
-                        "initial_risk_usd": init_risk,
-                    },
-                }
-                delta = await brain_service.ingest_closed_test_trade(
-                    trade=trade_for_brain,
-                    pathology=reason,
-                )
-                ai_lesson_tr = str(delta.get("ai_lesson_tr") or "")
-            except Exception as exc:
-                logger.warning("[Arena3Mode] Brain lesson ingest warning: %s", exc)
-                ai_lesson_tr = (
-                    f"🧬 Tekil kurulum ({spec.symbol} {realized_r:+.2f}R) kaydedildi · "
-                    f"Mod Öğrenici ({ARENA_MODE_SPECS[mode_id].short_tr}) güncellendi."
-                )
+        if early_or_new_lesson_tr:
+            ai_lesson_tr = early_or_new_lesson_tr
         else:
             ai_lesson_tr = (
                 f"🔁 Tekil kurulum zaten Beyne işlendi (0 kopya şişmesi) · "
@@ -1808,11 +2027,22 @@ class LiveThreeModeArenaEngine:
                 f"(AI Önerisi: {ai_rec['recommended_label_tr']})"
             )
 
+        from app.backtest.hourly_auto_trainer import hourly_auto_trainer
+
         sig = brain_service.get_brain_generation_signature()
         gen_num = int(sig.get("brain_generation", 1) or 1)
         hyd = get_hydration_telemetry()
         sec_since_scan = int(max(0.0, now_ts - self.last_scan_ts)) if self.last_scan_ts > 0 else -1
         sec_next_5m = int(300 - (int(now_ts) % 300))
+
+        arena_lessons_today = int(self.unique_lessons_today)
+        hourly_lessons_today = int(hourly_auto_trainer.get_today_lessons_cached(today_tr))
+        total_daily_lessons = arena_lessons_today + hourly_lessons_today
+        max_closed_trades = max(
+            (int(modes_map[m]["cumulative"]["closed_trades"]) for m in ARENA_MODE_ORDER),
+            default=0,
+        )
+        total_open_positions = len(self.open_positions)
 
         snap = {
             "ok": True,
@@ -1828,8 +2058,13 @@ class LiveThreeModeArenaEngine:
             "overall_readiness_status": overall_status,
             "overall_readiness_short_tr": overall_short_tr,
             "overall_readiness_banner_tr": overall_banner_tr,
-            "unique_lessons_today": self.unique_lessons_today,
+            "unique_lessons_today": total_daily_lessons,
+            "arena_lessons_today": arena_lessons_today,
+            "hourly_lessons_today": hourly_lessons_today,
+            "total_daily_lessons": total_daily_lessons,
             "unique_lessons_total": self.unique_lessons_total,
+            "max_closed_trades": max_closed_trades,
+            "total_open_positions": total_open_positions,
             "ai_mode_recommendation": ai_rec,
             "last_scan_ts": self.last_scan_ts,
             "scanned_open_pairs": self.scanned_open_pairs,
@@ -2076,10 +2311,12 @@ class LiveThreeModeArenaEngine:
             pair_had_bars = False
             best_pair_radar: Optional[dict[str, Any]] = None
 
+            # Scan higher-conviction `15m` & `1h` closed bars FIRST across all 3 modes before fast `5m/10m` scalps!
             for tf_scan, st_name, stale_sec in (
-                ("5m", "SCALP", 330.0),
                 ("15m", "INTRADAY", 960.0),
                 ("1h", "SWING", 3900.0),
+                ("5m", "SCALP", 330.0),
+                ("10m", "SCALP", 630.0),
             ):
                 raw_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf_scan, 180)
                 if len(raw_bars) < 28 and sym in INSTRUMENTS:
@@ -2327,7 +2564,7 @@ class LiveThreeModeArenaEngine:
                     if b_ts >= window_start_ts:
                         timeline.append((b_ts, sym, tf, idx))
 
-            timeline.sort(key=lambda x: (x[0], 0 if x[2] == "5m" else 1, x[1]))
+            timeline.sort(key=lambda x: (x[0], 0 if x[2] == "15m" else 1, x[1]))
             eff_ignore_sched = True if candles_override is not None else ignore_schedule_for_test
 
             bars_replayed = 0
@@ -2340,7 +2577,7 @@ class LiveThreeModeArenaEngine:
                 last_close_by_sym[sym] = (close_px, b_ts)
                 bars_replayed += 1
 
-                # 1. Trigger-accurate intra-bar SL / TP1 / TP2 / Funding / Stagnation check on open positions
+                # 1. Trigger-accurate intra-bar SL / Early BE / TP1 / TP2 / Funding / Stagnation check on open positions
                 open_for_sym = [p for p in self.open_positions.values() if p["symbol"] == sym]
                 if open_for_sym:
                     needs_tick = False
@@ -2348,15 +2585,17 @@ class LiveThreeModeArenaEngine:
                         sl_v = float(p_o["stop_loss"])
                         tp1_v = float(p_o["tp1"])
                         tp2_v = float(p_o["tp2"])
+                        e_px = float(p_o["entry_price"])
+                        r_d = max(float(p_o.get("risk_dist_px", 1e-6)), 1e-6)
                         if p_o["direction"] == "BUY":
-                            if bar_lo <= sl_v * 1.001 or bar_hi >= tp1_v * 0.999 or bar_hi >= tp2_v * 0.999:
+                            if bar_lo <= sl_v * 1.001 or bar_hi >= (e_px + 0.84 * r_d) or bar_hi >= tp1_v * 0.999 or bar_hi >= tp2_v * 0.999:
                                 needs_tick = True
                         else:
-                            if bar_hi >= sl_v * 0.999 or bar_lo <= tp1_v * 1.001 or bar_lo <= tp2_v * 1.001:
+                            if bar_hi >= sl_v * 0.999 or bar_lo <= (e_px - 0.84 * r_d) or bar_lo <= tp1_v * 1.001 or bar_lo <= tp2_v * 1.001:
                                 needs_tick = True
                         if int(b_ts // 28800) > int(p_o.get("last_funding_bucket", 0)):
                             needs_tick = True
-                        if (b_ts - float(p_o["opened_ts"])) >= 12 * 300:
+                        if (b_ts - float(p_o["opened_ts"])) >= 10 * 300:
                             needs_tick = True
                     if needs_tick:
                         for probe_px in (bar_lo, bar_hi, close_px):
@@ -2386,7 +2625,7 @@ class LiveThreeModeArenaEngine:
                 if d_sig not in ("BUY", "SELL"):
                     continue
                 raw_score = float(prim.get("base_score", 60.0) or 60.0)
-                if raw_score < 56.0:
+                if raw_score < 54.0:
                     continue
 
                 d_int = 1 if d_sig == "BUY" else -1
