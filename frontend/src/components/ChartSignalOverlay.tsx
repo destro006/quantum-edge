@@ -94,12 +94,14 @@ export function ExpertMarketCommentaryStrip({
   countdownText,
   viewMode,
   onChangeViewMode,
+  syncingLive = false,
 }: {
   commentary?: ExpertMarketCommentary | null;
   formingPreview?: FormingCandidatePreview | null;
   countdownText?: string;
   viewMode: OverlaySignalViewMode;
   onChangeViewMode: (next: OverlaySignalViewMode) => void;
+  syncingLive?: boolean;
 }) {
   const verdict = commentary?.verdict ?? (formingPreview ? "PUSUDA_BEKLE" : "PUSUDA_BEKLE");
   const isBuy = verdict === "ONAYLI_AL";
@@ -124,7 +126,7 @@ export function ExpertMarketCommentaryStrip({
     <div
       data-chart-ui="true"
       data-testid="expert-market-commentary-strip"
-      className={`px-2.5 py-1 border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[11px] shrink-0 ${
+      className={`px-2.5 py-1.5 border-b flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 text-[11px] shrink-0 relative z-20 ${
         isBuy
           ? "bg-[#061A14]/95 border-[#00E699]/40"
           : isSell
@@ -132,9 +134,10 @@ export function ExpertMarketCommentaryStrip({
             : "bg-[#090E17]/95 border-[#1E293B]"
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* Row A (< 768px full-width single-line truncated; >= 768px left flex-1): Zero overlap with filter pills */}
+      <div className="flex items-center gap-2 min-w-0 w-full md:flex-1">
         <span
-          className={`px-2 py-0.5 rounded-md font-mono text-[10.5px] font-extrabold whitespace-nowrap shrink-0 border ${
+          className={`px-2 py-0.5 rounded-md font-mono text-[10.5px] font-extrabold truncate max-w-[64%] sm:max-w-none sm:whitespace-nowrap shrink-0 border ${
             isBuy
               ? "bg-[#00E699] text-[#04130D] border-[#00F5A0] shadow-[0_0_10px_rgba(0,230,153,0.35)]"
               : isSell
@@ -144,39 +147,57 @@ export function ExpertMarketCommentaryStrip({
         >
           {badgeText}
         </span>
-        <span className="text-[11px] text-ink/95 leading-snug line-clamp-2 sm:line-clamp-1 min-w-0">
+        <span className="text-[11px] text-ink/95 leading-snug truncate min-w-0 flex-1">
           <strong className="text-gold font-semibold mr-1">Uzman Okuması:</strong>
           {reasonText}
         </span>
       </div>
 
-      {/* 1-Tap Signal Visibility Mode Toggle */}
-      <div
-        data-testid="chart-signal-overlay-mode-toggle"
-        className="inline-flex items-center rounded-lg bg-[#06090F] border border-[#1E293B] p-0.5 text-[10px] font-semibold shrink-0"
-      >
-        <button
-          type="button"
-          onClick={() => onChangeViewMode("LIVE_ONLY")}
-          className={`px-2 py-0.5 rounded-md whitespace-nowrap transition-colors ${
-            viewMode === "LIVE_ONLY"
-              ? "bg-[#132238] text-[#00F5A0] border border-[#00F5A0]/45"
-              : "text-muted hover:text-ink"
+      {/* Row B (< 768px clean non-overlapping second row; >= 768px right-aligned): Compact Sync Indicator + Mode Toggle */}
+      <div className="flex items-center justify-between md:justify-end gap-1.5 w-full md:w-auto shrink-0">
+        <span
+          data-testid="chart-inline-sync-indicator"
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-mono text-[10px] whitespace-nowrap shrink-0 ${
+            syncingLive
+              ? "bg-amber-500/15 border-amber-400/45 text-amber-200"
+              : "bg-emerald-500/10 border-emerald-400/35 text-emerald-300"
           }`}
         >
-          🎯 Sadece Canlı Kutu
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeViewMode("ALL_SIGNALS")}
-          className={`px-2 py-0.5 rounded-md whitespace-nowrap transition-colors ${
-            viewMode === "ALL_SIGNALS"
-              ? "bg-[#132238] text-[#38BDF8] border border-[#38BDF8]/45"
-              : "text-muted hover:text-ink"
-          }`}
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              syncingLive ? "bg-amber-400 animate-pulse" : "bg-emerald-400"
+            }`}
+          />
+          <span>{syncingLive ? "Senkronize..." : "Canlı"}</span>
+        </span>
+
+        <div
+          data-testid="chart-signal-overlay-mode-toggle"
+          className="inline-flex items-center rounded-lg bg-[#06090F] border border-[#1E293B] p-0.5 text-[10px] font-semibold shrink-0 ml-auto md:ml-0"
         >
-          👁️ Tüm Sinyaller
-        </button>
+          <button
+            type="button"
+            onClick={() => onChangeViewMode("LIVE_ONLY")}
+            className={`px-2 py-0.5 rounded-md whitespace-nowrap transition-colors ${
+              viewMode === "LIVE_ONLY"
+                ? "bg-[#132238] text-[#00F5A0] border border-[#00F5A0]/45"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            🎯 Sadece Canlı Kutu
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeViewMode("ALL_SIGNALS")}
+            className={`px-2 py-0.5 rounded-md whitespace-nowrap transition-colors ${
+              viewMode === "ALL_SIGNALS"
+                ? "bg-[#132238] text-[#38BDF8] border border-[#38BDF8]/45"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            👁️ Tüm Sinyaller
+          </button>
+        </div>
       </div>
     </div>
   );

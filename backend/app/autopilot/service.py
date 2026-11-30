@@ -168,53 +168,85 @@ class AIAutopilotController:
             "TEST": {"quant_regime": "TREND_EXPANSION", "quant_regime_tr": "Trend Kırılım", "hurst_proxy": 0.54, "kaufman_er": 0.36, "meta_prob_pct": 56.0, "ev_r": 0.24, "kelly_mult": 1.0},
         }
         self._db_initialized_path: Path | None = None
+        self._tmp_fallback_path: Path | None = None
         self._lock = asyncio.Lock()
 
     def _brain_db_path(self) -> Path:
+        if self._tmp_fallback_path is not None:
+            return self._tmp_fallback_path
         p = Path(settings.brain_db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
     async def _ensure_table(self) -> None:
+        from app.brain.disk_guard import apply_volume_safe_pragmas_async, rescue_data_volume_via_tmp
+        from app.core.volume_guard import resolve_tmp_fallback_db_path
+
         db_path = self._brain_db_path()
         if self._db_initialized_path == db_path and db_path.exists():
             return
-        conn = await aiosqlite.connect(str(db_path), timeout=15.0)
         try:
-            await conn.execute("PRAGMA busy_timeout=15000;")
-            await conn.execute("PRAGMA journal_mode=WAL;")
-            await conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS ai_autopilot_configs (
-                    scope TEXT PRIMARY KEY,
-                    payload_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
-            )
-            cur = await conn.execute("PRAGMA table_info(ai_autopilot_configs)")
-            cols = {str(r[1]) for r in await cur.fetchall()}
-            if "updated_at" not in cols:
+            conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+            try:
+                await apply_volume_safe_pragmas_async(conn, db_path, is_tmp=bool(self._tmp_fallback_path))
                 await conn.execute(
-                    "ALTER TABLE ai_autopilot_configs ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_autopilot_configs (
+                        scope TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
                 )
-            await conn.commit()
-            self._db_initialized_path = db_path
-        finally:
-            await conn.close()
+                cur = await conn.execute("PRAGMA table_info(ai_autopilot_configs)")
+                cols = {str(r[1]) for r in await cur.fetchall()}
+                if "updated_at" not in cols:
+                    await conn.execute(
+                        "ALTER TABLE ai_autopilot_configs ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"
+                    )
+                await conn.commit()
+                self._db_initialized_path = db_path
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.warning("[Autopilot] DB table init failed on %s (%s); switching to /tmp fallback", db_path, exc)
+            await asyncio.to_thread(rescue_data_volume_via_tmp, db_path.parent, brain_db_path=db_path)
+            self._tmp_fallback_path = resolve_tmp_fallback_db_path("qe_autopilot_fallback.db")
+            self._db_initialized_path = None
+            conn2 = await aiosqlite.connect(str(self._tmp_fallback_path), timeout=15.0)
+            try:
+                await apply_volume_safe_pragmas_async(conn2, self._tmp_fallback_path, is_tmp=True)
+                await conn2.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_autopilot_configs (
+                        scope TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                await conn2.commit()
+                self._db_initialized_path = self._tmp_fallback_path
+            finally:
+                await conn2.close()
 
     async def get_config(self, scope: AutopilotScope) -> AIAutopilotConfig:
         sc: AutopilotScope = scope if scope in ("PRO", "PERSONAL", "TEST") else "TEST"
         if sc in self._configs:
             return self._configs[sc].model_copy(deep=True)
-        await self._ensure_table()
-        conn = await aiosqlite.connect(str(self._brain_db_path()), timeout=15.0)
-        conn.row_factory = aiosqlite.Row
+        row = None
         try:
-            cur = await conn.execute("SELECT payload_json FROM ai_autopilot_configs WHERE scope = ?", (sc,))
-            row = await cur.fetchone()
-        finally:
-            await conn.close()
+            await self._ensure_table()
+            conn = await aiosqlite.connect(str(self._brain_db_path()), timeout=15.0)
+            conn.row_factory = aiosqlite.Row
+            try:
+                cur = await conn.execute("SELECT payload_json FROM ai_autopilot_configs WHERE scope = ?", (sc,))
+                row = await cur.fetchone()
+            finally:
+                await conn.close()
+        except Exception as exc:
+            logger.warning("[Autopilot] get_config fallback on %s: %s", sc, exc)
+            row = None
 
         raw_dict: dict[str, Any] | None = None
         if row and row["payload_json"]:

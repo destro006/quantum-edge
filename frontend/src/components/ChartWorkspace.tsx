@@ -869,6 +869,7 @@ export function ChartWorkspace() {
       <ExpertMarketCommentaryStrip
         commentary={proExpertCommentary}
         formingPreview={proFormingPreview}
+        syncingLive={usingCachedCandles}
         viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}
         onChangeViewMode={(next) => {
           setOverlayViewMode(next);
@@ -944,15 +945,6 @@ export function ChartWorkspace() {
             onExecuteSide={(side, lotVal, usdVal) => void executeManualLotOrder(selectedSymbol, side, lotVal, usdVal)}
           />
         </div>
-        {usingCachedCandles && (
-          <div
-            data-testid="chart-cached-sync-chip"
-            className="pointer-events-none absolute top-2.5 left-3 z-20 px-2.5 py-1 rounded-lg bg-[#0B101A]/90 border border-gold/45 text-[11px] font-mono text-gold flex items-center gap-1.5 shadow-lg"
-          >
-            <RefreshCw className="w-3 h-3 animate-spin" />
-            <span>{isTr ? "🔄 Canlı senkronize ediliyor..." : "🔄 Syncing live feed..."}</span>
-          </div>
-        )}
         {!analysis && !usingCachedCandles && analysisError && (
           <div className="absolute inset-0 z-20 bg-canvas/95 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="w-10 h-10 rounded-full bg-short/15 border border-short/40 flex items-center justify-center">

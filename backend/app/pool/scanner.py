@@ -675,20 +675,31 @@ class PoolDiscoveryAndBlindEngine:
         self.sweep_cycles: int = 0
         self.active_top20_symbols: list[str] = list(INSTRUMENTS.keys())
         self._latest_features_by_sym: dict[str, dict[str, float]] = {}
+        self._tmp_fallback_path: Path | None = None
 
     def _brain_db_path(self) -> Path:
+        if self._tmp_fallback_path is not None:
+            return self._tmp_fallback_path
         p = Path(settings.brain_db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
     async def ensure_tables(self) -> None:
+        from app.brain.disk_guard import apply_volume_safe_pragmas_async, rescue_data_volume_via_tmp
+        from app.core.volume_guard import resolve_tmp_fallback_db_path
+
         db_path = self._brain_db_path()
         if self._ready_db_path == db_path and db_path.exists():
             return
-        conn = await aiosqlite.connect(str(db_path), timeout=15.0)
         try:
-            await conn.execute("PRAGMA busy_timeout=15000;")
-            await conn.execute("PRAGMA journal_mode=WAL;")
+            conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+        except Exception:
+            await asyncio.to_thread(rescue_data_volume_via_tmp, db_path.parent, brain_db_path=db_path)
+            self._tmp_fallback_path = resolve_tmp_fallback_db_path("qe_pool_fallback.db")
+            db_path = self._tmp_fallback_path
+            conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+        try:
+            await apply_volume_safe_pragmas_async(conn, db_path, is_tmp=bool(self._tmp_fallback_path))
             await conn.executescript(POOL_DDL)
             cur = await conn.execute("SELECT COUNT(*) FROM pool_pair_evaluations")
             existing_cnt = int((await cur.fetchone())[0])

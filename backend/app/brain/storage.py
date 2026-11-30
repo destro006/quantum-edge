@@ -1225,21 +1225,30 @@ class BrainStorage:
                 logger.warning("PostgreSQL unavailable (%s); falling back to SQLite WAL", exc)
                 self._pool = None
 
+        from app.brain.disk_guard import (
+            COMPATIBILITY_EMPTY_TABLES_DDL,
+            apply_volume_safe_pragmas_async,
+            rescue_data_volume_via_tmp,
+        )
+
         self._sqlite_path = self._effective_sqlite_path()
         Path(self._sqlite_path).parent.mkdir(parents=True, exist_ok=True)
-        self._ensure_volume_headroom_sync()
+        rescue_res = rescue_data_volume_via_tmp(
+            Path(self._sqlite_path).parent,
+            brain_db_path=Path(self._sqlite_path),
+            apply_runtime_overrides=not bool(self._explicit_db_path),
+        )
+        if rescue_res.get("brain", {}).get("used_tmp_fallback"):
+            self._sqlite_path = str(rescue_res["brain"]["active_path"])
+        else:
+            self._ensure_volume_headroom_sync()
         try:
             async with aiosqlite.connect(self._sqlite_path) as conn:
-                await conn.execute("PRAGMA journal_mode=WAL;")
-                await conn.execute("PRAGMA synchronous=NORMAL;")
-                await conn.execute("PRAGMA temp_store=MEMORY;")
-                await conn.execute("PRAGMA wal_autocheckpoint=200;")
-                await conn.execute(f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};")
+                await apply_volume_safe_pragmas_async(conn, Path(self._sqlite_path), is_tmp=False)
                 await conn.execute("PRAGMA cache_size=-32000;")
-                await conn.execute("PRAGMA mmap_size=134217728;")
-                await conn.execute("PRAGMA busy_timeout=5000;")
                 await conn.execute("PRAGMA foreign_keys=ON;")
                 await conn.executescript(SQLITE_DDL)
+                await conn.executescript(COMPATIBILITY_EMPTY_TABLES_DDL)
                 await self._run_sqlite_migrations(conn)
                 await conn.commit()
         except BaseException as exc:
@@ -1248,9 +1257,9 @@ class BrainStorage:
             fallback_p = clone_essential_brain_to_tmp_fallback_sync(Path(self._sqlite_path))
             self._sqlite_path = str(fallback_p)
             async with aiosqlite.connect(self._sqlite_path) as conn:
-                await conn.execute("PRAGMA journal_mode=WAL;")
-                await conn.execute("PRAGMA temp_store=MEMORY;")
+                await apply_volume_safe_pragmas_async(conn, Path(self._sqlite_path), is_tmp=True)
                 await conn.executescript(SQLITE_DDL)
+                await conn.executescript(COMPATIBILITY_EMPTY_TABLES_DDL)
                 await self._run_sqlite_migrations(conn)
                 await conn.commit()
 
@@ -1345,6 +1354,7 @@ class BrainStorage:
 
     async def _open_fresh_shared_conn_locked(self, target: str) -> aiosqlite.Connection:
         import asyncio
+        from app.brain.disk_guard import COMPATIBILITY_EMPTY_TABLES_DDL, apply_volume_safe_pragmas_async
 
         loop = asyncio.get_running_loop()
         raw_conn = aiosqlite.connect(target)
@@ -1352,14 +1362,8 @@ class BrainStorage:
             raw_conn._thread.daemon = True
         conn = await raw_conn
         conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA journal_mode=WAL;")
-        await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute("PRAGMA temp_store=MEMORY;")
-        await conn.execute("PRAGMA wal_autocheckpoint=200;")
-        await conn.execute(f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};")
+        await apply_volume_safe_pragmas_async(conn, Path(target), is_tmp=False)
         await conn.execute("PRAGMA cache_size=-32000;")
-        await conn.execute("PRAGMA mmap_size=134217728;")
-        await conn.execute("PRAGMA busy_timeout=5000;")
         await conn.execute("PRAGMA foreign_keys=ON;")
         try:
             cur_chk = await conn.execute(
@@ -1367,9 +1371,13 @@ class BrainStorage:
             )
             if await cur_chk.fetchone() is None:
                 await conn.executescript(SQLITE_DDL)
+                await conn.executescript(COMPATIBILITY_EMPTY_TABLES_DDL)
                 await self._run_sqlite_migrations(conn)
                 await conn.commit()
                 logger.warning("Brain SQLite schema self-healed on %s", target)
+            else:
+                await conn.executescript(COMPATIBILITY_EMPTY_TABLES_DDL)
+                await conn.commit()
         except Exception as exc:  # pragma: no cover - logged, never fatal
             logger.warning("Brain SQLite schema self-heal failed on %s: %s", target, exc)
         self._shared_conn = conn

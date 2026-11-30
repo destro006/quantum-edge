@@ -392,20 +392,20 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         perfMetrics,
         signalSimReport,
       ] = await Promise.all([
-        api.get<InstrumentWithTick[]>("/api/market/instruments"),
-        api.get<SignalRecord[]>("/api/signals?limit=40"),
-        api.get<StyleSignalsResponse>("/api/signals/styles?style=ALL"),
-        api.get<NewsItem[]>("/api/news"),
-        api.get<EconomicEvent[]>("/api/news/calendar"),
-        api.get<RecipientRecord[]>("/api/recipients"),
-        api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40"),
-        api.get<ExecutionStateResponse>("/api/execution/state?scope=PRO"),
-        api.get<AlphaScannerResponse>("/api/alpha/opportunities"),
-        api.get<SimStateResponse>("/api/sim/state"),
-        api.get<FeedStatusResponse>("/api/feeds/status"),
-        api.get<VeteranStateResponse>("/api/veteran/state"),
-        api.get<BrainStateResponse>("/api/brain/state"),
-        api.get<PerfMetricsResponse>("/api/perf/metrics"),
+        api.get<InstrumentWithTick[]>("/api/market/instruments").catch(() => get().instruments),
+        api.get<SignalRecord[]>("/api/signals?limit=40").catch(() => get().signals),
+        api.get<StyleSignalsResponse>("/api/signals/styles?style=ALL").catch(() => null),
+        api.get<NewsItem[]>("/api/news").catch(() => get().news),
+        api.get<EconomicEvent[]>("/api/news/calendar").catch(() => get().calendar),
+        api.get<RecipientRecord[]>("/api/recipients").catch(() => get().recipients),
+        api.get<WhatsAppDeliveryRecord[]>("/api/whatsapp/deliveries?limit=40").catch(() => get().deliveries),
+        api.get<ExecutionStateResponse>("/api/execution/state?scope=PRO").catch(() => get().execution),
+        api.get<AlphaScannerResponse>("/api/alpha/opportunities").catch(() => get().alphaData),
+        api.get<SimStateResponse>("/api/sim/state").catch(() => get().simState),
+        api.get<FeedStatusResponse>("/api/feeds/status").catch(() => get().feedStatus),
+        api.get<VeteranStateResponse>("/api/veteran/state").catch(() => get().veteranState),
+        api.get<BrainStateResponse>("/api/brain/state").catch(() => get().brainState),
+        api.get<PerfMetricsResponse>("/api/perf/metrics").catch(() => get().perfMetrics),
         api.get<SignalSimulatorReport>("/api/sim/signal-report").catch(() => null),
       ]);
       const latestTicks: Record<string, TickSnapshot> = {};
@@ -417,21 +417,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const fallbackLive = instruments.find((i) => i.tick !== null)?.symbol ?? currentSym;
       const initialSymbol = currentValid ? currentSym : fallbackLive;
       saveSharedPairContext(initialSymbol, get().timeframe);
-      hydrateEngineVersion(brainState);
+      if (brainState) hydrateEngineVersion(brainState);
       set({
         selectedSymbol: initialSymbol,
         feedStatus,
         instruments,
         latestTicks,
         signals: signals.slice(0, 80),
-        styleSignals: styleResp.signals.slice(0, 80),
-        signalsByStyle: { ...get().signalsByStyle, ALL: styleResp.signals },
-        styleCounts: styleResp.counts,
+        styleSignals: styleResp ? styleResp.signals.slice(0, 80) : get().styleSignals,
+        signalsByStyle: styleResp ? { ...get().signalsByStyle, ALL: styleResp.signals } : get().signalsByStyle,
+        styleCounts: styleResp ? styleResp.counts : get().styleCounts,
         news: news.slice(0, 60),
         calendar: calendar.slice(0, 40),
         recipients,
         deliveries: deliveries.slice(0, 80),
-        execution: { ...execution, guardrails: normalizeGuardrails(execution.guardrails) },
+        execution: execution ? { ...execution, guardrails: normalizeGuardrails(execution.guardrails) } : get().execution,
         alphaData,
         simState,
         veteranState,
@@ -441,8 +441,9 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         simReceivedAt: Date.now(),
       });
       await get().fetchAnalysis(initialSymbol, get().timeframe, null);
-    } catch (err) {
-      get().showToast(`Sunucu bağlantı hatası: ${(err as Error).message}`, "err");
+    } catch {
+      // Fault-isolated bootstrap: always attempt chart analysis without spamming global error banner
+      await get().fetchAnalysis(get().selectedSymbol, get().timeframe, null);
     }
   },
 

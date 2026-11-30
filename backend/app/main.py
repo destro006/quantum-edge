@@ -113,8 +113,20 @@ from app.news import background_impact_learner_loop, background_x_stream_loop, n
 
 
 import logging
+import traceback
+from app.brain.disk_guard import get_last_rescue_report, rescue_data_volume_via_tmp
 
 _startup_logger = logging.getLogger("quantum_edge.startup")
+_LAST_500_ERROR: dict[str, Any] | None = None
+
+# Run OS-level `/tmp/rescue_brain/` rescue immediately on production boot before any module opens `/data`
+if not os.environ.get("PYTEST_CURRENT_TEST") and (
+    settings.data_dir.strip() or Path("/data").is_dir()
+):
+    try:
+        rescue_data_volume_via_tmp(apply_runtime_overrides=True)
+    except Exception as _pre_exc:
+        _startup_logger.warning("[PreBootRescue] Non-fatal warning: %s", _pre_exc)
 _WARMUP_STATE: dict[str, Any] = {
     "ready": False,
     "stage": "BOOTING",
@@ -222,6 +234,10 @@ async def _supervised_loop(name: str, loop_fn: Any) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    try:
+        await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
+    except Exception:
+        _startup_logger.exception("Pre-lifespan disk_guard warning; continuing")
     try:
         await init_db()
     except Exception:
@@ -343,6 +359,35 @@ RELEASE_SHA = _detect_release_sha()
 REQUIRED_NATIVE_CORE_VERSION = 2
 
 
+@app.exception_handler(Exception)
+async def _global_unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Logs exact traceback to `/api/health` (`last_500_error`) and triggers disk rescue on SQLite/OS errors."""
+    global _LAST_500_ERROR
+    tb_tail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)[-6:])
+    _LAST_500_ERROR = {
+        "path": str(request.url.path),
+        "method": str(request.method),
+        "error_type": type(exc).__name__,
+        "message": str(exc),
+        "traceback_tail": tb_tail[-1800:],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    _startup_logger.error("Unhandled error on %s %s: %s\n%s", request.method, request.url.path, exc, tb_tail)
+    msg_l = str(exc).lower()
+    if any(k in msg_l for k in ("sqlite", "database", "disk", "no such table", "unable to open", "readonly")):
+        try:
+            await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
+        except Exception:
+            pass
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"{type(exc).__name__}: {exc}",
+            "path": str(request.url.path),
+        },
+    )
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     db_ok = True
@@ -381,6 +426,8 @@ async def health() -> dict[str, Any]:
         ),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
+        "last_500_error": _LAST_500_ERROR,
+        "disk_rescue": get_last_rescue_report(),
     }
 
 
@@ -701,8 +748,17 @@ async def api_veteran_reset() -> dict[str, Any]:
 @app.get("/api/brain/state")
 async def api_brain_state() -> dict[str, Any]:
     """Pure read-only hydration of persistent 24/7 AI Brain state (never resets on browser reload)."""
-    await brain_service.ensure_v9_startup_ready()
-    return brain_service.build_brain_state()
+    try:
+        await brain_service.ensure_v9_startup_ready()
+        return brain_service.build_brain_state()
+    except Exception as exc:
+        await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
+        return {
+            **brain_service.build_brain_state(),
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "warning": f"brain_state_recovered:{type(exc).__name__}",
+        }
 
 
 @app.get("/api/evolution/status")
@@ -710,17 +766,29 @@ async def api_evolution_status() -> dict[str, Any]:
     """Unified Closed-Loop AI Self-Training & Kurumsal Beyin status shared between `/test` and Kurumsal Beyin."""
     from app.simulation.test_workspace import test_workspace_service
 
-    await brain_service.ensure_v9_startup_ready()
-    b_state = brain_service.build_brain_state()
-    closed_test = await brain_service.storage.load_test_workspace_trades(status="CLOSED", limit=120)
-    telemetry = test_workspace_service.build_ai_training_telemetry(closed_test)
-    return {
-        **b_state,
-        "version": ENGINE_VERSION,
-        "engine_version": ENGINE_VERSION,
-        "ai_training_telemetry": telemetry,
-        "calibration_rules": list(signal_learner._calibration_rules.values()),
-    }
+    try:
+        await brain_service.ensure_v9_startup_ready()
+        b_state = brain_service.build_brain_state()
+        closed_test = await brain_service.storage.load_test_workspace_trades(status="CLOSED", limit=120)
+        telemetry = test_workspace_service.build_ai_training_telemetry(closed_test)
+        return {
+            **b_state,
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "ai_training_telemetry": telemetry,
+            "calibration_rules": list(signal_learner._calibration_rules.values()),
+        }
+    except Exception as exc:
+        await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
+        b_state = brain_service.build_brain_state()
+        return {
+            **b_state,
+            "version": ENGINE_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "ai_training_telemetry": test_workspace_service.build_ai_training_telemetry([]),
+            "calibration_rules": list(signal_learner._calibration_rules.values()),
+            "warning": f"evolution_status_recovered:{type(exc).__name__}",
+        }
 
 
 @app.get("/api/system/v9-audit")

@@ -1138,6 +1138,7 @@ export const PersonalChart = memo(function PersonalChart({
         commentary={expertCommentary}
         formingPreview={formingPreview}
         countdownText={countdown}
+        syncingLive={usingCachedCandles}
         viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
         onChangeViewMode={(next) => {
           setOverlayViewMode(next);
@@ -1173,17 +1174,6 @@ export const PersonalChart = memo(function PersonalChart({
           historicalSignals={immutablePack?.signals ?? []}
           viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
         />
-
-        {usingCachedCandles && (
-          <div
-            data-chart-ui="true"
-            data-testid="personal-chart-cached-sync-chip"
-            className="pointer-events-none absolute top-2.5 left-3 z-20 px-2.5 py-1 rounded-lg bg-[#0B101A]/90 border border-gold/45 text-[11px] font-mono text-gold flex items-center gap-1.5 shadow-lg"
-          >
-            <RefreshCw className="w-3 h-3 animate-spin" />
-            <span>🔄 Canlı senkronize ediliyor...</span>
-          </div>
-        )}
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
         {data?.symbol && onLotChange && onExecuteSide && (

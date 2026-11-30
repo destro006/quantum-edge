@@ -180,39 +180,44 @@ def resolve_effective_timeframe(requested_tf: str, range_key: str) -> tuple[str,
 
 
 async def _read_cached_bars(symbol: str, timeframe: str, start_ts: int) -> list[dict[str, Any]]:
-    await ensure_ohlcv_cache_table()
-    conn = await aiosqlite.connect(str(_candles_db_path()), timeout=15.0)
     try:
-        cur = await conn.execute(
-            """
-            SELECT bar_ts, open, high, low, close, volume, taker_buy_vol
-            FROM ohlcv_cache
-            WHERE symbol = ? AND timeframe = ? AND bar_ts >= ?
-            ORDER BY bar_ts ASC
-            """,
-            (symbol, timeframe, int(start_ts)),
-        )
-        rows = await cur.fetchall()
-    finally:
-        await conn.close()
-    return [
-        {
-            "time": int(r[0]),
-            "open": float(r[1]),
-            "high": float(r[2]),
-            "low": float(r[3]),
-            "close": float(r[4]),
-            "volume": float(r[5]),
-            **({"taker_buy_vol": float(r[6])} if r[6] is not None else {}),
-        }
-        for r in rows
-    ]
+        await ensure_ohlcv_cache_table()
+        conn = await aiosqlite.connect(str(_candles_db_path()), timeout=15.0)
+        try:
+            cur = await conn.execute(
+                """
+                SELECT bar_ts, open, high, low, close, volume, taker_buy_vol
+                FROM ohlcv_cache
+                WHERE symbol = ? AND timeframe = ? AND bar_ts >= ?
+                ORDER BY bar_ts ASC
+                """,
+                (symbol, timeframe, int(start_ts)),
+            )
+            rows = await cur.fetchall()
+        finally:
+            await conn.close()
+        return [
+            {
+                "time": int(r[0]),
+                "open": float(r[1]),
+                "high": float(r[2]),
+                "low": float(r[3]),
+                "close": float(r[4]),
+                "volume": float(r[5]),
+                **({"taker_buy_vol": float(r[6])} if r[6] is not None else {}),
+            }
+            for r in rows
+        ]
+    except Exception as exc:
+        global _cache_table_ready_path
+        _cache_table_ready_path = None
+        logger.warning("[MarketHistory] Non-fatal cache read fallback on %s/%s: %s", symbol, timeframe, exc)
+        return []
 
 
 async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, Any]]) -> None:
     if not bars:
         return
-    await ensure_ohlcv_cache_table()
     payload = [
         (
             symbol,
@@ -230,25 +235,29 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
     ]
     if not payload:
         return
-    db_path = _candles_db_path()
-    conn = await aiosqlite.connect(str(db_path), timeout=15.0)
     try:
-        await apply_lean_wal_pragmas_async(conn, is_tmp=True)
-        await conn.executemany(
-            """
-            INSERT OR REPLACE INTO ohlcv_cache (symbol, timeframe, bar_ts, open, high, low, close, volume, taker_buy_vol)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            payload,
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await ensure_ohlcv_cache_table()
+        db_path = _candles_db_path()
+        conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+        try:
+            await apply_lean_wal_pragmas_async(conn, is_tmp=True, db_path=db_path)
+            await conn.executemany(
+                """
+                INSERT OR REPLACE INTO ohlcv_cache (symbol, timeframe, bar_ts, open, high, low, close, volume, taker_buy_vol)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                payload,
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
 
-    if sqlite_family_size_bytes(db_path) > TMP_CANDLES_HARD_CAP_BYTES:
-        global _cache_table_ready_path
-        await asyncio.to_thread(enforce_ephemeral_candles_cap_sync, db_path)
-        _cache_table_ready_path = None
+        if sqlite_family_size_bytes(db_path) > TMP_CANDLES_HARD_CAP_BYTES:
+            global _cache_table_ready_path
+            await asyncio.to_thread(enforce_ephemeral_candles_cap_sync, db_path)
+            _cache_table_ready_path = None
+    except Exception as exc:
+        logger.warning("[MarketHistory] Non-fatal cache write skipped on %s/%s: %s", symbol, timeframe, exc)
 
 
 async def _fetch_binance_paginated(symbol: str, tf: str, start_ts: int, end_ts: int) -> list[dict[str, Any]]:
@@ -652,11 +661,33 @@ async def get_market_history_endpoint(
     timeframe: str = Query("15m"),
     range_key: str = Query("1H", alias="range"),
 ) -> dict[str, Any]:
-    pack = await load_deep_chart_history(
-        symbol=symbol,
-        timeframe=timeframe,
-        range_key=range_key,
-        allow_network=True,
-    )
-    pack.pop("_all_with_warmup", None)
-    return pack
+    try:
+        pack = await load_deep_chart_history(
+            symbol=symbol,
+            timeframe=timeframe,
+            range_key=range_key,
+            allow_network=True,
+        )
+        pack.pop("_all_with_warmup", None)
+        return pack
+    except Exception as exc:
+        logger.warning("[MarketHistory] Graceful fallback for %s/%s (%s): %s", symbol, timeframe, range_key, exc)
+        spec = get_instrument(symbol)
+        eff_tf, days, res_note = resolve_effective_timeframe(timeframe, range_key)
+        fb = [{**b, "synthetic": True} for b in build_deterministic_fallback_candles(spec, eff_tf, count=120)]
+        return {
+            "symbol": spec.symbol,
+            "decimals": spec.decimals,
+            "requested_timeframe": timeframe,
+            "effective_timeframe": eff_tf,
+            "range_key": range_key.upper(),
+            "days": days,
+            "window_start_ts": int(fb[0]["time"]) if fb else 0,
+            "resolution_note_tr": res_note,
+            "source": "FALLBACK_RECOVERY",
+            "warning": f"transient_history_recovery:{type(exc).__name__}",
+            "synthetic_bar_count": len(fb),
+            "real_bar_count": 0,
+            "bar_count": len(fb),
+            "candles": fb,
+        }

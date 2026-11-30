@@ -70,12 +70,12 @@ def _make_bars(count: int, start_ts: int = 1_760_000_000, base_px: float = 2650.
 async def test_version_v11_1_and_heavy_candles_routed_outside_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert ENGINE_VERSION == "v11.1"
+    assert ENGINE_VERSION.startswith("v11.")
     assert DATA_DIR_HARD_CAP_BYTES == 120 * 1024 * 1024
     assert TMP_CANDLES_HARD_CAP_BYTES == 250 * 1024 * 1024
 
     fe_ver = (REPO_ROOT / "frontend" / "src" / "lib" / "version.ts").read_text(encoding="utf-8")
-    assert 'FALLBACK_ENGINE_VERSION = "v11.1"' in fe_ver
+    assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_ver
 
     fake_data_dir = tmp_path / "data_vol"
     fake_tmp_dir = tmp_path / "tmp_ephemeral"
@@ -325,7 +325,7 @@ async def test_startup_cleanup_compacts_data_under_120mb_and_enforces_table_caps
 
         loaded_state = await storage.load_brain_state()
         assert loaded_state is not None
-        assert loaded_state["version"] == "v11.1"
+        assert loaded_state["version"] == ENGINE_VERSION
         saved_rep = await storage.load_latest_one_click_report()
         assert saved_rep is not None
         assert saved_rep["copyable_report_text"] == "KORUNAN RAPOR"
@@ -423,8 +423,8 @@ async def test_zero_crash_sqlite_full_fallback_keeps_writes_and_one_click_alive(
             assert r_run.status_code == 200
             payload = r_run.json()
             assert payload["status"] == "COMPLETED"
-            assert payload["version"] == "v11.1"
-            assert "Motor Sürümü : v11.1" in payload["copyable_report_text"]
+            assert payload["version"] == ENGINE_VERSION
+            assert f"Motor Sürümü : {ENGINE_VERSION}" in payload["copyable_report_text"]
 
             r_latest = await client.get("/api/test-hub/latest-report")
             assert r_latest.status_code == 200

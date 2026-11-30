@@ -5,6 +5,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_RUNTIME_BRAIN_DB_OVERRIDE: str = ""
+
+
+def set_runtime_brain_db_override(path: str) -> None:
+    """Allows `disk_guard` to seamlessly redirect `settings.brain_db_path` to `/tmp/rescue_brain/clean.db` if `/data` is unmounted/full."""
+    global _RUNTIME_BRAIN_DB_OVERRIDE
+    _RUNTIME_BRAIN_DB_OVERRIDE = (path or "").strip()
+
+
+def get_runtime_brain_db_override() -> str:
+    return _RUNTIME_BRAIN_DB_OVERRIDE
 
 
 class Settings(BaseSettings):
@@ -60,6 +71,8 @@ class Settings(BaseSettings):
 
     @property
     def brain_db_path(self) -> str:
+        if _RUNTIME_BRAIN_DB_OVERRIDE:
+            return _RUNTIME_BRAIN_DB_OVERRIDE
         return str(self.resolved_data_dir / "quantum_brain.db")
 
     @property

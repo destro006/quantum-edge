@@ -278,12 +278,27 @@ _SCHEMA_READY_PATHS: set[str] = set()
 
 
 async def _connect_raw(db_path: Path) -> aiosqlite.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = await aiosqlite.connect(str(db_path), timeout=15.0)
-    conn.row_factory = aiosqlite.Row
-    await conn.execute("PRAGMA busy_timeout=15000;")
-    await apply_sqlite_turbo_pragmas(conn)
-    return conn
+    from app.brain.disk_guard import apply_volume_safe_pragmas_async, rescue_data_volume_via_tmp
+
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+        conn.row_factory = aiosqlite.Row
+        await apply_volume_safe_pragmas_async(conn, db_path, is_tmp=False)
+        await conn.execute("PRAGMA cache_size=-32000;")
+        return conn
+    except BaseException as exc:
+        if not is_sqlite_disk_full_error(exc):
+            raise
+        rescue_data_volume_via_tmp(db_path.parent, edge_db_path=db_path, apply_runtime_overrides=True)
+        fallback_p = Path(settings.database_path)
+        if fallback_p == db_path:
+            fallback_p = resolve_tmp_fallback_db_path("qe_edge_fallback.db")
+            settings.database_path = str(fallback_p)
+        conn = await aiosqlite.connect(str(fallback_p), timeout=15.0)
+        conn.row_factory = aiosqlite.Row
+        await apply_volume_safe_pragmas_async(conn, fallback_p, is_tmp=True)
+        return conn
 
 
 async def get_db() -> aiosqlite.Connection:
@@ -316,6 +331,9 @@ async def get_db() -> aiosqlite.Connection:
 
 
 async def init_db() -> None:
+    from app.brain.disk_guard import rescue_data_volume_via_tmp
+
+    rescue_data_volume_via_tmp(apply_runtime_overrides=True)
     _reclaim_volume_headroom_sync(Path(settings.database_path))
     await _create_core_schema(Path(settings.database_path))
 

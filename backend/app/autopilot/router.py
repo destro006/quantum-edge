@@ -62,6 +62,7 @@ class AutopilotPanicCloseRequest(BaseModel):
 
 
 @router.get("/config")
+@router.get("/state")
 async def get_autopilot_config(scope: AutopilotScope = Query(default="TEST")) -> dict[str, Any]:
     return await autopilot_controller.get_state(scope)
 

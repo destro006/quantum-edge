@@ -109,11 +109,11 @@ def resolve_tmp_fallback_db_path(name: str = "qe_brain_fallback.db") -> Path:
 
 
 def is_sqlite_disk_full_error(exc: BaseException) -> bool:
-    """Return True if `exc` indicates `SQLITE_FULL` (`database or disk is full`) or `ENOSPC`."""
+    """Return True if `exc` indicates `SQLITE_FULL`, `SQLITE_CANTOPEN`, `SQLITE_IOERR`, `SQLITE_READONLY`, or `ENOSPC`."""
     code = getattr(exc, "sqlite_errorcode", None)
-    if code == 13:  # SQLITE_FULL
+    if code in (8, 10, 13, 14):  # READONLY, IOERR, FULL, CANTOPEN
         return True
-    if isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:  # ENOSPC
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in (28, 30):  # ENOSPC, EROFS
         return True
     msg = str(exc).lower()
     return any(
@@ -123,30 +123,26 @@ def is_sqlite_disk_full_error(exc: BaseException) -> bool:
             "no space left on device",
             "disk full",
             "sqlite_full",
+            "unable to open database file",
+            "disk i/o error",
+            "readonly database",
+            "read-only file system",
         )
     )
 
 
-def apply_lean_wal_pragmas_sync(conn: sqlite3.Connection, *, is_tmp: bool = False) -> None:
-    """Apply tight WAL bounds so `.db-wal` files never bloat `/data`."""
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA temp_store=MEMORY;")
-    conn.execute("PRAGMA busy_timeout=10000;")
-    conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else 200};")
-    limit = 16 * 1024 * 1024 if is_tmp else WAL_JOURNAL_SIZE_LIMIT_BYTES
-    conn.execute(f"PRAGMA journal_size_limit={limit};")
+def apply_lean_wal_pragmas_sync(conn: sqlite3.Connection, *, is_tmp: bool = False, db_path: Path | None = None) -> None:
+    """Apply volume-safe journal bounds (`TRUNCATE` on `<= 650 MB` volumes so `-wal`/`-shm` never form)."""
+    from app.brain.disk_guard import apply_volume_safe_pragmas_sync
+
+    apply_volume_safe_pragmas_sync(conn, db_path or Path("."), is_tmp=is_tmp)
 
 
-async def apply_lean_wal_pragmas_async(conn: Any, *, is_tmp: bool = False) -> None:
+async def apply_lean_wal_pragmas_async(conn: Any, *, is_tmp: bool = False, db_path: Path | None = None) -> None:
     """Async counterpart of `apply_lean_wal_pragmas_sync` for `aiosqlite` connections."""
-    await conn.execute("PRAGMA journal_mode=WAL;")
-    await conn.execute("PRAGMA synchronous=NORMAL;")
-    await conn.execute("PRAGMA temp_store=MEMORY;")
-    await conn.execute("PRAGMA busy_timeout=10000;")
-    await conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else 200};")
-    limit = 16 * 1024 * 1024 if is_tmp else WAL_JOURNAL_SIZE_LIMIT_BYTES
-    await conn.execute(f"PRAGMA journal_size_limit={limit};")
+    from app.brain.disk_guard import apply_volume_safe_pragmas_async
+
+    await apply_volume_safe_pragmas_async(conn, db_path or Path("."), is_tmp=is_tmp)
 
 
 def sqlite_family_size_bytes(db_path: Path) -> int:

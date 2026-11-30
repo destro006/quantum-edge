@@ -47,8 +47,11 @@ trap 'cleanup 0' SIGTERM SIGINT
 WA_WATCHDOG_PID=$!
 
 # 2. Auto-healing Python FastAPI Quantitative Backend Watchdog (`127.0.0.1:8000`)
+# Run OS-level `/tmp/rescue_brain/` SQLite rescue BEFORE Uvicorn opens `/data` so even a 0-byte-free
+# 500MB volume reclaims hundreds of MB without ever failing on WAL `-shm` allocation!
 (
   while [ "${SHUTTING_DOWN}" -eq 0 ]; do
+    /opt/venv/bin/python -c "import sys; sys.path.insert(0, '/app/backend'); from app.brain.disk_guard import rescue_data_volume_via_tmp; print('[DISK-GUARD]', rescue_data_volume_via_tmp())" || true
     /opt/venv/bin/uvicorn app.main:app \
       --host 127.0.0.1 \
       --port 8000 \

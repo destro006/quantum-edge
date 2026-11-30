@@ -17,6 +17,7 @@ Core Guarantees:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -520,23 +521,21 @@ async def persist_and_merge_immutable_ledger(
     signal direction/entry/SL/TP at `bar_ts` is NEVER overwritten or deleted) and updates
     `OPEN -> TP_HIT | SL_HIT` outcomes forward.
     """
+    from app.brain.disk_guard import rescue_data_volume_via_tmp
     from app.core.volume_guard import (
         MAX_SIGNAL_HISTORY_LEDGER,
         apply_lean_wal_pragmas_async,
-        enforce_data_volume_cap_sync,
-        is_sqlite_disk_full_error,
         resolve_tmp_fallback_db_path,
     )
 
     global _ledger_tmp_fallback_path, _ledger_ready_path
-    await ensure_signal_ledger_table()
     now = _now_iso()
 
-    async def _write_and_read_ledger(target_p: Path) -> list[Any]:
+    async def _write_and_read_ledger(target_p: Path, is_tmp: bool = False) -> list[Any]:
         conn = await aiosqlite.connect(str(target_p), timeout=15.0)
         conn.row_factory = aiosqlite.Row
         try:
-            await apply_lean_wal_pragmas_async(conn)
+            await apply_lean_wal_pragmas_async(conn, is_tmp=is_tmp, db_path=target_p)
             if computed_signals:
                 await conn.executemany(
                     """
@@ -615,16 +614,18 @@ async def persist_and_merge_immutable_ledger(
             await conn.close()
 
     try:
-        rows = await _write_and_read_ledger(_brain_db_path())
-    except BaseException as exc:
-        if not is_sqlite_disk_full_error(exc):
-            raise
+        await ensure_signal_ledger_table()
+        rows = await _write_and_read_ledger(_brain_db_path(), is_tmp=bool(_ledger_tmp_fallback_path))
+    except Exception:
         cur_p = _brain_db_path()
-        await asyncio.to_thread(enforce_data_volume_cap_sync, cur_p.parent, brain_db=cur_p, force_compact=True)
+        await asyncio.to_thread(rescue_data_volume_via_tmp, cur_p.parent, brain_db_path=cur_p)
         _ledger_tmp_fallback_path = resolve_tmp_fallback_db_path("qe_signal_ledger_fallback.db")
         _ledger_ready_path = None
-        await ensure_signal_ledger_table()
-        rows = await _write_and_read_ledger(_brain_db_path())
+        try:
+            await ensure_signal_ledger_table()
+            rows = await _write_and_read_ledger(_brain_db_path(), is_tmp=True)
+        except Exception:
+            rows = []
 
     out: list[dict[str, Any]] = []
     for r in rows:
@@ -664,94 +665,119 @@ async def get_immutable_signals_history(
     range_key: str = Query("1H", alias="range"),
     mode: Literal["PRO", "PERSONAL"] = Query("PERSONAL"),
 ) -> dict[str, Any]:
+    from app.brain.disk_guard import rescue_data_volume_via_tmp
     from app.market.providers.base import normalize_timeframe
 
     norm_tf = normalize_timeframe(timeframe, default="15m")
-    spec = get_instrument(symbol)
-    hist_pack = await load_deep_chart_history(
-        symbol=spec.symbol,
-        timeframe=norm_tf,
-        range_key=range_key,
-        allow_network=True,
-    )
-    eff_tf = hist_pack["effective_timeframe"]
-    all_bars = hist_pack.get("_all_with_warmup") or hist_pack["candles"]
-    win_start = int(hist_pack["window_start_ts"])
+    try:
+        spec = get_instrument(symbol)
+    except Exception:
+        spec = get_instrument("XAUUSD")
 
-    p_cfg: Optional[dict[str, Any]] = None
-    if mode == "PERSONAL":
-        try:
-            from app.personal.service import personal_service
-
-            p_cfg = await personal_service.get_config()
-        except Exception:
-            p_cfg = None
-
-    eval_res = evaluate_causal_non_repainting_signals(
-        candles=all_bars,
-        spec=spec,
-        timeframe=eff_tf,
-        mode=mode,
-        personal_config=p_cfg,
-        window_start_ts=win_start,
-    )
-    # Only signals fired AND resolved on REAL provider bars enter the append-only immutable ledger.
-    # Signals on display-only synthetic continuity bars are returned flagged (`synthetic: True`) and
-    # never persisted, so a later real-data load can never be contradicted by a frozen fake signal.
-    synthetic_ts = {int(b["time"]) for b in all_bars if b.get("synthetic")}
-    persistable: list[dict[str, Any]] = []
-    transient: list[dict[str, Any]] = []
-    for s_row in eval_res["signals"]:
-        if int(s_row["bar_ts"]) in synthetic_ts:
-            transient.append(
-                {
-                    **s_row,
-                    "synthetic": True,
-                    "outcome_label_tr": f"🧪 Tahmini Mum · {s_row['outcome_label_tr']}",
-                }
-            )
-            continue
-        if s_row.get("resolved_ts") is not None and int(s_row["resolved_ts"]) in synthetic_ts:
-            # resolved on a synthetic bar -> keep it OPEN in the ledger until real bars resolve it
-            s_row = {**s_row, "outcome": "OPEN", "resolved_ts": None}
-        persistable.append(s_row)
-
-    merged_signals = await persist_and_merge_immutable_ledger(
-        symbol=spec.symbol,
-        timeframe=eff_tf,
-        mode=mode,
-        window_start_ts=win_start,
-        computed_signals=persistable,
-    )
-    if transient:
-        known_ts = {int(m["bar_ts"]) for m in merged_signals}
-        merged_signals = sorted(
-            merged_signals + [t for t in transient if int(t["bar_ts"]) not in known_ts],
-            key=lambda r: int(r["bar_ts"]),
+    try:
+        hist_pack = await load_deep_chart_history(
+            symbol=spec.symbol,
+            timeframe=norm_tf,
+            range_key=range_key,
+            allow_network=True,
         )
+        eff_tf = hist_pack["effective_timeframe"]
+        all_bars = hist_pack.get("_all_with_warmup") or hist_pack["candles"]
+        win_start = int(hist_pack["window_start_ts"])
 
-    wins = sum(1 for s in merged_signals if s["outcome"] == "TP_HIT")
-    losses = sum(1 for s in merged_signals if s["outcome"] == "SL_HIT")
-    open_cnt = sum(1 for s in merged_signals if s["outcome"] == "OPEN")
-    closed_cnt = wins + losses
+        p_cfg: Optional[dict[str, Any]] = None
+        if mode == "PERSONAL":
+            try:
+                from app.personal.service import personal_service
 
-    return {
-        "symbol": spec.symbol,
-        "requested_timeframe": timeframe,
-        "effective_timeframe": eff_tf,
-        "range_key": range_key.upper(),
-        "mode": mode,
-        "resolution_note_tr": hist_pack["resolution_note_tr"],
-        "scorecard": {
+                p_cfg = await personal_service.get_config()
+            except Exception:
+                p_cfg = None
+
+        eval_res = evaluate_causal_non_repainting_signals(
+            candles=all_bars,
+            spec=spec,
+            timeframe=eff_tf,
+            mode=mode,
+            personal_config=p_cfg,
+            window_start_ts=win_start,
+        )
+        synthetic_ts = {int(b["time"]) for b in all_bars if b.get("synthetic")}
+        persistable: list[dict[str, Any]] = []
+        transient: list[dict[str, Any]] = []
+        for s_row in eval_res["signals"]:
+            if int(s_row["bar_ts"]) in synthetic_ts:
+                transient.append(
+                    {
+                        **s_row,
+                        "synthetic": True,
+                        "outcome_label_tr": f"🧪 Tahmini Mum · {s_row['outcome_label_tr']}",
+                    }
+                )
+                continue
+            if s_row.get("resolved_ts") is not None and int(s_row["resolved_ts"]) in synthetic_ts:
+                s_row = {**s_row, "outcome": "OPEN", "resolved_ts": None}
+            persistable.append(s_row)
+
+        merged_signals = await persist_and_merge_immutable_ledger(
+            symbol=spec.symbol,
+            timeframe=eff_tf,
+            mode=mode,
+            window_start_ts=win_start,
+            computed_signals=persistable,
+        )
+        if transient:
+            known_ts = {int(m["bar_ts"]) for m in merged_signals}
+            merged_signals = sorted(
+                merged_signals + [t for t in transient if int(t["bar_ts"]) not in known_ts],
+                key=lambda r: int(r["bar_ts"]),
+            )
+
+        wins = sum(1 for s in merged_signals if s["outcome"] == "TP_HIT")
+        losses = sum(1 for s in merged_signals if s["outcome"] == "SL_HIT")
+        open_cnt = sum(1 for s in merged_signals if s["outcome"] == "OPEN")
+        closed_cnt = wins + losses
+
+        return {
+            "symbol": spec.symbol,
+            "requested_timeframe": timeframe,
+            "effective_timeframe": eff_tf,
             "range_key": range_key.upper(),
-            "total": len(merged_signals),
-            "wins": wins,
-            "losses": losses,
-            "open_count": open_cnt,
-            "win_rate_pct": round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0,
-            "synthetic_count": sum(1 for m in merged_signals if m.get("synthetic")),
-        },
-        "candidate_preview": eval_res.get("candidate_preview"),
-        "expert_commentary": eval_res.get("expert_commentary"),
-        "signals": merged_signals,
-    }
+            "mode": mode,
+            "resolution_note_tr": hist_pack["resolution_note_tr"],
+            "scorecard": {
+                "range_key": range_key.upper(),
+                "total": len(merged_signals),
+                "wins": wins,
+                "losses": losses,
+                "open_count": open_cnt,
+                "win_rate_pct": round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0,
+                "synthetic_count": sum(1 for m in merged_signals if m.get("synthetic")),
+            },
+            "candidate_preview": eval_res.get("candidate_preview"),
+            "expert_commentary": eval_res.get("expert_commentary"),
+            "signals": merged_signals,
+        }
+    except Exception as exc:
+        await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
+        return {
+            "symbol": spec.symbol,
+            "requested_timeframe": timeframe,
+            "effective_timeframe": norm_tf,
+            "range_key": range_key.upper(),
+            "mode": mode,
+            "resolution_note_tr": None,
+            "warning": f"signal_history_recovered:{type(exc).__name__}",
+            "scorecard": {
+                "range_key": range_key.upper(),
+                "total": 0,
+                "wins": 0,
+                "losses": 0,
+                "open_count": 0,
+                "win_rate_pct": 0.0,
+                "synthetic_count": 0,
+            },
+            "candidate_preview": None,
+            "expert_commentary": None,
+            "signals": [],
+        }
