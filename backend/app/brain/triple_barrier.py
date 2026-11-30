@@ -365,18 +365,11 @@ def label_candles_triple_barrier_events(
 
         pair_roll_exp = float(np.mean(rolling_r[-8:])) if rolling_r else 0.0
         cost_px = float(cost_arr[t])
-        cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=cost_px)
-
-        # Quant v10.2 Alignment: NEVER drop breakout momentum winners; only block severe opposing CVD or dead chop!
-        if cand is not None:
-            d_c = int(cand["dir_int"])
-            cvd_z_t = float(q9["taker_cvd_zscore"][t]) if "taker_cvd_zscore" in q9 else 0.0
-            h_t = float(q9["hurst_proxy"][t])
-            er_t = float(q9["kaufman_er_20"][t])
-            if 0.45 <= h_t <= 0.53 and er_t < 0.20:
-                cand = None
-            elif (d_c == 1 and cvd_z_t < -1.35) or (d_c == -1 and cvd_z_t > 1.35):
-                cand = None
+        # v12.0: candidates are exactly the NFI-X8 / MultiMa transitions the live engines trade, so the
+        # FreqAI meta-labeler learns the probability of those tags (no extra legacy Hurst/CVD filtering).
+        cand = evaluate_primary_alpha_v9_at(
+            t, opens, highs, lows, closes, q9, roundtrip_cost_px=cost_px, symbol=symbol, asset_class=asset_class
+        )
 
         if cand is None and include_naive_breakout_mistakes and t % 9 == 0:
             # Optional controlled stress-test probe ONLY when explicitly requested in unit tests (`default=False`)
@@ -453,6 +446,7 @@ def label_candles_triple_barrier_events(
                 "quant_regime": cand["quant_regime"],
                 "direction": cand["direction"],
                 "engine": cand["engine"],
+                "entry_tag": str(cand.get("nfi_tag") or cand["engine"]),
                 "signal_idx": t,
                 "entry_idx": int(tb["entry_idx"]),
                 "exit_idx": int(tb["exit_idx"]),

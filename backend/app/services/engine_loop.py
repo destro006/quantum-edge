@@ -178,6 +178,16 @@ async def analyze_pair(
         )
         raw_bars = ("INTRADAY", ltf_bars, htf_bars)
 
+    # v12.0: BUY/SELL decisions come ONLY from `nfi_freqcore_v12`, anchored to `15m / 1h` closed bars
+    # (guarded by real `1h + 4h` informative candles). `1m/5m/10m` views never create their own signals.
+    nfi_tf = effective_tf.lower() if effective_tf.lower() in ("15m", "30m", "1h", "4h") else "15m"
+    nfi_bars, nfi_h1_bars, nfi_h4_bars = await asyncio.gather(
+        market_feed.ensure_candles(spec.symbol, nfi_tf),
+        market_feed.ensure_candles(spec.symbol, "1h"),
+        market_feed.ensure_candles(spec.symbol, "4h"),
+    )
+    nfi_htf = {"1h": list(nfi_h1_bars or []), "4h": list(nfi_h4_bars or [])}
+
     def _compute_sync() -> tuple[Any, SignalRecord, dict[str, Any]]:
         from app.quant.alpha_v9 import evaluate_quant_v9_entry
         from app.quant.crypto_orderflow import (
@@ -288,70 +298,64 @@ async def analyze_pair(
             spec=spec,
             live_price=float(tick.price),
             spread_pips=float(tick.spread_pips),
-            bars=raw_bars[1],
-            base_signal=signal if signal.direction in ("BUY", "SELL") else None,
+            bars=nfi_bars,
+            base_signal=None,
             style=strat.style,
-            timeframe=effective_tf,
-            allow_cold_bars_signal=True,
+            timeframe=nfi_tf,
+            allow_cold_bars_signal=False,
+            htf_bars=nfi_htf,
         )
         from app.core.version import ENGINE_VERSION
 
-        if signal.direction in ("BUY", "SELL") and len(closed_ltf_bars) >= 24 and not q9_check.get("approved"):
-            veto_txt = str(q9_check.get("skip_reason_tr") or f"Quant {ENGINE_VERSION} Orderflow/SMC filtresi aktif")
-            signal = signal.model_copy(
-                update={
-                    "direction": "NEUTRAL",
-                    "status": "MONITORING",
-                    "can_execute": False,
-                    "block_reason": veto_txt,
-                    "reasoning": veto_txt,
-                }
-            )
-        elif q9_check.get("approved") and len(closed_ltf_bars) >= 24 and signal.direction == "NEUTRAL":
-            q_dir = str(q9_check.get("direction", "NEUTRAL")).upper()
-            if q_dir in ("BUY", "SELL"):
-                entry_q = float(q9_check.get("entry_price", tick.price))
-                half_band = max(float(q9_check.get("atr_val", entry_q * 0.001)) * 0.08, spec.pip_size)
+        q_dir = str(q9_check.get("direction", "NEUTRAL")).upper() if q9_check.get("approved") else "NEUTRAL"
+        if q_dir not in ("BUY", "SELL"):
+            # No fresh NFI-X8 / MultiMa transition -> the legacy analyzer direction is NEVER published.
+            if signal.direction in ("BUY", "SELL"):
+                veto_txt = str(q9_check.get("skip_reason_tr") or f"NFI {ENGINE_VERSION} geçiş sinyali yok")
                 signal = signal.model_copy(
                     update={
-                        "direction": q_dir,
-                        "status": "QUALIFIED",
-                        "can_execute": True,
-                        "confidence": int(round(float(q9_check.get("confluence_score", 72.0)))),
-                        "entry_low": round(entry_q - half_band, spec.decimals),
-                        "entry_high": round(entry_q + half_band, spec.decimals),
-                        "stop_loss": float(q9_check.get("stop_loss", signal.stop_loss)),
-                        "tp1": float(q9_check.get("tp1", signal.tp1)),
-                        "tp2": float(q9_check.get("tp2", signal.tp2)),
-                        "rr_ratio": float(q9_check.get("net_rr", signal.rr_ratio)),
-                        "expected_value_r": float(q9_check.get("expected_value_r", 0.24)),
-                        "kelly_mult": float(q9_check.get("kelly_mult", 1.0)),
-                        "quant_regime": str(q9_check.get("quant_regime", signal.quant_regime)),
-                        "quant_regime_tr": str(q9_check.get("quant_regime_tr", signal.quant_regime_tr)),
-                        "hurst_proxy": float(q9_check.get("hurst_proxy", signal.hurst_proxy)),
-                        "kaufman_er": float(q9_check.get("kaufman_er", signal.kaufman_er)),
-                        "meta_prob_pct": float(q9_check.get("ml_prob_pct", signal.meta_prob_pct)),
-                        "block_reason": None,
-                        "reasoning": str(q9_check.get("expert_commentary_tr") or signal.reasoning),
+                        "direction": "NEUTRAL",
+                        "status": "MONITORING",
+                        "can_execute": False,
+                        "block_reason": veto_txt,
+                        "reasoning": veto_txt,
                     }
                 )
-        elif q9_check.get("approved") and signal.direction in ("BUY", "SELL"):
+        else:
+            entry_q = float(q9_check.get("entry_price", tick.price))
+            half_band = max(float(q9_check.get("atr_val", entry_q * 0.001)) * 0.08, spec.pip_size)
             signal = signal.model_copy(
                 update={
-                    "expected_value_r": float(q9_check.get("expected_value_r", 0.22)),
+                    "direction": q_dir,
+                    "status": "QUALIFIED",
+                    "can_execute": True,
+                    "confidence": int(round(float(q9_check.get("confluence_score", 72.0)))),
+                    "entry_low": round(entry_q - half_band, spec.decimals),
+                    "entry_high": round(entry_q + half_band, spec.decimals),
+                    "stop_loss": float(q9_check.get("stop_loss", signal.stop_loss)),
+                    "tp1": float(q9_check.get("tp1", signal.tp1)),
+                    "tp2": float(q9_check.get("tp2", signal.tp2)),
+                    "rr_ratio": float(q9_check.get("net_rr", signal.rr_ratio)),
+                    "expected_value_r": float(q9_check.get("expected_value_r", 0.24)),
                     "kelly_mult": float(q9_check.get("kelly_mult", 1.0)),
                     "quant_regime": str(q9_check.get("quant_regime", signal.quant_regime)),
                     "quant_regime_tr": str(q9_check.get("quant_regime_tr", signal.quant_regime_tr)),
                     "hurst_proxy": float(q9_check.get("hurst_proxy", signal.hurst_proxy)),
                     "kaufman_er": float(q9_check.get("kaufman_er", signal.kaufman_er)),
                     "meta_prob_pct": float(q9_check.get("ml_prob_pct", signal.meta_prob_pct)),
+                    "pattern_name": str(q9_check.get("nfi_tag") or signal.pattern_name),
+                    "block_reason": None,
+                    "reasoning": str(q9_check.get("expert_commentary_tr") or signal.reasoning),
                 }
             )
 
         if signal.direction in ("BUY", "SELL") and signal.status == "QUALIFIED":
             exp_comm = {
                 "verdict": "ONAYLI_AL" if signal.direction == "BUY" else "ONAYLI_SAT",
-                "badge_tr": "🟢 ONAYLI AL" if signal.direction == "BUY" else "🔴 ONAYLI SAT",
+                "badge_tr": str(
+                    q9_check.get("nfi_tag_label_tr")
+                    or ("🟢 ONAYLI AL" if signal.direction == "BUY" else "🔴 ONAYLI SAT")
+                ),
                 "reason_tr": str(q9_check.get("expert_commentary_tr") or signal.reasoning),
             }
         elif cand_preview is not None:

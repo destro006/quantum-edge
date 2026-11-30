@@ -1329,6 +1329,9 @@ export const PersonalChart = memo(function PersonalChart({
                 {hoveredImmutable.outcome_label_tr}
               </span>
             </div>
+            {hoveredImmutable.badge_tr && (
+              <div className="text-[10px] font-sans font-bold text-[#38BDF8]">{hoveredImmutable.badge_tr}</div>
+            )}
             <div className="text-[10.5px] font-sans text-emerald-200">{hoveredImmutable.combo_label_tr}</div>
             <div className="text-[11px] text-ink tabular-nums">
               Giriş: {hoveredImmutable.entry_price} · SL: {hoveredImmutable.sl_price} · TP1:{" "}

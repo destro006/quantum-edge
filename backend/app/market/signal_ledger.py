@@ -118,6 +118,17 @@ async def ensure_signal_ledger_table() -> None:
             await conn.execute(
                 "INSERT INTO ohlcv_cache_migrations (key, applied_at) VALUES ('purge_synthetic_ledger_v1', datetime('now'))"
             )
+        # v12.0 one-time idempotent cutover (`v12_nfi_clean_cutover`): drop every pre-v12 legacy
+        # (Supertrend/EMA/MACD/SMC) ledger row once, so charts show ONLY NFI-X8 + MultiMa signals.
+        # After this marker exists the ledger is append-only again.
+        cur_v12 = await conn.execute(
+            "SELECT key FROM ohlcv_cache_migrations WHERE key = 'v12_nfi_clean_cutover'"
+        )
+        if await cur_v12.fetchone() is None:
+            await conn.execute("DELETE FROM signal_history_ledger")
+            await conn.execute(
+                "INSERT INTO ohlcv_cache_migrations (key, applied_at) VALUES ('v12_nfi_clean_cutover', datetime('now'))"
+            )
         await conn.commit()
         _ledger_ready_path = db_path
     finally:
@@ -133,271 +144,103 @@ def evaluate_causal_non_repainting_signals(
     window_start_ts: int = 0,
     now_utc: Optional[float] = None,
     btc_state: Optional[dict[str, Any]] = None,
+    htf_bars: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
-    Pure causal (`Zero-Lookahead`) + Closed-Bar Anti-Repaint signal generator (`Quant v10.1`):
-      - NEVER evaluates or fires a confirmed signal on an unclosed forming candle (`candles[-1]`)!
-      - Exposes any unclosed forming setup separately in `candidate_preview` (`FORMING_WAIT_CLOSE`).
-      - Enforces `PDH/PDL` & `4H` Dealing Range (`Premium > 0.85` / `Discount < 0.15` / `Mid-Range Chop`),
-        Crypto `CVD` + `BTC` Leader SMT, `XAUUSD`/FX Asia-Sweep + London/NY Killzone, and `1m/5m/10m` POI+Fee Shield.
+    v12.0 chart / ledger signal generator — 100% `nfi_freqcore_v12` (NFI-X8 + MultiMa):
+      - NEVER evaluates or fires a confirmed signal on an unclosed forming candle (`candles[-1]`).
+      - Fires only on the exact `False -> True` transition bar of an NFI / MultiMa entry tag, after
+        the Anti-Pump / Anti-Dump / Dead-Chop / Fee guards and the 6-bar CooldownPeriod.
+      - `PRO` and `PERSONAL` modes share the identical signal source (`personal_config` no longer
+        changes BUY/SELL decisions; it is accepted for API compatibility).
     """
-    from app.quant.alpha_v9 import compute_hurst_and_er_scalar
     from app.quant.crypto_orderflow import (
         build_forming_bar_candidate_preview,
-        compute_asia_and_killzone_arrays,
-        compute_dealing_range_and_pdh_pdl_arrays,
-        compute_kline_taker_cvd_arrays,
-        evaluate_v10_1_bar_gate,
-        extract_taker_buy_array,
         split_closed_vs_forming_candles,
-        timeframe_to_seconds,
+    )
+    from app.quant.nfi_freqcore_v12 import (
+        NFI_TAG_LABELS_TR,
+        VETO_LABELS_TR,
+        compute_nfi_from_candles,
+        evaluate_nfi_freqcore_at,
     )
 
-    tf_sec = timeframe_to_seconds(timeframe)
     closed_candles, forming_bar, sec_to_close = split_closed_vs_forming_candles(
         candles, timeframe=timeframe, now_utc=now_utc
     )
+    closed_candles = [c for c in closed_candles if not c.get("synthetic")] or closed_candles
     cand_preview = build_forming_bar_candidate_preview(
         forming_bar, closed_candles, spec, timeframe, sec_to_close
     )
 
     n = len(closed_candles)
-    if n < 22:
+    empty_score = {"total": 0, "wins": 0, "losses": 0, "open_count": 0, "win_rate_pct": 0.0}
+    if n < 30:
         return {
             "signals": [],
             "candidate_preview": cand_preview,
+            "signal_engine": "NFI_FREQCORE_V12",
             "expert_commentary": {
                 "verdict": "PUSUDA_BEKLE",
                 "badge_tr": "⏳ PUSUDA BEKLE — Veri Birikiyor",
                 "reason_tr": (
                     cand_preview["reason_tr"]
                     if cand_preview
-                    else f"{spec.symbol} kapalı mum serisi tamamlanıyor; onaylı kurulum bekleniyor."
+                    else f"{spec.symbol} kapalı mum serisi tamamlanıyor; NFI-X8 kurulumu bekleniyor."
                 ),
             },
-            "scorecard": {
-                "total": 0,
-                "wins": 0,
-                "losses": 0,
-                "open_count": 0,
-                "win_rate_pct": 0.0,
-            },
+            "scorecard": dict(empty_score),
         }
 
-    times = np.array([int(c["time"]) for c in closed_candles], dtype=np.int64)
-    opens = np.array([float(c["open"]) for c in closed_candles], dtype=np.float64)
-    highs = np.array([float(c["high"]) for c in closed_candles], dtype=np.float64)
-    lows = np.array([float(c["low"]) for c in closed_candles], dtype=np.float64)
-    closes = np.array([float(c["close"]) for c in closed_candles], dtype=np.float64)
-    vols = np.array([max(float(c.get("volume", 1.0) or 1.0), 1e-6) for c in closed_candles], dtype=np.float64)
-    taker_buy = extract_taker_buy_array(closed_candles)
-
-    p_cfg = personal_config or {}
-    bs = p_cfg.get("buy_sell_settings") or {}
-    sp = p_cfg.get("strategy_params") or {}
-
-    st_period = int(bs.get("supertrend_period", 10) or 10)
-    st_mult = float(bs.get("supertrend_mult", 3.0) or 3.0)
-    ema_fast_p = 9
-    ema_slow_p = int(bs.get("ema_filter_period", 21) or 21)
-    min_gap_bars = max(5, int(bs.get("min_signal_gap_bars", 8) or 8))
-    sl_atr_mult = float(sp.get("sl_atr_mult", bs.get("sl_atr_mult", 1.35)) or 1.35)
-    tp1_rr_mult = float(sp.get("tp1_rr_mult", bs.get("tp1_rr_mult", 1.65)) or 1.65)
-    tp2_rr_mult = float(sp.get("tp2_rr_mult", bs.get("tp2_rr_mult", 2.65)) or 2.65)
-
-    # Strictly forward-only causal indicator arrays
-    tr = _causal_true_range(highs, lows, closes)
-    atr14 = _causal_rma(tr, 14)
-    atr_st = _causal_rma(tr, st_period)
-    st_dir, _ = _causal_supertrend(highs, lows, closes, atr_st, st_mult)
-    ema_fast = _causal_ema(closes, ema_fast_p)
-    ema_slow = _causal_ema(closes, ema_slow_p)
-    ema_macro = _causal_ema(closes, 55)
-    rsi14 = _causal_rsi(closes, 14)
-    adx14 = _causal_adx(highs, lows, tr, 14)
-    chop14 = _causal_chop(highs, lows, tr, 14)
-    macd_line = _causal_ema(closes, 12) - _causal_ema(closes, 26)
-    macd_sig = _causal_ema(macd_line, 9)
-
-    # Causal UTC Session VWAP
-    vwap = np.empty(n, dtype=np.float64)
-    cum_pv = 0.0
-    cum_v = 0.0
-    prev_d = -1
-    for i in range(n):
-        d_id = int(times[i]) // 86400
-        if d_id != prev_d:
-            cum_pv = 0.0
-            cum_v = 0.0
-            prev_d = d_id
-        tp_v = (float(highs[i]) + float(lows[i]) + float(closes[i])) / 3.0
-        cum_pv += tp_v * float(vols[i])
-        cum_v += float(vols[i])
-        vwap[i] = cum_pv / max(cum_v, 1e-9)
-
-    rvol20 = np.ones(n, dtype=np.float64)
-    vwap_z = np.zeros(n, dtype=np.float64)
-    hurst_arr = np.full(n, 0.52, dtype=np.float64)
-    for i in range(4, n):
-        sv = max(0, i - 20)
-        vm = float(np.mean(vols[sv:i]))
-        rvol20[i] = min(8.0, max(0.1, float(vols[i]) / max(vm, 1e-6)))
-        std20_i = max(float(np.std(closes[max(0, i - 19) : i + 1])), float(atr14[i]) * 0.25, 1e-9)
-        vwap_z[i] = max(-5.0, min(5.0, (float(closes[i]) - float(vwap[i])) / std20_i))
-        h_v, _ = compute_hurst_and_er_scalar(closes[max(0, i - 38) : i + 1])
-        hurst_arr[i] = h_v
-
-    cvd_pack = compute_kline_taker_cvd_arrays(opens, highs, lows, closes, vols, taker_buy_vols=taker_buy)
-    dr_pack = compute_dealing_range_and_pdh_pdl_arrays(times, opens, highs, lows, closes, atr14, tf_sec=tf_sec)
-    kz_pack = compute_asia_and_killzone_arrays(
-        times, opens, highs, lows, closes, atr14, rvol20, pdh=dr_pack["pdh"], pdl=dr_pack["pdl"]
-    )
+    last_close = float(closed_candles[-1]["close"])
     fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
+    rt_cost_px = max(spec.pip_size * 1.2, last_close * 0.0001) + last_close * fee_rate
+    arrs = compute_nfi_from_candles(
+        closed_candles, timeframe=timeframe, roundtrip_cost_px=rt_cost_px, htf_bars=htf_bars
+    )
+    times = arrs["times"]
+    opens = arrs["opens"]
+    highs = arrs["highs"]
+    lows = arrs["lows"]
+    closes = arrs["closes"]
+    n = len(closes)
 
     emitted_raw: list[dict[str, Any]] = []
-    last_signal_idx = -999
-    last_dir = 0
-    last_veto_reason_tr = ""
-
-    for t in range(20, n):
-        if (t - last_signal_idx) < min_gap_bars:
-            continue
-
-        c = float(closes[t])
-        sd = int(st_dir[t])
-        sd_prev = int(st_dir[t - 1])
-        ef = float(ema_fast[t])
-        es = float(ema_slow[t])
-        ef_prev = float(ema_fast[t - 1])
-        es_prev = float(ema_slow[t - 1])
-        r_v = float(rsi14[t])
-        adx_v = float(adx14[t])
-        chop_v = float(chop14[t])
-        m_hist = float(macd_line[t] - macd_sig[t])
-        m_hist_prev = float(macd_line[t - 1] - macd_sig[t - 1])
-
-        chosen_dir: int = 0
-        score = 0.0
-        combo_label = ""
-        is_brk_trig = False
-
-        # v10.1 Priority Institutional Liquidity Sweeps (`Judas Killzone` & `PDH/PDL SFP`)
-        if float(kz_pack["judas_bull"][t]) >= 0.85 or (float(dr_pack["sfp_bull"][t]) >= 0.85 and float(dr_pack["range_pct"][t]) <= 0.30):
-            chosen_dir = 1
-            score = 81.0
-            combo_label = "Kurumsal Likidite Süpürmesi (SFP / Killzone) + Kapalı Mum Onayı"
-        elif float(kz_pack["judas_bear"][t]) >= 0.85 or (float(dr_pack["sfp_bear"][t]) >= 0.85 and float(dr_pack["range_pct"][t]) >= 0.70):
-            chosen_dir = -1
-            score = 81.0
-            combo_label = "Kurumsal Tepe Likidite Süpürmesi (Bearish SFP / Killzone) + Kapalı Mum Onayı"
-        elif mode == "PRO":
-            st_flip_up = sd == 1 and sd_prev == -1
-            st_flip_dn = sd == -1 and sd_prev == 1
-            ema_cross_up = ef > es and ef_prev <= es_prev
-            ema_cross_dn = ef < es and ef_prev >= es_prev
-            vwap_up = c >= float(vwap[t])
-            vwap_dn = c <= float(vwap[t])
-
-            if (st_flip_up or (ema_cross_up and sd == 1)) and adx_v >= 15.5 and chop_v <= 63.0 and r_v <= 74.0:
-                chosen_dir = 1
-                is_brk_trig = True
-                score = min(94.0, 62.0 + (8.0 if vwap_up else 0.0) + (7.0 if c >= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
-                combo_label = "Pro v10.1: Supertrend + EMA Kırılımı + ADX/VWAP Kapalı Mum Onayı"
-            elif (st_flip_dn or (ema_cross_dn and sd == -1)) and adx_v >= 15.5 and chop_v <= 63.0 and r_v >= 26.0:
-                chosen_dir = -1
-                is_brk_trig = True
-                score = min(94.0, 62.0 + (8.0 if vwap_dn else 0.0) + (7.0 if c <= float(ema_macro[t]) else 0.0) + min(12.0, (adx_v - 15.0) * 0.6))
-                combo_label = "Pro v10.1: Supertrend + EMA Kırılımı + ADX/VWAP Kapalı Mum Onayı"
-        else:
-            st_flip_up = sd == 1 and sd_prev == -1
-            st_flip_dn = sd == -1 and sd_prev == 1
-            macd_turn_up = m_hist > 0 and m_hist_prev <= 0 and sd == 1 and ef >= es
-            macd_turn_dn = m_hist < 0 and m_hist_prev >= 0 and sd == -1 and ef <= es
-
-            if (st_flip_up or macd_turn_up) and r_v <= 75.0 and chop_v <= 64.0:
-                if st_flip_up or last_dir != 1 or (t - last_signal_idx) >= min_gap_bars * 2:
-                    chosen_dir = 1
-                    is_brk_trig = bool(st_flip_up)
-                    score = min(92.0, 60.0 + (9.0 if ef > es else 0.0) + (7.0 if r_v > 51.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
-                    combo_label = (
-                        f"Supertrend ({st_period},{st_mult}) Dönüşü + EMA {ema_fast_p}/{ema_slow_p} + RSI ({r_v:.0f})"
-                        if st_flip_up
-                        else f"MACD Momentum + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
-                    )
-            elif (st_flip_dn or macd_turn_dn) and r_v >= 25.0 and chop_v <= 64.0:
-                if st_flip_dn or last_dir != -1 or (t - last_signal_idx) >= min_gap_bars * 2:
-                    chosen_dir = -1
-                    is_brk_trig = bool(st_flip_dn)
-                    score = min(92.0, 60.0 + (9.0 if ef < es else 0.0) + (7.0 if r_v < 49.0 else 0.0) + (6.0 if adx_v >= 18.0 else 0.0))
-                    combo_label = (
-                        f"Supertrend ({st_period},{st_mult}) Dönüşü + EMA {ema_fast_p}/{ema_slow_p} + RSI ({r_v:.0f})"
-                        if st_flip_dn
-                        else f"MACD Momentum + Supertrend + EMA {ema_fast_p}/{ema_slow_p}"
-                    )
-
-        if chosen_dir == 0:
-            continue
-
-        atr_v = max(float(atr14[t]), spec.pip_size * 4.0, c * 0.0007)
-        sl_dist = atr_v * sl_atr_mult
-        tp1_dist = sl_dist * tp1_rr_mult
-        tp2_dist = sl_dist * tp2_rr_mult
-        rt_cost_px = max(spec.pip_size * 1.2, c * 0.0001) + c * fee_rate
-
-        v10_gate = evaluate_v10_1_bar_gate(
+    for t in np.nonzero(arrs["nfi_signal_tag"])[0]:
+        t = int(t)
+        cand = evaluate_nfi_freqcore_at(
+            t,
+            closes,
+            arrs,
+            rt_cost_px,
             symbol=spec.symbol,
             asset_class=spec.asset_class,
-            timeframe=timeframe,
-            direction="BUY" if chosen_dir == 1 else "SELL",
-            idx=t,
-            times=times,
-            opens=opens,
-            highs=highs,
-            lows=lows,
-            closes=closes,
-            atr_val=atr_v,
-            hurst_val=float(hurst_arr[t]),
-            rvol_val=float(rvol20[t]),
-            vwap_z=float(vwap_z[t]),
-            roundtrip_cost_px=rt_cost_px,
-            tp1_dist=tp1_dist,
-            dr_pack=dr_pack,
-            cvd_pack=cvd_pack,
-            kz_pack=kz_pack,
             btc_state=btc_state if t == n - 1 else None,
-            is_breakout=is_brk_trig,
         )
-        if not v10_gate["approved"]:
-            if t >= n - 4:
-                last_veto_reason_tr = str(v10_gate["reason_tr"])
+        if cand is None:
             continue
-
-        score = min(97.0, max(55.0, score + float(v10_gate["score_delta"])))
-        if v10_gate.get("reason_tr"):
-            combo_label = f"{combo_label} · {v10_gate['reason_tr']}"
-
-        sl_px = round(c - chosen_dir * sl_dist, spec.decimals)
-        tp1_px = round(c + chosen_dir * tp1_dist, spec.decimals)
-        tp2_px = round(c + chosen_dir * tp2_dist, spec.decimals)
-
+        d_int = int(cand["dir_int"])
+        c = float(closes[t])
+        sl_dist = float(cand["sl_dist"])
+        tp1_dist = float(cand["tp1_dist"])
+        tp2_dist = float(cand["tp2_dist"])
         emitted_raw.append(
             {
                 "bar_idx": t,
                 "bar_ts": int(times[t]),
-                "direction": "BUY" if chosen_dir == 1 else "SELL",
-                "dir_int": chosen_dir,
+                "direction": str(cand["direction"]),
+                "dir_int": d_int,
                 "entry_price": round(c, spec.decimals),
-                "sl_price": sl_px,
-                "tp1_price": tp1_px,
-                "tp2_price": tp2_px,
+                "sl_price": round(c - d_int * sl_dist, spec.decimals),
+                "tp1_price": round(c + d_int * tp1_dist, spec.decimals),
+                "tp2_price": round(c + d_int * tp2_dist, spec.decimals),
                 "sl_dist": sl_dist,
                 "tp1_dist": tp1_dist,
-                "score": round(score, 1),
-                "combo_label_tr": combo_label,
+                "score": round(float(cand["base_score"]), 1),
+                "nfi_tag": str(cand["nfi_tag"]),
+                "combo_label_tr": f"{cand['nfi_tag_label_tr']} · {cand['nfi_explain_tr']}",
             }
         )
-        last_signal_idx = t
-        last_dir = chosen_dir
 
     # Forward conservative outcome check (`CONSERVATIVE_SL_FIRST`) — NEVER deletes `SL_HIT`!
     final_signals: list[dict[str, Any]] = []
@@ -414,7 +257,6 @@ def evaluate_causal_non_repainting_signals(
         outcome: Literal["OPEN", "TP_HIT", "SL_HIT"] = "OPEN"
         realized_r = 0.0
         resolved_ts: Optional[int] = None
-
         for k in range(t_idx + 1, n):
             hit = _resolve_intrabar_hit(
                 direction=d_int,
@@ -437,13 +279,11 @@ def evaluate_causal_non_repainting_signals(
                 break
 
         if outcome == "OPEN" and t_idx < n - 1:
-            cur_c = float(closes[-1])
-            realized_r = round(((cur_c - float(sig["entry_price"])) * d_int) / sl_dist, 2)
+            realized_r = round(((float(closes[-1]) - float(sig["entry_price"])) * d_int) / sl_dist, 2)
 
-        sig_id = f"shl-{spec.symbol.replace('/', '')}-{timeframe}-{mode}-{sig['bar_ts']}"
         final_signals.append(
             {
-                "id": sig_id,
+                "id": f"shl-{spec.symbol.replace('/', '')}-{timeframe}-{mode}-{sig['bar_ts']}",
                 "symbol": spec.symbol,
                 "timeframe": timeframe,
                 "mode": mode,
@@ -454,6 +294,8 @@ def evaluate_causal_non_repainting_signals(
                 "tp1_price": sig["tp1_price"],
                 "tp2_price": sig["tp2_price"],
                 "score": sig["score"],
+                "nfi_tag": sig["nfi_tag"],
+                "signal_engine": "NFI_FREQCORE_V12",
                 "combo_label_tr": sig["combo_label_tr"],
                 "outcome": outcome,
                 "outcome_label_tr": (
@@ -473,32 +315,33 @@ def evaluate_causal_non_repainting_signals(
     wr = round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0
 
     recent_open = next((s for s in reversed(final_signals) if s["outcome"] == "OPEN"), None)
-    last_rng_pct = round(float(dr_pack["range_pct"][-1]) * 100.0, 0)
+    last_veto = int(arrs["nfi_veto_mask"][-1])
     if recent_open is not None and int(recent_open["bar_ts"]) >= int(times[max(0, n - 4)]):
         verdict = "ONAYLI_AL" if recent_open["direction"] == "BUY" else "ONAYLI_SAT"
-        badge_tr = "🟢 ONAYLI AL" if recent_open["direction"] == "BUY" else "🔴 ONAYLI SAT"
+        badge_tr = NFI_TAG_LABELS_TR.get(str(recent_open["nfi_tag"]), "🟢 ONAYLI AL" if recent_open["direction"] == "BUY" else "🔴 ONAYLI SAT")
         reason_tr = str(recent_open["combo_label_tr"])
     elif cand_preview is not None:
         verdict = "PUSUDA_BEKLE"
         badge_tr = "⏳ PUSUDA BEKLE — Mum Kapanışı Bekleniyor"
         reason_tr = str(cand_preview["reason_tr"])
-    elif last_veto_reason_tr:
+    elif last_veto:
         verdict = "PUSUDA_BEKLE"
-        badge_tr = "⏳ PUSUDA BEKLE — Tuzak Kalkanı Aktif"
-        reason_tr = last_veto_reason_tr
+        badge_tr = "⏳ PUSUDA BEKLE — NFI Kalkanı Aktif"
+        reason_tr = ", ".join(lbl for bit, lbl in VETO_LABELS_TR.items() if last_veto & bit)
     else:
         verdict = "PUSUDA_BEKLE"
-        badge_tr = "⏳ PUSUDA BEKLE — Orta Bant / Onay Bekleniyor"
-        reason_tr = f"{spec.symbol} şu an 4S menzilin %{last_rng_pct:.0f} bölgesinde; kapalı mum kırılım veya PDH/PDL likidite süpürmesi bekleniyor."
+        badge_tr = "⏳ PUSUDA BEKLE — NFI-X8 / MultiMa Geçişi Bekleniyor"
+        h1_up = float(arrs["nfi_h1_close"][-1]) > float(arrs["nfi_h1_ema200"][-1])
+        reason_tr = (
+            f"{spec.symbol} 1S trend {'yukarı' if h1_up else 'aşağı'} (EMA200); "
+            f"{'dip dönüşü (RSI4 < 30 sonrası kanca)' if h1_up else 'tepki reddi (RSI4 > 70 sonrası kanca)'} bekleniyor."
+        )
 
     return {
         "signals": final_signals,
         "candidate_preview": cand_preview,
-        "expert_commentary": {
-            "verdict": verdict,
-            "badge_tr": badge_tr,
-            "reason_tr": reason_tr,
-        },
+        "signal_engine": "NFI_FREQCORE_V12",
+        "expert_commentary": {"verdict": verdict, "badge_tr": badge_tr, "reason_tr": reason_tr},
         "scorecard": {
             "total": len(final_signals),
             "wins": wins,
@@ -507,6 +350,38 @@ def evaluate_causal_non_repainting_signals(
             "win_rate_pct": wr,
         },
     }
+
+
+def project_signals_to_micro_timeframe(
+    signals: list[dict[str, Any]],
+    *,
+    source_tf: str,
+    target_tf: str,
+) -> list[dict[str, Any]]:
+    """
+    Projects authoritative `15m` NFI signals onto a `1m / 5m / 10m` chart: each marker lands on the
+    micro bar that ends exactly when the 15m signal candle closed (no micro-timeframe signal is ever
+    generated, so there is no 1-minute whipsaw spam).
+    """
+    from app.quant.nfi_freqcore_v12 import timeframe_seconds
+
+    src_sec = timeframe_seconds(source_tf)
+    tgt_sec = timeframe_seconds(target_tf)
+    out: list[dict[str, Any]] = []
+    for s in signals:
+        close_ts = int(s["bar_ts"]) + src_sec
+        proj_ts = close_ts - tgt_sec
+        out.append(
+            {
+                **s,
+                "bar_ts": proj_ts,
+                "source_bar_ts": int(s["bar_ts"]),
+                "projected_from_timeframe": source_tf,
+                "timeframe": target_tf,
+                "badge_tr": "🛡️ NFI-15dk Onaylı Sinyal",
+            }
+        )
+    return out
 
 
 async def persist_and_merge_immutable_ledger(
@@ -668,16 +543,23 @@ async def get_immutable_signals_history(
     from app.brain.disk_guard import rescue_data_volume_via_tmp
     from app.market.providers.base import normalize_timeframe
 
+    from app.quant.nfi_freqcore_v12 import NFI_MICRO_TIMEFRAMES
+
     norm_tf = normalize_timeframe(timeframe, default="15m")
     try:
         spec = get_instrument(symbol)
     except Exception:
         spec = get_instrument("XAUUSD")
 
+    # v12.0: never generate noisy micro-timeframe signals. `1m/5m/10m` charts receive the authoritative
+    # `15m` NFI-X8 signals projected onto their timestamps (`🛡️ NFI-15dk Onaylı Sinyal`).
+    projection_target_tf: Optional[str] = norm_tf if norm_tf in NFI_MICRO_TIMEFRAMES else None
+    signal_tf = "15m" if projection_target_tf else norm_tf
+
     try:
         hist_pack = await load_deep_chart_history(
             symbol=spec.symbol,
-            timeframe=norm_tf,
+            timeframe=signal_tf,
             range_key=range_key,
             allow_network=True,
         )
@@ -738,10 +620,18 @@ async def get_immutable_signals_history(
         open_cnt = sum(1 for s in merged_signals if s["outcome"] == "OPEN")
         closed_cnt = wins + losses
 
+        if projection_target_tf:
+            merged_signals = project_signals_to_micro_timeframe(
+                merged_signals, source_tf=eff_tf, target_tf=projection_target_tf
+            )
+
         return {
             "symbol": spec.symbol,
             "requested_timeframe": timeframe,
-            "effective_timeframe": eff_tf,
+            "signal_engine": "NFI_FREQCORE_V12",
+            "signal_source_timeframe": eff_tf,
+            "projected_to_timeframe": projection_target_tf,
+            "effective_timeframe": projection_target_tf or eff_tf,
             "range_key": range_key.upper(),
             "mode": mode,
             "resolution_note_tr": hist_pack["resolution_note_tr"],

@@ -209,10 +209,18 @@ async def _deferred_startup_warmup() -> None:
         async def _auto_bootcamp_after_ready() -> None:
             try:
                 await asyncio.sleep(2.0)
-                from app.market.priority_hydrator import restore_ml_samples_and_rules_v11_4
+                from app.market.priority_hydrator import (
+                    restore_ml_samples_and_rules_v11_4,
+                    run_v12_nfi_freqai_cutover_once,
+                )
                 from app.simulation.live_arena_3mode import live_arena_engine
 
                 await restore_ml_samples_and_rules_v11_4(allow_network=True)
+                # v12.0 one-time `v12_nfi_clean_cutover`: legacy chart ledger purge + FreqAI refit on NFI setups
+                try:
+                    await run_v12_nfi_freqai_cutover_once(allow_network=True)
+                except Exception as exc_v12:
+                    _startup_logger.warning("[V12Cutover] Non-fatal warning: %s", exc_v12)
                 await live_arena_engine.maybe_auto_warmstart_24h(allow_network=True)
 
                 await asyncio.sleep(5.0)

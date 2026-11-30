@@ -54,9 +54,11 @@ async def _make_arena(tmp_path: Path) -> LiveThreeModeArenaEngine:
 
 
 def test_ssot_v11_5() -> None:
-    assert ENGINE_VERSION == "v11.5"
+    # v11.5 behaviour must persist in later engine versions; backend & frontend SSOT must always match.
+    major, minor = (int(x) for x in ENGINE_VERSION.lstrip("v").split(".")[:2])
+    assert (major, minor) >= (11, 5)
     fe_ver = (FRONTEND_DIR / "src" / "lib" / "version.ts").read_text(encoding="utf-8")
-    assert 'FALLBACK_ENGINE_VERSION = "v11.5"' in fe_ver
+    assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_ver
 
 
 @pytest.mark.asyncio

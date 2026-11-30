@@ -915,6 +915,9 @@ export function ChartWorkspace() {
                 {hoveredSignal.outcome_label_tr}
               </span>
             </div>
+            {hoveredSignal.badge_tr && (
+              <div className="text-[10px] font-sans font-bold text-[#38BDF8]">{hoveredSignal.badge_tr}</div>
+            )}
             <div className="text-[10.5px] font-sans text-emerald-200">{hoveredSignal.combo_label_tr}</div>
             <div className="text-[11px] text-ink">
               Giriş: {hoveredSignal.entry_price} · SL: {hoveredSignal.sl_price} · TP1: {hoveredSignal.tp1_price}

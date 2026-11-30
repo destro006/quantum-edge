@@ -51,6 +51,13 @@ export interface ImmutableSignalRecord {
   resolved_ts: number | null;
   /** Fired on a synthetic continuity bar: shown for context, NOT stored in the immutable ledger. */
   synthetic?: boolean;
+  /** v12.0 NFI-X8 / MultiMa entry tag (e.g. `NFI_L1_DIP_RECLAIM`). */
+  nfi_tag?: string;
+  signal_engine?: string;
+  /** Set when a `15m` signal is projected onto a `1m/5m/10m` chart. */
+  projected_from_timeframe?: string;
+  source_bar_ts?: number;
+  badge_tr?: string;
 }
 
 export interface FormingCandidatePreview {
@@ -77,6 +84,9 @@ export interface SignalsHistoryResponse {
   symbol: string;
   requested_timeframe: string;
   effective_timeframe: string;
+  signal_engine?: string;
+  signal_source_timeframe?: string;
+  projected_to_timeframe?: string | null;
   range_key: ChartHistoryRangeKey;
   mode: "PRO" | "PERSONAL";
   resolution_note_tr: string | null;

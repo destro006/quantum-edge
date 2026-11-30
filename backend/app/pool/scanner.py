@@ -335,75 +335,33 @@ def evaluate_symbol_causal_blind_sync(
             adx_t = float(adx14[t])
             chop_t = float(chop14[t])
             rsi_t = float(rsi14[t])
-            h_t = float(q9["hurst_proxy"][t])
-            er_t = float(q9["kaufman_er_20"][t])
-            q_reg = int(q9["quant_regime_code"][t])
-            if q_reg == 0:  # NO_TRADE_NOISE_ZONE -> 0 orders, 0 fee bleed
+            # v12.0 single signal source: every family trades ONLY NFI-X8 / MultiMa transitions.
+            # Family -> tag group: SQUEEZE_BREAKOUT = MultiMa trend-alignment breaks, EMA_RIBBON_PULLBACK =
+            # NFI dip-reclaim / rally-reject, SMC_TREND_LOCK = all four tags.
+            nfi_cand = evaluate_primary_alpha_v9_at(
+                t, opens, highs, lows, closes, q9, roundtrip_cost_px=float(cost_arr_px[t]),
+                symbol=spec.symbol, asset_class=spec.asset_class,
+            )
+            if nfi_cand is None:
                 continue
-
-            sig_dir: str | None = None
-            is_mean_rev_entry = False
-            if q_reg == 2 or h_t < 0.46:
-                # MEAN_REVERSION_RANGE: Breakouts strictly FORBIDDEN! Activate Liquidity-Sweep / VWAP reversal only!
-                if fam_key == "SQUEEZE_BREAKOUT":
-                    continue
-                mr_cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=float(cost_arr_px[t]))
-                if mr_cand is not None and mr_cand["quant_regime"] == "MEAN_REVERSION_RANGE":
-                    sig_dir = str(mr_cand["direction"])
-                    is_mean_rev_entry = True
-            else:
-                if fam_key == "SQUEEZE_BREAKOUT":
-                    prev_high = float(np.max(highs[max(0, t - 12) : t]))
-                    prev_low = float(np.min(lows[max(0, t - 12) : t]))
-                    if c_t > prev_high and ema9[t] > ema21[t] >= ema55[t] * 0.999 and h_t > 0.54 and er_t > 0.30 and rsi_t <= 74.0:
-                        sig_dir = "BUY"
-                    elif c_t < prev_low and ema9[t] < ema21[t] <= ema55[t] * 1.001 and h_t > 0.54 and er_t > 0.30 and rsi_t >= 26.0:
-                        sig_dir = "SELL"
-                elif fam_key == "SMC_TREND_LOCK":
-                    st_flip_up = st_dir[t] > 0 and (st_dir[t - 1] <= 0 or (c_t > ema21[t] > ema55[t] and closes[t - 1] <= ema21[t - 1]))
-                    st_flip_dn = st_dir[t] < 0 and (st_dir[t - 1] >= 0 or (c_t < ema21[t] < ema55[t] and closes[t - 1] >= ema21[t - 1]))
-                    if st_flip_up and h_t >= 0.52 and er_t >= 0.28 and 42.0 <= rsi_t <= 72.0:
-                        sig_dir = "BUY"
-                    elif st_flip_dn and h_t >= 0.52 and er_t >= 0.28 and 28.0 <= rsi_t <= 58.0:
-                        sig_dir = "SELL"
-                else:  # EMA_RIBBON_PULLBACK
-                    bull_ribbon = ema9[t] > ema21[t] > ema55[t]
-                    bear_ribbon = ema9[t] < ema21[t] < ema55[t]
-                    if bull_ribbon and lows[t] <= ema21[t] * 1.0015 and c_t > ema9[t] and h_t >= 0.52 and 44.0 <= rsi_t <= 68.0:
-                        sig_dir = "BUY"
-                    elif bear_ribbon and highs[t] >= ema21[t] * 0.9985 and c_t < ema9[t] and h_t >= 0.52 and 32.0 <= rsi_t <= 56.0:
-                        sig_dir = "SELL"
-
-            if sig_dir is None:
-                # Check Quant v10 SFP / Killzone Judas primary alpha even when ribbon hasn't crossed yet
-                v10_cand = evaluate_primary_alpha_v9_at(t, opens, highs, lows, closes, q9, roundtrip_cost_px=float(cost_arr_px[t]))
-                if v10_cand is not None:
-                    sig_dir = str(v10_cand["direction"])
-                    is_mean_rev_entry = v10_cand["quant_regime"] == "MEAN_REVERSION_RANGE"
-                else:
-                    continue
-
-            # Quant v10.2 Anti-Trap Gate (NEVER drops breakout winners; only blocks pure chop or adverse CVD!)
-            cvd_z_p = float(q9["taker_cvd_zscore"][t]) if "taker_cvd_zscore" in q9 else 0.0
-            if 0.45 <= h_t <= 0.53 and er_t < 0.20:
+            nfi_tag = str(nfi_cand.get("nfi_tag") or "")
+            if fam_key == "SQUEEZE_BREAKOUT" and not nfi_tag.startswith("MULTIMA_"):
                 continue
-            if not is_mean_rev_entry:
-                if (sig_dir == "BUY" and cvd_z_p < -1.35) or (sig_dir == "SELL" and cvd_z_p > 1.35):
-                    continue
-                if not (er_t >= 0.26 or adx_t >= 20.0):
-                    continue
+            if fam_key == "EMA_RIBBON_PULLBACK" and not nfi_tag.startswith("NFI_"):
+                continue
+            sig_dir = str(nfi_cand["direction"])
 
-            # Next-bar open fill (`t + 1`) — ZERO LOOKAHEAD + Asymmetric Quant v10.2 Physics!
+            # Next-bar open fill (`t + 1`) — ZERO LOOKAHEAD
             raw_open_next = float(opens[t + 1])
             d_int = 1 if sig_dir == "BUY" else -1
             d_sign = float(d_int)
             entry_px = round(raw_open_next * (1.0 + d_sign * half_spread_frac), spec.decimals)
-            sl_dist = max(min(atr_t * 2.20, atr_t * 1.40), entry_px * 0.0012, spec.pip_size * 5.0)
+            sl_dist = max(float(nfi_cand["sl_dist"]), entry_px * 0.0012, spec.pip_size * 5.0)
             init_sl = round(max(spec.pip_size, entry_px - d_sign * sl_dist), spec.decimals)
             cur_sl = init_sl
-            tp1_mult = 1.55 if is_mean_rev_entry else 1.45
-            tp2_mult = 2.65 if is_mean_rev_entry else 3.20
-            part_frac = 0.50 if is_mean_rev_entry else 0.25
+            tp1_mult = max(1.0, float(nfi_cand["tp1_dist"]) / max(float(nfi_cand["sl_dist"]), 1e-12))
+            tp2_mult = max(2.4, float(nfi_cand["tp2_dist"]) / max(float(nfi_cand["sl_dist"]), 1e-12))
+            part_frac = float(nfi_cand.get("tp1_partial_pct", 40.0)) / 100.0
             tp1_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * tp1_mult), spec.decimals)
             tp2_px = round(max(spec.pip_size, entry_px + d_sign * sl_dist * tp2_mult), spec.decimals)
 
@@ -1295,32 +1253,39 @@ class PoolDiscoveryAndBlindEngine:
                     px = float(snap.price if (snap and snap.price > 0) else cand["live_price"])
                     if px <= 0:
                         continue
-                    direction = str(cand["latest_signal_dir"])
+                    # v12.0: live pool entries require a fresh closed-bar NFI-X8 / MultiMa transition on real
+                    # 15m candles (no more `fallback_direction` from the historical family scan).
+                    try:
+                        bars_15m, _ = await multi_exchange_collector.fetch_real_pool_candles(
+                            sym, "15m", limit=300, allow_network=True
+                        )
+                    except Exception:
+                        bars_15m = []
+                    if len(bars_15m) < 60:
+                        continue
                     q9_pack = evaluate_quant_v9_entry(
                         spec=spec,
                         live_price=px,
                         spread_pips=max(0.2, (float(cand["avg_spread_bps"]) / 10000.0) * px / max(spec.pip_size, 1e-9)),
-                        bars=[],
-                        fallback_direction=direction,
+                        bars=bars_15m,
                         style="INTRADAY",
+                        timeframe="15m",
                         base_stake_usd=STAKE_USD_DEFAULT,
                         max_stake_usd=STAKE_USD_DEFAULT * 1.5,
                         min_confluence_score=60.0,
                         min_ml_win_prob=52.0,
                         min_net_rr=1.75,
                         min_ev_r=EV_MIN_GATE_R,
-                        allow_cold_bars_signal=True,
+                        allow_cold_bars_signal=False,
                     )
                     if not q9_pack.get("approved"):
                         continue
 
-                    d_sign = 1.0 if direction == "BUY" else -1.0
+                    direction = str(q9_pack["direction"])
                     feats = dict(self._latest_features_by_sym.get(sym, {}))
-                    atr_v = max(float(feats.get("atr", px * 0.0025)), spec.pip_size * 5.0, px * 0.0012)
-                    sl_dist = atr_v * 1.35
-                    sl_px = round(max(spec.pip_size, px - d_sign * sl_dist), spec.decimals)
-                    tp1_px = round(max(spec.pip_size, px + d_sign * sl_dist * 1.45), spec.decimals)
-                    tp2_px = round(max(spec.pip_size, px + d_sign * sl_dist * 3.20), spec.decimals)
+                    sl_px = float(q9_pack["stop_loss"])
+                    tp1_px = float(q9_pack["tp1"])
+                    tp2_px = float(q9_pack["tp2"])
                     stake_sized = float(q9_pack.get("recommended_stake_usd") or STAKE_USD_DEFAULT)
                     fee_usd = round(
                         stake_sized * LEVERAGE_DEFAULT * _roundtrip_fee_rate(spec.asset_class, float(cand["avg_spread_bps"])),
@@ -1358,7 +1323,7 @@ class PoolDiscoveryAndBlindEngine:
                             stake_sized,
                             LEVERAGE_DEFAULT,
                             fee_usd,
-                            f"⏳ Canlı Kör Havuz İşlemi Açık ({cand['best_exchange']} · EV {float(q9_pack.get('ev_r', 0.22)):+.2f}R) — +1.45R (%30 TP1 + 0.20R BE) -> 2.8x ATR Runner aktif.",
+                            f"⏳ Canlı Kör Havuz İşlemi Açık ({cand['best_exchange']} · {q9_pack.get('nfi_tag_label_tr') or 'NFI-X8'} · EV {float(q9_pack.get('expected_value_r', 0.22)):+.2f}R) — +1.0R (%40 TP1 + 0.20R Kilit) -> 2.2x ATR Runner, TP2 +2.4R.",
                             _now_iso(),
                         ),
                     )

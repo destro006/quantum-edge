@@ -1057,10 +1057,19 @@ export function LiveThreeModeArenaView({
                         {pos.direction}
                       </span>
                       <span className="text-[10px] text-muted">{pos.timeframe}</span>
+                      {pos.nfi_tag_label_tr && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#141D2B] border border-[#38BDF8]/40 text-[9.5px] font-sans font-bold text-[#38BDF8]">
+                          {pos.nfi_tag_label_tr}
+                        </span>
+                      )}
                       {pos.tp1_hit && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/50 text-[9.5px] font-sans font-bold text-emerald-300">
                           <ShieldCheck className="w-3 h-3 inline mr-0.5" />
-                          TP1 %25 Alındı · SL +0.25R Kilitli
+                          {pos.mode_id === "ACTIVE"
+                            ? "TP1 %50 Alındı · SL +0.15R Kilitli"
+                            : pos.mode_id === "BALANCED"
+                              ? "TP1 %35 Alındı · SL +0.20R Kilitli"
+                              : "TP1 %35 Alındı · SL Kâr Kilitli"}
                         </span>
                       )}
                     </div>

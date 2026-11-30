@@ -263,9 +263,13 @@ async def restore_ml_samples_and_rules_v11_4(
     allow_network: bool = True,
     min_samples_threshold: int = MIN_SAMPLES_FOR_HEALTHY_BRAIN,
     symbols: tuple[str, ...] | list[str] | None = None,
+    force: bool = False,
+    sample_tag: str = "V11_4",
 ) -> dict[str, Any]:
     """
     Fast 25-Pair Multi-Week Causal Backfill (`v11_4_restore_samples`):
+    (`force=True` re-mines even a healthy brain — used once by the v12.0 NFI FreqAI cutover. Labels come
+    from `label_candles_triple_barrier_events`, whose candidates are NFI-X8 / MultiMa since v12.0.)
     Recovers `ML Örneklem` (`3,000–8,000`) and `Aktif Kural` (`25–55`) automatically whenever
     `ml_training_samples < min_samples_threshold` or `active_rules < 10`, strictly honoring `0`-bar
     lookahead (`< T_oos_cutoff` with `10`-bar Purged Embargo) and `< 120 MB` `/data` safety!
@@ -288,7 +292,7 @@ async def restore_ml_samples_and_rules_v11_4(
             pass
 
     existing_rules = len(signal_learner._calibration_rules)
-    if existing_ml >= min_samples_threshold and existing_rules >= 10:
+    if not force and existing_ml >= min_samples_threshold and existing_rules >= 10:
         brain_service.ml_training_samples_count = existing_ml
         return {
             "ok": True,
@@ -299,7 +303,7 @@ async def restore_ml_samples_and_rules_v11_4(
 
     async with _RESTORE_LOCK:
         existing_ml = await brain_service.storage.count_ml_training_samples()
-        if existing_ml >= min_samples_threshold and len(signal_learner._calibration_rules) >= 10:
+        if not force and existing_ml >= min_samples_threshold and len(signal_learner._calibration_rules) >= 10:
             brain_service.ml_training_samples_count = existing_ml
             return {
                 "ok": True,
@@ -328,8 +332,8 @@ async def restore_ml_samples_and_rules_v11_4(
                         spec = resolve_priority_spec(sym)
                         if spec is None:
                             continue
+                        # v12.0: NFI-X8 setups are anchored to `15m` / `1h` (no `5m` micro labels)
                         for tf, lim, style_lbl, hold_b in (
-                            ("5m", 300, "SCALP", 28),
                             ("15m", 600, "INTRADAY", 36),
                             ("1h", 500, "SWING", 30),
                         ):
@@ -366,7 +370,7 @@ async def restore_ml_samples_and_rules_v11_4(
                     if l_hash in seen_hashes:
                         continue
                     seen_hashes.add(l_hash)
-                    ev["id"] = f"v114-{l_hash[:16]}"
+                    ev["id"] = f"{sample_tag.lower().replace('_', '')}-{l_hash[:16]}"
                     mined_events.append(ev)
 
                 gc.collect()
@@ -402,7 +406,7 @@ async def restore_ml_samples_and_rules_v11_4(
                             "symbol": str(item.get("symbol", "BTC/USDT")),
                             "style": str(item.get("style", "INTRADAY")),
                             "regime": str(item.get("regime", "TREND_EXPANSION")),
-                            "strategy_source": "V11_4_HYDRATED_BACKFILL",
+                            "strategy_source": f"{sample_tag}_HYDRATED_BACKFILL",
                             "features": f20,
                             "win_target": 1 if r_val >= 0.35 else 0,
                             "realized_r": r_val,
@@ -497,3 +501,45 @@ async def restore_ml_samples_and_rules_v11_4(
             }
         finally:
             _HYDRATION_TELEMETRY["restore_running"] = False
+
+
+async def run_v12_nfi_freqai_cutover_once(*, allow_network: bool = True) -> dict[str, Any]:
+    """
+    One-time idempotent `v12_nfi_clean_cutover` for the FreqAI meta-learner: re-mines triple-barrier
+    samples from hydrated `15m/1h` candles of the 25 priority pairs (whose candidates are NFI-X8 /
+    MultiMa since v12.0) and refits the purged-embargo meta-labeler. Additive — existing ML samples are
+    never deleted. The marker is written only after a successful run, so a failed boot retries later.
+    """
+    import aiosqlite
+
+    from app.market.signal_ledger import _brain_db_path, ensure_signal_ledger_table
+
+    await ensure_signal_ledger_table()  # also applies the ledger half of `v12_nfi_clean_cutover`
+    db_path = _brain_db_path()
+    key = "v12_nfi_freqai_retrain"
+    conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+    try:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS ohlcv_cache_migrations (key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        cur = await conn.execute("SELECT key FROM ohlcv_cache_migrations WHERE key = ?", (key,))
+        done = await cur.fetchone() is not None
+    finally:
+        await conn.close()
+    if done:
+        return {"ok": True, "skipped": True, "reason": "ALREADY_APPLIED"}
+
+    res = await restore_ml_samples_and_rules_v11_4(
+        allow_network=allow_network, force=True, sample_tag="V12_NFI"
+    )
+    if res.get("ok") and int(res.get("ml_samples", 0) or 0) > 0:
+        conn = await aiosqlite.connect(str(db_path), timeout=15.0)
+        try:
+            await conn.execute(
+                "INSERT OR IGNORE INTO ohlcv_cache_migrations (key, applied_at) VALUES (?, datetime('now'))",
+                (key,),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+    return {**res, "migration": key}

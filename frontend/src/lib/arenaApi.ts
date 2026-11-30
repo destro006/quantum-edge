@@ -72,6 +72,8 @@ export interface ArenaModeCardSummary {
 
 export interface ArenaOpenPosition {
   id: string;
+  nfi_tag?: string;
+  nfi_tag_label_tr?: string;
   mode_id: ArenaModeId;
   mode_label_tr: string;
   symbol: string;

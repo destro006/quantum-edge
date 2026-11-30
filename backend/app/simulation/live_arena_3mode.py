@@ -57,6 +57,7 @@ from app.market.schedule import evaluate_market_schedule
 from app.models import InstrumentSpec
 from app.notifications.mobile_push import MobilePushService, format_daily_3mode_push_text, mobile_push_service
 from app.quant.alpha_v9 import get_correlation_cluster
+from app.quant.nfi_freqcore_v12 import NfiProtectionBook, is_stoploss_close_reason, timeframe_seconds
 
 logger = logging.getLogger("quantum_edge.live_arena_3mode")
 
@@ -543,6 +544,10 @@ class LiveThreeModeArenaEngine:
         self.radar_candidates: list[dict[str, Any]] = []
         self.warmstart_24h_done: bool = False
         self.warmstart_24h_running: bool = False
+        # v12.0 Freqtrade protections shared by the 3 modes (one signal -> one protection event, so the
+        # superset `ACTIVE ⊇ BALANCED ⊇ SNIPER` is never broken by per-mode locks). In-memory.
+        self.nfi_protections: NfiProtectionBook = NfiProtectionBook()
+        self._nfi_exit_keys: set[str] = set()
 
     def _db_path(self) -> Path:
         if self._tmp_fallback_path is not None:
@@ -950,6 +955,32 @@ class LiveThreeModeArenaEngine:
             tf_str = str(candidate.get("timeframe") or "15m").lower()
             sig_bar_ts = int(candidate.get("signal_bar_ts") or int(ts // 60) * 60)
 
+            # v12.0 Freqtrade protections for NFI-tagged signals (Cooldown / StoplossGuard /
+            # LowProfitPairs / MaxDrawdown -> sniper-only)
+            nfi_tag = str(candidate.get("nfi_tag") or "")
+            if nfi_tag:
+                worst_dd = 0.0
+                for m_dd in ARENA_MODE_ORDER:
+                    p_dd = self.portfolios[m_dd]
+                    st_eq = max(10.0, float(p_dd.get("today_start_equity_usd", 100.0) or 100.0))
+                    worst_dd = max(worst_dd, -float(p_dd.get("today_net_pnl_usd", 0.0) or 0.0) / st_eq * 100.0)
+                self.nfi_protections.update_daily_drawdown(worst_dd)
+                prot_ok, prot_reason = self.nfi_protections.check_entry(
+                    sym,
+                    ts,
+                    timeframe_seconds(tf_str),
+                    tag=nfi_tag,
+                    score=float(candidate.get("score", candidate.get("confluence_score", 0.0)) or 0.0),
+                )
+                if not prot_ok:
+                    return {
+                        "ok": True,
+                        "version": ENGINE_VERSION,
+                        "skipped_reason": f"NFI_PROTECTION_{prot_reason}",
+                        "decisions_by_mode": {m: f"NFI_PROTECTION_{prot_reason}" for m in ARENA_MODE_ORDER},
+                        "opened_by_mode": {},
+                    }
+
             for m_id in ARENA_MODE_ORDER:
                 bar_key = (m_id, sym, tf_str)
                 if self._seen_signal_bars.get(bar_key) == sig_bar_ts and not candidate.get("allow_same_bar"):
@@ -986,6 +1017,12 @@ class LiveThreeModeArenaEngine:
                 )
                 self._seen_signal_bars[bar_key] = sig_bar_ts
                 opened_by_mode[m_id] = pos
+                if nfi_tag:
+                    pos["nfi_tag"] = nfi_tag
+                    pos["nfi_tag_label_tr"] = str(candidate.get("nfi_tag_label_tr") or "")
+
+            if opened_by_mode and nfi_tag:
+                self.nfi_protections.record_entry(sym, ts)
 
         if opened_by_mode:
             await self._maybe_broadcast_delta(force=True)
@@ -1560,6 +1597,21 @@ class LiveThreeModeArenaEngine:
 
         init_risk = max(0.05, float(pos.get("initial_risk_usd", 1.0)))
         realized_r = max(-3.5, min(8.0, net_pnl_usd / init_risk))
+
+        # v12.0 protections: count each signal's outcome once (first mode to close decides)
+        if pos.get("nfi_tag"):
+            exit_key = f"{spec.symbol}:{pos.get('timeframe')}:{pos.get('signal_bar_ts')}"
+            if exit_key not in self._nfi_exit_keys:
+                self._nfi_exit_keys.add(exit_key)
+                if len(self._nfi_exit_keys) > 5000:
+                    self._nfi_exit_keys = set(list(self._nfi_exit_keys)[-2500:])
+                self.nfi_protections.record_exit(
+                    spec.symbol,
+                    now_ts,
+                    timeframe_seconds(str(pos.get("timeframe") or "15m")),
+                    realized_r=realized_r,
+                    is_stoploss=is_stoploss_close_reason(reason),
+                )
         mfe_r = max(float(pos.get("mfe_r", 0.0)), max(0.0, realized_r))
         mae_r = max(abs(float(pos.get("mae_r", 0.0))), max(0.0, -realized_r))
 
@@ -2087,6 +2139,8 @@ class LiveThreeModeArenaEngine:
             ),
             "recent_closed_trades": list(self.recent_closed[:60]),
             "push_settings": self.push_service.public_settings(),
+            "signal_engine": "NFI_FREQCORE_V12",
+            "nfi_protections": self.nfi_protections.snapshot(),
         }
         snap["copyable_daily_report_text"] = format_daily_3mode_push_text(snap, day_key_tr=today_tr)["full_text"]
         return snap
@@ -2311,14 +2365,22 @@ class LiveThreeModeArenaEngine:
             pair_had_bars = False
             best_pair_radar: Optional[dict[str, Any]] = None
 
-            # Scan higher-conviction `15m` & `1h` closed bars FIRST across all 3 modes before fast `5m/10m` scalps!
+            # v12.0: real closed `1h` / `4h` informative candles for NFI's HTF trend guards
+            htf_live: dict[str, list[dict[str, Any]]] = {}
+            for h_tf in ("1h", "4h"):
+                h_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, h_tf, 400)
+                if len(h_bars) < 30 and sym in INSTRUMENTS:
+                    h_bars = list(ring_store.get_candles(sym, h_tf) or [])
+                h_bars = [b for b in (h_bars or []) if not b.get("synthetic")]
+                if len(h_bars) >= 30:
+                    htf_live[h_tf] = h_bars
+
+            # v12.0: NFI-X8 signals are anchored to closed `15m` and `1h` bars only (no `5m/10m` noise)
             for tf_scan, st_name, stale_sec in (
                 ("15m", "INTRADAY", 960.0),
                 ("1h", "SWING", 3900.0),
-                ("5m", "SCALP", 330.0),
-                ("10m", "SCALP", 630.0),
             ):
-                raw_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf_scan, 180)
+                raw_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf_scan, 400)
                 if len(raw_bars) < 28 and sym in INSTRUMENTS:
                     raw_bars = list(ring_store.get_candles(sym, tf_scan) or [])
 
@@ -2366,10 +2428,12 @@ class LiveThreeModeArenaEngine:
                     min_ev_r=-0.05,
                     use_calibration_rules=True,
                     use_news_shield=True,
-                    allow_cold_bars_signal=True,
+                    allow_cold_bars_signal=False,
+                    timeframe=tf_scan,
+                    htf_bars=htf_live or None,
                 )
 
-                dir_sig = str(q_eval.get("direction") or "").upper()
+                dir_sig = str(q_eval.get("direction") or "").upper() if q_eval.get("approved") else ""
                 raw_score = float(q_eval.get("confluence_score") or 0.0)
                 if raw_score <= 0.0:
                     raw_score = float(q_eval.get("ml_prob_pct", 50.0) or 50.0)
@@ -2413,6 +2477,9 @@ class LiveThreeModeArenaEngine:
                         "meta_is_warm": meta_warm,
                         "quant_regime": str(q_eval.get("quant_regime") or "TREND_EXPANSION"),
                         "features": q_eval.get("features") or {},
+                        "nfi_tag": str(q_eval.get("nfi_tag") or ""),
+                        "nfi_tag_label_tr": str(q_eval.get("nfi_tag_label_tr") or ""),
+                        "atr": float(q_eval.get("atr_val") or 0.0),
                         "source": "LIVE_TICK",
                         "synthetic": False,
                     }
@@ -2486,7 +2553,9 @@ class LiveThreeModeArenaEngine:
 
             syms = list(symbols_override or TOP_25_LIQUID_PRIORITY_PAIRS[:14])
             series_map: dict[tuple[str, str], list[dict[str, Any]]] = {}
+            htf_map: dict[str, dict[str, list[dict[str, Any]]]] = {}
             max_seen_ts = 0
+            tf_secs = {"15m": 900, "1h": 3600, "4h": 14400}
 
             for sym in syms:
                 spec = resolve_arena_spec(sym)
@@ -2494,11 +2563,25 @@ class LiveThreeModeArenaEngine:
                     continue
                 if not ignore_schedule_for_test and candles_override is None and not evaluate_market_schedule(sym).market_open:
                     continue
-                for tf in ("5m", "15m"):
+                # v12.0: NFI signals are anchored to closed `15m` & `1h` bars; real `1h/4h` candles feed the
+                # informative HTF guards.
+                htf_map[sym] = {}
+                for h_tf in ("1h", "4h"):
+                    if candles_override is not None and sym in candles_override and h_tf in candles_override[sym]:
+                        h_bars = [b for b in candles_override[sym][h_tf] if not b.get("synthetic")]
+                    elif candles_override is None:
+                        h_bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, h_tf, 400)
+                    else:
+                        h_bars = []
+                    if len(h_bars) >= 30:
+                        htf_map[sym][h_tf] = h_bars
+                for tf in ("15m", "1h"):
                     if candles_override is not None and sym in candles_override and tf in candles_override[sym]:
                         bars = [b for b in candles_override[sym][tf] if not b.get("synthetic")]
+                    elif candles_override is not None:
+                        bars = []
                     else:
-                        bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf, 320)
+                        bars = await asyncio.to_thread(candle_vault.get_bars_sync, sym, tf, 400)
                         if len(bars) < 35 and sym in INSTRUMENTS:
                             bars = [b for b in (ring_store.get_candles(sym, tf) or []) if not b.get("synthetic")]
                     if len(bars) >= 32:
@@ -2548,6 +2631,8 @@ class LiveThreeModeArenaEngine:
                         asset_class=sp.asset_class,
                         block_dead_hours=False,
                         taker_buy_vols=tb_a if not np.all(np.isnan(tb_a)) else None,
+                        tf_sec=tf_secs.get(tf_k, 900),
+                        htf_bars=htf_map.get(sym_k) or None,
                     )
                     pre[(sym_k, tf_k)] = (o_a, h_a, l_a, c_a, q9_d, rt_cost)
                 return pre
@@ -2560,21 +2645,23 @@ class LiveThreeModeArenaEngine:
                 if (sym, tf) not in precomputed:
                     continue
                 for idx in range(26, len(bars)):
-                    b_ts = int(bars[idx]["time"])
-                    if b_ts >= window_start_ts:
-                        timeline.append((b_ts, sym, tf, idx))
+                    # Order by bar CLOSE time so a 1h bar is never processed before it has closed
+                    close_ts = int(bars[idx]["time"]) + tf_secs.get(tf, 900)
+                    if close_ts >= window_start_ts:
+                        timeline.append((close_ts, sym, tf, idx))
 
-            timeline.sort(key=lambda x: (x[0], 0 if x[2] == "15m" else 1, x[1]))
+            timeline.sort(key=lambda x: (x[0], 0 if x[2] == "1h" else 1, x[1]))
             eff_ignore_sched = True if candles_override is not None else ignore_schedule_for_test
 
             bars_replayed = 0
             last_close_by_sym: dict[str, tuple[float, int]] = {}
-            for b_ts, sym, tf, idx in timeline:
+            for b_close_ts, sym, tf, idx in timeline:
+                b_ts = int(series_map[(sym, tf)][idx]["time"])
                 o_a, h_a, l_a, c_a, q9_d, rt_cost = precomputed[(sym, tf)]
                 bar_lo = float(l_a[idx])
                 bar_hi = float(h_a[idx])
                 close_px = float(c_a[idx])
-                last_close_by_sym[sym] = (close_px, b_ts)
+                last_close_by_sym[sym] = (close_px, b_close_ts)
                 bars_replayed += 1
 
                 # 1. Trigger-accurate intra-bar SL / Early BE / TP1 / TP2 / Funding / Stagnation check on open positions
@@ -2604,8 +2691,8 @@ class LiveThreeModeArenaEngine:
                             await self.process_live_tick(
                                 sym,
                                 mid=probe_px,
-                                bar_ts=b_ts,
-                                now_ts=float(b_ts),
+                                bar_ts=b_close_ts,
+                                now_ts=float(b_close_ts),
                                 ignore_schedule_for_test=eff_ignore_sched,
                             )
 
@@ -2618,6 +2705,8 @@ class LiveThreeModeArenaEngine:
                     closes=c_a,
                     q9=q9_d,
                     roundtrip_cost_px=rt_cost,
+                    symbol=sym,
+                    asset_class=str(getattr(resolve_arena_spec(sym), "asset_class", "CRYPTO")),
                 )
                 if prim is None:
                     continue
@@ -2670,11 +2759,13 @@ class LiveThreeModeArenaEngine:
                         "htf_aligned": True,
                         "quant_regime": str(prim.get("quant_regime") or "TREND_EXPANSION"),
                         "features": feats,
+                        "nfi_tag": str(prim.get("nfi_tag") or ""),
+                        "nfi_tag_label_tr": str(prim.get("nfi_tag_label_tr") or ""),
                         "source": "LIVE_24H_WARMSTART",
                         "synthetic": False,
                     },
                     mid=close_px,
-                    now_ts=float(b_ts),
+                    now_ts=float(b_close_ts),
                     ignore_schedule_for_test=eff_ignore_sched,
                 )
 

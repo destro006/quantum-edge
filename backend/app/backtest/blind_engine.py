@@ -636,9 +636,11 @@ def compute_causal_features_matrix(
         roundtrip_cost_px_arr=est_cost_arr,
         asset_class=spec.asset_class,
         block_dead_hours=cfg.block_dead_hours,
+        tf_sec=tf_sec,
     )
 
     return {
+        **{k: v for k, v in q9.items() if k.startswith("nfi_")},
         "times": times,
         "opens": opens,
         "highs": highs,
@@ -1187,6 +1189,113 @@ def _compute_sl_tp_distances(
     return sl_dist, sl_dist * eff_tp1_rr, sl_dist * eff_tp2_rr
 
 
+def _evaluate_nfi_bar_candidate(
+    *,
+    idx: int,
+    feat: dict[str, np.ndarray],
+    spec: InstrumentSpec,
+    cfg: BlindBacktestConfig,
+    ml_state: SandboxBlindMLState,
+    enforce_gates: bool,
+    roundtrip_cost_px: float,
+    ts: int,
+    utc_hr: int,
+    sess_key: str,
+    sess_label: str,
+    reg_code: int,
+    hurst_v: float,
+    er_v: float,
+    roll_exp_r: float,
+    roll_cnt: int,
+    eff_min_ev_r: float,
+) -> Optional[dict[str, Any]]:
+    """v12.0 NFI-X8 + MultiMa candidate for the blind backtest (same dict shape as legacy candidates)."""
+    from app.quant.alpha_v9 import evaluate_ev_and_quarter_kelly
+    from app.quant.nfi_freqcore_v12 import evaluate_nfi_freqcore_at
+
+    nfi = evaluate_nfi_freqcore_at(
+        idx,
+        feat["closes"],
+        feat,
+        roundtrip_cost_px if cfg.cost_profile != "ZERO_COST" else 0.0,
+        symbol=spec.symbol,
+        asset_class=spec.asset_class,
+    )
+    if nfi is None:
+        return None
+    d = int(nfi["dir_int"])
+    if enforce_gates:
+        if cfg.direction_filter == "BUY_ONLY" and d != 1:
+            return None
+        if cfg.direction_filter == "SELL_ONLY" and d != -1:
+            return None
+
+    c = float(feat["closes"][idx])
+    sl_dist = float(nfi["sl_dist"])
+    tp1_dist = float(nfi["tp1_dist"])
+    tp2_dist = float(nfi["tp2_dist"])
+    net_rr = (tp2_dist - roundtrip_cost_px) / max(sl_dist + roundtrip_cost_px, 1e-9)
+    x_vec = _feature_vector_at(
+        idx, feat, d, roundtrip_cost_px=roundtrip_cost_px, planned_net_rr=net_rr, utc_hour=utc_hr, pair_rolling_expectancy_r=roll_exp_r
+    )
+    ml_prob, final_score = ml_state.predict_prob_pct(
+        x_vec, float(nfi["base_score"]), reg_code, utc_hour=utc_hr, bar_ts=ts
+    )
+    ev_pack = evaluate_ev_and_quarter_kelly(
+        meta_prob_pct=ml_prob,
+        expected_net_win_r=ml_state.empirical_payoff_b(net_rr),
+        cost_r=(roundtrip_cost_px / max(sl_dist, 1e-9)) if cfg.cost_profile != "ZERO_COST" else 0.0,
+        base_stake_usd=float(cfg.stake_usd),
+        max_stake_usd=float(cfg.stake_usd) * 1.5,
+        pair_rolling_expectancy_r=roll_exp_r,
+        pair_rolling_trades=roll_cnt,
+        min_ev_r=eff_min_ev_r,
+        expected_net_loss_r=ml_state.empirical_loss_l(),
+    )
+    if enforce_gates and ml_state.ml_veto_enabled:
+        eff_prob_floor = min(float(cfg.min_ml_prob_pct), float(ml_state.calibrated_prob_tau_pct))
+        if ml_prob < eff_prob_floor or not ev_pack["approved"]:
+            return None
+        kelly_mult = float(ev_pack["kelly_mult"])
+    else:
+        # FreqAI gentle stake tilt only — never drops a clean NFI transition before ML is proven
+        kelly_mult = round(max(0.85, min(1.20, 0.85 + 0.35 * ((ml_prob - 35.0) / 45.0))), 3)
+
+    return {
+        "bar_idx": idx,
+        "bar_time": ts,
+        "direction": str(nfi["direction"]),
+        "dir_int": d,
+        "engine": str(nfi["engine"]),
+        "nfi_tag": str(nfi["nfi_tag"]),
+        "nfi_tag_label_tr": str(nfi["nfi_tag_label_tr"]),
+        "base_score": float(nfi["base_score"]),
+        "confluence_score": round(max(float(nfi["base_score"]), final_score), 2),
+        "ml_prob_pct": round(ml_prob, 2),
+        "expected_value_r": round(float(ev_pack["ev_r"]), 3),
+        "kelly_mult": round(kelly_mult, 3),
+        "quant_regime": "TREND_EXPANSION",
+        "quant_regime_tr": str(nfi["quant_regime_tr"]),
+        "hurst_proxy": round(hurst_v, 4),
+        "kaufman_er": round(er_v, 4),
+        "tp1_partial_override": float(nfi["tp1_partial_pct"]),
+        "entry_ref": round(c, spec.decimals),
+        "stop_loss_ref": round(c - d * sl_dist, spec.decimals),
+        "tp1_ref": round(c + d * tp1_dist, spec.decimals),
+        "tp2_ref": round(c + d * tp2_dist, spec.decimals),
+        "sl_dist": sl_dist,
+        "tp1_dist": tp1_dist,
+        "tp2_dist": tp2_dist,
+        "regime_code": reg_code,
+        "regime": REGIME_LABELS.get(reg_code, ("RANGING", "Yatay"))[0],
+        "regime_tr": REGIME_LABELS.get(reg_code, ("RANGING", "Yatay"))[1],
+        "session": sess_key,
+        "session_tr": sess_label,
+        "utc_hour": utc_hr,
+        "x_vec": x_vec,
+    }
+
+
 def _evaluate_bar_signal(
     idx: int,
     feat: dict[str, np.ndarray],
@@ -1274,12 +1383,35 @@ def _evaluate_bar_signal(
         if atr_now < ml_state.fee_atr_mult * roundtrip_cost_px:
             return None
 
+    roll_exp_r, roll_cnt = ml_state.causal_rolling_expectancy()
+
+    # v12.0 single signal source: every bar is decided by `nfi_freqcore_v12` (NFI-X8 + MultiMa).
+    # The retired Squeeze / SMC / ORB / MR engines below are never reached when NFI arrays exist.
+    if "nfi_signal_tag" in feat:
+        return _evaluate_nfi_bar_candidate(
+            idx=idx,
+            feat=feat,
+            spec=spec,
+            cfg=cfg,
+            ml_state=ml_state,
+            enforce_gates=enforce_gates,
+            roundtrip_cost_px=roundtrip_cost_px,
+            ts=ts,
+            utc_hr=utc_hr,
+            sess_key=sess_key,
+            sess_label=sess_label,
+            reg_code=reg_code,
+            hurst_v=hurst_v,
+            er_v=er_v,
+            roll_exp_r=roll_exp_r,
+            roll_cnt=roll_cnt,
+            eff_min_ev_r=eff_min_ev_r,
+        )
+
     # Institutional Quant v9 Regime Switcher:
     # 1. `NO_TRADE_NOISE_ZONE` -> FLAT / SKIP (0 orders, 0 fee bleed!)
     if is_quant_v9_active and q_reg_name == "NO_TRADE_NOISE_ZONE" and not sq_rel_any:
         return None
-
-    roll_exp_r, roll_cnt = ml_state.causal_rolling_expectancy()
 
     # 2. `MEAN_REVERSION_RANGE` (`H < 0.46`): Breakouts strictly FORBIDDEN! Activate ONLY Liquidity-Sweep / VWAP reversal!
     if is_quant_v9_active and (q_reg_name == "MEAN_REVERSION_RANGE" or hurst_v < 0.46):
@@ -1925,6 +2057,14 @@ def run_blind_backtest_pair(
     # Strictly deferred until `t >= exit_idx` so `t < T` has 0.0 future leakage!
     pending_wf_commit: Optional[dict[str, Any]] = None
 
+    from app.quant.nfi_freqcore_v12 import NfiProtectionBook, is_stoploss_close_reason
+
+    # v12.0 Freqtrade protections (Cooldown / StoplossGuard / LowProfitPairs / MaxDrawdown) per pair run
+    nfi_prot = NfiProtectionBook()
+    nfi_day_key = -1
+    nfi_day_r = 0.0
+    nfi_day_peak_r = 0.0
+
     for t in range(eff_start, n - 1):
         if pending_wf_commit is not None and t >= int(pending_wf_commit["exit_idx"]):
             c_rec = pending_wf_commit
@@ -1959,6 +2099,23 @@ def run_blind_backtest_pair(
             step_decisions[t] = {k: v for k, v in sig.items() if k != "x_vec"}
 
         if sig is None or t < cooldown_until_idx or t < circuit_until_idx:
+            continue
+
+        if int(times[t]) // 86400 != nfi_day_key:
+            nfi_day_key = int(times[t]) // 86400
+            nfi_day_r = 0.0
+            nfi_day_peak_r = 0.0
+        # Daily drawdown in % of a 1%-risk-per-trade account (1R == 1%)
+        nfi_prot.update_daily_drawdown(max(0.0, nfi_day_peak_r - nfi_day_r))
+        prot_ok, prot_reason = nfi_prot.check_entry(
+            spec.symbol,
+            float(times[t]),
+            tf_sec,
+            tag=str(sig.get("nfi_tag") or ""),
+            score=float(sig.get("confluence_score", 0.0) or 0.0),
+        )
+        if not prot_ok:
+            step_decisions.setdefault(t, {})["nfi_protection_block"] = prot_reason
             continue
 
         # Signal generated at close of bar `t` -> Execute at `open` of bar `t + 1`!
@@ -2249,6 +2406,17 @@ def run_blind_backtest_pair(
             }
         )
 
+        nfi_prot.record_entry(spec.symbol, float(times[t]))
+        nfi_prot.record_exit(
+            spec.symbol,
+            float(times[exit_idx]),
+            tf_sec,
+            realized_r=float(net_r),
+            is_stoploss=is_stoploss_close_reason(close_reason),
+        )
+        nfi_day_r += float(net_r)
+        nfi_day_peak_r = max(nfi_day_peak_r, nfi_day_r)
+
         # Discipline: minimum 6-bar cooldown after win, 12-bar cooldown after Stop-Loss!
         base_cd = max(0, int(cfg.cooldown_bars))
         if base_cd > 0:
@@ -2271,6 +2439,8 @@ def run_blind_backtest_pair(
         "blocked_hour_buckets_count": len(ml_state.blocked_reg_hour_buckets),
         "trades": trades,
         "step_decisions": step_decisions,
+        "signal_engine": "NFI_FREQCORE_V12",
+        "nfi_protections": nfi_prot.snapshot(),
     }
 
 

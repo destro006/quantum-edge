@@ -420,10 +420,14 @@ def compute_causal_quant_v9_arrays(
     tf_sec: int = 900,
     oi_delta_arr: Optional[np.ndarray] = None,
     funding_crowding_z_arr: Optional[np.ndarray] = None,
+    htf_bars: Optional[dict[str, Any]] = None,
 ) -> dict[str, np.ndarray]:
     """
     Vectorized / causal pre-computation of all Institutional Quant v9 indicators, Qlib microstructure
     primitives, and Hurst/ER regime codes strictly from `0 .. i` (`0` future bars ever read).
+
+    v12.0: also embeds every `nfi_*` array from `nfi_freqcore_v12` (the single signal source), so any
+    engine that builds `q9` and calls `evaluate_primary_alpha_v9_at` is routed through NFI-X8 + MultiMa.
     """
     n = len(closes)
     atr14, adx14, rsi14 = _causal_atr_adx_rsi(highs, lows, closes)
@@ -567,7 +571,22 @@ def compute_causal_quant_v9_arrays(
         else np.full(n, np.nan, dtype=np.float64)
     )
 
+    from app.quant.nfi_freqcore_v12 import compute_nfi_freqcore_arrays
+
+    nfi_pack = compute_nfi_freqcore_arrays(
+        times,
+        opens,
+        highs,
+        lows,
+        closes,
+        volumes,
+        tf_sec=int(tf_sec),
+        roundtrip_cost_px_arr=roundtrip_cost_px_arr,
+        htf_bars=htf_bars,
+    )
+
     return {
+        **nfi_pack,
         "atr14": atr14,
         "adx14": adx14,
         "rsi14": rsi14,
@@ -606,8 +625,43 @@ def evaluate_primary_alpha_v9_at(
     q9: dict[str, np.ndarray],
     roundtrip_cost_px: float,
     htf_trend_sign: float = 0.0,
+    *,
+    symbol: str = "",
+    asset_class: str = "CRYPTO",
+    btc_state: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
     """
+    v12.0 single signal source: delegates 100% to `nfi_freqcore_v12.evaluate_nfi_freqcore_at`
+    (NFI-X8 pullback reclaim + MultiMa trend alignment + global Pump/Dump/Chop/Fee guards).
+    The retired v9-v11 heuristic generator is never consulted.
+    """
+    from app.quant.nfi_freqcore_v12 import evaluate_nfi_freqcore_at
+
+    if "nfi_signal_tag" not in q9:
+        return None
+    return evaluate_nfi_freqcore_at(
+        idx,
+        closes,
+        q9,
+        roundtrip_cost_px,
+        symbol=symbol,
+        asset_class=asset_class,
+        btc_state=btc_state,
+    )
+
+
+def _retired_primary_alpha_v9_at(
+    idx: int,
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    q9: dict[str, np.ndarray],
+    roundtrip_cost_px: float,
+    htf_trend_sign: float = 0.0,
+) -> Optional[dict[str, Any]]:
+    """
+    RETIRED in v12.0 (kept only for audit/rollback; not called by any engine).
     Strictly causal Institutional Primary Alpha generator at bar `idx`:
       - `NO_TRADE_NOISE_ZONE`: returns `None` (`FLAT / SKIP`).
       - `TREND_EXPANSION`: Volatility Breakout & HTF Pullback Continuation ONLY in HTF drift direction;
@@ -1166,6 +1220,7 @@ def evaluate_quant_v9_entry(
     use_news_shield: bool = True,
     utc_hour: Optional[int] = None,
     allow_cold_bars_signal: bool = True,
+    htf_bars: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
     Unified Institutional Quant v9 Runtime Entry Pipeline shared across:
@@ -1213,6 +1268,15 @@ def evaluate_quant_v9_entry(
     candle_list, forming_bar, sec_to_close = split_closed_vs_forming_candles(raw_candle_list, timeframe=eff_tf, now_utc=now_utc)
     cand_preview = build_forming_bar_candidate_preview(forming_bar, candle_list, spec, eff_tf, sec_to_close)
 
+    # v12.0: signals are anchored to `15m` — micro (`1m/3m/5m/10m`) closed bars are aggregated into
+    # complete 15m candles so no micro-timeframe whipsaw can ever produce a BUY/SELL.
+    from app.quant.nfi_freqcore_v12 import NFI_MICRO_TIMEFRAMES, resample_closed_candles
+
+    if eff_tf in NFI_MICRO_TIMEFRAMES:
+        candle_list = resample_closed_candles(candle_list, tf_sec, 900)
+        eff_tf = "15m"
+        tf_sec = 900
+
     atr_val = max(px * (0.0035 if asset_class == "CRYPTO" else 0.0018), pip_size * 6.0)
     hurst_live = float(getattr(base_signal, "hurst_proxy", 0.55) or 0.55) if base_signal is not None else 0.54
     er_live = float(getattr(base_signal, "kaufman_er", 0.36) or 0.36) if base_signal is not None else 0.35
@@ -1250,7 +1314,8 @@ def evaluate_quant_v9_entry(
             pass
 
     if len(candle_list) >= 24:
-        sub_b = candle_list[-128:]
+        # v12.0: longer causal window so NFI's resampled 1h/4h informative guards can warm up
+        sub_b = candle_list[-400:]
         t_a = np.array([int(b.get("time", i * tf_sec)) for i, b in enumerate(sub_b)], dtype=np.int64)
         o_a = np.array([float(b.get("open", px)) for b in sub_b], dtype=np.float64)
         h_a = np.array([float(b.get("high", px)) for b in sub_b], dtype=np.float64)
@@ -1279,6 +1344,7 @@ def evaluate_quant_v9_entry(
             tf_sec=tf_sec,
             oi_delta_arr=oi_arr_sub,
             funding_crowding_z_arr=fund_arr_sub,
+            htf_bars=htf_bars,
         )
         last_k = len(sub_b) - 1
         atr_val = max(float(q9_arr["atr14"][last_k]), pip_size * 4.0)
@@ -1294,92 +1360,26 @@ def evaluate_quant_v9_entry(
             c_a,
             q9_arr,
             roundtrip_cost_px=roundtrip_cost_px,
+            symbol=sym,
+            asset_class=asset_class,
+            btc_state=btc_state,
         )
         if q9_cand is not None:
             quant_regime = str(q9_cand["quant_regime"])
 
     quant_regime_tr = QUANT_REGIME_LABELS_TR.get(quant_regime, "Trend Kırılım")
 
-    # Reject noise zone unless an explicit high-confidence QUALIFIED signal is evaluated on cold bars
-    sig_dir_raw = str(getattr(base_signal, "direction", "") or "").upper() if base_signal is not None else ""
-    if quant_regime == "NO_TRADE_NOISE_ZONE" and q9_cand is None:
-        if not (allow_cold_bars_signal and len(candle_list) < 24 and sig_dir_raw in ("BUY", "SELL")):
-            return {
-                "approved": False,
-                "action": "PASS",
-                "status": "FORMING_WAIT_CLOSE" if cand_preview is not None else "MONITORING",
-                "candidate_preview": cand_preview,
-                "symbol": sym,
-                "quant_regime": "NO_TRADE_NOISE_ZONE",
-                "quant_regime_tr": QUANT_REGIME_LABELS_TR["NO_TRADE_NOISE_ZONE"],
-                "hurst_proxy": round(hurst_live, 3),
-                "kaufman_er": round(er_live, 3),
-                "ml_prob_pct": 50.0,
-                "expected_value_r": -0.05,
-                "kelly_mult": 0.0,
-                "recommended_stake_usd": 0.0,
-                "skip_reason_tr": (
-                    f"⏳ Aday Kurulum — Mum Kapanışı Bekleniyor ({cand_preview['reason_tr']})"
-                    if cand_preview is not None
-                    else f"🛑 {sym} elendi — Gürültü Filtresi (Hurst {hurst_live:.2f} · ER {er_live:.2f})"
-                ),
-            }
+    # v12.0 single signal source: ONLY a fresh NFI-X8 / MultiMa closed-bar transition may produce a
+    # direction. Legacy `base_signal` / `fallback_direction` heuristics are no longer direction sources.
+    if q9_cand is None:
+        nfi_wait_tr = f"⏳ {sym} izleniyor — NFI-X8 / MultiMa kapalı-mum geçiş sinyali bekleniyor"
+        if q9_arr is not None and len(sub_b) >= 24:
+            vm = int(q9_arr["nfi_veto_mask"][len(sub_b) - 1])
+            if vm:
+                from app.quant.nfi_freqcore_v12 import VETO_LABELS_TR
 
-    direction: Optional[str] = None
-    conf_score: float = 0.0
-    sl_dist: float = atr_val * 1.35
-    tp1_dist: float = sl_dist * 1.50
-    tp2_dist: float = sl_dist * 3.20
-
-    if q9_cand is not None:
-        direction = str(q9_cand["direction"]).upper()
-        sig_conf = float(getattr(base_signal, "confidence", 0.0) or 0.0) if (base_signal and sig_dir_raw == direction) else 0.0
-        conf_score = max(float(q9_cand["base_score"]), sig_conf)
-        sl_dist = max(float(q9_cand["sl_dist"]), atr_val * 1.20)
-        tp1_dist = max(float(q9_cand["tp1_dist"]), sl_dist * 1.45)
-        tp2_dist = max(
-            float(q9_cand["tp2_dist"]),
-            sl_dist * max(float(min_net_rr), 3.20 if quant_regime == "TREND_EXPANSION" else 2.60),
-        )
-    elif base_signal is not None and sig_dir_raw in ("BUY", "SELL"):
-        pat_l = str(getattr(base_signal, "pattern_name", "") or "").lower()
-        is_brk = "breakout" in pat_l or "squeeze" in pat_l or "orb" in pat_l
-        if quant_regime == "MEAN_REVERSION_RANGE" and is_brk:
-            return {
-                "approved": False,
-                "action": "PASS",
-                "symbol": sym,
-                "quant_regime": quant_regime,
-                "quant_regime_tr": quant_regime_tr,
-                "hurst_proxy": round(hurst_live, 3),
-                "kaufman_er": round(er_live, 3),
-                "ml_prob_pct": 48.0,
-                "expected_value_r": -0.08,
-                "kelly_mult": 0.0,
-                "recommended_stake_usd": 0.0,
-                "skip_reason_tr": f"🛑 {sym} elendi — Bant Dönüşü rejiminde (Hurst {hurst_live:.2f}) kırılım emri yasak",
-            }
-        direction = sig_dir_raw
-        conf_score = float(getattr(base_signal, "confidence", 66.0) or 66.0)
-        e_lo = float(getattr(base_signal, "entry_low", px) or px)
-        e_hi = float(getattr(base_signal, "entry_high", px) or px)
-        mid_s = 0.5 * (e_lo + e_hi)
-        raw_sl_d = abs(mid_s - float(getattr(base_signal, "stop_loss", px - atr_val) or (px - atr_val)))
-        if len(candle_list) >= 24:
-            sl_dist = _clamp(raw_sl_d, atr_val * 1.20, atr_val * 2.20)
-        else:
-            sl_dist = max(raw_sl_d, pip_size * 4.0)
-        raw_tp1_d = abs(float(getattr(base_signal, "tp1", px + sl_dist * 1.5) or (px + sl_dist * 1.5)) - mid_s)
-        raw_tp2_d = abs(float(getattr(base_signal, "tp2", px + sl_dist * 3.2) or (px + sl_dist * 3.2)) - mid_s)
-        tp1_dist = max(raw_tp1_d, sl_dist * 1.45)
-        tp2_dist = max(raw_tp2_d, sl_dist * max(float(min_net_rr), 2.80))
-    elif fallback_direction in ("BUY", "SELL") and quant_regime == "TREND_EXPANSION" and hurst_live > 0.54 and er_live > 0.32:
-        direction = str(fallback_direction).upper()
-        conf_score = min(84.0, 62.0 + (hurst_live - 0.50) * 45.0 + er_live * 12.0)
-        sl_dist = atr_val * 1.35
-        tp1_dist = sl_dist * 1.50
-        tp2_dist = sl_dist * max(float(min_net_rr), 3.20)
-    else:
+                labels = [lbl for bit, lbl in VETO_LABELS_TR.items() if vm & bit]
+                nfi_wait_tr = f"🛡️ {sym} NFI kalkanı: {', '.join(labels)}"
         return {
             "approved": False,
             "action": "PASS",
@@ -1394,79 +1394,26 @@ def evaluate_quant_v9_entry(
             "expected_value_r": 0.0,
             "kelly_mult": 0.0,
             "recommended_stake_usd": 0.0,
+            "signal_engine": "NFI_FREQCORE_V12",
             "skip_reason_tr": (
                 f"⏳ Aday Kurulum — Mum Kapanışı Bekleniyor ({cand_preview['reason_tr']})"
                 if cand_preview is not None
-                else f"⏳ {sym} izleniyor — Onaylı Quant v10.1 kapalı-mum kurulumu bekleniyor"
+                else nfi_wait_tr
             ),
         }
 
-    # v10.1 Location (`PDH/PDL` & `range_pct`), Crypto `CVD`/`BTC SMT`/`OI+Funding`, TradFi `Asia+Killzone`, and `1m/5m/10m` POI+Fee Gate
-    v10_reason_tr = ""
-    if q9_arr is not None and len(sub_b) >= 24:
-        lk_gate = len(sub_b) - 1
-        eng_lbl = str((q9_cand or {}).get("engine", getattr(base_signal, "pattern_name", "") or "")).upper()
-        is_brk_cand = "BREAKOUT" in eng_lbl or "SQUEEZE" in eng_lbl
-        v10_gate = evaluate_v10_1_bar_gate(
-            symbol=sym,
-            asset_class=asset_class,
-            timeframe=eff_tf,
-            direction=direction,
-            idx=lk_gate,
-            times=t_a,
-            opens=o_a,
-            highs=h_a,
-            lows=l_a,
-            closes=c_a,
-            atr_val=atr_val,
-            hurst_val=hurst_live,
-            rvol_val=float(q9_arr["rvol_20"][lk_gate]),
-            vwap_z=float(q9_arr["vwap_zscore"][lk_gate]),
-            roundtrip_cost_px=roundtrip_cost_px,
-            tp1_dist=tp1_dist,
-            dr_pack=q9_arr,
-            cvd_pack=q9_arr,
-            kz_pack=q9_arr,
-            btc_state=btc_state,
-            live_funding_pct=fund_pct,
-            live_oi_delta_pct=oi_d_val,
-            is_breakout=is_brk_cand,
-        )
-        if not v10_gate["approved"]:
-            return {
-                "approved": False,
-                "action": "PASS",
-                "veto_code": v10_gate.get("veto_code"),
-                "candidate_preview": cand_preview,
-                "symbol": sym,
-                "quant_regime": quant_regime,
-                "quant_regime_tr": quant_regime_tr,
-                "hurst_proxy": round(hurst_live, 3),
-                "kaufman_er": round(er_live, 3),
-                "ml_prob_pct": 48.0,
-                "expected_value_r": -0.08,
-                "kelly_mult": 0.0,
-                "recommended_stake_usd": 0.0,
-                "skip_reason_tr": f"🛡️ {v10_gate['reason_tr']}",
-            }
-        conf_score = _clamp(conf_score + float(v10_gate["score_delta"]), 15.0, 98.0)
-        v10_reason_tr = str(v10_gate.get("reason_tr") or "")
-
-    if len(candle_list) >= 24 and (atr_val < 3.0 * roundtrip_cost_px or tp1_dist < 4.5 * roundtrip_cost_px):
-        return {
-            "approved": False,
-            "action": "PASS",
-            "symbol": sym,
-            "quant_regime": quant_regime,
-            "quant_regime_tr": quant_regime_tr,
-            "hurst_proxy": round(hurst_live, 3),
-            "kaufman_er": round(er_live, 3),
-            "ml_prob_pct": 48.0,
-            "expected_value_r": -0.10,
-            "kelly_mult": 0.0,
-            "recommended_stake_usd": 0.0,
-            "skip_reason_tr": f"💸 {sym} elendi — Beklenen ATR hareketi komisyon/spread maliyetinin 3.0x altında",
-        }
+    # NFI-X8 geometry: structural SL (1.4x..2.2x ATR), TP1 = +1.0R (40% bank + SL -> Entry+0.20R),
+    # TP2 = +2.4R runner trailed by 2.2x ATR. The candidate's own Pump/Dump/Chop/Fee guards replace the
+    # retired v10.1 location / POI gate.
+    direction: str = str(q9_cand["direction"]).upper()
+    conf_score: float = float(q9_cand["base_score"])
+    sl_dist: float = max(float(q9_cand["sl_dist"]), pip_size * 4.0)
+    tp1_dist: float = float(q9_cand["tp1_dist"])
+    tp2_dist: float = float(q9_cand["tp2_dist"])
+    nfi_tag_name = str(q9_cand.get("nfi_tag") or q9_cand.get("engine") or "")
+    nfi_tag_label_tr = str(q9_cand.get("nfi_tag_label_tr") or "")
+    nfi_explain_tr = str(q9_cand.get("nfi_explain_tr") or "")
+    v10_reason_tr = f"{nfi_tag_label_tr} — {nfi_explain_tr}" if nfi_tag_label_tr else ""
 
     d_sign = 1.0 if direction == "BUY" else -1.0
     d_int = 1 if direction == "BUY" else -1
@@ -1672,28 +1619,8 @@ def evaluate_quant_v9_entry(
                 "skip_reason_tr": f"🛡️ {sym} elendi — Yapısal Tuzak Kalkanı ({trap_code})",
             }
 
-        # Pre-Entry Pair Trend/Sweep Readiness Gate
-        adx_live = float(q9_arr["adx14"][-1]) if q9_arr is not None and "adx14" in q9_arr else 22.0
-        sfp_live = abs(float(feats.get("sfp_sweep_strength", 0.0) or 0.0)) > 0.15 or quant_regime == "MEAN_REVERSION_RANGE"
-        trend_ready = (er_live >= 0.26) or (adx_live >= 20.0)
-        sweep_ready = sfp_live and (rvol_f >= 1.35) and (net_rr >= 1.85)
-        if not (trend_ready or sweep_ready):
-            return {
-                "approved": False,
-                "action": "PASS",
-                "engine_version": ENGINE_VERSION,
-                "symbol": sym,
-                "quant_regime": quant_regime,
-                "quant_regime_tr": quant_regime_tr,
-                "hurst_proxy": round(hurst_live, 3),
-                "kaufman_er": round(er_live, 3),
-                "ml_prob_pct": ml_prob_pct,
-                "expected_value_r": -0.05,
-                "kelly_mult": 0.0,
-                "recommended_stake_usd": 0.0,
-                "features": feats,
-                "skip_reason_tr": f"⏳ {sym} izleniyor — Trend/Sweep hazırlığı yetersiz (ER {er_live:.2f} · ADX {adx_live:.1f})",
-            }
+        # v12.0: the retired Trend/Sweep readiness gate is superseded by NFI's ADX/SSL macro guards and
+        # Dead-Chop guard, which already ran before this candidate could exist.
 
     if use_calibration_rules:
         try:
@@ -1822,9 +1749,10 @@ def evaluate_quant_v9_entry(
         min(max(float(base_stake_usd), float(max_stake_usd)), max(1.0, stake_base_rec * bandit_mult)),
         2,
     )
-    tp1_part = 50.0 if quant_regime == "MEAN_REVERSION_RANGE" else 25.0
-    trail_mult = 2.5 if quant_regime == "MEAN_REVERSION_RANGE" else 3.0
+    tp1_part = float(q9_cand.get("tp1_partial_pct", 40.0))
+    trail_mult = float(q9_cand.get("trailing_atr_mult", 2.2))
     edge_rank = ev_r_val * 45.0 + conf_score * 0.35 + ml_prob_pct * 0.25 + (bandit_mult - 1.0) * 15.0
+    feats["nfi_tag"] = nfi_tag_name
 
     return {
         "approved": True,
@@ -1862,6 +1790,11 @@ def evaluate_quant_v9_entry(
         "trailing_atr_mult": trail_mult,
         "edge_rank": round(edge_rank, 2),
         "features": feats,
+        "signal_engine": "NFI_FREQCORE_V12",
+        "nfi_tag": nfi_tag_name,
+        "nfi_tag_label_tr": nfi_tag_label_tr,
+        "nfi_explain_tr": nfi_explain_tr,
+        "engine": nfi_tag_name,
     }
 
 
