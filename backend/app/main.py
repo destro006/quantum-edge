@@ -433,10 +433,18 @@ async def health() -> dict[str, Any]:
     except Exception:
         db_ok = False
 
+    try:
+        from app.core.volume_guard import volume_budget_snapshot
+
+        volume_budget: dict[str, Any] = volume_budget_snapshot()
+    except Exception:
+        volume_budget = {}
+
     return {
         "ok": True,
         "status": "ok",
         "db_ok": db_ok,
+        "volume_budget": volume_budget,
         "warmup_ready": bool(_WARMUP_STATE.get("ready", False)),
         "warmup_stage": str(_WARMUP_STATE.get("stage", "READY")),
         "service": "quantum-edge-backend",

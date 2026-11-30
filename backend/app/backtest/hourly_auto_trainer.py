@@ -72,9 +72,11 @@ logger = logging.getLogger("quantum_edge.hourly_auto_trainer")
 
 _TR_TZ = timezone(timedelta(hours=3))
 
-MAX_HOURLY_RUNS_ROWS: int = 168         # 7 days * 24 hours
-MAX_DAILY_REPORTS_ROWS: int = 90        # 90 days of daily summaries
-MAX_LESSON_DEDUP_HASHES: int = 12_000   # ~1.2 MB max index footprint
+from app.core.volume_guard import row_cap as _row_cap
+
+MAX_HOURLY_RUNS_ROWS: int = _row_cap(168)         # 7 days * 24 h (x10 on a large volume)
+MAX_DAILY_REPORTS_ROWS: int = _row_cap(90)        # 90 days of daily summaries (x10 on a large volume)
+MAX_LESSON_DEDUP_HASHES: int = _row_cap(12_000)   # ~1.2 MB index footprint per 12k hashes
 PAIR_CHUNK_SIZE: int = 5                # Memory-safe 5-pair chunks
 BOOT_WARM_DELAY_SEC: float = 90.0       # Initial check 90s after FastAPI boot
 MIN_GAP_FOR_WARM_RUN_SEC: float = 55 * 60.0

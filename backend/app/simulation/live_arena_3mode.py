@@ -66,9 +66,11 @@ ARENA_MODE_ORDER: tuple[ArenaModeId, ...] = ("SNIPER", "BALANCED", "ACTIVE")
 
 _TR_TZ = timezone(timedelta(hours=3))
 
-MAX_ARENA_CLOSED_TRADES: int = 2_500
-MAX_ARENA_DAILY_SUMMARIES: int = 90
-MAX_ARENA_LESSON_DEDUP: int = 10_000
+from app.core.volume_guard import row_cap as _row_cap
+
+MAX_ARENA_CLOSED_TRADES: int = _row_cap(2_500)
+MAX_ARENA_DAILY_SUMMARIES: int = _row_cap(90)
+MAX_ARENA_LESSON_DEDUP: int = _row_cap(10_000)
 
 SNIPER_LIQUID_UNIVERSE: frozenset[str] = frozenset(
     {

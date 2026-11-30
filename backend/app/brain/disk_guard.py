@@ -41,7 +41,23 @@ import tempfile
 from typing import Any, Iterable
 import uuid
 
+from app.core.volume_guard import (
+    DATA_DIR_HARD_CAP_BYTES,
+    IS_LARGE_VOLUME,
+    MAX_ML_TRAINING_SAMPLES,
+    MAX_SIGNAL_HISTORY_LEDGER,
+    MAX_TRADE_LESSONS,
+    VOLUME_TOTAL_BYTES,
+    WAL_JOURNAL_SIZE_LIMIT_BYTES,
+    candles_live_on_data_volume,
+    row_cap,
+)
+
 logger = logging.getLogger("quantum_edge.disk_guard")
+
+# Free-space floor below which the full `/tmp` rescue + compaction runs on boot (large volume only;
+# small 500 MB volumes keep the legacy "rescue every boot" behaviour).
+LARGE_VOLUME_RESCUE_FREE_FLOOR_BYTES: int = max(300 * 1024 * 1024, int(VOLUME_TOTAL_BYTES * 0.10))
 
 SMALL_VOLUME_THRESHOLD_BYTES: int = 650 * 1024 * 1024  # <= 650 MB volumes use TRUNCATE journal (0 WAL bloat)
 RESCUE_TRIGGER_DB_BYTES: int = 45 * 1024 * 1024        # Compact on boot if DB+WAL > 45 MB or has WAL/bloat
@@ -220,13 +236,13 @@ RESCUE_BRAIN_PRUNE_SQL: tuple[str, ...] = (
     "DROP TABLE IF EXISTS vault_candles;",
     "DROP TABLE IF EXISTS vault_sync_meta;",
     "DROP TABLE IF EXISTS derivatives_history;",
-    "DELETE FROM ml_training_samples WHERE id NOT IN (SELECT id FROM ml_training_samples ORDER BY created_at DESC LIMIT 8000);",
-    "DELETE FROM signal_history_ledger WHERE id NOT IN (SELECT id FROM signal_history_ledger ORDER BY bar_ts DESC LIMIT 4000);",
+    f"DELETE FROM ml_training_samples WHERE id NOT IN (SELECT id FROM ml_training_samples ORDER BY created_at DESC LIMIT {int(MAX_ML_TRAINING_SAMPLES * 0.8)});",
+    f"DELETE FROM signal_history_ledger WHERE id NOT IN (SELECT id FROM signal_history_ledger ORDER BY bar_ts DESC LIMIT {int(MAX_SIGNAL_HISTORY_LEDGER * 0.8)});",
     (
         "DELETE FROM trade_lessons WHERE id NOT IN ("
         "SELECT id FROM trade_lessons "
         "ORDER BY CASE WHEN trade_source IN ('REAL_LIVE', 'PAPER_LIVE_FORWARD') THEN 0 ELSE 1 END, "
-        "created_at DESC LIMIT 2500);"
+        f"created_at DESC LIMIT {MAX_TRADE_LESSONS * 5 // 6});"
     ),
     "DELETE FROM pool_blind_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM pool_blind_trades ORDER BY opened_at DESC LIMIT 2000);",
     "DELETE FROM evolution_audit_log WHERE id NOT IN (SELECT id FROM evolution_audit_log ORDER BY created_at DESC LIMIT 300);",
@@ -295,8 +311,8 @@ def apply_volume_safe_pragmas_sync(conn: sqlite3.Connection, db_path: Path, *, i
     conn.execute("PRAGMA temp_store=MEMORY;")
     conn.execute("PRAGMA busy_timeout=10000;")
     if mode == "WAL":
-        conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else 200};")
-        conn.execute(f"PRAGMA journal_size_limit={16 * 1024 * 1024 if is_tmp else 4 * 1024 * 1024};")
+        conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else (1000 if IS_LARGE_VOLUME else 200)};")
+        conn.execute(f"PRAGMA journal_size_limit={16 * 1024 * 1024 if is_tmp else WAL_JOURNAL_SIZE_LIMIT_BYTES};")
     return mode
 
 
@@ -307,8 +323,8 @@ async def apply_volume_safe_pragmas_async(conn: Any, db_path: Path, *, is_tmp: b
     await conn.execute("PRAGMA temp_store=MEMORY;")
     await conn.execute("PRAGMA busy_timeout=10000;")
     if mode == "WAL":
-        await conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else 200};")
-        await conn.execute(f"PRAGMA journal_size_limit={16 * 1024 * 1024 if is_tmp else 4 * 1024 * 1024};")
+        await conn.execute(f"PRAGMA wal_autocheckpoint={400 if is_tmp else (1000 if IS_LARGE_VOLUME else 200)};")
+        await conn.execute(f"PRAGMA journal_size_limit={16 * 1024 * 1024 if is_tmp else WAL_JOURNAL_SIZE_LIMIT_BYTES};")
     return mode
 
 
@@ -329,16 +345,17 @@ def _sweep_non_essential_data_files(data_dir: Path) -> int:
     if not data_dir.exists():
         return 0
     reclaimed = 0
-    patterns = (
+    patterns = [
         "quantum_vault.db*",
         "qe_ohlcv_cache*",
-        "qe_candles*",
         "*.tmp",
         "*.bak*",
         "*.journal",
         "*-journal",
         "*.log",
-    )
+    ]
+    if not candles_live_on_data_volume():
+        patterns.append("qe_candles*")  # legacy bloat on small volumes; the persistent vault on large ones
     for pat in patterns:
         for f in data_dir.glob(pat):
             try:
@@ -372,11 +389,12 @@ def _sweep_non_essential_data_files(data_dir: Path) -> int:
             free_b = shutil.disk_usage(str(data_dir)).free
         except Exception:
             free_b = 999_999_999
-        keep_n = 0 if free_b < 150 * 1024 * 1024 else 1
+        keep_n = 0 if free_b < 150 * 1024 * 1024 else (2 if IS_LARGE_VOLUME else 1)
+        max_backup = int(DATA_DIR_HARD_CAP_BYTES * 0.10) if IS_LARGE_VOLUME else 3 * 1024 * 1024
         for idx, bf in enumerate(bfiles):
             try:
                 sz = bf.stat().st_size
-                if idx >= keep_n or sz > 3 * 1024 * 1024:
+                if idx >= keep_n or sz > max_backup:
                     bf.unlink(missing_ok=True)
                     reclaimed += sz
             except OSError:
@@ -548,6 +566,22 @@ def _rescue_single_db_file_via_tmp(
                 pass
 
 
+def _large_volume_rescue_needed(data_dir: Path, brain_db: Path) -> bool:
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        probe = data_dir / f".qe_write_probe_{uuid.uuid4().hex[:8]}"
+        probe.write_bytes(b"ok")
+        probe.unlink(missing_ok=True)
+    except OSError:
+        return True
+    try:
+        if shutil.disk_usage(str(data_dir)).free < LARGE_VOLUME_RESCUE_FREE_FLOOR_BYTES:
+            return True
+    except Exception:
+        return True
+    return _family_bytes(brain_db) > DATA_DIR_HARD_CAP_BYTES
+
+
 def rescue_data_volume_via_tmp(
     data_dir: str | Path | None = None,
     *,
@@ -568,6 +602,23 @@ def rescue_data_volume_via_tmp(
 
     rescue_dir = _resolve_rescue_tmp_dir()
     swept_bytes = _sweep_non_essential_data_files(eff_data_dir)
+
+    # Large volume: the full copy -> VACUUM -> copy-back rescue is only needed when space is actually low,
+    # the brain DB outgrew its cap, or `/data` refuses writes. Otherwise boot stays fast as the DB grows.
+    if IS_LARGE_VOLUME and not _large_volume_rescue_needed(eff_data_dir, eff_brain_db):
+        report = {
+            "ok": True,
+            "data_dir": str(eff_data_dir),
+            "rescue_dir": str(rescue_dir),
+            "swept_non_essential_bytes": swept_bytes,
+            "skipped": "HEALTHY_LARGE_VOLUME",
+            "volume_total_mb": round(VOLUME_TOTAL_BYTES / (1024 * 1024), 1),
+            "brain": {"source": str(eff_brain_db), "active_path": str(eff_brain_db), "rescued": False, "used_tmp_fallback": False},
+            "edge": None,
+            "journal_mode": preferred_sqlite_journal_mode(eff_brain_db),
+        }
+        _LAST_RESCUE_REPORT = report
+        return report
 
     brain_res = _rescue_single_db_file_via_tmp(
         src_db=eff_brain_db,

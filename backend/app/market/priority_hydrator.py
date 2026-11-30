@@ -69,7 +69,9 @@ TOP_25_LIQUID_PRIORITY_PAIRS: tuple[str, ...] = (
 )
 
 HYDRATION_BATCH_SIZE: int = 5
-MAX_SAFE_ML_SAMPLES_CAP: int = 8_000
+from app.core.volume_guard import MAX_ML_TRAINING_SAMPLES as _MAX_ML
+
+MAX_SAFE_ML_SAMPLES_CAP: int = int(_MAX_ML * 0.8)
 MIN_SAMPLES_FOR_HEALTHY_BRAIN: int = 1_200
 MIN_SAMPLES_FOR_META_OVERWRITE: int = 300
 
@@ -376,8 +378,8 @@ async def restore_ml_samples_and_rules_v11_4(
                 gc.collect()
                 await asyncio.sleep(0.01)
 
-            # Cap batch so `ml_training_samples` stays comfortably within `<= 8,000`
-            mined_capped = mined_events[-6500:]
+            # Cap batch so `ml_training_samples` stays comfortably within the volume's ML sample cap
+            mined_capped = mined_events[-max(6500, int(MAX_SAFE_ML_SAMPLES_CAP * 0.5)):]
             if mined_capped:
                 ml_batch: list[dict[str, Any]] = []
                 lesson_batch: list[dict[str, Any]] = []

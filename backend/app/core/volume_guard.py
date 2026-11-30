@@ -30,15 +30,92 @@ import uuid
 
 logger = logging.getLogger("quantum_edge.volume_guard")
 
-# Hard ceilings (bytes & row counts)
-DATA_DIR_HARD_CAP_BYTES: int = 120 * 1024 * 1024        # 120 MB max total `/data` footprint
-BRAIN_DB_COMPACT_TRIGGER_BYTES: int = 80 * 1024 * 1024  # 80 MB max `quantum_brain.db` before VACUUM INTO
-TMP_CANDLES_HARD_CAP_BYTES: int = 250 * 1024 * 1024     # 250 MB max `/tmp/qe_candles.db` footprint
-WAL_JOURNAL_SIZE_LIMIT_BYTES: int = 4 * 1024 * 1024     # 4 MB max `.db-wal` journal size on `/data`
+_MB = 1024 * 1024
+_GB = 1024 * _MB
 
-MAX_ML_TRAINING_SAMPLES: int = 10_000
-MAX_TRADE_LESSONS: int = 3_000
-MAX_SIGNAL_HISTORY_LEDGER: int = 5_000
+# Small (legacy 500 MB) volume profile — unchanged ceilings, used whenever the volume is < 2 GB
+_SMALL_PROFILE: dict[str, int] = {
+    "data_cap": 120 * _MB,
+    "brain_compact": 80 * _MB,
+    "candles_cap": 250 * _MB,
+    "wal_limit": 4 * _MB,
+    "row_mult": 1,
+}
+LARGE_VOLUME_MIN_BYTES: int = 2 * _GB
+
+
+def _detect_volume_total_bytes() -> int:
+    """
+    Size of the persistent `/data` volume. `QE_VOLUME_SIZE_MB` overrides detection (tests / other hosts).
+    Falls back to the legacy 500 MB profile whenever detection is impossible (safe default).
+    """
+    forced = os.environ.get("QE_VOLUME_SIZE_MB", "").strip()
+    if forced:
+        try:
+            return max(1, int(float(forced))) * _MB
+        except ValueError:
+            pass
+    try:
+        from app.config import settings
+
+        d = settings.resolved_data_dir
+        probe = d if d.exists() else d.parent
+        mount = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", "").strip() or "/data"
+        if os.name != "nt" and str(d).startswith(mount) and probe.exists():
+            return int(shutil.disk_usage(str(probe)).total)
+        # Local dev / Windows: not a dedicated volume -> keep the conservative legacy profile
+        return 500 * _MB
+    except Exception:
+        return 500 * _MB
+
+
+VOLUME_TOTAL_BYTES: int = _detect_volume_total_bytes()
+IS_LARGE_VOLUME: bool = VOLUME_TOTAL_BYTES >= LARGE_VOLUME_MIN_BYTES
+
+
+def _clamp_int(v: float, lo: int, hi: int) -> int:
+    return int(max(lo, min(hi, v)))
+
+
+# Hard ceilings (bytes & row counts) — scaled to the real volume, always leaving >= 30% free headroom.
+#   500 MB volume: 120 MB `/data` · 80 MB brain compact · 250 MB `/tmp` candles · 4 MB WAL (legacy profile)
+#   5 GB volume  : 3.5 GB `/data` · 1.5 GB brain compact · 1.25 GB persistent candles · 64 MB WAL
+if IS_LARGE_VOLUME:
+    DATA_DIR_HARD_CAP_BYTES: int = _clamp_int(VOLUME_TOTAL_BYTES * 0.70, 120 * _MB, 14 * _GB)
+    BRAIN_DB_COMPACT_TRIGGER_BYTES: int = _clamp_int(VOLUME_TOTAL_BYTES * 0.30, 80 * _MB, 6 * _GB)
+    TMP_CANDLES_HARD_CAP_BYTES: int = _clamp_int(VOLUME_TOTAL_BYTES * 0.25, 250 * _MB, 5 * _GB)
+    WAL_JOURNAL_SIZE_LIMIT_BYTES: int = 64 * _MB
+    _ROW_MULT: int = 10
+else:
+    DATA_DIR_HARD_CAP_BYTES = _SMALL_PROFILE["data_cap"]
+    BRAIN_DB_COMPACT_TRIGGER_BYTES = _SMALL_PROFILE["brain_compact"]
+    TMP_CANDLES_HARD_CAP_BYTES = _SMALL_PROFILE["candles_cap"]
+    WAL_JOURNAL_SIZE_LIMIT_BYTES = _SMALL_PROFILE["wal_limit"]
+    _ROW_MULT = 1
+
+MAX_ML_TRAINING_SAMPLES: int = 10_000 * (5 if IS_LARGE_VOLUME else 1)  # 50k on a large volume (fit stays < few s)
+MAX_TRADE_LESSONS: int = 3_000 * _ROW_MULT
+MAX_SIGNAL_HISTORY_LEDGER: int = 5_000 * _ROW_MULT
+
+
+def row_cap(small_value: int) -> int:
+    """Scales a legacy 500 MB-era row cap to the current volume profile."""
+    return int(small_value) * _ROW_MULT
+
+
+def volume_budget_snapshot() -> dict[str, Any]:
+    return {
+        "volume_total_mb": round(VOLUME_TOTAL_BYTES / _MB, 1),
+        "profile": "LARGE" if IS_LARGE_VOLUME else "SMALL_500MB",
+        "data_cap_mb": round(DATA_DIR_HARD_CAP_BYTES / _MB, 1),
+        "brain_compact_trigger_mb": round(BRAIN_DB_COMPACT_TRIGGER_BYTES / _MB, 1),
+        "candles_cap_mb": round(TMP_CANDLES_HARD_CAP_BYTES / _MB, 1),
+        "candles_persistent": candles_live_on_data_volume(),
+        "wal_journal_limit_mb": round(WAL_JOURNAL_SIZE_LIMIT_BYTES / _MB, 1),
+        "max_ml_training_samples": MAX_ML_TRAINING_SAMPLES,
+        "max_trade_lessons": MAX_TRADE_LESSONS,
+        "max_signal_history_ledger": MAX_SIGNAL_HISTORY_LEDGER,
+    }
 
 BRAIN_DB_PRUNE_SQL: tuple[str, ...] = (
     # Drop heavy regenerable market-data tables that now live exclusively in `/tmp/qe_candles.db`
@@ -62,27 +139,27 @@ BRAIN_DB_PRUNE_SQL: tuple[str, ...] = (
         f"SELECT id FROM signal_history_ledger ORDER BY bar_ts DESC LIMIT {MAX_SIGNAL_HISTORY_LEDGER});"
     ),
     # Trim secondary history tables while keeping 100% of OPEN positions & active configs/reports
-    "DELETE FROM evolution_audit_log WHERE id NOT IN (SELECT id FROM evolution_audit_log ORDER BY created_at DESC LIMIT 400);",
-    "DELETE FROM personal_chart_signals WHERE id NOT IN (SELECT id FROM personal_chart_signals ORDER BY trigger_time DESC LIMIT 800);",
-    "DELETE FROM personal_test_runs WHERE id NOT IN (SELECT id FROM personal_test_runs ORDER BY created_at DESC LIMIT 20);",
-    "DELETE FROM shadow_experiments WHERE status != 'RUNNING' AND id NOT IN (SELECT id FROM shadow_experiments ORDER BY updated_at DESC LIMIT 100);",
-    "DELETE FROM simulated_signal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM simulated_signal_trades ORDER BY opened_at DESC LIMIT 400);",
-    "DELETE FROM test_workspace_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM test_workspace_trades ORDER BY opened_at DESC LIMIT 400);",
-    "DELETE FROM personal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM personal_trades ORDER BY opened_at DESC LIMIT 400);",
-    "DELETE FROM pool_blind_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM pool_blind_trades ORDER BY opened_at DESC LIMIT 400);",
-    "DELETE FROM signal_ai_reviews WHERE id NOT IN (SELECT id FROM signal_ai_reviews ORDER BY created_at DESC LIMIT 60);",
-    "DELETE FROM hourly_blind_runs WHERE run_id NOT IN (SELECT run_id FROM hourly_blind_runs ORDER BY run_ts_utc DESC LIMIT 168);",
-    "DELETE FROM daily_blind_reports WHERE day_key_tr NOT IN (SELECT day_key_tr FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT 90);",
-    "DELETE FROM hourly_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM hourly_lesson_dedup ORDER BY entry_ts DESC LIMIT 12000);",
-    "DELETE FROM arena_closed_trades WHERE id NOT IN (SELECT id FROM arena_closed_trades ORDER BY closed_ts DESC LIMIT 2500);",
-    "DELETE FROM arena_daily_summaries WHERE day_key_tr NOT IN (SELECT day_key_tr FROM arena_daily_summaries ORDER BY day_key_tr DESC LIMIT 90);",
-    "DELETE FROM arena_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM arena_lesson_dedup ORDER BY signal_bar_ts DESC LIMIT 10000);",
+    f"DELETE FROM evolution_audit_log WHERE id NOT IN (SELECT id FROM evolution_audit_log ORDER BY created_at DESC LIMIT {row_cap(400)});",
+    f"DELETE FROM personal_chart_signals WHERE id NOT IN (SELECT id FROM personal_chart_signals ORDER BY trigger_time DESC LIMIT {row_cap(800)});",
+    f"DELETE FROM personal_test_runs WHERE id NOT IN (SELECT id FROM personal_test_runs ORDER BY created_at DESC LIMIT {row_cap(20)});",
+    f"DELETE FROM shadow_experiments WHERE status != 'RUNNING' AND id NOT IN (SELECT id FROM shadow_experiments ORDER BY updated_at DESC LIMIT {row_cap(100)});",
+    f"DELETE FROM simulated_signal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM simulated_signal_trades ORDER BY opened_at DESC LIMIT {row_cap(400)});",
+    f"DELETE FROM test_workspace_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM test_workspace_trades ORDER BY opened_at DESC LIMIT {row_cap(400)});",
+    f"DELETE FROM personal_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM personal_trades ORDER BY opened_at DESC LIMIT {row_cap(400)});",
+    f"DELETE FROM pool_blind_trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM pool_blind_trades ORDER BY opened_at DESC LIMIT {row_cap(400)});",
+    f"DELETE FROM signal_ai_reviews WHERE id NOT IN (SELECT id FROM signal_ai_reviews ORDER BY created_at DESC LIMIT {row_cap(60)});",
+    f"DELETE FROM hourly_blind_runs WHERE run_id NOT IN (SELECT run_id FROM hourly_blind_runs ORDER BY run_ts_utc DESC LIMIT {row_cap(168)});",
+    f"DELETE FROM daily_blind_reports WHERE day_key_tr NOT IN (SELECT day_key_tr FROM daily_blind_reports ORDER BY day_key_tr DESC LIMIT {row_cap(90)});",
+    f"DELETE FROM hourly_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM hourly_lesson_dedup ORDER BY entry_ts DESC LIMIT {row_cap(12000)});",
+    f"DELETE FROM arena_closed_trades WHERE id NOT IN (SELECT id FROM arena_closed_trades ORDER BY closed_ts DESC LIMIT {row_cap(2500)});",
+    f"DELETE FROM arena_daily_summaries WHERE day_key_tr NOT IN (SELECT day_key_tr FROM arena_daily_summaries ORDER BY day_key_tr DESC LIMIT {row_cap(90)});",
+    f"DELETE FROM arena_lesson_dedup WHERE lesson_hash NOT IN (SELECT lesson_hash FROM arena_lesson_dedup ORDER BY signal_bar_ts DESC LIMIT {row_cap(10000)});",
 )
 
 EDGE_DB_PRUNE_SQL: tuple[str, ...] = (
-    "DELETE FROM signals WHERE id NOT IN (SELECT id FROM signals ORDER BY created_at DESC LIMIT 250);",
-    "DELETE FROM whatsapp_deliveries WHERE id NOT IN (SELECT id FROM whatsapp_deliveries ORDER BY sent_at DESC LIMIT 150);",
-    "DELETE FROM trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM trades ORDER BY opened_at DESC LIMIT 300);",
+    f"DELETE FROM signals WHERE id NOT IN (SELECT id FROM signals ORDER BY created_at DESC LIMIT {row_cap(250)});",
+    f"DELETE FROM whatsapp_deliveries WHERE id NOT IN (SELECT id FROM whatsapp_deliveries ORDER BY sent_at DESC LIMIT {row_cap(150)});",
+    f"DELETE FROM trades WHERE status != 'OPEN' AND id NOT IN (SELECT id FROM trades ORDER BY opened_at DESC LIMIT {row_cap(300)});",
 )
 
 
@@ -99,13 +176,33 @@ def resolve_tmp_dir() -> Path:
     return p
 
 
+def candles_live_on_data_volume() -> bool:
+    """On a large (>= 2 GB) volume the OHLCV vault is persisted on `/data` so history survives redeploys."""
+    if os.environ.get("QE_CANDLES_DB_PATH", "").strip():
+        return False
+    return IS_LARGE_VOLUME
+
+
 def resolve_ephemeral_candles_db_path() -> Path:
-    """Authoritative path for heavy OHLCV, Bootcamp & Derivatives caches (`/tmp/qe_candles.db`)."""
+    """
+    Authoritative path for heavy OHLCV, Bootcamp & Derivatives caches.
+    Small 500 MB volume: `/tmp/qe_candles.db` (ephemeral). Large volume: `/data/qe_candles.db`
+    (persistent, capped at `TMP_CANDLES_HARD_CAP_BYTES`).
+    """
     explicit = os.environ.get("QE_CANDLES_DB_PATH", "").strip()
     if explicit:
         p = Path(explicit)
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
+    if candles_live_on_data_volume():
+        try:
+            from app.config import settings
+
+            d = settings.resolved_data_dir
+            d.mkdir(parents=True, exist_ok=True)
+            return d / "qe_candles.db"
+        except Exception:
+            pass
     return resolve_tmp_dir() / "qe_candles.db"
 
 
@@ -285,7 +382,7 @@ def _db_has_legacy_bloat_or_excess_rows_sync(brain_db: Path) -> bool:
         return False
     for suffix in ("-wal", "-shm"):
         sc = Path(f"{brain_db}{suffix}")
-        if sc.exists() and sc.stat().st_size > 2 * 1024 * 1024:
+        if sc.exists() and sc.stat().st_size > (2 * WAL_JOURNAL_SIZE_LIMIT_BYTES if IS_LARGE_VOLUME else 2 * _MB):
             return True
     try:
         conn = sqlite3.connect(str(brain_db), timeout=5.0)
@@ -334,15 +431,16 @@ def enforce_data_volume_cap_sync(
     before_bytes = directory_size_bytes(data_dir)
 
     # 1. Immediately delete legacy `/data/quantum_vault.db*`, temp files, journals, and old `.txt` dumps
-    for legacy_name in (
+    #    (`qe_candles.db` is only legacy bloat on small volumes; on a large volume it is the persistent vault)
+    legacy_names = [
         "quantum_vault.db",
         "quantum_vault.db-wal",
         "quantum_vault.db-shm",
         "quantum_vault.db-journal",
-        "qe_candles.db",
-        "qe_candles.db-wal",
-        "qe_candles.db-shm",
-    ):
+    ]
+    if not candles_live_on_data_volume():
+        legacy_names += ["qe_candles.db", "qe_candles.db-wal", "qe_candles.db-shm"]
+    for legacy_name in legacy_names:
         lp = data_dir / legacy_name
         try:
             if lp.exists():
@@ -357,7 +455,8 @@ def enforce_data_volume_cap_sync(
             except OSError:
                 pass
 
-    # 2. Trim `/data/backups` — keep at most 1 compact backup (`<= 4 MB`), or 0 if `/data` > 90 MB
+    # 2. Trim `/data/backups` — small volume: 1 backup <= 4 MB; large volume: 2 backups <= 10% of the cap each.
+    #    Always 0 backups once `/data` passes 75% of its cap.
     backups_dir = data_dir / "backups"
     if backups_dir.is_dir():
         b_files = sorted(
@@ -366,10 +465,12 @@ def enforce_data_volume_cap_sync(
             reverse=True,
         )
         cur_bytes = directory_size_bytes(data_dir)
-        keep_n = 0 if cur_bytes > int(max_data_bytes * 0.75) else 1
+        keep_default = 2 if IS_LARGE_VOLUME else 1
+        max_backup_bytes = int(max_data_bytes * 0.10) if IS_LARGE_VOLUME else 4 * _MB
+        keep_n = 0 if cur_bytes > int(max_data_bytes * 0.75) else keep_default
         for idx, bf in enumerate(b_files):
             try:
-                if idx >= keep_n or bf.stat().st_size > 4 * 1024 * 1024:
+                if idx >= keep_n or bf.stat().st_size > max_backup_bytes:
                     bf.unlink(missing_ok=True)
             except OSError:
                 pass
@@ -399,7 +500,8 @@ def enforce_data_volume_cap_sync(
     if needs_brain_compact and eff_brain_db.exists():
         compacted_brain = compact_sqlite_via_tmp_sync(eff_brain_db, BRAIN_DB_PRUNE_SQL)
 
-    if force_compact or directory_size_bytes(data_dir) > max_data_bytes or sqlite_family_size_bytes(eff_edge_db) > 15 * 1024 * 1024:
+    edge_compact_trigger = (300 * _MB) if IS_LARGE_VOLUME else (15 * _MB)
+    if force_compact or directory_size_bytes(data_dir) > max_data_bytes or sqlite_family_size_bytes(eff_edge_db) > edge_compact_trigger:
         if eff_edge_db.exists():
             compacted_edge = compact_sqlite_via_tmp_sync(eff_edge_db, EDGE_DB_PRUNE_SQL)
 

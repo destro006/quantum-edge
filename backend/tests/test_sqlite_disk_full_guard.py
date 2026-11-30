@@ -70,7 +70,8 @@ def _make_bars(count: int, start_ts: int = 1_760_000_000, base_px: float = 2650.
 async def test_version_v11_1_and_heavy_candles_routed_outside_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert ENGINE_VERSION.startswith("v11.")
+    assert int(ENGINE_VERSION.lstrip("v").split(".")[0]) >= 11
+    # Local/dev runs use the legacy 500 MB profile (large-volume scaling is covered by test_volume_budget_large.py)
     assert DATA_DIR_HARD_CAP_BYTES == 120 * 1024 * 1024
     assert TMP_CANDLES_HARD_CAP_BYTES == 250 * 1024 * 1024
 
