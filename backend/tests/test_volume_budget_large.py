@@ -70,6 +70,6 @@ def test_large_5gb_profile_scales_with_headroom(tmp_path: Path) -> None:
     assert b["max_trade_lessons"] == 30_000 and b["max_signal_history_ledger"] == 50_000
     assert b["arena_closed_cap"] == 25_000
     assert b["rescue_floor_mb"] == 512.0
-    # Worst-case on-disk sum (brain trigger + candles cap + edge + 2 backups) still fits inside 5 GB
-    worst = b["brain_compact_trigger_mb"] + b["candles_cap_mb"] + 300 + 2 * 0.10 * b["data_cap_mb"]
+    # Worst-case on-disk sum (brain trigger + candles cap + edge + 7 daily backups) still fits inside 5 GB
+    worst = b["brain_compact_trigger_mb"] + b["candles_cap_mb"] + 300 + 7 * 0.03 * b["data_cap_mb"]
     assert worst < 5120 * 0.85

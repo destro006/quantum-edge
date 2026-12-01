@@ -356,23 +356,25 @@ async def test_step3_and_step4_simulator_100usd_calibration_rules_scorecard_and_
 
         entry_px = float(opened["entry_price"])
         r_px = float(opened["risk_px"])
-        # Reach +0.60R -> stop tightens from -1.0R to -0.35R
+        init_sl = float(opened["stop_loss"])
+        # v9+ exit physics ("let winners run"): +0.60R must NOT choke the trade with an early stop tighten
         await sim.on_ticks({"BTC/USDT": entry_px + 0.60 * r_px}, now_ts=2_000_010.0)
         tr_open = sim._open_by_key[("BTC/USDT", "SCALP")]
-        assert tr_open["stop_loss"] >= entry_px - 0.36 * r_px
+        assert tr_open["stop_loss"] == pytest.approx(init_sl)
+        assert tr_open["breakeven_armed"] is False
 
-        # Reach +0.90R (still below TP1 = 1.7R) -> locks fee-plus breakeven at +0.20R!
-        await sim.on_ticks({"BTC/USDT": entry_px + 0.90 * r_px}, now_ts=2_000_020.0)
+        # Reaching TP1 banks the partial and locks a fee-covered breakeven (+be_lock_r) on the runner
+        tp1_px = float(tr_open["tp1"])
+        await sim.on_ticks({"BTC/USDT": tp1_px + 0.05 * r_px}, now_ts=2_000_020.0)
         tr_open = sim._open_by_key[("BTC/USDT", "SCALP")]
         assert tr_open["breakeven_armed"] is True
-        assert tr_open["stop_loss"] >= entry_px + 0.19 * r_px
+        assert tr_open["stop_loss"] > entry_px
 
-        # Pullback touches ratcheted +0.20R stop -> closes as BREAKEVEN_STOP (saved from -1.0R reversal!)
+        # Pullback through the locked stop closes the runner without turning the winner into a loss
         be_sl = float(tr_open["stop_loss"])
         closed = await sim.on_ticks({"BTC/USDT": be_sl - 1.0}, now_ts=2_000_030.0)
         assert len(closed) == 1
-        assert closed[0]["exit_reason"] == "BREAKEVEN_STOP"
-        assert closed[0]["pnl_r"] > -0.05  # fee-covered scratch instead of -1.0R loss!
+        assert closed[0]["pnl_r"] > 0.0
 
         # 3. Verify PaperBroker.mark_to_market also enforces +0.55R / +0.85R MFE protection
         pb = PaperBroker()
@@ -450,7 +452,10 @@ async def test_step5_pooled_sqlite_conn_and_coalesced_save_brain_state(tmp_path:
         await storage.flush_pending_brain_state()
         loaded = await storage.load_brain_state()
         assert loaded is not None
-        assert loaded["brain_version"] == 8
+        from app.core.version import ENGINE_VERSION_MAJOR
+
+        # Storage never persists a brain version below the running engine major (monotonic floor)
+        assert loaded["brain_version"] == max(8, ENGINE_VERSION_MAJOR)
         assert loaded["total_lessons"] == 80
     finally:
         await storage.close()

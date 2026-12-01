@@ -42,6 +42,8 @@ from typing import Any, Iterable
 import uuid
 
 from app.core.volume_guard import (
+    BACKUP_MAX_FILE_BYTES,
+    BACKUPS_KEEP,
     DATA_DIR_HARD_CAP_BYTES,
     IS_LARGE_VOLUME,
     MAX_ML_TRAINING_SAMPLES,
@@ -389,8 +391,8 @@ def _sweep_non_essential_data_files(data_dir: Path) -> int:
             free_b = shutil.disk_usage(str(data_dir)).free
         except Exception:
             free_b = 999_999_999
-        keep_n = 0 if free_b < 150 * 1024 * 1024 else (2 if IS_LARGE_VOLUME else 1)
-        max_backup = int(DATA_DIR_HARD_CAP_BYTES * 0.10) if IS_LARGE_VOLUME else 3 * 1024 * 1024
+        keep_n = 0 if free_b < 150 * 1024 * 1024 else BACKUPS_KEEP
+        max_backup = BACKUP_MAX_FILE_BYTES if IS_LARGE_VOLUME else 3 * 1024 * 1024
         for idx, bf in enumerate(bfiles):
             try:
                 sz = bf.stat().st_size
@@ -471,6 +473,9 @@ def _rescue_single_db_file_via_tmp(
             clean_db.unlink(missing_ok=True)
         except OSError:
             pass
+        if clean_db.exists():
+            # Previous `clean.db` is still open (e.g. it is the active `/tmp` fallback) -> never collide
+            clean_db = rescue_dir / f"{clean_db.stem}_{uid}{clean_db.suffix}"
 
         # 2. Open staged copy exclusively inside `/tmp/rescue_brain/`
         s_conn = sqlite3.connect(str(stage_db), timeout=15.0, isolation_level=None)

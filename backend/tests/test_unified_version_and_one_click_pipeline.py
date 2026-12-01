@@ -65,7 +65,7 @@ def _make_trending_candles(base_price: float, count: int = 380, start_ts: int = 
 
 
 def test_ssot_version_constants_and_repo_hygiene() -> None:
-    assert ENGINE_VERSION.startswith("v11.")
+    assert int(ENGINE_VERSION.lstrip("v").split(".")[0]) >= 11  # SSOT, any engine >= v11
     badge = format_engine_cycle_label_tr(9)
     assert badge == f"Motor: {ENGINE_VERSION} · Eğitim Turu: #9"
     # Strictly forbid concatenating generation as a decimal onto version (`v10.9` / `v11.1.9`)

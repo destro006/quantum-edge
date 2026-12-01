@@ -86,10 +86,12 @@ def test_exact_80_unique_pool_instruments_and_multi_exchange_routing() -> None:
 
 def test_causal_zero_lookahead_invariance_and_positive_mae_on_pool_scanner() -> None:
     spec = get_instrument("LINK/USDT")
-    bars_a = _make_trending_wave_candles(240, base_price=18.0)
+    from tests.nfi_fixtures import nfi_candles
+
+    bars_a = nfi_candles(18.0, seed=2, count=900)  # NFI-X8-compatible regimes
     bars_b = [dict(b) for b in bars_a]
 
-    cutoff_idx = 150
+    cutoff_idx = 600
     cutoff_ts = int(bars_a[cutoff_idx]["time"])
     # Mutate all future bars after `cutoff_idx` with an extreme -45% flash crash
     for k in range(cutoff_idx, len(bars_b)):

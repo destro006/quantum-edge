@@ -168,12 +168,12 @@ async def test_closed_loop_ai_training_from_test_trades(tmp_path: Path, monkeypa
         assert t_win["entry_context"]["confluence_score"] == 76.0
         assert t_win["initial_risk_usd"] > 0
 
-        # Step A: Advance to +0.60R (94300) -> SL must tighten from 93500 to -0.45R (93775)
+        # Step A: Advance to +0.60R (94300) -> v9+ exit physics: NO premature stop tighten below TP1
         await test_workspace_service.mark_to_market(price_map={"BTC/USDT": 94300.0}, now_ts=time.time() + 30)
         open_after_half = await isolated_storage.load_test_workspace_trades(status="OPEN")
         win_open = next(x for x in open_after_half if x["id"] == t_win["id"])
-        assert win_open["sl_tightened_half"] is True
-        assert win_open["stop_loss"] > 93500.0
+        assert win_open["sl_tightened_half"] is False
+        assert win_open["stop_loss"] == pytest.approx(93500.0)
         assert win_open["mfe_r"] >= 0.55
 
         # Step B: Hit TP1 (94850) -> 30% partial profit banked + SL locked above entry (+0.12R)
@@ -282,6 +282,10 @@ async def test_closed_loop_ai_training_from_test_trades(tmp_path: Path, monkeypa
             rr_ratio=2.40,
         )
 
+        # The live stream signals are treated as already approved upstream by the v12 NFI core
+        from tests.nfi_fixtures import approve_upstream_nfi_entry
+
+        approve_upstream_nfi_entry(monkeypatch)
         await test_workspace_service.tick_autoloop()
         open_auto = await isolated_storage.load_test_workspace_trades(status="OPEN")
         auto_syms = {t["symbol"] for t in open_auto}

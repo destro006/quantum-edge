@@ -46,13 +46,13 @@ async def test_brain_storage_self_heals_missing_schema(tmp_path: Path) -> None:
 def test_auxiliary_tables_live_in_the_real_brain_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """With DATA_DIR unset, `Path(settings.data_dir)` was `Path('')` -> CWD/quantum_brain.db (lost on redeploy)."""
     from app.autopilot.service import autopilot_controller
-    from app.market import history, signal_ledger
+    from app.market import signal_ledger
 
     monkeypatch.setattr(settings, "data_dir", "")
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "vol" / "quantum_edge.db"))
     expected = Path(settings.brain_db_path)
     assert expected == tmp_path / "vol" / "quantum_brain.db"
-    assert history._brain_db_path() == expected
+    # OHLCV cache moved out of the brain DB into the dedicated candles DB (`resolve_ephemeral_candles_db_path`)
     assert signal_ledger._brain_db_path() == expected
     assert autopilot_controller._brain_db_path() == expected
 
@@ -160,7 +160,8 @@ async def test_synthetic_history_bars_never_persist_to_cache_or_ledger(tmp_path:
     assert "sentetik" in (pack["resolution_note_tr"] or "")
 
     db = Path(settings.brain_db_path)
-    async with aiosqlite.connect(str(db)) as conn:
+    # The OHLCV cache lives in the dedicated candles DB (not the brain DB)
+    async with aiosqlite.connect(str(history._candles_db_path())) as conn:
         cur = await conn.execute("SELECT COUNT(*) FROM ohlcv_cache")
         assert (await cur.fetchone())[0] == 0  # nothing fake was cached
 

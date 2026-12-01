@@ -34,6 +34,9 @@ except ImportError:
 
 logger = logging.getLogger("quantum_edge.brain.storage")
 
+# DB paths whose boot-time `rescue_data_volume_via_tmp` already ran in this process
+_BOOT_RESCUED_DB_PATHS: set[str] = set()
+
 TRADE_SOURCES = ("HISTORICAL_REPLAY", "SHADOW_LIVE", "PAPER_LIVE_FORWARD", "REAL_LIVE")
 LIVE_FORWARD_SOURCES = ("PAPER_LIVE_FORWARD", "REAL_LIVE")
 TRADE_SOURCE_WEIGHTS: dict[str, float] = {
@@ -973,7 +976,7 @@ class _PooledSqliteConn:
         except BaseException as exc:
             if self._storage is None or not is_sqlite_disk_full_error(exc):
                 raise
-            logger.warning("[VolumeGuard] SQLITE_FULL on `%s` (%s) — trimming /data & retrying...", method_name, exc)
+            logger.warning("[VolumeGuard] SQLITE_FULL on `%s` (%s) â€” trimming /data & retrying...", method_name, exc)
             await self._storage._handle_sqlite_full_locked(force_tmp_fallback=False)
             self._raw = self._storage._shared_conn  # type: ignore[assignment]
             try:
@@ -982,7 +985,7 @@ class _PooledSqliteConn:
                 if not is_sqlite_disk_full_error(exc2):
                     raise
                 logger.warning(
-                    "[VolumeGuard] /data still full after trim (%s) — activating /tmp fallback DB!",
+                    "[VolumeGuard] /data still full after trim (%s) â€” activating /tmp fallback DB!",
                     exc2,
                 )
                 await self._storage._handle_sqlite_full_locked(force_tmp_fallback=True)
@@ -1037,7 +1040,7 @@ class BrainStorage:
         self._bg_flush_task: Any = None
         self.backend_type: str = "LOCAL_WAL"
         self.is_persistent: bool = True
-        self.status_label_tr: str = "Kalıcı Hafıza: Yerel SQLite (WAL)"
+        self.status_label_tr: str = "KalÄ±cÄ± HafÄ±za: Yerel SQLite (WAL)"
         self.last_save_ms: float = 0.0
         self.last_error: str = ""
         self.last_backup_at: str | None = None
@@ -1212,7 +1215,7 @@ class BrainStorage:
                 await self._run_pg_migrations()
                 self.backend_type = "POSTGRESQL"
                 self.is_persistent = True
-                self.status_label_tr = "Kalıcı Hafıza: PostgreSQL Bağlı"
+                self.status_label_tr = "KalÄ±cÄ± HafÄ±za: PostgreSQL BaÄŸlÄ±"
                 self.last_error = ""
                 await self.migrate_sqlite_to_postgres_if_needed()
                 await self.ensure_sim_balance_100_migration()
@@ -1233,11 +1236,18 @@ class BrainStorage:
 
         self._sqlite_path = self._effective_sqlite_path()
         Path(self._sqlite_path).parent.mkdir(parents=True, exist_ok=True)
-        rescue_res = rescue_data_volume_via_tmp(
-            Path(self._sqlite_path).parent,
-            brain_db_path=Path(self._sqlite_path),
-            apply_runtime_overrides=not bool(self._explicit_db_path),
-        )
+        # Boot-time rescue runs once per DB path per process: re-initializing an already-open DB would copy,
+        # VACUUM and replace a file that live connections still hold (Windows refuses -> silent /tmp fallback).
+        rescue_key = str(Path(self._sqlite_path).resolve())
+        if rescue_key in _BOOT_RESCUED_DB_PATHS:
+            rescue_res = {"brain": {"used_tmp_fallback": False}, "skipped": "ALREADY_RESCUED_THIS_PROCESS"}
+        else:
+            rescue_res = rescue_data_volume_via_tmp(
+                Path(self._sqlite_path).parent,
+                brain_db_path=Path(self._sqlite_path),
+                apply_runtime_overrides=not bool(self._explicit_db_path),
+            )
+            _BOOT_RESCUED_DB_PATHS.add(rescue_key)
         if rescue_res.get("brain", {}).get("used_tmp_fallback"):
             self._sqlite_path = str(rescue_res["brain"]["active_path"])
         else:
@@ -1272,21 +1282,21 @@ class BrainStorage:
         if has_data_dir:
             self.backend_type = "VOLUME_WAL"
             self.is_persistent = True
-            self.status_label_tr = "Kalıcı Hafıza: Kalıcı Disk (/data WAL)"
+            self.status_label_tr = "KalÄ±cÄ± HafÄ±za: KalÄ±cÄ± Disk (/data WAL)"
         elif on_railway:
             self.backend_type = "EPHEMERAL_SQLITE"
             self.is_persistent = False
-            self.status_label_tr = "Uyarı: Geçici Disk (PostgreSQL veya /data Volume Ekleyin)"
+            self.status_label_tr = "UyarÄ±: GeÃ§ici Disk (PostgreSQL veya /data Volume Ekleyin)"
         else:
             self.backend_type = "LOCAL_WAL"
             self.is_persistent = True
-            self.status_label_tr = "Kalıcı Hafıza: Yerel SQLite (WAL)"
+            self.status_label_tr = "KalÄ±cÄ± HafÄ±za: Yerel SQLite (WAL)"
 
         replicas = self._detect_multi_instance()
         if replicas > 1:
             self.multi_instance_warning_tr = (
-                f"⚠️ Çoklu Örnek Uyarısı ({replicas} işçi/kopya algılandı): Tekil SQLite (/data WAL) üzerinde "
-                "yarış durumunu önlemek için PostgreSQL (DATABASE_URL) ekleyin veya örnek sayısını 1'de tutun."
+                f"âš ï¸ Ã‡oklu Ã–rnek UyarÄ±sÄ± ({replicas} iÅŸÃ§i/kopya algÄ±landÄ±): Tekil SQLite (/data WAL) Ã¼zerinde "
+                "yarÄ±ÅŸ durumunu Ã¶nlemek iÃ§in PostgreSQL (DATABASE_URL) ekleyin veya Ã¶rnek sayÄ±sÄ±nÄ± 1'de tutun."
             )
             logger.warning(self.multi_instance_warning_tr)
         self._refresh_backup_metadata_sync()
@@ -1421,7 +1431,7 @@ class BrainStorage:
         self._sqlite_path = str(fallback_path)
         self._explicit_db_path = str(fallback_path)
         self.backend_type = "EPHEMERAL_SQLITE"
-        self.status_label_tr = "Kalıcı Hafıza: /tmp Acil Yedek Önbellek (Disk Dolu Koruması)"
+        self.status_label_tr = "KalÄ±cÄ± HafÄ±za: /tmp Acil Yedek Ã–nbellek (Disk Dolu KorumasÄ±)"
         self.last_error = "SQLITE_FULL_TMP_FALLBACK_ACTIVE"
         await self._open_fresh_shared_conn_locked(str(fallback_path))
 
@@ -1487,7 +1497,9 @@ class BrainStorage:
         if isinstance(val, (int, float)) and math.isfinite(float(val)):
             return max(1, int(val))
         s = str(val or "").strip().lower().lstrip("v")
-        digits = "".join(ch for ch in s if ch.isdigit())
+        # "v12.0" -> 12 (major only). Concatenating every digit turned "v12.0" into 120 and "v11.5" into 115.
+        head = s.split(".", 1)[0]
+        digits = "".join(ch for ch in head if ch.isdigit())
         return max(1, int(digits)) if digits else fallback
 
     async def load_brain_state(self) -> dict[str, Any] | None:
@@ -1500,7 +1512,7 @@ class BrainStorage:
                     return None
                 payload = json.loads(row["payload_json"])
                 row_ver = self._parse_brain_version_int(row["brain_version"], 1)
-                pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
+                pay_ver = self._parse_brain_version_int(payload.get("brain_version") or payload.get("version"), row_ver)
                 payload["brain_version"] = max(ENGINE_VERSION_MAJOR, row_ver, pay_ver)
                 payload["version"] = ENGINE_VERSION
                 payload["engine_version"] = ENGINE_VERSION
@@ -1521,7 +1533,7 @@ class BrainStorage:
                 return None
             payload = json.loads(row["payload_json"])
             row_ver = self._parse_brain_version_int(row["brain_version"], 1)
-            pay_ver = self._parse_brain_version_int(payload.get("version") or payload.get("brain_version"), row_ver)
+            pay_ver = self._parse_brain_version_int(payload.get("brain_version") or payload.get("version"), row_ver)
             payload["brain_version"] = max(ENGINE_VERSION_MAJOR, row_ver, pay_ver)
             payload["version"] = ENGINE_VERSION
             payload["engine_version"] = ENGINE_VERSION
@@ -2286,8 +2298,10 @@ class BrainStorage:
             tmp.write_bytes(fast_dumps_bytes(snap))
             os.replace(tmp, target)
             existing = sorted(bdir.glob("brain_backup_*.json"), key=lambda p: p.name)
-            # Keep only 1 compact rolling backup on `/data` so 500MB Railway volume stays < 120MB forever
-            while len(existing) > 1:
+            # Small 500 MB volume: keep 1 compact backup; large volume: true 7-day rolling retention
+            from app.core.volume_guard import BACKUPS_KEEP
+
+            while len(existing) > BACKUPS_KEEP:
                 oldest = existing.pop(0)
                 try:
                     oldest.unlink(missing_ok=True)
@@ -2569,7 +2583,7 @@ class BrainStorage:
                     UPDATE account_autonomy_profiles
                     SET budget_value = $1,
                         wallet_balance_usd = $1,
-                        connection_message = 'Bağlı · Test Bakiye: $100.00'
+                        connection_message = 'BaÄŸlÄ± Â· Test Bakiye: $100.00'
                     WHERE UPPER(exchange) = 'PAPER'
                       AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
                     """,
@@ -2597,7 +2611,7 @@ class BrainStorage:
                     UPDATE account_autonomy_profiles
                     SET budget_value = ?,
                         wallet_balance_usd = ?,
-                        connection_message = 'Bağlı · Test Bakiye: $100.00'
+                        connection_message = 'BaÄŸlÄ± Â· Test Bakiye: $100.00'
                     WHERE UPPER(exchange) = 'PAPER'
                       AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
                     """,
@@ -2894,7 +2908,7 @@ class BrainStorage:
             await conn.close()
 
     async def upsert_personal_chart_signals(self, rows: list[dict[str, Any]]) -> None:
-        """Persist permanent chart Buy/Sell markers (INSERT OR IGNORE — never purges past signals)."""
+        """Persist permanent chart Buy/Sell markers (INSERT OR IGNORE â€” never purges past signals)."""
         if not rows:
             return
         now_iso = _now_iso()
@@ -4530,7 +4544,7 @@ class BrainStorage:
     async def save_assistant_undo_snapshot(self, row: dict[str, Any]) -> dict[str, Any]:
         now = _now_iso()
         uid = str(row.get("id") or f"undo-{uuid.uuid4().hex[:10]}")
-        summary_tr = str(row.get("summary_tr") or "Asistan işlemi")
+        summary_tr = str(row.get("summary_tr") or "Asistan iÅŸlemi")
         restore_type = str(row.get("restore_type") or "MULTI_ACTION")
         prior_state = row.get("prior_state") if isinstance(row.get("prior_state"), dict) else {}
         post_state = row.get("post_state") if isinstance(row.get("post_state"), dict) else {}

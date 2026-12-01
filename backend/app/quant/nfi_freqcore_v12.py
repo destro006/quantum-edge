@@ -404,11 +404,15 @@ def compute_nfi_freqcore_arrays(
     roundtrip_cost_px_arr: Optional[np.ndarray] = None,
     htf_bars: Optional[dict[str, Sequence[dict[str, Any]]]] = None,
     cooldown_bars: int = NFI_COOLDOWN_BARS,
+    band_buffer_atr: Optional[float] = None,
 ) -> dict[str, np.ndarray]:
     """
     Computes all `nfi_*` indicator, guard, condition and signal arrays on closed candles.
     `htf_bars` may carry real `{"1h": [...], "4h": [...]}` candles; otherwise HTF bars are resampled
     from the entry series (closed buckets only).
+    `band_buffer_atr`: Bollinger-band proximity for the Pump/Dump guards. `None` = spec rule
+    (`close > BB_upper * 0.996` / `close < BB_lower * 1.004`, a fixed 0.4% buffer); a float uses an
+    ATR-scaled buffer (`close > BB_upper - k*ATR` / `close < BB_lower + k*ATR`).
     """
     times = np.asarray(times, dtype=np.int64)
     opens = np.asarray(opens, dtype=np.float64)
@@ -501,14 +505,14 @@ def compute_nfi_freqcore_arrays(
         pump_veto[i] = (
             (rng > 3.2 * a and pos > 0.78)
             or float(rsi14[i]) > 65.0
-            or c > float(bb_up[i]) * 0.996
+            or (c > float(bb_up[i]) * 0.996 if band_buffer_atr is None else c > float(bb_up[i]) - band_buffer_atr * a)
             or near_res
             or (c - c6) > 2.6 * a
         )
         dump_veto[i] = (
             (rng > 3.2 * a and pos < 0.22)
             or float(rsi14[i]) < 35.0
-            or c < float(bb_lo[i]) * 1.004
+            or (c < float(bb_lo[i]) * 1.004 if band_buffer_atr is None else c < float(bb_lo[i]) + band_buffer_atr * a)
             or near_sup
             or (c6 - c) > 2.6 * a
         )
@@ -770,6 +774,7 @@ def compute_nfi_from_candles(
     timeframe: str = "15m",
     roundtrip_cost_px: Optional[float] = None,
     htf_bars: Optional[dict[str, Sequence[dict[str, Any]]]] = None,
+    band_buffer_atr: Optional[float] = None,
 ) -> dict[str, np.ndarray]:
     rows = [c for c in candles if not c.get("synthetic")]
     t = np.array([int(c.get("time", 0)) for c in rows], dtype=np.int64)
@@ -780,7 +785,8 @@ def compute_nfi_from_candles(
     v = np.array([float(c.get("volume", 1.0) or 1.0) for c in rows], dtype=np.float64)
     cost = None if roundtrip_cost_px is None else np.full(len(rows), float(roundtrip_cost_px), dtype=np.float64)
     out = compute_nfi_freqcore_arrays(
-        t, o, h, lo, cl, v, tf_sec=timeframe_seconds(timeframe), roundtrip_cost_px_arr=cost, htf_bars=htf_bars
+        t, o, h, lo, cl, v, tf_sec=timeframe_seconds(timeframe), roundtrip_cost_px_arr=cost, htf_bars=htf_bars,
+        band_buffer_atr=band_buffer_atr,
     )
     out["times"] = t
     out["opens"] = o

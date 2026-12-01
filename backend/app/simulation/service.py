@@ -271,8 +271,8 @@ class SimulationService:
             for ev in get_economic_calendar()[:3]:
                 catalysts.append(
                     {
-                        "id": f"cal-{ev.currency}-{ev.event[:16]}",
-                        "title_tr": f"{ev.currency} · {ev.event} ({ev.impact} Etki)",
+                        "id": f"cal-{ev.currency}-{ev.title[:16]}",
+                        "title_tr": f"{ev.currency} · {ev.title} ({ev.impact} Etki)",
                         "provider": "Makro Takvim",
                         "source_type": "Makro Takvim",
                         "sentiment_score": 0.0,

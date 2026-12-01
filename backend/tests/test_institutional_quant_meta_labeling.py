@@ -132,7 +132,10 @@ def test_hurst_and_kaufman_er_regime_router_separates_trend_from_chop_with_zero_
             engines_triggered.append(str(sig["engine"]))
             assert "BREAKOUT" not in str(sig["engine"]), f"Breakout forbidden in low-Hurst chop! Got {sig}"
 
-    assert "LIQ_SWEEP_VWAP_REV" in engines_triggered
+    # v12: the retired VWAP mean-reversion engine is gone; any signal in chop must be an NFI-X8 / MultiMa tag
+    from app.quant.nfi_freqcore_v12 import NFI_TAG_NAMES
+
+    assert all(e in NFI_TAG_NAMES.values() for e in engines_triggered)
 
     # Zero-Lookahead Invariance Proof: mutating `candles[cutoff+1:]` cannot change Hurst, ER, or decisions for `t <= cutoff`
     cutoff = 110
@@ -188,12 +191,12 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
 
     v_btc = _vec_for(bars_btc, cost_px=60.0)
     v_fx = _vec_for(bars_fx, cost_px=60.0 * scale_factor)
-    assert len(v_btc) == len(QUANT_V9_FEATURE_NAMES) == 20
+    assert len(v_btc) == len(QUANT_V9_FEATURE_NAMES)  # 20 Qlib + 10 orderflow/SMC features since v10
     np.testing.assert_allclose(v_btc, v_fx, atol=1e-2)
 
     # Legacy 13-feature row backward-compatibility check
     legacy_vec = row_to_qlib20_vector({"symbol": "XAUUSD", "adx": 28.0, "chop": 42.0, "rsi4": 64.0, "utc_hour": 13})
-    assert len(legacy_vec) == 20 and all(np.isfinite(legacy_vec))
+    assert len(legacy_vec) == len(QUANT_V9_FEATURE_NAMES) and all(np.isfinite(legacy_vec))
 
     # 2. Sample Concurrency Uniqueness & 21-Day Exponential Time-Decay proof
     u_w = compute_concurrency_uniqueness([(10, 20), (11, 20), (12, 20), (50, 58)])
@@ -240,7 +243,8 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
     tb_events = label_candles_triple_barrier_events(
         mixed_bars, symbol="BTC/USDT", asset_class="CRYPTO", max_hold_bars=36, include_naive_breakout_mistakes=True
     )
-    assert len(tb_events) >= 40
+    # v12 NFI-X8 candidates are rarer than the retired multi-engine ones; enough events to validate labels
+    assert len(tb_events) >= 20
     # Verify `meta_target = 1` strictly iff `pnl_r >= +0.35R`
     for ev in tb_events:
         assert ev["meta_target"] == (1 if ev["pnl_r"] >= 0.35 else 0)
@@ -254,7 +258,7 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
     # Also verify 1-Click `/api/backtest/retrain-quant-v9?wait=true` persists to `settings.brain_db_path`
     import app.backtest.blind_engine as be_mod
 
-    async def _mock_loader(symbol: str, timeframe: str, lookback_days: int, allow_network: bool = False) -> tuple[list[dict[str, Any]], str]:
+    async def _mock_loader(symbol: str, timeframe: str, lookback_days: int, allow_network: bool = False, **_kw: Any) -> tuple[list[dict[str, Any]], str]:
         return mixed_bars, "TEST_MULTI_REGIME"
 
     monkeypatch.setattr(be_mod, "load_historical_candles_for_backtest", _mock_loader)
@@ -283,13 +287,17 @@ def test_quarter_kelly_and_ev_gate_blocks_negative_ev_and_scales_positive_edge()
     assert neg["kelly_mult"] == 0.0
 
     # Marginal positive EV below `+0.18R` (`p = 44%`, `b = 1.65R`, `cost = 0.05R` -> `EV = +0.116R < +0.18R`)
-    sub_gate = evaluate_ev_and_quarter_kelly(meta_prob_pct=44.0, expected_net_win_r=1.65, cost_r=0.05, base_stake_usd=25.0, max_stake_usd=50.0)
+    sub_gate = evaluate_ev_and_quarter_kelly(
+        meta_prob_pct=44.0, expected_net_win_r=1.65, cost_r=0.05, base_stake_usd=25.0, max_stake_usd=50.0, expected_net_loss_r=1.0
+    )
     assert 0.0 < sub_gate["ev_r"] < 0.18
     assert sub_gate["approved"] is False
     assert sub_gate["recommended_stake_usd"] == 0.0
 
     # Modest institutional edge (`p = 42%`, `b = 1.95R`, `cost = 0.035R` -> `EV = +0.204R`) -> ~0.60x..0.72x stake
-    modest = evaluate_ev_and_quarter_kelly(meta_prob_pct=42.0, expected_net_win_r=1.95, cost_r=0.035, base_stake_usd=25.0, max_stake_usd=50.0)
+    modest = evaluate_ev_and_quarter_kelly(
+        meta_prob_pct=42.0, expected_net_win_r=1.95, cost_r=0.035, base_stake_usd=25.0, max_stake_usd=50.0, expected_net_loss_r=1.0
+    )
     assert modest["approved"] is True
     assert 0.18 <= modest["ev_r"] <= 0.24
     assert 0.60 <= modest["kelly_mult"] <= 0.75

@@ -80,7 +80,7 @@ def _make_closed_candles(base_price: float, count: int = 260, start_ts: int = 1_
 
 @pytest.mark.asyncio
 async def test_default_enabled_dedup_mining_and_zero_lookahead_cycle(tmp_path: Path) -> None:
-    assert ENGINE_VERSION.startswith("v11.")
+    assert int(ENGINE_VERSION.lstrip("v").split(".")[0]) >= 11  # SSOT, any engine >= v11
     db_file = tmp_path / "hourly_trainer_isolated.db"
 
     prev_storage = brain_service.storage
@@ -97,9 +97,11 @@ async def test_default_enabled_dedup_mining_and_zero_lookahead_cycle(tmp_path: P
         await trainer.ensure_initialized()
         assert trainer.enabled is True
 
-        candles_map = {
-            "XAUUSD": _make_closed_candles(2650.0, count=260),
-            "BTC/USDT": _make_closed_candles(91000.0, count=260),
+        from tests.nfi_fixtures import nfi_candles
+
+        candles_map = {  # NFI-X8-compatible regimes so the blind cycle has real setups to learn from
+            "XAUUSD": nfi_candles(2650.0, seed=0, count=1400),
+            "BTC/USDT": nfi_candles(91000.0, seed=1, count=1400),
         }
 
         # Run #1: Discovers unseen real closed-candle lessons prior to T_oos_cutoff & runs blind OOS exam
@@ -112,7 +114,7 @@ async def test_default_enabled_dedup_mining_and_zero_lookahead_cycle(tmp_path: P
             trigger_source="TEST_CYCLE_1",
         )
         assert res1["ok"] is True
-        assert res1["version"] == "v11.2"
+        assert res1["version"] == ENGINE_VERSION
         assert res1["zero_lookahead_verified"] is True
         assert res1["run"]["new_lessons_learned"] >= 1
 
@@ -140,7 +142,7 @@ async def test_default_enabled_dedup_mining_and_zero_lookahead_cycle(tmp_path: P
         assert today_rep["total_new_lessons_today"] == res1["run"]["new_lessons_learned"]
         report_txt = today_rep["daily_copyable_report_text"]
         assert "QUANTUM EDGE — GÜNLÜK OTONOM KÖR TEST & AI RAPORU" in report_txt
-        assert "Motor: v11.2" in report_txt
+        assert f"Motor: {ENGINE_VERSION}" in report_txt
         assert "Bugün 2 Saatlik Kör Test Koştu" in report_txt
     finally:
         await isolated_storage.close()
@@ -224,7 +226,7 @@ async def test_daily_reports_and_toggle_endpoints_and_ui_contract(tmp_path: Path
             assert r_get.status_code == 200
             body = r_get.json()
             assert body["ok"] is True
-            assert body["version"] == "v11.2"
+            assert body["version"] == ENGINE_VERSION
             assert body["scheduler_state"]["enabled"] is True
             assert "QUANTUM EDGE — GÜNLÜK OTONOM KÖR TEST & AI RAPORU" in body["today_report"]["daily_copyable_report_text"]
 

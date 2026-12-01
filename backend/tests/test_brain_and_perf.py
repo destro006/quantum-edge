@@ -481,7 +481,9 @@ async def test_v2_hardening_process_pool_trade_source_hygiene_and_storage_migrat
     for day_offset in range(8, -1, -1):
         res_bk = await st.run_maintenance_and_backup(now_dt=datetime.now(timezone.utc) - timedelta(days=day_offset))
         assert res_bk["ok"] is True
-    assert st.backups_retained == 7
+    from app.core.volume_guard import BACKUPS_KEEP
+
+    assert st.backups_retained == BACKUPS_KEEP  # 1 on the 500 MB profile (dev/tests), 7 on a large volume
     assert Path(st.last_backup_path).exists()
 
     # 5. Idempotent SQLite -> PostgreSQL migrator with async mock PG pool

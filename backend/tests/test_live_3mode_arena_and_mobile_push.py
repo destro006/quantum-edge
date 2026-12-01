@@ -34,7 +34,7 @@ FRONTEND_DIR = REPO_ROOT / "frontend"
 
 
 def test_ssot_v11_3_and_arena_ui_sw_contracts() -> None:
-    assert ENGINE_VERSION.startswith("v11.")
+    assert int(ENGINE_VERSION.lstrip("v").split(".")[0]) >= 11  # SSOT, any engine >= v11
 
     fe_ver = (FRONTEND_DIR / "src" / "lib" / "version.ts").read_text(encoding="utf-8")
     assert f'FALLBACK_ENGINE_VERSION = "{ENGINE_VERSION}"' in fe_ver

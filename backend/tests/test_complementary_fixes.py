@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_VERSION_MAJOR
+
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -179,7 +181,7 @@ async def test_fix4_clean_reseed_migration_and_veteran_cache_invalidation(tmp_pa
 
     brain = QuantumMetaLearner(storage=storage)
     await brain.initialize()
-    assert brain.brain_version == 6  # Never resets to v1
+    assert brain.brain_version == max(6, ENGINE_VERSION_MAJOR)  # Never resets to v1 (floored at engine major)
     assert brain.walk_forward_summary == {}  # Old schema invalidated
     lesson_ids = {r["id"] for r in brain.lessons_cache}
     assert "corrupt-seed-1" not in lesson_ids

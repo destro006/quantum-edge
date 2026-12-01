@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_VERSION_MAJOR
+
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import time
@@ -119,7 +121,8 @@ async def test_fix1_demote_rejected_champions_and_reconcile_counters(tmp_path: P
     brain = QuantumMetaLearner(storage=s1)
     await brain.initialize()
 
-    assert brain.brain_version == 7  # monotonic 6 -> 7, NEVER reset to v1
+    # monotonic: one promotion step above the persisted version, floored at the engine major (never resets to v1)
+    assert brain.brain_version == max(6, ENGINE_VERSION_MAJOR) + 1
     assert brain.total_promotions == 0
     assert brain.cumulative_profit_gain == 0.0
     assert ("US30", "INTRADAY", "LOW_VOL") not in brain.regime_profiles
@@ -342,8 +345,15 @@ async def test_fix4_purge_all_corrupt_seeds_preserve_forward_and_zero_variance_g
         )
     fit = worker_fit_meta_filter(rows)
     assert fit["kind"] == "HistGradientBoosting"
-    assert set(fit["dropped_features"]) == {"spread_ratio", "news_sentiment"}
-    assert 9 not in fit["active_indices"] and 10 not in fit["active_indices"]
+    # Zero-variance guard: exactly the feature columns that are constant across these rows are dropped
+    import numpy as _np
+
+    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES, row_to_qlib20_vector
+
+    mat = _np.array([row_to_qlib20_vector(r) for r in rows], dtype=float)
+    constant = {QUANT_V9_FEATURE_NAMES[j] for j in range(mat.shape[1]) if _np.nanstd(mat[:, j]) < 1e-12}
+    assert constant and set(fit["dropped_features"]) == constant
+    assert all(QUANT_V9_FEATURE_NAMES.index(n) not in fit["active_indices"] for n in constant)
     await s1.close()
 
 

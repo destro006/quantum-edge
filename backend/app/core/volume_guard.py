@@ -98,6 +98,11 @@ MAX_TRADE_LESSONS: int = 3_000 * _ROW_MULT
 MAX_SIGNAL_HISTORY_LEDGER: int = 5_000 * _ROW_MULT
 
 
+# Rolling brain JSON backups in `/data/backups`: 1 on a 500 MB volume, 7 daily snapshots on a large one
+BACKUPS_KEEP: int = 7 if IS_LARGE_VOLUME else 1
+BACKUP_MAX_FILE_BYTES: int = int(DATA_DIR_HARD_CAP_BYTES * 0.03) if IS_LARGE_VOLUME else 4 * _MB
+
+
 def row_cap(small_value: int) -> int:
     """Scales a legacy 500 MB-era row cap to the current volume profile."""
     return int(small_value) * _ROW_MULT
@@ -455,7 +460,7 @@ def enforce_data_volume_cap_sync(
             except OSError:
                 pass
 
-    # 2. Trim `/data/backups` — small volume: 1 backup <= 4 MB; large volume: 2 backups <= 10% of the cap each.
+    # 2. Trim `/data/backups` — small volume: 1 backup <= 4 MB; large volume: 7 daily backups <= 3% of the cap each.
     #    Always 0 backups once `/data` passes 75% of its cap.
     backups_dir = data_dir / "backups"
     if backups_dir.is_dir():
@@ -465,8 +470,8 @@ def enforce_data_volume_cap_sync(
             reverse=True,
         )
         cur_bytes = directory_size_bytes(data_dir)
-        keep_default = 2 if IS_LARGE_VOLUME else 1
-        max_backup_bytes = int(max_data_bytes * 0.10) if IS_LARGE_VOLUME else 4 * _MB
+        keep_default = BACKUPS_KEEP
+        max_backup_bytes = BACKUP_MAX_FILE_BYTES
         keep_n = 0 if cur_bytes > int(max_data_bytes * 0.75) else keep_default
         for idx, bf in enumerate(b_files):
             try:

@@ -178,7 +178,13 @@ async def test_bug4_focus_pruner_quarantine_and_safe_leverage(tmp_path: Path, mo
     )
     assert plan.leverage <= 5
 
-    pruner = PairExpectancyPruner()
+    # Focus selection here must depend ONLY on the walk-forward metrics below (not on simulator trades
+    # left in the process-global signal_learner by earlier tests)
+    from app.brain.signal_learner import signal_learner
+
+    monkeypatch.setattr(signal_learner, "rolling_pair_stats", lambda *a, **k: {})
+    # ...nor on live quotes other tests left in the global feed (a delayed XAUUSD quote would feed-lock it)
+    pruner = PairExpectancyPruner(feed_lock_check=lambda _s: False)
     wf_metrics = {
         "XAUUSD": {"trades": 32, "profit_factor": 1.62, "post_fee_net_pct": 8.4, "positive_folds": 4, "max_drawdown_pct": 4.2, "win_rate_pct": 58.0, "avg_rr": 1.9},
         "NAS100": {"trades": 28, "profit_factor": 0.65, "post_fee_net_pct": -7.8, "positive_folds": 1, "max_drawdown_pct": 11.0, "win_rate_pct": 38.0, "avg_rr": 1.4},
@@ -241,8 +247,12 @@ def test_bug5_bug6_zero_variance_column_drop_and_vectorized_indicators() -> None
         )
     fit = worker_fit_meta_filter(lessons)
     assert fit["kind"] == "HistGradientBoosting"
-    assert "spread_ratio" in fit["dropped_features"]
-    assert "news_sentiment" in fit["dropped_features"]
+    # Zero-variance guard: exactly the feature columns constant across these lessons are dropped
+    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES as _FN, row_to_qlib20_vector as _vec
+
+    _mat = np.array([_vec(r) for r in lessons], dtype=float)
+    _const = {_FN[j] for j in range(_mat.shape[1]) if np.nanstd(_mat[:, j]) < 1e-12}
+    assert _const and set(fit["dropped_features"]) == _const
 
     df = _make_ohlcv(n=120, base=2650.0)
     sweeps = detect_liquidity_sweeps(df, float(df["high"].iloc[-30]), float(df["low"].iloc[-30]), 2)

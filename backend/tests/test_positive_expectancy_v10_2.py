@@ -349,7 +349,7 @@ def test_cluster_cap_2loss_pair_breaker_1pct_sizing_and_zero_lookahead() -> None
     repo_root = Path(__file__).resolve().parents[2]
     router_py = (repo_root / "backend" / "app" / "backtest" / "router.py").read_text(encoding="utf-8")
     bt_tsx = (repo_root / "frontend" / "src" / "components" / "test" / "BacktestLabView.tsx").read_text(encoding="utf-8")
-    assert 'f"bt-qv10-' in router_py
+    assert "make_backtest_job_id(" in router_py  # SSOT version-tagged job ids (`bt-v12_0-...`)
     assert "bt-qv9-" not in router_py
     assert "🏆 En Güçlü Kârlı Rejim Havuzu (Dinamik Top 12/80)" in bt_tsx
 

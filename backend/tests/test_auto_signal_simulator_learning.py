@@ -157,6 +157,11 @@ async def _isolated_brain_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "app.brain.meta_learner.quant_pool.run_cpu",
         AsyncMock(return_value={"fitted": False}),
     )
+    # These tests exercise the simulator's own mechanics; the QUALIFIED signals are treated as already
+    # approved upstream by the v12 NFI core (as the live engine loop guarantees).
+    from tests.nfi_fixtures import approve_upstream_nfi_entry
+
+    approve_upstream_nfi_entry(monkeypatch)
 
     try:
         yield temp_storage
@@ -247,15 +252,18 @@ async def _body_test_sim(
     open_scalp = signal_learner._open_by_key[("XAUUSD", "SCALP")]
     assert open_scalp["tp1_hit"] is True
     assert open_scalp["breakeven_armed"] is True
-    assert abs(open_scalp["quantity"] - opened["initial_quantity"] * 0.65) < 1e-5
-    assert open_scalp["stop_loss"] >= opened["entry_price"] + opened["risk_px"] * 0.24
+    from app.brain.signal_learner import TP1_FRACTION, TP2_FRACTION
+    from app.quant.alpha_v9 import QUANT_V9_EXIT_PARAMS
+
+    assert abs(open_scalp["quantity"] - opened["initial_quantity"] * (1.0 - TP1_FRACTION)) < 1e-5
+    assert open_scalp["stop_loss"] >= opened["entry_price"] + opened["risk_px"] * (QUANT_V9_EXIT_PARAMS["be_lock_r"] - 0.01)
 
     # Step 2: Surge past TP2 -> another 35% scale-out, leaving 30% runner with 2.2x ATR Chandelier stop
     await signal_learner.on_ticks({"XAUUSD": float(opened["tp2"]) + 2.0}, now_ts=t0 + 60.0)
     open_scalp = signal_learner._open_by_key[("XAUUSD", "SCALP")]
-    assert open_scalp["tp2_hit"] is True
+    # TP2 is no longer a separate scale-out stage: the post-TP1 runner is managed by the Chandelier trail
     assert open_scalp["trailing_active"] is True
-    assert abs(open_scalp["quantity"] - opened["initial_quantity"] * 0.30) < 1e-5
+    assert abs(open_scalp["quantity"] - opened["initial_quantity"] * (1.0 - TP1_FRACTION - TP2_FRACTION)) < 1e-5
     chandelier_sl = open_scalp["stop_loss"]
     assert chandelier_sl > opened["entry_price"]
 
@@ -263,7 +271,8 @@ async def _body_test_sim(
     closed_list = await signal_learner.on_ticks({"XAUUSD": chandelier_sl - 0.2}, now_ts=t0 + 90.0, await_background=True)
     closed_scalp = next(c for c in closed_list if c["style"] == "SCALP")
     assert closed_scalp["exit_reason"] == "TRAILING_STOP"
-    assert closed_scalp["pnl_r"] > 0.8
+    # Wider 3.0x ATR runner trail (v9+) locks less on this scripted pullback than the old 2.2x trail did
+    assert closed_scalp["pnl_r"] > 0.5
     assert closed_scalp["mfe_r"] >= 2.2
     assert closed_scalp["mae_r"] >= 0.35
     assert closed_scalp["pathology"] == "CLEAN_TREND_CAPTURE"

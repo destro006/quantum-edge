@@ -8,6 +8,8 @@ Targeted verification suite for:
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_VERSION
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -151,14 +153,16 @@ async def test_bootcamp_zero_lookahead_and_non_frozen_backtest_evolution(
         "GBPUSD": 1.275,
         "USDJPY": 152.5,
     }
-    candles_map: dict[str, list[dict[str, Any]]] = {}
-    for idx_s, s in enumerate(trend_syms):
-        candles_map[s] = _make_trend_champion_candles(base_prices[s], idx_s, count=360)
-    for idx_s, s in enumerate(chop_syms):
-        candles_map[s] = _make_chop_trap_candles(base_prices[s], idx_s, count=360)
+    # v12: NFI-X8-compatible regimes (the legacy champion/chop-trap fixtures produce no NFI entries)
+    from tests.nfi_fixtures import nfi_candles
 
-    # Explicit OOS Firewall timestamp at 70% (`bar 252` of `360`)
-    oos_bar_idx = int(360 * 0.70)
+    n_bars = 900
+    candles_map: dict[str, list[dict[str, Any]]] = {
+        s: nfi_candles(base_prices[s], seed=idx_s, count=n_bars) for idx_s, s in enumerate([*trend_syms, *chop_syms])
+    }
+
+    # Explicit OOS Firewall timestamp at 70%
+    oos_bar_idx = int(n_bars * 0.70)
     t_oos_cutoff = int(candles_map["XAUUSD"][oos_bar_idx]["time"])
 
     bt_cfg = BlindBacktestConfig(
@@ -246,7 +250,7 @@ async def test_bootcamp_zero_lookahead_and_non_frozen_backtest_evolution(
     assert after_net_usd > before_net_usd
     assert after_pf >= before_pf
     assert res_after["oos_proof_banner"]["enabled"] is True
-    assert str(res_after["oos_proof_banner"]["brain_generation_label"]).startswith("v9.")
+    assert str(res_after["oos_proof_banner"]["brain_generation_label"]).startswith(f"Motor: {ENGINE_VERSION}")
 
 
 @pytest.mark.asyncio
@@ -273,6 +277,6 @@ async def test_shifted_window_offset_and_bootcamp_status_api() -> None:
         r = client.get("/api/brain/bootcamp/status")
         assert r.status_code == 200
         body = r.json()
-        assert str(body.get("brain_generation_label", "")).startswith("v9.")
+        assert str(body.get("brain_generation_label", "")).startswith(f"Motor: {ENGINE_VERSION}")
         assert "champion_symbols" in body
         assert "shadow_watch_symbols" in body

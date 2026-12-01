@@ -60,7 +60,9 @@ def test_ai_autopilot_workspace_isolation_persistence_and_execution(monkeypatch:
     assert r_cfg.status_code == 200
     cfg_data = r_cfg.json()["config"]
     assert cfg_data["intelligence_preset"] == "ACTIVE"
-    assert cfg_data["min_confluence_score"] == 54.0
+    from app.autopilot.service import PRESET_THRESHOLDS
+
+    assert cfg_data["min_confluence_score"] == PRESET_THRESHOLDS["ACTIVE"]["min_confluence_score"]
     assert cfg_data["stake_usd"] == 25.0
     assert cfg_data["daily_max_loss_usd"] == 18.0
 

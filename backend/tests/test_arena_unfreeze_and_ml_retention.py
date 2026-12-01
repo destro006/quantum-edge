@@ -26,6 +26,7 @@ from app.brain.meta_learner import brain_service
 from app.brain.signal_learner import signal_learner
 from app.brain.storage import BrainStorage
 from app.core.version import ENGINE_VERSION
+from tests.nfi_fixtures import nfi_candles
 from app.main import app
 from app.market.priority_hydrator import (
     TOP_25_LIQUID_PRIORITY_PAIRS,
@@ -83,7 +84,7 @@ def _make_wave_candles(
 
 
 def test_ssot_v11_4_and_radar_ui_contracts() -> None:
-    assert ENGINE_VERSION.startswith("v11.")
+    assert int(ENGINE_VERSION.lstrip("v").split(".")[0]) >= 11  # SSOT, any engine >= v11
     assert len(TOP_25_LIQUID_PRIORITY_PAIRS) == 25
     assert "PEPE/USDT" in TOP_25_LIQUID_PRIORITY_PAIRS
     assert "SOL/USDT" in TOP_25_LIQUID_PRIORITY_PAIRS
@@ -194,8 +195,9 @@ async def test_hourly_trainer_never_wipes_ml_samples_or_calibration_rules(tmp_pa
 
             now_old = int(time.time()) - 30 * 3600  # strictly > 24h ago so `< T_oos_cutoff` holds!
             for sym, px in (("BTC/USDT", 91000.0), ("SOL/USDT", 190.0), ("XAUUSD", 2650.0)):
-                candle_vault.store_bars_sync(sym, "15m", _make_wave_candles(px, count=360, tf_sec=900, end_ts=now_old), "TEST")
-                candle_vault.store_bars_sync(sym, "5m", _make_wave_candles(px, count=260, tf_sec=300, end_ts=now_old), "TEST")
+                # v12: restore mines NFI-X8 setups on closed 15m / 1h bars -> seed NFI-compatible regimes
+                candle_vault.store_bars_sync(sym, "15m", nfi_candles(px, seed=1, count=600, end_ts=now_old), "TEST")
+                candle_vault.store_bars_sync(sym, "1h", nfi_candles(px, seed=2, count=500, end_ts=now_old, tf_sec=3600), "TEST")
 
             restored = await restore_ml_samples_and_rules_v11_4(
                 allow_network=False,

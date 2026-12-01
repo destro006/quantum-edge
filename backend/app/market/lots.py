@@ -406,7 +406,7 @@ def risk_usd_to_lot(
             max_affordable_lot = (float(equity_usd) * max_margin_utilization) / one_lot_margin
             raw_lot = min(raw_lot, max(min_l, max_affordable_lot))
 
-    return normalizeLot_res if False else normalize_lot(spec.symbol, raw_lot, allow_micro_sim=allow_micro_sim)
+    return normalize_lot(spec.symbol, raw_lot, allow_micro_sim=allow_micro_sim)
 
 
 def usd_budget_to_lots_and_units(

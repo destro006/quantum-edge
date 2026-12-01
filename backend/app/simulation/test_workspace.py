@@ -1132,7 +1132,7 @@ class TestSimulationWorkspaceService:
         """
         Human-like tick-by-tick position manager:
           - Tracks `mfe_r`, `mae_r`, `hold_seconds`, `best_price`
-          - `+0.55R`: Tightens `SL` to `-0.45R` (cuts stop risk in half)
+          - No premature stop tighten below TP1 (`sl_tightened_half` stays False; v9+ exit physics)
           - `TP1`: Realizes `30%` partial profit + locks `SL -> Başabaş + Komisyon (+0.12R)`
           - `Runner (70%)`: Trails toward `TP2` with `2.0x ATR` Chandelier stop
         Returns True if a state transition (SL tighten / TP1 / Close) occurred.

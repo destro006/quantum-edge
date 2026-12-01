@@ -162,36 +162,35 @@ async def test_closed_bar_anti_repaint_blocks_unclosed_wick_spike_and_protects_l
     )
     assert all(int(r["bar_ts"]) != forming_ts for r in persisted)
 
-    # 3. Once a PDL Bullish SFP candle FULLY CLOSES (`candles[-2]`), confirmed BUY fires cleanly on the closed candle!
-    closed_sfp_bars = _make_base_candles(92000.0, count=48, t0=t0, tf_sec=tf_sec)
-    pdl_ref = min(float(b["low"]) for b in closed_sfp_bars[:-2])
-    closed_sfp_bars[-2].update(
-        {
-            "open": round(pdl_ref + 90.0, 2),
-            "high": round(pdl_ref + 320.0, 2),
-            "low": round(pdl_ref - 240.0, 2),  # Sweeps below PDL!
-            "close": round(pdl_ref + 260.0, 2),  # Closes strongly back inside!
-            "volume": 3800.0,
-            "taker_buy_vol": 2950.0,
-            "is_closed": True,
-        }
-    )
-    closed_sfp_bars[-1]["is_closed"] = False  # Live forming candle AFTER the closed SFP bar!
-    now_after_sfp_close = float(closed_sfp_bars[-1]["time"] + 120)
+    # 3. v12: once an NFI-X8 / MultiMa transition candle FULLY CLOSES, the confirmed order fires on that closed
+    #    candle (never on the forming one that follows it).
+    from app.brain.meta_learner import QuantumMetaLearner
+    from app.quant.nfi_freqcore_v12 import compute_nfi_from_candles
 
-    q_confirmed = evaluate_quant_v9_entry(
-        spec=spec_btc,
-        live_price=float(closed_sfp_bars[-2]["close"]),
-        spread_pips=0.8,
-        bars=closed_sfp_bars,
-        style="INTRADAY",
-        timeframe="15m",
-        now_utc=now_after_sfp_close,
-        min_ml_win_prob=45.0,
-    )
-    assert q_confirmed["approved"] is True
-    assert q_confirmed["direction"] == "BUY"
-    assert int(q_confirmed["closed_bar_ts"]) == int(closed_sfp_bars[-2]["time"])
+    series = QuantumMetaLearner._build_in_memory_v9_curriculum_candles(base_price=92000.0, seed_offset=1)
+    arrs = compute_nfi_from_candles(series, timeframe="15m", roundtrip_cost_px=92000.0 * 0.0009)
+    confirmed = None
+    for k in [int(i) for i in reversed(list(arrs["nfi_signal_tag"].nonzero()[0])) if 420 <= int(i) < len(series) - 1]:
+        bars_k = [dict(b, is_closed=True) for b in series[: k + 1]]
+        forming = dict(series[k + 1], is_closed=False)
+        q = evaluate_quant_v9_entry(
+            spec=spec_btc,
+            live_price=float(bars_k[-1]["close"]),
+            spread_pips=0.8,
+            bars=bars_k + [forming],
+            style="INTRADAY",
+            timeframe="15m",
+            now_utc=float(forming["time"]) + 120.0,
+            min_ml_win_prob=45.0,
+        )
+        if q.get("approved"):
+            confirmed = (k, q)
+            break
+    assert confirmed is not None, "no closed-bar NFI transition was confirmed on the curriculum series"
+    k_sig, q_confirmed = confirmed
+    assert q_confirmed["direction"] == ("BUY" if int(arrs["nfi_signal_dir"][k_sig]) > 0 else "SELL")
+    assert int(q_confirmed["closed_bar_ts"]) == int(series[k_sig]["time"])
+    assert q_confirmed["signal_engine"] == "NFI_FREQCORE_V12"
 
 
 def test_location_pdh_pdl_sfp_btc_smt_derivatives_and_xauusd_killzone_engine() -> None:
@@ -267,7 +266,11 @@ def test_location_pdh_pdl_sfp_btc_smt_derivatives_and_xauusd_killzone_engine() -
     q9_sfp = compute_causal_quant_v9_arrays(t_a, o_a, h_a, l_a, c_a, v_a, taker_buy_vols=tb_a, tf_sec=900)
     assert float(q9_sfp["sfp_bear"][lk]) >= 0.85
     sfp_cand = evaluate_primary_alpha_v9_at(lk, o_a, h_a, l_a, c_a, q9_sfp, roundtrip_cost_px=0.08)
-    assert sfp_cand is not None and sfp_cand["direction"] == "SELL"
+    # v12: the SFP sweep is still measured (above) but no longer opens trades by itself — any primary
+    # candidate must come from an NFI-X8 / MultiMa transition.
+    from app.quant.nfi_freqcore_v12 import NFI_TAG_NAMES
+
+    assert sfp_cand is None or sfp_cand["engine"] in NFI_TAG_NAMES.values()
 
     # 3. Altcoin `BUY` blocked when `BTC` leader is dumping; Bullish `SMT` boosts `+10` when BTC sweeps low & reclaims!
     btc_dump_state = {
@@ -376,9 +379,11 @@ def test_location_pdh_pdl_sfp_btc_smt_derivatives_and_xauusd_killzone_engine() -
     assert bool(q_gold["fvg_bull"][g_last]) is True
     assert float(q_gold["judas_bull"][g_last]) >= 1.0
     gold_cand = evaluate_primary_alpha_v9_at(g_last, go, gh, gl, gc, q_gold, roundtrip_cost_px=0.35)
-    assert gold_cand is not None
-    assert gold_cand["direction"] == "BUY"
-    assert gold_cand["engine"] == "JUDAS_KILLZONE_SWEEP"
+    # v12: the Judas killzone sweep is still detected (asserted above) but is a context feature now, not an
+    # entry engine — any primary candidate must be an NFI-X8 / MultiMa transition.
+    from app.quant.nfi_freqcore_v12 import NFI_TAG_NAMES
+
+    assert gold_cand is None or gold_cand["engine"] in NFI_TAG_NAMES.values()
 
 
 @pytest.mark.asyncio
@@ -392,18 +397,21 @@ async def test_zero_train_serve_skew_nan_safe_derivatives_and_overlay_mounting(
 
     # 1. Verify missing historical OI/Funding strictly yields `np.nan` (NEVER `0.0`!) while real `0.0` stays `0.0`!
     vec_missing = row_to_qlib20_vector({"symbol": "BTC/USDT", "hurst_proxy": 0.60, "kaufman_er_20": 0.42})
-    assert len(vec_missing) == 28
+    assert len(vec_missing) == len(QUANT_V9_FEATURE_NAMES)
     oi_idx = QUANT_V9_FEATURE_NAMES.index("oi_delta_pct")
     fund_idx = QUANT_V9_FEATURE_NAMES.index("funding_crowding_z")
-    assert all(math.isfinite(vec_missing[i]) for i in range(26))
-    assert math.isnan(vec_missing[oi_idx])
-    assert math.isnan(vec_missing[fund_idx])
+    # Current contract: the vector is 100% finite; "missing" is carried by the explicit `has_oi_data` /
+    # `has_funding_data` flags (0.0) instead of NaN, so missing never looks like a real 0.0 reading.
+    has_oi_idx = QUANT_V9_FEATURE_NAMES.index("has_oi_data")
+    has_fund_idx = QUANT_V9_FEATURE_NAMES.index("has_funding_data")
+    assert all(math.isfinite(v) for v in vec_missing)
+    assert vec_missing[has_oi_idx] == 0.0 and vec_missing[has_fund_idx] == 0.0
 
     vec_explicit_zero = row_to_qlib20_vector(
         {"symbol": "BTC/USDT", "hurst_proxy": 0.60, "oi_delta_pct": 0.0, "funding_crowding_z": 0.0}
     )
-    assert vec_explicit_zero[oi_idx] == 0.0 and not math.isnan(vec_explicit_zero[oi_idx])
-    assert vec_explicit_zero[fund_idx] == 0.0 and not math.isnan(vec_explicit_zero[fund_idx])
+    assert vec_explicit_zero[oi_idx] == 0.0 and vec_explicit_zero[fund_idx] == 0.0
+    assert vec_explicit_zero[has_oi_idx] == 1.0 and vec_explicit_zero[has_fund_idx] == 1.0
 
     # 2. Verify SQLite `ml_training_samples` round-trips missing derivatives as `None -> np.nan` (never `0.0`!)
     await st.insert_ml_training_sample(
@@ -425,8 +433,9 @@ async def test_zero_train_serve_skew_nan_safe_derivatives_and_overlay_mounting(
     assert saved_feats["oi_delta_pct"] is None
     assert saved_feats["funding_crowding_z"] is None
     roundtrip_vec = row_to_qlib20_vector(saved_feats)
-    assert math.isnan(roundtrip_vec[oi_idx])
-    assert math.isnan(roundtrip_vec[fund_idx])
+    # Missing derivatives round-trip as "absent" (flags 0.0), never as a real 0.0 reading
+    assert roundtrip_vec[has_oi_idx] == 0.0 and roundtrip_vec[has_fund_idx] == 0.0
+    assert all(math.isfinite(v) for v in roundtrip_vec)
     await st.close()
 
     # 3. Fit `HistGradientBoostingClassifier` on mixed `np.nan` (180d history) + finite OI/Funding (30d/live)
@@ -465,7 +474,7 @@ async def test_zero_train_serve_skew_nan_safe_derivatives_and_overlay_mounting(
     mf = MetaLabelingFilter()
     mf.load_fitted_artifact(art)
     assert mf.is_fitted is True
-    assert mf.feature_dim == 28
+    assert mf.feature_dim == len(QUANT_V9_FEATURE_NAMES)
 
     p_nan_oi = mf.predict_prob({"symbol": "BTC/USDT", "hurst_proxy": 0.64, "kaufman_er_20": 0.49, "taker_cvd_zscore": 1.4, "dealing_range_pct": 0.32})
     p_live_oi = mf.predict_prob({"symbol": "BTC/USDT", "hurst_proxy": 0.64, "kaufman_er_20": 0.49, "taker_cvd_zscore": 1.4, "dealing_range_pct": 0.32, "oi_delta_pct": 3.5, "funding_crowding_z": 0.3})

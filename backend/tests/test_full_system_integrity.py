@@ -112,6 +112,11 @@ def test_system_integrity_and_honest_workspace_isolation() -> None:
         else:
             market_feed.quotes["BTC/USDT"] = prev_q
 
+    # Drop event-loop lag samples left by earlier CPU-heavy tests (process-global monitor)
+    from app.services.perf_monitor import event_loop_monitor
+
+    event_loop_monitor.reset_window()
+    event_loop_monitor.last_lag_ms = 0.0
     client = TestClient(app)
     r = client.get("/api/system/integrity")
     assert r.status_code == 200

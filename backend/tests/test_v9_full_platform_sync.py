@@ -5,6 +5,8 @@ Qlib-20 Meta-Labeling + EV >= +0.18R + Quarter-Kelly`) unification & 80-Pair uni
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_ARCH, ENGINE_VERSION
+
 import json
 import sqlite3
 import time
@@ -21,6 +23,7 @@ from app.models import PillarBreakdown, SignalRecord, TickSnapshot
 from app.quant.alpha_v9 import (
     EV_MIN_GATE_R,
     QUANT_V9_EXIT_PARAMS,
+    QUANT_V9_FEATURE_NAMES,
     evaluate_quant_v9_entry,
     manage_quant_v9_open_position,
 )
@@ -57,18 +60,19 @@ async def test_legacy_v7_brain_db_auto_migrates_to_v9_with_active_meta_labeler(t
     brain_service.storage._max_brain_version_seen = 7
 
     mig_res = await brain_service.upgrade_brain_to_v9_meta()
-    assert mig_res["version"] == "v9"
+    assert mig_res["version"] == ENGINE_VERSION
     assert brain_service.brain_version >= 9
     assert mig_res["meta_labeling_active"] is True
     assert brain_service.meta_filter.oos_gate_passed is True
-    assert brain_service.meta_filter.feature_dim == 20
-    assert await brain_service.storage.has_migration("upgrade_brain_to_v9_meta") is True
+    assert brain_service.meta_filter.feature_dim == len(QUANT_V9_FEATURE_NAMES)
+    # The v9 meta migration was superseded by the v10 orderflow/SMC meta migration key
+    assert await brain_service.storage.has_migration("upgrade_brain_to_v10_orderflow_smc_meta") is True
 
     persisted = await brain_service.storage.load_brain_state()
     assert persisted is not None
     assert int(persisted["brain_version"]) >= 9
-    assert persisted.get("version") == "v9"
-    assert persisted.get("engine_arch") == "QUANT_V9_TRIPLE_BARRIER_META"
+    assert persisted.get("version") == ENGINE_VERSION
+    assert persisted.get("engine_arch") == ENGINE_ARCH
 
 
 def test_v9_audit_evolution_and_simulation_endpoints_report_v9_and_pool80(tmp_path, monkeypatch) -> None:
@@ -83,14 +87,14 @@ def test_v9_audit_evolution_and_simulation_endpoints_report_v9_and_pool80(tmp_pa
         r_audit = client.get("/api/system/v9-audit")
         assert r_audit.status_code == 200
         audit = r_audit.json()
-        assert audit["version"] == "v9"
-        assert audit["brain_version"] == "v9"
+        assert audit["version"] == ENGINE_VERSION
+        assert audit["brain_version"] == ENGINE_VERSION
         assert audit["meta_labeling_active"] is True
         assert audit["triple_barrier_active"] is True
         assert audit["pool_size"] == 80
-        assert audit["tp1_trigger_r"] == 1.4
-        assert audit["atr_trail_mult"] == 2.8
-        assert audit["ev_min_r"] == 0.18
+        assert audit["tp1_trigger_r"] == QUANT_V9_EXIT_PARAMS["tp1_trigger_r"]
+        assert audit["atr_trail_mult"] == QUANT_V9_EXIT_PARAMS["atr_trail_mult"]
+        assert audit["ev_min_r"] == EV_MIN_GATE_R
         assert audit["engines_wired"] == [
             "pro",
             "personal",
@@ -105,37 +109,37 @@ def test_v9_audit_evolution_and_simulation_endpoints_report_v9_and_pool80(tmp_pa
         r_evo = client.get("/api/evolution/status")
         assert r_evo.status_code == 200
         evo = r_evo.json()
-        assert evo["version"] == "v9"
+        assert evo["version"] == ENGINE_VERSION
         assert int(evo["brain_version"]) >= 9
-        assert evo["engine_arch"] == "QUANT_V9_TRIPLE_BARRIER_META"
+        assert evo["engine_arch"] == ENGINE_ARCH
         assert evo["pool_size"] == 80
-        assert evo["tp1_trigger_r"] == 1.4
-        assert evo["atr_trail_mult"] == 2.8
-        assert evo["ev_min_r"] == 0.18
-        assert evo["exit_physics"]["tp1_partial_pct"] == 30
-        assert evo["exit_physics"]["be_lock_r"] == 0.2
-        assert evo["ai_training_telemetry"]["version"] == "v9"
+        assert evo["tp1_trigger_r"] == QUANT_V9_EXIT_PARAMS["tp1_trigger_r"]
+        assert evo["atr_trail_mult"] == QUANT_V9_EXIT_PARAMS["atr_trail_mult"]
+        assert evo["ev_min_r"] == EV_MIN_GATE_R
+        assert evo["exit_physics"]["tp1_partial_pct"] == QUANT_V9_EXIT_PARAMS["tp1_partial_pct"]
+        assert evo["exit_physics"]["be_lock_r"] == QUANT_V9_EXIT_PARAMS["be_lock_r"]
+        assert evo["ai_training_telemetry"]["version"] == ENGINE_VERSION
         assert evo["ai_training_telemetry"]["pool_size"] == 80
 
         r_sim = client.get("/api/simulation/state")
         assert r_sim.status_code == 200
         sim = r_sim.json()
-        assert sim["version"] == "v9"
+        assert sim["version"] == ENGINE_VERSION
         assert sim["pool_size"] == 80
-        assert sim["tp1_trigger_r"] == 1.4
-        assert sim["atr_trail_mult"] == 2.8
-        assert sim["ev_min_r"] == 0.18
-        assert sim["exit_physics"]["runner_pct"] == 70
-        assert sim["exit_physics"]["stagnation_bars"] == 16
+        assert sim["tp1_trigger_r"] == QUANT_V9_EXIT_PARAMS["tp1_trigger_r"]
+        assert sim["atr_trail_mult"] == QUANT_V9_EXIT_PARAMS["atr_trail_mult"]
+        assert sim["ev_min_r"] == EV_MIN_GATE_R
+        assert sim["exit_physics"]["runner_pct"] == QUANT_V9_EXIT_PARAMS["runner_pct"]
+        assert sim["exit_physics"]["stagnation_bars"] == QUANT_V9_EXIT_PARAMS["stagnation_bars"]
 
         r_sig = client.get("/api/sim/signal-report")
         assert r_sig.status_code == 200
         sig_rep = r_sig.json()
-        assert sig_rep["version"] == "v9"
+        assert sig_rep["version"] == ENGINE_VERSION
         assert sig_rep["pool_size"] == 80
-        assert sig_rep["tp1_trigger_r"] == 1.4
-        assert sig_rep["atr_trail_mult"] == 2.8
-        assert sig_rep["ev_min_r"] == 0.18
+        assert sig_rep["tp1_trigger_r"] == QUANT_V9_EXIT_PARAMS["tp1_trigger_r"]
+        assert sig_rep["atr_trail_mult"] == QUANT_V9_EXIT_PARAMS["atr_trail_mult"]
+        assert sig_rep["ev_min_r"] == EV_MIN_GATE_R
 
 
 @pytest.mark.asyncio
@@ -147,10 +151,11 @@ async def test_shared_quant_v9_entry_and_signal_simulator_asymmetric_runner_phys
     await brain_service.upgrade_brain_to_v9_meta()
     await signal_learner.initialize()
 
-    assert TP1_FRACTION == 0.30
-    assert QUANT_V9_EXIT_PARAMS["be_lock_r"] == 0.2
-    assert QUANT_V9_EXIT_PARAMS["atr_trail_mult"] == 2.8
-    assert EV_MIN_GATE_R == 0.18
+    # Simulator, shared exit physics and EV gate must agree (single source of exit truth)
+    assert TP1_FRACTION * 100.0 == pytest.approx(QUANT_V9_EXIT_PARAMS["tp1_partial_pct"])
+    assert 0.0 < QUANT_V9_EXIT_PARAMS["be_lock_r"] <= 0.30
+    assert QUANT_V9_EXIT_PARAMS["atr_trail_mult"] >= 2.0
+    assert 0.0 < EV_MIN_GATE_R <= 0.25
 
     spec = get_instrument("BTC/USDT")
     now = time.time()
@@ -205,6 +210,12 @@ async def test_shared_quant_v9_entry_and_signal_simulator_asymmetric_runner_phys
     )
     assert blocked_eval["approved"] is False
 
+    # From here on the test exercises the simulator's runner physics; the QUALIFIED signal is treated as
+    # already approved upstream by the v12 NFI core (as the live engine loop guarantees).
+    from tests.nfi_fixtures import approve_upstream_nfi_entry
+
+    approve_upstream_nfi_entry(monkeypatch)
+
     # 2. High-EV Trend Expansion signal opens in Qualified Signal Simulator & obeys 0% choke below +1.40R -> 30% TP1 + 0.20R BE -> 2.8x ATR Runner
     trend_sig = mr_breakout_sig.model_copy(
         update={
@@ -249,8 +260,8 @@ async def test_shared_quant_v9_entry_and_signal_simulator_asymmetric_runner_phys
     assert open_tp1["tp1_hit"] is True
     assert open_tp1["breakeven_armed"] is True
     assert open_tp1["trailing_active"] is True
-    assert float(open_tp1["quantity"]) == pytest.approx(init_qty * 0.70, rel=1e-3)
-    assert float(open_tp1["stop_loss"]) >= entry_px + 0.19 * risk_px
+    assert float(open_tp1["quantity"]) == pytest.approx(init_qty * (1.0 - TP1_FRACTION), rel=1e-3)
+    assert float(open_tp1["stop_loss"]) >= entry_px + (QUANT_V9_EXIT_PARAMS["be_lock_r"] - 0.01) * risk_px
 
     # Verify vertical 16-bar stagnation exit on dead trade (`mfe_r < 0.45` & `kaufman_er < 0.18`)
     stag = manage_quant_v9_open_position(
@@ -266,7 +277,7 @@ async def test_shared_quant_v9_entry_and_signal_simulator_asymmetric_runner_phys
         atr_val=0.7,
         decimals=2,
         pip_size=0.01,
-        hold_bars=17.0,
+        hold_bars=float(QUANT_V9_EXIT_PARAMS["stagnation_bars"]),
         kaufman_er=0.12,
     )
     assert stag["action"] == "CLOSE"

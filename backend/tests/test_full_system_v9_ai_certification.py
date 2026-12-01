@@ -16,6 +16,8 @@ Mathematically and programmatically certifies:
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_VERSION
+
 from datetime import datetime, timezone
 import math
 from pathlib import Path
@@ -146,11 +148,11 @@ async def test_full_closed_loop_v9_learning_spine_and_20_feature_persistence(
         "GBPUSD": 1.275,
         "USDJPY": 152.5,
     }
-    candles_map = {
-        **{s: _build_trend_series(anchors[s], idx) for idx, s in enumerate(trend_syms)},
-        **{s: _build_chop_trap_series(anchors[s], idx) for idx, s in enumerate(chop_syms)},
-    }
-    t_oos_cutoff = int(candles_map["XAUUSD"][int(360 * 0.70)]["time"])
+    # v12: NFI-X8-compatible regimes (the legacy trend/chop-trap fixtures produce no NFI entries)
+    from tests.nfi_fixtures import nfi_candles
+
+    candles_map = {s: nfi_candles(anchors[s], seed=idx, count=900) for idx, s in enumerate(all_syms)}
+    t_oos_cutoff = int(candles_map["XAUUSD"][int(900 * 0.70)]["time"])
 
     # 1. Run 3-Pass Walk-Forward Bootcamp strictly below `t_oos_cutoff`
     bc = DeepHistoricalBootcampService()
@@ -255,6 +257,10 @@ async def test_full_closed_loop_v9_learning_spine_and_20_feature_persistence(
         status="LIVE",
         market_open=True,
     )
+    # Simulator learning loop under test; the QUALIFIED signal is treated as approved upstream by the NFI core
+    from tests.nfi_fixtures import approve_upstream_nfi_entry
+
+    approve_upstream_nfi_entry(monkeypatch)
     opened_sim = await signal_learner.on_qualified_signal(sig, tick, now_ts=now_ts)
     assert opened_sim is not None
     gen_before_sig_close = int(brain_service.brain_generation)
@@ -321,7 +327,7 @@ async def test_regime_routing_decision_adaptation_and_order_geometry() -> None:
             pack = await compute_clicked_chart_ai_levels(sym, entry_px, "5m", pref, stake_usd=25.0, leverage=5)
             act = pack["active"]
             assert act["direction"] == pref
-            assert math.isfinite(float(act["recommended_stake_usd"])) and float(act["recommended_stake_usd"]) >= 1.0
+            assert math.isfinite(float(act["risk_usd"])) and float(act["risk_usd"]) > 0.0  # sizing exposed as risk_usd since fe3bad9
             if pref == "BUY":
                 assert act["sl_price"] < act["entry_price"] < act["tp1_price"] < act["tp2_price"]
             else:
@@ -359,7 +365,7 @@ def test_live_system_ai_integrity_report_endpoint() -> None:
         assert res.status_code == 200
         body = res.json()
         assert body["overall_healthy"] is True, f"Integrity report failed checks: {body['checks']}"
-        assert body["brain_version"] in ("v9", "v10.1")
+        assert body["brain_version"] == ENGINE_VERSION
         assert body["feature_dim"] == len(QUANT_V9_FEATURE_NAMES)
         assert body["ml_model_fitted"] is True
         assert body["zero_lookahead_verified"] is True

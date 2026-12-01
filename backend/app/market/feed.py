@@ -291,16 +291,22 @@ class MarketDataFeed:
         recv_age = max(0.0, now - q_recv) if q_recv > 0 else age
         # When market is open and provider is live (`is_fallback == False`), HTTP/TLS RTT (150ms-2500ms)
         # or quiet interbank BBO seconds NEVER mark a freshly polled quote as DELAYED.
-        eff_age = min(age, recv_age) if (not q.is_fallback and q.provider in ("spot", "mt5", "binance")) else age
+        # Defensive reads: partial / malformed quote objects must degrade to DISCONNECTED, never raise
+        q_fallback = bool(getattr(q, "is_fallback", True))
+        q_provider = str(getattr(q, "provider", "") or "")
+        eff_age = min(age, recv_age) if (not q_fallback and q_provider in ("spot", "mt5", "binance")) else age
 
-        if self.owner.get(spec.symbol) != q.provider:
+        if not q_provider or self.owner.get(spec.symbol) != q_provider:
             return "DISCONNECTED", eff_age
-        health = self.providers()[q.provider].health
-        if not health.connected and now - health.last_ok_ts > PROVIDER_DOWN_GRACE[q.provider]:
+        provider_obj = self.providers().get(q_provider)
+        if provider_obj is None:
             return "DISCONNECTED", eff_age
-        if q.is_fallback or q.provider == "yahoo":
+        health = provider_obj.health
+        if not health.connected and now - health.last_ok_ts > PROVIDER_DOWN_GRACE.get(q_provider, 0.0):
+            return "DISCONNECTED", eff_age
+        if q_fallback or q_provider == "yahoo":
             return "DELAYED", age
-        if eff_age <= LIVE_MAX_AGE[q.provider]:
+        if eff_age <= LIVE_MAX_AGE.get(q_provider, 0.0):
             return "LIVE", eff_age
         if eff_age <= DELAYED_MAX_AGE:
             return "DELAYED", eff_age

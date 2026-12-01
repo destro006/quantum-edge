@@ -55,6 +55,10 @@ RANGE_DAYS_MAP: dict[str, int] = {
     "3A": 90,
     "3M": 90,
     "90D": 90,
+    # 6 months: 1h stays native (4,320 bars <= 6,000 cap); finer TFs auto-coarsen
+    "6A": 180,
+    "6M": 180,
+    "180D": 180,
 }
 
 MAX_CANDLES_CAP = 6000

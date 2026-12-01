@@ -26,7 +26,7 @@ def _noop_ping() -> int:
 
 
 # ---------------------------------------------------------------- Purged time-series OOS gate & calibration
-OOS_TEST_FRACTION = 0.20  # newest 20% of chronologically sorted lessons = untouched OOS test window
+OOS_TEST_FRACTION = 0.25  # newest 25% = untouched OOS window (matches triple_barrier.fit_purged_embargo_meta_labeler)
 OOS_PURGE_TRADES = 5  # purge buffer between train and test (and inside calibration CV folds)
 OOS_AUC_GATE = 0.53  # model may only influence live probability when true OOS AUC >= this
 NEUTRAL_PRIOR_PROB = 0.55  # neutral fallback probability (55.0%) when the OOS gate fails / is inconclusive

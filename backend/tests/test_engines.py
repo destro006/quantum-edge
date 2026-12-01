@@ -96,7 +96,11 @@ def _make_test_tick(spec: InstrumentSpec, price: float, spread_pips: float | Non
 
 
 @pytest.mark.asyncio
-async def test_disconnected_feed_never_invents_prices():
+async def test_disconnected_feed_never_invents_prices(monkeypatch):
+    # Isolate from candles earlier tests left in the process-global ring store
+    from app.database import ring_store
+
+    monkeypatch.setattr(ring_store, "get_candles", lambda *_a, **_k: [])
     fresh = MarketDataFeed()
     assert fresh.data_source("BTC/USDT") == "DISCONNECTED"
     status, age = fresh.quote_status("XAUUSD")

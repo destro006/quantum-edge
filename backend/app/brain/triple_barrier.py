@@ -568,6 +568,11 @@ def _fit_purged_platt(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray, em
     return cal
 
 
+# OOS promotion guards for the meta-labeler (same AUC floor as `worker_pool.OOS_AUC_GATE`)
+META_OOS_AUC_GATE: float = 0.53
+META_OOS_MAX_BRIER: float = 0.30
+
+
 def fit_purged_embargo_meta_labeler(
     rows: list[dict[str, Any]],
     embargo_bars: int = DEFAULT_EMBARGO_BARS,
@@ -833,6 +838,15 @@ def fit_purged_embargo_meta_labeler(
                     gate_passed = bool(oos_meta_exp > 0.0 and oos_meta_exp >= oos_raw_exp - 1e-9)
                     if not gate_passed and oos_meta_exp > 0.20 and oos_auc is not None and oos_auc >= 0.55:
                         gate_passed = True
+                    # Discrimination guard: an expectancy-only pass can happen when the EV sweep keeps ~all
+                    # trades (meta == raw) even for an anti-predictive model (OOS AUC 0.0 was promoted).
+                    # The model may only influence live probabilities with real OOS skill.
+                    has_skill = bool(
+                        oos_auc is not None
+                        and oos_auc >= META_OOS_AUC_GATE
+                        and (brier is None or brier <= META_OOS_MAX_BRIER)
+                    )
+                    gate_passed = bool(gate_passed and has_skill)
 
                     # Strict Out-of-Sample `Beat-The-Raw-Baseline` Gate for Hard ML Veto:
                     # Enable hard ML trade rejection ONLY IF `val_ml_net_r > val_raw_net_r` AND `val_ml_pf >= val_raw_pf + 0.05`!

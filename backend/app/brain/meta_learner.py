@@ -1143,42 +1143,40 @@ class QuantumMetaLearner:
     @staticmethod
     def _build_in_memory_v9_curriculum_candles(base_price: float = 2400.0, seed_offset: int = 0) -> list[dict[str, Any]]:
         """
-        In-memory multi-regime OHLCV curriculum used ONLY if local `candle_vault` is cold on boot
-        (never written to any OHLCV table!). Alternates persistent trend expansions with alternating
-        chop traps across 3 chronological cycles so `0..70%` Train and `70..100%` Embargoed OOS
-        both contain genuine Triple-Barrier winners (`+2.8R`) and chop traps (`-1.0R`).
+        In-memory multi-regime 15m OHLCV curriculum used ONLY if the local `candle_vault` is cold on boot
+        (never written to any OHLCV table). v12.0: regimes are shaped so the NFI-X8 / MultiMa signal core
+        produces genuine triple-barrier events — uptrends with dip reclaims (winners), downtrends with
+        relief-rally rejections, uptrends whose late pullbacks keep failing (losers) and a choppy range.
+        Deterministic per `(base_price, seed_offset)`.
         """
+        rng = np.random.default_rng(1009 + int(seed_offset) * 7919)
         bars_out: list[dict[str, Any]] = []
         px = float(base_price)
         t0 = 1_725_000_000
-        for i in range(420):
-            phase = (i + seed_offset * 17) % 140
-            if phase < 72:
-                # Persistent Trend Expansion with healthy micro-pullbacks for causal breakout/pullback triggers
-                if phase % 9 == 4:
-                    ret = -0.0014
-                    vol = 1200.0
-                else:
-                    ret = 0.0046
-                    vol = 2600.0 if phase % 6 == 0 else 1500.0
-                nxt = px * (1.0 + ret)
-                hi = max(px, nxt) * 1.0018
-                lo = min(px, nxt) * 0.9985
+        seg_len = 175
+        for i in range(1400):
+            seg = ((i // seg_len) + int(seed_offset)) % 4
+            ph = i % 30
+            if seg in (0, 2):
+                drift = 0.0030 if ph < 21 else -0.0050
+                if seg == 2 and (i % seg_len) > seg_len * 0.55 and ph >= 21:
+                    drift = -0.0085  # pullback keeps falling -> failed dip reclaims (losers)
+            elif seg == 1:
+                drift = -0.0030 if ph < 21 else 0.0050
             else:
-                # Mean-reverting / noisy chop trap regime (`H < 0.44`, `ER < 0.18`)
-                sign = 1.0 if (i % 2 == 0) else -1.0
-                nxt = px * (1.0 + sign * 0.0038)
-                hi = max(px, nxt) * 1.0055
-                lo = min(px, nxt) * 0.9945
-                vol = 850.0
+                drift = 0.0045 * (1.0 if (i // 3) % 2 == 0 else -1.0)
+            nxt = px * (1.0 + drift + float(rng.normal(0.0, 0.0024)))
+            hi = max(px, nxt) * (1.0 + abs(float(rng.normal(0.0, 0.0016))))
+            lo = min(px, nxt) * (1.0 - abs(float(rng.normal(0.0, 0.0016))))
+            vol = 1000.0 * (1.7 if ph in (21, 29, 0) else 1.0) * (1.0 + abs(float(rng.normal(0.0, 0.25))))
             bars_out.append(
                 {
                     "time": t0 + i * 900,
-                    "open": round(px, 4),
-                    "high": round(hi, 4),
-                    "low": round(lo, 4),
-                    "close": round(nxt, 4),
-                    "volume": vol,
+                    "open": round(px, 6),
+                    "high": round(hi, 6),
+                    "low": round(lo, 6),
+                    "close": round(nxt, 6),
+                    "volume": round(vol, 2),
                 }
             )
             px = nxt
@@ -1586,6 +1584,7 @@ class QuantumMetaLearner:
             roundtrip_cost_px_arr=cost_arr,
             asset_class=spec.asset_class,
             block_dead_hours=False,
+            include_nfi=False,
         )
         last_i = len(tail) - 1
         d_int = -1 if direction == "SELL" else 1

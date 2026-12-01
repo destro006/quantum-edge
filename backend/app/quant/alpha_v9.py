@@ -421,6 +421,7 @@ def compute_causal_quant_v9_arrays(
     oi_delta_arr: Optional[np.ndarray] = None,
     funding_crowding_z_arr: Optional[np.ndarray] = None,
     htf_bars: Optional[dict[str, Any]] = None,
+    include_nfi: bool = True,
 ) -> dict[str, np.ndarray]:
     """
     Vectorized / causal pre-computation of all Institutional Quant v9 indicators, Qlib microstructure
@@ -573,16 +574,22 @@ def compute_causal_quant_v9_arrays(
 
     from app.quant.nfi_freqcore_v12 import compute_nfi_freqcore_arrays
 
-    nfi_pack = compute_nfi_freqcore_arrays(
-        times,
-        opens,
-        highs,
-        lows,
-        closes,
-        volumes,
-        tf_sec=int(tf_sec),
-        roundtrip_cost_px_arr=roundtrip_cost_px_arr,
-        htf_bars=htf_bars,
+    # `include_nfi=False` for feature-only callers (live ML feature extraction on every tick) that never
+    # read a signal — skips the NFI pass on the latency-critical path.
+    nfi_pack = (
+        compute_nfi_freqcore_arrays(
+            times,
+            opens,
+            highs,
+            lows,
+            closes,
+            volumes,
+            tf_sec=int(tf_sec),
+            roundtrip_cost_px_arr=roundtrip_cost_px_arr,
+            htf_bars=htf_bars,
+        )
+        if include_nfi
+        else {}
     )
 
     return {
@@ -1197,6 +1204,46 @@ def get_pool80_universe_telemetry() -> dict[str, int]:
         return {"pool_size": 80, "open_market_pairs_count": 50, "active_pairs_count": 50}
 
 
+_Q9_ARRAY_CACHE: dict[tuple[Any, ...], dict[str, np.ndarray]] = {}
+_Q9_ARRAY_CACHE_MAX = 512
+
+
+def _q9_cache_key(
+    sym: str,
+    tf_sec: int,
+    t_a: np.ndarray,
+    c_a: np.ndarray,
+    cost_px: float,
+    oi_d: float,
+    fund_pct: float,
+    htf_bars: Optional[dict[str, Any]],
+) -> tuple[Any, ...]:
+    def _tail(key: str) -> tuple[int, int, float]:
+        rows = (htf_bars or {}).get(key) or []
+        if not rows:
+            return (0, 0, 0.0)
+        last = rows[-1]
+        return (len(rows), int(last.get("time", 0) or 0), float(last.get("close", 0.0) or 0.0))
+
+    px = float(c_a[-1]) if len(c_a) else 1.0
+    cost_bucket = round(float(cost_px) / max(abs(px), 1e-12), 5)  # 0.1 bp buckets
+    oi_k = round(float(oi_d), 3) if math.isfinite(float(oi_d)) else None
+    fu_k = round(float(fund_pct), 5) if math.isfinite(float(fund_pct)) else None
+    return (
+        sym,
+        int(tf_sec),
+        len(t_a),
+        int(t_a[0]) if len(t_a) else 0,
+        int(t_a[-1]) if len(t_a) else 0,
+        px,
+        cost_bucket,
+        oi_k,
+        fu_k,
+        _tail("1h"),
+        _tail("4h"),
+    )
+
+
 def evaluate_quant_v9_entry(
     spec: Any,
     live_price: float,
@@ -1330,22 +1377,30 @@ def evaluate_quant_v9_entry(
         if math.isfinite(fund_pct):
             fund_arr_sub[-1] = _clamp((fund_pct - 0.010) / 0.010, -5.0, 5.0)
         c_cost = np.full(len(sub_b), roundtrip_cost_px, dtype=np.float64)
-        q9_arr = compute_causal_quant_v9_arrays(
-            t_a,
-            o_a,
-            h_a,
-            l_a,
-            c_a,
-            v_a,
-            roundtrip_cost_px_arr=c_cost,
-            asset_class=asset_class,
-            block_dead_hours=False,
-            taker_buy_vols=tb_a,
-            tf_sec=tf_sec,
-            oi_delta_arr=oi_arr_sub,
-            funding_crowding_z_arr=fund_arr_sub,
-            htf_bars=htf_bars,
-        )
+        # Closed-bar arrays only change when a new candle closes: memoize per (closed series, cost bucket,
+        # live OI/funding, HTF tail) so the live 51-signal tick loop doesn't recompute 400-bar Hurst + NFI.
+        q9_key = _q9_cache_key(sym, tf_sec, t_a, c_a, roundtrip_cost_px, oi_d_val, fund_pct, htf_bars)
+        q9_arr = _Q9_ARRAY_CACHE.get(q9_key)
+        if q9_arr is None:
+            q9_arr = compute_causal_quant_v9_arrays(
+                t_a,
+                o_a,
+                h_a,
+                l_a,
+                c_a,
+                v_a,
+                roundtrip_cost_px_arr=c_cost,
+                asset_class=asset_class,
+                block_dead_hours=False,
+                taker_buy_vols=tb_a,
+                tf_sec=tf_sec,
+                oi_delta_arr=oi_arr_sub,
+                funding_crowding_z_arr=fund_arr_sub,
+                htf_bars=htf_bars,
+            )
+            _Q9_ARRAY_CACHE[q9_key] = q9_arr
+            while len(_Q9_ARRAY_CACHE) > _Q9_ARRAY_CACHE_MAX:
+                _Q9_ARRAY_CACHE.pop(next(iter(_Q9_ARRAY_CACHE)))
         last_k = len(sub_b) - 1
         atr_val = max(float(q9_arr["atr14"][last_k]), pip_size * 4.0)
         hurst_live = float(q9_arr["hurst_proxy"][last_k])

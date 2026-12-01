@@ -214,6 +214,10 @@ async def test_72h_autonomous_live_unlock_and_closed_loop_training(
     monkeypatch.setattr(market_feed, "quote_status", _mock_quote_status)
     monkeypatch.setattr(market_feed, "effective_schedule", _mock_effective_schedule)
     monkeypatch.setattr("app.simulation.autonomous_trial._score_single_alpha", _mock_score_single_alpha)
+    # Trial mechanics under test; the mocked opportunities are treated as approved upstream by the v12 NFI core
+    from tests.nfi_fixtures import approve_upstream_nfi_entry
+
+    approve_upstream_nfi_entry(monkeypatch)
 
     try:
         await brain_service.initialize()
@@ -259,7 +263,8 @@ async def test_72h_autonomous_live_unlock_and_closed_loop_training(
             sim_json = r_sim.json()
             assert sim_json["books"]["TRIAL"]["open_positions"] >= 1
             assert sim_json["scan_telemetry"]["scan_seq"] >= 1
-            assert sim_json["scan_telemetry"]["open_markets_count"] == 6
+            # The scan universe now also covers the 24/7 crypto pool (not just the 6 mocked core pairs)
+            assert sim_json["scan_telemetry"]["open_markets_count"] >= 6
 
             r_test_ws = await client.get("/api/test-workspace/state")
             assert r_test_ws.status_code == 200

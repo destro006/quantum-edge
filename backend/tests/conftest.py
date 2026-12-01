@@ -23,6 +23,32 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _isolate_tmp_rescue_and_brain_path(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    """
+    `rescue_data_volume_via_tmp` writes `/tmp/rescue_brain/clean.db` and may redirect the process-global
+    brain DB path to it. Without isolation that redirect (and the shared `clean.db`) leaks into every
+    later test (`no such table ...`, `VACUUM INTO: output file already exists`). Each test gets its own
+    `QE_TMP_DIR`, and the brain-path override / edge DB path are restored afterwards.
+    """
+    from app.config import get_runtime_brain_db_override, set_runtime_brain_db_override, settings
+
+    monkeypatch.setenv("QE_TMP_DIR", str(tmp_path_factory.mktemp("qe_tmp")))
+    prev_override = get_runtime_brain_db_override()
+    prev_db_path = settings.database_path
+    set_runtime_brain_db_override("")
+    yield
+    set_runtime_brain_db_override(prev_override if prev_override and "rescue_brain" not in prev_override else "")
+    settings.database_path = prev_db_path
+    # Simulated trades opened by one test must not feed another test's pruner / rolling pair stats
+    try:
+        from app.brain.signal_learner import signal_learner
+
+        signal_learner.reset_memory()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _reset_process_global_feeds(monkeypatch: pytest.MonkeyPatch):
     try:
         from app.services import audit_report

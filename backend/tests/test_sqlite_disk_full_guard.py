@@ -315,10 +315,15 @@ async def test_startup_cleanup_compacts_data_under_120mb_and_enforces_table_caps
             tables = {
                 str(r[0]) for r in c_check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
-            assert "ohlcv_cache" not in tables
-            assert int(c_check.execute("SELECT COUNT(*) FROM ml_training_samples").fetchone()[0]) == MAX_ML_TRAINING_SAMPLES
-            assert int(c_check.execute("SELECT COUNT(*) FROM trade_lessons").fetchone()[0]) == MAX_TRADE_LESSONS
-            assert int(c_check.execute("SELECT COUNT(*) FROM signal_history_ledger").fetchone()[0]) == MAX_SIGNAL_HISTORY_LEDGER
+            # Heavy OHLCV rows are dropped; the table may be re-created EMPTY as a compatibility schema
+            assert "ohlcv_cache" not in tables or int(c_check.execute("SELECT COUNT(*) FROM ohlcv_cache").fetchone()[0]) == 0
+            # Boot rescue keeps headroom below the hard caps (ML/ledger 80%, lessons 5/6); never above the cap
+            n_ml = int(c_check.execute("SELECT COUNT(*) FROM ml_training_samples").fetchone()[0])
+            n_lsn = int(c_check.execute("SELECT COUNT(*) FROM trade_lessons").fetchone()[0])
+            n_sig = int(c_check.execute("SELECT COUNT(*) FROM signal_history_ledger").fetchone()[0])
+            assert int(MAX_ML_TRAINING_SAMPLES * 0.8) <= n_ml <= MAX_ML_TRAINING_SAMPLES
+            assert MAX_TRADE_LESSONS * 5 // 6 <= n_lsn <= MAX_TRADE_LESSONS
+            assert int(MAX_SIGNAL_HISTORY_LEDGER * 0.8) <= n_sig <= MAX_SIGNAL_HISTORY_LEDGER
             assert int(c_check.execute("SELECT COUNT(*) FROM calibration_rules").fetchone()[0]) == 1
             assert int(c_check.execute("SELECT COUNT(*) FROM ai_autopilot_configs").fetchone()[0]) == 1
         finally:

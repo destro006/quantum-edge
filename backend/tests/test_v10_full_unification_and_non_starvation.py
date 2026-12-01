@@ -12,6 +12,8 @@ Targeted Verification Suite for Institutional Quant v10 Unification & Non-Starva
 
 from __future__ import annotations
 
+from app.core.version import ENGINE_VERSION
+
 import json
 import math
 from pathlib import Path
@@ -108,8 +110,8 @@ async def test_all_8_engines_unified_on_quant_v10(tmp_path: Path, monkeypatch: p
     await brain_service.storage.init()
 
     report = await run_live_ai_integrity_audit()
-    assert report["engine_version"] == "v10"
-    assert report["version"] == "v10"
+    assert report["engine_version"] == ENGINE_VERSION
+    assert report["version"] == ENGINE_VERSION
     assert report["starvation_guard_active"] is True
     assert report["overall_healthy"] is True, f"Failed checks: {[c for c in report['checks'] if not c['passed']]}"
 
@@ -125,7 +127,7 @@ async def test_all_8_engines_unified_on_quant_v10(tmp_path: Path, monkeypatch: p
     )
     for mod_name in expected_modules:
         assert mod_name in report["modules"], f"Missing module {mod_name}"
-        assert report["modules"][mod_name]["engine_version"] == "v10", f"{mod_name} not on v10"
+        assert report["modules"][mod_name]["engine_version"] == ENGINE_VERSION, f"{mod_name} not on SSOT engine"
         assert report["modules"][mod_name]["active"] is True
 
     # Direct runtime checks on key live surfaces
@@ -137,21 +139,21 @@ async def test_all_8_engines_unified_on_quant_v10(tmp_path: Path, monkeypatch: p
         fallback_direction="BUY",
         allow_cold_bars_signal=True,
     )
-    assert q10_eval["engine_version"] == QUANT_ENGINE_VERSION == "v10"
+    assert q10_eval["engine_version"] == QUANT_ENGINE_VERSION == ENGINE_VERSION
 
     click_res = await compute_clicked_chart_ai_levels("XAUUSD", 2655.0, "15m", "BUY")
-    assert click_res["engine_version"] == "v10"
+    assert click_res["engine_version"] == ENGINE_VERSION
 
     ap_summary = autopilot_service._build_brain_summary("TEST")
-    assert ap_summary["version"] == "v10"
-    assert ap_summary["engine_version"] == "v10"
+    assert ap_summary["version"] == ENGINE_VERSION
+    assert ap_summary["engine_version"] == ENGINE_VERSION
 
     tw_tel = test_workspace_service.build_ai_training_telemetry([])
-    assert tw_tel["version"] == "v10"
-    assert tw_tel["engine_version"] == "v10"
+    assert tw_tel["version"] == ENGINE_VERSION
+    assert tw_tel["engine_version"] == ENGINE_VERSION
 
     sl_state = signal_learner.build_report()
-    assert sl_state["engine_version"] == "v10"
+    assert sl_state["engine_version"] == ENGINE_VERSION
 
     await brain_service.storage.close()
 
@@ -357,26 +359,25 @@ async def test_v10_clean_slate_migration_purges_stale_v9_and_is_idempotent(tmp_p
         ]
     )
 
+    # v11.4+ contract: the `v10_clean_slate_v1` transition is NON-destructive — it never deletes ML samples,
+    # calibration rules or lessons; it only syncs the persisted engine version and marks itself idempotently.
     mig1 = await st.purge_legacy_v9_samples_for_v10()
-    assert mig1["migrated"] is True
-    assert mig1["purged_ml_samples"] == 15
-    assert mig1["purged_calibration_rules"] == 1
-    assert await st.count_ml_training_samples() == 0
-    assert len(await st.load_calibration_rules(active_only=False)) == 0
+    assert mig1["migrated"] is False
+    assert mig1["migration_key"] == "v10_clean_slate_v1"
+    assert await st.has_migration("v10_clean_slate_v1") is True
+    assert await st.count_ml_training_samples() == 15
+    assert len(await st.load_calibration_rules(active_only=False)) == 1
 
     state_after = await st.load_brain_state()
     assert state_after is not None
-    assert int(state_after["brain_version"]) >= 10
     payload_after = state_after.get("payload") or state_after
-    assert payload_after["version"] == "v10"
-    assert payload_after["engine_arch"] == "QUANT_V10_ORDERFLOW_SMC_META"
+    assert payload_after["version"] == ENGINE_VERSION
 
     lessons_after = await st.load_lessons(limit=50)
     lesson_ids = {r["id"] for r in lessons_after}
-    assert "bc9-XAUUSD-15m-1" not in lesson_ids
-    assert "live-real-1" in lesson_ids
+    assert "live-real-1" in lesson_ids  # real user lesson always preserved
 
-    # Insert a fresh Quant v10 sample and verify second call is a strict no-op (idempotent!)
+    # Second call is a strict no-op (idempotent) and still deletes nothing
     await st.insert_ml_training_samples_batch(
         [
             {
@@ -396,7 +397,7 @@ async def test_v10_clean_slate_migration_purges_stale_v9_and_is_idempotent(tmp_p
     mig2 = await st.purge_legacy_v9_samples_for_v10()
     assert mig2["migrated"] is False
     assert mig2["already_migrated"] is True
-    assert await st.count_ml_training_samples() == 1
+    assert await st.count_ml_training_samples() == 16
 
     await st.close()
 
@@ -410,10 +411,10 @@ def test_frontend_v10_labels_and_no_duplicate_play_icon() -> None:
         encoding="utf-8"
     )
 
-    assert "(Orderflow + Meta-Label)" in ws_tsx
     assert "SFP + CVD + Killzone" in ws_tsx
     assert "Motor:" in ws_tsx
-    assert "Kurumsal Quant v10 (Orderflow + SMC) ile Beyni Eğit" in bt_tsx
-    assert "Beyin v10 Filtresi Sonrası:" in bt_tsx
+    # Labels are rendered from the SSOT engine version (never a hard-coded "v10")
+    assert "Kurumsal Quant {engineVersion} (Orderflow + SMC) ile Beyni Eğit" in bt_tsx
+    assert "Beyin {engineVersion} Filtresi Sonrası:" in bt_tsx
     assert "▷ Kör Test" not in bt_tsx
     assert "▷ Özel Kurallarla Kör Testi Başlat" not in bt_tsx

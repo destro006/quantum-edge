@@ -371,6 +371,8 @@ def evaluate_symbol_causal_blind_sync(
 
             tp1_hit = False
             be_armed = False
+            half_locked = False  # this replay never uses the half-risk lock (was referenced but never defined)
+            v_ratio = float(vols[t]) / max(float(vol_ema[t]), 1e-9)  # signal-bar volume vs 20-bar EMA (was undefined)
             rem_weight = 1.0
             realized_r_parts = 0.0
             mfe_r = 0.0

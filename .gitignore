@@ -55,3 +55,6 @@ brain_backup_*.json
 1_QUANTUM_RAPORLAR_VE_BEYIN.txt
 2_QUANTUM_BACKEND_KOD.txt
 3_QUANTUM_FRONTEND_KOD.txt
+
+# Local backtest candle cache
+tools/.bt_cache/

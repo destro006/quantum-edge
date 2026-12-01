@@ -340,14 +340,17 @@ async def test_upgrade2_paper_broker_tp1_partial_be_plus_and_chandelier_buy_and_
         assert pos_b.tp1_hit is False and pos_b.breakeven_armed is False
         init_r_buy = abs(pos_b.entry_price - 59500.0)
 
-        # Touch TP1 -> 35% closed into realized_pnl, stop -> entry + 0.25R
+        # Touch TP1 -> TP1_PARTIAL_FRACTION closed into realized_pnl, stop -> entry + BE_LOCK_R
+        from app.execution.paper_broker import BE_LOCK_R, TP1_PARTIAL_FRACTION
+
+        part = TP1_PARTIAL_FRACTION
         upd1 = await broker.mark_to_market({"BTC/USDT": 60850.0})
         assert len(upd1) == 1
         p1 = upd1[0]
         assert p1.tp1_hit is True and p1.breakeven_armed is True
-        assert p1.quantity == pytest.approx(0.65, abs=1e-6)
-        assert p1.realized_pnl == pytest.approx(0.35 * (60850.0 - p1.entry_price), abs=1.0)
-        expected_be_buy = round(p1.entry_price + 0.25 * init_r_buy, 2)
+        assert p1.quantity == pytest.approx(1.0 - part, abs=1e-6)
+        assert p1.realized_pnl == pytest.approx(part * (60850.0 - p1.entry_price), abs=1.0)
+        expected_be_buy = round(p1.entry_price + BE_LOCK_R * init_r_buy, 2)
         assert p1.stop_loss >= expected_be_buy - 0.05
 
         # Advance price -> best_price rises and Chandelier ratchets UP monotonically; drop -> stop never loosens!
@@ -363,7 +366,7 @@ async def test_upgrade2_paper_broker_tp1_partial_be_plus_and_chandelier_buy_and_
         assert len(upd4) == 0
         hist = await broker.list_positions(status="CLOSED")
         closed_b = next(h for h in hist if h.id == pos_b.id)
-        expected_total_b = round(0.35 * (60850.0 - pos_b.entry_price) + 0.65 * (61550.0 - pos_b.entry_price), 2)
+        expected_total_b = round(part * (60850.0 - pos_b.entry_price) + (1.0 - part) * (61550.0 - pos_b.entry_price), 2)
         assert closed_b.realized_pnl == pytest.approx(expected_total_b, abs=2.0)
         assert len(brain_service.scorecard.records) == 1
         assert brain_service.scorecard.records[0]["pnl_r"] < brain_service.scorecard.records[0]["gross_r"]
@@ -386,11 +389,11 @@ async def test_upgrade2_paper_broker_tp1_partial_be_plus_and_chandelier_buy_and_
         init_r_sell = abs(pos_s.entry_price - 3030.0)
         upd_s = await broker.mark_to_market({"ETH/USDT": 2948.0})
         assert upd_s[0].tp1_hit is True and upd_s[0].breakeven_armed is True
-        assert upd_s[0].quantity == pytest.approx(1.30, abs=1e-6)
-        assert upd_s[0].stop_loss <= round(pos_s.entry_price - 0.25 * init_r_sell, 2) + 0.05
+        assert upd_s[0].quantity == pytest.approx(2.0 * (1.0 - part), abs=1e-6)
+        assert upd_s[0].stop_loss <= round(pos_s.entry_price - BE_LOCK_R * init_r_sell, 2) + 0.05
 
         msg_tr = format_whatsapp_tp1_partial("BTC/USDT", "BUY", 60850.0, expected_be_buy, p1.realized_pnl)
-        assert "TP1 Kısmi Kâr Alındı (%35)" in msg_tr and "başabaş+0.25R" in msg_tr
+        assert f"TP1 Kısmi Kâr Alındı (%{part * 100:.0f})" in msg_tr and f"başabaş+{BE_LOCK_R:.2f}R" in msg_tr
     finally:
         brain_service.scorecard.load_state(orig_sc)
         brain_service.pruner.quarantined_set = orig_q
@@ -455,19 +458,22 @@ async def test_upgrade2_personal_workspace_tp1_partial_and_chandelier(
         )
         assert tr["initial_quantity"] == pytest.approx(1.0) and tr["tp1_hit"] is False
 
-        # Hit TP1 at 2668 -> 35% scaled out, stop -> 2650 + 0.25*10 = 2652.50
+        # Hit TP1 at 2668 -> TP1_PARTIAL_FRACTION scaled out, stop -> 2650 + BE_LOCK_R * 10
+        from app.execution.paper_broker import BE_LOCK_R, TP1_PARTIAL_FRACTION
+
+        part = TP1_PARTIAL_FRACTION
         px_box["px"] = 2668.0
         await svc.tick_autoloop()
         open_tr = (await st.load_personal_trades(status="OPEN"))[0]
         assert open_tr["tp1_hit"] is True and open_tr["breakeven_armed"] is True
-        assert open_tr["quantity"] == pytest.approx(0.65, abs=1e-6)
-        assert open_tr["stop_loss"] >= 2652.50 - 0.02
+        assert open_tr["quantity"] == pytest.approx(1.0 - part, abs=1e-6)
+        assert open_tr["stop_loss"] >= 2650.0 + BE_LOCK_R * 10.0 - 0.02
 
         # Close at TP2 2682 -> total realized = partial + runner
         px_box["px"] = 2682.0
         await svc.tick_autoloop()
         closed_tr = (await st.load_personal_trades(status="CLOSED"))[0]
-        expected_pnl = round(0.35 * 18.0 * 100.0 + 0.65 * 32.0 * 100.0, 2)
+        expected_pnl = round(part * 18.0 * 100.0 + (1.0 - part) * 32.0 * 100.0, 2)
         assert closed_tr["realized_pnl"] == pytest.approx(expected_pnl, abs=5.0)
     finally:
         if orig_xau:
@@ -613,7 +619,9 @@ def test_upgrade5_ml_chronological_purged_oos_calibration_and_gate() -> None:
     assert art["oos_auc"] is not None and art["oos_auc"] >= OOS_AUC_GATE
     assert art["brier_score"] is not None and 0.0 <= art["brier_score"] <= 0.30
     assert art["oos_gate_passed"] is True
-    assert art["oos_test_samples"] == 48 and art["oos_train_samples"] == 240 - 48 - 5
+    # Purged-embargo meta-labeler (`triple_barrier.fit_purged_embargo_meta_labeler`) holds out the newest 25%
+    n_test = int(round(240 * 0.25))
+    assert art["oos_test_samples"] == n_test and art["oos_train_samples"] == 240 - n_test - 5
 
     mf = MetaLabelingFilter()
     mf.load_fitted_artifact(art)
@@ -628,7 +636,12 @@ def test_upgrade5_ml_chronological_purged_oos_calibration_and_gate() -> None:
         mf_bad = MetaLabelingFilter()
         mf_bad.load_fitted_artifact(bad_art)
         assert mf_bad.live_influence == "NEUTRAL_PRIOR"
-        assert mf_bad.predict_prob(sig_rows[0]) == pytest.approx(NEUTRAL_PRIOR_PROB * 100.0)
+        # A model that failed the OOS gate never moves the probability: it returns exactly the bounded
+        # structure-aware prior an untrained filter returns (36%..78%, centred on 54%).
+        p_bad = mf_bad.predict_prob(sig_rows[0])
+        assert p_bad == pytest.approx(MetaLabelingFilter().predict_prob(sig_rows[0]))
+        assert 36.0 <= p_bad <= 78.0
+        assert mf_bad.predict_prob_batch([sig_rows[0]])[0] == pytest.approx(NEUTRAL_PRIOR_PROB * 100.0)
 
     orig_mf = brain_service.meta_filter
     try:
@@ -1034,7 +1047,8 @@ async def test_step3_backup_auto_recovery_and_initial_snapshot(
     await brain_rec.initialize()
     try:
         assert brain_rec.brain_version >= 9
-        assert brain_rec.active_champion_id == "champion-v9"
+        # Restored v9 champion is carried forward; the boot-time engine upgrade may re-label it to the current brain version
+        assert brain_rec.active_champion_id in ("champion-v9", f"champion-v{brain_rec.brain_version}")
         assert brain_rec.has_regime_champion("XAUUSD", "INTRADAY", "STRONG_TREND") is True
         assert brain_rec.storage.backups_retained >= 1
     finally:

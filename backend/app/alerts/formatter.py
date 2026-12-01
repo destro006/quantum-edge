@@ -333,10 +333,15 @@ def format_whatsapp_tp1_partial(
     current_price: float,
     new_stop: float,
     partial_pnl: float,
-    partial_pct: float = 35.0,
+    partial_pct: float | None = None,
     workspace: str = "PRO",
 ) -> str:
-    """Turkish TP1_PARTIAL lifecycle push: 35% scale-out + stop moved to breakeven+0.25R."""
+    """Turkish TP1_PARTIAL lifecycle push: partial scale-out + stop moved to breakeven + `BE_LOCK_R`."""
+    from app.execution.paper_broker import BE_LOCK_R, TP1_PARTIAL_FRACTION
+
+    if partial_pct is None:
+        partial_pct = TP1_PARTIAL_FRACTION * 100.0
+    be_txt = f"başabaş+{BE_LOCK_R:.2f}R"
     spec = get_instrument(symbol)
     d = spec.decimals
     asset_tr = asset_label_tr(spec.symbol, spec.asset_class)
@@ -348,7 +353,7 @@ def format_whatsapp_tp1_partial(
             f"{ws_tag} | 🛡️ TP1 Başabaş+Komisyon Koruması | {spec.symbol} ({asset_tr})\n"
             f"Yön: {dir_tr} | Güncel Fiyat: {float(current_price):.{d}f}\n"
             f"{SEPARATOR_LINE}\n"
-            f"🛡️ Stop başabaş+0.25R seviyesine kilitlendi: {float(new_stop):.{d}f}\n"
+            f"🛡️ Stop {be_txt} seviyesine kilitlendi: {float(new_stop):.{d}f}\n"
             f"📈 Mikro pozisyon (%100) bölünmeden 2.2×ATR iz süren stop (Chandelier) ile takipte"
         )
     return (
@@ -356,7 +361,7 @@ def format_whatsapp_tp1_partial(
         f"Yön: {dir_tr} | Güncel Fiyat: {float(current_price):.{d}f}\n"
         f"{SEPARATOR_LINE}\n"
         f"💰 Gerçekleşen Kısmi K/Z: {float(partial_pnl):+.2f} USD\n"
-        f"🛡️ Stop başabaş+0.25R seviyesine taşındı: {float(new_stop):.{d}f}\n"
+        f"🛡️ Stop {be_txt} seviyesine taşındı: {float(new_stop):.{d}f}\n"
         f"📈 Kalan %{runner_pct:.0f} pozisyon 2.2×ATR iz süren stop (Chandelier) ile takipte"
     )
 
