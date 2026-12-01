@@ -174,11 +174,27 @@ export const PersonalChart = memo(function PersonalChart({
 
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
   // Personal opens on the history range used last on this device
-  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>(() =>
-    workspaceScope === "PERSONAL" ? readPersonalLastView().range : "1H",
-  );
+  // (restored after mount, so the first render matches the server render)
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
+  // Target of the restore; nothing is saved until the screen shows it
+  const pendingRangeRef = useRef<ChartHistoryRangeKey | null | undefined>(undefined);
   useEffect(() => {
-    if (workspaceScope === "PERSONAL") savePersonalLastView({ range: rangeKey as PersonalLastView["range"] });
+    if (workspaceScope !== "PERSONAL") return;
+    if (pendingRangeRef.current === undefined) {
+      const saved = readPersonalLastView().range;
+      pendingRangeRef.current = saved;
+      setRangeKey(saved);
+    }
+  }, [workspaceScope]);
+  useEffect(() => {
+    if (workspaceScope !== "PERSONAL") return;
+    const pending = pendingRangeRef.current;
+    if (pending === undefined) return;
+    if (pending !== null) {
+      if (rangeKey !== pending && rangeKey === "1H") return; // first render's default still on screen
+      pendingRangeRef.current = null;
+    }
+    savePersonalLastView({ range: rangeKey as PersonalLastView["range"] });
   }, [rangeKey, workspaceScope]);
   // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
   const [showImmutableSignals, setShowImmutableSignals] = useShowNfiSignals(

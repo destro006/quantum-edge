@@ -22,7 +22,7 @@ import {
   type TestOrderDraftHandoff,
 } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
-import { readPersonalLastView, savePersonalLastView } from "@/lib/personalLastView";
+import { PERSONAL_DEFAULT_VIEW, readPersonalLastView, savePersonalLastView } from "@/lib/personalLastView";
 import { effectiveViewPrefs, usePersonalViewPrefs } from "@/lib/personalViewPrefs";
 import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
@@ -108,14 +108,28 @@ export function PersonalWorkspaceView() {
   const isLotMode = sizeMode === "LOT";
 
   const [state, setState] = useState<PersonalStateResponse | null>(() => _cachedPersonalState);
-  // Personal opens on what was chosen here last on this device (first start: XAUUSD, daily candles)
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => readPersonalLastView().symbol);
-  const [timeframe, setTimeframe] = useState<string>(() => readPersonalLastView().timeframe);
-  const [signalData, setSignalData] = useState<PersonalSignalsResponse | null>(() => {
-    const last = readPersonalLastView();
-    return getPersonalSignalsLru(`${last.symbol}:${last.timeframe}`) ?? null;
-  });
+  // Personal opens on what was chosen here last on this device (first start: XAUUSD, daily candles). The
+  // first render uses the defaults (same as the server render); the saved view is applied right after mount.
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(PERSONAL_DEFAULT_VIEW.symbol);
+  const [timeframe, setTimeframe] = useState<string>(PERSONAL_DEFAULT_VIEW.timeframe);
+  const [signalData, setSignalData] = useState<PersonalSignalsResponse | null>(
+    () => getPersonalSignalsLru(`${PERSONAL_DEFAULT_VIEW.symbol}:${PERSONAL_DEFAULT_VIEW.timeframe}`) ?? null
+  );
+  // Target of the after-mount restore; nothing is saved until the screen shows it (so the defaults of the first
+  // render, or a re-run of the effects, can never overwrite the saved view)
+  const pendingRestoreRef = useRef<{ symbol: string; timeframe: string } | null | undefined>(undefined);
   useEffect(() => {
+    const pending = pendingRestoreRef.current;
+    if (pending === undefined) return;
+    if (pending !== null) {
+      const reached = selectedSymbol === pending.symbol && timeframe === pending.timeframe;
+      const stillDefaults =
+        selectedSymbol === PERSONAL_DEFAULT_VIEW.symbol && timeframe === PERSONAL_DEFAULT_VIEW.timeframe;
+      // Wait while the first render's defaults are still on screen; any other value means the restore
+      // happened or was corrected (e.g. a pair that no longer exists) and is saved from now on
+      if (!reached && stillDefaults) return;
+      pendingRestoreRef.current = null;
+    }
     savePersonalLastView({ symbol: selectedSymbol, timeframe });
   }, [selectedSymbol, timeframe]);
 
@@ -227,9 +241,14 @@ export function PersonalWorkspaceView() {
       const qs = new URLSearchParams(window.location.search);
       const symParam = qs.get("symbol")?.trim().toUpperCase();
       const tfParam = qs.get("tf")?.trim().toLowerCase();
-      // Only an explicit link (?symbol / ?tf) overrides the last Personal view; Pro / Test choices do not
-      const targetSym = symParam;
-      const targetTf = tfParam;
+      // An explicit link (?symbol / ?tf) wins; otherwise the last Personal view. Pro / Test choices do not count.
+      const last = readPersonalLastView();
+      const targetSym = symParam || last.symbol;
+      const targetTf = tfParam || last.timeframe;
+      if (pendingRestoreRef.current === undefined) {
+        const okTf = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"].includes(targetTf) ? targetTf : timeframe;
+        pendingRestoreRef.current = { symbol: targetSym, timeframe: okTf };
+      }
       if (targetSym) {
         requestedInitialSymRef.current = targetSym;
         setSelectedSymbol(targetSym);
@@ -240,6 +259,7 @@ export function PersonalWorkspaceView() {
     } catch {
       // ignore
     }
+    if (pendingRestoreRef.current === undefined) pendingRestoreRef.current = null;
     void refreshState();
   }, [refreshState]);
 
