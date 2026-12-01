@@ -2,9 +2,9 @@
 Fee-aware multi-month backtest of the v12 NFI signal core: spec band guard vs ATR-scaled band guard.
 
 Data comes from the live app's `/api/market/history` (real, non-synthetic candles only):
-  * 3 months of 1h and 30m entry candles (the app caps a 90-day 15m request at 30m),
+  * 6 months of 1h entry candles (range=6A, native 1h),
   * the last 30 days of native 15m candles,
-  * 3 months of 1h / 4h informative candles for the HTF guards.
+  * 6 months of 1h / 4h informative candles for the HTF guards.
 
 Exit model = NFI v12 geometry: entry at next bar open; SL = NFI structural stop; +1.0R banks 40% and
 locks SL at entry + 0.20R; the 60% runner trails 2.2 x ATR and targets +2.4R; time stop after a
@@ -44,7 +44,7 @@ PAIRS: list[tuple[str, float]] = [  # (symbol, round-trip cost as fraction of pr
     ("LINK/USDT", 0.0010),
     ("XAUUSD", 0.0002),
 ]
-DATASETS: list[tuple[str, str, int]] = [("1h", "3A", 48), ("30m", "3A", 64), ("15m", "1A", 96)]  # tf, range, max hold bars
+DATASETS: list[tuple[str, str, int]] = [("1h", "6A", 48), ("15m", "1A", 96)]  # tf, range, max hold bars
 VARIANTS: list[tuple[str, float | None]] = [("SPEC_0.4%", None), ("ATR_0.15", 0.15)]
 
 
@@ -151,7 +151,7 @@ def main() -> None:
     pair_rows: list[str] = []
     for sym, cost in PAIRS:
         try:
-            htf = {"1h": fetch(sym, "1h", "3A", cache), "4h": fetch(sym, "4h", "3A", cache)}
+            htf = {"1h": fetch(sym, "1h", "6A", cache), "4h": fetch(sym, "4h", "6A", cache)}
         except Exception as exc:  # noqa: BLE001
             print(f"skip {sym}: {exc}")
             continue
