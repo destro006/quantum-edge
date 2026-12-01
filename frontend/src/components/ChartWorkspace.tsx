@@ -22,6 +22,8 @@ import {
   type OverlaySignalViewMode,
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
+import { SignalHoverCard } from "@/components/SignalHoverCard";
+import { buildSignalMarkers, findSignalNear, sortMarkers } from "@/lib/signalMarkers";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
@@ -139,6 +141,8 @@ export function ChartWorkspace() {
   const [hoveredSignal, setHoveredSignal] = useState<ImmutableSignalRecord | null>(null);
   const [usingCachedCandles, setUsingCachedCandles] = useState<boolean>(false);
   const immutableMapRef = useRef<Map<number, ImmutableSignalRecord>>(new Map());
+  const timeframeRef = useRef<string>(timeframe);
+  timeframeRef.current = timeframe;
 
   useEffect(() => {
     let alive = true;
@@ -252,7 +256,10 @@ export function ChartWorkspace() {
         setHoveredSignal(null);
         return;
       }
-      setHoveredSignal(immutableMapRef.current.get(param.time) ?? null);
+      setHoveredSignal(
+        immutableMapRef.current.get(param.time) ??
+          findSignalNear(Array.from(immutableMapRef.current.values()), param.time, timeframeRef.current)
+      );
     });
 
     const ro = new ResizeObserver((entries) => {
@@ -379,7 +386,10 @@ export function ChartWorkspace() {
             text: m.text,
           }))
       : [];
-    cs.setMarkers(markers);
+    if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
+      markers.push(...buildSignalMarkers(immutableSignals.signals));
+    }
+    cs.setMarkers(sortMarkers(markers));
 
     for (const pl of priceLinesRef.current) {
       try {
@@ -935,29 +945,11 @@ export function ChartWorkspace() {
           }}
           onClearDraftPlan={() => setProClickedPack(null)}
           formingPreview={proFormingPreview}
-          historicalSignals={immutableSignals?.signals ?? []}
+          historicalSignals={[]}
           viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}
         />
 
-        {hoveredSignal && (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-md px-3 py-2 rounded-xl bg-[#0B101A]/95 border border-gold/55 shadow-2xl text-xs font-mono space-y-0.5">
-            <div className="flex items-center gap-2">
-              <span className={hoveredSignal.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                {hoveredSignal.direction} (%{hoveredSignal.score.toFixed(0)})
-              </span>
-              <span className={hoveredSignal.outcome === "TP_HIT" ? "text-long font-bold" : "text-amber-300 font-bold"}>
-                {hoveredSignal.outcome_label_tr}
-              </span>
-            </div>
-            {hoveredSignal.badge_tr && (
-              <div className="text-[10px] font-sans font-bold text-[#38BDF8]">{hoveredSignal.badge_tr}</div>
-            )}
-            <div className="text-[10.5px] font-sans text-emerald-200">{hoveredSignal.combo_label_tr}</div>
-            <div className="text-[11px] text-ink">
-              Giriş: {hoveredSignal.entry_price} · SL: {hoveredSignal.sl_price} · TP1: {hoveredSignal.tp1_price}
-            </div>
-          </div>
-        )}
+        {hoveredSignal && <SignalHoverCard signal={hoveredSignal} decimals={dec} />}
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
         <div className="hidden sm:block">

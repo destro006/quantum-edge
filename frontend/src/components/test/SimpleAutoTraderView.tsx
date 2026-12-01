@@ -1,0 +1,371 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  testWorkspaceApi,
+  type TestWorkspaceConfig,
+  type TestWorkspaceStateResponse,
+  type TestWorkspaceTrade,
+} from "@/lib/testWorkspaceApi";
+
+/**
+ * Simple paper-trading cockpit: one switch for the autonomous AI trader, the numbers that matter,
+ * open / closed trades with the reason and the lesson the AI drew from each one.
+ * Everything is simulated ($100 virtual balance); no real-broker order is ever sent from here.
+ */
+
+const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; label: string }[] = [
+  { id: "SNIPER", label: "Temkinli" },
+  { id: "BALANCED", label: "Dengeli" },
+  { id: "ACTIVE", label: "Aktif" },
+];
+const SCOPES: { id: TestWorkspaceConfig["autonomous_scope"]; label: string }[] = [
+  { id: "ALL_LIVE", label: "Tüm pariteler" },
+  { id: "FOCUS_PAIRS", label: "Odak pariteler" },
+  { id: "ACTIVE_PAIR", label: "Sadece seçili parite" },
+];
+const CLOSE_REASON_TR: Record<string, string> = {
+  STOP_LOSS: "Zarar kes",
+  TAKE_PROFIT: "Kâr al",
+  TP2: "Kâr al (TP2)",
+  TRAILING_STOP: "İz süren stop",
+  BREAKEVEN: "Başa baş",
+  MANUAL: "Elle kapatıldı",
+  TIME_STOP: "Süre doldu",
+};
+
+function usd(v: number): string {
+  const sign = v > 0 ? "+" : v < 0 ? "−" : "";
+  return `${sign}$${Math.abs(v).toFixed(2)}`;
+}
+
+function tradeR(t: TestWorkspaceTrade): number | null {
+  const sl0 = t.initial_stop_loss ?? t.stop_loss;
+  const exit = t.exit_price ?? t.current_price;
+  const risk = Math.abs(t.entry_price - sl0);
+  if (!risk || exit == null) return null;
+  const d = t.direction === "BUY" ? 1 : -1;
+  return ((exit - t.entry_price) * d) / risk;
+}
+
+function tradeReasonTr(t: TestWorkspaceTrade): string {
+  const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  const bits: string[] = [];
+  const regime = String(c.regime ?? "");
+  const regimeTr: Record<string, string> = {
+    STRONG_TREND: "güçlü trend",
+    TREND_EXPANSION: "trend kırılımı",
+    MEAN_REVERSION_RANGE: "yatay bant dönüşü",
+    HIGH_VOLATILITY: "yüksek volatilite",
+  };
+  if (regime) bits.push(regimeTr[regime] ?? regime.toLowerCase());
+  if (typeof c.confluence_score === "number") bits.push(`skor ${Math.round(c.confluence_score)}`);
+  if (typeof c.adx === "number") bits.push(`ADX ${Math.round(c.adx)}`);
+  if (typeof c.rr_ratio === "number") bits.push(`R:R 1:${c.rr_ratio.toFixed(1)}`);
+  if (typeof c.htf_alignment === "number") bits.push(c.htf_alignment > 0.5 ? "üst zaman dilimi uyumlu" : "üst zaman dilimi zayıf");
+  if (c.timeframe) bits.push(String(c.timeframe));
+  return bits.length ? bits.join(" · ") : "Motor sinyali";
+}
+
+function fmtTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return iso;
+  }
+}
+
+function EquityCurve({ trades, start }: { trades: TestWorkspaceTrade[]; start: number }) {
+  const pts = useMemo(() => {
+    const sorted = [...trades].filter((t) => t.closed_at).sort((a, b) => String(a.closed_at).localeCompare(String(b.closed_at)));
+    let eq = start;
+    const out = [start];
+    for (const t of sorted) {
+      eq += Number(t.realized_pnl ?? 0);
+      out.push(eq);
+    }
+    return out;
+  }, [trades, start]);
+  if (pts.length < 2) {
+    return <div className="flex h-28 items-center justify-center text-xs text-muted">Henüz kapanan işlem yok</div>;
+  }
+  const lo = Math.min(...pts);
+  const hi = Math.max(...pts);
+  const span = hi - lo || 1;
+  const w = 600;
+  const h = 110;
+  const path = pts
+    .map((v, i) => `${i === 0 ? "M" : "L"}${((i / (pts.length - 1)) * w).toFixed(1)},${(h - ((v - lo) / span) * (h - 8) - 4).toFixed(1)}`)
+    .join(" ");
+  const up = pts[pts.length - 1] >= pts[0];
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-28 w-full" preserveAspectRatio="none" aria-label="Sermaye eğrisi">
+      <path d={path} fill="none" stroke={up ? "#00C896" : "#F2495C"} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "pos" | "neg" | "neutral" }) {
+  const color = tone === "pos" ? "text-long" : tone === "neg" ? "text-short" : "text-ink";
+  return (
+    <div className="rounded-xl border border-hairline bg-panel px-3 py-2.5">
+      <div className="text-[11px] text-muted">{label}</div>
+      <div className={`mt-0.5 font-mono text-lg font-semibold tabular-nums ${color}`}>{value}</div>
+    </div>
+  );
+}
+
+export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () => void }) {
+  const [state, setState] = useState<TestWorkspaceStateResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setState(await testWorkspaceApi.getState());
+      setError(null);
+    } catch {
+      setError("Sunucuya ulaşılamadı; otomatik yeniden denenecek.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const id = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(id);
+  }, [load]);
+
+  const patch = async (p: Partial<TestWorkspaceConfig>) => {
+    setBusy(true);
+    try {
+      const res = await testWorkspaceApi.updateConfig(p);
+      setState(res.state);
+    } catch {
+      setError("Ayar kaydedilemedi.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const closed = useMemo(() => state?.closed_trades ?? [], [state]);
+  const stats = useMemo(() => {
+    const pnls = closed.map((t) => Number(t.realized_pnl ?? 0));
+    const gw = pnls.filter((v) => v > 0).reduce((a, b) => a + b, 0);
+    const gl = -pnls.filter((v) => v < 0).reduce((a, b) => a + b, 0);
+    const rs = closed.map(tradeR).filter((v): v is number => v !== null);
+    return {
+      pf: gl > 0 ? gw / gl : gw > 0 ? Infinity : 0,
+      avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0,
+      best: pnls.length ? Math.max(...pnls) : 0,
+      worst: pnls.length ? Math.min(...pnls) : 0,
+    };
+  }, [closed]);
+
+  if (!state) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-10 text-center text-sm text-muted">
+        {error ?? "Test hesabı yükleniyor…"}
+      </div>
+    );
+  }
+
+  const { config: cfg, summary: sm } = state;
+  const running = cfg.autonomous_enabled;
+  const net = sm.equity_usd - sm.starting_balance_usd;
+  const tel = state.ai_training_telemetry;
+  const daily = state.daily_report;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 px-4 py-4" data-testid="simple-auto-trader">
+      {/* 1. Autonomous switch */}
+      <section className="rounded-2xl border border-hairline bg-panel p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-base font-semibold text-ink">Yapay Zekâ Otonom Test İşlemleri</h1>
+            <p className="mt-0.5 text-xs text-muted">
+              Sanal ${sm.starting_balance_usd.toFixed(0)} bakiye · gerçek borsaya emir gönderilmez · her işlem
+              kapandığında yapay zekâ ondan ders çıkarır
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void patch(running ? { autonomous_enabled: false } : { autonomous_enabled: true })}
+            className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:opacity-50 ${
+              running ? "bg-short/15 text-short hover:bg-short/25" : "bg-long text-canvas hover:brightness-110"
+            }`}
+          >
+            {running ? "■ Durdur" : "▶ Başlat"}
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 ${running ? "bg-long/10 text-long" : "bg-elevated text-muted"}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-long" : "bg-muted"}`} />
+            {running ? "Çalışıyor" : "Durduruldu"}
+          </span>
+          <span className="text-muted">Mod:</span>
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              disabled={busy}
+              onClick={() => void patch({ autonomous_mode_preset: m.id })}
+              className={`rounded-lg px-2.5 py-1 ${cfg.autonomous_mode_preset === m.id ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
+            >
+              {m.label}
+            </button>
+          ))}
+          <span className="ml-2 text-muted">Kapsam:</span>
+          {SCOPES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              disabled={busy}
+              onClick={() => void patch({ autonomous_scope: s.id })}
+              className={`rounded-lg px-2.5 py-1 ${cfg.autonomous_scope === s.id ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
+      </section>
+
+      {/* 2. Results */}
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Bakiye" value={`$${sm.equity_usd.toFixed(2)}`} />
+        <Stat label="Toplam net K/Z" value={usd(net)} tone={net > 0 ? "pos" : net < 0 ? "neg" : "neutral"} />
+        <Stat
+          label="Bugün net K/Z"
+          value={usd(daily?.net_pnl_usd ?? 0)}
+          tone={(daily?.net_pnl_usd ?? 0) > 0 ? "pos" : (daily?.net_pnl_usd ?? 0) < 0 ? "neg" : "neutral"}
+        />
+        <Stat label="Kazanma oranı" value={`%${sm.win_rate_pct.toFixed(0)}`} />
+        <Stat label="Kâr faktörü" value={Number.isFinite(stats.pf) ? stats.pf.toFixed(2) : "∞"} tone={stats.pf >= 1 ? "pos" : "neg"} />
+        <Stat label="Ortalama R" value={`${stats.avgR >= 0 ? "+" : ""}${stats.avgR.toFixed(2)}R`} tone={stats.avgR >= 0 ? "pos" : "neg"} />
+        <Stat label="İşlem (açık / kapanan)" value={`${sm.open_count} / ${sm.closed_count}`} />
+        <Stat label="Ödenen komisyon" value={`$${sm.total_fees_usd.toFixed(2)}`} />
+      </section>
+
+      <section className="rounded-2xl border border-hairline bg-panel p-4">
+        <div className="mb-1 flex items-center justify-between text-xs">
+          <span className="font-semibold text-ink">Sermaye eğrisi</span>
+          <span className="text-muted">
+            En iyi {usd(stats.best)} · En kötü {usd(stats.worst)}
+          </span>
+        </div>
+        <EquityCurve trades={closed} start={sm.starting_balance_usd} />
+      </section>
+
+      {/* 3. Open positions */}
+      <section className="rounded-2xl border border-hairline bg-panel p-4">
+        <h2 className="mb-2 text-sm font-semibold text-ink">Açık işlemler ({state.open_trades.length})</h2>
+        {state.open_trades.length === 0 ? (
+          <p className="text-xs text-muted">
+            {running ? "Yapay zekâ uygun kurulum bekliyor." : "Otonom işlem durduruldu."}
+          </p>
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {state.open_trades.map((t) => (
+              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
+                <span className={`rounded px-1.5 py-0.5 font-mono font-bold ${t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"}`}>
+                  {t.direction}
+                </span>
+                <span className="font-semibold text-ink">{t.symbol}</span>
+                <span className="font-mono text-muted">Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}</span>
+                <span className={`ml-auto font-mono font-semibold ${t.unrealized_pnl >= 0 ? "text-long" : "text-short"}`}>
+                  {usd(t.unrealized_pnl)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void testWorkspaceApi.closePosition(t.id).then(load)}
+                  className="rounded-lg bg-elevated px-2 py-1 text-muted hover:text-ink"
+                >
+                  Kapat
+                </button>
+                <div className="w-full text-[11px] text-muted">Neden açıldı: {tradeReasonTr(t)}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 4. Closed trades with the AI lesson */}
+      <section className="rounded-2xl border border-hairline bg-panel p-4">
+        <h2 className="mb-2 text-sm font-semibold text-ink">Kapanan işlemler ve yapay zekânın dersleri</h2>
+        {closed.length === 0 ? (
+          <p className="text-xs text-muted">Henüz kapanan işlem yok.</p>
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {closed.slice(0, 40).map((t) => {
+              const r = tradeR(t);
+              const pnl = Number(t.realized_pnl ?? 0);
+              return (
+                <li key={t.id} className="space-y-1 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className={`rounded px-1.5 py-0.5 font-mono font-bold ${t.direction === "BUY" ? "bg-long/15 text-long" : "bg-short/15 text-short"}`}>
+                      {t.direction}
+                    </span>
+                    <span className="font-semibold text-ink">{t.symbol}</span>
+                    <span className="text-muted">
+                      {fmtTime(t.opened_at)} → {fmtTime(t.closed_at)}
+                    </span>
+                    <span className="text-muted">{CLOSE_REASON_TR[String(t.close_reason)] ?? t.close_reason}</span>
+                    <span className={`ml-auto font-mono font-semibold ${pnl >= 0 ? "text-long" : "text-short"}`}>
+                      {usd(pnl)}
+                      {r !== null ? ` · ${r >= 0 ? "+" : ""}${r.toFixed(2)}R` : ""}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-muted">Neden açıldı: {tradeReasonTr(t)}</div>
+                  {t.ai_lesson_tr && <div className="text-[11px] text-[#38BDF8]">{t.ai_lesson_tr}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* 5. Learning status */}
+      <section className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-2xl border border-hairline bg-panel p-4 text-xs">
+          <h2 className="mb-2 text-sm font-semibold text-ink">Yapay zekâ öğrenimi</h2>
+          <dl className="grid grid-cols-2 gap-y-1.5">
+            <dt className="text-muted">Beyin</dt>
+            <dd className="text-right font-mono text-ink">{tel?.brain_generation_label ?? `v${tel?.brain_version ?? "—"}`}</dd>
+            <dt className="text-muted">Toplam ders</dt>
+            <dd className="text-right font-mono text-ink">{tel?.total_lessons ?? 0}</dd>
+            <dt className="text-muted">ML örnek</dt>
+            <dd className="text-right font-mono text-ink">{tel?.ml_samples ?? 0}</dd>
+            <dt className="text-muted">Aktif kural</dt>
+            <dd className="text-right font-mono text-ink">{tel?.active_rules_count ?? 0}</dd>
+            <dt className="text-muted">Son eğitim</dt>
+            <dd className="text-right font-mono text-ink">{fmtTime(tel?.last_trained_at)}</dd>
+          </dl>
+          {tel?.last_lesson_tr && <p className="mt-2 text-[11px] text-[#38BDF8]">{tel.last_lesson_tr}</p>}
+        </div>
+        <div className="rounded-2xl border border-hairline bg-panel p-4 text-xs">
+          <h2 className="mb-2 text-sm font-semibold text-ink">Canlı karar akışı</h2>
+          {(state.trader_activity_log ?? []).length === 0 ? (
+            <p className="text-muted">Yeni karar yok.</p>
+          ) : (
+            <ul className="max-h-48 space-y-1 overflow-y-auto">
+              {(state.trader_activity_log ?? []).slice(0, 30).map((a) => (
+                <li key={a.id} className="text-[11px]">
+                  <span className="font-mono text-muted">{fmtTime(a.ts)}</span>{" "}
+                  <span className="font-semibold text-ink">{a.symbol}</span> <span className="text-ink/80">{a.message_tr}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      <div className="flex justify-center pb-6">
+        <button type="button" onClick={onOpenAdvanced} className="rounded-xl bg-elevated px-4 py-2 text-xs text-muted hover:text-ink">
+          Gelişmiş ekranı aç (Arena, simülatör, strateji testi, 80 havuz)
+        </button>
+      </div>
+    </div>
+  );
+}

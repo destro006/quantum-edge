@@ -181,6 +181,65 @@ def salvage_tables_to_new_db(
     return report
 
 
+def _read_source_schema(src_db: Path) -> tuple[str, list[str]]:
+    """CREATE statements (tables first, then indexes/triggers/views) and table names from the damaged file."""
+    conn = sqlite3.connect(str(src_db), timeout=15.0)
+    try:
+        rows = conn.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    finally:
+        conn.close()
+    order = {"table": 0, "index": 1, "view": 2, "trigger": 3}
+    rows = sorted(rows, key=lambda r: order.get(str(r[0]), 9))
+    ddl = ";\n".join(str(r[2]) for r in rows) + ";"
+    tables = [str(r[1]) for r in rows if str(r[0]) == "table"]
+    return ddl, tables
+
+
+def _prune_old_corrupt_copies(db: Path, keep: int = 1) -> list[str]:
+    copies = sorted(db.parent.glob(f"{db.name}.corrupt_*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    main_copies = [p for p in copies if not p.name.endswith(("-wal", "-shm", "-journal"))]
+    removed: list[str] = []
+    for old in main_copies[keep:]:
+        for sfx in ("", "-wal", "-shm", "-journal"):
+            p = Path(f"{old}{sfx}")
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed.append(str(p))
+            except OSError:
+                pass
+    return removed
+
+
+def repair_database_if_corrupt(
+    db: str | Path, fallback_ddl: str = "", fallback_tables: Iterable[str] = ()
+) -> dict[str, Any]:
+    """
+    Boot-time repair: runs `PRAGMA quick_check`; when the file is damaged, rebuilds it in place from every
+    readable row (schema taken from the damaged file itself, or `fallback_ddl` if its schema is unreadable).
+    The damaged file is kept next to it as `<name>.corrupt_<ts>` (only the newest copy is kept).
+    Must run BEFORE any connection to `db` is opened.
+    """
+    p = Path(db)
+    chk = quick_check_readonly(p)
+    if chk.get("ok") is not False:
+        return {"repaired": False, "check": chk}
+    try:
+        ddl, tables = _read_source_schema(p)
+    except sqlite3.Error as exc:
+        if not fallback_ddl:
+            return {"repaired": False, "check": chk, "error": f"schema unreadable: {exc}"}
+        ddl, tables = fallback_ddl, list(fallback_tables)
+    report = salvage_tables_to_new_db(p, p, ddl, tables)
+    report["repaired"] = True
+    report["check_before"] = chk
+    report["check_after"] = quick_check_readonly(p)
+    report["pruned_old_copies"] = _prune_old_corrupt_copies(p)
+    return report
+
+
 def quick_check_readonly(db: str | Path, max_errors: int = 5) -> dict[str, Any]:
     """Read-only `PRAGMA quick_check(N)`; never modifies the file."""
     p = Path(db)

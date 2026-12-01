@@ -14,10 +14,11 @@ def observation_on(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "signals_observation_mode", True)
 
 
-def test_default_is_observation_mode():
+def test_default_sends_phone_notifications():
     from app.config import Settings
 
-    assert Settings.model_fields["signals_observation_mode"].default is True
+    # owner asked for BUY/SELL phone notifications (2026-12-01); observation mode is opt-in via env
+    assert Settings.model_fields["signals_observation_mode"].default is False
     assert Settings.model_fields["allow_live_broker_orders"].default is False
 
 

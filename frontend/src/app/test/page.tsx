@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { TestSimulationWorkspaceView } from "@/components/test/TestSimulationWorkspaceView";
+import { TestPageShell } from "@/components/test/TestPageShell";
 
 export const metadata: Metadata = {
   title: "QUANTUM EDGE | Test & Simülasyon Kokpiti",
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function TestSimulationPage() {
-  return <TestSimulationWorkspaceView />;
+  return <TestPageShell />;
 }

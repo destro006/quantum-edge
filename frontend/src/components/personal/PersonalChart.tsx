@@ -28,6 +28,8 @@ import {
   type OverlaySignalViewMode,
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
+import { SignalHoverCard } from "@/components/SignalHoverCard";
+import { findSignalNear, sortMarkers } from "@/lib/signalMarkers";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
   buildInstantClickedAiLevels,
@@ -261,6 +263,8 @@ export const PersonalChart = memo(function PersonalChart({
     return m;
   }, [immutablePack?.signals]);
   const immutableByTimeRef = useRef(immutableByTime);
+  const tfRef = useRef<string>(tf);
+  tfRef.current = tf;
   immutableByTimeRef.current = immutableByTime;
 
   const legacyMarkerByTime = useMemo(() => {
@@ -372,7 +376,9 @@ export const PersonalChart = memo(function PersonalChart({
         setHoveredLegacyMarker(null);
         return;
       }
-      const imm = immutableByTimeRef.current.get(param.time) ?? null;
+      const imm =
+        immutableByTimeRef.current.get(param.time) ??
+        findSignalNear(Array.from(immutableByTimeRef.current.values()), param.time, tfRef.current);
       setHoveredImmutable(imm);
       setHoveredLegacyMarker(imm ? null : legacyMarkerByTimeRef.current.get(param.time) ?? null);
     });
@@ -587,10 +593,9 @@ export const PersonalChart = memo(function PersonalChart({
         text: `Test ${tm.direction}`,
       });
     }
-    // Keep only subtle test replay dots on native canvas; primary signal badges & TP/SL boxes render via High-Contrast `ChartSignalOverlay`
-    const testOnlyMarkers = markers.filter((m) => String(m.text ?? "").startsWith("Test "));
-    testOnlyMarkers.sort((a, b) => Number(a.time) - Number(b.time));
-    cs.setMarkers(testOnlyMarkers);
+    // Every historical BUY / SELL signal is a native marker (glued to its bar, never culled on collision);
+    // the overlay only draws the live / forming setup boxes.
+    cs.setMarkers(sortMarkers(markers));
 
     // Overlays on 1G view (or when timeframe resolution was not coarsened)
     const overlaysCompatible = !useDeep || deepHistory.effective_timeframe === data.timeframe;
@@ -1194,7 +1199,7 @@ export const PersonalChart = memo(function PersonalChart({
           onOpenDraftQuickOrder={() => setQuickPopover({ open: true, x: 90, y: 110 })}
           formingPreview={formingPreview}
           countdownText={countdown}
-          historicalSignals={immutablePack?.signals ?? []}
+          historicalSignals={[]}
           viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
         />
 
@@ -1330,38 +1335,7 @@ export const PersonalChart = memo(function PersonalChart({
         </div>
 
         {/* Hover Proof Badge for Immutable Non-Repainting Historical Signals */}
-        {hoveredImmutable && (
-          <div
-            data-testid="immutable-signal-hover-proof"
-            className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-md px-3 py-2 rounded-xl bg-[#0B101A]/95 border border-gold/55 shadow-2xl text-xs font-mono space-y-1"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={hoveredImmutable.direction === "BUY" ? "text-long font-bold" : "text-short font-bold"}>
-                {hoveredImmutable.direction} (Skor %{hoveredImmutable.score.toFixed(0)})
-              </span>
-              <span className="text-muted">· {fmtSignalTsTr(hoveredImmutable.bar_ts)}</span>
-              <span
-                className={
-                  hoveredImmutable.outcome === "TP_HIT"
-                    ? "text-long font-bold"
-                    : hoveredImmutable.outcome === "SL_HIT"
-                    ? "text-amber-300 font-bold"
-                    : "text-gold"
-                }
-              >
-                {hoveredImmutable.outcome_label_tr}
-              </span>
-            </div>
-            {hoveredImmutable.badge_tr && (
-              <div className="text-[10px] font-sans font-bold text-[#38BDF8]">{hoveredImmutable.badge_tr}</div>
-            )}
-            <div className="text-[10.5px] font-sans text-emerald-200">{hoveredImmutable.combo_label_tr}</div>
-            <div className="text-[11px] text-ink tabular-nums">
-              Giriş: {hoveredImmutable.entry_price} · SL: {hoveredImmutable.sl_price} · TP1:{" "}
-              {hoveredImmutable.tp1_price}
-            </div>
-          </div>
-        )}
+        {hoveredImmutable && <SignalHoverCard signal={hoveredImmutable} decimals={dec} />}
 
         {!hoveredImmutable && hoveredLegacyMarker && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-2 rounded-lg bg-panel/95 border border-gold/40 shadow-xl text-xs font-mono space-y-0.5">

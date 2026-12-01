@@ -130,10 +130,34 @@ _LAST_500_ERROR: dict[str, Any] | None = None
 # One-shot read-only `PRAGMA quick_check` of the brain DB after warm-up (shown in `/api/health`)
 _BRAIN_DB_INTEGRITY: dict[str, Any] = {"status": "PENDING"}
 
+# Result of the boot-time brain DB repair (shown in `/api/health` as `brain_db_repair`)
+_BRAIN_DB_REPAIR: dict[str, Any] = {"status": "NOT_RUN"}
+
 # Run OS-level `/tmp/rescue_brain/` rescue immediately on production boot before any module opens `/data`
 if not os.environ.get("PYTEST_CURRENT_TEST") and (
     settings.data_dir.strip() or Path("/data").is_dir()
 ):
+    # 1. A damaged brain DB ("malformed" pages) is rebuilt from every readable row BEFORE anything opens it;
+    #    otherwise learning keeps writing into a file whose b-tree is broken.
+    try:
+        from app.core.sqlite_salvage import repair_database_if_corrupt
+
+        _brain_db_p = settings.resolved_data_dir / "quantum_brain.db"
+        if _brain_db_p.exists():
+            _rep = repair_database_if_corrupt(_brain_db_p)
+            _BRAIN_DB_REPAIR = {
+                "status": "REPAIRED" if _rep.get("repaired") else ("FAILED" if _rep.get("error") else "HEALTHY"),
+                "rows_copied": _rep.get("rows_copied"),
+                "damaged_ranges": _rep.get("damaged_ranges"),
+                "check_after": (_rep.get("check_after") or {}).get("ok"),
+                "error": _rep.get("error"),
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+            if _rep.get("repaired"):
+                _startup_logger.warning("[BrainRepair] corrupt brain DB rebuilt: %s", _BRAIN_DB_REPAIR)
+    except Exception as _rep_exc:
+        _BRAIN_DB_REPAIR = {"status": "FAILED", "error": str(_rep_exc)}
+        _startup_logger.exception("[BrainRepair] repair failed; continuing")
     try:
         rescue_data_volume_via_tmp(apply_runtime_overrides=True)
     except Exception as _pre_exc:
@@ -494,6 +518,7 @@ async def health() -> dict[str, Any]:
         "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
         "last_500_error": _LAST_500_ERROR,
         "brain_db_integrity": _BRAIN_DB_INTEGRITY,
+        "brain_db_repair": _BRAIN_DB_REPAIR,
         "disk_rescue": get_last_rescue_report(),
     }
 
