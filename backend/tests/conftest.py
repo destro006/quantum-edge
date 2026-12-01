@@ -18,6 +18,8 @@ import tempfile
 _SESSION_DATA_DIR = Path(tempfile.mkdtemp(prefix="qe_pytest_data_"))
 os.environ.setdefault("DATA_DIR", str(_SESSION_DATA_DIR))
 os.environ.setdefault("DATABASE_PATH", str(_SESSION_DATA_DIR / "quantum_edge.db"))
+# Legacy suites exercise the notification plumbing itself; observation mode has its own dedicated test.
+os.environ.setdefault("SIGNALS_OBSERVATION_MODE", "false")
 
 import pytest  # noqa: E402
 

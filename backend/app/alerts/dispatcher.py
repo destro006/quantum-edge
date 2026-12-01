@@ -158,6 +158,8 @@ async def dispatch_signal_to_recipients(
 ) -> list[WhatsAppDeliveryRecord]:
     if not manual_trigger and not force_all and not is_actionable_for_auto_whatsapp(signal):
         return []
+    if settings.signals_observation_mode and not manual_trigger:
+        return []  # observation mode: signals are shown on screen only, never auto-notified
 
     now_ts = float(now_override_ts) if now_override_ts is not None else time.time()
     if not manual_trigger and not force_all:

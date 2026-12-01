@@ -125,6 +125,8 @@ def schedule_lifecycle_whatsapp(symbol: str, message: str, event_id: str | None 
     """Fire-and-forget Turkish lifecycle push. No-op unless WHATSAPP_LIFECYCLE_ALERTS is enabled."""
     if not bool(getattr(settings, "whatsapp_lifecycle_alerts", False)):
         return
+    if bool(getattr(settings, "signals_observation_mode", True)):
+        return  # observation mode: no signal-driven notifications
 
     async def _send() -> None:
         try:

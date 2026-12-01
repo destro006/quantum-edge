@@ -206,7 +206,13 @@ def translate_veto_reason_tr(signal: SignalRecord) -> str:
     return "Risk veya Kâr/Zarar Kapısı Onaysız — İşlem Onaysız"
 
 
-def format_whatsapp_signal(signal: SignalRecord, workspace: str = "PRO") -> str:
+SIGNALS_EDGE_WARNING_TR = (
+    "⚠️ GÖZLEM MODU: Sinyaller komisyon dahil 6 aylık testte kanıtlanmış bir avantaj göstermedi. "
+    "Yalnızca izleme amaçlıdır; otomatik bildirim gönderilmez, gerçek parayla işlem için kullanmayın."
+)
+
+
+def _format_whatsapp_signal_core(signal: SignalRecord, workspace: str = "PRO") -> str:
     spec = get_instrument(signal.symbol)
     d = spec.decimals
     asset_tr = asset_label_tr(signal.symbol, signal.asset_class)
@@ -280,6 +286,18 @@ def format_whatsapp_signal(signal: SignalRecord, workspace: str = "PRO") -> str:
         f"📰 AI Haber Kontrolü: {news_tr}\n"
         f"⏱️ Zaman Dilimi: {tf_tr} (Üst Trend: {htf_tr})"
     )
+
+
+def format_whatsapp_signal(signal: SignalRecord, workspace: str = "PRO") -> str:
+    body = _format_whatsapp_signal_core(signal, workspace)
+    try:
+        from app.config import settings
+
+        if settings.signals_observation_mode:
+            return f"{body}\n{SEPARATOR_LINE}\n{SIGNALS_EDGE_WARNING_TR}"
+    except Exception:
+        pass
+    return body
 
 
 def format_whatsapp_trade_open(pos: TradePosition, workspace: str = "PRO") -> str:

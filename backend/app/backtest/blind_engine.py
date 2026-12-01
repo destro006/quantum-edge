@@ -18,7 +18,9 @@ Mathematical Guarantees:
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import datetime, timezone
+import logging
 import math
 import time
 from typing import Any, Awaitable, Callable, Literal, Optional
@@ -34,6 +36,8 @@ from app.market.feed import market_feed
 from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, get_instrument
 from app.market.providers.base import normalize_timeframe
 from app.models import InstrumentSpec
+
+logger = logging.getLogger("quantum_edge.backtest")
 
 TF_SECONDS: dict[str, int] = {
     "1m": 60,
@@ -2559,6 +2563,21 @@ def build_deterministic_fallback_candles(
     return bars
 
 
+NO_REAL_DATA_SOURCE = "NO_REAL_DATA"
+
+
+class NoRealDataError(ValueError):
+    """No requested symbol had real candles for the window; the run is refused instead of using generated bars."""
+
+
+def _raise_if_no_real_data(loaded: list[Any], skipped: list[str]) -> None:
+    if not loaded and skipped:
+        raise NoRealDataError(
+            "Seçilen pencere için gerçek mum verisi alınamadı (" + ", ".join(skipped[:8]) + "). "
+            "Sahte veriyle test yapılmadı; daha kısa bir pencere deneyin veya veri sağlayıcısını kontrol edin."
+        )
+
+
 async def load_historical_candles_for_backtest(
     symbol: str,
     timeframe: str,
@@ -2604,13 +2623,16 @@ async def load_historical_candles_for_backtest(
     except Exception:
         vault_bars = []
 
-    if offset_days > 0 and allow_network and len(_slice_with_offset(vault_bars)) < 85:
+    # Not enough real bars for the requested (possibly shifted) window: fetch the real range into the vault.
+    # (This used to call a non-existent vault method; the AttributeError was swallowed and every shifted
+    # window silently fell through to the deterministic seed.)
+    if allow_network and len(_slice_with_offset(vault_bars)) < 85:
         try:
-            need_days = min(180, lookback_days + offset_days + 10)
-            await asyncio.to_thread(candle_vault.sync_symbol_timeframe_sync, symbol, timeframe, need_days)
+            need_days = min(180, int(lookback_days * 1.4) + offset_days + 10)
+            await asyncio.wait_for(candle_vault.sync_symbol_range(symbol, timeframe, need_days), timeout=90.0)
             vault_bars = await asyncio.to_thread(candle_vault.get_bars_sync, symbol, timeframe, fetch_limit)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("backtest history sync failed for %s %s: %s", symbol, timeframe, exc)
 
     try:
         ring_live = ring_store.get_candles(symbol, timeframe) or []
@@ -2655,7 +2677,13 @@ async def load_historical_candles_for_backtest(
         except Exception:
             pass
 
-    # 4. Deterministic fallback (strictly in-memory, supports distinct shifted historical windows!)
+    # 4. No real data. With network access this is an honest empty result: callers skip the symbol instead of
+    # training/backtesting on generated candles. The deterministic seed is only for explicit offline runs.
+    if allow_network:
+        logger.warning("backtest: no real %s %s candles (offset %sd) - symbol skipped", symbol, timeframe, offset_days)
+        return [], NO_REAL_DATA_SOURCE
+
+    # Offline mode (allow_network=False): deterministic in-memory seed, supports shifted windows
     win_len = min(target_bars, 460)
     eff_offset_bars = min(offset_bars, 6000)
     det_all = build_deterministic_fallback_candles(spec, timeframe, count=win_len + eff_offset_bars)
@@ -3357,6 +3385,7 @@ async def run_blind_portfolio_backtest(
     t0 = time.perf_counter()
     symbols = resolve_target_symbols(cfg)
     single_pair = len(symbols) == 1
+    skipped_no_real_data: list[str] = []
     total_pairs = len(symbols)
 
     effective_cfg = cfg.model_copy()
@@ -3388,6 +3417,9 @@ async def run_blind_portfolio_backtest(
                     allow_network=allow_network,
                     window_offset_days=effective_cfg.window_offset_days,
                 )
+            if not candles:
+                skipped_no_real_data.append(sym)
+                continue
             n = len(candles)
             oos_idx = max(35, min(n - 10, int(n * 0.70))) if n >= 55 else max(25, n // 2)
             t_cut = int(candles[oos_idx]["time"]) if oos_idx < n and n > 0 else 0
@@ -3417,6 +3449,7 @@ async def run_blind_portfolio_backtest(
                 )
                 pre_stage1_outputs.append({k: v for k, v in po_pre.items() if k != "step_decisions"})
 
+        _raise_if_no_real_data(loaded, skipped_no_real_data)
         # Persist ONLY novel pre-cutoff (`exit_time < min_t_cut`) lessons so OOS remains 100% unseen!
         min_t_cut = min((x[4] for x in loaded if x[4] > 0), default=0)
         if effective_cfg.persist_lessons_to_brain and (pre_tb_lessons or pre_stage1_outputs):
@@ -3636,6 +3669,7 @@ async def run_blind_portfolio_backtest(
             "two_stage_evolution": None,
             "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
             "available_replay_symbols": list(candles_by_symbol.keys()),
+            "skipped_no_real_data": skipped_no_real_data,
             "_candles_cache": candles_by_symbol,
         }
 
@@ -3662,6 +3696,9 @@ async def run_blind_portfolio_backtest(
                 allow_network=allow_network,
                 window_offset_days=effective_cfg.window_offset_days,
             )
+        if not candles:
+            skipped_no_real_data.append(sym)
+            continue
 
         n_c = len(candles)
         raw_split = int(n_c * (effective_cfg.train_split_pct / 100.0))
@@ -3723,6 +3760,7 @@ async def run_blind_portfolio_backtest(
                 }
             )
 
+    _raise_if_no_real_data(pair_outputs, skipped_no_real_data)
     agg = _aggregate_portfolio_ledger(pair_outputs, effective_cfg)
     raw_agg = _aggregate_portfolio_ledger(raw_pair_outputs, raw_cfg)
     ai_s = agg["summary"]
@@ -3813,6 +3851,7 @@ async def run_blind_portfolio_backtest(
         "two_stage_evolution": None,
         "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
         "available_replay_symbols": list(candles_by_symbol.keys()),
+        "skipped_no_real_data": skipped_no_real_data,
         "_candles_cache": candles_by_symbol,
     }
 
@@ -3836,6 +3875,7 @@ async def train_and_verify_blind_mistakes(
     t0 = time.perf_counter()
     symbols = resolve_target_symbols(cfg)
     total_pairs = len(symbols)
+    skipped_no_real_data: list[str] = []
 
     loaded_series: list[tuple[InstrumentSpec, list[dict[str, Any]], str, int]] = []
     stage1_outputs: list[dict[str, Any]] = []
@@ -3858,6 +3898,9 @@ async def train_and_verify_blind_mistakes(
                 allow_network=allow_network,
                 window_offset_days=cfg.window_offset_days,
             )
+        if not candles:
+            skipped_no_real_data.append(sym)
+            continue
         n = len(candles)
         split_idx = max(45, min(n - 30, int(n * 0.60)))
         loaded_series.append((spec, candles, source, split_idx))
@@ -3893,6 +3936,7 @@ async def train_and_verify_blind_mistakes(
                 }
             )
 
+    _raise_if_no_real_data(loaded_series, skipped_no_real_data)
     s1_agg = _aggregate_portfolio_ledger(stage1_outputs, uncalib_base)
     _, calib_rules_db, lessons_for_brain, diag = _synthesize_learned_rules_and_lessons(
         trades_analyzed=s1_agg["trades"],
@@ -3939,27 +3983,58 @@ async def train_and_verify_blind_mistakes(
             "blocked_utc_hours": list(diag["blocked_hours"]),
         }
     )
+    # The validation prior is fitted on `[0 .. v_start)` of Stage 1 only, so every candidate (uncalibrated
+    # baseline, clean learned config, muted learned config) is judged on the same purged, never-trained-on
+    # Stage-1 tail. Stage-2 candles are never read here.
+    val_base_outs: list[dict[str, Any]] = []
     val_clean_outs: list[dict[str, Any]] = []
     val_muted_outs: list[dict[str, Any]] = []
     for spec, candles, _src, split_idx in loaded_series:
         s1_only = candles[:split_idx]
         if len(s1_only) >= 70:
             v_start = max(30, int(len(s1_only) * 0.65))
-            val_clean_outs.append(run_blind_backtest_pair(s1_only, spec, clean_v10_cfg, v_start))
-            val_muted_outs.append(run_blind_backtest_pair(s1_only, spec, cand_muted_cfg, v_start))
+            v_feat = await asyncio.to_thread(compute_causal_features_matrix, s1_only, spec, cfg)
+            v_ml = await asyncio.to_thread(
+                _train_prior_on_pre_split_bars,
+                v_feat,
+                spec,
+                cfg.model_copy(update={"ml_blind_mode": "EXPANDING_WALK_FORWARD"}),
+                v_start,
+            )
+            val_base_outs.append(run_blind_backtest_pair(s1_only, spec, uncalib_base, v_start))
+            val_clean_outs.append(run_blind_backtest_pair(s1_only, spec, clean_v10_cfg, v_start, copy.deepcopy(v_ml)))
+            val_muted_outs.append(run_blind_backtest_pair(s1_only, spec, cand_muted_cfg, v_start, copy.deepcopy(v_ml)))
+
+    def _strictly_beats(cand: dict[str, Any], ref: dict[str, Any]) -> bool:
+        return (
+            int(cand["total_trades"]) >= 2
+            and float(cand["net_profit_r"]) > float(ref["net_profit_r"]) + 1e-6
+            and float(cand["profit_factor"]) >= float(ref["profit_factor"]) + 0.05
+            and float(cand["expectancy_r"]) >= float(ref["expectancy_r"])
+        )
 
     use_strict_mutes = False
-    if val_clean_outs and val_muted_outs:
+    learning_adopted = False
+    validation_report: dict[str, Any] = {"evaluated": False}
+    if val_base_outs and val_clean_outs and val_muted_outs:
+        vb_s = _aggregate_portfolio_ledger(val_base_outs, uncalib_base)["summary"]
         vc_s = _aggregate_portfolio_ledger(val_clean_outs, clean_v10_cfg)["summary"]
         vm_s = _aggregate_portfolio_ledger(val_muted_outs, cand_muted_cfg)["summary"]
-        if (
-            int(vm_s["total_trades"]) >= 2
-            and float(vm_s["net_profit_r"]) > float(vc_s["net_profit_r"]) + 1e-6
-            and float(vm_s["profit_factor"]) >= float(vc_s["profit_factor"]) + 0.05
-        ):
-            use_strict_mutes = True
+        use_strict_mutes = _strictly_beats(vm_s, vc_s)
+        best_learned = vm_s if use_strict_mutes else vc_s
+        # The learned config is only adopted when it strictly beats the uncalibrated baseline on the purged
+        # Stage-1 validation tail; otherwise Stage 2 runs the baseline unchanged (learning cannot make it worse).
+        learning_adopted = _strictly_beats(best_learned, vb_s)
+        validation_report = {
+            "evaluated": True,
+            "baseline": {k: vb_s[k] for k in ("total_trades", "net_profit_r", "profit_factor", "expectancy_r")},
+            "learned": {k: best_learned[k] for k in ("total_trades", "net_profit_r", "profit_factor", "expectancy_r")},
+        }
 
-    trained_cfg = cand_muted_cfg if use_strict_mutes else clean_v10_cfg
+    trained_cfg = (cand_muted_cfg if use_strict_mutes else clean_v10_cfg) if learning_adopted else uncalib_base
+    if not learning_adopted:
+        stage1_ml_by_sym = {}
+        calib_rules_db = []
 
     # ------------------------------------------------------------------
     # STAGE 2: 40% UNSEEN OUT-OF-SAMPLE PROOF (`t >= split_idx`)
@@ -4047,7 +4122,8 @@ async def train_and_verify_blind_mistakes(
         summary_after=after_agg["summary"],
         summary_before=before_agg["summary"],
     )
-    merged_db_rules = {r["rule_id"]: r for r in [*calib_rules_db, *calib_rules_final]}
+    # Calibration rules steer live signals, so they are only persisted when the learning passed validation.
+    merged_db_rules = {r["rule_id"]: r for r in [*calib_rules_db, *calib_rules_final]} if learning_adopted else {}
 
     from app.brain.meta_learner import brain_service
 
@@ -4103,6 +4179,13 @@ async def train_and_verify_blind_mistakes(
             "brain_version_after": brain_ver_after,
             "lessons_persisted": int(persisted_info.get("lessons_saved", len(lessons_for_brain))),
             "rules_persisted": int(persisted_info.get("rules_saved", len(merged_db_rules))),
+            "learning_adopted": learning_adopted,
+            "validation": validation_report,
+            "learning_verdict_tr": (
+                "✅ Öğrenilen ayarlar Aşama-1 doğrulama diliminde temel ayarı geçti ve uygulandı."
+                if learning_adopted
+                else "⛔ Öğrenilen ayarlar Aşama-1 doğrulama diliminde temel ayarı geçemedi; uygulanmadı, kural kaydedilmedi."
+            ),
         },
         "stage2_unseen_proof": {
             "before_summary": bs,
@@ -4158,5 +4241,6 @@ async def train_and_verify_blind_mistakes(
         "two_stage_evolution": two_stage_evolution,
         "replay": candles_by_symbol.get(primary_sym, {"symbol": primary_sym, "candles": []}),
         "available_replay_symbols": list(candles_by_symbol.keys()),
+        "skipped_no_real_data": skipped_no_real_data,
         "_candles_cache": candles_by_symbol,
     }

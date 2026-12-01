@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     # all BROKER_API flows are tracked in Paper/Sim mode (14-day untouched forward test safety).
     allow_live_broker_orders: bool = False
 
+    # OBSERVATION MODE (default ON): the fee-aware 6-month backtests (v11.5 and v12 NFI engines, 10 pairs) showed
+    # no proven edge, so signals stay visible on screen with an explicit warning but NO automatic WhatsApp /
+    # Android / lifecycle notification is sent. Env `SIGNALS_OBSERVATION_MODE=false` turns notifications back on.
+    signals_observation_mode: bool = True
+
     # Canonical default simulation / paper starting balance ($100.00 across Pro, /ozel & Sim books)
     default_sim_balance_usd: float = 100.0
 

@@ -14,6 +14,7 @@ import httpx
 
 from app.config import settings
 from app.core.volume_guard import (
+    IS_LARGE_VOLUME,
     TMP_CANDLES_HARD_CAP_BYTES,
     apply_lean_wal_pragmas_sync,
     enforce_ephemeral_candles_cap_sync,
@@ -123,8 +124,8 @@ class HistoricalCandleVault:
                 """,
                 rows,
             )
-            # Keep 120-day deep history for 15m+ Bootcamp & Walk-Forward; bound 1m/5m to 30d inside `/tmp/qe_candles.db`
-            retention_days = 30 if timeframe in ("1m", "5m") else 120
+            # 15m+ keeps 120 days (200 days on a large volume, so 6-month backtests stay on real bars); 1m/5m keep 30d
+            retention_days = 30 if timeframe in ("1m", "5m") else (200 if IS_LARGE_VOLUME else 120)
             cutoff_ts = int(last_bar_ts - retention_days * 86400)
             conn.execute(
                 "DELETE FROM vault_candles WHERE symbol = ? AND timeframe = ? AND ts < ?",
@@ -252,7 +253,8 @@ class HistoricalCandleVault:
             try:
                 cursor = start_ms
                 collected: dict[int, dict[str, Any]] = {}
-                for _ in range(16):  # Up to 16 pages * 1000 = 16,000 bars (~166d @ 15m, 180d+ @ 1h/4h)
+                pages = max(16, int((end_ms - start_ms) // (tf_ms * 1000)) + 2)
+                for _ in range(pages):  # 1000 bars per page; enough pages for the full requested span
                     r = await client.get(
                         f"{base}/api/v3/klines",
                         params={"symbol": pair, "interval": tf, "startTime": cursor, "endTime": end_ms, "limit": 1000},
@@ -333,8 +335,11 @@ class HistoricalCandleVault:
                 continue
         return [], ""
 
-    async def sync_symbol_tf(self, client: httpx.AsyncClient, symbol: str, tf: str, force: bool = False) -> int:
-        days = 30 if tf == "5m" else (60 if tf == "15m" else 90)
+    async def sync_symbol_tf(
+        self, client: httpx.AsyncClient, symbol: str, tf: str, force: bool = False, days: int | None = None
+    ) -> int:
+        if days is None:
+            days = 30 if tf == "5m" else (60 if tf == "15m" else 90)
         min_bars = 800 if tf == "5m" else 500
         if not force and not await asyncio.to_thread(self._needs_sync_sync, symbol, tf, min_bars):
             return len(await asyncio.to_thread(self.get_bars_sync, symbol, tf, 9000))
@@ -352,6 +357,11 @@ class HistoricalCandleVault:
         if bars:
             return await asyncio.to_thread(self.store_bars_sync, symbol, tf, bars, src)
         return 0
+
+    async def sync_symbol_range(self, symbol: str, tf: str, days: int) -> int:
+        """Force-fetch `days` of real history for one series (used by shifted-window backtests)."""
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            return await self.sync_symbol_tf(client, symbol, tf, force=True, days=max(1, int(days)))
 
     async def sync_portfolio(
         self,

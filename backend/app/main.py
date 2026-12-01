@@ -23,7 +23,7 @@ from app.ai.intelligence import ai_intelligence
 from app.ai.news_feed import calendar_status, get_economic_calendar, refresh_calendar
 from app.ai.news_feed import feed_status as news_feed_status
 from app.alerts.dispatcher import dispatch_signal_to_recipients, list_deliveries, list_recipients
-from app.alerts.formatter import format_whatsapp_signal
+from app.alerts.formatter import SIGNALS_EDGE_WARNING_TR, format_whatsapp_signal
 from app.brain.meta_learner import (
     background_brain_loop,
     background_storage_maintenance_loop,
@@ -461,6 +461,8 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "db_ok": db_ok,
         "volume_budget": volume_budget,
+        "signals_observation_mode": bool(settings.signals_observation_mode),
+        "signals_edge_warning_tr": SIGNALS_EDGE_WARNING_TR if settings.signals_observation_mode else None,
         "warmup_ready": bool(_WARMUP_STATE.get("ready", False)),
         "warmup_stage": str(_WARMUP_STATE.get("stage", "READY")),
         "service": "quantum-edge-backend",
@@ -1883,7 +1885,8 @@ async def get_mobile_digest(
     seen_syms: set[str] = set()
     for s in ordered_sigs:
         if (
-            s.status == "QUALIFIED"
+            not settings.signals_observation_mode  # observation mode: no Android signal push cards
+            and s.status == "QUALIFIED"
             and s.can_execute
             and s.direction in ("BUY", "SELL")
             and (s.symbol, s.direction.upper()) not in open_same_dir
@@ -2104,15 +2107,19 @@ async def api_retrain_brain_quant_v9() -> dict[str, Any]:
     1-Click Institutional Quant v9 (`De Prado Meta-Labeling + Triple-Barrier + Qlib 20-Feature + Purged 10-Bar Embargo`)
     retrainer for the `AI Eğitim & Kurumsal Beyin` workspace.
     """
+    from app.backtest.blind_engine import NoRealDataError
     from app.brain.continuous_brain import retrain_brain_quant_v9_and_verify
 
-    res = await retrain_brain_quant_v9_and_verify(
-        symbols=["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"],
-        timeframe="15m",
-        lookback_days=30,
-        allow_network=True,
-        persist_to_brain=True,
-    )
+    try:
+        res = await retrain_brain_quant_v9_and_verify(
+            symbols=["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "EURUSD", "NAS100"],
+            timeframe="15m",
+            lookback_days=30,
+            allow_network=True,
+            persist_to_brain=True,
+        )
+    except NoRealDataError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     res.pop("_candles_cache", None)
     return {
         "ok": True,

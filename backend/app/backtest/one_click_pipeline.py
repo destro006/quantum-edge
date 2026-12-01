@@ -33,6 +33,7 @@ from app.backtest.blind_engine import (
     _build_legacy_uncalibrated_cfg,
     _capture_brain_causal_snapshot,
     _synthesize_learned_rules_and_lessons,
+    NoRealDataError,
     _train_prior_on_pre_split_bars,
     compute_causal_features_matrix,
     load_historical_candles_for_backtest,
@@ -276,6 +277,8 @@ async def execute_one_click_pipeline(
                 lookback_days=bt_cfg.lookback_days,
                 allow_network=allow_network,
             )
+        if not candles:  # no real candles: never train or score this symbol on generated bars
+            continue
 
         n = len(candles)
         oos_idx = max(45, min(n - 15, int(n * 0.65))) if n >= 65 else max(28, n // 2)
@@ -310,6 +313,9 @@ async def execute_one_click_pipeline(
             "1. AI Eğitiliyor...",
             f"Eğitim verisi çıkarılıyor ({idx}/{total_pairs}): {sym} · {len(pre_tb_events)} ders",
         )
+
+    if not loaded:
+        raise NoRealDataError("Seçilen pariteler için gerçek mum verisi alınamadı; sahte veriyle test yapılmadı.")
 
     min_t_oos_cutoff = min((row[5] for row in loaded if row[5] > 0), default=0)
 

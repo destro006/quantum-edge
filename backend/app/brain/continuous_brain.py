@@ -76,6 +76,8 @@ async def retrain_brain_quant_v9_and_verify(
             lookback_days=lookback_days,
             allow_network=allow_network,
         )
+        if len(candles) < 80:  # no/too few real candles: never learn from generated bars
+            continue
         split_idx = max(55, min(len(candles) - 25, int(len(candles) * 0.60)))
         embargo_cut = max(50, split_idx - DEFAULT_EMBARGO_BARS)
         train_slice = candles[:embargo_cut]
