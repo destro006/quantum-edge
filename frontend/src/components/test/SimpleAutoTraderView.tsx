@@ -87,6 +87,21 @@ function tradeReasonTr(t: TestWorkspaceTrade): string {
   return bits.length ? bits.join(" · ") : "Motor sinyali";
 }
 
+type EngineKey = "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
+const ENGINE_LABEL: Record<EngineKey, string> = {
+  SUPERTREND_4H: "Supertrend 4s",
+  NFI_V12: "NFI v12",
+  MANUAL: "Elle açılan",
+};
+
+/** Which strategy opened a trade (Supertrend trades carry their engine id in the entry context). */
+function tradeEngine(t: TestWorkspaceTrade): EngineKey {
+  const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  if (c.engine === "SUPERTREND_4H") return "SUPERTREND_4H";
+  if (t.strategy_source === "MANUAL") return "MANUAL";
+  return "NFI_V12";
+}
+
 function fmtTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   try {
@@ -142,7 +157,7 @@ function ExitBar() {
   return (
     <div
       data-testid="auto-trader-exit-bar"
-      className="sticky top-0 z-30 flex items-center gap-2 border-b border-hairline bg-canvas/95 px-3 py-2 backdrop-blur"
+      className="sticky top-0 z-30 flex items-center gap-2 border-b border-hairline bg-canvas/95 px-3 pb-2 pt-[calc(8px+var(--qe-safe-top,0px))] backdrop-blur"
     >
       <button
         type="button"
@@ -193,6 +208,17 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   };
 
   const closed = useMemo(() => state?.closed_trades ?? [], [state]);
+  const byEngine = useMemo(() => {
+    const out: { key: EngineKey; n: number; wins: number; net: number }[] = [];
+    for (const key of ["SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
+      const ts = closed.filter((t) => tradeEngine(t) === key);
+      if (key === "MANUAL" && ts.length === 0) continue;
+      const pnls = ts.map((t) => Number(t.realized_pnl ?? 0));
+      out.push({ key, n: ts.length, wins: pnls.filter((v) => v > 0).length, net: pnls.reduce((a, b) => a + b, 0) });
+    }
+    return out;
+  }, [closed]);
+
   const stats = useMemo(() => {
     const pnls = closed.map((t) => Number(t.realized_pnl ?? 0));
     const gw = pnls.filter((v) => v > 0).reduce((a, b) => a + b, 0);
@@ -312,6 +338,31 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
           </p>
         )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
+      </section>
+
+      {/* Per-strategy results: which engine is earning and which is losing */}
+      <section data-testid="per-engine-results" className="rounded-2xl border border-hairline bg-panel p-4">
+        <h2 className="mb-2 text-sm font-semibold text-ink">Strateji bazında sonuç</h2>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {byEngine.map((e) => (
+            <div key={e.key} className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
+              <div className="text-xs font-semibold text-ink">{ENGINE_LABEL[e.key]}</div>
+              {e.n === 0 ? (
+                <div className="mt-1 text-[11px] text-muted">Henüz kapanan işlem yok</div>
+              ) : (
+                <div className="mt-1 flex items-baseline justify-between gap-2 font-mono text-[12px] tabular-nums">
+                  <span className="text-muted">
+                    {e.n} işlem · %{Math.round((100 * e.wins) / e.n)} kazanç
+                  </span>
+                  <span className={e.net > 0 ? "text-long" : e.net < 0 ? "text-short" : "text-ink"}>{usd(e.net)}</span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-muted">
+          Bir stratejiyi değerlendirmek için en az 20–30 kapanmış işlem gerekir; daha az işlemle sonuç şansa çok bağlıdır.
+        </p>
       </section>
 
       {/* 2. Results */}

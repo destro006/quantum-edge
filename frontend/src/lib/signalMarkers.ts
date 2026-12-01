@@ -76,7 +76,27 @@ export function buildSignalLayers(
 ): { markers: SeriesMarker<Time>[]; badges: SignalBadge[] } {
   const markers: SeriesMarker<Time>[] = [];
   const badges: SignalBadge[] = [];
-  for (const it of items) {
+  const times = Array.from(bars.keys()).sort((a, b) => a - b);
+  if (times.length === 0) return { markers, badges };
+  const step = times.length > 1 ? times[times.length - 1] - times[times.length - 2] : 0;
+  const first = times[0];
+  const last = times[times.length - 1];
+  // One signal per bar and direction (the latest), so finer-timeframe signals never stack on one candle
+  const latest = new Map<string, SignalItem>();
+  for (const raw of items) {
+    if (raw.time < first || raw.time >= last + Math.max(step, 1)) continue;
+    const barTime = floorToBar(times, raw.time);
+    const k = `${barTime}:${raw.direction}`;
+    const prev = latest.get(k);
+    if (!prev || raw.time >= prev.time) latest.set(k, raw);
+  }
+  for (const raw of Array.from(latest.values())) {
+    // A signal outside the loaded candles used to be snapped onto the edge bar, so older signals piled up
+    // there in one column (and stretched the price scale). Drop those; place the rest on their own bar,
+    // also when the signal came from a finer timeframe than the chart's candles.
+    if (raw.time < first || raw.time >= last + Math.max(step, 1)) continue;
+    const barTime = floorToBar(times, raw.time);
+    const it = { ...raw, time: barTime };
     const bar = bars.get(it.time);
     const m = signalMarker(it.time, it.direction, it.outcomeText, it.synthetic);
     if (bar) {
@@ -94,6 +114,18 @@ export function buildSignalLayers(
     markers.push(m);
   }
   return { markers, badges };
+}
+
+/** Start time of the bar that contains `t` (largest bar time <= t); `times` is sorted ascending. */
+function floorToBar(times: number[], t: number): number {
+  let lo = 0;
+  let hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return times[lo];
 }
 
 export function barExtremes(candles: { time: number; high: number; low: number }[]): Map<number, { high: number; low: number }> {
