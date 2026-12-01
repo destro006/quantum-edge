@@ -9,7 +9,9 @@ Fill model (same as the other tools): signal on a closed bar, entry at the next 
 intrabar resolution, gap-through stops fill at the open, round-trip cost charged once per trade in R,
 one open position per pair. Textbook parameters only.
 
-Usage:  python tools/strategy_lab.py [--cache DIR] [--tf 15m,1h,4h]
+Baskets (`--baskets`): fixed after the 2025/2026 runs, then scored on 2024 — a year never looked at.
+
+Usage:  python tools/strategy_lab.py [--cache DIR] [--tf 15m,1h,4h] [--baskets]
 """
 
 from __future__ import annotations
@@ -50,22 +52,22 @@ TF_SEC = {"15m": 900, "1h": 3600, "4h": 14400}
 
 
 # ----------------------------------------------------------------------------- data
-def fetch_binance(symbol: str, tf: str, cache: Path) -> list[dict[str, Any]]:
+def fetch_binance(symbol: str, tf: str, cache: Path, start_ms: int = START_MS, end_ms: int | None = None) -> list[dict[str, Any]]:
     import httpx
 
     day = int(time.time()) // 86400
-    key = cache / f"lab_{symbol}_{tf}_{START_MS}_{day}.json"
+    key = cache / f"lab_{symbol}_{tf}_{start_ms}_{end_ms or day}.json"
     if key.exists():
         return json.loads(key.read_text(encoding="utf-8"))
     rows: list[dict[str, Any]] = []
-    start = START_MS
-    end_ms = int(time.time() * 1000)
+    start = start_ms
+    end_ms = end_ms or int(time.time() * 1000)
     while start < end_ms:
         for attempt in range(4):
             try:
                 r = httpx.get(
                     "https://data-api.binance.vision/api/v3/klines",
-                    params={"symbol": symbol, "interval": tf, "startTime": start, "limit": 1000},
+                    params={"symbol": symbol, "interval": tf, "startTime": start, "endTime": end_ms - 1, "limit": 1000},
                     timeout=60,
                 )
                 r.raise_for_status()
@@ -310,7 +312,7 @@ def simulate(x: dict[str, np.ndarray], sig: np.ndarray, sl_atr: float, ex: Exit,
             k = k_end
         gross = banked + rem * exit_r
         cost_r = cost * entry / risk
-        trades.append({"t": int(t_arr[t]), "dir": d, "net_r": gross - cost_r})
+        trades.append({"t": int(t_arr[t]), "t_exit": int(t_arr[min(k, n - 1)]), "dir": d, "net_r": gross - cost_r})
         busy = k
     return trades
 
@@ -329,6 +331,70 @@ def score(tr: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
+# ----------------------------------------------------------------------------- baskets (fixed before the 2024 holdout)
+EXIT_BY_NAME = {e.name: e for e in EXITS}
+FAM_BY_NAME = dict(FAMILIES)
+BASKETS: dict[str, list[tuple[str, str, tuple[int, ...]]]] = {
+    # name -> [(family, exit, sides)]
+    "Sepet A (isabet)": [("Bollinger yatay", "TP1.0", (1, -1)), ("Connors RSI2", "NFI_PART", (-1,))],
+    "Sepet B (dengeli)": [
+        ("Bollinger yatay", "TP1.0", (1, -1)), ("Connors RSI2", "NFI_PART", (-1,)), ("Supertrend 10/3", "TREND", (1,)),
+    ],
+}
+
+
+def run_basket(x: dict[str, np.ndarray], parts: list[tuple[str, str, tuple[int, ...]]], cost: float, max_hold: int) -> list[dict[str, Any]]:
+    """Every component trades on its own rules; one position per pair, the earliest signal wins."""
+    cands: list[dict[str, Any]] = []
+    for fam_name, exit_name, sides in parts:
+        sig, sl_atr, _ = FAM_BY_NAME[fam_name](x)
+        sig = np.where(np.isin(sig, sides), sig, 0)
+        for tr in simulate(x, sig, sl_atr, EXIT_BY_NAME[exit_name], cost, max_hold):
+            tr["src"] = fam_name
+            cands.append(tr)
+    out: list[dict[str, Any]] = []
+    busy_until = -1
+    for tr in sorted(cands, key=lambda z: (z["t"], z["src"])):
+        if tr["t"] <= busy_until:
+            continue
+        out.append(tr)
+        busy_until = tr["t_exit"]
+    return out
+
+
+def baskets(cache: Path) -> None:
+    periods = [
+        ("2024 (HİÇ GÖRÜLMEDİ)", 1704067200000, 1735689600000),
+        ("2025 (geliştirme)", START_MS, TEST_FROM * 1000),
+        ("2026 (sınav)", TEST_FROM * 1000, None),
+    ]
+    print("\n=== Sepetler · 4h · 9 kripto parite · maliyet sonrası ===")
+    for label, s_ms, e_ms in periods:
+        for bname, parts in BASKETS.items():
+            allt: list[dict[str, Any]] = []
+            by_src: dict[str, list[dict[str, Any]]] = {}
+            pos = 0
+            days = 1.0
+            for sym, cost in PAIRS:
+                # 200-bar warm-up before the period start so indicators are ready on day one
+                bars = fetch_binance(sym, "4h", cache, start_ms=s_ms - 210 * 4 * 3600 * 1000, end_ms=e_ms)
+                x = indicators(bars)
+                tr = [z for z in run_basket(x, parts, cost, MAX_HOLD["4h"]) if z["t"] * 1000 >= s_ms]
+                days = max(days, (int(x["t"][-1]) - s_ms // 1000) / 86400.0)
+                pos += 1 if tr and sum(z["net_r"] for z in tr) > 0 else 0
+                allt.extend(tr)
+                for z in tr:
+                    by_src.setdefault(z["src"], []).append(z)
+            sc = score(allt)
+            print(
+                f"{label:22s} {bname:18s} n={sc['n']:4d} ({sc['n'] / days:.2f}/gün) win={sc['win']:5.1f}% PF={sc['pf']:4.2f} "
+                f"net={sc['net']:+7.1f}R avg={sc['avg']:+.3f}R dd={sc['dd']:5.1f}R kârlı parite {pos}/{len(PAIRS)}"
+            )
+            for src, lst in sorted(by_src.items()):
+                ss = score(lst)
+                print(f"{'':42s}· {src:16s} n={ss['n']:4d} win={ss['win']:5.1f}% PF={ss['pf']:4.2f} net={ss['net']:+6.1f}R")
+
+
 def nfi_family(bars: list[dict[str, Any]], htf: dict[str, list[dict[str, Any]]], tf: str, cost: float) -> np.ndarray:
     med = float(np.median([b["close"] for b in bars]))
     a = compute_nfi_from_candles(bars, timeframe=tf, roundtrip_cost_px=med * cost, htf_bars=htf)
@@ -339,9 +405,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=str(REPO / "tools" / ".bt_cache"))
     ap.add_argument("--tf", default="15m,1h,4h")
+    ap.add_argument("--baskets", action="store_true", help="score the fixed baskets incl. the untouched 2024 holdout")
     args = ap.parse_args()
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
+    if args.baskets:
+        baskets(cache)
+        return
 
     survivors: list[str] = []
     for tf in args.tf.split(","):

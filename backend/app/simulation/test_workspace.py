@@ -31,6 +31,7 @@ from app.market.lots import (
     usd_budget_to_lots_and_units,
 )
 from app.market.schedule import evaluate_market_schedule
+from app.quant import supertrend_4h as st4h
 from app.simulation.test_reporting import build_test_daily_report, istanbul_day_bounds
 
 
@@ -85,6 +86,9 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
+        # Entry engines of the autonomous trader: BOTH (default: Supertrend 4h + the NFI v12 path side by side),
+        # SUPERTREND_4H only, or NFI_V12 only. A pair opened by one engine is skipped by the other.
+        "autonomous_engine": "BOTH",
         "autonomous_scope": "ALL_LIVE",
         "buy_sell_ai_mode": True,
         "max_open_test_positions": 4,
@@ -101,6 +105,10 @@ class TestSimulationWorkspaceService:
         self._pair_chop_cooldown_until: dict[str, float] = {}
         self._counterfactual_watchers: dict[str, dict[str, Any]] = {}
         self._trader_activity_log: list[dict[str, Any]] = []
+        # Supertrend 4h: last closed bar checked per pair, retry time when history lagged, per-bar scan tally
+        self._st_checked_bar: dict[str, int] = {}
+        self._st_retry_at: dict[str, float] = {}
+        self._st_bar_tally: dict[int, dict[str, int]] = {}
         self._lock = asyncio.Lock()
 
     def _storage(self) -> BrainStorage:
@@ -147,6 +155,8 @@ class TestSimulationWorkspaceService:
         base["autonomous_stake_usd"] = round(_clamp_float(base.get("autonomous_stake_usd"), 1.0, 100_000.0, 20.0), 2)
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
+        eng = str(base.get("autonomous_engine") or "BOTH").upper()
+        base["autonomous_engine"] = eng if eng in ("BOTH", st4h.ENGINE_ID, "NFI_V12") else "BOTH"
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
@@ -1234,6 +1244,10 @@ class TestSimulationWorkspaceService:
             await self._finalize_closed_test_trade(pos, now_ts=now_ts)
             return True
 
+        # Supertrend 4h positions follow their own backtested plan (app/quant/supertrend_4h.py), not v9 physics
+        if str(ctx.get("exit_profile") or "") == st4h.EXIT_PROFILE:
+            return await self._advance_supertrend_position(pos, px, now_ts, spec, d, entry, qty, qty0, one_r, best_px, atr_val)
+
         # 3. Asymmetric Triple-Barrier Runner: 0% partial below +1.40R!
         # At >= +1.40R (or TP1), bank 30% partial (60% in Mean-Reversion) + lock SL -> Entry + 0.20R!
         q_reg = str(ctx.get("quant_regime") or "TREND_EXPANSION")
@@ -1311,6 +1325,192 @@ class TestSimulationWorkspaceService:
         pos["roe_pct"] = round((total_eq_pnl / margin) * 100.0, 2)
         return transitioned
 
+    async def _supertrend_entries(
+        self,
+        cfg: dict[str, Any],
+        candidate_syms: list[str],
+        open_symbols: set[str],
+        ai_open: list[dict[str, Any]],
+        max_open: int,
+        used_margin: float,
+        budget_cap: float,
+        stake_usd: float,
+        now_ts: float,
+    ) -> float:
+        """Supertrend 4h entries (returns the margin in use afterwards): each pair is checked once per newly closed 4h bar (crypto only — the
+        strategy was validated on crypto). Writes one 'why nothing opened' line per bar to the trader log."""
+        from app.market.history import load_deep_chart_history
+
+        last_closed = (int(now_ts) // st4h.BAR_SEC) * st4h.BAR_SEC - st4h.BAR_SEC
+        checked = self._st_checked_bar
+        retry_at = self._st_retry_at
+        tally = self._st_bar_tally.setdefault(last_closed, {"scanned": 0, "opened": 0, "logged": 0})
+        for old in [k for k in self._st_bar_tally if k < last_closed]:
+            self._st_bar_tally.pop(old, None)
+        for sym in candidate_syms:
+            if len(ai_open) >= max_open:
+                break
+            spec = get_instrument(sym)
+            if spec.asset_class != "CRYPTO" or sym in open_symbols:
+                continue
+            if checked.get(sym) == last_closed or retry_at.get(sym, 0.0) > now_ts:
+                continue
+            if not is_symbol_market_open(sym):
+                continue
+            try:
+                hist = await load_deep_chart_history(sym, timeframe=st4h.TIMEFRAME, range_key="3A", include_warmup_bars=0)
+            except Exception as exc:
+                logger.warning("Supertrend 4h history failed for %s: %s", sym, exc)
+                retry_at[sym] = now_ts + 60.0
+                continue
+            bars = hist.get("_all_with_warmup") or hist.get("candles") or []
+            rows = st4h.closed_bars(bars, now_ts)
+            if hist.get("effective_timeframe") not in (None, st4h.TIMEFRAME) or not rows or int(rows[-1]["time"]) < last_closed:
+                # The history source has not caught up with the bar that just closed: look again shortly
+                retry_at[sym] = now_ts + 60.0
+                continue
+            checked[sym] = last_closed
+            tally["scanned"] += 1
+            sig = st4h.evaluate_latest(rows, now_ts)
+            if sig is None:
+                continue
+            try:
+                tk = await market_feed.get_latest_tick(sym)
+            except Exception:
+                continue
+            if not tk or tk.status != "LIVE" or tk.price <= 0:
+                continue
+            d = str(sig["direction"])
+            ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
+            lv = st4h.plan_levels(ref, d, float(sig["sl_dist"]))
+            eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+            tr = await self.place_order(
+                symbol=sym,
+                direction=d,
+                timeframe=st4h.TIMEFRAME,
+                stop_loss=round(lv["stop_loss"], spec.decimals),
+                tp1=round(lv["tp1"], spec.decimals),
+                tp2=round(lv["tp2"], spec.decimals),
+                budget_usd=eff_stake,
+                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
+                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                strategy_source="AI_TRADER",
+                entry_context_override={
+                    "engine": st4h.ENGINE_ID,
+                    "exit_profile": st4h.EXIT_PROFILE,
+                    "timeframe": st4h.TIMEFRAME,
+                    "atr_val": float(sig["atr"]),
+                    "signal_bar_ts": int(sig["bar_ts"]),
+                    "reason_tr": sig["reason_tr"],
+                    "rr_ratio": st4h.TP1_R,
+                },
+            )
+            self._append_trader_log(
+                sym,
+                "OPEN",
+                f"🧭 {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {sig['reason_tr']} · stop 2×ATR, +0.7R'de yarısı kâra",
+            )
+            tally["opened"] += 1
+            ai_open.append(tr)
+            open_symbols.add(sym)
+            used_margin += float(tr.get("margin_used") or eff_stake)
+
+        pending = [
+            s_
+            for s_ in candidate_syms
+            if get_instrument(s_).asset_class == "CRYPTO" and s_ not in open_symbols and checked.get(s_) != last_closed
+        ]
+        if tally["scanned"] and not pending and not tally["logged"]:
+            tally["logged"] = 1
+            if tally["opened"] == 0:
+                self._append_trader_log(
+                    "—",
+                    "SCAN",
+                    f"🔎 Supertrend 4s: {tally['scanned']} kripto parite son kapanan 4 saatlik mumda tarandı — "
+                    "yeni dönüş sinyali yok, sonraki mum bekleniyor",
+                )
+        return used_margin
+
+    async def _advance_supertrend_position(
+        self,
+        pos: dict[str, Any],
+        px: float,
+        now_ts: float,
+        spec: Any,
+        d: str,
+        entry: float,
+        qty: float,
+        qty0: float,
+        one_r: float,
+        best_px: float,
+        atr_val: float,
+    ) -> bool:
+        """Supertrend 4h exit plan: half off at +0.7R with the stop moved to entry, the rest trailed 3 x ATR,
+        time stop after 30 bars. Stop-loss and the +8R target are handled by the shared checks before this."""
+        sym = str(pos["symbol"])
+        notional = float(pos.get("notional_size") or 0.0)
+        margin = max(0.05, float(pos.get("margin_used") or 0.05))
+        lev = max(1.0, float(pos.get("leverage") or 1.0))
+        cur_sl = float(pos["stop_loss"])
+        transitioned = False
+
+        if (not pos.get("tp1_hit")) and float(pos.get("mfe_r") or 0.0) >= st4h.TP1_R:
+            close_qty = round(qty0 * st4h.TP1_PART, 6)
+            rem_qty = max(1e-6, round(qty - close_qty, 6))
+            part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, px)
+            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), st4h.TP1_PART, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + part_fee, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + part_gross - part_fee, 2)
+            pos["quantity"] = rem_qty
+            pos["lot_size"] = rem_qty
+            pos["tp1_hit"] = True
+            pos["breakeven_armed"] = True
+            be = round(entry, spec.decimals)
+            pos["stop_loss"] = max(cur_sl, be) if d == "BUY" else min(cur_sl, be)
+            cur_sl = float(pos["stop_loss"])
+            qty = rem_qty
+            transitioned = True
+            self._append_trader_log(
+                sym,
+                "MANAGE",
+                f"✅ {sym} +{st4h.TP1_R:.1f}R: pozisyonun yarısı kâra alındı, stop girişe ({cur_sl}) çekildi",
+            )
+
+        if pos.get("tp1_hit") or float(pos.get("mfe_r") or 0.0) >= st4h.TP1_R:
+            dist = st4h.TRAIL_ATR * atr_val
+            if d == "BUY":
+                cand = round(best_px - dist, spec.decimals)
+                if cand > cur_sl + spec.pip_size and cand < px - spec.pip_size:
+                    pos["stop_loss"] = cand
+                    transitioned = True
+            else:
+                cand = round(best_px + dist, spec.decimals)
+                if cand < cur_sl - spec.pip_size and cand > px + spec.pip_size:
+                    pos["stop_loss"] = cand
+                    transitioned = True
+
+        rem_frac = min(1.0, qty / max(qty0, 1e-9))
+        if float(pos.get("hold_seconds") or 0.0) >= st4h.MAX_HOLD_BARS * st4h.BAR_SEC:
+            gross = personal_service._compute_pnl(sym, d, qty, entry, px)
+            fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + fee, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + gross - fee, 2)
+            pos["unrealized_pnl"] = 0.0
+            pos["exit_price"] = px
+            pos["roe_pct"] = round((float(pos["realized_pnl"]) / margin) * 100.0, 2)
+            pos["status"] = "CLOSED"
+            pos["close_reason"] = "TIME_STOP"
+            pos["closed_at"] = _now_iso()
+            self._append_trader_log(sym, "EXIT", f"⏱️ {sym} 5 gün doldu, kalan pozisyon {px} ile kapandı ({float(pos['realized_pnl']):+.2f}$)")
+            await self._finalize_closed_test_trade(pos, now_ts=now_ts)
+            return True
+
+        open_gross = personal_service._compute_pnl(sym, d, qty, entry, px)
+        est_rem_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+        pos["unrealized_pnl"] = round(open_gross - est_rem_fee, 2)
+        pos["roe_pct"] = round(((float(pos.get("realized_pnl") or 0.0) + float(pos["unrealized_pnl"])) / margin) * 100.0, 2)
+        return transitioned
+
     async def mark_to_market(
         self,
         price_map: dict[str, float] | None = None,
@@ -1375,6 +1575,9 @@ class TestSimulationWorkspaceService:
                 continue
             if float(pos.get("hold_seconds") or 0.0) < 120.0:
                 continue
+            pctx = pos.get("entry_context") if isinstance(pos.get("entry_context"), dict) else {}
+            if str(pctx.get("exit_profile") or "") == st4h.EXIT_PROFILE:
+                continue
             opp_sig = auto_stream.active_signals.get((sym, "SCALP")) or auto_stream.active_signals.get((sym, "INTRADAY"))
             if (
                 opp_sig
@@ -1426,6 +1629,15 @@ class TestSimulationWorkspaceService:
             return
 
         tf_cur = str(cfg.get("default_timeframe") or "5m")
+
+        engine = str(cfg.get("autonomous_engine") or "BOTH")
+        if engine in ("BOTH", st4h.ENGINE_ID):
+            # Mutates open_symbols / ai_open, so the NFI pass below skips pairs Supertrend just opened
+            used_margin = await self._supertrend_entries(
+                cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
+            )
+            if engine == st4h.ENGINE_ID:
+                return
 
         # Rolling Pair Circuit-Breaker (`3 consecutive losses` or `5-trade PF < 0.85` -> 24h chop cooldown)
         try:

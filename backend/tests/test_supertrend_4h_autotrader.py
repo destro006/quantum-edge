@@ -1,0 +1,183 @@
+"""Supertrend 4h engine of the /test autonomous trader: same signals as the research tool, the backtested
+exit plan (half off at +0.7R, stop to entry, trail, time stop) and the entry wiring."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+from app.brain.storage import BrainStorage
+from app.quant import supertrend_4h as st4h
+from app.simulation.test_workspace import TestSimulationWorkspaceService
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _walk(seed: int, n: int = 420, start_ts: int = 1_700_000_000 - 1_700_000_000 % 14400) -> list[dict[str, Any]]:
+    rng = np.random.default_rng(seed)
+    px = 100.0
+    out = []
+    for i in range(n):
+        o = px
+        px = max(1.0, px * (1.0 + rng.normal(0.0004, 0.018)))
+        hi = max(o, px) * (1.0 + abs(rng.normal(0, 0.006)))
+        lo = min(o, px) * (1.0 - abs(rng.normal(0, 0.006)))
+        out.append({"time": start_ts + i * 14400, "open": o, "high": hi, "low": lo, "close": px, "volume": 1000.0})
+    return out
+
+
+def test_signals_match_the_research_tool() -> None:
+    sys.path.insert(0, str(REPO / "tools"))
+    import strategy_lab as lab
+
+    for seed in (1, 2, 3):
+        bars = _walk(seed)
+        ours = st4h.compute_arrays(bars)["signal"]
+        ref, sl_atr, _ = lab.f_supertrend(lab.indicators(bars))
+        ref = ref.copy()
+        ref[: st4h.MIN_BARS] = 0
+        assert sl_atr == st4h.SL_ATR
+        assert np.array_equal(ours, ref)
+        assert np.count_nonzero(ours) > 0
+
+
+def _bars_ending_on_signal() -> tuple[list[dict[str, Any]], int]:
+    for seed in range(1, 60):
+        bars = _walk(seed)
+        sig = st4h.compute_arrays(bars)["signal"]
+        idx = np.nonzero(sig)[0]
+        if len(idx):
+            i = int(idx[-1])
+            return bars[: i + 1], int(sig[i])
+    raise AssertionError("no signal in synthetic data")
+
+
+def test_latest_signal_is_fresh_only_and_ignores_the_forming_bar() -> None:
+    bars, d = _bars_ending_on_signal()
+    close_ts = int(bars[-1]["time"]) + st4h.BAR_SEC
+    sig = st4h.evaluate_latest(bars, close_ts + 120)
+    assert sig is not None and sig["direction"] == ("BUY" if d == 1 else "SELL")
+    assert sig["sl_dist"] == pytest.approx(st4h.SL_ATR * sig["atr"])
+    # Too late: the next bar is more than an hour old
+    assert st4h.evaluate_latest(bars, close_ts + st4h.MAX_ENTRY_DELAY_SEC + 60) is None
+    # Before the signal bar closes it is still forming and must not count
+    assert st4h.evaluate_latest(bars, close_ts - 60) is None
+
+
+def _service(tmp_path: Path) -> TestSimulationWorkspaceService:
+    svc = TestSimulationWorkspaceService(storage=BrainStorage(db_path=str(tmp_path / "b.db"), database_url=""))
+    svc.closed: list[dict[str, Any]] = []  # type: ignore[attr-defined]
+
+    async def _capture(pos: dict[str, Any], now_ts: float | None = None) -> dict[str, Any]:
+        svc.closed.append(dict(pos))  # type: ignore[attr-defined]
+        return pos
+
+    svc._finalize_closed_test_trade = _capture  # type: ignore[method-assign]
+    return svc
+
+
+def _position(opened_ago_s: float = 60.0) -> dict[str, Any]:
+    entry, atr = 100_000.0, 1_000.0
+    lv = st4h.plan_levels(entry, "BUY", st4h.SL_ATR * atr)
+    return {
+        "id": "t1", "symbol": "BTC/USDT", "direction": "BUY", "entry_price": entry,
+        "quantity": 0.001, "initial_quantity": 0.001, "lot_size": 0.001,
+        "stop_loss": lv["stop_loss"], "initial_stop_loss": lv["stop_loss"], "tp1": lv["tp1"], "tp2": lv["tp2"],
+        "leverage": 3, "notional_size": 100.0, "margin_used": 33.3,
+        "opened_at": (datetime.now(timezone.utc) - timedelta(seconds=opened_ago_s)).isoformat(),
+        "entry_context": {"exit_profile": st4h.EXIT_PROFILE, "atr_val": atr},
+        "status": "OPEN", "realized_pnl": 0.0, "fee_usd": 0.0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_half_off_at_07r_then_stop_at_entry_makes_a_winner(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    pos = _position()
+    import time
+
+    now = time.time()
+    await svc._advance_test_position_mtm(pos, 101_500.0, now)  # +0.75R
+    assert pos["tp1_hit"] is True
+    assert pos["quantity"] == pytest.approx(0.0005)
+    assert pos["stop_loss"] == pytest.approx(100_000.0)
+    assert float(pos["realized_pnl"]) > 0
+
+    await svc._advance_test_position_mtm(pos, 99_990.0, now + 5)  # back through entry
+    assert svc.closed and svc.closed[-1]["close_reason"] == "TRAILING_STOP"  # type: ignore[attr-defined]
+    assert float(svc.closed[-1]["realized_pnl"]) > 0  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_runner_is_trailed_three_atr_from_the_best_price(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    pos = _position()
+    import time
+
+    now = time.time()
+    await svc._advance_test_position_mtm(pos, 101_500.0, now)
+    await svc._advance_test_position_mtm(pos, 106_000.0, now + 1)  # best price moves the trail
+    assert pos["stop_loss"] == pytest.approx(106_000.0 - st4h.TRAIL_ATR * 1_000.0)
+    await svc._advance_test_position_mtm(pos, 104_000.0, now + 2)  # pullback never lowers it
+    assert pos["stop_loss"] == pytest.approx(103_000.0)
+
+
+@pytest.mark.asyncio
+async def test_time_stop_after_thirty_bars(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    pos = _position(opened_ago_s=st4h.MAX_HOLD_BARS * st4h.BAR_SEC + 60)
+    import time
+
+    await svc._advance_test_position_mtm(pos, 100_200.0, time.time())
+    assert svc.closed and svc.closed[-1]["close_reason"] == "TIME_STOP"  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_entry_loop_opens_with_the_backtested_levels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bars, d = _bars_ending_on_signal()
+    now = float(int(bars[-1]["time"]) + st4h.BAR_SEC + 300)
+    svc = _service(tmp_path)
+    placed: list[dict[str, Any]] = []
+
+    async def fake_history(symbol: str, timeframe: str = "4h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        assert timeframe == "4h"
+        return {"effective_timeframe": "4h", "candles": bars, "_all_with_warmup": bars}
+
+    async def fake_tick(symbol: str) -> Any:
+        return SimpleNamespace(status="LIVE", price=100.0, bid=99.99, ask=100.01, market_open=True)
+
+    async def fake_place(**kw: Any) -> dict[str, Any]:
+        placed.append(kw)
+        return {"margin_used": 10.0, **kw}
+
+    import app.market.history as hist
+    import app.simulation.test_workspace as tw
+
+    monkeypatch.setattr(hist, "load_deep_chart_history", fake_history)
+    monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
+    monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
+    monkeypatch.setattr(svc, "place_order", fake_place)
+
+    cfg = svc._normalize_config({})
+    assert cfg["autonomous_engine"] == "BOTH"  # Supertrend 4h and NFI v12 run side by side by default
+    await svc._supertrend_entries(cfg, ["BTC/USDT", "XAUUSD"], set(), [], 3, 0.0, 100.0, 20.0, now)
+
+    assert len(placed) == 1  # crypto only: XAUUSD is skipped
+    kw = placed[0]
+    sl_dist = st4h.SL_ATR * float(kw["entry_context_override"]["atr_val"])
+    ref = 100.01 if d == 1 else 99.99
+    sign = 1 if d == 1 else -1
+    assert kw["direction"] == ("BUY" if d == 1 else "SELL")
+    assert kw["stop_loss"] == pytest.approx(ref - sign * sl_dist, rel=1e-3)
+    assert kw["tp1"] == pytest.approx(ref + sign * st4h.TP1_R * sl_dist, rel=1e-3)
+    assert kw["entry_context_override"]["exit_profile"] == st4h.EXIT_PROFILE
+
+    # Same closed bar again: no duplicate order
+    await svc._supertrend_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, now + 30)
+    assert len(placed) == 1

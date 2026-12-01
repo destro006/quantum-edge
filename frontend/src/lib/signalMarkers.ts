@@ -1,4 +1,5 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
+import type { SignalBadge } from "@/components/SignalBadgePrimitive";
 import type { ImmutableSignalRecord } from "@/lib/chartDeepApi";
 
 /**
@@ -45,6 +46,58 @@ export function buildSignalMarkers(signals: ImmutableSignalRecord[]): SeriesMark
     else if (s.outcome === "SL_HIT") suffix = " ❌";
     return signalMarker(s.bar_ts, s.direction, `${suffix}${s.synthetic ? " 🧪" : ""}`, Boolean(s.synthetic));
   });
+}
+
+/** One BUY / SELL signal as both layers: the native arrow and a filled badge carrying the text. */
+export interface SignalItem {
+  time: number;
+  direction: string;
+  outcomeText: string;
+  synthetic?: boolean;
+}
+
+export function immutableSignalItems(signals: ImmutableSignalRecord[]): SignalItem[] {
+  return signals.map((s) => {
+    let suffix = " ⏳";
+    if (s.outcome === "TP_HIT") suffix = s.realized_r > 0 ? ` ✅ +${s.realized_r.toFixed(1)}R` : " ✅";
+    else if (s.outcome === "SL_HIT") suffix = " ❌";
+    return { time: s.bar_ts, direction: s.direction, outcomeText: `${suffix}${s.synthetic ? " 🧪" : ""}`, synthetic: Boolean(s.synthetic) };
+  });
+}
+
+/**
+ * Arrows go to the native marker layer (glued to the bar); the "▲ BUY ✅" text goes into a solid badge under
+ * the bar's low / over its high. A signal whose bar is not on the chart keeps its text on the arrow instead.
+ */
+export function buildSignalLayers(
+  items: SignalItem[],
+  bars: Map<number, { high: number; low: number }>,
+): { markers: SeriesMarker<Time>[]; badges: SignalBadge[] } {
+  const markers: SeriesMarker<Time>[] = [];
+  const badges: SignalBadge[] = [];
+  for (const it of items) {
+    const bar = bars.get(it.time);
+    const m = signalMarker(it.time, it.direction, it.outcomeText, it.synthetic);
+    if (bar) {
+      const isBuy = it.direction === "BUY";
+      badges.push({
+        time: it.time,
+        price: isBuy ? bar.low : bar.high,
+        direction: isBuy ? "BUY" : "SELL",
+        text: String(m.text ?? ""),
+        fill: signalMarkerColor(it.direction, it.synthetic),
+      });
+      m.text = "";
+    }
+    markers.push(m);
+  }
+  return { markers, badges };
+}
+
+export function barExtremes(candles: { time: number; high: number; low: number }[]): Map<number, { high: number; low: number }> {
+  const out = new Map<number, { high: number; low: number }>();
+  for (const c of candles) out.set(Number(c.time), { high: c.high, low: c.low });
+  return out;
 }
 
 export function sortMarkers(markers: SeriesMarker<Time>[]): SeriesMarker<Time>[] {

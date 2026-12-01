@@ -29,7 +29,8 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { buildSignalMarkers, findSignalNear, signalMarker, sortMarkers } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, type SignalItem } from "@/lib/signalMarkers";
+import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
   buildInstantClickedAiLevels,
@@ -147,6 +148,7 @@ export const PersonalChart = memo(function PersonalChart({
   const rsiLoRef = useRef<ISeriesApi<"Line"> | null>(null);
   const customLinesRef = useRef<Map<string, ISeriesApi<"Line">>>(new Map());
   const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
+  const badgePrimitiveRef = useRef<SignalBadgePrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const clickedLinesRef = useRef<IPriceLine[]>([]);
 
@@ -355,6 +357,9 @@ export const PersonalChart = memo(function PersonalChart({
 
     const zp = new ZonePrimitive();
     cs.attachPrimitive(zp);
+    const badges = new SignalBadgePrimitive();
+    cs.attachPrimitive(badges);
+    badgePrimitiveRef.current = badges;
 
     const stUp = chart.addLineSeries({ color: "#00C896", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     const stDown = chart.addLineSeries({ color: "#F2495C", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
@@ -542,13 +547,19 @@ export const PersonalChart = memo(function PersonalChart({
 
     // 100% Honest Non-Repainting Historical BUY/SELL Markers (`TP_HIT` = ✅, `SL_HIT` = ❌ kept permanently!)
     const markers: SeriesMarker<Time>[] = [];
+    let signalItems: SignalItem[] = [];
     if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
-      markers.push(...buildSignalMarkers(immutablePack.signals));
+      signalItems = immutableSignalItems(immutablePack.signals);
     } else if (showImmutableSignals && (config.show_buy_sell_signals ?? config.show_past_markers)) {
-      for (const m of data.markers) {
-        markers.push(signalMarker(m.trigger_time, m.direction, m.status === "SL_HIT" ? " ❌ (SL)" : " ✅"));
-      }
+      signalItems = data.markers.map((m) => ({
+        time: m.trigger_time,
+        direction: m.direction,
+        outcomeText: m.status === "SL_HIT" ? " ❌ (SL)" : " ✅",
+      }));
     }
+    const layers = buildSignalLayers(signalItems, barExtremes(sourceCandles));
+    markers.push(...layers.markers);
+    badgePrimitiveRef.current?.setBadges(layers.badges);
 
     for (const tm of extraTestMarkers) {
       markers.push({

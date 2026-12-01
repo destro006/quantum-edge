@@ -38,6 +38,8 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 from typing import Any, Iterable
 import uuid
 
@@ -606,6 +608,15 @@ def _large_volume_rescue_needed(data_dir: Path, brain_db: Path) -> bool:
     return _family_bytes(brain_db) > DATA_DIR_HARD_CAP_BYTES
 
 
+# A rescue copies, unlinks and replaces the DB file. Two at once on the same file (e.g. several modules
+# reacting to the same error from worker threads) left every other connection with "disk I/O error".
+# Rescues are serialized process-wide, and a repeat request for the same files within a few seconds
+# reuses the rescue that just finished.
+_RESCUE_LOCK = threading.Lock()
+_RECENT_RESCUES: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+RESCUE_REUSE_WINDOW_SEC = 10.0
+
+
 def rescue_data_volume_via_tmp(
     data_dir: str | Path | None = None,
     *,
@@ -615,8 +626,37 @@ def rescue_data_volume_via_tmp(
 ) -> dict[str, Any]:
     """
     Executes full OS-level `/tmp/rescue_brain/` compaction & recovery BEFORE FastAPI opens SQLite
-    (or on-demand if any route encounters `sqlite3.OperationalError`).
+    (or on-demand if any route encounters `sqlite3.OperationalError`). Serialized; see `_RESCUE_LOCK`.
     """
+    from app.config import settings
+
+    eff_data_dir = Path(data_dir) if data_dir is not None else settings.resolved_data_dir
+    key = (
+        str(eff_data_dir),
+        str(Path(brain_db_path) if brain_db_path is not None else eff_data_dir / "quantum_brain.db"),
+        str(Path(edge_db_path) if edge_db_path is not None else Path(settings.database_path)),
+    )
+    with _RESCUE_LOCK:
+        recent = _RECENT_RESCUES.get(key)
+        if recent is not None and time.monotonic() - recent[0] < RESCUE_REUSE_WINDOW_SEC:
+            return dict(recent[1])
+        report = _rescue_data_volume_via_tmp_locked(
+            data_dir,
+            brain_db_path=brain_db_path,
+            edge_db_path=edge_db_path,
+            apply_runtime_overrides=apply_runtime_overrides,
+        )
+        _RECENT_RESCUES[key] = (time.monotonic(), dict(report))
+        return report
+
+
+def _rescue_data_volume_via_tmp_locked(
+    data_dir: str | Path | None = None,
+    *,
+    brain_db_path: str | Path | None = None,
+    edge_db_path: str | Path | None = None,
+    apply_runtime_overrides: bool = True,
+) -> dict[str, Any]:
     global _LAST_RESCUE_REPORT
     from app.config import set_runtime_brain_db_override, settings
 

@@ -23,7 +23,8 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { buildSignalMarkers, findSignalNear, sortMarkers } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers } from "@/lib/signalMarkers";
+import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
@@ -127,6 +128,7 @@ export function ChartWorkspace() {
   const ema200Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
   const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
+  const badgePrimitiveRef = useRef<SignalBadgePrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastSymbolTfRef = useRef<string>("");
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
@@ -231,6 +233,9 @@ export function ChartWorkspace() {
 
     const zonePrimitive = new ZonePrimitive();
     candleSeries.attachPrimitive(zonePrimitive);
+    const badgePrimitive = new SignalBadgePrimitive();
+    candleSeries.attachPrimitive(badgePrimitive);
+    badgePrimitiveRef.current = badgePrimitive;
 
     const ema20 = chart.addLineSeries({ color: "#38BDF8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
     const ema50 = chart.addLineSeries({ color: "#D4A84B", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
@@ -387,7 +392,11 @@ export function ChartWorkspace() {
           }))
       : [];
     if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
-      markers.push(...buildSignalMarkers(immutableSignals.signals));
+      const layers = buildSignalLayers(immutableSignalItems(immutableSignals.signals), barExtremes(srcCandles));
+      markers.push(...layers.markers);
+      badgePrimitiveRef.current?.setBadges(layers.badges);
+    } else {
+      badgePrimitiveRef.current?.setBadges([]);
     }
     cs.setMarkers(sortMarkers(markers));
 

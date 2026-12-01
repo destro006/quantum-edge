@@ -247,6 +247,8 @@ async def test_closed_loop_ai_training_from_test_trades(tmp_path: Path, monkeypa
         await test_workspace_service.update_config(
             {
                 "autonomous_enabled": True,
+                # This section covers the legacy NFI entry path; Supertrend 4h has its own suite
+                "autonomous_engine": "NFI_V12",
                 "autonomous_mode_preset": "ACTIVE",
                 "autonomous_stake_usd": 20.0,
                 "autonomous_scope": "ALL_LIVE",

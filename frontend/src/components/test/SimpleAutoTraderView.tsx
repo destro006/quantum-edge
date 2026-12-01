@@ -21,6 +21,23 @@ const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; l
   { id: "BALANCED", label: "Dengeli" },
   { id: "ACTIVE", label: "Aktif" },
 ];
+type EngineId = NonNullable<TestWorkspaceConfig["autonomous_engine"]>;
+const ENGINES: { key: "st" | "nfi"; label: string }[] = [
+  { key: "st", label: "Supertrend 4s" },
+  { key: "nfi", label: "NFI v12" },
+];
+
+/** Both engines can run together; at least one stays on. */
+function toggleEngine(cur: EngineId, key: "st" | "nfi"): EngineId {
+  let st = cur === "BOTH" || cur === "SUPERTREND_4H";
+  let nfi = cur === "BOTH" || cur === "NFI_V12";
+  if (key === "st") st = !st;
+  else nfi = !nfi;
+  if (st && nfi) return "BOTH";
+  if (st) return "SUPERTREND_4H";
+  if (nfi) return "NFI_V12";
+  return cur;
+}
 const SCOPES: { id: TestWorkspaceConfig["autonomous_scope"]; label: string }[] = [
   { id: "ALL_LIVE", label: "Tüm pariteler" },
   { id: "FOCUS_PAIRS", label: "Odak pariteler" },
@@ -52,6 +69,7 @@ function tradeR(t: TestWorkspaceTrade): number | null {
 
 function tradeReasonTr(t: TestWorkspaceTrade): string {
   const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  if (typeof c.reason_tr === "string" && c.reason_tr) return c.reason_tr;
   const bits: string[] = [];
   const regime = String(c.regime ?? "");
   const regimeTr: Record<string, string> = {
@@ -201,6 +219,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
 
   const { config: cfg, summary: sm } = state;
   const running = cfg.autonomous_enabled;
+  const engine: EngineId = cfg.autonomous_engine ?? "BOTH";
+  const stOn = engine === "BOTH" || engine === "SUPERTREND_4H";
+  const nfiOn = engine === "BOTH" || engine === "NFI_V12";
   const net = sm.equity_usd - sm.starting_balance_usd;
   const tel = state.ai_training_telemetry;
   const daily = state.daily_report;
@@ -235,18 +256,41 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
             <span className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-long" : "bg-muted"}`} />
             {running ? "Çalışıyor" : "Durduruldu"}
           </span>
-          <span className="text-muted">Mod:</span>
-          {MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              disabled={busy}
-              onClick={() => void patch({ autonomous_mode_preset: m.id })}
-              className={`rounded-lg px-2.5 py-1 ${cfg.autonomous_mode_preset === m.id ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
-            >
-              {m.label}
-            </button>
-          ))}
+          <span className="text-muted">Stratejiler:</span>
+          {ENGINES.map((e) => {
+            const on = e.key === "st" ? stOn : nfiOn;
+            return (
+              <button
+                key={e.key}
+                type="button"
+                data-testid={`engine-${e.key}`}
+                aria-pressed={on}
+                disabled={busy || (on && !(stOn && nfiOn))}
+                onClick={() => void patch({ autonomous_engine: toggleEngine(engine, e.key) })}
+                className={`rounded-lg px-2.5 py-1 ${on ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
+                title={on && !(stOn && nfiOn) ? "En az bir strateji açık kalmalı" : undefined}
+              >
+                {on ? "✓ " : ""}
+                {e.label}
+              </button>
+            );
+          })}
+          {nfiOn && (
+            <>
+              <span className="ml-2 text-muted">Mod:</span>
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void patch({ autonomous_mode_preset: m.id })}
+                  className={`rounded-lg px-2.5 py-1 ${cfg.autonomous_mode_preset === m.id ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </>
+          )}
           <span className="ml-2 text-muted">Kapsam:</span>
           {SCOPES.map((s) => (
             <button
@@ -260,6 +304,13 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
             </button>
           ))}
         </div>
+        {stOn && (
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            Supertrend 4s: kripto pariteler, 4 saatlik mum kapanışında karar verir. Trend dönüşünde AL/SAT açar; stop 2×ATR, +0.7R&apos;de
+            pozisyonun yarısı kâra alınır ve stop girişe çekilir. 2024–2026 testinde kazanma oranı %60–67 — canlıda
+            sonuçları burada izleyin. Günde ortalama 1–2 işlem beklenir.
+          </p>
+        )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
       </section>
 
