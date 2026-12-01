@@ -25,7 +25,7 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
@@ -145,7 +145,8 @@ export function ChartWorkspace() {
   const tickRafRef = useRef<number | null>(null);
 
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
-  const [showPastSignals, setShowPastSignals] = useState<boolean>(true);
+  // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
+  const [showPastSignals, setShowPastSignals] = useShowNfiSignals();
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutableSignals, setImmutableSignals] = useState<SignalsHistoryResponse | null>(null);
@@ -869,7 +870,7 @@ export function ChartWorkspace() {
 
           <button
             type="button"
-            onClick={() => setShowPastSignals((v) => !v)}
+            onClick={() => setShowPastSignals(!showPastSignals)}
             className={`hidden sm:inline-flex px-2 py-0.5 rounded text-[10.5px] border items-center gap-1 ${
               showPastSignals
                 ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
@@ -877,7 +878,7 @@ export function ChartWorkspace() {
             }`}
           >
             {showPastSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>{immutableSignals ? `${immutableSignals.scorecard.total} sinyal · ${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%${immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "Sinyaller"}</span>
+            <span>{immutableSignals ? `NFI ${immutableSignals.scorecard.total} sinyal · ${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%${immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "NFI Sinyalleri"}</span>
           </button>
 
           <button

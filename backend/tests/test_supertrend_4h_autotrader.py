@@ -165,7 +165,7 @@ async def test_entry_loop_opens_with_the_backtested_levels(tmp_path: Path, monke
     monkeypatch.setattr(svc, "place_order", fake_place)
 
     cfg = svc._normalize_config({})
-    assert cfg["autonomous_engine"] == "BOTH"  # Supertrend 4h and NFI v12 run side by side by default
+    assert cfg["autonomous_engine"] == st4h.ENGINE_ID  # the only engine profitable in every year tested
     await svc._supertrend_entries(cfg, ["BTC/USDT", "XAUUSD"], set(), [], 3, 0.0, 100.0, 20.0, now)
 
     assert len(placed) == 1  # crypto only: XAUUSD is skipped

@@ -86,9 +86,9 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        # Entry engines of the autonomous trader: BOTH (default: Supertrend 4h + the NFI v12 path side by side),
-        # SUPERTREND_4H only, or NFI_V12 only. A pair opened by one engine is skipped by the other.
-        "autonomous_engine": "BOTH",
+        # Entry engines of the autonomous trader: SUPERTREND_4H (default: the only engine profitable in every
+        # year tested), BOTH (with the NFI v12 path side by side) or NFI_V12 only.
+        "autonomous_engine": st4h.ENGINE_ID,
         "autonomous_scope": "ALL_LIVE",
         "buy_sell_ai_mode": True,
         "max_open_test_positions": 4,
@@ -155,8 +155,8 @@ class TestSimulationWorkspaceService:
         base["autonomous_stake_usd"] = round(_clamp_float(base.get("autonomous_stake_usd"), 1.0, 100_000.0, 20.0), 2)
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
-        eng = str(base.get("autonomous_engine") or "BOTH").upper()
-        base["autonomous_engine"] = eng if eng in ("BOTH", st4h.ENGINE_ID, "NFI_V12") else "BOTH"
+        eng = str(base.get("autonomous_engine") or st4h.ENGINE_ID).upper()
+        base["autonomous_engine"] = eng if eng in ("BOTH", st4h.ENGINE_ID, "NFI_V12") else st4h.ENGINE_ID
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))

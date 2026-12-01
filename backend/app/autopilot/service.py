@@ -937,6 +937,19 @@ class AIAutopilotController:
         if self._cooldown_until_ts.get(scope, 0.0) > now or cfg.pause_new_entries:
             return {"executed": 0, "status": "PAUSED_ENTRIES"}
 
+        # The autopilot's entries come from the NFI pipeline. On the test account one setting decides which
+        # engines may open trades: with the test trader on Supertrend 4h only, the autopilot opens nothing new
+        # there (its open positions are still managed above).
+        if scope == "TEST":
+            try:
+                from app.simulation.test_workspace import test_workspace_service
+
+                t_cfg = await test_workspace_service.get_config()
+                if str(t_cfg.get("autonomous_engine") or "") == "SUPERTREND_4H":
+                    return {"executed": 0, "status": "NFI_ENGINE_OFF"}
+            except Exception:
+                pass
+
         from app.quant.alpha_v10 import get_correlation_cluster
 
         open_positions = telemetry["open_positions"]

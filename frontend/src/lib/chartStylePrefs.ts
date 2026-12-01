@@ -70,6 +70,46 @@ export function useShowSupertrend(): [boolean, (v: boolean) => void] {
   return [v, set];
 }
 
+const NFI_KEY = "qe:show-nfi-signals";
+const nfiListeners = new Set<() => void>();
+let nfiCurrent: boolean | null = null;
+
+function nfiSnapshot(): boolean {
+  if (nfiCurrent === null) {
+    try {
+      nfiCurrent = typeof window === "undefined" ? false : window.localStorage.getItem(NFI_KEY) === "1";
+    } catch {
+      nfiCurrent = false;
+    }
+  }
+  return nfiCurrent;
+}
+
+/**
+ * NFI past signals on the charts. Off by default: across 9 crypto pairs (15m/30m/1h, 2025-2026) they were not
+ * profitable in most cells, while Supertrend 4h was in every year tested. One tap turns them on (remembered).
+ */
+export function useShowNfiSignals(): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      nfiListeners.add(cb);
+      return () => nfiListeners.delete(cb);
+    },
+    nfiSnapshot,
+    () => false,
+  );
+  const set = (next: boolean) => {
+    nfiCurrent = next;
+    try {
+      window.localStorage.setItem(NFI_KEY, next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    nfiListeners.forEach((l) => l());
+  };
+  return [v, set];
+}
+
 export function useCandleStyle(): [CandleStyle, (s: CandleStyle) => void] {
   const style = useSyncExternalStore(
     (cb) => {

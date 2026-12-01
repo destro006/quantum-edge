@@ -31,7 +31,7 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
@@ -173,7 +173,8 @@ export const PersonalChart = memo(function PersonalChart({
 
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
-  const [showImmutableSignals, setShowImmutableSignals] = useState<boolean>(true);
+  // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
+  const [showImmutableSignals, setShowImmutableSignals] = useShowNfiSignals();
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);
@@ -1129,7 +1130,7 @@ export const PersonalChart = memo(function PersonalChart({
           <button
             type="button"
             data-testid="toggle-immutable-signals-btn"
-            onClick={() => setShowImmutableSignals((v) => !v)}
+            onClick={() => setShowImmutableSignals(!showImmutableSignals)}
             className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
               showImmutableSignals
                 ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
@@ -1137,7 +1138,7 @@ export const PersonalChart = memo(function PersonalChart({
             }`}
           >
             {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>Geçmiş Sinyaller: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
+            <span>NFI Sinyalleri: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
           </button>
 
           <button
