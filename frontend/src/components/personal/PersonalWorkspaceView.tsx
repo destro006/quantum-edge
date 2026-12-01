@@ -23,6 +23,7 @@ import {
   type TestOrderDraftHandoff,
 } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
+import { effectiveViewPrefs, usePersonalViewPrefs } from "@/lib/personalViewPrefs";
 import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import {
@@ -100,7 +101,9 @@ function setPersonalSignalsLru(key: string, val: PersonalSignalsResponse): void 
 }
 
 export function PersonalWorkspaceView() {
-  const { isFoldableUnfolded } = useFoldableCockpit();
+  const { isFoldableUnfolded, isLandscapePhone } = useFoldableCockpit();
+  const { prefs: viewPrefs } = usePersonalViewPrefs();
+  const view = effectiveViewPrefs(viewPrefs, isLandscapePhone);
   const [sizeMode] = useSizeDisplayMode();
   const isLotMode = sizeMode === "LOT";
 
@@ -882,12 +885,15 @@ export function PersonalWorkspaceView() {
         onToggleMobileAction={() => setMobileActionOpen(true)}
         foldableSplitOpen={foldableSplitOpen}
         onToggleFoldableSplit={() => setFoldableSplitOpen((v) => !v)}
+        showSubBar={view.subBar}
+        showSubBarTimeframes={!view.chartToolbar}
+        landscapePhone={isLandscapePhone}
       />
 
       {/* Modular Trading Cockpit (63%/37% 2-Pane Split on Foldable Magic V2; 3-Zone on Desktop; Chart-First on Phone) */}
       <main className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
         {/* Zone 1: Left Mini Watchlist & Signal Rail (Desktop lg+ when not in Foldable 2-Pane) */}
-        {!isFoldableUnfolded && (
+        {!isFoldableUnfolded && (view.watchlist || mobileWatchlistOpen) && (
           <PersonalWatchlistRail
             instruments={state?.instruments ?? []}
             allPairs={state?.all_pairs ?? []}
@@ -925,6 +931,7 @@ export function PersonalWorkspaceView() {
             mt5MarginLeverage={mt5MarginLeverage}
             ordering={ordering}
             workspaceScope="PERSONAL"
+            view={view}
             liveBrokerConnected={personalLiveConnected}
             activeTimeframe={timeframe}
             onSelectTimeframe={(nextTf) => {
@@ -987,7 +994,7 @@ export function PersonalWorkspaceView() {
               });
             }}
           />
-          {!isFoldableUnfolded && (
+          {!isFoldableUnfolded && view.bottomDock && (
             <PersonalBottomDock
               openTrades={liveOpenTrades}
               markers={signalData?.markers ?? []}
@@ -1044,7 +1051,7 @@ export function PersonalWorkspaceView() {
               onOpenBuySellModal={() => setBuySellModalOpen(true)}
             />
           ) : null
-        ) : (
+        ) : view.actionDock || mobileActionOpen ? (
           <PersonalActionDock
             symbol={selectedSymbol}
             signalData={signalData}
@@ -1081,14 +1088,14 @@ export function PersonalWorkspaceView() {
             onQuickOrder={(dir, opts) => handleQuickOrder(dir, opts)}
             onUpdateConfig={(patch) => void handleUpdateConfig(patch)}
           />
-        )}
+        ) : null}
       </main>
 
       {/* Sticky 4-Action Mobile Thumb Bar (< lg when not in Foldable 2-Pane Split) */}
       {showMobileThumbBar && (
         <div
           data-testid="personal-mobile-thumb-bar"
-          className="lg:hidden shrink-0 bg-[#0B0F17] border-t border-[#1E2636] px-2 pt-1.5 pb-[calc(6px+var(--qe-safe-bottom))] grid grid-cols-4 gap-1.5 z-30"
+          className="lg:hidden shrink-0 bg-[#0B0F17] border-t border-[#1E2636] px-2 pt-1.5 pb-[calc(6px+var(--qe-safe-bottom))] [@media(max-height:520px)]:pt-1 [@media(max-height:520px)]:pb-[calc(3px+var(--qe-safe-bottom))] grid grid-cols-4 gap-1.5 z-30 [&>button]:[@media(max-height:520px)]:h-8"
         >
           <button
             type="button"

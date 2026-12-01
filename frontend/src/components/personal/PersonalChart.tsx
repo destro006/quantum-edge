@@ -111,7 +111,10 @@ export const PersonalChart = memo(function PersonalChart({
   onExecuteSide,
   onQuickChartOrder,
   onFlashToast,
+  view,
 }: {
+  /** Which chart strips are shown (Personal "Görünüm" menu); undefined = everything */
+  view?: { chartToolbar: boolean; signalStats: boolean; commentary: boolean; lotBar: boolean };
   data: PersonalSignalsResponse | null;
   config: PersonalConfig;
   liveTick?: { price: number; bid: number; ask: number; timestamp: number } | null;
@@ -1043,11 +1046,13 @@ export const PersonalChart = memo(function PersonalChart({
       {/* =================================================================== */}
       {/* DEEP HISTORY (`1G · 1H · 1A · 3A`) + IMMUTABLE HONESTY SCORECARD BAR */}
       {/* =================================================================== */}
+      {(view?.chartToolbar ?? true) || (view?.signalStats ?? true) ? (
       <div
         data-chart-ui="true"
         data-testid="personal-chart-history-bar"
         className="px-2.5 py-1 bg-[#0A0E15] border-b border-[#1E2636] flex flex-wrap items-center justify-between gap-1.5 text-[11px] shrink-0"
       >
+        {(view?.chartToolbar ?? true) && (
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           {/* Always-Visible Candle Timeframe Selector Strip (`1dk .. 1gün`) */}
           <div
@@ -1135,8 +1140,10 @@ export const PersonalChart = memo(function PersonalChart({
 
           {historyLoading && <RefreshCw className="w-3 h-3 animate-spin text-[#38BDF8]" />}
         </div>
+        )}
 
         {/* Period Signal Honesty Scorecard Strip */}
+        {(view?.signalStats ?? true) && (
         <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums">
           {scorecard && (
             <span data-testid="chart-signal-honesty-strip" className="text-muted">
@@ -1154,7 +1161,9 @@ export const PersonalChart = memo(function PersonalChart({
             💡 Tek Tık: TP/SL Planla · Çift Tık: ⚡ Hızlı Al-Sat · ESC: Temizle
           </span>
         </div>
+        )}
       </div>
+      ) : null}
 
       {resolutionNote && (
         <div className="px-2.5 py-0.5 bg-[#0D1420] border-b border-[#1E2636] text-[10px] text-[#38BDF8] font-mono truncate shrink-0">
@@ -1162,6 +1171,7 @@ export const PersonalChart = memo(function PersonalChart({
         </div>
       )}
 
+      {(view?.commentary ?? true) && (
       <ExpertMarketCommentaryStrip
         commentary={expertCommentary}
         formingPreview={formingPreview}
@@ -1173,6 +1183,7 @@ export const PersonalChart = memo(function PersonalChart({
           setShowImmutableSignals(next === "ALL_SIGNALS");
         }}
       />
+      )}
 
       {/* =================================================================== */}
       {/* MAIN CANDLESTICK CANVAS + CLICK/DBLCLICK OVERLAYS                   */}
@@ -1182,7 +1193,7 @@ export const PersonalChart = memo(function PersonalChart({
         data-testid="personal-chart-canvas"
         onPointerDown={handleCanvasPointerDown}
         onPointerUp={handleCanvasPointerUp}
-        className="relative flex-1 min-h-[260px] overflow-hidden touch-none"
+        className="relative flex-1 min-h-[260px] [@media(max-height:520px)]:min-h-[150px] overflow-hidden touch-none"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
 
@@ -1204,7 +1215,7 @@ export const PersonalChart = memo(function PersonalChart({
         />
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
-        {data?.symbol && onLotChange && onExecuteSide && (
+        {(view?.lotBar ?? true) && data?.symbol && onLotChange && onExecuteSide && (
           <div data-chart-ui="true" className="hidden sm:block">
             <MT5LotQuickBar
               symbol={data.symbol}

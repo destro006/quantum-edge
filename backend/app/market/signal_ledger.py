@@ -18,6 +18,7 @@ Core Guarantees:
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -37,9 +38,12 @@ from app.backtest.blind_engine import (
     _resolve_intrabar_hit,
 )
 from app.config import settings
+from app.core.volume_guard import is_sqlite_disk_full_error
 from app.market.history import load_deep_chart_history
 from app.market.instruments import get_instrument
 from app.models import InstrumentSpec
+
+logger = logging.getLogger("quantum_edge.signal_ledger")
 
 router = APIRouter(prefix="/api/signals", tags=["signals-history"])
 
@@ -384,6 +388,38 @@ def project_signals_to_micro_timeframe(
     return out
 
 
+def _ledger_rows_to_dicts(rows: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        oc = str(r["outcome"])
+        rr = float(r["realized_r"])
+        out.append(
+            {
+                "id": str(r["id"]),
+                "symbol": str(r["symbol"]),
+                "timeframe": str(r["timeframe"]),
+                "mode": str(r["mode"]),
+                "bar_ts": int(r["bar_ts"]),
+                "direction": str(r["direction"]),
+                "entry_price": float(r["entry_price"]),
+                "sl_price": float(r["sl_price"]),
+                "tp1_price": float(r["tp1_price"]),
+                "tp2_price": float(r["tp2_price"]),
+                "score": float(r["score"]),
+                "combo_label_tr": str(r["combo_label_tr"]),
+                "outcome": oc,
+                "outcome_label_tr": (
+                    f"✅ Doğru (+{rr:.2f}R)"
+                    if oc == "TP_HIT"
+                    else ("❌ Hatalı / Stop (-1.00R)" if oc == "SL_HIT" else f"⏳ Açık ({rr:+.2f}R)")
+                ),
+                "realized_r": rr,
+                "resolved_ts": int(r["resolved_ts"]) if r["resolved_ts"] is not None else None,
+            }
+        )
+    return out
+
+
 async def persist_and_merge_immutable_ledger(
     symbol: str,
     timeframe: str,
@@ -491,7 +527,19 @@ async def persist_and_merge_immutable_ledger(
     try:
         await ensure_signal_ledger_table()
         rows = await _write_and_read_ledger(_brain_db_path(), is_tmp=bool(_ledger_tmp_fallback_path))
-    except Exception:
+    except Exception as exc:
+        # The ledger is learning data: only a real disk failure may move it to the throw-away /tmp DB.
+        # A transient error ("database is locked") used to redirect it there until the process restarted.
+        if not is_sqlite_disk_full_error(exc):
+            logger.warning("Signal ledger write failed (%s); retrying in place", exc)
+            _ledger_ready_path = None
+            try:
+                await ensure_signal_ledger_table()
+                rows = await _write_and_read_ledger(_brain_db_path(), is_tmp=bool(_ledger_tmp_fallback_path))
+            except Exception as retry_exc:
+                logger.warning("Signal ledger retry failed (%s); serving computed signals only", retry_exc)
+                rows = []
+            return _ledger_rows_to_dicts(rows)
         cur_p = _brain_db_path()
         await asyncio.to_thread(rescue_data_volume_via_tmp, cur_p.parent, brain_db_path=cur_p)
         _ledger_tmp_fallback_path = resolve_tmp_fallback_db_path("qe_signal_ledger_fallback.db")
@@ -502,35 +550,7 @@ async def persist_and_merge_immutable_ledger(
         except Exception:
             rows = []
 
-    out: list[dict[str, Any]] = []
-    for r in rows:
-        oc = str(r["outcome"])
-        rr = float(r["realized_r"])
-        out.append(
-            {
-                "id": str(r["id"]),
-                "symbol": str(r["symbol"]),
-                "timeframe": str(r["timeframe"]),
-                "mode": str(r["mode"]),
-                "bar_ts": int(r["bar_ts"]),
-                "direction": str(r["direction"]),
-                "entry_price": float(r["entry_price"]),
-                "sl_price": float(r["sl_price"]),
-                "tp1_price": float(r["tp1_price"]),
-                "tp2_price": float(r["tp2_price"]),
-                "score": float(r["score"]),
-                "combo_label_tr": str(r["combo_label_tr"]),
-                "outcome": oc,
-                "outcome_label_tr": (
-                    f"✅ Doğru (+{rr:.2f}R)"
-                    if oc == "TP_HIT"
-                    else ("❌ Hatalı / Stop (-1.00R)" if oc == "SL_HIT" else f"⏳ Açık ({rr:+.2f}R)")
-                ),
-                "realized_r": rr,
-                "resolved_ts": int(r["resolved_ts"]) if r["resolved_ts"] is not None else None,
-            }
-        )
-    return out
+    return _ledger_rows_to_dicts(rows)
 
 
 @router.get("/history")

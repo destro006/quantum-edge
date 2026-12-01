@@ -41,6 +41,14 @@ def _isolate_tmp_rescue_and_brain_path(monkeypatch: pytest.MonkeyPatch, tmp_path
     yield
     set_runtime_brain_db_override(prev_override if prev_override and "rescue_brain" not in prev_override else "")
     settings.database_path = prev_db_path
+    # A disk-full test legitimately moves the signal ledger to a /tmp DB; later tests must see the real brain DB
+    try:
+        from app.market import signal_ledger
+
+        signal_ledger._ledger_tmp_fallback_path = None
+        signal_ledger._ledger_ready_path = None
+    except Exception:
+        pass
     # Simulated trades opened by one test must not feed another test's pruner / rolling pair stats
     try:
         from app.brain.signal_learner import signal_learner

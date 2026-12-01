@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend-prod-api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd frontend && set NEXT_PUBLIC_API_URL=https://quantum-edge-terminal-production.up.railway.app&& npx next dev -p 3001"],
+      "port": 3001
+    }
+  ]
+}
