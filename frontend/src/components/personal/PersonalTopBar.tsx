@@ -29,6 +29,7 @@ import { openMobileAppSettings } from "@/components/mobile/MobileAppSettingsShee
 import { AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { SizeDisplayToggle } from "@/components/MT5LotPicker";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
+import { PersonalViewMenu } from "@/components/personal/PersonalViewMenu";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import type { PersonalConfig } from "@/lib/personalApi";
@@ -82,6 +83,9 @@ export function PersonalTopBar({
   onToggleMobileAction,
   foldableSplitOpen = true,
   onToggleFoldableSplit,
+  showSubBar = true,
+  showSubBarTimeframes = true,
+  landscapePhone = false,
 }: {
   config: PersonalConfig;
   allPairs: { symbol: string; display_name: string; asset_class: string }[];
@@ -111,6 +115,12 @@ export function PersonalTopBar({
   onToggleMobileAction: () => void;
   foldableSplitOpen?: boolean;
   onToggleFoldableSplit?: () => void;
+  /** Second tool row (timeframes, BUY/SELL, indicators) — a Personal "Görünüm" choice */
+  showSubBar?: boolean;
+  /** Hidden when the chart's own timeframe strip is visible, so the selector never appears twice */
+  showSubBarTimeframes?: boolean;
+  /** Phone held sideways: both header rows sit on one line */
+  landscapePhone?: boolean;
 }) {
   const [pairPopoverOpen, setPairPopoverOpen] = useState(false);
   const [pairQuery, setPairQuery] = useState("");
@@ -251,9 +261,9 @@ export function PersonalTopBar({
         className="bg-[#0B0F17] border-b border-[#1E2636] px-2 sm:px-3 py-1.5 lg:py-0 lg:h-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5"
       >
         {/* MOBILE & FOLDABLE (< lg / < 1024px): Clean Zero-Collision 2-Row Header Grid */}
-        <div className="lg:hidden flex flex-col gap-1.5 w-full min-w-0">
+        <div className={`lg:hidden flex gap-1.5 w-full min-w-0 ${landscapePhone ? "flex-row-reverse items-center" : "flex-col"}`}>
           {/* Row 1: Workspace Switcher (Left) + Live Balance / Broker Badge & Settings (Right) */}
-          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+          <div className={`flex items-center justify-between gap-1.5 min-w-0 ${landscapePhone ? "flex-1" : "w-full"}`}>
             <WorkspaceSwitcher active="personal" symbol={selectedSymbol} timeframe={timeframe} />
 
             <div className="flex items-center gap-1 shrink-0">
@@ -320,7 +330,7 @@ export function PersonalTopBar({
           </div>
 
           {/* Row 2: Symbol Selector Pill (Left, max-w-[48%] truncate) + Compact AI Autopilot Pill (Right) */}
-          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+          <div className={`flex items-center justify-between gap-1.5 min-w-0 ${landscapePhone ? "flex-1" : "w-full"}`}>
             <div className="relative flex items-center gap-1.5 min-w-0 max-w-[48%]">
               <button
                 type="button"
@@ -341,6 +351,7 @@ export function PersonalTopBar({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <PersonalViewMenu landscapePhone={landscapePhone} />
               <AIAutopilotMasterButton
                 scope="PERSONAL"
                 symbol={selectedSymbol}
@@ -555,6 +566,7 @@ export function PersonalTopBar({
               )}
             </button>
 
+            <PersonalViewMenu />
             <button
               type="button"
               data-testid="open-settings-drawer-btn"
@@ -570,7 +582,7 @@ export function PersonalTopBar({
       </header>
 
       {/* Slim <lg Sub-Bar for Compact Phones (<700px) */}
-      <div className="flex lg:hidden h-9 bg-[#090D14] border-b border-[#1E2636] px-2 items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+      <div className={`${showSubBar ? "flex" : "hidden"} lg:hidden h-9 bg-[#090D14] border-b border-[#1E2636] px-2 items-center justify-between gap-1.5 overflow-x-auto no-scrollbar`}>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -584,7 +596,7 @@ export function PersonalTopBar({
           </span>
         </div>
 
-        <div className="flex items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5 shrink-0">
+        <div className={`${showSubBarTimeframes ? "flex" : "hidden"} items-center bg-[#080B0F] rounded-lg border border-[#1E2636] p-0.5 shrink-0`}>
           {TF_OPTIONS.map((t) => (
             <button
               key={t.id}

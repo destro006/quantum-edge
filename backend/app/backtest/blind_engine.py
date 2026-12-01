@@ -2486,8 +2486,10 @@ def build_deterministic_fallback_candles(
     spec: InstrumentSpec,
     timeframe: str = "15m",
     count: int = 420,
+    end_ts: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
+    `end_ts` pins the series to a fixed clock (tests); by default it ends at the current bar.
     Deterministic multi-regime OHLCV fallback used ONLY when offline / cold vault has < 60 bars,
     ensuring `/api/backtest/latest` and offline CI tests never crash or return `0` evaluated pairs.
     """
@@ -2520,7 +2522,7 @@ def build_deterministic_fallback_candles(
         if spec.asset_class == "CRYPTO"
         else (0.0022 if spec.asset_class in ("COMMODITIES", "INDICES") else 0.0012)
     )
-    now_bucket = (int(time.time()) // tf_sec) * tf_sec
+    now_bucket = (int(end_ts if end_ts is not None else time.time()) // tf_sec) * tf_sec
     start_ts = now_bucket - count * tf_sec
 
     bars: list[dict[str, Any]] = []

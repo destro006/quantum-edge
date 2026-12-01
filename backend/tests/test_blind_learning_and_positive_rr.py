@@ -92,17 +92,24 @@ def test_winner_protection_lifts_avg_win_r_and_cuts_fee_overtrading() -> None:
     fees_new_r = 0.0
     fees_legacy_r = 0.0
 
-    for sym in ("BTC/USDT", "ETH/USDT", "SOL/USDT", "XAUUSD", "EURUSD", "GBPUSD", "NAS100"):
-        spec = get_instrument(sym)
-        candles = build_deterministic_fallback_candles(spec, timeframe="15m", count=440)
-        po_new = run_blind_backtest_pair(candles, spec, cfg_new, blind_start_idx=120)
-        po_old = run_blind_backtest_pair(candles, spec, cfg_legacy, blind_start_idx=120)
+    # The fallback series used to end at the wall clock, so session/hour gates made this test pass or fail
+    # depending on the time it ran (it held at ~8 of 12 hours). It is now pinned to four fixed anchors spread
+    # over a UTC day and the claim is checked on their total.
+    day0 = 1795996800  # 2026-11-29 00:00 UTC
+    for anchor_h in (0, 6, 12, 18):
+        for sym in ("BTC/USDT", "ETH/USDT", "SOL/USDT", "XAUUSD", "EURUSD", "GBPUSD", "NAS100"):
+            spec = get_instrument(sym)
+            candles = build_deterministic_fallback_candles(
+                spec, timeframe="15m", count=440, end_ts=day0 + anchor_h * 3600
+            )
+            po_new = run_blind_backtest_pair(candles, spec, cfg_new, blind_start_idx=120)
+            po_old = run_blind_backtest_pair(candles, spec, cfg_legacy, blind_start_idx=120)
 
-        trades_new += len(po_new["trades"])
-        trades_legacy += len(po_old["trades"])
-        fees_new_r += sum(float(t["fee_r"]) for t in po_new["trades"])
-        fees_legacy_r += sum(float(t["fee_r"]) for t in po_old["trades"])
-        wins_new.extend(float(t["pnl_r"]) for t in po_new["trades"] if float(t["pnl_r"]) > 0.0)
+            trades_new += len(po_new["trades"])
+            trades_legacy += len(po_old["trades"])
+            fees_new_r += sum(float(t["fee_r"]) for t in po_new["trades"])
+            fees_legacy_r += sum(float(t["fee_r"]) for t in po_old["trades"])
+            wins_new.extend(float(t["pnl_r"]) for t in po_new["trades"] if float(t["pnl_r"]) > 0.0)
 
     assert trades_new > 0
     assert trades_new < trades_legacy, f"Expected overtrading drop: {trades_new} vs {trades_legacy}"
