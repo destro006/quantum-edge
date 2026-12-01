@@ -515,6 +515,8 @@ export interface SupertrendSignal {
   tp1: number;
   outcome: "OPEN" | "WIN" | "LOSS";
   net_r: number | null;
+  /** Why it fired: Supertrend flip direction + 200-EMA side (engine's own rule values) */
+  reason_tr?: string;
 }
 
 export interface SupertrendSignalsResponse {

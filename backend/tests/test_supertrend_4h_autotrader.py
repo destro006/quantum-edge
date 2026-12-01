@@ -206,6 +206,18 @@ def test_chart_outcomes_match_the_research_backtest() -> None:
         assert compared > 0
 
 
+def test_every_historical_signal_explains_why() -> None:
+    """Chart hover needs a reason for each BUY / SELL: the flip direction and the 200-EMA side that allowed it."""
+    bars = _walk(4, n=700)
+    now = int(bars[-1]["time"]) + st4h.BAR_SEC + 60
+    sigs = st4h.historical_signals(bars, now)
+    assert sigs
+    for s in sigs:
+        want = ("yukarı", "üstünde") if s["direction"] == "BUY" else ("aşağı", "altında")
+        assert s["reason_tr"].startswith(f"Supertrend 4s {want[0]} döndü")
+        assert want[1] in s["reason_tr"]
+
+
 @pytest.mark.asyncio
 async def test_supertrend_signals_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx

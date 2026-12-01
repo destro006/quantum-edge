@@ -108,11 +108,16 @@ def evaluate_latest(bars: Sequence[dict[str, Any]], now_ts: float) -> Optional[d
         "bar_ts": bar_ts,
         "atr": atr,
         "sl_dist": SL_ATR * atr,
-        "reason_tr": (
-            f"Supertrend 4s {'yukarı' if d == 1 else 'aşağı'} döndü · fiyat 200 EMA'nın "
-            f"{'üstünde' if close > ema else 'altında'} ({close:.6g} / {ema:.6g})"
-        ),
+        "reason_tr": signal_reason_tr(d, close, ema),
     }
+
+
+def signal_reason_tr(d: int, close: float, ema: float) -> str:
+    """Why the engine fired, in the words of its own two rules (flip + 200-EMA side)."""
+    return (
+        f"Supertrend 4s {'yukarı' if d == 1 else 'aşağı'} döndü · fiyat 200 EMA'nın "
+        f"{'üstünde' if close > ema else 'altında'} ({close:.6g} / {ema:.6g})"
+    )
 
 
 def plan_levels(entry: float, direction: str, sl_dist: float) -> dict[str, float]:
@@ -204,6 +209,7 @@ def historical_signals(bars: Sequence[dict[str, Any]], now_ts: float) -> list[di
                 "tp1": round(lv["tp1"], 8),
                 "outcome": "OPEN" if res is None else ("WIN" if res["net_r"] > 0 else "LOSS"),
                 "net_r": None if res is None else res["net_r"],
+                "reason_tr": signal_reason_tr(d, float(a["close"][t]), float(a["ema200"][t])),
             }
         )
     return out

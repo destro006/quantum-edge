@@ -71,9 +71,10 @@ export function useShowSupertrend(): [boolean, (v: boolean) => void] {
 }
 
 type NfiScope = "PRO" | "PERSONAL";
-const NFI_KEYS: Record<NfiScope, string> = { PRO: "qe:show-nfi-signals", PERSONAL: "qe:personal:show-nfi-signals" };
-// Personal shows NFI signals by default (the owner's choice); Pro and Test lead with Supertrend 4h
-const NFI_DEFAULTS: Record<NfiScope, boolean> = { PRO: false, PERSONAL: true };
+// Separate, remembered choice per workspace. v2 key for Pro: the default flipped to ON (owner's choice
+// 2026-12-01), so an older stored "off" does not linger. Both workspaces show NFI signals by default.
+const NFI_KEYS: Record<NfiScope, string> = { PRO: "qe:show-nfi-signals-v2", PERSONAL: "qe:personal:show-nfi-signals" };
+const NFI_DEFAULTS: Record<NfiScope, boolean> = { PRO: true, PERSONAL: true };
 const nfiListeners = new Set<() => void>();
 const nfiCurrent: Partial<Record<NfiScope, boolean>> = {};
 
@@ -90,8 +91,10 @@ function nfiSnapshot(scope: NfiScope): boolean {
 }
 
 /**
- * NFI past signals on the charts. Off by default: across 9 crypto pairs (15m/30m/1h, 2025-2026) they were not
- * profitable in most cells, while Supertrend 4h was in every year tested. One tap turns them on (remembered).
+ * NFI past signals on the charts. ON by default at the owner's request (2026-12-01): on crypto the server keeps
+ * only those in the direction of the Supertrend 4h trend. They were not profitable after costs in most tested
+ * cells (9 crypto pairs, 15m/30m/1h, 2025-2026), so each one carries a warning in its hover card.
+ * One tap hides them (remembered).
  */
 export function useShowNfiSignals(scope: NfiScope = "PRO"): [boolean, (v: boolean) => void] {
   const v = useSyncExternalStore(

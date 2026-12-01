@@ -23,7 +23,7 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
@@ -137,6 +137,8 @@ export function ChartWorkspace() {
   const isHa = candleStyle === "HEIKIN_ASHI";
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
   const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
+  const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
+  stHoverRef.current = showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : [];
   const haPrevRef = useRef<OhlcBar | null>(null);
   const haLastRef = useRef<OhlcBar | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -274,7 +276,8 @@ export function ChartWorkspace() {
       }
       setHoveredSignal(
         immutableMapRef.current.get(param.time) ??
-          findSignalNear(Array.from(immutableMapRef.current.values()), param.time, timeframeRef.current)
+          findSignalNear(Array.from(immutableMapRef.current.values()), param.time, timeframeRef.current) ??
+          findSignalNear(stHoverRef.current, param.time, timeframeRef.current)
       );
     });
 
