@@ -388,9 +388,19 @@ def project_signals_to_micro_timeframe(
     return out
 
 
+def _retired_label_prefixes() -> tuple[str, ...]:
+    from app.quant.nfi_freqcore_v12 import NFI_TAG_LABELS_TR, NFI_TAG_NAMES, retired_tags
+
+    return tuple(NFI_TAG_LABELS_TR[NFI_TAG_NAMES[t]] for t in retired_tags() if NFI_TAG_NAMES.get(t) in NFI_TAG_LABELS_TR)
+
+
 def _ledger_rows_to_dicts(rows: list[Any]) -> list[dict[str, Any]]:
+    # Signals of a retired type stay in the immutable ledger but are no longer shown or counted
+    retired = _retired_label_prefixes()
     out: list[dict[str, Any]] = []
     for r in rows:
+        if retired and str(r["combo_label_tr"]).startswith(retired):
+            continue
         oc = str(r["outcome"])
         rr = float(r["realized_r"])
         out.append(

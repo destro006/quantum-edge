@@ -46,6 +46,15 @@ NFI_TAG_NAMES: dict[int, str] = {
 }
 NFI_TAG_CODES: dict[str, int] = {v: k for k, v in NFI_TAG_NAMES.items()}
 
+def retired_tags() -> frozenset[int]:
+    """Signal types that are no longer emitted (`settings.nfi_retired_tags`, default: NFI_L1_DIP_RECLAIM).
+    The dip-reclaim BUY lost money in every window measured: 9 crypto pairs on Binance spot, 15m / 30m / 1h,
+    2025 and 2026 separately, after costs — PF 0.50-0.85, profitable on 0-4 of 9 pairs."""
+    from app.config import settings
+
+    names = [x.strip() for x in str(getattr(settings, "nfi_retired_tags", "") or "").split(",") if x.strip()]
+    return frozenset(NFI_TAG_CODES[n] for n in names if n in NFI_TAG_CODES)
+
 NFI_TAG_LABELS_TR: dict[str, str] = {
     "NFI_L1_DIP_RECLAIM": "🟢 NFI-X8 DİP DÖNÜŞÜ AL",
     "MULTIMA_L2_TREND_ALIGN": "🟢 MULTIMA TREND KIRILIMI AL",
@@ -621,6 +630,7 @@ def compute_nfi_freqcore_arrays(
     score = np.zeros(n, dtype=np.float64)
     sl_dist = np.zeros(n, dtype=np.float64)
     last_sig = -10_000
+    retired = retired_tags()
     for t in range(1, n):
         fired: list[int] = []
         if cond_l1[t] and not cond_l1[t - 1]:
@@ -631,6 +641,8 @@ def compute_nfi_freqcore_arrays(
             fired.append(TAG_S1)
         if cond_s2[t] and not cond_s2[t - 1]:
             fired.append(TAG_S2)
+        if retired:
+            fired = [f for f in fired if f not in retired]
         if not fired:
             continue
         tag = fired[0]  # priority: L1 > L2 > S1 > S2 (macro guards make long/short mutually exclusive)

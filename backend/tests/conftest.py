@@ -20,6 +20,9 @@ os.environ.setdefault("DATA_DIR", str(_SESSION_DATA_DIR))
 os.environ.setdefault("DATABASE_PATH", str(_SESSION_DATA_DIR / "quantum_edge.db"))
 # Legacy suites exercise the notification plumbing itself; observation mode has its own dedicated test.
 os.environ.setdefault("SIGNALS_OBSERVATION_MODE", "false")
+# Legacy suites build uptrend-with-dips fixtures whose signals are dip-reclaim BUYs; they test mechanics (no
+# lookahead, learning, retention), not that signal type's edge. Its production retirement has its own test.
+os.environ.setdefault("NFI_RETIRED_TAGS", "")
 
 import pytest  # noqa: E402
 

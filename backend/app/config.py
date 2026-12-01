@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     # The fee-aware 6-month backtests (v11.5 and v12 NFI, 10 pairs) showed no proven edge; env
     # `SIGNALS_OBSERVATION_MODE=true` mutes every automatic WhatsApp / Android / lifecycle notification again.
     signals_observation_mode: bool = False
+    # NFI signal types no longer emitted (comma-separated tag names). The dip-reclaim BUY lost money in every
+    # window measured (9 crypto pairs, 15m/30m/1h, 2025 and 2026, after costs). Empty = emit every type.
+    nfi_retired_tags: str = "NFI_L1_DIP_RECLAIM"
 
     # Canonical default simulation / paper starting balance ($100.00 across Pro, /ozel & Sim books)
     default_sim_balance_usd: float = 100.0
