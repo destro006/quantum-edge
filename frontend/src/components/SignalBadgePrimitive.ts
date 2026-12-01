@@ -7,8 +7,9 @@ import type {
 } from "lightweight-charts";
 
 /**
- * Filled BUY / SELL badges drawn on the chart. Native series markers can only draw plain text next to the
- * arrow, which got lost between candles; a solid pill with dark bold text stays readable on any candle.
+ * BUY / SELL callouts drawn on the chart: a green (BUY) or red (SELL) pill with white bold text and a pointer
+ * that touches the candle's low / high. Native series markers only draw plain text next to an arrow, which got
+ * lost between candles; the white rim and shadow keep the badge readable on top of same-coloured candles.
  */
 export interface SignalBadge {
   time: number;
@@ -17,6 +18,8 @@ export interface SignalBadge {
   direction: "BUY" | "SELL";
   text: string;
   fill: string;
+  /** Bottom colour of the badge gradient */
+  fillDark: string;
 }
 
 interface RenderedBadge {
@@ -25,10 +28,12 @@ interface RenderedBadge {
   up: boolean;
   text: string;
   fill: string;
+  fillDark: string;
 }
 
-/** Gap between the bar extreme and the badge, leaving room for the native arrow marker */
-const ARROW_GAP_PX = 24;
+/** Space between the candle's low/high and the tip of the badge's pointer */
+const TIP_GAP_PX = 3;
+const POINTER_PX = 6;
 
 class BadgeRenderer implements ISeriesPrimitivePaneRenderer {
   private badges: RenderedBadge[] = [];
@@ -45,29 +50,55 @@ class BadgeRenderer implements ISeriesPrimitivePaneRenderer {
     if (this.badges.length === 0) return;
     target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       ctx.save();
-      ctx.font = `700 ${Math.round(11 * vr)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.font = `700 ${Math.round(11 * vr)}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
       ctx.textBaseline = "middle";
-      const padX = 6 * hr;
-      const h = 18 * vr;
-      const r = 5 * vr;
+      const padX = 7 * hr;
+      const h = 19 * vr;
+      const r = 9 * vr; // fully rounded pill
+      const ptr = POINTER_PX * vr;
+      const ptrHalf = 5 * hr;
       for (const b of this.badges) {
         const w = ctx.measureText(b.text).width + padX * 2;
         const cx = b.x * hr;
-        const top = b.up ? b.y * vr + ARROW_GAP_PX * vr : b.y * vr - ARROW_GAP_PX * vr - h;
+        const tipY = b.up ? b.y * vr + TIP_GAP_PX * vr : b.y * vr - TIP_GAP_PX * vr;
+        const top = b.up ? tipY + ptr : tipY - ptr - h;
         const left = cx - w / 2;
-        ctx.shadowColor = "rgba(0,0,0,0.55)";
-        ctx.shadowBlur = 6 * vr;
-        ctx.fillStyle = b.fill;
+        const bottom = top + h;
+
+        // Speech-bubble outline: pill + pointer touching the candle (BUY points up to the low, SELL down to the high)
         ctx.beginPath();
         ctx.moveTo(left + r, top);
-        ctx.arcTo(left + w, top, left + w, top + h, r);
-        ctx.arcTo(left + w, top + h, left, top + h, r);
-        ctx.arcTo(left, top + h, left, top, r);
+        if (b.up) {
+          ctx.lineTo(cx - ptrHalf, top);
+          ctx.lineTo(cx, tipY);
+          ctx.lineTo(cx + ptrHalf, top);
+        }
+        ctx.arcTo(left + w, top, left + w, bottom, r);
+        ctx.arcTo(left + w, bottom, left, bottom, r);
+        if (!b.up) {
+          ctx.lineTo(cx + ptrHalf, bottom);
+          ctx.lineTo(cx, tipY);
+          ctx.lineTo(cx - ptrHalf, bottom);
+        }
+        ctx.arcTo(left, bottom, left, top, r);
         ctx.arcTo(left, top, left + w, top, r);
         ctx.closePath();
+
+        ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
+        ctx.shadowBlur = 8 * vr;
+        ctx.shadowOffsetY = 1.5 * vr;
+        const grad = ctx.createLinearGradient(0, top, 0, bottom);
+        grad.addColorStop(0, b.fill);
+        grad.addColorStop(1, b.fillDark);
+        ctx.fillStyle = grad;
         ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = "#05070B";
+        ctx.shadowColor = "transparent";
+        // A light rim separates the badge from same-coloured candles behind it
+        ctx.lineWidth = 1.4 * vr;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.stroke();
+
+        ctx.fillStyle = "#FFFFFF";
         ctx.fillText(b.text, left + padX, top + h / 2 + 0.5 * vr);
       }
       ctx.restore();
@@ -132,7 +163,7 @@ export class SignalBadgePrimitive implements ISeriesPrimitive<Time> {
       const y = series.priceToCoordinate(b.price);
       if (x === null || y === null) continue;
       const text = compact ? (b.direction === "BUY" ? "BUY" : "SELL") : b.text;
-      out.push({ x, y, up: b.direction === "BUY", text, fill: b.fill });
+      out.push({ x, y, up: b.direction === "BUY", text, fill: b.fill, fillDark: b.fillDark });
     }
     return out;
   }

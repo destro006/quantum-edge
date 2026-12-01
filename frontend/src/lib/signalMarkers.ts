@@ -3,12 +3,13 @@ import type { SignalBadge } from "@/components/SignalBadgePrimitive";
 import type { ImmutableSignalRecord } from "@/lib/chartDeepApi";
 
 /**
- * BUY / SELL marker colours. They are deliberately NOT the candle colours (green #00C896 / red #F2495C):
- * an arrow in the same colour as the candle under it disappeared into the bar. Cyan / magenta stay
- * readable on the dark chart and on top of both green and red candles.
+ * BUY / SELL colours: BUY green, SELL red. On the chart they are drawn as callout badges with a white rim
+ * (`SignalBadgePrimitive`), which keeps them apart from the green / red candles behind them.
  */
-export const SIGNAL_BUY_COLOR = "#22E1FF";
-export const SIGNAL_SELL_COLOR = "#FF4FD8";
+export const SIGNAL_BUY_COLOR = "#1ED68A";
+export const SIGNAL_SELL_COLOR = "#FF4D61";
+const SIGNAL_BUY_DARK = "#0E9F63";
+const SIGNAL_SELL_DARK = "#D42A40";
 export const SIGNAL_SYNTH_COLOR = "#64748B";
 export const SIGNAL_MARKER_SIZE = 2;
 
@@ -66,8 +67,8 @@ export function immutableSignalItems(signals: ImmutableSignalRecord[]): SignalIt
 }
 
 /**
- * Arrows go to the native marker layer (glued to the bar); the "▲ BUY ✅" text goes into a solid badge under
- * the bar's low / over its high. A signal whose bar is not on the chart keeps its text on the arrow instead.
+ * A signal whose bar is on the chart becomes a callout badge pointing at the bar's low (BUY) / high (SELL);
+ * one whose bar is not on the chart falls back to a native arrow marker with the text next to it.
  */
 export function buildSignalLayers(
   items: SignalItem[],
@@ -84,10 +85,11 @@ export function buildSignalLayers(
         time: it.time,
         price: isBuy ? bar.low : bar.high,
         direction: isBuy ? "BUY" : "SELL",
-        text: String(m.text ?? ""),
+        text: String(m.text ?? "").replace(/^[▲▼]\s*/, ""),
         fill: signalMarkerColor(it.direction, it.synthetic),
+        fillDark: it.synthetic ? "#475569" : isBuy ? SIGNAL_BUY_DARK : SIGNAL_SELL_DARK,
       });
-      m.text = "";
+      continue; // the badge's pointer marks the bar; no separate arrow
     }
     markers.push(m);
   }
