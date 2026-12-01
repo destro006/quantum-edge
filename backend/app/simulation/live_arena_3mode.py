@@ -31,6 +31,7 @@ import json
 import logging
 import math
 from pathlib import Path
+import sqlite3
 import time
 from typing import Any, Literal, Optional
 import uuid
@@ -44,6 +45,7 @@ from app.brain.cost_model import real_cost_model
 from app.brain.disk_guard import apply_volume_safe_pragmas_async, rescue_data_volume_via_tmp
 from app.config import settings
 from app.core.version import ENGINE_CODENAME, ENGINE_VERSION, format_engine_cycle_label_tr
+from app.core.sqlite_salvage import is_corruption_error, salvage_tables_to_new_db
 from app.core.volume_guard import resolve_tmp_fallback_db_path
 from app.database import ring_store
 from app.market.feed import market_feed
@@ -274,6 +276,16 @@ CREATE TABLE IF NOT EXISTS arena_lesson_dedup (
     created_at TEXT NOT NULL DEFAULT ''
 );
 """
+ARENA_TABLES: tuple[str, ...] = (
+    "arena_mode_portfolios",
+    "arena_open_positions",
+    "arena_closed_trades",
+    "arena_daily_summaries",
+    "arena_lesson_dedup",
+)
+# After a corruption repair the Arena lives in its own file next to the brain DB, so a damaged
+# brain DB page can never take the Arena down again (and Arena writes never touch the damaged file).
+ARENA_DEDICATED_DB_NAME = "qe_arena_3mode.db"
 
 
 def _day_key_tr(ts_utc: Optional[float] = None) -> str:
@@ -522,7 +534,10 @@ class LiveThreeModeArenaEngine:
         self._explicit_db_path = db_path
         self._tmp_fallback_path: Optional[Path] = None
         self._ready_db_path: Optional[Path] = None
+        self._repaired_db_path: Optional[Path] = None
+        self.last_db_repair: Optional[dict[str, Any]] = None
         self._lock = asyncio.Lock()
+        self._repair_lock = asyncio.Lock()
         self._loaded = False
 
         self.bandit: ModeRegimeBandit = bandit if bandit is not None else mode_regime_bandit
@@ -554,9 +569,37 @@ class LiveThreeModeArenaEngine:
     def _db_path(self) -> Path:
         if self._tmp_fallback_path is not None:
             return self._tmp_fallback_path
+        if self._repaired_db_path is not None:
+            return self._repaired_db_path
         p = Path(self._explicit_db_path) if self._explicit_db_path else Path(settings.brain_db_path)
         p.parent.mkdir(parents=True, exist_ok=True)
+        if not self._explicit_db_path:
+            dedicated = p.parent / ARENA_DEDICATED_DB_NAME
+            if dedicated.exists():
+                return dedicated
         return p
+
+    async def _repair_corrupt_db(self, exc: BaseException) -> None:
+        """Salvages every readable Arena row from the damaged file into a fresh dedicated DB and switches to it."""
+        failed = self._db_path()
+        async with self._repair_lock:
+            if self._db_path() != failed:
+                return  # another caller already repaired it
+            base = Path(self._explicit_db_path) if self._explicit_db_path else Path(settings.brain_db_path)
+            dst = base.parent / ARENA_DEDICATED_DB_NAME
+            logger.error("[Arena3Mode] %s is corrupted (%s); salvaging Arena tables into %s", failed, exc, dst)
+            report = await asyncio.to_thread(salvage_tables_to_new_db, failed, dst, ARENA_DDL, ARENA_TABLES)
+            self._repaired_db_path = dst
+            self._ready_db_path = None
+            self.last_db_repair = {
+                "repaired_at": datetime.now(timezone.utc).isoformat(),
+                "trigger_error": str(exc),
+                "source": str(failed),
+                "destination": str(dst),
+                "rows_copied": report.get("rows_copied", 0),
+                "damaged_ranges": report.get("damaged_ranges", 0),
+                "tables": report.get("tables", {}),
+            }
 
     async def _connect(self) -> aiosqlite.Connection:
         db_p = self._db_path()
@@ -585,6 +628,15 @@ class LiveThreeModeArenaEngine:
     async def ensure_initialized(self) -> None:
         if self._loaded:
             return
+        try:
+            await self._load_from_db()
+        except sqlite3.DatabaseError as exc:
+            if not is_corruption_error(exc):
+                raise
+            await self._repair_corrupt_db(exc)
+            await self._load_from_db()
+
+    async def _load_from_db(self) -> None:
         conn = await self._connect()
         try:
             now_day = _day_key_tr()
@@ -2153,7 +2205,10 @@ class LiveThreeModeArenaEngine:
         today_tr = _day_key_tr(now_ts)
         async with self._lock:
             await self._roll_day_if_needed_unlocked(today_tr)
-            return self._build_state_unlocked(now_ts, today_tr)
+            state = self._build_state_unlocked(now_ts, today_tr)
+        if self.last_db_repair:
+            state["db_repair"] = self.last_db_repair
+        return state
 
     async def _upsert_daily_summary(self, day_tr: str) -> dict[str, Any]:
         snap = self._build_state_unlocked(time.time(), day_tr)

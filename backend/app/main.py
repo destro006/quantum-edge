@@ -120,6 +120,8 @@ from app.brain.disk_guard import get_last_rescue_report, rescue_data_volume_via_
 
 _startup_logger = logging.getLogger("quantum_edge.startup")
 _LAST_500_ERROR: dict[str, Any] | None = None
+# One-shot read-only `PRAGMA quick_check` of the brain DB after warm-up (shown in `/api/health`)
+_BRAIN_DB_INTEGRITY: dict[str, Any] = {"status": "PENDING"}
 
 # Run OS-level `/tmp/rescue_brain/` rescue immediately on production boot before any module opens `/data`
 if not os.environ.get("PYTEST_CURRENT_TEST") and (
@@ -222,6 +224,20 @@ async def _deferred_startup_warmup() -> None:
                 except Exception as exc_v12:
                     _startup_logger.warning("[V12Cutover] Non-fatal warning: %s", exc_v12)
                 await live_arena_engine.maybe_auto_warmstart_24h(allow_network=True)
+
+                try:
+                    from app.core.sqlite_salvage import quick_check_readonly
+
+                    global _BRAIN_DB_INTEGRITY
+                    _BRAIN_DB_INTEGRITY = {"status": "RUNNING"}
+                    chk = await asyncio.to_thread(quick_check_readonly, settings.brain_db_path)
+                    chk["status"] = "OK" if chk.get("ok") else "CORRUPT"
+                    chk["checked_at"] = datetime.now(timezone.utc).isoformat()
+                    _BRAIN_DB_INTEGRITY = chk
+                    if not chk.get("ok"):
+                        _startup_logger.error("[BrainIntegrity] quick_check failed: %s", chk)
+                except Exception as exc_chk:
+                    _BRAIN_DB_INTEGRITY = {"status": "ERROR", "detail": str(exc_chk)}
 
                 await asyncio.sleep(5.0)
                 from app.brain.deep_bootcamp import bootcamp_service
@@ -463,6 +479,7 @@ async def health() -> dict[str, Any]:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "feeds": [g["badge"] for g in market_feed.feed_status()["groups"]],
         "last_500_error": _LAST_500_ERROR,
+        "brain_db_integrity": _BRAIN_DB_INTEGRITY,
         "disk_rescue": get_last_rescue_report(),
     }
 

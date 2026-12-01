@@ -342,6 +342,21 @@ def _family_bytes(db_path: Path) -> int:
     return total
 
 
+def _is_hot_rollback_journal(f: Path, size: int) -> bool:
+    """
+    A non-empty `X.db-journal` next to an existing `X.db` may be a HOT rollback journal (an interrupted
+    or in-flight transaction). Deleting it makes SQLite unable to roll back the half-written pages, which
+    corrupts the database ("database disk image is malformed"). Zero-length journals are harmless.
+    """
+    if size <= 0:
+        return False
+    name = f.name
+    for sfx in ("-journal", ".journal"):
+        if name.endswith(sfx):
+            return (f.parent / name[: -len(sfx)]).exists()
+    return False
+
+
 def _sweep_non_essential_data_files(data_dir: Path) -> int:
     """Pure OS-level `unlink` sweep on `data_dir` (NEVER opens SQLite!). Returns reclaimed bytes."""
     if not data_dir.exists():
@@ -363,6 +378,8 @@ def _sweep_non_essential_data_files(data_dir: Path) -> int:
             try:
                 if f.is_file():
                     sz = f.stat().st_size
+                    if _is_hot_rollback_journal(f, sz):
+                        continue
                     f.unlink(missing_ok=True)
                     reclaimed += sz
             except OSError:
@@ -463,7 +480,9 @@ def _rescue_single_db_file_via_tmp(
 
     try:
         # 1. Pure OS-level byte copy to `/tmp/rescue_brain/` (ZERO SQLite calls on `/data`!)
-        for sfx in ("", "-wal", "-shm"):
+        # `-journal` too: a hot rollback journal must travel with the DB so SQLite rolls the staged copy
+        # back to a consistent state instead of compacting half-written pages.
+        for sfx in ("", "-wal", "-shm", "-journal"):
             s_file = Path(f"{src_db}{sfx}") if sfx else src_db
             d_file = Path(f"{stage_db}{sfx}") if sfx else stage_db
             if s_file.exists():
