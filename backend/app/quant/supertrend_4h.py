@@ -207,3 +207,33 @@ def historical_signals(bars: Sequence[dict[str, Any]], now_ts: float) -> list[di
             }
         )
     return out
+
+
+def filter_against_trend(
+    signals: Sequence[dict[str, Any]], bars_4h: Sequence[dict[str, Any]], signal_tf_sec: int, now_ts: float
+) -> tuple[list[dict[str, Any]], int]:
+    """Drop chart signals that go against the Supertrend 4h trend at the moment they were given.
+
+    The trend is that of the last 4h bar already closed when the signal bar closed (no lookahead). On Binance
+    spot, 9 crypto pairs, 2025 and 2026, NFI signals against this trend did worse than those with it in 5 of 6
+    timeframe-year cells. Signals the filter cannot judge (no 4h history yet, Supertrend still warming up) are
+    kept. Returns (kept signals, number hidden)."""
+    rows = closed_bars(bars_4h, now_ts)
+    if len(rows) < MIN_BARS + 1:
+        return list(signals), 0
+    st = compute_arrays(rows)["st"]
+    closes_at = np.array([int(b["time"]) + BAR_SEC for b in rows], dtype=np.int64)
+    kept: list[dict[str, Any]] = []
+    hidden = 0
+    for s in signals:
+        signal_close = int(s["bar_ts"]) + int(signal_tf_sec)
+        j = int(np.searchsorted(closes_at, signal_close, side="right")) - 1
+        if j < MIN_BARS:
+            kept.append(s)
+            continue
+        want = 1 if str(s.get("direction", "")).upper() == "BUY" else -1
+        if int(st[j]) == want:
+            kept.append(s)
+        else:
+            hidden += 1
+    return kept, hidden

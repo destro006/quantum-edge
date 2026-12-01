@@ -598,6 +598,40 @@ async def get_supertrend_signals(
     }
 
 
+_TREND_BARS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+async def _supertrend_trend_filter(spec: InstrumentSpec, signals: list[dict[str, Any]], tf: str) -> dict[str, Any]:
+    """Hide NFI chart signals that go against the Supertrend 4h trend (crypto only, where it was measured).
+    Never hides anything when the 4h history is unavailable."""
+    import time as _time
+
+    from app.quant import supertrend_4h as st4h
+    from app.quant.nfi_freqcore_v12 import timeframe_seconds
+
+    out: dict[str, Any] = {"engine": st4h.ENGINE_ID, "applied": False, "hidden": 0, "kept": signals}
+    if spec.asset_class != "CRYPTO" or not signals:
+        return out
+    now = _time.time()
+    cached = _TREND_BARS_CACHE.get(spec.symbol)
+    if cached is not None and cached[0] > now:
+        bars = cached[1]
+    else:
+        try:
+            h4 = await load_deep_chart_history(spec.symbol, timeframe=st4h.TIMEFRAME, range_key="6A", include_warmup_bars=0)
+        except Exception as exc:
+            logger.warning("Supertrend trend filter skipped for %s: %s", spec.symbol, exc)
+            return out
+        if h4.get("effective_timeframe") not in (None, st4h.TIMEFRAME):
+            return out
+        bars = h4.get("_all_with_warmup") or h4.get("candles") or []
+        # The 4h trend only changes when a 4h bar closes: keep the bars until the next close
+        next_close = (int(now) // st4h.BAR_SEC + 1) * st4h.BAR_SEC
+        _TREND_BARS_CACHE[spec.symbol] = (min(next_close + 60, now + 900), bars)
+    kept, hidden = st4h.filter_against_trend(signals, bars, timeframe_seconds(tf), now)
+    return {**out, "applied": True, "hidden": hidden, "kept": kept}
+
+
 @router.get("/history")
 async def get_immutable_signals_history(
     symbol: str = Query("XAUUSD"),
@@ -680,6 +714,9 @@ async def get_immutable_signals_history(
                 key=lambda r: int(r["bar_ts"]),
             )
 
+        trend_filter = await _supertrend_trend_filter(spec, merged_signals, eff_tf)
+        merged_signals = trend_filter.pop("kept")
+
         wins = sum(1 for s in merged_signals if s["outcome"] == "TP_HIT")
         losses = sum(1 for s in merged_signals if s["outcome"] == "SL_HIT")
         open_cnt = sum(1 for s in merged_signals if s["outcome"] == "OPEN")
@@ -709,6 +746,7 @@ async def get_immutable_signals_history(
                 "win_rate_pct": round((wins / closed_cnt) * 100.0, 1) if closed_cnt > 0 else 0.0,
                 "synthetic_count": sum(1 for m in merged_signals if m.get("synthetic")),
             },
+            "trend_filter": trend_filter,
             "candidate_preview": eval_res.get("candidate_preview"),
             "expert_commentary": eval_res.get("expert_commentary"),
             "signals": merged_signals,

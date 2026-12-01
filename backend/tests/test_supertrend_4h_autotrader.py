@@ -274,3 +274,19 @@ async def test_news_state_is_recorded_with_the_trade(tmp_path: Path, monkeypatch
     assert len(placed) == 1
     ctx = placed[0]["entry_context_override"]
     assert ctx["news_alignment"] == "WITH" and ctx["news_sentiment"] == 0.3 and ctx["macro_calendar_available"] is True
+
+
+def test_trend_filter_hides_only_signals_against_the_4h_trend() -> None:
+    bars = _walk(11, n=500)
+    now = int(bars[-1]["time"]) + st4h.BAR_SEC + 60
+    st = st4h.compute_arrays(bars)["st"]
+    i = 450
+    trend = int(st[i])
+    t_close = int(bars[i]["time"]) + st4h.BAR_SEC  # 4h bar i is closed at this time
+    with_trend = {"bar_ts": t_close, "direction": "BUY" if trend == 1 else "SELL"}
+    against = {"bar_ts": t_close, "direction": "SELL" if trend == 1 else "BUY"}
+    early = {"bar_ts": int(bars[50]["time"]), "direction": "SELL"}  # Supertrend still warming up: kept
+    kept, hidden = st4h.filter_against_trend([with_trend, against, early], bars, 900, now)
+    assert hidden == 1 and against not in kept and with_trend in kept and early in kept
+    # no 4h history at all: nothing is hidden
+    assert st4h.filter_against_trend([against], [], 900, now) == ([against], 0)

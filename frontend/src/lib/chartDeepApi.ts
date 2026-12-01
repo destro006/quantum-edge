@@ -82,6 +82,8 @@ export interface ExpertMarketCommentary {
 
 export interface SignalsHistoryResponse {
   warning?: string;
+  /** NFI signals against the Supertrend 4h trend are hidden (crypto only) */
+  trend_filter?: { engine: string; applied: boolean; hidden: number };
   symbol: string;
   requested_timeframe: string;
   effective_timeframe: string;

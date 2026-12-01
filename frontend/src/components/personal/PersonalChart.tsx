@@ -1196,6 +1196,14 @@ export const PersonalChart = memo(function PersonalChart({
               <strong className="text-long">{scorecard.wins} Doğru (✅)</strong> ·{" "}
               <strong className="text-amber-300">{scorecard.losses} Hatalı/Stop (❌)</strong> · Net İsabet:{" "}
               <strong className="text-[#38BDF8]">%{scorecard.win_rate_pct.toFixed(1)}</strong>
+              {immutablePack?.trend_filter?.applied && immutablePack.trend_filter.hidden > 0 && (
+                <span
+                  data-testid="chart-trend-filter-note"
+                  title="Supertrend 4 saatlik trendine ters NFI sinyalleri gösterilmez; ölçümlerde bu sinyaller daha kötü sonuç verdi."
+                >
+                  {" "}· <span className="text-[#F5C542]">{immutablePack.trend_filter.hidden} sinyal 4s trende ters, gizlendi</span>
+                </span>
+              )}
             </span>
           )}
           {signalHistoryError && <span className="text-amber-200">Geçmiş sinyaller yüklenemedi; bağlantı yenilenince tekrar denenecek.</span>}

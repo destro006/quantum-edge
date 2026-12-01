@@ -156,6 +156,9 @@ async def test_signals_history_1m_projects_15m(monkeypatch: pytest.MonkeyPatch, 
     requested: list[str] = []
 
     async def fake_history(symbol: str, timeframe: str = "15m", range_key: str = "1H", allow_network: bool = True, include_warmup_bars: int = 45) -> dict[str, Any]:
+        if timeframe == "4h":
+            # Supertrend trend filter's history: unavailable here, so the filter keeps every signal
+            raise RuntimeError("no 4h history in this test")
         requested.append(timeframe)
         return {
             "effective_timeframe": timeframe,
@@ -289,3 +292,30 @@ def test_q9_array_cache_key_distinguishes_series_with_same_ends() -> None:
     k1b = _q9_cache_key("BTC/USDT", 900, t, c1.copy(), 0.1, float("nan"), float("nan"), None, (c1, h, c1 - 0.5, h, None, None))
     assert k1 != k2
     assert k1 == k1b
+
+
+@pytest.mark.asyncio
+async def test_history_scorecard_counts_only_signals_kept_by_the_trend_filter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.main import app
+    import app.market.signal_ledger as sl
+
+    rows15 = _trend_with_dips(base=60000.0, sign=1.0, seed=7, end_ts=1_700_000_000, scale=2.5)
+
+    async def fake_history(symbol: str, timeframe: str = "15m", range_key: str = "1H", allow_network: bool = True, include_warmup_bars: int = 45) -> dict[str, Any]:
+        return {"effective_timeframe": timeframe, "window_start_ts": int(rows15[0]["time"]), "resolution_note_tr": None,
+                "candles": rows15, "_all_with_warmup": rows15}
+
+    async def hide_all(spec: Any, signals: list[dict[str, Any]], tf: str) -> dict[str, Any]:
+        return {"engine": "SUPERTREND_4H", "applied": True, "hidden": len(signals), "kept": []}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    monkeypatch.setattr(sl, "_supertrend_trend_filter", hide_all)
+    monkeypatch.setattr(sl, "_ledger_tmp_fallback_path", tmp_path / "ledger_tf.db")
+    monkeypatch.setattr(sl, "_ledger_ready_path", None)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        r = await client.get("/api/signals/history", params={"symbol": "BTC/USDT", "timeframe": "15m", "range": "1H", "mode": "PRO"})
+    body = r.json()
+    assert r.status_code == 200
+    assert body["signals"] == [] and body["scorecard"]["total"] == 0
+    assert body["trend_filter"]["applied"] is True and body["trend_filter"]["hidden"] >= 1
