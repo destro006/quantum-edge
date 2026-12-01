@@ -29,9 +29,10 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, type SignalItem } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
@@ -166,6 +167,7 @@ export const PersonalChart = memo(function PersonalChart({
   // Heikin Ashi display: HA of the bar before the forming one (seeds the live update) and of the forming one
   const [candleStyle, setCandleStyle] = useCandleStyle();
   const isHa = candleStyle === "HEIKIN_ASHI";
+  const [showSupertrend, setShowSupertrend] = useShowSupertrend();
   const haPrevRef = useRef<OhlcBar | null>(null);
   const haLastRef = useRef<OhlcBar | null>(null);
 
@@ -196,6 +198,7 @@ export const PersonalChart = memo(function PersonalChart({
   const [activeOscTab, setActiveOscTab] = useState<OscKey>("stoch_rsi");
 
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
+  const stPack = useSupertrendSignals(sym, showSupertrend);
   const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
@@ -571,6 +574,9 @@ export const PersonalChart = memo(function PersonalChart({
       }));
     }
     // Badges sit on the candles as drawn (Heikin Ashi or normal)
+    if (showSupertrend && stPack?.supported && stPack.symbol === data.symbol) {
+      signalItems = [...signalItems, ...supertrendSignalItems(stPack.signals)];
+    }
     const layers = buildSignalLayers(signalItems, barExtremes(shownCandles));
     markers.push(...layers.markers);
     badgePrimitiveRef.current?.setBadges(layers.badges);
@@ -738,6 +744,8 @@ export const PersonalChart = memo(function PersonalChart({
     clickedAiPack,
     effectiveOsc,
     isHa,
+    showSupertrend,
+    stPack,
   ]);
 
   // Draw Single-Click / Double-Click AI Structural `Giriş / SL / TP1 / TP2` Price Lines
@@ -1130,6 +1138,30 @@ export const PersonalChart = memo(function PersonalChart({
           >
             {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
             <span>Geçmiş Sinyaller: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-supertrend-signals-btn"
+            aria-pressed={showSupertrend}
+            onClick={() => setShowSupertrend(!showSupertrend)}
+            title={
+              stPack?.supported === false
+                ? stPack.note_tr ?? "Supertrend 4s bu paritede yok"
+                : "Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
+            }
+            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
+              showSupertrend
+                ? "bg-[#1A160A] border-[#F5C542]/60 text-[#F5C542]"
+                : "bg-[#070A10] border-[#1E2636] text-muted"
+            }`}
+          >
+            <span>
+              Supertrend: {showSupertrend ? "AÇIK" : "GİZLİ"}
+              {showSupertrend && stPack?.stats && stPack.stats.count > 0
+                ? ` · %${Math.round(stPack.stats.win_rate_pct ?? 0)} isabet`
+                : ""}
+            </span>
           </button>
 
           <button

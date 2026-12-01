@@ -23,9 +23,10 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
   buildInstantClickedAiLevels,
@@ -134,6 +135,8 @@ export function ChartWorkspace() {
   // Heikin Ashi display (shared preference with the Personal chart)
   const [candleStyle, setCandleStyle] = useCandleStyle();
   const isHa = candleStyle === "HEIKIN_ASHI";
+  const [showSupertrend, setShowSupertrend] = useShowSupertrend();
+  const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
   const haPrevRef = useRef<OhlcBar | null>(null);
   const haLastRef = useRef<OhlcBar | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -404,13 +407,16 @@ export function ChartWorkspace() {
             text: m.text,
           }))
       : [];
+    let items: SignalItem[] = [];
     if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
-      const layers = buildSignalLayers(immutableSignalItems(immutableSignals.signals), barExtremes(shownCandles));
-      markers.push(...layers.markers);
-      badgePrimitiveRef.current?.setBadges(layers.badges);
-    } else {
-      badgePrimitiveRef.current?.setBadges([]);
+      items = immutableSignalItems(immutableSignals.signals);
     }
+    if (showSupertrend && stPack?.supported && stPack.symbol === analysis.symbol) {
+      items = [...items, ...supertrendSignalItems(stPack.signals)];
+    }
+    const layers = buildSignalLayers(items, barExtremes(shownCandles));
+    markers.push(...layers.markers);
+    badgePrimitiveRef.current?.setBadges(layers.badges);
     cs.setMarkers(sortMarkers(markers));
 
     for (const pl of priceLinesRef.current) {
@@ -471,7 +477,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -812,6 +818,19 @@ export function ChartWorkspace() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            data-testid="pro-supertrend-toggle"
+            aria-pressed={showSupertrend}
+            onClick={() => setShowSupertrend(!showSupertrend)}
+            title="Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
+            className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+              showSupertrend ? "border-[#F5C542]/60 bg-[#1A160A] text-[#F5C542]" : "border-hairline bg-canvas text-muted hover:text-ink"
+            }`}
+          >
+            {showSupertrend ? "Supertrend ✓" : "Supertrend"}
+          </button>
 
           <button
             type="button"

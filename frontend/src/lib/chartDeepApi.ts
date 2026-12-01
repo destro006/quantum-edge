@@ -476,6 +476,12 @@ export const chartDeepApi = {
       `/api/signals/history?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}&mode=${mode}`
     ),
 
+  /** Supertrend 4h signals (the autonomous test trader's engine) with finished trades' results */
+  getSupertrendSignals: (symbol: string, range: "1A" | "3A" | "6A" = "3A") =>
+    reqJson<SupertrendSignalsResponse>(
+      `/api/signals/supertrend?symbol=${encodeURIComponent(symbol)}&range=${range}`
+    ),
+
   synthesizePersonalScan: (timeframe: string = "15m") =>
     reqJson<PersonalSynthesizeScanResponse>("/api/personal/synthesize-scan", {
       method: "POST",
@@ -495,3 +501,26 @@ export const chartDeepApi = {
       body: JSON.stringify(body),
     }),
 };
+
+export interface SupertrendSignal {
+  engine: "SUPERTREND_4H";
+  direction: "BUY" | "SELL";
+  signal_bar_ts: number;
+  /** Open time of the 4h bar the trade enters on */
+  entry_ts: number;
+  entry_price: number;
+  stop_loss: number;
+  tp1: number;
+  outcome: "OPEN" | "WIN" | "LOSS";
+  net_r: number | null;
+}
+
+export interface SupertrendSignalsResponse {
+  symbol: string;
+  engine: "SUPERTREND_4H";
+  timeframe: "4h";
+  supported: boolean;
+  signals: SupertrendSignal[];
+  stats?: { count: number; win_rate_pct: number | null; net_r: number };
+  note_tr?: string;
+}

@@ -1,6 +1,6 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
-import type { ImmutableSignalRecord } from "@/lib/chartDeepApi";
+import type { ImmutableSignalRecord, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
  * BUY / SELL colours: BUY green, SELL red. On the chart they are drawn as callout badges with a white rim
@@ -55,6 +55,19 @@ export interface SignalItem {
   direction: string;
   outcomeText: string;
   synthetic?: boolean;
+  /** "ST" = Supertrend 4h signal: gold rim, "ST" prefix, drawn one step further from the candle */
+  kind?: "ST";
+}
+
+export const SUPERTREND_RIM = "#F5C542";
+
+export function supertrendSignalItems(signals: SupertrendSignal[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.net_r;
+    const outcome =
+      s.outcome === "OPEN" ? " ⏳" : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
+    return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ST" as const };
+  });
 }
 
 export function immutableSignalItems(signals: ImmutableSignalRecord[]): SignalItem[] {
@@ -86,9 +99,14 @@ export function buildSignalLayers(
   for (const raw of items) {
     if (raw.time < first || raw.time >= last + Math.max(step, 1)) continue;
     const barTime = floorToBar(times, raw.time);
-    const k = `${barTime}:${raw.direction}`;
+    const k = `${barTime}:${raw.direction}:${raw.kind ?? ""}`;
     const prev = latest.get(k);
     if (!prev || raw.time >= prev.time) latest.set(k, raw);
+  }
+  // Bars that already carry a non-Supertrend badge in a direction: the Supertrend badge moves one step out
+  const stackedOn = new Set<string>();
+  for (const [k, v] of Array.from(latest.entries())) {
+    if (!v.kind) stackedOn.add(k.split(":").slice(0, 2).join(":"));
   }
   for (const raw of Array.from(latest.values())) {
     // A signal outside the loaded candles used to be snapped onto the edge bar, so older signals piled up
@@ -105,7 +123,9 @@ export function buildSignalLayers(
         time: it.time,
         price: isBuy ? bar.low : bar.high,
         direction: isBuy ? "BUY" : "SELL",
-        text: String(m.text ?? "").replace(/^[▲▼]\s*/, ""),
+        text: `${it.kind === "ST" ? "ST " : ""}${String(m.text ?? "").replace(/^[▲▼]\s*/, "")}`,
+        rim: it.kind === "ST" ? SUPERTREND_RIM : undefined,
+        offsetPx: it.kind === "ST" && stackedOn.has(`${it.time}:${it.direction}`) ? 28 : 0,
         fill: signalMarkerColor(it.direction, it.synthetic),
         fillDark: it.synthetic ? "#475569" : isBuy ? SIGNAL_BUY_DARK : SIGNAL_SELL_DARK,
       });

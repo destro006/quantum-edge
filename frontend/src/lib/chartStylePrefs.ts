@@ -33,6 +33,43 @@ export function setCandleStyle(next: CandleStyle): void {
   listeners.forEach((l) => l());
 }
 
+const ST_KEY = "qe:show-supertrend";
+const stListeners = new Set<() => void>();
+let stCurrent: boolean | null = null;
+
+function stSnapshot(): boolean {
+  if (stCurrent === null) {
+    try {
+      stCurrent = typeof window === "undefined" ? true : window.localStorage.getItem(ST_KEY) !== "0";
+    } catch {
+      stCurrent = true;
+    }
+  }
+  return stCurrent;
+}
+
+/** Supertrend 4h signals on the charts (on by default), remembered on this device. */
+export function useShowSupertrend(): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      stListeners.add(cb);
+      return () => stListeners.delete(cb);
+    },
+    stSnapshot,
+    () => true,
+  );
+  const set = (next: boolean) => {
+    stCurrent = next;
+    try {
+      window.localStorage.setItem(ST_KEY, next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    stListeners.forEach((l) => l());
+  };
+  return [v, set];
+}
+
 export function useCandleStyle(): [CandleStyle, (s: CandleStyle) => void] {
   const style = useSyncExternalStore(
     (cb) => {

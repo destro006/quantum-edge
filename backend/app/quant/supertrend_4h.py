@@ -122,3 +122,88 @@ def plan_levels(entry: float, direction: str, sl_dist: float) -> dict[str, float
         "tp1": entry + d * TP1_R * sl_dist,
         "tp2": entry + d * TP2_R * sl_dist,
     }
+
+
+ROUNDTRIP_COST_FRAC = 0.0010  # crypto taker fees + spread, same as the research
+
+
+def simulate_outcome(
+    a: dict[str, np.ndarray], opens: np.ndarray, highs: np.ndarray, lows: np.ndarray, t: int
+) -> Optional[dict[str, Any]]:
+    """Replay one signal with the live exit plan on later closed 4h bars (stop-first, gap fills at the open).
+    Returns None while the trade would still be open."""
+    n = len(opens)
+    if t + 1 >= n:
+        return None
+    d = int(a["signal"][t])
+    risk = SL_ATR * float(a["atr14"][t])
+    entry = float(opens[t + 1])
+    sl = entry - d * risk
+    banked, rem, half_done = 0.0, 1.0, False
+    best = entry
+    mfe = 0.0
+    k_end = t + 1 + MAX_HOLD_BARS
+    if k_end >= n:
+        k_end_eff = n - 1
+    else:
+        k_end_eff = k_end
+    exit_r: Optional[float] = None
+    k = t + 1
+    for k in range(t + 1, k_end_eff + 1):
+        hk, lk, ok = float(highs[k]), float(lows[k]), float(opens[k])
+        if (d == 1 and lk <= sl) or (d == -1 and hk >= sl):
+            fill = (min(ok, sl) if d == 1 else max(ok, sl)) if k > t + 1 else sl
+            exit_r = (fill - entry) * d / risk
+            break
+        fav = hk if d == 1 else lk
+        mfe = max(mfe, (fav - entry) * d / risk)
+        if not half_done and mfe >= TP1_R:
+            half_done = True
+            banked, rem = TP1_PART * TP1_R, 1.0 - TP1_PART
+            sl = max(sl, entry) if d == 1 else min(sl, entry)
+        if half_done and mfe >= TP2_R:
+            exit_r = TP2_R
+            break
+        if half_done or mfe >= TP1_R:
+            best = max(best, fav) if d == 1 else min(best, fav)
+            trail = best - d * TRAIL_ATR * float(a["atr14"][k])
+            sl = max(sl, trail) if d == 1 else min(sl, trail)
+    if exit_r is None:
+        if k_end >= n:
+            return None  # still running on the newest bars
+        exit_r = (float(a["close"][k_end]) - entry) * d / risk
+    net_r = banked + rem * exit_r - ROUNDTRIP_COST_FRAC * entry / risk
+    return {"net_r": round(net_r, 3), "half_taken": half_done}
+
+
+def historical_signals(bars: Sequence[dict[str, Any]], now_ts: float) -> list[dict[str, Any]]:
+    """Every Supertrend 4h signal in `bars` with its plan and, once finished, its result (in R, after costs)."""
+    rows = closed_bars(bars, now_ts)
+    if len(rows) < MIN_BARS + 2:
+        return []
+    a = compute_arrays(rows)
+    o = np.array([float(b["open"]) for b in rows], dtype=np.float64)
+    h = np.array([float(b["high"]) for b in rows], dtype=np.float64)
+    lo = np.array([float(b["low"]) for b in rows], dtype=np.float64)
+    out: list[dict[str, Any]] = []
+    for t in np.nonzero(a["signal"])[0]:
+        t = int(t)
+        d = int(a["signal"][t])
+        entry_ts = int(rows[t]["time"]) + BAR_SEC
+        entry = float(o[t + 1]) if t + 1 < len(rows) else float(a["close"][t])
+        lv = plan_levels(entry, "BUY" if d == 1 else "SELL", SL_ATR * float(a["atr14"][t]))
+        res = simulate_outcome(a, o, h, lo, t)
+        out.append(
+            {
+                "engine": ENGINE_ID,
+                "direction": "BUY" if d == 1 else "SELL",
+                "signal_bar_ts": int(rows[t]["time"]),
+                "entry_ts": entry_ts,
+                "entry_price": round(entry, 8),
+                "stop_loss": round(lv["stop_loss"], 8),
+                "tp1": round(lv["tp1"], 8),
+                "outcome": "OPEN" if res is None else ("WIN" if res["net_r"] > 0 else "LOSS"),
+                "net_r": None if res is None else res["net_r"],
+            }
+        )
+    return out

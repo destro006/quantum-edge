@@ -20,6 +20,10 @@ export interface SignalBadge {
   fill: string;
   /** Bottom colour of the badge gradient */
   fillDark: string;
+  /** Rim colour (default white); Supertrend badges use gold */
+  rim?: string;
+  /** Extra distance from the candle in px, so a second badge on the same bar does not cover the first */
+  offsetPx?: number;
 }
 
 interface RenderedBadge {
@@ -29,6 +33,8 @@ interface RenderedBadge {
   text: string;
   fill: string;
   fillDark: string;
+  rim: string;
+  offsetPx: number;
 }
 
 /** Space between the candle's low/high and the tip of the badge's pointer */
@@ -60,7 +66,8 @@ class BadgeRenderer implements ISeriesPrimitivePaneRenderer {
       for (const b of this.badges) {
         const w = ctx.measureText(b.text).width + padX * 2;
         const cx = b.x * hr;
-        const tipY = b.up ? b.y * vr + TIP_GAP_PX * vr : b.y * vr - TIP_GAP_PX * vr;
+        const gap = (TIP_GAP_PX + b.offsetPx) * vr;
+        const tipY = b.up ? b.y * vr + gap : b.y * vr - gap;
         const top = b.up ? tipY + ptr : tipY - ptr - h;
         const left = cx - w / 2;
         const bottom = top + h;
@@ -95,7 +102,7 @@ class BadgeRenderer implements ISeriesPrimitivePaneRenderer {
         ctx.shadowColor = "transparent";
         // A light rim separates the badge from same-coloured candles behind it
         ctx.lineWidth = 1.4 * vr;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.strokeStyle = b.rim;
         ctx.stroke();
 
         ctx.fillStyle = "#FFFFFF";
@@ -162,8 +169,18 @@ export class SignalBadgePrimitive implements ISeriesPrimitive<Time> {
       const x = ts.timeToCoordinate(b.time as unknown as Time);
       const y = series.priceToCoordinate(b.price);
       if (x === null || y === null) continue;
-      const text = compact ? (b.direction === "BUY" ? "BUY" : "SELL") : b.text;
-      out.push({ x, y, up: b.direction === "BUY", text, fill: b.fill, fillDark: b.fillDark });
+      const short = b.direction === "BUY" ? "BUY" : "SELL";
+      const text = compact ? (b.text.startsWith("ST ") ? `ST ${short}` : short) : b.text;
+      out.push({
+        x,
+        y,
+        up: b.direction === "BUY",
+        text,
+        fill: b.fill,
+        fillDark: b.fillDark,
+        rim: b.rim ?? "rgba(255, 255, 255, 0.85)",
+        offsetPx: b.offsetPx ?? 0,
+      });
     }
     return out;
   }

@@ -181,3 +181,50 @@ async def test_entry_loop_opens_with_the_backtested_levels(tmp_path: Path, monke
     # Same closed bar again: no duplicate order
     await svc._supertrend_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, now + 30)
     assert len(placed) == 1
+
+
+def test_chart_outcomes_match_the_research_backtest() -> None:
+    """The R shown on the chart for each Supertrend signal equals the research tool's result for that trade."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import strategy_lab as lab
+
+    plan = lab.Exit("YARI@0.7R+BE", tp1_r=0.7, part=0.5, lock_r=0.0, trail_atr=3.0, trail_from_r=0.7, cap_r=8.0)
+    for seed in (4, 5, 6):
+        bars = _walk(seed, n=700)
+        now = int(bars[-1]["time"]) + st4h.BAR_SEC + 60
+        x = lab.indicators(bars)
+        sig, sl_atr, _ = lab.f_supertrend(x)
+        ref = {tr["t"]: tr["net_r"] for tr in lab.simulate(x, sig, sl_atr, plan, st4h.ROUNDTRIP_COST_FRAC, st4h.MAX_HOLD_BARS)}
+        ours = {s["signal_bar_ts"]: s for s in st4h.historical_signals(bars, now)}
+        compared = 0
+        for t, r in ref.items():
+            s = ours[t]
+            if s["outcome"] == "OPEN":
+                continue
+            assert s["net_r"] == pytest.approx(r, abs=1e-3)
+            compared += 1
+        assert compared > 0
+
+
+@pytest.mark.asyncio
+async def test_supertrend_signals_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    bars = _walk(7, n=600)
+
+    async def fake_history(symbol: str, timeframe: str = "4h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        return {"effective_timeframe": "4h", "candles": bars, "_all_with_warmup": bars}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        r = await client.get("/api/signals/supertrend", params={"symbol": "BTC/USDT", "range": "3A"})
+        gold = await client.get("/api/signals/supertrend", params={"symbol": "XAUUSD"})
+    body = r.json()
+    assert r.status_code == 200 and body["supported"] is True and body["signals"]
+    assert {s["direction"] for s in body["signals"]} <= {"BUY", "SELL"}
+    assert body["stats"]["count"] == sum(1 for s in body["signals"] if s["outcome"] != "OPEN")
+    assert gold.json()["supported"] is False and gold.json()["signals"] == []

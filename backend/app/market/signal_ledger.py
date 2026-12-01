@@ -553,6 +553,41 @@ async def persist_and_merge_immutable_ledger(
     return _ledger_rows_to_dicts(rows)
 
 
+@router.get("/supertrend")
+async def get_supertrend_signals(
+    symbol: str = Query("BTC/USDT"),
+    range_key: Literal["1A", "3A", "6A"] = Query("3A", alias="range"),
+) -> dict[str, Any]:
+    """Supertrend 4h signals (the autonomous test trader's engine) with each finished trade's result in R."""
+    import time as _time
+
+    from app.quant import supertrend_4h as st4h
+
+    spec = get_instrument(symbol)
+    base: dict[str, Any] = {"symbol": spec.symbol, "engine": st4h.ENGINE_ID, "timeframe": st4h.TIMEFRAME}
+    if spec.asset_class != "CRYPTO":
+        return {**base, "supported": False, "signals": [], "note_tr": "Supertrend 4s yalnızca kripto paritelerde test edildi."}
+    try:
+        hist = await load_deep_chart_history(spec.symbol, timeframe=st4h.TIMEFRAME, range_key=range_key, include_warmup_bars=0)
+    except Exception as exc:
+        logger.warning("Supertrend history failed for %s: %s", spec.symbol, exc)
+        return {**base, "supported": True, "signals": [], "note_tr": "4 saatlik geçmiş şu an alınamadı."}
+    bars = hist.get("_all_with_warmup") or hist.get("candles") or []
+    sigs = st4h.historical_signals(bars, _time.time())
+    done = [x for x in sigs if x["outcome"] != "OPEN"]
+    wins = sum(1 for x in done if x["outcome"] == "WIN")
+    return {
+        **base,
+        "supported": True,
+        "signals": sigs,
+        "stats": {
+            "count": len(done),
+            "win_rate_pct": round(100.0 * wins / len(done), 1) if done else None,
+            "net_r": round(sum(float(x["net_r"]) for x in done), 2),
+        },
+    }
+
+
 @router.get("/history")
 async def get_immutable_signals_history(
     symbol: str = Query("XAUUSD"),
