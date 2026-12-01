@@ -2,32 +2,49 @@ import type { SeriesMarker, Time } from "lightweight-charts";
 import type { ImmutableSignalRecord } from "@/lib/chartDeepApi";
 
 /**
+ * BUY / SELL marker colours. They are deliberately NOT the candle colours (green #00C896 / red #F2495C):
+ * an arrow in the same colour as the candle under it disappeared into the bar. Cyan / magenta stay
+ * readable on the dark chart and on top of both green and red candles.
+ */
+export const SIGNAL_BUY_COLOR = "#22E1FF";
+export const SIGNAL_SELL_COLOR = "#FF4FD8";
+export const SIGNAL_SYNTH_COLOR = "#64748B";
+export const SIGNAL_MARKER_SIZE = 2;
+
+export function signalMarkerColor(direction: string, synthetic = false): string {
+  if (synthetic) return SIGNAL_SYNTH_COLOR;
+  return direction === "BUY" ? SIGNAL_BUY_COLOR : SIGNAL_SELL_COLOR;
+}
+
+/** One BUY / SELL arrow: the colour always says the direction, the text says the outcome. */
+export function signalMarker(
+  time: number,
+  direction: string,
+  outcomeText: string,
+  synthetic = false,
+): SeriesMarker<Time> {
+  const isBuy = direction === "BUY";
+  return {
+    time: time as unknown as Time,
+    position: isBuy ? "belowBar" : "aboveBar",
+    color: signalMarkerColor(direction, synthetic),
+    shape: isBuy ? "arrowUp" : "arrowDown",
+    text: `${isBuy ? "▲ BUY" : "▼ SELL"}${outcomeText}`,
+    size: SIGNAL_MARKER_SIZE,
+  };
+}
+
+/**
  * Historical BUY / SELL signals as native chart markers: every signal is drawn (no collision culling),
- * glued to its bar while zooming/scrolling. BUY = green arrow under the bar, SELL = red arrow over it.
+ * glued to its bar while zooming/scrolling. BUY = cyan arrow under the bar, SELL = magenta arrow over it.
  */
 export function buildSignalMarkers(signals: ImmutableSignalRecord[]): SeriesMarker<Time>[] {
-  const out: SeriesMarker<Time>[] = [];
-  for (const s of signals) {
-    const isBuy = s.direction === "BUY";
+  return signals.map((s) => {
     let suffix = " ⏳";
-    let color = isBuy ? "#00C896" : "#F2495C";
-    if (s.outcome === "TP_HIT") {
-      suffix = s.realized_r > 0 ? ` ✅ +${s.realized_r.toFixed(1)}R` : " ✅";
-    } else if (s.outcome === "SL_HIT") {
-      suffix = " ❌";
-      color = isBuy ? "#0E8F6E" : "#B8394A";
-    }
-    if (s.synthetic) color = "#64748B";
-    out.push({
-      time: s.bar_ts as unknown as Time,
-      position: isBuy ? "belowBar" : "aboveBar",
-      color,
-      shape: isBuy ? "arrowUp" : "arrowDown",
-      text: `${s.direction}${suffix}`,
-      size: 1.4,
-    });
-  }
-  return out;
+    if (s.outcome === "TP_HIT") suffix = s.realized_r > 0 ? ` ✅ +${s.realized_r.toFixed(1)}R` : " ✅";
+    else if (s.outcome === "SL_HIT") suffix = " ❌";
+    return signalMarker(s.bar_ts, s.direction, `${suffix}${s.synthetic ? " 🧪" : ""}`, Boolean(s.synthetic));
+  });
 }
 
 export function sortMarkers(markers: SeriesMarker<Time>[]): SeriesMarker<Time>[] {

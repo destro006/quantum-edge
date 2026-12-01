@@ -29,7 +29,7 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { findSignalNear, sortMarkers } from "@/lib/signalMarkers";
+import { buildSignalMarkers, findSignalNear, signalMarker, sortMarkers } from "@/lib/signalMarkers";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
   buildInstantClickedAiLevels,
@@ -543,47 +543,10 @@ export const PersonalChart = memo(function PersonalChart({
     // 100% Honest Non-Repainting Historical BUY/SELL Markers (`TP_HIT` = ✅, `SL_HIT` = ❌ kept permanently!)
     const markers: SeriesMarker<Time>[] = [];
     if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
-      for (const s of immutablePack.signals) {
-        const isBuy = s.direction === "BUY";
-        // Signals on display-only synthetic continuity bars are muted & tagged 🧪 (never stored in the ledger)
-        const synthTag = s.synthetic ? " 🧪" : "";
-        const synthColor = s.synthetic ? "#64748B" : null;
-        if (s.outcome === "TP_HIT") {
-          markers.push({
-            time: s.bar_ts as unknown as Time,
-            position: isBuy ? "belowBar" : "aboveBar",
-            color: synthColor ?? (isBuy ? "#00C896" : "#38BDF8"),
-            shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ✅${synthTag}`,
-          });
-        } else if (s.outcome === "SL_HIT") {
-          // Failed signals remain permanently visible with distinct ❌ (SL) styling!
-          markers.push({
-            time: s.bar_ts as unknown as Time,
-            position: isBuy ? "belowBar" : "aboveBar",
-            color: synthColor ?? "#F59E0B",
-            shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ❌ (SL)${synthTag}`,
-          });
-        } else {
-          markers.push({
-            time: s.bar_ts as unknown as Time,
-            position: isBuy ? "belowBar" : "aboveBar",
-            color: synthColor ?? "#D4A84B",
-            shape: isBuy ? "arrowUp" : "arrowDown",
-            text: `${s.direction} ⏳${synthTag}`,
-          });
-        }
-      }
+      markers.push(...buildSignalMarkers(immutablePack.signals));
     } else if (showImmutableSignals && (config.show_buy_sell_signals ?? config.show_past_markers)) {
       for (const m of data.markers) {
-        markers.push({
-          time: m.trigger_time as unknown as Time,
-          position: m.direction === "BUY" ? "belowBar" : "aboveBar",
-          color: m.status === "SL_HIT" ? "#F59E0B" : m.direction === "BUY" ? "#00C896" : "#F2495C",
-          shape: m.direction === "BUY" ? "arrowUp" : "arrowDown",
-          text: m.status === "SL_HIT" ? `${m.direction} ❌ (SL)` : `${m.direction} ✅`,
-        });
+        markers.push(signalMarker(m.trigger_time, m.direction, m.status === "SL_HIT" ? " ❌ (SL)" : " ✅"));
       }
     }
 

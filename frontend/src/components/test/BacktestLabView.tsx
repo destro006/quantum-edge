@@ -52,6 +52,7 @@ import { formatLotLabel, formatUsdAmount, normalizeLot, usdBudgetToLotsAndUnits 
 import { LocaleNumberInput } from "@/lib/num";
 import type { TestWorkspaceInstrument, TestWorkspaceStateResponse } from "@/lib/testWorkspaceApi";
 import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
+import { signalMarker } from "@/lib/signalMarkers";
 
 interface BacktestLabViewProps {
   instruments: TestWorkspaceInstrument[];
@@ -686,13 +687,7 @@ export function BacktestLabView({
     const markers: SeriesMarker<Time>[] = [];
     for (const tr of replayPairTrades) {
       if (tr.entry_time <= playheadTime) {
-        markers.push({
-          time: tr.entry_time as Time,
-          position: tr.direction === "BUY" ? "belowBar" : "aboveBar",
-          color: tr.direction === "BUY" ? "#00C896" : "#F2495C",
-          shape: tr.direction === "BUY" ? "arrowUp" : "arrowDown",
-          text: `#${tr.seq} ${tr.direction} @ ${tr.entry_price}`,
-        });
+        markers.push(signalMarker(tr.entry_time, tr.direction, ` #${tr.seq} @ ${tr.entry_price}`));
       }
       if (tr.exit_time <= playheadTime) {
         markers.push({
