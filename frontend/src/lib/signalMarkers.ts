@@ -70,6 +70,33 @@ export function supertrendSignalItems(signals: SupertrendSignal[]): SignalItem[]
   });
 }
 
+/** Supertrend 4h signals in the shape the hover card reads, so their badges explain themselves too. */
+export function supertrendHoverRecords(signals: SupertrendSignal[], symbol: string): ImmutableSignalRecord[] {
+  return signals.map((s) => {
+    const r = s.net_r ?? 0;
+    const done = s.outcome !== "OPEN";
+    return {
+      id: `st-${symbol}-${s.entry_ts}`,
+      symbol,
+      timeframe: "4h",
+      mode: "PRO",
+      bar_ts: s.entry_ts,
+      direction: s.direction,
+      entry_price: s.entry_price,
+      sl_price: s.stop_loss,
+      tp1_price: s.tp1,
+      tp2_price: Number.NaN,
+      score: Number.NaN,
+      combo_label_tr: s.reason_tr || `Supertrend 4s ${s.direction === "BUY" ? "yukarı" : "aşağı"} döndü`,
+      outcome: !done ? "OPEN" : s.outcome === "WIN" ? "TP_HIT" : "SL_HIT",
+      outcome_label_tr: !done ? "⏳ Açık" : `${s.outcome === "WIN" ? "✅ Kazandı" : "❌ Kaybetti"} (${r >= 0 ? "+" : ""}${r.toFixed(2)}R, komisyon sonrası)`,
+      realized_r: r,
+      resolved_ts: null,
+      badge_tr: "ST · Supertrend 4 saatlik (otonom test stratejisi)",
+    };
+  });
+}
+
 export function immutableSignalItems(signals: ImmutableSignalRecord[]): SignalItem[] {
   return signals.map((s) => {
     let suffix = " ⏳";

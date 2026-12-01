@@ -262,8 +262,10 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
         return mixed_bars, "TEST_MULTI_REGIME"
 
     monkeypatch.setattr(be_mod, "load_historical_candles_for_backtest", _mock_loader)
-    ver_before = int(brain_service.brain_version)
     with TestClient(app) as client:
+        # Read the version after app startup: the lifespan reloads it from the brain DB, so a value read
+        # before the client started could already be stale (order-dependent failure in the full suite).
+        ver_before = int(brain_service.brain_version)
         resp = client.post(
             "/api/backtest/retrain-quant-v9?wait=true",
             json={"scope_preset": "CUSTOM", "symbols": ["BTC/USDT", "ETH/USDT"], "timeframe": "15m", "lookback_days": 14},

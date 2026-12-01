@@ -70,24 +70,27 @@ export function useShowSupertrend(): [boolean, (v: boolean) => void] {
   return [v, set];
 }
 
-const NFI_KEY = "qe:show-nfi-signals";
+// v2 key: the default flipped to ON (owner's choice 2026-12-01), so an older stored "off" does not linger
+const NFI_KEY = "qe:show-nfi-signals-v2";
 const nfiListeners = new Set<() => void>();
 let nfiCurrent: boolean | null = null;
 
 function nfiSnapshot(): boolean {
   if (nfiCurrent === null) {
     try {
-      nfiCurrent = typeof window === "undefined" ? false : window.localStorage.getItem(NFI_KEY) === "1";
+      nfiCurrent = typeof window === "undefined" ? true : window.localStorage.getItem(NFI_KEY) !== "0";
     } catch {
-      nfiCurrent = false;
+      nfiCurrent = true;
     }
   }
   return nfiCurrent;
 }
 
 /**
- * NFI past signals on the charts. Off by default: across 9 crypto pairs (15m/30m/1h, 2025-2026) they were not
- * profitable in most cells, while Supertrend 4h was in every year tested. One tap turns them on (remembered).
+ * NFI past signals on the charts. ON by default at the owner's request (2026-12-01): on crypto the server keeps
+ * only those in the direction of the Supertrend 4h trend. They were not profitable after costs in most tested
+ * cells (9 crypto pairs, 15m/30m/1h, 2025-2026), so each one carries a warning in its hover card.
+ * One tap hides them (remembered).
  */
 export function useShowNfiSignals(): [boolean, (v: boolean) => void] {
   const v = useSyncExternalStore(
@@ -96,7 +99,7 @@ export function useShowNfiSignals(): [boolean, (v: boolean) => void] {
       return () => nfiListeners.delete(cb);
     },
     nfiSnapshot,
-    () => false,
+    () => true,
   );
   const set = (next: boolean) => {
     nfiCurrent = next;

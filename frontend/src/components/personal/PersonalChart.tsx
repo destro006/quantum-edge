@@ -29,7 +29,7 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
@@ -200,6 +200,8 @@ export const PersonalChart = memo(function PersonalChart({
 
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
   const stPack = useSupertrendSignals(sym, showSupertrend);
+  const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
+  stHoverRef.current = showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : [];
   const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
@@ -397,7 +399,8 @@ export const PersonalChart = memo(function PersonalChart({
       }
       const imm =
         immutableByTimeRef.current.get(param.time) ??
-        findSignalNear(Array.from(immutableByTimeRef.current.values()), param.time, tfRef.current);
+        findSignalNear(Array.from(immutableByTimeRef.current.values()), param.time, tfRef.current) ??
+        findSignalNear(stHoverRef.current, param.time, tfRef.current);
       setHoveredImmutable(imm);
       setHoveredLegacyMarker(imm ? null : legacyMarkerByTimeRef.current.get(param.time) ?? null);
     });
