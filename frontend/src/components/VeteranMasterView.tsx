@@ -641,7 +641,7 @@ export function VeteranMasterView() {
               </div>
             </div>
             <div className="p-2 rounded bg-canvas border border-hairline">
-              <div className="text-[10px] text-muted font-sans">{isTr ? "Komisyon Sonrası Kâr" : "Post-Fee Net"}</div>
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Parite Net Toplamı" : "Sum of Pair Net Results"}</div>
               <div className={`text-sm font-bold ${(wfSummary?.post_fee_net_profit_pct ?? 0) >= 0 ? "text-long" : "text-short"}`}>
                 {(wfSummary?.post_fee_net_profit_pct ?? 0) >= 0 ? "+" : ""}
                 {(wfSummary?.post_fee_net_profit_pct ?? 0).toFixed(2)}%
@@ -654,12 +654,25 @@ export function VeteranMasterView() {
               </div>
             </div>
             <div className="p-2 rounded bg-canvas border border-hairline">
-              <div className="text-[10px] text-muted font-sans">{isTr ? "Canlı Kayma (Slippage)" : "Live Slippage"}</div>
+              <div className="text-[10px] text-muted font-sans">{isTr ? "Ölçülen Canlı Kayma" : "Measured Live Slippage"}</div>
               <div className="text-sm font-bold text-ink">
-                %{costSummary?.avg_observed_slippage_pct?.toFixed(3) ?? "0.025"} ({costSummary?.tracked_live_fills ?? 0} {isTr ? "dolum" : "fills"})
+                {(costSummary?.tracked_live_fills ?? 0) > 0
+                  ? `%${costSummary?.avg_observed_slippage_pct?.toFixed(3) ?? "0.000"}`
+                  : isTr ? "Ölçülmedi" : "Not measured"} ({costSummary?.tracked_live_fills ?? 0} {isTr ? "dolum" : "fills"})
               </div>
             </div>
           </div>
+          {(wfSummary?.pairs ?? []).some((pair) => pair.trades >= 10) && (
+            <div className="space-y-1 border-t border-hairline pt-2 font-mono text-[10px] text-muted">
+              <div className="font-sans">{isTr ? "Parite başına işlem bazlı risk ölçüleri (yıllıklandırılmamış, en az 10 işlem)" : "Per-pair, per-trade risk metrics (not annualized, at least 10 trades)"}</div>
+              {(wfSummary?.pairs ?? []).filter((pair) => pair.trades >= 10).map((pair) => (
+                <div key={pair.symbol} className="flex flex-wrap justify-between gap-x-2">
+                  <span className="text-ink">{pair.symbol} ({pair.trades})</span>
+                  <span>Sharpe {pair.trade_sharpe_ratio?.toFixed(2) ?? "—"} · Sortino {pair.trade_sortino_ratio?.toFixed(2) ?? "—"} · {isTr ? "Azami ardışık kayıp" : "Max loss streak"} {pair.max_consecutive_losses ?? "—"}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="xl:col-span-7 p-4 rounded bg-panel border border-hairline space-y-2.5 text-xs">

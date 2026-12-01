@@ -3189,6 +3189,9 @@ class QuantumMetaLearner:
                         "profit_factor": oos_m.profit_factor,
                         "total_cost_pct": oos_m.total_cost_pct,
                         "max_drawdown_pct": oos_m.max_drawdown_pct,
+                        "trade_sharpe_ratio": oos_m.trade_sharpe_ratio,
+                        "trade_sortino_ratio": oos_m.trade_sortino_ratio,
+                        "max_consecutive_losses": oos_m.max_consecutive_losses,
                         "filter_vetoed_trades": int(getattr(oos_m, "filter_vetoed_trades", 0)),
                     }
                     pair_rows.append(row)

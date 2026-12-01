@@ -119,6 +119,7 @@ def _make_analysis(sig: SignalRecord, live_price: float) -> PairAnalysisResponse
 async def test_micro_tick_jitter_locks_signal_id_slot_id_and_push_cards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(config.settings, "signals_observation_mode", False)
     monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "dedup_paper.db"))
     monkeypatch.setattr(config.settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(config.settings, "database_url", "")
@@ -215,6 +216,7 @@ async def test_micro_tick_jitter_locks_signal_id_slot_id_and_push_cards(
 async def test_open_trade_emits_cancel_slot_id_and_reversal_issues_fresh_wave(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(config.settings, "signals_observation_mode", False)
     monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "rev_paper.db"))
     monkeypatch.setattr(config.settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(config.settings, "database_url", "")
@@ -295,6 +297,44 @@ async def test_open_trade_emits_cancel_slot_id_and_reversal_issues_fresh_wave(
             assert flip_card["event_uid"].startswith("XAGUSD-BUY-wave")
             assert flip_card["slot_id"] == expected_slot
             assert expected_slot not in d_flip["cancel_slot_ids"]
+    finally:
+        auto_stream.active_signals.clear()
+        auto_stream.active_signals.update(old_active)
+        brain_service.storage = old_storage
+        reset_mobile_digest_dedup_state()
+        await st.close()
+
+
+@pytest.mark.asyncio
+async def test_digest_clears_stale_signal_after_server_state_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config.settings, "database_path", str(tmp_path / "stale_paper.db"))
+    monkeypatch.setattr(config.settings, "data_dir", str(tmp_path))
+    monkeypatch.setattr(config.settings, "database_url", "")
+    monkeypatch.setattr(config.settings, "signals_observation_mode", True)
+    await init_db()
+    paper_broker._invalidate_caches()
+    reset_mobile_digest_dedup_state()
+
+    st = BrainStorage(db_path=str(tmp_path / "stale_brain.db"), database_url="")
+    await st.init()
+    old_storage = brain_service.storage
+    old_active = dict(auto_stream.active_signals)
+    brain_service.storage = st
+    auto_stream.active_signals.clear()
+    monkeypatch.setattr(signal_learner, "build_report", lambda: {"open_trades": [], "recent_closed": []})
+    monkeypatch.setattr(
+        "app.alerts.triggers.trigger_alert_service.recent_mobile_push_cards",
+        lambda *_args, **_kwargs: [],
+    )
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            digest = (await client.get("/api/mobile/digest")).json()
+        assert digest["latest_qualified_signal"] is None
+        assert not any(card.get("kind") == "SIGNAL" for card in digest["push_cards"])
+        assert mobile_signal_slot_id("XAGUSD") in digest["cancel_slot_ids"]
     finally:
         auto_stream.active_signals.clear()
         auto_stream.active_signals.update(old_active)

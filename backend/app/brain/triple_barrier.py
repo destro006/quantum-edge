@@ -617,6 +617,9 @@ def fit_purged_embargo_meta_labeler(
         "brier_score": None,
         "oos_raw_expectancy_r": 0.0,
         "oos_meta_expectancy_r": 0.0,
+        "selected_oos_meta_expectancy_r": 0.0,
+        "selected_val_ml_net_r": 0.0,
+        "selected_keep_ratio_oos": 1.0,
         "oos_raw_pf": 1.0,
         "oos_meta_pf": 1.0,
         "empirical_win_b": 1.85,
@@ -700,9 +703,11 @@ def fit_purged_embargo_meta_labeler(
     w = u_weights * t_weights * s_weights * r_mag_boost
     w = np.clip(w / max(float(np.mean(w)), 1e-9), 0.10, 5.0)
 
+    n_test = max(6, int(round(n * 0.25)))
+    test_start = n - n_test
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
-        stds = np.std(X, axis=0)
+        stds = np.std(X[:test_start], axis=0)
     active_indices = [
         i
         for i, s in enumerate(stds)
@@ -722,16 +727,15 @@ def fit_purged_embargo_meta_labeler(
     kind = "HistGradientBoosting" if n >= 28 else "LogisticRegressionL2"
 
     # Empirical winning payoff `b_emp` & losing magnitude `l_emp` under v10 16-bar time barrier + runner physics
-    pos_r = realized_r[realized_r > 0.0]
-    neg_r = realized_r[realized_r <= 0.0]
+    train_r = realized_r[:test_start]
+    pos_r = train_r[train_r > 0.0]
+    neg_r = train_r[train_r <= 0.0]
     empirical_b = float(np.mean(pos_r)) if len(pos_r) >= 3 else 1.90
     empirical_b = max(1.45, min(3.50, empirical_b))
     empirical_l = float(np.mean(np.abs(neg_r))) if len(neg_r) >= 3 else 0.86
     empirical_l = max(0.65, min(1.05, empirical_l))
 
     # ---- Purged + 10-Bar Embargoed Chronological Holdout Split (75% Train | Purge + 10-Bar Embargo | 25% OOS Test)
-    n_test = max(6, int(round(n * 0.25)))
-    test_start = n - n_test
     test_first_entry_bar = spans[test_start][0]
 
     train_mask_indices: list[int] = []
@@ -763,6 +767,9 @@ def fit_purged_embargo_meta_labeler(
     ml_veto_enabled = False
     val_raw_net_r = 0.0
     val_ai_net_r = 0.0
+    selected_meta_exp = 0.0
+    selected_net_r = 0.0
+    selected_keep_ratio = 1.0
     gate_passed = False
 
     if len(train_mask_indices) >= 10 and n_test >= 5:
@@ -797,32 +804,36 @@ def fit_purged_embargo_meta_labeler(
                 ev_te = (p_te * b_fold) - ((1.0 - p_te) * l_fold)
                 tail_prob_cutoff = float(np.clip(np.quantile(p_te, 0.20), 0.30, 0.48))
 
-                # Sweep candidate EV thresholds `tau` to test if ML filter genuinely beats Raw Net_R & PF+0.05!
-                min_target_trades = max(2, int(math.ceil(0.50 * len(r_te))))
-                best_obj = -1e18
-                best_mask = np.ones(len(r_te), dtype=bool)
-                best_tau = 0.08
-                for keep_frac in (0.45, 0.55, 0.65, 0.72, 0.80, 0.88, 0.94):
-                    q_lvl = max(0.05, min(0.55, 1.0 - keep_frac))
-                    cand_tau = float(np.quantile(ev_te, q_lvl))
-                    mask_c = ev_te >= cand_tau
-                    kept_c = int(np.sum(mask_c))
-                    ratio_c = kept_c / max(len(r_te), 1)
-                    if ratio_c < 0.35 or kept_c < 2:
-                        continue
-                    net_c = float(np.sum(r_te[mask_c]))
-                    exp_c = float(np.mean(r_te[mask_c]))
-                    gw_c = float(np.sum(r_te[mask_c][r_te[mask_c] > 0.0]))
-                    gl_c = abs(float(np.sum(r_te[mask_c][r_te[mask_c] < 0.0])))
-                    pf_c = min(99.0, gw_c / gl_c) if gl_c > 1e-6 else (99.0 if gw_c > 0 else 0.0)
-                    vol_scale = min(1.0, kept_c / max(min_target_trades, 1))
-                    obj_c = (net_c * vol_scale) + (0.25 * exp_c * len(r_te)) + (0.15 * min(5.0, pf_c))
-                    if obj_c > best_obj:
-                        best_obj = obj_c
-                        best_mask = mask_c
-                        best_tau = cand_tau
+                # Choose the keep fraction using only an earlier, purged training slice.
+                # The newest 25% remains untouched until the final evaluation.
+                chosen_keep_frac = 0.80
+                inner_gap = max(5, int(embargo_bars))
+                inner_val_count = max(8, int(round(len(tr_idx) * 0.25)))
+                inner_train_end = len(tr_idx) - inner_val_count - inner_gap
+                if inner_train_end >= 16 and len(np.unique(y_tr[:inner_train_end])) >= 2:
+                    inner_clf, inner_sc = _fit_classifier(
+                        kind, X_tr[:inner_train_end], y_tr[:inner_train_end], w_tr[:inner_train_end]
+                    )
+                    inner_probs = _predict_raw(inner_clf, inner_sc, X_tr[-inner_val_count:])
+                    inner_r = r_tr[-inner_val_count:]
+                    inner_ev = (inner_probs * b_fold) - ((1.0 - inner_probs) * l_fold)
+                    best_obj = -1e18
+                    for keep_frac in (0.45, 0.55, 0.65, 0.72, 0.80, 0.88, 0.94):
+                        inner_tau = float(np.quantile(inner_ev, 1.0 - keep_frac))
+                        inner_sel = inner_r[inner_ev >= inner_tau]
+                        if len(inner_sel) < 2:
+                            continue
+                        inner_pos = float(np.sum(inner_sel[inner_sel > 0.0]))
+                        inner_neg = abs(float(np.sum(inner_sel[inner_sel < 0.0])))
+                        inner_pf = min(99.0, inner_pos / inner_neg) if inner_neg > 1e-6 else (99.0 if inner_pos > 0 else 0.0)
+                        volume_scale = min(1.0, len(inner_sel) / max(2, int(math.ceil(0.5 * len(inner_r)))))
+                        objective = (float(np.sum(inner_sel)) * volume_scale) + (0.25 * float(np.mean(inner_sel)) * len(inner_r)) + (0.15 * min(5.0, inner_pf))
+                        if objective > best_obj:
+                            best_obj = objective
+                            chosen_keep_frac = keep_frac
 
-                sel_mask = best_mask
+                best_tau = float(np.quantile(ev_te, 1.0 - chosen_keep_frac))
+                sel_mask = ev_te >= best_tau
                 kept_cnt = int(np.sum(sel_mask))
                 if kept_cnt >= 2:
                     r_sel = r_te[sel_mask]
@@ -833,6 +844,9 @@ def fit_purged_embargo_meta_labeler(
                     oos_meta_pf = min(99.0, gw_m / gl_m) if gl_m > 1e-6 else (99.0 if gw_m > 0 else 0.0)
                     optimal_ev_tau = float(np.clip(best_tau, -0.05, 0.24))
                     kept_ratio_oos = round(kept_cnt / max(len(r_te), 1), 3)
+                    selected_meta_exp = oos_meta_exp
+                    selected_net_r = val_ai_net_r
+                    selected_keep_ratio = kept_ratio_oos
 
                     # Promotion Gate for gentle stake tilt (`0.85x .. 1.20x`)
                     gate_passed = bool(oos_meta_exp > 0.0 and oos_meta_exp >= oos_raw_exp - 1e-9)
@@ -903,6 +917,9 @@ def fit_purged_embargo_meta_labeler(
         "brier_score": brier,
         "oos_raw_expectancy_r": round(oos_raw_exp, 4),
         "oos_meta_expectancy_r": round(oos_meta_exp, 4),
+        "selected_oos_meta_expectancy_r": round(selected_meta_exp, 4),
+        "selected_val_ml_net_r": round(selected_net_r, 3),
+        "selected_keep_ratio_oos": selected_keep_ratio,
         "oos_raw_pf": round(oos_raw_pf, 3),
         "oos_meta_pf": round(oos_meta_pf, 3),
         "val_raw_net_r": round(val_raw_net_r, 3),

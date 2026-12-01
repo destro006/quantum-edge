@@ -46,6 +46,9 @@ class ReplayMetrics(BaseModel):
     net_profit_pct: float = 0.0
     profit_factor: float = 0.0
     max_drawdown_pct: float = 0.0
+    trade_sharpe_ratio: Optional[float] = None
+    trade_sortino_ratio: Optional[float] = None
+    max_consecutive_losses: int = 0
     expectancy_r: float = 0.0
     avg_leverage: float = 1.0
     net_roe_pct: float = 0.0

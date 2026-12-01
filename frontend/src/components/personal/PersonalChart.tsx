@@ -156,11 +156,12 @@ export const PersonalChart = memo(function PersonalChart({
   const tickRafRef = useRef<number | null>(null);
 
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
-  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
   const [showImmutableSignals, setShowImmutableSignals] = useState<boolean>(true);
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);
+  const [signalHistoryError, setSignalHistoryError] = useState(false);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [usingCachedCandles, setUsingCachedCandles] = useState<boolean>(false);
   const [hoveredImmutable, setHoveredImmutable] = useState<ImmutableSignalRecord | null>(null);
@@ -211,27 +212,44 @@ export const PersonalChart = memo(function PersonalChart({
   // Fetch Deep OHLCV + Immutable Non-Repainting Signal Ledger
   useEffect(() => {
     let alive = true;
+    let fetching = false;
     setHistoryLoading(true);
+    setDeepHistory(null);
+    setImmutablePack(null);
+    setSignalHistoryError(false);
     const sigMode = workspaceScope === "TEST" ? "PRO" : "PERSONAL";
-
-    Promise.all([
-      rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(sym, tf, rangeKey),
-      chartDeepApi.getSignalsHistory(sym, tf, rangeKey, sigMode),
-    ])
-      .then(([histRes, sigRes]) => {
+    const refresh = async () => {
+      if (!alive || fetching || document.visibilityState === "hidden") return;
+      fetching = true;
+      try {
+        const [historyResult, signalsResult] = await Promise.allSettled([
+          rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(sym, tf, rangeKey),
+          chartDeepApi.getSignalsHistory(sym, tf, rangeKey, sigMode),
+        ]);
         if (!alive) return;
-        setDeepHistory(histRes);
-        setImmutablePack(sigRes);
-      })
-      .catch(() => {
-        if (!alive) return;
-      })
-      .finally(() => {
+        if (historyResult.status === "fulfilled") setDeepHistory(historyResult.value);
+        if (signalsResult.status === "fulfilled") {
+          setImmutablePack(signalsResult.value);
+          setSignalHistoryError(Boolean(signalsResult.value.warning));
+        } else {
+          setSignalHistoryError(true);
+        }
+      } finally {
+        fetching = false;
         if (alive) setHistoryLoading(false);
-      });
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30_000);
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [sym, tf, rangeKey, workspaceScope]);
 
@@ -316,6 +334,7 @@ export const PersonalChart = memo(function PersonalChart({
         timeVisible: true,
         secondsVisible: false,
       },
+      handleScale: { pinch: true },
       autoSize: true,
     });
 
@@ -967,8 +986,8 @@ export const PersonalChart = memo(function PersonalChart({
   const formingPreview = data?.candidate_preview ?? immutablePack?.candidate_preview ?? null;
   const expertCommentary = data?.expert_commentary ?? immutablePack?.expert_commentary ?? null;
 
-  // STRICT SEPARATION: `activeOverlaySetup` ONLY represents a confirmed closed-candle live engine signal!
-  // User manual chart clicks go exclusively into `draftClickPlan` and NEVER spawn `🔴 GÜÇLÜ SAT` / `🟢 GÜÇLÜ AL`!
+  // Personal/test chart markers are separate from the Pro engine's QUALIFIED trade signals.
+  // User manual chart clicks go exclusively into `draftClickPlan`.
   const activeOverlaySetup = useMemo<ActivePositionOverlaySetup | null>(() => {
     if (!config.show_tp_sl_lines) return null;
     const as = data?.active_signal;
@@ -983,14 +1002,14 @@ export const PersonalChart = memo(function PersonalChart({
       if (sc < 60) return null;
       return {
         direction: as.direction,
-        status: "CONFIRMED",
+        status: "ACTIVE",
         barTs: as.trigger_time,
         entryPrice: editableLevels?.entry ?? as.entry_price,
         slPrice: editableLevels?.sl ?? as.sl_price,
         tp1Price: editableLevels?.tp1 ?? as.tp1_price,
         tp2Price: editableLevels?.tp2 ?? as.tp2_price,
         scorePct: sc,
-        evR: 0.25,
+        evR: 0,
         rrRatio: rr,
       };
     }
@@ -1122,6 +1141,10 @@ export const PersonalChart = memo(function PersonalChart({
               <strong className="text-[#38BDF8]">%{scorecard.win_rate_pct.toFixed(1)}</strong>
             </span>
           )}
+          {signalHistoryError && <span className="text-amber-200">Geçmiş sinyaller yüklenemedi; bağlantı yenilenince tekrar denenecek.</span>}
+          {!signalHistoryError && scorecard?.total === 0 && (
+            <span className="text-amber-200">Bu aralıkta onaylı AL/SAT yok. Geçmiş için 1H veya 1A seçin.</span>
+          )}
           <span className="hidden xl:inline text-[10px] text-muted/80 font-sans">
             💡 Tek Tık: TP/SL Planla · Çift Tık: ⚡ Hızlı Al-Sat · ESC: Temizle
           </span>
@@ -1154,7 +1177,7 @@ export const PersonalChart = memo(function PersonalChart({
         data-testid="personal-chart-canvas"
         onPointerDown={handleCanvasPointerDown}
         onPointerUp={handleCanvasPointerUp}
-        className="relative flex-1 min-h-[260px] overflow-hidden"
+        className="relative flex-1 min-h-[260px] overflow-hidden touch-none"
       >
         <div ref={wrapRef} className="absolute inset-0 w-full h-full" />
 

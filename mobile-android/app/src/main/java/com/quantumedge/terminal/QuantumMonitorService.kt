@@ -178,7 +178,7 @@ class QuantumMonitorService : Service() {
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode != 200) return
-            val raw = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
             val json = JSONObject(raw)
             if (!json.optBoolean("ok", false)) return
 

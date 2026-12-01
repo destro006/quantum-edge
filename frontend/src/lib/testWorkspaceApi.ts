@@ -66,6 +66,22 @@ export interface TestWorkspaceSummary {
   win_rate_pct: number;
 }
 
+export interface TestWorkspaceDailyReport {
+  date_tr: string;
+  timezone: string;
+  closed_count: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  gross_pnl_usd: number;
+  fees_usd: number;
+  net_pnl_usd: number;
+  open_count: number;
+  open_unrealized_pnl_usd: number;
+  complete: boolean;
+  simulation: true;
+}
+
 export interface TestWorkspaceInstrument {
   symbol: string;
   display_name: string;
@@ -110,6 +126,8 @@ export interface TestWorkspaceStateResponse {
   summary: TestWorkspaceSummary;
   open_trades: TestWorkspaceTrade[];
   closed_trades: TestWorkspaceTrade[];
+  daily_closed_trades?: TestWorkspaceTrade[];
+  daily_report?: TestWorkspaceDailyReport;
   instruments: TestWorkspaceInstrument[];
   focus_pairs: string[];
   latest_backtest: PersonalTestRun | null;

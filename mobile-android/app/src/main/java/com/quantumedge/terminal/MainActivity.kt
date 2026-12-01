@@ -73,6 +73,10 @@ class MainActivity : BridgeActivity() {
                 domStorageEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
+                // Keep two-finger gestures inside the chart instead of zooming the entire WebView.
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
                 if (!userAgentString.contains("QuantumEdgeAndroid")) {
                     userAgentString = "$userAgentString QuantumEdgeAndroid/2.2"
                 }

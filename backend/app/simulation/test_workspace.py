@@ -31,6 +31,7 @@ from app.market.lots import (
     usd_budget_to_lots_and_units,
 )
 from app.market.schedule import evaluate_market_schedule
+from app.simulation.test_reporting import build_test_daily_report, istanbul_day_bounds
 
 
 def is_symbol_market_open(symbol: str) -> bool:
@@ -189,7 +190,7 @@ class TestSimulationWorkspaceService:
             )
             await ws_hub.broadcast("test_workspace_update", {"open_count": len(open_trades)})
         except Exception as exc:
-            logger.warning("TestWorkspace _capture_entry_context feature fallback (%s): %s", spec.symbol, exc)
+            logger.warning("TestWorkspace position broadcast failed: %s", exc)
 
     def build_ai_training_telemetry(self, closed_trades: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         from app.brain.meta_learner import brain_service
@@ -247,6 +248,16 @@ class TestSimulationWorkspaceService:
         trades = await st.load_test_workspace_trades(limit=120)
         open_trades = [t for t in trades if t.get("status") == "OPEN"]
         closed_trades = [t for t in trades if t.get("status") == "CLOSED"]
+        day, day_start, day_end = istanbul_day_bounds(time.time())
+        try:
+            day_rows = await st.load_test_workspace_closed_between(day_start, day_end, limit=501)
+            daily_report = build_test_daily_report(
+                day_rows[:500], open_trades, day, complete=len(day_rows) <= 500
+            )
+        except Exception as exc:
+            logger.warning("TestWorkspace daily report unavailable: %s", exc)
+            day_rows = []
+            daily_report = build_test_daily_report([], open_trades, day, complete=False)
 
         # Mirror active & closed 72H Autonomous Trial (`⏱️ 72S Otonom`) positions across `/test` views
         mirrored_72h_open: list[dict[str, Any]] = []
@@ -441,6 +452,8 @@ class TestSimulationWorkspaceService:
             "summary": summary,
             "open_trades": combined_open,
             "closed_trades": combined_closed[:60],
+            "daily_report": daily_report,
+            "daily_closed_trades": day_rows[:100],
             "instruments": instruments_out,
             "focus_pairs": sorted(brain_service.pruner.focus_set),
             "latest_backtest": latest_backtest,

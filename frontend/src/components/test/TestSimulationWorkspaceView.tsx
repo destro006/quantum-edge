@@ -239,6 +239,7 @@ export function TestSimulationWorkspaceView() {
 
   const [ordering, setOrdering] = useState(false);
   const [dockTab, setDockTab] = useState<"open" | "history">("open");
+  const [dailyHistoryOnly, setDailyHistoryOnly] = useState(true);
   const [dockExpanded, setDockExpanded] = useState(true);
   const [foldableSplitOpen, setFoldableSplitOpen] = useState(true);
   const [mobileTicketOpen, setMobileTicketOpen] = useState(false);
@@ -2241,7 +2242,9 @@ export function TestSimulationWorkspaceView() {
   );
 
   const renderPositionsList = () => {
-    const closedRows = state?.closed_trades ?? [];
+    const closedRows = dailyHistoryOnly
+      ? (state?.daily_closed_trades ?? [])
+      : (state?.closed_trades ?? []);
     if (dockTab === "open") {
       if (liveOpenTrades.length === 0) {
         return (
@@ -2434,16 +2437,36 @@ export function TestSimulationWorkspaceView() {
       );
     }
 
-    if (closedRows.length === 0) {
-      return (
-        <div className="py-5 px-3 text-center text-muted text-xs">
-          Henüz kapanmış test işlemi yok. Kapanan her test işleminin giriş/çıkış fiyatı, teminatı ve komisyonu burada kanıtlı olarak saklanır.
-        </div>
-      );
-    }
-
     return (
       <div className="space-y-1.5">
+        {state?.daily_report && (
+          <div data-testid="test-daily-pnl-report" className="p-2.5 rounded-xl border border-emerald-400/35 bg-emerald-500/5 font-sans text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-emerald-300">🧪 Günlük Test Kâr/Zarar · {state.daily_report.date_tr}</strong>
+              <span className="text-muted">Simülasyon · İstanbul saati</span>
+            </div>
+            {state.daily_report.complete ? (
+              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono tabular-nums">
+                <span>Net <strong className={state.daily_report.net_pnl_usd >= 0 ? "text-long" : "text-short"}>{state.daily_report.net_pnl_usd >= 0 ? "+" : ""}${state.daily_report.net_pnl_usd.toFixed(2)}</strong></span>
+                <span>Brüt <strong className="text-ink">${state.daily_report.gross_pnl_usd.toFixed(2)}</strong></span>
+                <span>Komisyon <strong className="text-ink">${state.daily_report.fees_usd.toFixed(2)}</strong></span>
+                <span>Kapanan <strong className="text-ink">{state.daily_report.closed_count}</strong> ({state.daily_report.wins} kazanç / {state.daily_report.losses} kayıp)</span>
+                <span>Açık pozisyon kâğıt K/Z <strong className="text-ink">${state.daily_report.open_unrealized_pnl_usd.toFixed(2)}</strong></span>
+              </div>
+            ) : (
+              <p className="mt-1 text-amber-300">Günlük kayıtlar doğrulanamadı; gösterilen tutarlar eksik olabilir.</p>
+            )}
+          </div>
+        )}
+        <div className="flex items-center gap-1 text-[10px] font-sans">
+          <button type="button" onClick={() => setDailyHistoryOnly(true)} className={`px-2 py-1 rounded border ${dailyHistoryOnly ? "border-emerald-400/60 text-emerald-300" : "border-[#263449] text-muted"}`}>Bugün</button>
+          <button type="button" onClick={() => setDailyHistoryOnly(false)} className={`px-2 py-1 rounded border ${dailyHistoryOnly ? "border-emerald-400/60 text-emerald-300" : "border-[#263449] text-muted"}`}>Tüm geçmiş</button>
+        </div>
+        {closedRows.length === 0 && (
+          <div className="py-5 px-3 text-center text-muted text-xs">
+            {dailyHistoryOnly ? "Bugün kapanmış test işlemi yok." : "Henüz kapanmış test işlemi yok."} Her işlemin giriş/çıkış fiyatı, net K/Z ve komisyonu burada saklanır.
+          </div>
+        )}
         {closedRows.map((t) => {
           const badge = formatCloseReasonBadge(t.close_reason);
           const exitPx = t.exit_price ?? t.current_price;

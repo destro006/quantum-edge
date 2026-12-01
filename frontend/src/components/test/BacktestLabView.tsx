@@ -640,6 +640,7 @@ export function BacktestLabView({
         timeVisible: true,
         secondsVisible: false,
       },
+      handleScale: { pinch: true },
     });
 
     const cs = chart.addCandlestickSeries({
@@ -2778,7 +2779,7 @@ export function BacktestLabView({
                 )}
 
                 {/* Candlestick Chart Container */}
-                <div className="relative rounded-xl border border-[#1E2636] bg-[#080B0F] overflow-hidden h-[360px] sm:h-[420px]">
+                <div className="relative rounded-xl border border-[#1E2636] bg-[#080B0F] overflow-hidden touch-none h-[360px] sm:h-[420px]">
                   {replayLoading && (
                     <div className="absolute inset-0 z-20 bg-black/60 flex items-center justify-center text-xs text-[#38BDF8] gap-2">
                       <Activity className="w-4 h-4 animate-spin" />

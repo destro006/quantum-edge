@@ -19,7 +19,6 @@ import { useEngineVersion } from "@/lib/version";
 
 export function PersonalStrategyScannerPanel({
   timeframe,
-  selectedSymbol,
   onSelectPairAndLevels,
   compactButton = false,
 }: {
@@ -44,11 +43,11 @@ export function PersonalStrategyScannerPanel({
     setErrorMsg(null);
     try {
       const res = await chartDeepApi.synthesizePersonalScan(timeframe || "15m");
-      setScanData(res);
-      if (res.items.length > 0) {
-        const match = res.items.find((i) => i.symbol === selectedSymbol) ?? res.items[0];
-        setHoveredItem(match);
-      }
+      const rankedItems = [...res.items].sort(
+        (a, b) => b.score_pct - a.score_pct || a.symbol.localeCompare(b.symbol)
+      );
+      setScanData({ ...res, items: rankedItems });
+      setHoveredItem(rankedItems[0] ?? null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Strateji sentezi tamamlanamadı");
     } finally {

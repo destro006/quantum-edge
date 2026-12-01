@@ -35,6 +35,28 @@ def _filter_metric_kwargs(count: int) -> dict[str, int]:
     return {"filter_vetoed_trades": int(count)} if _HAS_FILTER_FIELD else {}
 
 
+def _trade_risk_metrics(pnls: np.ndarray) -> tuple[float | None, float | None, int]:
+    """Nonannualized per-trade Sharpe/Sortino and longest losing streak.
+
+    At least 10 closed trades are required for ratios; fewer observations are
+    reported as unavailable instead of implying a stable risk estimate.
+    """
+    values = np.asarray(pnls, dtype=float)
+    longest = 0
+    streak = 0
+    for value in values:
+        streak = streak + 1 if value < 0.0 else 0
+        longest = max(longest, streak)
+    if len(values) < 10 or not bool(np.all(np.isfinite(values))):
+        return None, None, longest
+    mean = float(np.mean(values))
+    volatility = float(np.std(values, ddof=1))
+    downside = float(np.sqrt(np.mean(np.square(np.minimum(values, 0.0)))))
+    sharpe = round(mean / volatility, 3) if volatility > 1e-12 else None
+    sortino = round(mean / downside, 3) if downside > 1e-12 else None
+    return sharpe, sortino, longest
+
+
 def _build_v5_filter_masks(
     df: pd.DataFrame,
     spec: InstrumentSpec,
@@ -269,10 +291,15 @@ def run_vectorized_replay(
             i += 1
             continue
 
-        entry_px = c + (spread_cost_px * 0.5 if direction == "BUY" else -spread_cost_px * 0.5)
+        # All signal checks above use the completed close of bar i. A fill at that
+        # same close would use information unavailable when the order was placed.
+        entry_idx = i + 1
+        entry_raw_open = float(opens[entry_idx])
+        entry_px = entry_raw_open + (spread_cost_px * 0.5 if direction == "BUY" else -spread_cost_px * 0.5)
+        entry_utc_hour = datetime.fromtimestamp(int(times[entry_idx]), tz=timezone.utc).hour
 
         if style_u == "SCALP":
-            kz = real_cost_model.evaluate_killzone(spec, utc_hour, volatility_breakout=(adx_i >= 28.0))
+            kz = real_cost_model.evaluate_killzone(spec, entry_utc_hour, volatility_breakout=(adx_i >= 28.0))
             if kz.pause_micro_scalp:
                 i += 1
                 continue
@@ -302,7 +329,7 @@ def run_vectorized_replay(
             entry_price=entry_px,
             stop_loss=stop_px,
             tp1_price=tp1_px,
-            utc_hour=utc_hour,
+            utc_hour=entry_utc_hour,
             atr_val=local_atr,
             hold_hours=est_hold_hours,
             atr_ratio=atr_ratio_i,
@@ -341,15 +368,15 @@ def run_vectorized_replay(
         trail_atr_mult = max(2.20, float(profile.trailing_atr_mult))
         best_px = entry_px
         outcome = "TIMEOUT"
-        exit_idx = min(n - 1, i + max_hold)
+        exit_idx = min(n - 1, entry_idx + max_hold)
         exit_px = closes[exit_idx]
         max_fav_r = 0.0
         max_adv_r = 0.0
         vol_spike_hit = False
-        base_end = min(n - 1, i + max_hold)
-        ext_end = min(n - 1, i + max_hold + 8)
+        base_end = min(n - 1, entry_idx + max_hold)
+        ext_end = min(n - 1, entry_idx + max_hold + 8)
 
-        for j in range(i + 1, ext_end + 1):
+        for j in range(entry_idx, ext_end + 1):
             bh = highs[j]
             bl = lows[j]
             bc = closes[j]
@@ -503,9 +530,12 @@ def run_vectorized_replay(
 
         telemetry.append(
             {
-                "entry_idx": i,
+                "signal_idx": i,
+                "entry_idx": entry_idx,
+                "entry_raw_open": round(entry_raw_open, spec.decimals),
+                "entry_price": round(entry_px, spec.decimals),
                 "exit_idx": exit_idx,
-                "entry_utc_hour": utc_hour,
+                "entry_utc_hour": entry_utc_hour,
                 "regime": bar_reg,
                 "atr_ratio": round(float(atr_ratio_i), 3),
                 "direction": direction,
@@ -574,6 +604,7 @@ def run_vectorized_replay(
     peaks = np.maximum.accumulate(eq)
     dd_arr = (peaks - eq) / np.maximum(peaks, 1e-9) * 100.0
     max_dd = round(float(dd_arr.max()), 2)
+    trade_sharpe, trade_sortino, max_loss_streak = _trade_risk_metrics(pnls)
 
     metrics = ReplayMetrics(
         trades=trades,
@@ -583,6 +614,9 @@ def run_vectorized_replay(
         net_profit_pct=net_profit,
         profit_factor=pf,
         max_drawdown_pct=max_dd,
+        trade_sharpe_ratio=trade_sharpe,
+        trade_sortino_ratio=trade_sortino,
+        max_consecutive_losses=max_loss_streak,
         expectancy_r=expectancy,
         avg_leverage=avg_lev,
         net_roe_pct=net_roe,
@@ -751,6 +785,7 @@ def run_rolling_walk_forward(
         eq[k + 1] = eq[k] * (1.0 + p / 100.0)
     peaks = np.maximum.accumulate(eq)
     max_dd = round(float(((peaks - eq) / np.maximum(peaks, 1e-9) * 100.0).max()), 2)
+    trade_sharpe, trade_sortino, max_loss_streak = _trade_risk_metrics(pnls)
 
     agg_oos = ReplayMetrics(
         trades=trades,
@@ -760,6 +795,9 @@ def run_rolling_walk_forward(
         net_profit_pct=round(float(pnls.sum()), 2),
         profit_factor=pf,
         max_drawdown_pct=max_dd,
+        trade_sharpe_ratio=trade_sharpe,
+        trade_sortino_ratio=trade_sortino,
+        max_consecutive_losses=max_loss_streak,
         expectancy_r=round(float(r_vals.mean()), 3),
         avg_leverage=round(float(levs.mean()), 1),
         net_roe_pct=round(float(roes.sum()), 1),

@@ -681,7 +681,7 @@ class ForwardTestScorecard:
         g_pf = "GREEN" if net_pf >= 1.40 else ("YELLOW" if net_pf >= 1.15 else "RED")
         g_dd = "GREEN" if max_dd < 10.0 else ("YELLOW" if max_dd <= 15.0 else "RED")
 
-        sample_ok = days_elapsed >= self.TARGET_DAYS or total >= self.TARGET_TRADES
+        sample_ok = days_elapsed >= self.TARGET_DAYS and total >= self.TARGET_TRADES
         metrics_healthy = net_pf >= 1.40 and realized_rr >= 1.60 and max_dd < 10.0 and not overfit_warn and wr >= 52.0
 
         if sample_ok and metrics_healthy:

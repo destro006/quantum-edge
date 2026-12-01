@@ -1044,6 +1044,13 @@ export interface WalkForwardSummary {
   avg_pre_fee_pf?: number;
   avg_post_fee_pf?: number;
   fee_vetoed_trades?: number;
+  pairs?: Array<{
+    symbol: string;
+    trades: number;
+    trade_sharpe_ratio?: number | null;
+    trade_sortino_ratio?: number | null;
+    max_consecutive_losses?: number;
+  }>;
 }
 
 export interface BrainStateResponse {

@@ -81,6 +81,7 @@ export interface ExpertMarketCommentary {
 }
 
 export interface SignalsHistoryResponse {
+  warning?: string;
   symbol: string;
   requested_timeframe: string;
   effective_timeframe: string;

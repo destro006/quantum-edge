@@ -65,3 +65,19 @@ def test_health_exposes_warning(observation_on):
         body = client.get("/api/health").json()
     assert body["signals_observation_mode"] is True
     assert "GÖZLEM MODU" in body["signals_edge_warning_tr"]
+
+
+def test_health_reports_corrupt_brain_database(monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+
+    with TestClient(main.app) as client:
+        monkeypatch.setattr(main, "_BRAIN_DB_INTEGRITY", {"status": "CORRUPT", "ok": False})
+        response = client.get("/api/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["status"] == "degraded"
+    assert body["brain_db_ok"] is False

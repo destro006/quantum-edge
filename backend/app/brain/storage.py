@@ -1040,7 +1040,7 @@ class BrainStorage:
         self._bg_flush_task: Any = None
         self.backend_type: str = "LOCAL_WAL"
         self.is_persistent: bool = True
-        self.status_label_tr: str = "KalÄ±cÄ± HafÄ±za: Yerel SQLite (WAL)"
+        self.status_label_tr: str = "Kalıcı Hafıza: Yerel SQLite (WAL)"
         self.last_save_ms: float = 0.0
         self.last_error: str = ""
         self.last_backup_at: str | None = None
@@ -1215,7 +1215,7 @@ class BrainStorage:
                 await self._run_pg_migrations()
                 self.backend_type = "POSTGRESQL"
                 self.is_persistent = True
-                self.status_label_tr = "KalÄ±cÄ± HafÄ±za: PostgreSQL BaÄŸlÄ±"
+                self.status_label_tr = "Kalıcı Hafıza: PostgreSQL Bağlı"
                 self.last_error = ""
                 await self.migrate_sqlite_to_postgres_if_needed()
                 await self.ensure_sim_balance_100_migration()
@@ -1282,21 +1282,21 @@ class BrainStorage:
         if has_data_dir:
             self.backend_type = "VOLUME_WAL"
             self.is_persistent = True
-            self.status_label_tr = "KalÄ±cÄ± HafÄ±za: KalÄ±cÄ± Disk (/data WAL)"
+            self.status_label_tr = "Kalıcı Hafıza: Kalıcı Disk (/data WAL)"
         elif on_railway:
             self.backend_type = "EPHEMERAL_SQLITE"
             self.is_persistent = False
-            self.status_label_tr = "UyarÄ±: GeÃ§ici Disk (PostgreSQL veya /data Volume Ekleyin)"
+            self.status_label_tr = "Uyarı: Geçici Disk (PostgreSQL veya /data Volume Ekleyin)"
         else:
             self.backend_type = "LOCAL_WAL"
             self.is_persistent = True
-            self.status_label_tr = "KalÄ±cÄ± HafÄ±za: Yerel SQLite (WAL)"
+            self.status_label_tr = "Kalıcı Hafıza: Yerel SQLite (WAL)"
 
         replicas = self._detect_multi_instance()
         if replicas > 1:
             self.multi_instance_warning_tr = (
-                f"âš ï¸ Ã‡oklu Ã–rnek UyarÄ±sÄ± ({replicas} iÅŸÃ§i/kopya algÄ±landÄ±): Tekil SQLite (/data WAL) Ã¼zerinde "
-                "yarÄ±ÅŸ durumunu Ã¶nlemek iÃ§in PostgreSQL (DATABASE_URL) ekleyin veya Ã¶rnek sayÄ±sÄ±nÄ± 1'de tutun."
+                f"⚠️ Çoklu Örnek Uyarısı ({replicas} işçi/kopya algılandı): Tekil SQLite (/data WAL) üzerinde "
+                "yarış durumunu önlemek için PostgreSQL (DATABASE_URL) ekleyin veya örnek sayısını 1'de tutun."
             )
             logger.warning(self.multi_instance_warning_tr)
         self._refresh_backup_metadata_sync()
@@ -1431,7 +1431,7 @@ class BrainStorage:
         self._sqlite_path = str(fallback_path)
         self._explicit_db_path = str(fallback_path)
         self.backend_type = "EPHEMERAL_SQLITE"
-        self.status_label_tr = "KalÄ±cÄ± HafÄ±za: /tmp Acil Yedek Ã–nbellek (Disk Dolu KorumasÄ±)"
+        self.status_label_tr = "Kalıcı Hafıza: /tmp Acil Yedek Önbellek (Disk Dolu Koruması)"
         self.last_error = "SQLITE_FULL_TMP_FALLBACK_ACTIVE"
         await self._open_fresh_shared_conn_locked(str(fallback_path))
 
@@ -2583,7 +2583,7 @@ class BrainStorage:
                     UPDATE account_autonomy_profiles
                     SET budget_value = $1,
                         wallet_balance_usd = $1,
-                        connection_message = 'BaÄŸlÄ± Â· Test Bakiye: $100.00'
+                        connection_message = 'Bağlı · Test Bakiye: $100.00'
                     WHERE UPPER(exchange) = 'PAPER'
                       AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
                     """,
@@ -2611,7 +2611,7 @@ class BrainStorage:
                     UPDATE account_autonomy_profiles
                     SET budget_value = ?,
                         wallet_balance_usd = ?,
-                        connection_message = 'BaÄŸlÄ± Â· Test Bakiye: $100.00'
+                        connection_message = 'Bağlı · Test Bakiye: $100.00'
                     WHERE UPPER(exchange) = 'PAPER'
                       AND (budget_value >= 1000.0 OR wallet_balance_usd >= 1000.0)
                     """,
@@ -3713,6 +3713,31 @@ class BrainStorage:
                     "SELECT * FROM test_workspace_trades ORDER BY opened_at DESC LIMIT ?",
                     (int(limit),),
                 )
+            rows = await cur.fetchall()
+            return [self._normalize_personal_trade_row(dict(r)) for r in rows]
+        finally:
+            await conn.close()
+
+    async def load_test_workspace_closed_between(
+        self, start_utc: str, end_utc: str, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Load the current local day's closed paper trades for a truthful net P/L report."""
+        bounded_limit = max(1, min(int(limit), 5000))
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT * FROM test_workspace_trades WHERE status='CLOSED' "
+                    "AND closed_at >= $1 AND closed_at < $2 ORDER BY closed_at DESC LIMIT $3",
+                    start_utc, end_utc, bounded_limit,
+                )
+                return [self._normalize_personal_trade_row(dict(r)) for r in rows]
+        conn = await self._sqlite_conn()
+        try:
+            cur = await conn.execute(
+                "SELECT * FROM test_workspace_trades WHERE status='CLOSED' "
+                "AND closed_at >= ? AND closed_at < ? ORDER BY closed_at DESC LIMIT ?",
+                (start_utc, end_utc, bounded_limit),
+            )
             rows = await cur.fetchall()
             return [self._normalize_personal_trade_row(dict(r)) for r in rows]
         finally:

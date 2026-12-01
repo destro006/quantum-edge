@@ -296,8 +296,7 @@ export function ChartSignalOverlay({
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const rafRef = useRef<number | null>(null);
 
-  // Strict Confirmed-Signal Gate: ONLY render live AL/SAT callout pills when backend closed-candle engine
-  // has an active confirmed signal (`score >= 60` & `EV >= +0.18R` & `direction in ["BUY", "SELL"]`).
+  // Keep qualified Pro signals distinct from active personal/test chart markers.
   const confirmedLiveSetup = useMemo<ActivePositionOverlaySetup | null>(() => {
     if (!activeSetup) return null;
     if (activeSetup.direction !== "BUY" && activeSetup.direction !== "SELL") return null;
@@ -309,7 +308,8 @@ export function ChartSignalOverlay({
     ) {
       return null;
     }
-    if (activeSetup.scorePct < 60 || activeSetup.evR < 0.18) return null;
+    if (activeSetup.scorePct < 60) return null;
+    if (activeSetup.status === "QUALIFIED" && activeSetup.evR < 0.18) return null;
     return activeSetup;
   }, [activeSetup]);
 
@@ -387,7 +387,7 @@ export function ChartSignalOverlay({
       setDraftBox(null);
     }
 
-    // 2. High-Contrast Signal Callout Badges (STRICTLY Confirmed Engine Signals + Forming Preview + Historical)
+    // 2. Chart badges for qualified signals, personal markers, forming previews, and history.
     const rawBadges: PositionedBadge[] = [];
 
     if (confirmedLiveSetup) {
@@ -397,13 +397,11 @@ export function ChartSignalOverlay({
       const anchorPrice = cBar ? (isBuy ? cBar.low : cBar.high) : confirmedLiveSetup.entryPrice;
       const yCoord = cs.priceToCoordinate(anchorPrice);
       const isStrongTier = confirmedLiveSetup.scorePct >= 75 && confirmedLiveSetup.evR >= 0.25;
-      const livePillLabel = isStrongTier
-        ? isBuy
-          ? "🟢 GÜÇLÜ AL"
-          : "🔴 GÜÇLÜ SAT"
-        : isBuy
-          ? "🟢 AL"
-          : "🔴 SAT";
+      const livePillLabel = confirmedLiveSetup.status !== "QUALIFIED"
+        ? isBuy ? "🟢 GRAFİK AL" : "🔴 GRAFİK SAT"
+        : isStrongTier
+          ? isBuy ? "🟢 GÜÇLÜ AL" : "🔴 GÜÇLÜ SAT"
+          : isBuy ? "🟢 AL" : "🔴 SAT";
 
       if (xCoord !== null && yCoord !== null && Number(xCoord) >= 8 && Number(xCoord) <= plotRight) {
         rawBadges.push({
@@ -628,12 +626,16 @@ export function ChartSignalOverlay({
             }}
             className="absolute px-2 py-0.5 rounded-md bg-[#0B111D]/95 border border-white/80 shadow-xl font-mono text-[10px] font-extrabold text-white whitespace-nowrap"
           >
-            ⚡ ONAYLI {confirmedLiveSetup.direction === "BUY" ? "AL" : "SAT"} GİRİŞ:{" "}
+            ⚡ {confirmedLiveSetup.status === "QUALIFIED" ? "ONAYLI" : "GRAFİK"}{" "}
+            {confirmedLiveSetup.direction === "BUY" ? "AL" : "SAT"}{" "}
+            {confirmedLiveSetup.status === "QUALIFIED" ? "GİRİŞ" : "PLANI"}:{" "}
             {confirmedLiveSetup.entryPrice.toFixed(decimals)}
             {!isCompactMobile && (
               <span className="text-[#38BDF8] ml-1">
-                (Skor %{Math.round(confirmedLiveSetup.scorePct)} · EV {confirmedLiveSetup.evR >= 0 ? "+" : ""}
-                {confirmedLiveSetup.evR.toFixed(2)}R)
+                (Skor %{Math.round(confirmedLiveSetup.scorePct)}
+                {confirmedLiveSetup.status === "QUALIFIED" && (
+                  <> · EV {confirmedLiveSetup.evR >= 0 ? "+" : ""}{confirmedLiveSetup.evR.toFixed(2)}R</>
+                )})
               </span>
             )}
           </div>

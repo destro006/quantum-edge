@@ -130,32 +130,57 @@ export function ChartWorkspace() {
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const tickRafRef = useRef<number | null>(null);
 
-  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1G");
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
   const [showPastSignals, setShowPastSignals] = useState<boolean>(true);
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutableSignals, setImmutableSignals] = useState<SignalsHistoryResponse | null>(null);
+  const [signalHistoryError, setSignalHistoryError] = useState(false);
   const [hoveredSignal, setHoveredSignal] = useState<ImmutableSignalRecord | null>(null);
   const [usingCachedCandles, setUsingCachedCandles] = useState<boolean>(false);
   const immutableMapRef = useRef<Map<number, ImmutableSignalRecord>>(new Map());
 
   useEffect(() => {
     let alive = true;
-    Promise.all([
-      rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(selectedSymbol, timeframe, rangeKey),
-      chartDeepApi.getSignalsHistory(selectedSymbol, timeframe, rangeKey, "PRO"),
-    ])
-      .then(([hRes, sRes]) => {
+    let fetching = false;
+    setDeepHistory(null);
+    setImmutableSignals(null);
+    setSignalHistoryError(false);
+    immutableMapRef.current = new Map();
+
+    const refresh = async () => {
+      if (!alive || fetching || document.visibilityState === "hidden") return;
+      fetching = true;
+      try {
+        const [historyResult, signalsResult] = await Promise.allSettled([
+          rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(selectedSymbol, timeframe, rangeKey),
+          chartDeepApi.getSignalsHistory(selectedSymbol, timeframe, rangeKey, "PRO"),
+        ]);
         if (!alive) return;
-        setDeepHistory(hRes);
-        setImmutableSignals(sRes);
-        const nextMap = new Map<number, ImmutableSignalRecord>();
-        for (const item of sRes.signals) nextMap.set(item.bar_ts, item);
-        immutableMapRef.current = nextMap;
-      })
-      .catch(() => {});
+        if (historyResult.status === "fulfilled") setDeepHistory(historyResult.value);
+        if (signalsResult.status === "fulfilled") {
+          setImmutableSignals(signalsResult.value);
+          setSignalHistoryError(Boolean(signalsResult.value.warning));
+          const nextMap = new Map<number, ImmutableSignalRecord>();
+          for (const item of signalsResult.value.signals) nextMap.set(item.bar_ts, item);
+          immutableMapRef.current = nextMap;
+        } else {
+          setSignalHistoryError(true);
+        }
+      } finally {
+        fetching = false;
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30_000);
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [selectedSymbol, timeframe, rangeKey]);
 
@@ -188,6 +213,7 @@ export function ChartWorkspace() {
         timeVisible: true,
         secondsVisible: false,
       },
+      handleScale: { pinch: true },
       autoSize: true,
     });
 
@@ -722,8 +748,8 @@ export function ChartWorkspace() {
       </div>
 
       {/* Always-Visible Scrollable 8-Timeframe Strip + Range Pills + Desktop Chips / Mobile Popover */}
-      <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 shrink-0">
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0 max-w-full">
+      <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           <div
             data-testid="pro-chart-timeframe-strip"
             className="flex flex-nowrap items-center gap-0.5 bg-canvas rounded-lg border border-hairline p-0.5 overflow-x-auto no-scrollbar max-w-full shrink-0"
@@ -773,7 +799,7 @@ export function ChartWorkspace() {
             }`}
           >
             {showPastSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>{immutableSignals ? `${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%{immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "Sinyaller"}</span>
+            <span>{immutableSignals ? `${immutableSignals.scorecard.total} sinyal · ${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%${immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "Sinyaller"}</span>
           </button>
 
           <button
@@ -866,6 +892,14 @@ export function ChartWorkspace() {
         </div>
       </div>
 
+      {(signalHistoryError || immutableSignals?.scorecard.total === 0) && (
+        <div data-testid="pro-signal-history-status" className="px-2.5 py-1 text-[10.5px] text-amber-200 bg-amber-500/10 border-b border-amber-400/25">
+          {signalHistoryError
+            ? "Geçmiş sinyaller yüklenemedi; bağlantı yenilenince tekrar denenecek."
+            : "Bu aralıkta kapanmış mumdan onaylı AL/SAT sinyali yok. Daha eski sinyaller için 1H veya 1A seçin."}
+        </div>
+      )}
+
       <ExpertMarketCommentaryStrip
         commentary={proExpertCommentary}
         formingPreview={proFormingPreview}
@@ -882,7 +916,7 @@ export function ChartWorkspace() {
         ref={proCanvasBoxRef}
         onPointerDown={handleProPointerDown}
         onPointerUp={handleProPointerUp}
-        className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden"
+        className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden touch-none"
       >
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 

@@ -110,6 +110,13 @@ from app.simulation.live_arena_3mode import arena_router, background_live_arena_
 from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest, SetTrialModeRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
+from app.simulation.test_reporting import (
+    ISTANBUL,
+    build_test_daily_push_card,
+    build_test_daily_report,
+    build_test_trade_push_cards,
+    istanbul_day_bounds,
+)
 from app.veteran.service import background_veteran_loop, veteran_service
 from app.news import background_impact_learner_loop, background_x_stream_loop, news_intel_service
 
@@ -456,10 +463,15 @@ async def health() -> dict[str, Any]:
     except Exception:
         volume_budget = {}
 
+    integrity_status = str(_BRAIN_DB_INTEGRITY.get("status", "PENDING")).upper()
+    brain_db_ok = integrity_status not in {"CORRUPT", "ERROR"} and _BRAIN_DB_INTEGRITY.get("ok") is not False
+    healthy = bool(db_ok and brain_db_ok)
+
     return {
-        "ok": True,
-        "status": "ok",
+        "ok": healthy,
+        "status": "ok" if healthy else "degraded",
         "db_ok": db_ok,
+        "brain_db_ok": brain_db_ok,
         "volume_budget": volume_budget,
         "signals_observation_mode": bool(settings.signals_observation_mode),
         "signals_edge_warning_tr": SIGNALS_EDGE_WARNING_TR if settings.signals_observation_mode else None,
@@ -1996,6 +2008,27 @@ async def get_mobile_digest(
                 }
             )
 
+    # Paper trades use their own persistent ledger and explicitly say "Simülasyon".
+    # Both entry and exit are built from trade timestamps, so a quick round trip
+    # between two mobile polls still produces both notifications.
+    try:
+        test_recent = await brain_service.storage.load_test_workspace_trades(limit=20)
+        push_cards.extend(build_test_trade_push_cards(test_recent, now_ts, ack_set))
+        local_now = datetime.fromtimestamp(now_ts, tz=ISTANBUL)
+        if local_now.hour == 23 and local_now.minute >= 55:
+            day, day_start, day_end = istanbul_day_bounds(now_ts)
+            day_rows = await brain_service.storage.load_test_workspace_closed_between(
+                day_start, day_end, limit=501
+            )
+            day_report = build_test_daily_report(
+                day_rows[:500], test_ws_open, day, complete=len(day_rows) <= 500
+            )
+            daily_card = build_test_daily_push_card(day_report, now_ts, ack_set)
+            if daily_card is not None:
+                push_cards.append(daily_card)
+    except Exception as exc:
+        _startup_logger.warning("Mobile test trade digest unavailable: %s", exc)
+
     open_total = len(pro_open) + len(pers_open)
     daily_pnl_val = round(float(bal.get("daily_pnl", 0.0)), 2)
     pnl_sign = "+" if daily_pnl_val >= 0 else ""
@@ -2077,7 +2110,16 @@ async def get_mobile_digest(
         "enabled": show_ongoing_bar,
         "quiet_when_idle": bool(eff_hide_idle and open_total == 0),
     }
-    cancel_slot_ids = sorted(_recent_cancelled_slots.keys())
+    # Android notifications survive backend restarts, while the in-memory slot map does not.
+    # Reconcile every known core signal slot on each poll so an offline client also clears
+    # an expired card when it reconnects after the short cancellation retention window.
+    known_signal_symbols = {spec.symbol for spec in list_instruments()}
+    known_signal_symbols.update(sym for sym, _style in merged_by_key)
+    known_signal_symbols.update(_active_mobile_signal_slots)
+    cancel_slot_ids = sorted(
+        set(_recent_cancelled_slots)
+        | {mobile_signal_slot_id(sym) for sym in known_signal_symbols if sym not in seen_syms}
+    )
 
     return {
         "ok": True,
@@ -2095,6 +2137,7 @@ async def get_mobile_digest(
         "open_count": open_total,
         "pro_open_count": len(pro_open),
         "personal_open_count": len(pers_open),
+        "test_open_count": len(test_ws_open),
         "latest_qualified_signal": latest_sig_payload,
         "latest_trade_event": latest_trade_event,
         "apk_download_url": "https://quantum-edge-terminal-production.up.railway.app/api/mobile/QuantumEdge-Android-Universal.apk",

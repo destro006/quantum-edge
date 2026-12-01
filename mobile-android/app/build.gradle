@@ -2,8 +2,9 @@ apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
 def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
-def computedVersionCode = 100 + ciRunNumber
-def computedVersionName = "2.1.${ciRunNumber}"
+def releaseRunNumber = Math.max(10, ciRunNumber)
+def computedVersionCode = 100 + releaseRunNumber
+def computedVersionName = "2.1.${releaseRunNumber}"
 
 android {
     namespace "com.quantumedge.terminal"

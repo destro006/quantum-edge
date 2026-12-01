@@ -305,6 +305,10 @@ async def test_institutional_cost_model_walk_forward_pruner_scorecard_and_live_r
     for idx in range(40):
         win = (idx % 5) != 0
         sc.record_trade({"id": f"ok-{idx}", "symbol": "XAUUSD", "trade_source": "PAPER_LIVE_FORWARD", "pnl_r": 2.0 if win else -1.0, "gross_r": 2.1 if win else -1.0, "pnl_pct": 2.0 if win else -1.0, "rr_target": 2.0})
+    assert sc.summary()["verdict"] != "APPROVED"
+    for idx in range(40, sc.TARGET_TRADES):
+        win = (idx % 5) != 0
+        sc.record_trade({"id": f"ok-{idx}", "symbol": "XAUUSD", "trade_source": "PAPER_LIVE_FORWARD", "pnl_r": 2.0 if win else -1.0, "gross_r": 2.1 if win else -1.0, "pnl_pct": 2.0 if win else -1.0, "rr_target": 2.0})
     s_ok = sc.summary()
     assert s_ok["verdict"] == "APPROVED" and s_ok["net_profit_factor"] >= 1.40
 
