@@ -31,6 +31,8 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
+import { useCandleStyle } from "@/lib/chartStylePrefs";
+import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
   buildInstantClickedAiLevels,
@@ -161,6 +163,11 @@ export const PersonalChart = memo(function PersonalChart({
   const lastBarRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const lastKeyRef = useRef<string>("");
   const tickRafRef = useRef<number | null>(null);
+  // Heikin Ashi display: HA of the bar before the forming one (seeds the live update) and of the forming one
+  const [candleStyle, setCandleStyle] = useCandleStyle();
+  const isHa = candleStyle === "HEIKIN_ASHI";
+  const haPrevRef = useRef<OhlcBar | null>(null);
+  const haLastRef = useRef<OhlcBar | null>(null);
 
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
@@ -488,8 +495,9 @@ export const PersonalChart = memo(function PersonalChart({
             minMove: Number((1 / Math.pow(10, Math.min(dec, 5))).toFixed(Math.min(dec, 5))),
           },
         });
+        const cachedShown = isHa ? toHeikinAshi(cachedBars) : cachedBars;
         cs.setData(
-          cachedBars.map((c) => ({
+          cachedShown.map((c) => ({
             time: c.time as unknown as Time,
             open: c.open,
             high: c.high,
@@ -497,6 +505,8 @@ export const PersonalChart = memo(function PersonalChart({
             close: c.close,
           }))
         );
+        haPrevRef.current = isHa && cachedShown.length > 1 ? cachedShown[cachedShown.length - 2] : null;
+        haLastRef.current = isHa ? cachedShown[cachedShown.length - 1] : null;
         const cTail = cachedBars[cachedBars.length - 1];
         lastBarRef.current = {
           time: cTail.time,
@@ -534,7 +544,10 @@ export const PersonalChart = memo(function PersonalChart({
       },
     });
 
-    const candleData = sourceCandles.map((c) => ({
+    const shownCandles: OhlcBar[] = isHa ? toHeikinAshi(sourceCandles) : sourceCandles;
+    haPrevRef.current = isHa && shownCandles.length > 1 ? shownCandles[shownCandles.length - 2] : null;
+    haLastRef.current = isHa ? shownCandles[shownCandles.length - 1] : null;
+    const candleData = shownCandles.map((c) => ({
       time: c.time as unknown as Time,
       open: c.open,
       high: c.high,
@@ -557,7 +570,8 @@ export const PersonalChart = memo(function PersonalChart({
         outcomeText: m.status === "SL_HIT" ? " ❌ (SL)" : " ✅",
       }));
     }
-    const layers = buildSignalLayers(signalItems, barExtremes(sourceCandles));
+    // Badges sit on the candles as drawn (Heikin Ashi or normal)
+    const layers = buildSignalLayers(signalItems, barExtremes(shownCandles));
     markers.push(...layers.markers);
     badgePrimitiveRef.current?.setBadges(layers.badges);
 
@@ -723,6 +737,7 @@ export const PersonalChart = memo(function PersonalChart({
     editableLevels,
     clickedAiPack,
     effectiveOsc,
+    isHa,
   ]);
 
   // Draw Single-Click / Double-Click AI Structural `Giriş / SL / TP1 / TP2` Price Lines
@@ -802,13 +817,21 @@ export const PersonalChart = memo(function PersonalChart({
             close: liveTick.price,
           };
     lastBarRef.current = { time: tickTs, open: upd.open, high: upd.high, low: upd.low, close: upd.close };
+    let shown: typeof upd = upd;
+    if (isHa) {
+      // A new bar closes the previous one: its last HA value seeds the new bar's HA open
+      if (tickTs > base.time) haPrevRef.current = haLastRef.current;
+      const ha = heikinAshiBar({ time: tickTs, open: upd.open, high: upd.high, low: upd.low, close: upd.close }, haPrevRef.current);
+      haLastRef.current = ha;
+      shown = { time: upd.time, open: ha.open, high: ha.high, low: ha.low, close: ha.close };
+    }
     if (tickRafRef.current !== null) {
       window.cancelAnimationFrame(tickRafRef.current);
     }
     tickRafRef.current = window.requestAnimationFrame(() => {
       tickRafRef.current = null;
       try {
-        candleRef.current?.update(upd);
+        candleRef.current?.update(shown);
       } catch {
         // ignore unmount
       }
@@ -819,7 +842,7 @@ export const PersonalChart = memo(function PersonalChart({
         tickRafRef.current = null;
       }
     };
-  }, [liveTick, data, rangeKey, deepHistory]);
+  }, [liveTick, data, rangeKey, deepHistory, isHa]);
 
   const activeCandlesForOverlay = useMemo(() => {
     const useDeep =
@@ -1051,6 +1074,22 @@ export const PersonalChart = memo(function PersonalChart({
                 {tp.label}
               </button>
             ))}
+            <button
+              type="button"
+              data-testid="chart-candle-style-toggle"
+              aria-pressed={isHa}
+              onClick={() => setCandleStyle(isHa ? "CANDLE" : "HEIKIN_ASHI")}
+              title={
+                isHa
+                  ? "Heikin Ashi açık: mumlar ortalama fiyatla çizilir; giriş, stop ve hedefler gerçek fiyattır. Normal mumlara dön"
+                  : "Heikin Ashi mumlarına geç (trendi daha sade gösterir)"
+              }
+              className={`h-6 px-1.5 sm:px-2 rounded text-[10.5px] font-bold whitespace-nowrap shrink-0 border-l border-[#1E2636] ml-0.5 transition-colors ${
+                isHa ? "bg-[#0F1A16] text-long border border-long/50" : "text-muted hover:text-ink"
+              }`}
+            >
+              {isHa ? "Heikin Ashi ✓" : "Heikin Ashi"}
+            </button>
             <span
               data-testid="chart-candle-countdown"
               title="Mevcut mum kapanış geri sayımı"
@@ -1138,6 +1177,15 @@ export const PersonalChart = memo(function PersonalChart({
         )}
       </div>
       ) : null}
+
+      {isHa && (
+        <div
+          data-testid="chart-heikin-ashi-note"
+          className="px-2.5 py-0.5 bg-[#0B1511] border-b border-[#1E2636] text-[10px] text-long/90 truncate shrink-0"
+        >
+          Heikin Ashi açık · mumlar ortalama fiyatla çizilir; giriş, stop ve hedef çizgileri gerçek fiyattır
+        </div>
+      )}
 
       {resolutionNote && (
         <div className="px-2.5 py-0.5 bg-[#0D1420] border-b border-[#1E2636] text-[10px] text-[#38BDF8] font-mono truncate shrink-0">

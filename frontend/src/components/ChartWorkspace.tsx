@@ -25,6 +25,8 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
+import { useCandleStyle } from "@/lib/chartStylePrefs";
+import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
@@ -129,6 +131,11 @@ export function ChartWorkspace() {
   const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
   const zonePrimitiveRef = useRef<ZonePrimitive | null>(null);
   const badgePrimitiveRef = useRef<SignalBadgePrimitive | null>(null);
+  // Heikin Ashi display (shared preference with the Personal chart)
+  const [candleStyle, setCandleStyle] = useCandleStyle();
+  const isHa = candleStyle === "HEIKIN_ASHI";
+  const haPrevRef = useRef<OhlcBar | null>(null);
+  const haLastRef = useRef<OhlcBar | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const lastSymbolTfRef = useRef<string>("");
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
@@ -300,8 +307,9 @@ export function ChartWorkspace() {
             minMove: Number((1 / Math.pow(10, dec)).toFixed(dec)),
           },
         });
+        const cachedShown = isHa ? toHeikinAshi(cachedBars) : cachedBars;
         cs.setData(
-          cachedBars.map((c) => ({
+          cachedShown.map((c) => ({
             time: c.time as unknown as Time,
             open: c.open,
             high: c.high,
@@ -309,6 +317,8 @@ export function ChartWorkspace() {
             close: c.close,
           }))
         );
+        haPrevRef.current = isHa && cachedShown.length > 1 ? cachedShown[cachedShown.length - 2] : null;
+        haLastRef.current = isHa ? cachedShown[cachedShown.length - 1] : null;
         lastCandleRef.current = { ...cachedBars[cachedBars.length - 1] };
         const cacheKey = `cached:${selectedSymbol}:${timeframe}`;
         if (lastSymbolTfRef.current !== cacheKey) {
@@ -329,7 +339,10 @@ export function ChartWorkspace() {
 
     const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === analysis.symbol && deepHistory.candles.length > 0;
     const srcCandles = useDeep ? deepHistory.candles : analysis.candles;
-    const candleData = srcCandles.map((c) => ({
+    const shownCandles: OhlcBar[] = isHa ? toHeikinAshi(srcCandles) : srcCandles;
+    haPrevRef.current = isHa && shownCandles.length > 1 ? shownCandles[shownCandles.length - 2] : null;
+    haLastRef.current = isHa ? shownCandles[shownCandles.length - 1] : null;
+    const candleData = shownCandles.map((c) => ({
       time: c.time as unknown as Time,
       open: c.open,
       high: c.high,
@@ -392,7 +405,7 @@ export function ChartWorkspace() {
           }))
       : [];
     if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
-      const layers = buildSignalLayers(immutableSignalItems(immutableSignals.signals), barExtremes(srcCandles));
+      const layers = buildSignalLayers(immutableSignalItems(immutableSignals.signals), barExtremes(shownCandles));
       markers.push(...layers.markers);
       badgePrimitiveRef.current?.setBadges(layers.badges);
     } else {
@@ -458,7 +471,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -493,13 +506,23 @@ export function ChartWorkspace() {
       low: updated.low,
       close: updated.close,
     };
+    let shown: typeof updated = updated;
+    if (isHa) {
+      if (tickTs > baseCandle.time) haPrevRef.current = haLastRef.current;
+      const ha = heikinAshiBar(
+        { time: tickTs, open: updated.open, high: updated.high, low: updated.low, close: updated.close },
+        haPrevRef.current,
+      );
+      haLastRef.current = ha;
+      shown = { time: updated.time, open: ha.open, high: ha.high, low: ha.low, close: ha.close };
+    }
     if (tickRafRef.current !== null) {
       window.cancelAnimationFrame(tickRafRef.current);
     }
     tickRafRef.current = window.requestAnimationFrame(() => {
       tickRafRef.current = null;
       try {
-        candleSeriesRef.current?.update(updated);
+        candleSeriesRef.current?.update(shown);
       } catch {
         // ignore if series unmounted or bar time rotated
       }
@@ -510,7 +533,7 @@ export function ChartWorkspace() {
         tickRafRef.current = null;
       }
     };
-  }, [liveTick, selectedSymbol, timeframe]);
+  }, [liveTick, selectedSymbol, timeframe, isHa]);
 
   const tick = liveTick ?? analysis?.tick;
   const sig = analysis?.signal;
@@ -789,6 +812,23 @@ export function ChartWorkspace() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            data-testid="pro-candle-style-toggle"
+            aria-pressed={isHa}
+            onClick={() => setCandleStyle(isHa ? "CANDLE" : "HEIKIN_ASHI")}
+            title={
+              isHa
+                ? "Heikin Ashi açık: mumlar ortalama fiyatla çizilir; giriş, stop ve hedefler gerçek fiyattır. Normal mumlara dön"
+                : "Heikin Ashi mumlarına geç (trendi daha sade gösterir)"
+            }
+            className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+              isHa ? "border-long/50 bg-long/10 text-long" : "border-hairline bg-canvas text-muted hover:text-ink"
+            }`}
+          >
+            {isHa ? "Heikin Ashi ✓" : "Heikin Ashi"}
+          </button>
 
           <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 font-mono shrink-0">
             {(["1G", "1H", "1A", "3A"] as ChartHistoryRangeKey[]).map((rk) => (

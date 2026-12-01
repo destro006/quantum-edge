@@ -50,11 +50,11 @@ class BadgeRenderer implements ISeriesPrimitivePaneRenderer {
     if (this.badges.length === 0) return;
     target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       ctx.save();
-      ctx.font = `700 ${Math.round(11 * vr)}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+      ctx.font = `700 ${Math.round(12 * vr)}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
       ctx.textBaseline = "middle";
-      const padX = 7 * hr;
-      const h = 19 * vr;
-      const r = 9 * vr; // fully rounded pill
+      const padX = 8 * hr;
+      const h = 21 * vr;
+      const r = 10 * vr; // fully rounded pill
       const ptr = POINTER_PX * vr;
       const ptrHalf = 5 * hr;
       for (const b of this.badges) {
