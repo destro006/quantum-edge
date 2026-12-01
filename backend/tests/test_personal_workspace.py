@@ -72,7 +72,7 @@ async def test_personal_config_persistence_and_pro_engine_isolation(
         cfg = await svc.get_config()
         assert cfg["enabled_pairs"] == DEFAULT_PERSONAL_PAIRS
         assert cfg["default_symbol"] == "XAUUSD"
-        assert cfg["default_timeframe"] == "5m"
+        assert cfg["default_timeframe"] == "1d"  # Personal opens on XAUUSD, daily candles
         assert cfg["autonomous_mode"] is False
         assert cfg["max_leverage"] <= 5
 

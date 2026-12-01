@@ -49,10 +49,16 @@ const FOLDABLE_TF_OPTIONS = TF_OPTIONS;
 
 const PAIR_GROUPS: { key: string; title: string; match: (ac: string) => boolean }[] = [
   { key: "CRYPTO", title: "Kripto", match: (c) => c === "CRYPTO" },
-  { key: "METAL", title: "Emtia", match: (c) => c === "COMMODITY" || c === "METALS" || c === "METAL" },
+  { key: "METAL", title: "Emtia", match: (c) => c === "COMMODITIES" || c === "COMMODITY" || c === "METALS" || c === "METAL" },
   { key: "FOREX", title: "Forex", match: (c) => c === "FOREX" },
   { key: "INDEX", title: "Endeks", match: (c) => c === "INDEX" || c === "INDICES" },
 ];
+// Anything the groups above do not cover still appears, so every pair of the 80-pair pool can be picked
+PAIR_GROUPS.push({
+  key: "OTHER",
+  title: "Diğer",
+  match: (c) => !PAIR_GROUPS.slice(0, 4).some((g) => g.match(c)),
+});
 
 export function PersonalTopBar({
   config,

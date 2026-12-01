@@ -125,7 +125,8 @@ export function WorkspaceSwitcher({
 }) {
   const router = useRouter();
   const proHref = buildWorkspaceHref("/", symbol, timeframe);
-  const ozelHref = buildWorkspaceHref("/ozel", symbol, timeframe);
+  // Personal keeps its own last pair / timeframe, so switching in does not carry another workspace's pair
+  const ozelHref = "/ozel";
   const testHref = buildWorkspaceHref("/test", symbol, timeframe);
 
   useEffect(() => {

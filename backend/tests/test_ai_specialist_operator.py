@@ -74,7 +74,7 @@ async def test_multi_step_chained_execution_and_atomic_undo_redo(
 ) -> None:
     async with _isolated_specialist_env(tmp_path, monkeypatch):
         before_cfg = await personal_service.get_config()
-        assert before_cfg["default_timeframe"] == "5m"
+        assert before_cfg["default_timeframe"] == "1d"  # Personal default: daily candles
         assert "SOL/USDT" not in before_cfg["enabled_pairs"]
 
         transport = ASGITransport(app=app)

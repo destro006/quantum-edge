@@ -32,6 +32,7 @@ import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { readPersonalLastView, savePersonalLastView, type PersonalLastView } from "@/lib/personalLastView";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
@@ -172,9 +173,17 @@ export const PersonalChart = memo(function PersonalChart({
   const haLastRef = useRef<OhlcBar | null>(null);
 
   // Deep History (`1G / 1H / 1A / 3A`) + Immutable Non-Repainting Signals State
-  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
+  // Personal opens on the history range used last on this device
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>(() =>
+    workspaceScope === "PERSONAL" ? readPersonalLastView().range : "1H",
+  );
+  useEffect(() => {
+    if (workspaceScope === "PERSONAL") savePersonalLastView({ range: rangeKey as PersonalLastView["range"] });
+  }, [rangeKey, workspaceScope]);
   // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
-  const [showImmutableSignals, setShowImmutableSignals] = useShowNfiSignals();
+  const [showImmutableSignals, setShowImmutableSignals] = useShowNfiSignals(
+    workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO",
+  );
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
   const [deepHistory, setDeepHistory] = useState<DeepMarketHistoryResponse | null>(null);
   const [immutablePack, setImmutablePack] = useState<SignalsHistoryResponse | null>(null);

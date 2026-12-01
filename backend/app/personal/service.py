@@ -66,7 +66,7 @@ from app.market.indicators import (
     rsi,
     sma,
 )
-from app.market.instruments import INSTRUMENTS, InstrumentSpec, get_instrument
+from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, InstrumentSpec, get_instrument
 from app.market.providers.base import ALL_TIMEFRAME_SECONDS, normalize_timeframe
 from app.models import TickSnapshot
 from app.veteran.models import PairStyleProfile
@@ -153,7 +153,7 @@ def default_personal_config() -> dict[str, Any]:
     return {
         "enabled_pairs": list(DEFAULT_PERSONAL_PAIRS),
         "default_symbol": "XAUUSD",
-        "default_timeframe": "5m",
+        "default_timeframe": "1d",
         "autonomous_mode": False,
         "execution_mode": "PAPER",  # "PAPER" | "BROKER_API"
         "risk_pct": 0.5,
@@ -1432,14 +1432,15 @@ class PersonalWorkspaceService:
         base = default_personal_config()
         base.update(raw)
         raw_pairs = base.get("enabled_pairs", [])
+        # Any of the 80-pair pool can be picked in the Personal workspace
         valid_pairs = list(
-            dict.fromkeys(s for s in raw_pairs if isinstance(s, str) and s in INSTRUMENTS)
+            dict.fromkeys(s for s in raw_pairs if isinstance(s, str) and (s in INSTRUMENTS or s in POOL_80_INSTRUMENTS))
         )
         base["enabled_pairs"] = valid_pairs or list(DEFAULT_PERSONAL_PAIRS)
         if base["default_symbol"] not in base["enabled_pairs"]:
             base["default_symbol"] = base["enabled_pairs"][0]
-        norm_def_tf = normalize_timeframe(str(base.get("default_timeframe") or "5m"), default="5m")
-        base["default_timeframe"] = norm_def_tf if norm_def_tf in ALLOWED_TIMEFRAMES else "5m"
+        norm_def_tf = normalize_timeframe(str(base.get("default_timeframe") or "1d"), default="1d")
+        base["default_timeframe"] = norm_def_tf if norm_def_tf in ALLOWED_TIMEFRAMES else "1d"
         base["max_leverage"] = max(1, min(5, int(base.get("max_leverage", 3))))
         base["risk_pct"] = max(0.1, min(2.0, float(base.get("risk_pct", 0.5))))
         base["order_budget_usd"] = round(_clamp_float(base.get("order_budget_usd"), 1.0, 1000000.0, 100.0), 2)
@@ -1674,11 +1675,19 @@ class PersonalWorkspaceService:
 
         available_instruments = []
         ticks = {t.symbol: t for t in market_feed.latest_ticks()}
+        try:
+            from app.market.multi_exchange_collector import multi_exchange_collector
+
+            pool_tickers = multi_exchange_collector.tickers
+        except Exception:
+            pool_tickers = {}
         for sym in cfg["enabled_pairs"]:
-            spec = INSTRUMENTS.get(sym)
+            spec = INSTRUMENTS.get(sym) or POOL_80_INSTRUMENTS.get(sym)
             if not spec:
                 continue
             tk = ticks.get(sym)
+            # 80-pool pairs have no core feed tick: fall back to the pool's multi-exchange ticker snapshot
+            pool_snap = pool_tickers.get(sym) if tk is None else None
             bars = ring_store.get_candles(sym, cfg.get("default_timeframe", "5m")) or ring_store.get_candles(sym, "15m")
             trend_bias = "İZLE"
             latest_rsi = None
@@ -1700,11 +1709,11 @@ class PersonalWorkspaceService:
                     "asset_class": spec.asset_class,
                     "decimals": spec.decimals,
                     "tv_symbol": spec.tv_symbol,
-                    "price": tk.price if tk else None,
-                    "daily_change_pct": tk.change_24h_pct if tk else 0.0,
+                    "price": tk.price if tk else (float(pool_snap.price) if pool_snap and pool_snap.price else None),
+                    "daily_change_pct": tk.change_24h_pct if tk else (float(pool_snap.change_24h_pct) if pool_snap else 0.0),
                     "spread_pips": tk.spread_pips if tk else None,
                     "market_open": tk.market_open if tk else True,
-                    "status": tk.status if tk else "DISCONNECTED",
+                    "status": tk.status if tk else ("LIVE" if pool_snap and pool_snap.price else "DISCONNECTED"),
                     "status_label_tr": tk.status_label_tr if tk else "",
                     "reopens_at_tr": tk.reopens_at_tr if tk else "",
                     "feed_badge_tr": tk.feed_badge_tr if tk else "",
@@ -1714,9 +1723,10 @@ class PersonalWorkspaceService:
                     "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
                 }
             )
+        # Core instruments first, then the rest of the 80-pair pool (no duplicates)
         all_pairs = [
             {"symbol": s.symbol, "display_name": s.display_name, "asset_class": s.asset_class}
-            for s in INSTRUMENTS.values()
+            for s in list(INSTRUMENTS.values()) + [p for k, p in POOL_80_INSTRUMENTS.items() if k not in INSTRUMENTS]
         ]
         brokers_info = await self.broker_status()
         from app.execution.paper_broker import paper_broker

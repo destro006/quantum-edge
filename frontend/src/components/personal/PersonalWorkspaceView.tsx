@@ -18,11 +18,11 @@ import { PersonalTopBar } from "@/components/personal/PersonalTopBar";
 import { PersonalWatchlistRail } from "@/components/personal/PersonalWatchlistRail";
 import { RealBrokerRequiredPrompt } from "@/components/RealBrokerRequiredPrompt";
 import {
-  readSharedPairContext,
   saveSharedPairContext,
   type TestOrderDraftHandoff,
 } from "@/components/WorkspaceSwitcher";
 import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
+import { readPersonalLastView, savePersonalLastView } from "@/lib/personalLastView";
 import { effectiveViewPrefs, usePersonalViewPrefs } from "@/lib/personalViewPrefs";
 import { computeReconnectDelayMs, getWsBase, isRealBrokerRequiredError } from "@/lib/api";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
@@ -108,17 +108,16 @@ export function PersonalWorkspaceView() {
   const isLotMode = sizeMode === "LOT";
 
   const [state, setState] = useState<PersonalStateResponse | null>(() => _cachedPersonalState);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(
-    () => readSharedPairContext()?.symbol || _cachedPersonalState?.config.default_symbol || "XAUUSD"
-  );
-  const [timeframe, setTimeframe] = useState<string>(
-    () => readSharedPairContext()?.timeframe || _cachedPersonalState?.config.default_timeframe || "5m"
-  );
+  // Personal opens on what was chosen here last on this device (first start: XAUUSD, daily candles)
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => readPersonalLastView().symbol);
+  const [timeframe, setTimeframe] = useState<string>(() => readPersonalLastView().timeframe);
   const [signalData, setSignalData] = useState<PersonalSignalsResponse | null>(() => {
-    const initSym = readSharedPairContext()?.symbol || _cachedPersonalState?.config.default_symbol || "XAUUSD";
-    const initTf = readSharedPairContext()?.timeframe || _cachedPersonalState?.config.default_timeframe || "5m";
-    return getPersonalSignalsLru(`${initSym}:${initTf}`) ?? null;
+    const last = readPersonalLastView();
+    return getPersonalSignalsLru(`${last.symbol}:${last.timeframe}`) ?? null;
   });
+  useEffect(() => {
+    savePersonalLastView({ symbol: selectedSymbol, timeframe });
+  }, [selectedSymbol, timeframe]);
 
   const [drawer, setDrawer] = useState<PersonalDrawerTab>("none");
   const [drawerSubTab, setDrawerSubTab] = useState<"positions" | "accounts">("accounts");
@@ -228,9 +227,9 @@ export function PersonalWorkspaceView() {
       const qs = new URLSearchParams(window.location.search);
       const symParam = qs.get("symbol")?.trim().toUpperCase();
       const tfParam = qs.get("tf")?.trim().toLowerCase();
-      const shared = readSharedPairContext();
-      const targetSym = symParam || shared?.symbol;
-      const targetTf = tfParam || shared?.timeframe;
+      // Only an explicit link (?symbol / ?tf) overrides the last Personal view; Pro / Test choices do not
+      const targetSym = symParam;
+      const targetTf = tfParam;
       if (targetSym) {
         requestedInitialSymRef.current = targetSym;
         setSelectedSymbol(targetSym);

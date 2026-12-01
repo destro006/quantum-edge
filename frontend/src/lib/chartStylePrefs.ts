@@ -70,38 +70,42 @@ export function useShowSupertrend(): [boolean, (v: boolean) => void] {
   return [v, set];
 }
 
-const NFI_KEY = "qe:show-nfi-signals";
+type NfiScope = "PRO" | "PERSONAL";
+const NFI_KEYS: Record<NfiScope, string> = { PRO: "qe:show-nfi-signals", PERSONAL: "qe:personal:show-nfi-signals" };
+// Personal shows NFI signals by default (the owner's choice); Pro and Test lead with Supertrend 4h
+const NFI_DEFAULTS: Record<NfiScope, boolean> = { PRO: false, PERSONAL: true };
 const nfiListeners = new Set<() => void>();
-let nfiCurrent: boolean | null = null;
+const nfiCurrent: Partial<Record<NfiScope, boolean>> = {};
 
-function nfiSnapshot(): boolean {
-  if (nfiCurrent === null) {
+function nfiSnapshot(scope: NfiScope): boolean {
+  if (nfiCurrent[scope] === undefined) {
     try {
-      nfiCurrent = typeof window === "undefined" ? false : window.localStorage.getItem(NFI_KEY) === "1";
+      const raw = typeof window === "undefined" ? null : window.localStorage.getItem(NFI_KEYS[scope]);
+      nfiCurrent[scope] = raw === null ? NFI_DEFAULTS[scope] : raw === "1";
     } catch {
-      nfiCurrent = false;
+      nfiCurrent[scope] = NFI_DEFAULTS[scope];
     }
   }
-  return nfiCurrent;
+  return nfiCurrent[scope] as boolean;
 }
 
 /**
  * NFI past signals on the charts. Off by default: across 9 crypto pairs (15m/30m/1h, 2025-2026) they were not
  * profitable in most cells, while Supertrend 4h was in every year tested. One tap turns them on (remembered).
  */
-export function useShowNfiSignals(): [boolean, (v: boolean) => void] {
+export function useShowNfiSignals(scope: NfiScope = "PRO"): [boolean, (v: boolean) => void] {
   const v = useSyncExternalStore(
     (cb) => {
       nfiListeners.add(cb);
       return () => nfiListeners.delete(cb);
     },
-    nfiSnapshot,
-    () => false,
+    () => nfiSnapshot(scope),
+    () => NFI_DEFAULTS[scope],
   );
   const set = (next: boolean) => {
-    nfiCurrent = next;
+    nfiCurrent[scope] = next;
     try {
-      window.localStorage.setItem(NFI_KEY, next ? "1" : "0");
+      window.localStorage.setItem(NFI_KEYS[scope], next ? "1" : "0");
     } catch {
       /* session only */
     }
