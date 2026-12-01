@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import {
   testWorkspaceApi,
   type TestWorkspaceConfig,
@@ -116,6 +118,30 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "po
   );
 }
 
+/** Always-visible way out: this page used to have no navigation, so on the phone app it was a dead end. */
+function ExitBar() {
+  const router = useRouter();
+  return (
+    <div
+      data-testid="auto-trader-exit-bar"
+      className="sticky top-0 z-30 flex items-center gap-2 border-b border-hairline bg-canvas/95 px-3 py-2 backdrop-blur"
+    >
+      <button
+        type="button"
+        data-testid="auto-trader-exit"
+        onClick={() => router.push("/ozel")}
+        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-hairline bg-elevated px-3 text-sm font-semibold text-ink hover:bg-panel"
+        aria-label="Test alanından çık"
+      >
+        ← Çıkış
+      </button>
+      <div className="min-w-0 flex-1 overflow-x-auto no-scrollbar">
+        <WorkspaceSwitcher active="test" />
+      </div>
+    </div>
+  );
+}
+
 export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () => void }) {
   const [state, setState] = useState<TestWorkspaceStateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -164,8 +190,11 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
 
   if (!state) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-10 text-center text-sm text-muted">
-        {error ?? "Test hesabı yükleniyor…"}
+      <div>
+        <ExitBar />
+        <div className="mx-auto max-w-5xl px-4 py-10 text-center text-sm text-muted">
+          {error ?? "Test hesabı yükleniyor…"}
+        </div>
       </div>
     );
   }
@@ -177,6 +206,8 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const daily = state.daily_report;
 
   return (
+    <div>
+    <ExitBar />
     <div className="mx-auto max-w-5xl space-y-4 px-4 py-4" data-testid="simple-auto-trader">
       {/* 1. Autonomous switch */}
       <section className="rounded-2xl border border-hairline bg-panel p-4">
@@ -366,6 +397,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
           Gelişmiş ekranı aç (Arena, simülatör, strateji testi, 80 havuz)
         </button>
       </div>
+    </div>
     </div>
   );
 }

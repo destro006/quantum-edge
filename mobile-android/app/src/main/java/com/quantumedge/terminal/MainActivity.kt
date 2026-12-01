@@ -49,6 +49,7 @@ class MainActivity : BridgeActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
+        hideStatusBar()
 
         nativeBridge = QuantumNativeBridge(this)
 
@@ -186,6 +187,23 @@ class MainActivity : BridgeActivity() {
         if (nativeBridge.isMonitoringEnabled()) {
             nativeBridge.startMonitorServiceSafely()
         }
+    }
+
+    /**
+     * Full-screen app: the Android status bar (clock, battery, notification icons) is hidden. A swipe down
+     * from the top edge shows it briefly; it hides again on its own. Navigation buttons stay visible.
+     */
+    private fun hideStatusBar() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Dialogs, the notification shade and app switching can bring the bar back
+        if (hasFocus) hideStatusBar()
     }
 
     override fun onNewIntent(intent: Intent) {
