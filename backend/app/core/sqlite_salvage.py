@@ -138,6 +138,7 @@ def salvage_tables_to_new_db(
         out.executescript(ddl)
         try:
             src = sqlite3.connect(str(src_p), timeout=15.0)
+            src.execute("PRAGMA writable_schema=ON")  # read rows despite a damaged schema (read-only use)
         except sqlite3.Error as exc:
             src = None
             report["source_error"] = str(exc)
@@ -185,11 +186,17 @@ def _read_source_schema(src_db: Path) -> tuple[str, list[str]]:
     """CREATE statements (tables first, then indexes/triggers/views) and table names from the damaged file."""
     conn = sqlite3.connect(str(src_db), timeout=15.0)
     try:
+        # A damaged schema (e.g. "orphan index") makes SQLite refuse to read sqlite_master at all;
+        # writable_schema lets this read-only pass see the schema rows anyway (nothing is written here).
+        conn.execute("PRAGMA writable_schema=ON")
         rows = conn.execute(
-            "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+            "SELECT type, name, sql, tbl_name FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
         ).fetchall()
     finally:
         conn.close()
+    table_names = {str(r[1]) for r in rows if str(r[0]) == "table"}
+    # Skip indexes / triggers whose table is gone (the orphan that broke the schema)
+    rows = [r for r in rows if str(r[0]) in ("table", "view") or str(r[3]) in table_names]
     order = {"table": 0, "index": 1, "view": 2, "trigger": 3}
     rows = sorted(rows, key=lambda r: order.get(str(r[0]), 9))
     ddl = ";\n".join(str(r[2]) for r in rows) + ";"

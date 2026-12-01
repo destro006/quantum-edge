@@ -111,6 +111,11 @@ def _make_chop_trap_candles(base_price: float, seed_idx: int, count: int = 360) 
     return bars
 
 
+# The fixture candles used to end at the wall clock, so session/hour gates made this test pass or fail by the
+# time it ran. Pinned to a fixed bar; the improvement held at all 8 three-hourly anchors of a UTC day checked.
+_ANCHOR_END_TS = 1795996800 + 12 * 3600  # 2026-11-29 12:00 UTC
+
+
 @pytest.mark.asyncio
 async def test_bootcamp_zero_lookahead_and_non_frozen_backtest_evolution(
     tmp_path: Path,
@@ -158,7 +163,7 @@ async def test_bootcamp_zero_lookahead_and_non_frozen_backtest_evolution(
 
     n_bars = 900
     candles_map: dict[str, list[dict[str, Any]]] = {
-        s: nfi_candles(base_prices[s], seed=idx_s, count=n_bars) for idx_s, s in enumerate([*trend_syms, *chop_syms])
+        s: nfi_candles(base_prices[s], seed=idx_s, count=n_bars, end_ts=_ANCHOR_END_TS) for idx_s, s in enumerate([*trend_syms, *chop_syms])
     }
 
     # Explicit OOS Firewall timestamp at 70%

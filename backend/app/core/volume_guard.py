@@ -284,7 +284,13 @@ def directory_size_bytes(dir_path: Path) -> int:
 
 
 def checkpoint_and_unlink_wal_sync(db_path: Path) -> None:
-    """Run `PRAGMA wal_checkpoint(TRUNCATE)`, switch cleanly so `-wal`/`-shm` are flushed, and unlink leftover `0B` bloat."""
+    """
+    Shrink `-wal` with `PRAGMA wal_checkpoint(TRUNCATE)`. The `-wal` / `-shm` files of an existing database are
+    never unlinked by hand: another connection may hold them open, and deleting them splits the WAL in two
+    (writes vanish, pages mix — the "disk I/O error" / "malformed database schema" seen after boot). SQLite
+    removes them itself when the last connection closes. Sidecars of a database that no longer exists are junk
+    and are removed.
+    """
     if not db_path.exists():
         for suffix in ("-wal", "-shm", "-journal"):
             try:
@@ -303,24 +309,23 @@ def checkpoint_and_unlink_wal_sync(db_path: Path) -> None:
     except Exception as exc:
         logger.debug("WAL truncate warning on %s: %s", db_path.name, exc)
 
-    # Remove leftover 0-byte or unreferenced -shm / -wal files if no process holds them open
-    for suffix in ("-wal", "-shm", "-journal"):
-        sidecar = Path(f"{db_path}{suffix}")
-        if sidecar.exists():
-            try:
-                if suffix == "-wal" and sidecar.stat().st_size > 0:
-                    # Re-attempt DELETE journal transition so any residual frames merge into main DB first
-                    c2 = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
-                    try:
-                        c2.execute("PRAGMA journal_mode=DELETE;")
-                        c2.execute("PRAGMA journal_mode=WAL;")
-                        c2.execute(f"PRAGMA journal_size_limit={WAL_JOURNAL_SIZE_LIMIT_BYTES};")
-                    finally:
-                        c2.close()
-                if sidecar.exists() and sidecar.stat().st_size == 0:
-                    sidecar.unlink(missing_ok=True)
-            except OSError:
-                pass
+
+def prune_sqlite_in_place_sync(db_path: Path, prune_queries: Iterable[str] = ()) -> None:
+    """Run the prune statements on the live file (safe next to other connections), then shrink the WAL."""
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=8.0, isolation_level=None)
+        try:
+            for q in prune_queries:
+                try:
+                    conn.execute(q)
+                except sqlite3.OperationalError as exc:
+                    # missing table / busy: skip this statement, keep the rest
+                    logger.debug("In-place prune skipped on %s (%s): %s", db_path.name, q[:40], exc)
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.debug("In-place prune warning on %s: %s", db_path.name, exc)
 
 
 def compact_sqlite_via_tmp_sync(target_db: Path, prune_queries: Iterable[str] = ()) -> bool:
@@ -455,6 +460,10 @@ def enforce_data_volume_cap_sync(
 
     for pattern in ("*.tmp", "*.bak*", "*-journal"):
         for extra in data_dir.glob(pattern):
+            # A rollback journal next to an existing database may be "hot" (a transaction in flight or
+            # interrupted); deleting it corrupts the database. Only journals of deleted databases are junk.
+            if extra.name.endswith("-journal") and Path(str(extra)[: -len("-journal")]).exists():
+                continue
             try:
                 extra.unlink(missing_ok=True)
             except OSError:
@@ -500,15 +509,25 @@ def enforce_data_volume_cap_sync(
         or _db_has_legacy_bloat_or_excess_rows_sync(eff_brain_db)
     )
 
+    # The app calls this while other connections have the databases open. Swapping the file under them
+    # corrupts it, so the file is only swapped when /data is really over its cap (or on an explicit force);
+    # otherwise the same pruning runs in place on the live file.
+    over_cap = mid_bytes > max_data_bytes
     compacted_brain = False
     compacted_edge = False
     if needs_brain_compact and eff_brain_db.exists():
-        compacted_brain = compact_sqlite_via_tmp_sync(eff_brain_db, BRAIN_DB_PRUNE_SQL)
+        if force_compact or over_cap:
+            compacted_brain = compact_sqlite_via_tmp_sync(eff_brain_db, BRAIN_DB_PRUNE_SQL)
+        else:
+            prune_sqlite_in_place_sync(eff_brain_db, BRAIN_DB_PRUNE_SQL)
 
     edge_compact_trigger = (300 * _MB) if IS_LARGE_VOLUME else (15 * _MB)
     if force_compact or directory_size_bytes(data_dir) > max_data_bytes or sqlite_family_size_bytes(eff_edge_db) > edge_compact_trigger:
         if eff_edge_db.exists():
-            compacted_edge = compact_sqlite_via_tmp_sync(eff_edge_db, EDGE_DB_PRUNE_SQL)
+            if force_compact or directory_size_bytes(data_dir) > max_data_bytes:
+                compacted_edge = compact_sqlite_via_tmp_sync(eff_edge_db, EDGE_DB_PRUNE_SQL)
+            else:
+                prune_sqlite_in_place_sync(eff_edge_db, EDGE_DB_PRUNE_SQL)
 
     after_bytes = directory_size_bytes(data_dir)
     return {
