@@ -17,6 +17,7 @@ Mathematical Guarantees:
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from typing import Any, Literal, Optional
@@ -1217,13 +1218,31 @@ def _q9_cache_key(
     oi_d: float,
     fund_pct: float,
     htf_bars: Optional[dict[str, Any]],
+    content_arrays: tuple[Optional[np.ndarray], ...] = (),
 ) -> tuple[Any, ...]:
-    def _tail(key: str) -> tuple[int, int, float]:
+    """
+    The key carries a digest of the full bar CONTENT (OHLCV + taker volumes + HTF closes), not only the
+    series ends: two series with the same first/last time, length and last close but different bars in
+    between (a revised candle, or synthetic test series aligned to the wall clock) must never share
+    cached indicator arrays.
+    """
+
+    def _tail(key: str) -> tuple[int, int, float, str]:
         rows = (htf_bars or {}).get(key) or []
         if not rows:
-            return (0, 0, 0.0)
+            return (0, 0, 0.0, "")
         last = rows[-1]
-        return (len(rows), int(last.get("time", 0) or 0), float(last.get("close", 0.0) or 0.0))
+        h = hashlib.blake2b(digest_size=8)
+        for r in rows:
+            h.update(f"{r.get('time', 0)}:{r.get('high', 0)}:{r.get('low', 0)}:{r.get('close', 0)};".encode())
+        return (len(rows), int(last.get("time", 0) or 0), float(last.get("close", 0.0) or 0.0), h.hexdigest())
+
+    body = hashlib.blake2b(digest_size=16)
+    for arr in (t_a, c_a, *content_arrays):
+        if arr is None:
+            body.update(b"-")
+        else:
+            body.update(np.ascontiguousarray(arr, dtype=np.float64).tobytes())
 
     px = float(c_a[-1]) if len(c_a) else 1.0
     cost_bucket = round(float(cost_px) / max(abs(px), 1e-12), 5)  # 0.1 bp buckets
@@ -1241,6 +1260,7 @@ def _q9_cache_key(
         fu_k,
         _tail("1h"),
         _tail("4h"),
+        body.hexdigest(),
     )
 
 
@@ -1379,7 +1399,9 @@ def evaluate_quant_v9_entry(
         c_cost = np.full(len(sub_b), roundtrip_cost_px, dtype=np.float64)
         # Closed-bar arrays only change when a new candle closes: memoize per (closed series, cost bucket,
         # live OI/funding, HTF tail) so the live 51-signal tick loop doesn't recompute 400-bar Hurst + NFI.
-        q9_key = _q9_cache_key(sym, tf_sec, t_a, c_a, roundtrip_cost_px, oi_d_val, fund_pct, htf_bars)
+        q9_key = _q9_cache_key(
+            sym, tf_sec, t_a, c_a, roundtrip_cost_px, oi_d_val, fund_pct, htf_bars, (o_a, h_a, l_a, v_a, tb_a, oi_arr_sub)
+        )
         q9_arr = _Q9_ARRAY_CACHE.get(q9_key)
         if q9_arr is None:
             q9_arr = compute_causal_quant_v9_arrays(

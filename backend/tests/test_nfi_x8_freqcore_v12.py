@@ -271,3 +271,21 @@ async def test_arena_backfill_runs_on_nfi_core(tmp_path: Path) -> None:
     tags = {p.get("nfi_tag") for p in st["open_positions"]}
     assert tags <= set(NFI_TAG_NAMES.values())
     assert res["trades_by_mode"]["ACTIVE"] >= res["trades_by_mode"]["BALANCED"] >= res["trades_by_mode"]["SNIPER"]
+
+
+def test_q9_array_cache_key_distinguishes_series_with_same_ends() -> None:
+    """Same symbol/tf/length/first+last time/last close but different bars in between -> different keys."""
+    import numpy as np
+
+    from app.quant.alpha_v9 import _q9_cache_key
+
+    t = np.arange(0, 400 * 900, 900, dtype=np.int64)
+    c1 = np.linspace(100.0, 110.0, 400)
+    c2 = c1.copy()
+    c2[200] += 3.0  # only an interior bar differs
+    h = c1 + 0.5
+    k1 = _q9_cache_key("BTC/USDT", 900, t, c1, 0.1, float("nan"), float("nan"), None, (c1, h, c1 - 0.5, h, None, None))
+    k2 = _q9_cache_key("BTC/USDT", 900, t, c2, 0.1, float("nan"), float("nan"), None, (c2, h, c1 - 0.5, h, None, None))
+    k1b = _q9_cache_key("BTC/USDT", 900, t, c1.copy(), 0.1, float("nan"), float("nan"), None, (c1, h, c1 - 0.5, h, None, None))
+    assert k1 != k2
+    assert k1 == k1b
