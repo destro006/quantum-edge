@@ -70,8 +70,10 @@ def test_fix1_asymmetric_winner_scaling_and_xagusd_not_quarantined_by_seed() -> 
     res = scalp_analyzer.analyze(spec, df, df, df, tick)
     assert res.engine_metrics.get("planned_blended_rr", 0.0) >= 1.60
 
-    # XAGUSD profitable in 126D WF must NEVER be quarantined by stale HISTORICAL_REPLAY seed rows
-    pruner = PairExpectancyPruner()
+    # XAGUSD profitable in 126D WF must NEVER be quarantined by stale HISTORICAL_REPLAY seed rows.
+    # Feed-lock is pinned off: this asserts seed quarantine, not the (process-global, timing-dependent)
+    # live quote freshness that other tests leave behind.
+    pruner = PairExpectancyPruner(feed_lock_check=lambda _s: False)
     stale_seeds = [
         {"symbol": "XAGUSD", "pnl_r": -1.0, "outcome": 0, "trade_source": "HISTORICAL_REPLAY", "source": "REAL_CANDLE_SEED"}
         for _ in range(12)

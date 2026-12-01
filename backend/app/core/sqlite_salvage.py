@@ -33,6 +33,7 @@ _CORRUPTION_MARKERS: tuple[str, ...] = (
 )
 _PAGE_ROWS = 500
 _MAX_SKIP_PROBES = 64
+_MAX_ROWID = 2**63 - 1
 
 
 def is_corruption_error(exc: BaseException) -> bool:
@@ -75,6 +76,8 @@ def _copy_table_rows(src: sqlite3.Connection, dst: sqlite3.Connection, table: st
             step = 1
             for _ in range(_MAX_SKIP_PROBES):
                 probe = last + step
+                if probe >= _MAX_ROWID:
+                    break  # the table b-tree is unreachable past this point (e.g. damaged root page)
                 try:
                     rows = src.execute(sel_sql, (probe,)).fetchall()
                     last = probe
@@ -144,7 +147,7 @@ def salvage_tables_to_new_db(
                 for t in tables:
                     try:
                         report["tables"][t] = _copy_table_rows(src, out, t)
-                    except sqlite3.Error as exc:
+                    except (sqlite3.Error, OverflowError, ValueError) as exc:
                         report["tables"][t] = {"copied": 0, "error": str(exc)}
                 out.execute("COMMIT")
             finally:

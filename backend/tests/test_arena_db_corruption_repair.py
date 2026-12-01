@@ -115,6 +115,8 @@ def test_arena_state_recovers_from_malformed_open_positions(tmp_path: Path) -> N
     assert "malformed" in rep["trigger_error"]
     assert rep["destination"] == str(tmp_path / ARENA_DEDICATED_DB_NAME)
     assert rep["tables"]["arena_closed_trades"]["copied"] == 50
+    assert rep["tables"]["arena_open_positions"]["copied"] == 0  # its root page is gone
+    assert "error" not in rep["tables"]["arena_open_positions"]
     assert eng._db_path() == tmp_path / ARENA_DEDICATED_DB_NAME
     assert quick_check_readonly(tmp_path / ARENA_DEDICATED_DB_NAME)["ok"] is True
 
@@ -134,3 +136,35 @@ def test_sweep_keeps_hot_rollback_journal(tmp_path: Path) -> None:
     assert hot.exists(), "a non-empty journal next to its DB may be hot and must never be deleted"
     assert not empty.exists()
     assert not orphan.exists()
+
+
+
+class _EverySeekFails:
+    """Mirrors the live failure: schema reads work, but every rowid seek into the table raises."""
+
+    def __init__(self, real: sqlite3.Connection) -> None:
+        self._real = real
+
+    def execute(self, sql: str, params: tuple = ()):  # noqa: ANN201
+        if sql.lstrip().upper().startswith("PRAGMA"):
+            return self._real.execute(sql, params)
+        self._real.execute("SELECT " + ", ".join("?" for _ in params), params)  # real int64 binding
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+
+def test_salvage_survives_table_with_unreadable_root(tmp_path: Path) -> None:
+    """Every seek fails, so the skip-ahead must stop below SQLite's int64 rowid limit (live OverflowError)."""
+    from app.core.sqlite_salvage import _copy_table_rows
+
+    src_db = tmp_path / "brain.db"
+    _seed_arena_db(src_db, n_closed=5)
+    dst = sqlite3.connect(str(tmp_path / "out.db"))
+    dst.executescript(ARENA_DDL)
+    src = sqlite3.connect(str(src_db))
+    try:
+        res = _copy_table_rows(_EverySeekFails(src), dst, "arena_open_positions")  # type: ignore[arg-type]
+    finally:
+        src.close()
+        dst.close()
+    assert res["copied"] == 0
+    assert res["damaged_ranges"] == 1
