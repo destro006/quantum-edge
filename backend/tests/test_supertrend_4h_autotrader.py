@@ -228,3 +228,49 @@ async def test_supertrend_signals_endpoint(monkeypatch: pytest.MonkeyPatch) -> N
     assert {s["direction"] for s in body["signals"]} <= {"BUY", "SELL"}
     assert body["stats"]["count"] == sum(1 for s in body["signals"] if s["outcome"] != "OPEN")
     assert gold.json()["supported"] is False and gold.json()["signals"] == []
+
+
+async def _run_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, risk: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
+    bars, _ = _bars_ending_on_signal()
+    now = float(int(bars[-1]["time"]) + st4h.BAR_SEC + 300)
+    svc = _service(tmp_path)
+    placed: list[dict[str, Any]] = []
+
+    async def fake_history(symbol: str, timeframe: str = "4h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        return {"effective_timeframe": "4h", "candles": bars, "_all_with_warmup": bars}
+
+    async def fake_tick(symbol: str) -> Any:
+        return SimpleNamespace(status="LIVE", price=100.0, bid=99.99, ask=100.01, market_open=True)
+
+    async def fake_place(**kw: Any) -> dict[str, Any]:
+        placed.append(kw)
+        return {"margin_used": 10.0, **kw}
+
+    import app.market.history as hist
+    import app.simulation.test_workspace as tw
+
+    monkeypatch.setattr(hist, "load_deep_chart_history", fake_history)
+    monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
+    monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
+    monkeypatch.setattr(svc, "place_order", fake_place)
+    monkeypatch.setattr(svc, "_news_risk_for", lambda sym, d, now_ts: risk)
+    await svc._supertrend_entries(svc._normalize_config({}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, now)
+    return svc, placed
+
+
+@pytest.mark.asyncio
+async def test_news_shield_skips_the_entry_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    risk = {"block": True, "reasons_tr": ["Yüksek etkili makro veri: CPI 30 dk sonra"], "record": {}}
+    svc, placed = await _run_entry(tmp_path, monkeypatch, risk)
+    assert placed == []
+    assert any(e["kind"] == "SKIP" and "CPI" in e["message_tr"] for e in svc._trader_activity_log)
+
+
+@pytest.mark.asyncio
+async def test_news_state_is_recorded_with_the_trade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = {"news_sentiment": 0.3, "news_urgency": 40, "news_alignment": "WITH", "news_has_data": True,
+           "macro_calendar_available": True, "macro_event_near": None}
+    _, placed = await _run_entry(tmp_path, monkeypatch, {"block": False, "reasons_tr": [], "record": rec})
+    assert len(placed) == 1
+    ctx = placed[0]["entry_context_override"]
+    assert ctx["news_alignment"] == "WITH" and ctx["news_sentiment"] == 0.3 and ctx["macro_calendar_available"] is True

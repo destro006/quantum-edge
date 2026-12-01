@@ -1374,13 +1374,22 @@ class TestSimulationWorkspaceService:
             sig = st4h.evaluate_latest(rows, now_ts)
             if sig is None:
                 continue
+            d = str(sig["direction"])
+            risk = self._news_risk_for(sym, d, now_ts)
+            if risk["block"]:
+                self._append_trader_log(
+                    sym,
+                    "SKIP",
+                    f"🛡️ {sym} {'AL' if d == 'BUY' else 'SAT'} sinyali haber kalkanı nedeniyle açılmadı — "
+                    + " · ".join(risk["reasons_tr"]),
+                )
+                continue
             try:
                 tk = await market_feed.get_latest_tick(sym)
             except Exception:
                 continue
             if not tk or tk.status != "LIVE" or tk.price <= 0:
                 continue
-            d = str(sig["direction"])
             ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
             lv = st4h.plan_levels(ref, d, float(sig["sl_dist"]))
             eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
@@ -1403,6 +1412,8 @@ class TestSimulationWorkspaceService:
                     "signal_bar_ts": int(sig["bar_ts"]),
                     "reason_tr": sig["reason_tr"],
                     "rr_ratio": st4h.TP1_R,
+                    # News state at entry, to measure later whether trades with the news did better
+                    **risk["record"],
                 },
             )
             self._append_trader_log(
@@ -1430,6 +1441,28 @@ class TestSimulationWorkspaceService:
                     "yeni dönüş sinyali yok, sonraki mum bekleniyor",
                 )
         return used_margin
+
+    @staticmethod
+    def _news_risk_for(sym: str, direction: str, now_ts: float) -> dict[str, Any]:
+        """News risk filter for a Supertrend entry; never blocks when the news services are unavailable."""
+        from app.quant.news_risk import evaluate_news_risk
+
+        calendar = None
+        intel = btc_intel = None
+        try:
+            from app.ai import news_feed
+
+            calendar = news_feed.get_economic_calendar() if news_feed._calendar_cache else None
+        except Exception:
+            calendar = None
+        try:
+            from app.news.service import news_intel_service
+
+            intel = news_intel_service.get_cached_pair_intel_sync(sym)
+            btc_intel = news_intel_service.get_cached_pair_intel_sync("BTC/USDT") if sym != "BTC/USDT" else None
+        except Exception:
+            intel = btc_intel = None
+        return evaluate_news_risk(sym, direction, calendar=calendar, intel=intel, btc_intel=btc_intel, now_ts=now_ts)
 
     async def _advance_supertrend_position(
         self,

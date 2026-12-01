@@ -219,6 +219,24 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
     return out;
   }, [closed]);
 
+  // Supertrend trades split by the news direction recorded at entry (measures whether news helps)
+  const byNews = useMemo(() => {
+    const st = closed.filter((t) => tradeEngine(t) === "SUPERTREND_4H");
+    const groups: { key: "WITH" | "AGAINST" | "NEUTRAL"; label: string }[] = [
+      { key: "WITH", label: "Haberle aynı yön" },
+      { key: "AGAINST", label: "Habere ters" },
+      { key: "NEUTRAL", label: "Haber nötr / yok" },
+    ];
+    return groups.map((g) => {
+      const ts = st.filter((t) => {
+        const a = String(((t.entry_context ?? {}) as Record<string, unknown>).news_alignment ?? "NEUTRAL");
+        return a === g.key;
+      });
+      const pnls = ts.map((t) => Number(t.realized_pnl ?? 0));
+      return { ...g, n: ts.length, wins: pnls.filter((v) => v > 0).length, net: pnls.reduce((a, b) => a + b, 0) };
+    });
+  }, [closed]);
+
   const stats = useMemo(() => {
     const pnls = closed.map((t) => Number(t.realized_pnl ?? 0));
     const gw = pnls.filter((v) => v > 0).reduce((a, b) => a + b, 0);
@@ -363,6 +381,33 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         <p className="mt-2 text-[11px] leading-relaxed text-muted">
           Bir stratejiyi değerlendirmek için en az 20–30 kapanmış işlem gerekir; daha az işlemle sonuç şansa çok bağlıdır.
         </p>
+      </section>
+
+      {/* News: risk filter + measurement */}
+      <section data-testid="news-alignment-results" className="rounded-2xl border border-hairline bg-panel p-4">
+        <h2 className="mb-1 text-sm font-semibold text-ink">Haber etkisi (Supertrend 4s)</h2>
+        <p className="mb-2 text-[11px] leading-relaxed text-muted">
+          Haber kalkanı: yüksek etkili ABD verisinden (FOMC, CPI, NFP…) 60 dk önce ile 30 dk sonrası arasında ve sert son
+          dakika haberlerinden sonraki 2 saatte yeni işlem açılmaz. Her işlemde o anki haber yönü kaydedilir; aşağıda
+          haberle aynı yöndeki işlemlerin gerçekten daha iyi olup olmadığı ölçülür.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {byNews.map((g) => (
+            <div key={g.key} className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
+              <div className="text-xs font-semibold text-ink">{g.label}</div>
+              {g.n === 0 ? (
+                <div className="mt-1 text-[11px] text-muted">Henüz kapanan işlem yok</div>
+              ) : (
+                <div className="mt-1 flex items-baseline justify-between gap-2 font-mono text-[12px] tabular-nums">
+                  <span className="text-muted">
+                    {g.n} işlem · %{Math.round((100 * g.wins) / g.n)} kazanç
+                  </span>
+                  <span className={g.net > 0 ? "text-long" : g.net < 0 ? "text-short" : "text-ink"}>{usd(g.net)}</span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </section>
 
       {/* 2. Results */}
