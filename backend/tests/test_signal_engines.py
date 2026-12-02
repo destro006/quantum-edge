@@ -141,7 +141,7 @@ async def test_engine_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.main import app
 
     bars = _walk(6, n=900)
-    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE], "rule_tr": "test"})
+    monkeypatch.setattr(se, "registry", lambda *a, **k: {"engines": [ENGINE], "rule_tr": "test"})
     sl._ENGINE_CACHE.clear()
 
     async def fake_history(symbol: str, timeframe: str = "1h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
@@ -175,7 +175,7 @@ async def test_gold_daily_engine_uses_the_paxg_proxy_when_gold_history_is_short(
     from app.main import app
 
     eng = {**ENGINE, "id": "DONCHIAN_1D", "family": "DONCHIAN", "timeframe": "1d", "exit": "HALF_BE", "gold_ok": True}
-    monkeypatch.setattr(se, "registry", lambda: {"engines": [eng]})
+    monkeypatch.setattr(se, "registry", lambda *a, **k: {"engines": [eng]})
     sl._ENGINE_CACHE.clear()
     short = _walk(8, n=120, step=86400)
     long = _walk(9, n=700, step=86400)
@@ -215,7 +215,7 @@ async def test_all_engines_endpoint_marks_confirmations(monkeypatch: pytest.Monk
     from app.main import app
 
     e2 = {**ENGINE, "id": "RSI2_PB_1H", "family": "RSI2_PB", "label": "RSI2"}
-    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE, e2], "consensus_window_h": 48})
+    monkeypatch.setattr(se, "registry", lambda *a, **k: {"engines": [ENGINE, e2], "consensus_window_h": 48})
     sl._ENGINE_CACHE.clear()
     bars = _walk(13, n=900)
 
@@ -238,7 +238,7 @@ async def test_no_confirmation_marks_when_the_study_did_not_pass(monkeypatch: py
     import app.market.signal_ledger as sl
     from app.main import app
 
-    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE], "consensus_window_h": None})
+    monkeypatch.setattr(se, "registry", lambda *a, **k: {"engines": [ENGINE], "consensus_window_h": None})
     sl._ENGINE_CACHE.clear()
     bars = _walk(14, n=900)
 
@@ -281,7 +281,7 @@ async def test_all_engines_endpoint_returns_the_blend(monkeypatch: pytest.Monkey
     voter = {**ENGINE, "id": "DC_1H", "family": "DONCHIAN", "label": "DC", "blend_only": True}
     reg = {"engines": [ENGINE, e2, voter], "consensus_window_h": None,
            "blend": {"design": "SCORE_0.5", "threshold": 0.5, "window_h": 48, "weights": {"CONNORS_1H": 1.0, "RSI2_PB_1H": 1.0, "DC_1H": 1.0}}}
-    monkeypatch.setattr(se, "registry", lambda: reg)
+    monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
     sl._ENGINE_CACHE.clear()
     bars = _walk(15, n=900)
 
@@ -310,7 +310,7 @@ def test_every_real_registry_engine_runs_end_to_end() -> None:
     """The shipped registry (voter-only engines included): public metadata and signals for each engine."""
     se.registry.cache_clear()
     bars_by_tf = {tf: _walk(16, n=700, step=E.TF_SEC[tf]) for tf in ("1h", "2h", "4h", "1d")}
-    for e in se.engines(include_blend_only=True):
+    for e in se.engines(include_blend_only=True) + se.engines(include_blend_only=True, market="GOLD"):
         meta = se.public_engine(e)
         assert meta["color"].startswith("#") and meta["label"]
         sigs = se.engine_signals(e, bars_by_tf[e["timeframe"]], 0.001)
@@ -319,3 +319,21 @@ def test_every_real_registry_engine_runs_end_to_end() -> None:
     if cfg:
         ids = {e["id"] for e in se.engines(include_blend_only=True)}
         assert set(cfg["weights"]) <= ids and cfg["threshold"] > 0
+
+
+
+def test_gold_has_its_own_engine_set_and_blend() -> None:
+    se.registry.cache_clear()
+    if not se.GOLD_REGISTRY_PATH.exists():
+        pytest.skip("no gold registry")
+    assert se.market_for("XAUUSD") == "GOLD" and se.market_for("BTC/USDT") == "CRYPTO"
+    gold = se.engines(market="GOLD")
+    assert gold and all(e["id"].startswith("G_") and se.supports(e, "XAUUSD", "COMMODITY") for e in gold)
+    assert not any(se.supports(e, "BTC/USDT", "CRYPTO") for e in gold)  # gold research engines stay on gold
+    for e in gold:
+        ev = e["evidence"]
+        assert ev["y2025"]["n"] >= 25 and ev["y2025"]["win"] >= 60 and ev["y2025"]["pf"] >= 1.15
+        assert all(ev[y]["n"] >= 15 and ev[y]["win"] >= 57 and ev[y]["pf"] >= 1.05 for y in ("y2024", "y2026"))
+    cfg = se.blend_config("GOLD")
+    if cfg:
+        assert set(cfg["weights"]) <= {e["id"] for e in gold} and cfg["threshold"] > 0

@@ -111,7 +111,7 @@ export function blendHoverRecords(signals: BlendSignal[], names: Record<string, 
       outcome_label_tr: !done ? "⏳ Açık" : `${s.outcome === "WIN" ? "✅ Kazandı" : "❌ Kaybetti"} (${r >= 0 ? "+" : ""}${r.toFixed(2)}R, komisyon sonrası)`,
       realized_r: r,
       resolved_ts: null,
-      badge_tr: "HARMAN · 14 motor + Supertrend ağırlıklı oylama, paritede tek pozisyon",
+      badge_tr: "HARMAN · motorların ağırlıklı oylaması, paritede tek pozisyon",
     };
   });
 }

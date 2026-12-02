@@ -64,7 +64,8 @@ async def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known_ago: float
     import app.market.signal_ledger as sl
 
     reg = {"engines": [ENG], "blend": {"design": "SCORE_1.5", "threshold": 1.5, "window_h": 48, "weights": {}} if blend_on else None}
-    monkeypatch.setattr(se, "registry", lambda: reg)
+    monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
+    monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "no_gold_registry.json")  # gold: no HARMAN of its own here
     monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
     monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)

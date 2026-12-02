@@ -1492,18 +1492,18 @@ class TestSimulationWorkspaceService:
         from app.market.signal_ledger import get_all_engine_signals
         from app.quant import signal_engines as se
 
-        cfg_blend = se.blend_config()
-        if not cfg_blend:
-            return used_margin
         hour = (int(now_ts) // 3600) * 3600
-        names = {e["id"]: f"{e.get('label', e['id'])} {e['timeframe']}" for e in se.engines(include_blend_only=True)}
+        names = {e["id"]: f"{e.get('label', e['id'])} {e['timeframe']}" for m in ("CRYPTO", "GOLD") for e in se.engines(include_blend_only=True, market=m)}
         names["ST4H"] = "Supertrend 4s"
         budget = 3
         for sym in candidate_syms:
             if len(ai_open) >= max_open or budget <= 0:
                 break
             spec = get_instrument(sym)
-            if spec.asset_class != "CRYPTO" or sym in open_symbols or self._harman_checked_hour.get(sym) == hour:
+            market = se.market_for(sym)
+            # crypto HARMAN on crypto pairs; gold has its own HARMAN when its research passed (tools/gold_search.py)
+            allowed = (market == "CRYPTO" and spec.asset_class == "CRYPTO") or market == "GOLD"
+            if not allowed or not se.blend_config(market) or sym in open_symbols or self._harman_checked_hour.get(sym) == hour:
                 continue
             if not is_symbol_market_open(sym):
                 continue
@@ -1522,7 +1522,7 @@ class TestSimulationWorkspaceService:
             known = int(sig["entry_ts"])
             if not (now_ts - st4h.MAX_ENTRY_DELAY_SEC <= known <= now_ts) or (sym, known) in self._harman_taken:
                 continue
-            eng = se.get_engine(str(sig["engine"]))
+            eng = se.get_engine(str(sig["engine"]), market)
             if eng is None:
                 continue
             d = str(sig["direction"])

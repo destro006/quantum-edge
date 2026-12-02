@@ -5,21 +5,27 @@ import { chartDeepApi, type BlendPack, type EngineSignalsResponse, type Immutabl
 import { BLEND_ID, useConfirmedOnly, useEngineToggles } from "@/lib/chartStylePrefs";
 import { blendHoverRecords, blendSignalItems, engineHoverRecords, engineSignalItems, type SignalItem } from "@/lib/signalMarkers";
 
-let enginesCache: SignalEngineMeta[] | null = null;
-let enginesInflight: Promise<SignalEngineMeta[]> | null = null;
+const enginesCache = new Map<string, SignalEngineMeta[]>();
+const enginesInflight = new Map<string, Promise<SignalEngineMeta[]>>();
 
-function loadEngines(): Promise<SignalEngineMeta[]> {
-  if (enginesCache) return Promise.resolve(enginesCache);
-  if (!enginesInflight) {
-    enginesInflight = chartDeepApi
-      .getSignalEngines()
-      .then((r) => (enginesCache = r.engines ?? []))
-      .catch(() => [])
-      .finally(() => {
-        enginesInflight = null;
-      });
+/** The engine set of a pair's market (crypto, or gold's own research), cached per pair. */
+function loadEngines(symbol: string): Promise<SignalEngineMeta[]> {
+  const hit = enginesCache.get(symbol);
+  if (hit) return Promise.resolve(hit);
+  let p = enginesInflight.get(symbol);
+  if (!p) {
+    p = chartDeepApi
+      .getSignalEngines(symbol)
+      .then((r) => {
+        const list = r.engines ?? [];
+        enginesCache.set(symbol, list);
+        return list;
+      })
+      .catch(() => [] as SignalEngineMeta[])
+      .finally(() => enginesInflight.delete(symbol));
+    enginesInflight.set(symbol, p);
   }
-  return enginesInflight;
+  return p;
 }
 
 export interface SignalEngineLayer {
@@ -44,7 +50,7 @@ export interface SignalEngineLayer {
 /** The validated extra engines on a chart: their list, per-engine switches, each engine's signals and which
  *  signals another engine confirmed (one request per pair, refreshed every 5 minutes). */
 export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | "PERSONAL"): SignalEngineLayer {
-  const [engines, setEngines] = useState<SignalEngineMeta[]>(enginesCache ?? []);
+  const [engines, setEngines] = useState<SignalEngineMeta[]>((symbol && enginesCache.get(symbol)) || []);
   const { isOn, set, raw } = useEngineToggles(scope);
   const [confirmedOnly, setConfirmedOnly] = useConfirmedOnly(scope);
   const [packs, setPacks] = useState<Record<string, EngineSignalsResponse>>({});
@@ -53,12 +59,13 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
   const blendOn = isOn(BLEND_ID);
 
   useEffect(() => {
+    if (!symbol) return;
     let alive = true;
-    void loadEngines().then((e) => alive && setEngines(e));
+    void loadEngines(symbol).then((e) => alive && setEngines(e));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [symbol]);
 
   const anyOn = blendOn || engines.some((e) => isOn(e.id));
 

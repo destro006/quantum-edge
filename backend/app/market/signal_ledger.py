@@ -602,13 +602,16 @@ _ENGINE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 
 
 @router.get("/engines")
-async def list_signal_engines() -> dict[str, Any]:
-    """The extra signal engines that passed tools/engine_search.py, with their 2024 / 2025 / 2026 evidence."""
+async def list_signal_engines(symbol: Optional[str] = Query(None)) -> dict[str, Any]:
+    """The extra signal engines that passed the research, with their 2024 / 2025 / 2026 evidence. Gold has its
+    own set (tools/gold_search.py): pass `symbol` to get the set for that pair."""
     from app.quant import signal_engines as se
 
-    reg = se.registry()
+    market = se.market_for(get_instrument(symbol).symbol) if symbol else "CRYPTO"
+    reg = se.registry(market)
     return {
-        "engines": [se.public_engine(e) for e in se.engines()],
+        "market": market,
+        "engines": [se.public_engine(e) for e in se.engines(market=market)],
         "rule_tr": reg.get("rule_tr"),
         "generated_at": reg.get("generated_at"),
     }
@@ -627,31 +630,34 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
     from app.quant import signal_engines as se
 
     spec = get_instrument(symbol)
-    packs = list(await asyncio.gather(*(_engine_pack(spec.symbol, e["id"]) for e in se.engines(include_blend_only=True))))
+    market = se.market_for(spec.symbol)
+    packs = list(await asyncio.gather(*(_engine_pack(spec.symbol, e["id"]) for e in se.engines(include_blend_only=True, market=market))))
     peers = [(p["engine"], p.get("signals") or []) for p in packs if p.get("supported")]
-    if spec.asset_class == "CRYPTO" and not any(e["family"] == "ST_LIVE" for e in se.engines(include_blend_only=True)):
+    if spec.asset_class == "CRYPTO" and not any(e["family"] == "ST_LIVE" for e in se.engines(include_blend_only=True, market=market)):
         try:
             st = await get_supertrend_signals(symbol=spec.symbol, range_key="3A")
             peers.append(("ST4H", st.get("signals") or []))
         except Exception as exc:  # the consensus works without it
             logger.info("Supertrend peers unavailable for %s: %s", spec.symbol, exc)
-    window_h = se.consensus_window_h()
+    window_h = se.consensus_window_h(market)
     if window_h:
         se.mark_confirmations(peers, window_h)
     else:
         for _, sigs in peers:
             for sg in sigs:
                 sg["confirmed_by"] = []
-    blend_cfg = se.blend_config()
+    blend_cfg = se.blend_config(market)
     blend: dict[str, Any] = {"enabled": False}
-    if blend_cfg and spec.asset_class != "CRYPTO":
+    if blend_cfg and market == "CRYPTO" and spec.asset_class != "CRYPTO":
         blend = {"enabled": False, "note_tr": "Harman sistemi yalnız kripto paritelerde test edildi."}
     elif blend_cfg:
         bs = se.blend_from_packs(packs, blend_cfg)
         blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
                  "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}
-    visible = {e["id"] for e in se.engines()}
-    return {"symbol": spec.symbol, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible], "blend": blend}
+    if not blend_cfg and market == "GOLD":
+        blend = {"enabled": False, "note_tr": "Altın için harman sistemi testi geçemedi; motorlar tek tek kullanılabilir."}
+    visible = {e["id"] for e in se.engines(market=market)}
+    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible], "blend": blend}
 
 
 async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:
@@ -659,8 +665,8 @@ async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:
 
     from app.quant import signal_engines as se
 
-    eng = se.get_engine(engine)
     spec = get_instrument(symbol)
+    eng = se.get_engine(engine, se.market_for(spec.symbol))
     if eng is None:
         return {"symbol": spec.symbol, "engine": engine, "supported": False, "signals": [], "note_tr": "Bilinmeyen motor."}
     base: dict[str, Any] = {"symbol": spec.symbol, "engine": eng["id"], "timeframe": eng["timeframe"], "meta": se.public_engine(eng)}
@@ -682,7 +688,18 @@ async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:
     raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
     bars = se.prepare_bars(raw, eng["timeframe"], now)
     proxy_note = None
-    if spec.symbol in se.GOLD_SYMBOLS and eng["timeframe"] == "1d" and len(bars) < se.E.WARMUP + 120:
+    scale = 1.0
+    if str(eng.get("source", "")).startswith("gold-"):
+        try:
+            proxy = await se.gold_proxy_bars(eng["timeframe"] if eng["timeframe"] != "2h" else "2h", se.E.WARMUP + 400, now)
+            if proxy:
+                if bars and float(proxy[-1]["close"]) > 0:
+                    scale = float(bars[-1]["close"]) / float(proxy[-1]["close"])
+                bars = proxy
+                proxy_note = "Altın motorları araştırmadaki gibi PAXG/USDT (Binance) mumlarıyla hesaplanır; fiyatlar XAUUSD'ye ölçeklenir."
+        except Exception as exc:
+            logger.info("PAXG proxy unavailable for %s: %s", eng["id"], exc)
+    elif spec.symbol in se.GOLD_SYMBOLS and eng["timeframe"] == "1d" and len(bars) < se.E.WARMUP + 120:
         try:
             proxy = await se.gold_daily_proxy(se.E.WARMUP + 200, now)
             if len(proxy) > len(bars):
@@ -691,6 +708,11 @@ async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:
         except Exception as exc:
             logger.info("PAXG daily proxy unavailable: %s", exc)
     sigs = se.engine_signals(eng, bars, se.cost_for(spec.symbol, spec.asset_class))
+    if scale != 1.0 and 0.8 < scale < 1.25:
+        for sg in sigs:
+            for k in ("entry_price", "stop_loss", "target"):
+                if sg.get(k) is not None:
+                    sg[k] = round(float(sg[k]) * scale, 4)
     out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs), "bars": len(bars)}
     if proxy_note:
         out["note_tr"] = proxy_note

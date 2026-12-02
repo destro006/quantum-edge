@@ -491,7 +491,8 @@ export const chartDeepApi = {
     ),
 
   /** Extra signal engines that passed tools/engine_search.py (each can be switched on / off on the chart) */
-  getSignalEngines: () => reqJson<SignalEnginesResponse>("/api/signals/engines"),
+  getSignalEngines: (symbol?: string) =>
+    reqJson<SignalEnginesResponse>(`/api/signals/engines${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
 
   /** One extra engine's historical signals with each finished trade's result (display only) */
   /** Every engine on `symbol` in one call; each signal lists the other engines that confirmed it */
@@ -566,6 +567,8 @@ export interface SignalEngineMeta {
 }
 
 export interface SignalEnginesResponse {
+  /** "CRYPTO" or "GOLD" (gold has its own researched engine set) */
+  market?: string;
   engines: SignalEngineMeta[];
   rule_tr?: string;
   generated_at?: string;

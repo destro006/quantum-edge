@@ -20,8 +20,9 @@ import numpy as np
 from app.quant import engine_lab as E
 
 REGISTRY_PATH = Path(__file__).with_name("signal_engines.json")
+GOLD_REGISTRY_PATH = Path(__file__).with_name("signal_engines_gold.json")  # tools/gold_search.py
 CRYPTO_COST = 0.0010
-GOLD_COST = 0.0015
+GOLD_COST = 0.0005  # XAUUSD spread + slippage, as in tools/gold_search.py
 GOLD_SYMBOLS = frozenset({"XAUUSD"})
 
 # What the engine saw, in plain Turkish, per family and direction
@@ -73,24 +74,36 @@ HISTORY: dict[str, tuple[str, str]] = {  # engine tf -> (loader tf, range key)
 SIDES = {"BUY+SELL": (1, -1), "BUY": (1,), "SELL": (-1,)}
 
 
-@lru_cache(maxsize=1)
-def registry() -> dict[str, Any]:
-    if not REGISTRY_PATH.exists():
+def market_for(symbol: str) -> str:
+    """Engine set for a symbol: gold has its own research (tools/gold_search.py) when that registry exists."""
+    return "GOLD" if symbol in GOLD_SYMBOLS and GOLD_REGISTRY_PATH.exists() else "CRYPTO"
+
+
+@lru_cache(maxsize=2)
+def registry(market: str = "CRYPTO") -> dict[str, Any]:
+    path = GOLD_REGISTRY_PATH if market == "GOLD" else REGISTRY_PATH
+    if not path.exists():
         return {"engines": []}
-    return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def engines(include_blend_only: bool = False) -> list[dict[str, Any]]:
-    """Chart engines. `include_blend_only` adds engines that only vote in the blend (Supertrend 4h, which has its
-    own chart switch)."""
-    return [e for e in registry().get("engines", []) if include_blend_only or not e.get("blend_only")]
+def engines(include_blend_only: bool = False, market: str = "CRYPTO") -> list[dict[str, Any]]:
+    """Chart engines of a market. `include_blend_only` adds engines that only vote in the blend (Supertrend 4h,
+    which has its own chart switch)."""
+    return [e for e in registry(market).get("engines", []) if include_blend_only or not e.get("blend_only")]
 
 
-def get_engine(engine_id: str) -> Optional[dict[str, Any]]:
-    return next((e for e in engines(include_blend_only=True) if e["id"] == engine_id), None)
+def get_engine(engine_id: str, market: Optional[str] = None) -> Optional[dict[str, Any]]:
+    for m in ([market] if market else ["CRYPTO", "GOLD"]):
+        hit = next((e for e in engines(include_blend_only=True, market=m) if e["id"] == engine_id), None)
+        if hit:
+            return hit
+    return None
 
 
 def supports(engine: dict[str, Any], symbol: str, asset_class: str) -> bool:
+    if str(engine.get("source", "")).startswith("gold-"):
+        return symbol in GOLD_SYMBOLS
     if asset_class == "CRYPTO":
         return True
     return symbol in GOLD_SYMBOLS and bool(engine.get("gold_ok"))
@@ -141,27 +154,33 @@ def prepare_bars(raw: Sequence[dict[str, Any]], engine_tf: str, now_ts: float) -
 _PAXG_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 
-async def gold_daily_proxy(min_bars: int, now_ts: float) -> list[dict[str, Any]]:
-    """Daily PAXG/USDT bars from Binance: the gold proxy the research measured the gold engines on. Used when the
-    gold feed has too little daily history for an engine to warm up. Cached for 6 hours."""
+async def gold_proxy_bars(tf: str, min_bars: int, now_ts: float) -> list[dict[str, Any]]:
+    """Closed PAXG/USDT bars from Binance in `tf`: the gold proxy every gold engine was researched on (24/7, so
+    its 4h / 1d buckets match the research exactly). Cached for 10 minutes (6 hours for daily bars)."""
     import httpx
 
-    hit = _PAXG_CACHE.get("1d")
-    if hit and now_ts - hit[0] < 6 * 3600 and len(hit[1]) >= min_bars:
+    ttl = 6 * 3600 if tf == "1d" else 600
+    hit = _PAXG_CACHE.get(tf)
+    if hit and now_ts - hit[0] < ttl and len(hit[1]) >= min_bars:
         return hit[1]
     async with httpx.AsyncClient(timeout=20.0) as client:
         r = await client.get(
             "https://data-api.binance.vision/api/v3/klines",
-            params={"symbol": "PAXGUSDT", "interval": "1d", "limit": min(1000, max(min_bars, 400))},
+            params={"symbol": "PAXGUSDT", "interval": tf, "limit": min(1000, max(min_bars, 400))},
         )
         r.raise_for_status()
         rows = [
             {"time": int(k[0]) // 1000, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]), "close": float(k[4]), "volume": float(k[5])}
             for k in r.json()
         ]
-    rows = [b for b in rows if b["time"] + 86400 <= now_ts]
-    _PAXG_CACHE["1d"] = (now_ts, rows)
+    sec = E.TF_SEC[tf]
+    rows = [b for b in rows if b["time"] + sec <= now_ts]
+    _PAXG_CACHE[tf] = (now_ts, rows)
     return rows
+
+
+async def gold_daily_proxy(min_bars: int, now_ts: float) -> list[dict[str, Any]]:
+    return await gold_proxy_bars("1d", min_bars, now_ts)
 
 
 def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost: float) -> list[dict[str, Any]]:
@@ -219,10 +238,10 @@ def stats(signals: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def consensus_window_h() -> Optional[int]:
+def consensus_window_h(market: str = "CRYPTO") -> Optional[int]:
     """Hours before a signal in which another engine's same-direction signal counts as a confirmation, as chosen
     by tools/confluence_study.py and stored in the registry. None = the study did not pass: no marks are shown."""
-    v = registry().get("consensus_window_h")
+    v = registry(market).get("consensus_window_h")
     return int(v) if v else None
 
 
@@ -238,9 +257,9 @@ def mark_confirmations(peers: Sequence[tuple[str, Sequence[dict[str, Any]]]], wi
             s["confirmed_by"] = sorted({oid for oid, od, ot in flat if oid != eid and od == d and t - w <= ot <= t})
 
 
-def blend_config() -> Optional[dict[str, Any]]:
+def blend_config(market: str = "CRYPTO") -> Optional[dict[str, Any]]:
     """The shipped blend (tools/blend_study.py): weighted vote of all engines, one position per pair."""
-    return registry().get("blend") or None
+    return registry(market).get("blend") or None
 
 
 def blend_select(cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float) -> list[dict[str, Any]]:

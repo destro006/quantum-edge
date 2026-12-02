@@ -1,0 +1,775 @@
+{
+ "generated_at": "2026-12-02T14:05:37.609531+00:00",
+ "source": "tools/gold_search.py",
+ "market": "GOLD",
+ "rule_tr": "Altın (PAXG vekili, %0,05 maliyet): 2025'te seçim (en az 25 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda kâr); 2024 ve 2026 kapısı (en az 15 işlem, isabet ≥ %57, PF ≥ 1,05); komşu ayar / ikinci varyant da geçmeli.",
+ "consensus_window_h": null,
+ "blend": {
+  "design": "SCORE_1.5",
+  "threshold": 1.5,
+  "window_h": 48,
+  "weights": {
+   "G_RSI2_P_1D": 0.5194,
+   "G_EMA_CROSS_2H": 0.7632,
+   "G_UTBOT_4H": 1.7614,
+   "G_HULL_2H": 0.685,
+   "G_DONCHIAN_2H": 0.8798,
+   "G_RANGEF_4H": 2.2166,
+   "G_SSL_4H": 1.1681,
+   "G_DONCHIAN_N_2H": 1.3496,
+   "G_TURTLE55_2H": 1.11,
+   "G_AROON_4H": 1.0738,
+   "G_ICHIMOKU_P_4H": 1.3449,
+   "G_PSAR_4H": 0.6435,
+   "G_QQE_4H": 1.3106,
+   "G_CCI_4H": 0.2817,
+   "G_STOCHRSI_4H": 0.499,
+   "G_CHANDELIER_4H": 1.6361,
+   "G_KELTNER_4H": 0.364,
+   "G_KELTNER_P_4H": 0.3932
+  },
+  "selection_tr": "kuralın 2025 seçimi SCORE_2.5 kapıyı geçemedi; sıradaki ve tüm kapıları geçen SCORE_1.5",
+  "evidence": {
+   "2024": {
+    "n": 121,
+    "per_day": 0.33,
+    "win": 71.9,
+    "pf": 1.23,
+    "net_r": 7.9,
+    "dd": 7.3,
+    "net_per_dd": 1.08
+   },
+   "2025": {
+    "n": 139,
+    "per_day": 0.38,
+    "win": 78.4,
+    "pf": 2.29,
+    "net_r": 38.4,
+    "dd": 4.9,
+    "net_per_dd": 7.86
+   },
+   "2026": {
+    "n": 87,
+    "per_day": 0.26,
+    "win": 62.1,
+    "pf": 1.24,
+    "net_r": 8.4,
+    "dd": 6.9,
+    "net_per_dd": 1.21
+   }
+  },
+  "baseline_fifo": {
+   "2024": {
+    "n": 134,
+    "per_day": 0.37,
+    "win": 71.6,
+    "pf": 1.29,
+    "net_r": 10.7,
+    "dd": 8.4,
+    "net_per_dd": 1.26
+   },
+   "2025": {
+    "n": 150,
+    "per_day": 0.41,
+    "win": 76.7,
+    "pf": 1.94,
+    "net_r": 32.8,
+    "dd": 5.4,
+    "net_per_dd": 6.04
+   },
+   "2026": {
+    "n": 122,
+    "per_day": 0.36,
+    "win": 61.5,
+    "pf": 0.99,
+    "net_r": -0.6,
+    "dd": 13.3,
+    "net_per_dd": -0.05
+   }
+  }
+ },
+ "engines": [
+  {
+   "id": "G_SSL_4H",
+   "family": "SSL",
+   "name_tr": "SSL Channel",
+   "label": "SSL",
+   "color": "#38BDF8",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "BUY",
+   "params": {
+    "flt": "ema200",
+    "len": 20
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 32,
+     "win": 75.0,
+     "pf": 1.31,
+     "net_r": 2.6
+    },
+    "y2025": {
+     "n": 34,
+     "win": 94.1,
+     "pf": 14.12,
+     "net_r": 13.4
+    },
+    "y2026": {
+     "n": 19,
+     "win": 73.7,
+     "pf": 1.25,
+     "net_r": 1.3
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 3
+   }
+  },
+  {
+   "id": "G_RANGEF_4H",
+   "family": "RANGEF",
+   "name_tr": "Range Filter",
+   "label": "RF",
+   "color": "#A78BFA",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "flt": "ema200",
+    "mult": 3.0,
+    "per": 50
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 23,
+     "win": 91.3,
+     "pf": 8.61,
+     "net_r": 11.0
+    },
+    "y2025": {
+     "n": 27,
+     "win": 88.9,
+     "pf": 10.33,
+     "net_r": 20.3
+    },
+    "y2026": {
+     "n": 16,
+     "win": 68.8,
+     "pf": 1.41,
+     "net_r": 2.1
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 4
+   }
+  },
+  {
+   "id": "G_UTBOT_4H",
+   "family": "UTBOT",
+   "name_tr": "UT Bot Alerts",
+   "label": "UT",
+   "color": "#F472B6",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 2.0
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 23,
+     "win": 91.3,
+     "pf": 13.57,
+     "net_r": 13.6
+    },
+    "y2025": {
+     "n": 34,
+     "win": 88.2,
+     "pf": 5.87,
+     "net_r": 20.3
+    },
+    "y2026": {
+     "n": 20,
+     "win": 65.0,
+     "pf": 1.09,
+     "net_r": 0.6
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 4
+   }
+  },
+  {
+   "id": "G_DONCHIAN_N_2H",
+   "family": "DONCHIAN_N",
+   "name_tr": "Donchian kırılım (ayarlı)",
+   "label": "DC",
+   "color": "#FB923C",
+   "timeframe": "2h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "n": 80
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 38,
+     "win": 81.6,
+     "pf": 1.78,
+     "net_r": 5.0
+    },
+    "y2025": {
+     "n": 56,
+     "win": 85.7,
+     "pf": 3.99,
+     "net_r": 25.6
+    },
+    "y2026": {
+     "n": 31,
+     "win": 64.5,
+     "pf": 1.35,
+     "net_r": 4.1
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 1
+   }
+  },
+  {
+   "id": "G_CHANDELIER_4H",
+   "family": "CHANDELIER",
+   "name_tr": "Chandelier Exit",
+   "label": "CE",
+   "color": "#22D3EE",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "flt": "ema200",
+    "len": 22,
+    "mult": 3.0
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 24,
+     "win": 79.2,
+     "pf": 1.58,
+     "net_r": 3.0
+    },
+    "y2025": {
+     "n": 26,
+     "win": 84.6,
+     "pf": 4.47,
+     "net_r": 14.4
+    },
+    "y2026": {
+     "n": 39,
+     "win": 66.7,
+     "pf": 1.26,
+     "net_r": 3.3
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 5
+   }
+  },
+  {
+   "id": "G_PSAR_4H",
+   "family": "PSAR",
+   "name_tr": "Parabolic SAR",
+   "label": "SAR",
+   "color": "#A3E635",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "BUY",
+   "params": {
+    "flt": "ema200",
+    "max": 0.2,
+    "step": 0.01
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 42,
+     "win": 71.4,
+     "pf": 1.09,
+     "net_r": 1.2
+    },
+    "y2025": {
+     "n": 45,
+     "win": 84.4,
+     "pf": 2.34,
+     "net_r": 9.8
+    },
+    "y2026": {
+     "n": 19,
+     "win": 73.7,
+     "pf": 1.25,
+     "net_r": 1.3
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 2
+   }
+  },
+  {
+   "id": "G_ICHIMOKU_P_4H",
+   "family": "ICHIMOKU_P",
+   "name_tr": "Ichimoku (ayarlı)",
+   "label": "ICHI",
+   "color": "#818CF8",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 10
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 44,
+     "win": 65.9,
+     "pf": 1.11,
+     "net_r": 1.6
+    },
+    "y2025": {
+     "n": 30,
+     "win": 83.3,
+     "pf": 3.62,
+     "net_r": 13.7
+    },
+    "y2026": {
+     "n": 41,
+     "win": 78.0,
+     "pf": 2.03,
+     "net_r": 9.7
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 2,
+    "neighbours_total": 4
+   }
+  },
+  {
+   "id": "G_TURTLE55_2H",
+   "family": "TURTLE55",
+   "name_tr": "Turtle 55 kırılım",
+   "label": "T55",
+   "color": "#E2E8F0",
+   "timeframe": "2h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {},
+   "source": "gold-classic",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 41,
+     "win": 78.0,
+     "pf": 1.39,
+     "net_r": 3.3
+    },
+    "y2025": {
+     "n": 65,
+     "win": 83.1,
+     "pf": 3.07,
+     "net_r": 24.4
+    },
+    "y2026": {
+     "n": 34,
+     "win": 73.5,
+     "pf": 1.76,
+     "net_r": 7.3
+    },
+    "pairs_profitable": 1
+   }
+  },
+  {
+   "id": "G_QQE_4H",
+   "family": "QQE",
+   "name_tr": "QQE",
+   "label": "QQE",
+   "color": "#FDA4AF",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "factor": 4.238,
+    "flt": "ema200",
+    "rsi": 14,
+    "sf": 5
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 41,
+     "win": 68.3,
+     "pf": 1.09,
+     "net_r": 1.0
+    },
+    "y2025": {
+     "n": 43,
+     "win": 81.4,
+     "pf": 3.29,
+     "net_r": 19.1
+    },
+    "y2026": {
+     "n": 20,
+     "win": 65.0,
+     "pf": 1.37,
+     "net_r": 2.7
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 2,
+    "neighbours_total": 4
+   }
+  },
+  {
+   "id": "G_RSI2_P_1D",
+   "family": "RSI2_P",
+   "name_tr": "RSI2 (ayarlı)",
+   "label": "RSI2",
+   "color": "#5EEAD4",
+   "timeframe": "1d",
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "params": {
+    "lvl": 25
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 29,
+     "win": 75.9,
+     "pf": 1.58,
+     "net_r": 3.8
+    },
+    "y2025": {
+     "n": 29,
+     "win": 79.3,
+     "pf": 1.79,
+     "net_r": 4.8
+    },
+    "y2026": {
+     "n": 21,
+     "win": 71.4,
+     "pf": 1.19,
+     "net_r": 1.2
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 1
+   }
+  },
+  {
+   "id": "G_KELTNER_P_4H",
+   "family": "KELTNER_P",
+   "name_tr": "Keltner (ayarlı)",
+   "label": "KC",
+   "color": "#FCD34D",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "BUY",
+   "params": {
+    "adx": 25,
+    "mult": 2.0
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 18,
+     "win": 88.9,
+     "pf": 3.51,
+     "net_r": 5.3
+    },
+    "y2025": {
+     "n": 33,
+     "win": 78.8,
+     "pf": 1.6,
+     "net_r": 4.4
+    },
+    "y2026": {
+     "n": 18,
+     "win": 77.8,
+     "pf": 1.56,
+     "net_r": 2.3
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 3
+   }
+  },
+  {
+   "id": "G_KELTNER_4H",
+   "family": "KELTNER",
+   "name_tr": "Keltner kırılım",
+   "label": "KC",
+   "color": "#C084FC",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "BUY",
+   "params": {},
+   "source": "gold-classic",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 20,
+     "win": 90.0,
+     "pf": 3.95,
+     "net_r": 6.2
+    },
+    "y2025": {
+     "n": 41,
+     "win": 78.0,
+     "pf": 1.54,
+     "net_r": 5.1
+    },
+    "y2026": {
+     "n": 20,
+     "win": 80.0,
+     "pf": 1.78,
+     "net_r": 3.2
+    },
+    "pairs_profitable": 1
+   }
+  },
+  {
+   "id": "G_CCI_4H",
+   "family": "CCI",
+   "name_tr": "CCI geri dönüş",
+   "label": "CCI",
+   "color": "#67E8F9",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "len": 20,
+    "lvl": 150
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 23,
+     "win": 78.3,
+     "pf": 2.73,
+     "net_r": 7.4
+    },
+    "y2025": {
+     "n": 31,
+     "win": 77.4,
+     "pf": 1.4,
+     "net_r": 3.0
+    },
+    "y2026": {
+     "n": 17,
+     "win": 64.7,
+     "pf": 1.65,
+     "net_r": 4.0
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 4
+   }
+  },
+  {
+   "id": "G_AROON_4H",
+   "family": "AROON",
+   "name_tr": "Aroon",
+   "label": "AR",
+   "color": "#BEF264",
+   "timeframe": "4h",
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "params": {
+    "flt": "ema200",
+    "len": 25
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 32,
+     "win": 62.5,
+     "pf": 1.12,
+     "net_r": 1.5
+    },
+    "y2025": {
+     "n": 34,
+     "win": 76.5,
+     "pf": 2.73,
+     "net_r": 12.4
+    },
+    "y2026": {
+     "n": 40,
+     "win": 60.0,
+     "pf": 1.09,
+     "net_r": 1.5
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 3
+   }
+  },
+  {
+   "id": "G_DONCHIAN_2H",
+   "family": "DONCHIAN",
+   "name_tr": "Donchian 20 kırılım",
+   "label": "DC20",
+   "color": "#FCA5A5",
+   "timeframe": "2h",
+   "exit": "TP0.8",
+   "side": "BUY",
+   "params": {},
+   "source": "gold-classic",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 63,
+     "win": 68.3,
+     "pf": 1.5,
+     "net_r": 10.6
+    },
+    "y2025": {
+     "n": 113,
+     "win": 76.1,
+     "pf": 2.16,
+     "net_r": 33.7
+    },
+    "y2026": {
+     "n": 63,
+     "win": 60.3,
+     "pf": 1.05,
+     "net_r": 1.3
+    },
+    "pairs_profitable": 1
+   }
+  },
+  {
+   "id": "G_HULL_2H",
+   "family": "HULL",
+   "name_tr": "Hull Suite",
+   "label": "HULL",
+   "color": "#93C5FD",
+   "timeframe": "2h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "flt": "ema200",
+    "len": 120
+   },
+   "source": "gold-project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 34,
+     "win": 76.5,
+     "pf": 1.53,
+     "net_r": 4.1
+    },
+    "y2025": {
+     "n": 32,
+     "win": 75.0,
+     "pf": 1.86,
+     "net_r": 7.4
+    },
+    "y2026": {
+     "n": 19,
+     "win": 73.7,
+     "pf": 1.92,
+     "net_r": 4.9
+    },
+    "pairs_profitable": 1,
+    "neighbours_passing": 1,
+    "neighbours_total": 2
+   }
+  },
+  {
+   "id": "G_EMA_CROSS_2H",
+   "family": "EMA_CROSS",
+   "name_tr": "EMA 9/21 kesişim",
+   "label": "EMA",
+   "color": "#38BDF8",
+   "timeframe": "2h",
+   "exit": "TP0.8",
+   "side": "BUY",
+   "params": {},
+   "source": "gold-classic",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 48,
+     "win": 60.4,
+     "pf": 1.15,
+     "net_r": 2.9
+    },
+    "y2025": {
+     "n": 46,
+     "win": 73.9,
+     "pf": 1.92,
+     "net_r": 11.9
+    },
+    "y2026": {
+     "n": 24,
+     "win": 66.7,
+     "pf": 1.42,
+     "net_r": 3.5
+    },
+    "pairs_profitable": 1
+   }
+  },
+  {
+   "id": "G_STOCHRSI_4H",
+   "family": "STOCHRSI",
+   "name_tr": "StochRSI geri çekilme",
+   "label": "SRSI",
+   "color": "#A78BFA",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {},
+   "source": "gold-classic",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 49,
+     "win": 73.5,
+     "pf": 1.32,
+     "net_r": 4.2
+    },
+    "y2025": {
+     "n": 61,
+     "win": 73.8,
+     "pf": 1.65,
+     "net_r": 10.3
+    },
+    "y2026": {
+     "n": 23,
+     "win": 73.9,
+     "pf": 2.69,
+     "net_r": 10.7
+    },
+    "pairs_profitable": 1
+   }
+  }
+ ]
+}

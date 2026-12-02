@@ -16,7 +16,7 @@ function blendTitle(layer: SignalEngineLayer): string {
     .join("\n");
   if (b && !b.enabled) return `HARMAN: ${b.note_tr ?? "bu varlıkta yok"}`;
   const live = b?.stats && b.stats.count > 0 ? `\nBu paritede: ${pct(b.stats.win_rate_pct)} isabet (${b.stats.count} işlem)` : "";
-  return `HARMAN: 14 motor + Supertrend tek sistem. Her motorun oyu 2025 başarısıyla ağırlıklı; son ${b?.window_h ?? 48} saatteki oylar ${
+  return `HARMAN: bu piyasanın motorları tek sistemde (kriptoda 14 motor + Supertrend, altında altına özel motorlar). Her motorun oyu 2025 başarısıyla ağırlıklı; son ${b?.window_h ?? 48} saatteki oylar ${
     b?.threshold ?? ""
   } eşiğini geçince, parite boştaysa işlem. Her işlem tetikleyen motorun planıyla çıkar.\nTest (9 kripto parite, maliyet sonrası, paritede tek pozisyon):\n${years}${live}`;
 }
