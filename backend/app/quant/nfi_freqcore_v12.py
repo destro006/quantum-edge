@@ -414,9 +414,12 @@ def compute_nfi_freqcore_arrays(
     htf_bars: Optional[dict[str, Sequence[dict[str, Any]]]] = None,
     cooldown_bars: int = NFI_COOLDOWN_BARS,
     band_buffer_atr: Optional[float] = None,
+    retired_override: Optional[frozenset[int]] = None,
 ) -> dict[str, np.ndarray]:
     """
     Computes all `nfi_*` indicator, guard, condition and signal arrays on closed candles.
+    `retired_override`: signal types to drop for this call only (default: `settings.nfi_retired_tags`); an empty
+    set lets every candidate get its guard mask (used to study what the guards block).
     `htf_bars` may carry real `{"1h": [...], "4h": [...]}` candles; otherwise HTF bars are resampled
     from the entry series (closed buckets only).
     `band_buffer_atr`: Bollinger-band proximity for the Pump/Dump guards. `None` = spec rule
@@ -630,7 +633,7 @@ def compute_nfi_freqcore_arrays(
     score = np.zeros(n, dtype=np.float64)
     sl_dist = np.zeros(n, dtype=np.float64)
     last_sig = -10_000
-    retired = retired_tags()
+    retired = retired_tags() if retired_override is None else retired_override
     for t in range(1, n):
         fired: list[int] = []
         if cond_l1[t] and not cond_l1[t - 1]:
@@ -787,6 +790,7 @@ def compute_nfi_from_candles(
     roundtrip_cost_px: Optional[float] = None,
     htf_bars: Optional[dict[str, Sequence[dict[str, Any]]]] = None,
     band_buffer_atr: Optional[float] = None,
+    retired_override: Optional[frozenset[int]] = None,
 ) -> dict[str, np.ndarray]:
     rows = [c for c in candles if not c.get("synthetic")]
     t = np.array([int(c.get("time", 0)) for c in rows], dtype=np.int64)
@@ -798,7 +802,7 @@ def compute_nfi_from_candles(
     cost = None if roundtrip_cost_px is None else np.full(len(rows), float(roundtrip_cost_px), dtype=np.float64)
     out = compute_nfi_freqcore_arrays(
         t, o, h, lo, cl, v, tf_sec=timeframe_seconds(timeframe), roundtrip_cost_px_arr=cost, htf_bars=htf_bars,
-        band_buffer_atr=band_buffer_atr,
+        band_buffer_atr=band_buffer_atr, retired_override=retired_override,
     )
     out["times"] = t
     out["opens"] = o

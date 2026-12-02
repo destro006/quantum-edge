@@ -29,9 +29,10 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
 import { readPersonalLastView, savePersonalLastView, type PersonalLastView } from "@/lib/personalLastView";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
@@ -228,6 +229,9 @@ export const PersonalChart = memo(function PersonalChart({
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
   stHoverRef.current = showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : [];
   const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
+  // Grey "Elendi" badges: what the NFI guards blocked in this window and what happened afterwards
+  const [showEliminated, setShowEliminated] = useShowEliminated(workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
+  const elimPack = useEliminatedSignals(sym, tf, rangeKey, showEliminated);
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
   const ask = liveTick?.ask ?? data?.tick?.ask;
@@ -606,6 +610,9 @@ export const PersonalChart = memo(function PersonalChart({
     if (showSupertrend && stPack?.supported && stPack.symbol === data.symbol) {
       signalItems = [...signalItems, ...supertrendSignalItems(stPack.signals)];
     }
+    if (showEliminated && elimPack && elimPack.symbol === data.symbol) {
+      signalItems = [...signalItems, ...eliminatedSignalItems(elimPack.eliminated)];
+    }
     const layers = buildSignalLayers(signalItems, barExtremes(shownCandles));
     markers.push(...layers.markers);
     badgePrimitiveRef.current?.setBadges(layers.badges);
@@ -775,6 +782,8 @@ export const PersonalChart = memo(function PersonalChart({
     isHa,
     showSupertrend,
     stPack,
+    showEliminated,
+    elimPack,
   ]);
 
   // Draw Single-Click / Double-Click AI Structural `Giriş / SL / TP1 / TP2` Price Lines
@@ -1167,6 +1176,24 @@ export const PersonalChart = memo(function PersonalChart({
           >
             {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
             <span>NFI Sinyalleri: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-eliminated-signals-btn"
+            aria-pressed={showEliminated}
+            onClick={() => setShowEliminated(!showEliminated)}
+            title="NFI korumalarının elediği sinyaller (gri): neden elendiği ve alınsaydı ne olacağı. İşlemleri değiştirmez."
+            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
+              showEliminated ? "bg-slate-500/15 border-slate-400/50 text-slate-200" : "bg-[#070A10] border-[#1E2636] text-muted"
+            }`}
+          >
+            <span>
+              Elenenler: {showEliminated ? "AÇIK" : "GİZLİ"}
+              {showEliminated && elimPack?.stats && elimPack.stats.resolved > 0
+                ? ` · ${elimPack.stats.would_have_won}/${elimPack.stats.resolved} kazanırdı (${elimPack.stats.net_r_if_taken >= 0 ? "+" : ""}${elimPack.stats.net_r_if_taken.toFixed(1)}R)`
+                : ""}
+            </span>
           </button>
 
           <button

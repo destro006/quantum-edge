@@ -110,6 +110,7 @@ from app.simulation.live_arena_3mode import arena_router, background_live_arena_
 from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest, SetTrialModeRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
+from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
     ISTANBUL,
     build_test_daily_push_card,
@@ -344,6 +345,8 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("live_arena_3mode", background_live_arena_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
+        # Shadow meta-label engine: scores and records every NFI candidate, never trades
+        asyncio.create_task(_supervised_loop("meta_shadow_loop", background_meta_shadow_loop)),
     ]
     try:
         yield

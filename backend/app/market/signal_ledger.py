@@ -632,6 +632,50 @@ async def _supertrend_trend_filter(spec: InstrumentSpec, signals: list[dict[str,
     return {**out, "applied": True, "hidden": hidden, "kept": kept}
 
 
+@router.get("/eliminated")
+async def get_eliminated_signals(
+    symbol: str = Query("XAUUSD"),
+    timeframe: str = Query("15m"),
+    range_key: Literal["1G", "1H", "1A", "3A"] = Query("1H", alias="range"),
+) -> dict[str, Any]:
+    """NFI candidates the guards blocked (and retired types) in the chart window, with what happened afterwards.
+    Display only: nothing here changes which signals trade."""
+    from app.market.meta_shadow import candidates_for_chart
+    from app.market.providers.base import normalize_timeframe
+    from app.quant.nfi_freqcore_v12 import NFI_MICRO_TIMEFRAMES
+
+    tf = normalize_timeframe(timeframe, default="15m")
+    if tf in NFI_MICRO_TIMEFRAMES:
+        tf = "15m"
+    try:
+        pack = await candidates_for_chart(symbol, tf, range_key)
+    except Exception as exc:
+        logger.warning("Eliminated signals unavailable for %s %s: %s", symbol, tf, exc)
+        return {"symbol": symbol, "timeframe": tf, "eliminated": [], "warning": type(exc).__name__}
+    start = int(pack.get("window_start_ts") or 0)
+    elim = [c for c in pack["candidates"] if c["eliminated"] and c["bar_ts"] >= start]
+    done = [c for c in elim if c["outcome"] != "OPEN"]
+    return {
+        "symbol": pack["symbol"],
+        "timeframe": pack["timeframe"],
+        "eliminated": elim,
+        "stats": {
+            "count": len(elim),
+            "resolved": len(done),
+            "would_have_won": sum(1 for c in done if c["outcome"] == "WIN"),
+            "net_r_if_taken": round(sum(float(c["net_r"]) for c in done), 2),
+        },
+    }
+
+
+@router.get("/meta-shadow")
+async def get_meta_shadow_report(symbol: Optional[str] = Query(None)) -> dict[str, Any]:
+    """Shadow meta-label engine: live record of every NFI candidate, its score and the real result."""
+    from app.market.meta_shadow import report_sync
+
+    return await asyncio.to_thread(report_sync, None, symbol)
+
+
 @router.get("/history")
 async def get_immutable_signals_history(
     symbol: str = Query("XAUUSD"),

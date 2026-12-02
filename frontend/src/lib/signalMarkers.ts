@@ -1,6 +1,6 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
-import type { ImmutableSignalRecord, SupertrendSignal } from "@/lib/chartDeepApi";
+import type { EliminatedSignal, ImmutableSignalRecord, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
  * BUY / SELL colours: BUY green, SELL red. On the chart they are drawn as callout badges with a white rim
@@ -55,11 +55,28 @@ export interface SignalItem {
   direction: string;
   outcomeText: string;
   synthetic?: boolean;
-  /** "ST" = Supertrend 4h signal: gold rim, "ST" prefix, drawn one step further from the candle */
-  kind?: "ST";
+  /** "ST" = Supertrend 4h signal: gold rim, "ST" prefix, drawn one step further from the candle.
+   *  "ELIM" = NFI candidate a guard blocked: grey, "Elendi" prefix, drawn furthest out (display only). */
+  kind?: "ST" | "ELIM";
 }
 
 export const SUPERTREND_RIM = "#F5C542";
+const ELIM_FILL = "#64748B";
+const ELIM_FILL_DARK = "#334155";
+const ELIM_RIM = "rgba(203, 213, 225, 0.55)";
+
+/** Guard-blocked NFI candidates with what happened afterwards ("would have won / lost") */
+export function eliminatedSignalItems(signals: EliminatedSignal[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.net_r;
+    const why = s.guards_tr[0] ?? "kalkan";
+    const outcome =
+      s.outcome === "OPEN"
+        ? " ⏳"
+        : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
+    return { time: s.bar_ts, direction: s.direction, outcomeText: ` · ${why}${outcome}`, kind: "ELIM" as const };
+  });
+}
 
 export function supertrendSignalItems(signals: SupertrendSignal[]): SignalItem[] {
   return signals.map((s) => {
@@ -132,8 +149,11 @@ export function buildSignalLayers(
   }
   // Bars that already carry a non-Supertrend badge in a direction: the Supertrend badge moves one step out
   const stackedOn = new Set<string>();
+  const stBars = new Set<string>();
   for (const [k, v] of Array.from(latest.entries())) {
-    if (!v.kind) stackedOn.add(k.split(":").slice(0, 2).join(":"));
+    const bar = k.split(":").slice(0, 2).join(":");
+    if (!v.kind) stackedOn.add(bar);
+    if (v.kind === "ST") stBars.add(bar);
   }
   for (const raw of Array.from(latest.values())) {
     // A signal outside the loaded candles used to be snapped onto the edge bar, so older signals piled up
@@ -150,11 +170,19 @@ export function buildSignalLayers(
         time: it.time,
         price: isBuy ? bar.low : bar.high,
         direction: isBuy ? "BUY" : "SELL",
-        text: `${it.kind === "ST" ? "ST " : ""}${String(m.text ?? "").replace(/^[▲▼]\s*/, "")}`,
-        rim: it.kind === "ST" ? SUPERTREND_RIM : undefined,
-        offsetPx: it.kind === "ST" && stackedOn.has(`${it.time}:${it.direction}`) ? 28 : 0,
-        fill: signalMarkerColor(it.direction, it.synthetic),
-        fillDark: it.synthetic ? "#475569" : isBuy ? SIGNAL_BUY_DARK : SIGNAL_SELL_DARK,
+        text:
+          it.kind === "ELIM"
+            ? `Elendi ${it.direction}${it.outcomeText}`
+            : `${it.kind === "ST" ? "ST " : ""}${String(m.text ?? "").replace(/^[▲▼]\s*/, "")}`,
+        rim: it.kind === "ST" ? SUPERTREND_RIM : it.kind === "ELIM" ? ELIM_RIM : undefined,
+        offsetPx:
+          it.kind === "ELIM"
+            ? (stackedOn.has(`${it.time}:${it.direction}`) ? 28 : 0) + (stBars.has(`${it.time}:${it.direction}`) ? 28 : 0)
+            : it.kind === "ST" && stackedOn.has(`${it.time}:${it.direction}`)
+              ? 28
+              : 0,
+        fill: it.kind === "ELIM" ? ELIM_FILL : signalMarkerColor(it.direction, it.synthetic),
+        fillDark: it.kind === "ELIM" ? ELIM_FILL_DARK : it.synthetic ? "#475569" : isBuy ? SIGNAL_BUY_DARK : SIGNAL_SELL_DARK,
       });
       continue; // the badge's pointer marks the bar; no separate arrow
     }

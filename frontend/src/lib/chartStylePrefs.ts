@@ -117,6 +117,47 @@ export function useShowNfiSignals(scope: NfiScope = "PRO"): [boolean, (v: boolea
   return [v, set];
 }
 
+type ElimScope = "PRO" | "PERSONAL";
+const ELIM_KEYS: Record<ElimScope, string> = { PRO: "qe:show-eliminated", PERSONAL: "qe:personal:show-eliminated" };
+// Personal shows what the guards blocked by default (the owner asked to see missed opportunities)
+const ELIM_DEFAULTS: Record<ElimScope, boolean> = { PRO: false, PERSONAL: true };
+const elimListeners = new Set<() => void>();
+const elimCurrent: Partial<Record<ElimScope, boolean>> = {};
+
+function elimSnapshot(scope: ElimScope): boolean {
+  if (elimCurrent[scope] === undefined) {
+    try {
+      const raw = typeof window === "undefined" ? null : window.localStorage.getItem(ELIM_KEYS[scope]);
+      elimCurrent[scope] = raw === null ? ELIM_DEFAULTS[scope] : raw === "1";
+    } catch {
+      elimCurrent[scope] = ELIM_DEFAULTS[scope];
+    }
+  }
+  return elimCurrent[scope] as boolean;
+}
+
+/** Grey "Elendi" badges: NFI candidates a guard blocked, with what happened afterwards (display only). */
+export function useShowEliminated(scope: ElimScope = "PRO"): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      elimListeners.add(cb);
+      return () => elimListeners.delete(cb);
+    },
+    () => elimSnapshot(scope),
+    () => ELIM_DEFAULTS[scope],
+  );
+  const set = (next: boolean) => {
+    elimCurrent[scope] = next;
+    try {
+      window.localStorage.setItem(ELIM_KEYS[scope], next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    elimListeners.forEach((l) => l());
+  };
+  return [v, set];
+}
+
 export function useCandleStyle(): [CandleStyle, (s: CandleStyle) => void] {
   const style = useSyncExternalStore(
     (cb) => {

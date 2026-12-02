@@ -484,6 +484,16 @@ export const chartDeepApi = {
       `/api/signals/supertrend?symbol=${encodeURIComponent(symbol)}&range=${range}`
     ),
 
+  /** NFI candidates the guards blocked in the chart window, with what happened afterwards (display only) */
+  getEliminatedSignals: (symbol: string, timeframe: string, range: ChartHistoryRangeKey) =>
+    reqJson<EliminatedSignalsResponse>(
+      `/api/signals/eliminated?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
+    ),
+
+  /** Shadow meta-label engine report (records every candidate, never trades) */
+  getMetaShadowReport: (symbol?: string) =>
+    reqJson<MetaShadowReport>(`/api/signals/meta-shadow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
+
   synthesizePersonalScan: (timeframe: string = "15m") =>
     reqJson<PersonalSynthesizeScanResponse>("/api/personal/synthesize-scan", {
       method: "POST",
@@ -527,4 +537,46 @@ export interface SupertrendSignalsResponse {
   signals: SupertrendSignal[];
   stats?: { count: number; win_rate_pct: number | null; net_r: number };
   note_tr?: string;
+}
+
+export interface EliminatedSignal {
+  bar_ts: number;
+  direction: "BUY" | "SELL";
+  tag: string;
+  guards: string[];
+  guards_tr: string[];
+  eliminated: boolean;
+  outcome: "WIN" | "LOSS" | "OPEN";
+  net_r: number | null;
+  meta_prob: number | null;
+  meta_take: boolean | null;
+}
+
+export interface EliminatedSignalsResponse {
+  symbol: string;
+  timeframe: string;
+  eliminated: EliminatedSignal[];
+  stats?: { count: number; resolved: number; would_have_won: number; net_r_if_taken: number };
+  warning?: string;
+}
+
+export interface ShadowStats {
+  count: number;
+  win_rate_pct?: number;
+  avg_r?: number;
+  net_r?: number;
+  pf?: number | null;
+}
+
+export interface MetaShadowReport {
+  since: string | null;
+  recorded: number;
+  resolved: number;
+  open: number;
+  current_system: ShadowStats;
+  shadow_model_would_take: ShadowStats;
+  eliminated_all: ShadowStats;
+  by_probability: (ShadowStats & { range: string })[];
+  eliminated_by_guard: Record<string, Record<string, ShadowStats>>;
+  model: { version?: string; threshold?: number; trained_at?: string; training?: Record<string, unknown> };
 }

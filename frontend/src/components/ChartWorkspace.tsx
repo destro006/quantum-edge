@@ -23,9 +23,10 @@ import {
 } from "@/components/ChartSignalOverlay";
 import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
-import { barExtremes, buildSignalLayers, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
@@ -147,6 +148,8 @@ export function ChartWorkspace() {
   const tickRafRef = useRef<number | null>(null);
 
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
+  const [showEliminated, setShowEliminated] = useShowEliminated("PRO");
+  const elimPack = useEliminatedSignals(selectedSymbol, timeframe, rangeKey, showEliminated);
   // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
   const [showPastSignals, setShowPastSignals] = useShowNfiSignals();
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
@@ -418,6 +421,9 @@ export function ChartWorkspace() {
     if (showSupertrend && stPack?.supported && stPack.symbol === analysis.symbol) {
       items = [...items, ...supertrendSignalItems(stPack.signals)];
     }
+    if (showEliminated && elimPack && elimPack.symbol === analysis.symbol) {
+      items = [...items, ...eliminatedSignalItems(elimPack.eliminated)];
+    }
     const layers = buildSignalLayers(items, barExtremes(shownCandles));
     markers.push(...layers.markers);
     badgePrimitiveRef.current?.setBadges(layers.badges);
@@ -481,7 +487,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -822,6 +828,19 @@ export function ChartWorkspace() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            data-testid="pro-eliminated-toggle"
+            aria-pressed={showEliminated}
+            onClick={() => setShowEliminated(!showEliminated)}
+            title="NFI korumalarının elediği sinyaller (gri): neden elendiği ve alınsaydı ne olacağı. İşlemleri değiştirmez."
+            className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+              showEliminated ? "border-slate-400/50 bg-slate-500/15 text-slate-200" : "border-hairline bg-canvas text-muted hover:text-ink"
+            }`}
+          >
+            {showEliminated ? "Elenenler ✓" : "Elenenler"}
+          </button>
 
           <button
             type="button"

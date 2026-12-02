@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
+import { MetaShadowPanel } from "@/components/test/MetaShadowPanel";
 import {
   testWorkspaceApi,
   type TestWorkspaceConfig,
@@ -538,6 +539,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
           )}
         </div>
       </section>
+
+      {/* 6. Shadow engine: what the guards blocked and what the meta model would have taken */}
+      <MetaShadowPanel />
 
       <div className="flex justify-center pb-6">
         <button type="button" onClick={onOpenAdvanced} className="rounded-xl bg-elevated px-4 py-2 text-xs text-muted hover:text-ink">
