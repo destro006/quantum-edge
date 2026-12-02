@@ -30,7 +30,7 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
             aria-pressed={on}
             onClick={() => layer.toggle(e.id)}
             title={`${e.name_tr} · ${e.timeframe} · ${e.side === "BUY+SELL" ? "AL ve SAT" : e.side === "BUY" ? "yalnız AL" : "yalnız SAT"} · çıkış: ${e.exit_tr}\nTest (maliyet sonrası, 9 kripto parite): ${years}${
-              unsupported ? `\n${p?.note_tr ?? "Bu paritede yok"}` : ""
+              unsupported ? `\n${p?.note_tr ?? "Bu paritede yok"}` : p?.note_tr ? `\n${p.note_tr}` : ""
             }\nBu paritedeki geçmiş isabet: ${on && p?.stats ? `${pct(p.stats.win_rate_pct)} (${p.stats.count} işlem)` : "—"}`}
             className={`${h} rounded-lg border font-bold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1 ${
               on && !unsupported ? "text-ink" : "border-hairline bg-canvas text-muted hover:text-ink"

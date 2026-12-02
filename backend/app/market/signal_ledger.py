@@ -644,7 +644,9 @@ async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Quer
     raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
     bars = se.prepare_bars(raw, eng["timeframe"], now)
     sigs = se.engine_signals(eng, bars, se.cost_for(spec.symbol, spec.asset_class))
-    out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs)}
+    out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs), "bars": len(bars)}
+    if len(bars) < se.E.WARMUP + 2:
+        out["note_tr"] = f"Yeterli gerçek geçmiş yok ({len(bars)}/{se.E.WARMUP + 2} mum); motor ısınınca sinyal verir."
     if len(_ENGINE_CACHE) > 400:
         _ENGINE_CACHE.clear()
     _ENGINE_CACHE[key] = (now, out)
