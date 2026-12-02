@@ -301,3 +301,19 @@ async def test_all_engines_endpoint_returns_the_blend(monkeypatch: pytest.Monkey
     assert ts == sorted(ts)
     for prev, nxt in zip(b["signals"], b["signals"][1:]):  # one position at a time
         assert prev["exit_ts"] is not None and nxt["entry_ts"] >= prev["exit_ts"]
+
+
+
+def test_every_real_registry_engine_runs_end_to_end() -> None:
+    """The shipped registry (voter-only engines included): public metadata and signals for each engine."""
+    se.registry.cache_clear()
+    bars_by_tf = {tf: _walk(16, n=700, step=E.TF_SEC[tf]) for tf in ("1h", "2h", "4h", "1d")}
+    for e in se.engines(include_blend_only=True):
+        meta = se.public_engine(e)
+        assert meta["color"].startswith("#") and meta["label"]
+        sigs = se.engine_signals(e, bars_by_tf[e["timeframe"]], 0.001)
+        assert all(s["exit_ts"] is None or s["exit_ts"] > s["entry_ts"] for s in sigs)
+    cfg = se.blend_config()
+    if cfg:
+        ids = {e["id"] for e in se.engines(include_blend_only=True)}
+        assert set(cfg["weights"]) <= ids and cfg["threshold"] > 0

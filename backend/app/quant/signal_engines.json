@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-02T13:18:41.240869+00:00",
+ "generated_at": "2026-12-02T13:27:41.975458+00:00",
  "source": "tools/engine_search.py + tools/project_search.py",
  "rule_tr": "Klasik aileler (2.394 varyant) ve açık kaynak projeler (19 proje, 215 ayar, ~18.000 varyant) aynı kuralla: 2025'te seçim (en az 60 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda da kâr); 2024 ve 2026 geçti/kaldı kapısı (her yıl isabet ≥ %57, PF ≥ 1,05, 9 paritenin en az 6'sında kâr). Projelerde komşu ayar da geçmeli (plato). Maliyet sonrası, Binance spot.",
  "consensus_window_h": null,
@@ -624,6 +624,7 @@
    "family": "ST_LIVE",
    "name_tr": "Supertrend 4s",
    "label": "ST",
+   "color": "#F5C542",
    "timeframe": "4h",
    "exit": "HALF_BE",
    "side": "BUY+SELL",

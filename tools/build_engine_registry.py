@@ -69,7 +69,7 @@ def _entry(r: dict[str, Any], source: str, family: str | None = None, params: di
     }
 
 
-ST_VOTER = {"id": "ST4H", "family": "ST_LIVE", "name_tr": "Supertrend 4s", "label": "ST", "timeframe": "4h", "exit": "HALF_BE",
+ST_VOTER = {"id": "ST4H", "family": "ST_LIVE", "name_tr": "Supertrend 4s", "label": "ST", "color": "#F5C542", "timeframe": "4h", "exit": "HALF_BE",
             "side": "BUY+SELL", "params": {"mult": 2.5}, "source": "live", "gold_ok": False, "blend_only": True, "evidence": {}}
 
 

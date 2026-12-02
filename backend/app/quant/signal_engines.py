@@ -197,7 +197,8 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
 def public_engine(e: dict[str, Any]) -> dict[str, Any]:
     ex = E.EXITS[e["exit"]]
     return {
-        "id": e["id"], "name_tr": e["name_tr"], "label": e["label"], "color": e["color"], "family": e["family"],
+        "id": e["id"], "name_tr": e.get("name_tr", e["id"]), "label": e.get("label", e["id"]), "color": e.get("color", "#94A3B8"),
+        "family": e["family"],
         "timeframe": e["timeframe"], "side": e["side"], "exit": e["exit"], "exit_tr": ex.describe_tr(),
         "params": e.get("params") or {}, "source": e.get("source", "classic"),
         "gold_ok": bool(e.get("gold_ok")), "evidence": e.get("evidence", {}),
