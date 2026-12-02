@@ -69,7 +69,37 @@ def _entry(r: dict[str, Any], source: str, family: str | None = None, params: di
     }
 
 
+ST_VOTER = {"id": "ST4H", "family": "ST_LIVE", "name_tr": "Supertrend 4s", "label": "ST", "timeframe": "4h", "exit": "HALF_BE",
+            "side": "BUY+SELL", "params": {"mult": 2.5}, "source": "live", "gold_ok": False, "blend_only": True, "evidence": {}}
+
+
+def blend_section(choice: str | None) -> dict[str, Any] | None:
+    path = REPO / "tools" / "blend_result.json"
+    if not path.exists():
+        return None
+    res = json.loads(path.read_text(encoding="utf-8"))
+    design, note = res.get("shipped"), "tools/blend_study.py kuralının seçimi"
+    if design is None and choice:
+        row = res["designs"].get(choice)
+        if not row or not (row["dev_ok"] and row["gate_ok"]):
+            raise SystemExit(f"--blend {choice}: the design must pass both the 2025 bar and the 2024/2026 gate")
+        design = choice
+        note = (f"Kuralın 2025 seçimi {res['dev_pick']} 2024'te yalnız işlem sıklığı eşiğinde kaldı; 2025 sıralamasında "
+                f"bir sonraki ve tüm kapıları geçen {choice} seçildi.")
+    if design is None or not design.startswith("SCORE_"):
+        return None
+    row = res["designs"][design]
+    return {"design": design, "threshold": float(design.split("_")[1]), "window_h": 48, "weights": res["weights"],
+            "selection_tr": note, "evidence": {y: row[y] for y in ("2024", "2025", "2026")},
+            "baseline_fifo": {y: res["designs"]["FIFO"][y] for y in ("2024", "2025", "2026")}}
+
+
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--blend", default=None, help="blend design to ship when the rule's own pick failed the gate")
+    args = ap.parse_args()
     classic = json.loads(SRC_CLASSIC.read_text(encoding="utf-8"))
     engines: list[dict[str, Any]] = []
     passing: dict[str, int] = {}
@@ -116,12 +146,16 @@ def main() -> None:
     conf_path = REPO / "tools" / "confluence_result.json"
     window = json.loads(conf_path.read_text(encoding="utf-8")).get("ship_window_h") if conf_path.exists() else None
     print(f"  consensus window: {window} h" if window else "  consensus: study did not pass -> no confirmation marks")
+    blend = blend_section(args.blend)
+    print(f"  blend: {blend['design'] if blend else 'none'}")
     out = {"generated_at": datetime.now(timezone.utc).isoformat(), "source": "tools/engine_search.py + tools/project_search.py",
-           "rule_tr": RULE_TR, "consensus_window_h": window, "engines": engines}
+           "rule_tr": RULE_TR, "consensus_window_h": window, "blend": blend, "engines": engines + [ST_VOTER]}
     DST.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{len(engines)} engines -> {DST}")
     for e in engines:
         ev = e["evidence"]
+        if not ev:
+            continue
         print(f"  {e['id']:14s} {e['source']:8s} {e['exit']:8s} {e['side']:8s} {json.dumps(e['params'])} "
               f"24 {ev['y2024']['win']}/{ev['y2024']['pf']} 25 {ev['y2025']['win']}/{ev['y2025']['pf']} 26 {ev['y2026']['win']}/{ev['y2026']['pf']}")
 

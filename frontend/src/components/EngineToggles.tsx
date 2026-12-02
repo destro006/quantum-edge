@@ -7,6 +7,18 @@ function pct(v: number | null | undefined): string {
 }
 
 /** One switch per validated extra engine, like the NFI / Supertrend switches. Shows the live hit rate on this pair. */
+function blendTitle(layer: SignalEngineLayer): string {
+  const b = layer.blend;
+  const ev = b?.evidence ?? {};
+  const years = Object.entries(ev)
+    .map(([y, v]) => `${y}: ${pct(v.win)} isabet, PF ${v.pf.toFixed(2)}, günde ${v.per_day.toFixed(1)} işlem, en büyük düşüş ${v.dd.toFixed(0)}R`)
+    .join("\n");
+  const live = b?.stats && b.stats.count > 0 ? `\nBu paritede: ${pct(b.stats.win_rate_pct)} isabet (${b.stats.count} işlem)` : "";
+  return `HARMAN: 14 motor + Supertrend tek sistem. Her motorun oyu 2025 başarısıyla ağırlıklı; son ${b?.window_h ?? 48} saatteki oylar ${
+    b?.threshold ?? ""
+  } eşiğini geçince, parite boştaysa işlem. Her işlem tetikleyen motorun planıyla çıkar.\nTest (9 kripto parite, maliyet sonrası, paritede tek pozisyon):\n${years}${live}`;
+}
+
 export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer; size?: "sm" | "xs" }) {
   if (layer.engines.length === 0) return null;
   const h = size === "xs" ? "h-6 px-2 text-[10.5px]" : "px-2 py-0.5 text-[10px] sm:text-[11px]";
@@ -18,8 +30,22 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
   const done = all.filter((s) => s.outcome !== "OPEN");
   const conf = done.filter((s) => (s.confirmed_by?.length ?? 0) > 0);
   const rate = (xs: typeof done) => (xs.length ? (100 * xs.filter((s) => s.outcome === "WIN").length) / xs.length : null);
+  const blendLive = layer.blendOn && layer.blend?.enabled && layer.blend.stats && layer.blend.stats.count > 0 ? ` · ${pct(layer.blend.stats.win_rate_pct)}` : "";
+  const blendMissing = layer.blendOn && layer.blend && !layer.blend.enabled;
   return (
     <>
+      <button
+        type="button"
+        data-testid="engine-toggle-HARMAN"
+        aria-pressed={layer.blendOn}
+        onClick={layer.toggleBlend}
+        title={blendTitle(layer)}
+        className={`${h} rounded-lg border font-extrabold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1 ${
+          layer.blendOn ? "border-white/70 bg-white/10 text-white" : "border-hairline bg-canvas text-muted hover:text-ink"
+        } ${blendMissing ? "opacity-50" : ""}`}
+      >
+        ◆ HARMAN{layer.blendOn ? blendLive : ""}
+      </button>
       {anyOn && layer.consensusWindowH !== null && (
         <button
           type="button"

@@ -1,6 +1,6 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
-import type { EliminatedSignal, EngineSignal, ImmutableSignalRecord, SignalEngineMeta, SupertrendSignal } from "@/lib/chartDeepApi";
+import type { BlendSignal, EliminatedSignal, EngineSignal, ImmutableSignalRecord, SignalEngineMeta, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
  * BUY / SELL colours: BUY green, SELL red. On the chart they are drawn as callout badges with a white rim
@@ -71,6 +71,48 @@ export function engineSignalItems(meta: SignalEngineMeta, signals: EngineSignal[
       s.outcome === "OPEN" ? " ⏳" : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
     const conf = (s.confirmed_by?.length ?? 0) > 0 ? " ✓" : "";
     return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ENG" as const, label: `${meta.label}${conf}`, rim: meta.color };
+  });
+}
+
+export const BLEND_RIM = "#F8FAFC";
+
+/** The blended system's trades: "HARMAN" badge (white rim) + the engine that triggered it. */
+export function blendSignalItems(signals: BlendSignal[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.net_r;
+    const outcome =
+      s.outcome === "OPEN" ? " ⏳" : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
+    return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ENG" as const, label: "HARMAN", rim: BLEND_RIM };
+  });
+}
+
+export function blendHoverRecords(signals: BlendSignal[], names: Record<string, string>, symbol: string, threshold: number): ImmutableSignalRecord[] {
+  return signals.map((s) => {
+    const r = s.net_r ?? 0;
+    const done = s.outcome !== "OPEN";
+    const yes = s.voters.filter((v) => v.same_side).map((v) => names[v.engine] ?? v.engine);
+    const no = s.voters.filter((v) => !v.same_side).map((v) => names[v.engine] ?? v.engine);
+    return {
+      id: `blend-${symbol}-${s.entry_ts}`,
+      symbol,
+      timeframe: "harman",
+      mode: "PRO",
+      bar_ts: s.entry_ts,
+      direction: s.direction,
+      entry_price: s.entry_price,
+      sl_price: s.stop_loss,
+      tp1_price: s.target ?? Number.NaN,
+      tp2_price: Number.NaN,
+      score: s.score,
+      combo_label_tr: `Harman oylaması ${s.score.toFixed(2)} ≥ ${threshold}: tetikleyen ${names[s.engine] ?? s.engine}${
+        yes.length ? ` · destek: ${yes.join(", ")}` : ""
+      }${no.length ? ` · karşı: ${no.join(", ")}` : ""}`,
+      outcome: !done ? "OPEN" : s.outcome === "WIN" ? "TP_HIT" : "SL_HIT",
+      outcome_label_tr: !done ? "⏳ Açık" : `${s.outcome === "WIN" ? "✅ Kazandı" : "❌ Kaybetti"} (${r >= 0 ? "+" : ""}${r.toFixed(2)}R, komisyon sonrası)`,
+      realized_r: r,
+      resolved_ts: null,
+      badge_tr: "HARMAN · 14 motor + Supertrend ağırlıklı oylama, paritede tek pozisyon",
+    };
   });
 }
 
@@ -191,7 +233,8 @@ export function buildSignalLayers(
     if (!prev || raw.time >= prev.time) latest.set(k, raw);
   }
   // Several badges on one bar and side stack outwards: NFI, then Supertrend, then the extra engines, then "Elendi"
-  const rank = (v: SignalItem) => (!v.kind ? "0" : v.kind === "ST" ? "1" : v.kind === "ENG" ? `2${v.label ?? ""}` : "9");
+  const rank = (v: SignalItem) =>
+    !v.kind ? "0" : v.label === "HARMAN" ? "05" : v.kind === "ST" ? "1" : v.kind === "ENG" ? `2${v.label ?? ""}` : "9";
   const stackIndex = new Map<string, number>();
   const perBar = new Map<string, string[]>();
   for (const [k, v] of Array.from(latest.entries())) {

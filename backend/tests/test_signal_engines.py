@@ -101,6 +101,7 @@ def test_projects_fire_on_a_random_walk() -> None:
 
 def test_registry_engines_are_valid_and_passed_the_gate() -> None:
     se.registry.cache_clear()
+    assert all(not e.get("blend_only") for e in se.engines())
     for e in se.engines():
         from app.quant.engine_projects import PROJECTS
 
@@ -249,3 +250,54 @@ async def test_no_confirmation_marks_when_the_study_did_not_pass(monkeypatch: py
         r = (await client.get("/api/signals/engines/all", params={"symbol": "BTC/USDT"})).json()
     assert r["consensus_window_h"] is None
     assert all(s["confirmed_by"] == [] for p in r["engines"] for s in p["signals"])
+
+
+
+def test_blend_votes_are_weighted_causal_and_one_position_at_a_time() -> None:
+    h = 3600
+    w = {"A": 1.0, "B": 1.0, "C": 0.5}
+    c = [
+        {"eng": "A", "dir": -1, "known": 100 * h, "done": 110 * h},  # alone: 1.0 < 1.5 -> skipped
+        {"eng": "B", "dir": -1, "known": 120 * h, "done": 200 * h},  # A agreed 20 h earlier: 2.0 -> taken
+        {"eng": "C", "dir": -1, "known": 130 * h, "done": 140 * h},  # 0.5+1+1 = 2.5 but the pair is busy until 200 h
+        {"eng": "A", "dir": 1, "known": 210 * h, "done": 230 * h},  # B sold within 48 h: 1 - 1 = 0 -> skipped
+        {"eng": "C", "dir": 1, "known": 300 * h, "done": None},  # later than everything: nobody votes
+    ]
+    got = se.blend_select(c, w, 48, 1.5)
+    assert [(g["eng"], g["known"]) for g in got] == [("B", 120 * h)]
+    assert got[0]["score"] == 2.0 and got[0]["voters"] == [{"engine": "A", "same_side": True}]
+    # a later signal never votes for an earlier one
+    assert se.blend_select(c[:1] + [{"eng": "B", "dir": -1, "known": 99 * h, "done": 101 * h}], w, 48, 1.5)[0]["eng"] == "A"
+
+
+@pytest.mark.asyncio
+async def test_all_engines_endpoint_returns_the_blend(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    e2 = {**ENGINE, "id": "RSI2_PB_1H", "family": "RSI2_PB", "label": "RSI2"}
+    voter = {**ENGINE, "id": "DC_1H", "family": "DONCHIAN", "label": "DC", "blend_only": True}
+    reg = {"engines": [ENGINE, e2, voter], "consensus_window_h": None,
+           "blend": {"design": "SCORE_0.5", "threshold": 0.5, "window_h": 48, "weights": {"CONNORS_1H": 1.0, "RSI2_PB_1H": 1.0, "DC_1H": 1.0}}}
+    monkeypatch.setattr(se, "registry", lambda: reg)
+    sl._ENGINE_CACHE.clear()
+    bars = _walk(15, n=900)
+
+    async def fake_history(symbol: str, timeframe: str = "1h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        return {"effective_timeframe": timeframe, "candles": bars, "_all_with_warmup": bars}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        r = (await client.get("/api/signals/engines/all", params={"symbol": "BTC/USDT"})).json()
+        lst = (await client.get("/api/signals/engines")).json()
+    assert [p["engine"] for p in r["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]  # the voter-only engine is not a chart engine
+    assert [e["id"] for e in lst["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]
+    b = r["blend"]
+    assert b["enabled"] and b["signals"] and b["stats"]["count"] == sum(1 for s in b["signals"] if s["outcome"] != "OPEN")
+    assert all(s["score"] >= 0.5 for s in b["signals"])
+    ts = [s["entry_ts"] for s in b["signals"]]
+    assert ts == sorted(ts)
+    for prev, nxt in zip(b["signals"], b["signals"][1:]):  # one position at a time
+        assert prev["exit_ts"] is not None and nxt["entry_ts"] >= prev["exit_ts"]

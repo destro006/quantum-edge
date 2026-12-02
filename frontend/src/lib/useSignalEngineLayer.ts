@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { chartDeepApi, type EngineSignalsResponse, type ImmutableSignalRecord, type SignalEngineMeta } from "@/lib/chartDeepApi";
-import { useConfirmedOnly, useEngineToggles } from "@/lib/chartStylePrefs";
-import { engineHoverRecords, engineSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { chartDeepApi, type BlendPack, type EngineSignalsResponse, type ImmutableSignalRecord, type SignalEngineMeta } from "@/lib/chartDeepApi";
+import { BLEND_ID, useConfirmedOnly, useEngineToggles } from "@/lib/chartStylePrefs";
+import { blendHoverRecords, blendSignalItems, engineHoverRecords, engineSignalItems, type SignalItem } from "@/lib/signalMarkers";
 
 let enginesCache: SignalEngineMeta[] | null = null;
 let enginesInflight: Promise<SignalEngineMeta[]> | null = null;
@@ -30,6 +30,10 @@ export interface SignalEngineLayer {
   setConfirmedOnly: (v: boolean) => void;
   consensusWindowH: number | null;
   packs: Record<string, EngineSignalsResponse>;
+  /** The blended system on this pair (weighted vote of every engine, one position at a time) */
+  blend: BlendPack | null;
+  blendOn: boolean;
+  toggleBlend: () => void;
   /** Badges for every switched-on engine that supports `symbol` (only confirmed ones in confirmed-only mode) */
   items: (symbol: string) => SignalItem[];
   hoverRecords: ImmutableSignalRecord[];
@@ -45,6 +49,8 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
   const [confirmedOnly, setConfirmedOnly] = useConfirmedOnly(scope);
   const [packs, setPacks] = useState<Record<string, EngineSignalsResponse>>({});
   const [windowH, setWindowH] = useState<number | null>(null);
+  const [blend, setBlend] = useState<BlendPack | null>(null);
+  const blendOn = isOn(BLEND_ID);
 
   useEffect(() => {
     let alive = true;
@@ -54,11 +60,12 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
     };
   }, []);
 
-  const anyOn = engines.some((e) => isOn(e.id));
+  const anyOn = blendOn || engines.some((e) => isOn(e.id));
 
   useEffect(() => {
     if (!symbol || !anyOn) {
       setPacks({});
+      setBlend(null);
       return;
     }
     let alive = true;
@@ -70,6 +77,7 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
         for (const p of res.engines ?? []) next[p.engine] = p;
         setPacks(next);
         setWindowH(res.consensus_window_h ?? null);
+        setBlend(res.blend ?? null);
       } catch {
         /* keep the last good set; the chart works without it */
       }
@@ -85,7 +93,7 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
   const keep = (sigs: EngineSignalsResponse["signals"]) =>
     confirmedOnly && windowH !== null ? sigs.filter((s) => (s.confirmed_by?.length ?? 0) > 0) : sigs;
 
-  const version = `${raw}|${confirmedOnly ? 1 : 0}|${Object.values(packs)
+  const version = `${raw}|${confirmedOnly ? 1 : 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
     .map((p) => `${p.engine}:${p.symbol}:${p.signals.length}:${p.stats?.count ?? 0}`)
     .join(",")}`;
 
@@ -94,6 +102,11 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
     for (const e of engines) {
       const p = packs[e.id];
       if (isOn(e.id) && p?.supported) out.push(...engineHoverRecords(e, keep(p.signals), p.symbol));
+    }
+    if (blendOn && blend?.enabled && blend.signals && symbol) {
+      const names = Object.fromEntries(engines.map((e) => [e.id, `${e.label} ${e.timeframe}`]));
+      names.ST4H = "Supertrend 4s";
+      out.push(...blendHoverRecords(blend.signals, names, symbol, blend.threshold ?? 0));
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,8 +120,12 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
     setConfirmedOnly,
     consensusWindowH: windowH,
     packs,
+    blend,
+    blendOn,
+    toggleBlend: () => set(BLEND_ID, !blendOn),
     items: (sym) => {
       const out: SignalItem[] = [];
+      if (blendOn && blend?.enabled && blend.signals && symbol === sym) out.push(...blendSignalItems(blend.signals));
       for (const e of engines) {
         const p = packs[e.id];
         if (isOn(e.id) && p?.supported && p.symbol === sym) out.push(...engineSignalItems(e, keep(p.signals)));

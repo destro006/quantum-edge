@@ -586,10 +586,36 @@ export interface EngineSignal {
   confirmed_by?: string[];
 }
 
+export interface BlendSignal extends EngineSignal {
+  /** Weighted vote when it fired (threshold = BlendPack.threshold) */
+  score: number;
+  voters: { engine: string; same_side: boolean }[];
+}
+
+export interface BlendYearStats {
+  n: number;
+  per_day: number;
+  win: number;
+  pf: number;
+  net_r: number;
+  dd: number;
+}
+
+export interface BlendPack {
+  enabled: boolean;
+  design?: string;
+  threshold?: number;
+  window_h?: number;
+  signals?: BlendSignal[];
+  stats?: { count: number; open: number; win_rate_pct: number | null; net_r: number; pf: number | null };
+  evidence?: Record<string, BlendYearStats>;
+}
+
 export interface AllEngineSignalsResponse {
   symbol: string;
-  consensus_window_h: number;
+  consensus_window_h: number | null;
   engines: EngineSignalsResponse[];
+  blend?: BlendPack;
 }
 
 export interface EngineSignalsResponse {

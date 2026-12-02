@@ -1,8 +1,89 @@
 {
- "generated_at": "2026-12-02T08:00:51.264268+00:00",
+ "generated_at": "2026-12-02T13:18:41.240869+00:00",
  "source": "tools/engine_search.py + tools/project_search.py",
  "rule_tr": "Klasik aileler (2.394 varyant) ve açık kaynak projeler (19 proje, 215 ayar, ~18.000 varyant) aynı kuralla: 2025'te seçim (en az 60 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda da kâr); 2024 ve 2026 geçti/kaldı kapısı (her yıl isabet ≥ %57, PF ≥ 1,05, 9 paritenin en az 6'sında kâr). Projelerde komşu ayar da geçmeli (plato). Maliyet sonrası, Binance spot.",
  "consensus_window_h": null,
+ "blend": {
+  "design": "SCORE_1.5",
+  "threshold": 1.5,
+  "window_h": 48,
+  "weights": {
+   "SQUEEZE_4H": 0.6492,
+   "HALFTREND_4H": 0.8375,
+   "ST4H": 0.8885,
+   "UTBOT_4H": 1.5394,
+   "AROON_4H": 1.7775,
+   "KELTNER_P_4H": 1.3714,
+   "QQE_4H": 0.7701,
+   "WAVETREND_2H": 0.7368,
+   "CHANDELIER_1D": 1.0956,
+   "KELTNER_4H": 0.4914,
+   "RANGEF_2H": 0.9007,
+   "ICHIMOKU_4H": 0.915,
+   "DONCHIAN_1D": 0.8475,
+   "TURTLE55_1D": 1.1559,
+   "RSI2_PB_1D": 1.0235
+  },
+  "selection_tr": "Kuralın 2025 seçimi SCORE_2.5 2024'te yalnız işlem sıklığı eşiğinde kaldı; 2025 sıralamasında bir sonraki ve tüm kapıları geçen SCORE_1.5 seçildi.",
+  "evidence": {
+   "2024": {
+    "n": 568,
+    "per_day": 1.55,
+    "win": 68.8,
+    "pf": 1.27,
+    "net_r": 47.4,
+    "dd": 15.4,
+    "net_per_dd": 3.08
+   },
+   "2025": {
+    "n": 580,
+    "per_day": 1.59,
+    "win": 70.7,
+    "pf": 1.44,
+    "net_r": 72.0,
+    "dd": 14.6,
+    "net_per_dd": 4.92
+   },
+   "2026": {
+    "n": 565,
+    "per_day": 1.69,
+    "win": 71.3,
+    "pf": 1.43,
+    "net_r": 69.6,
+    "dd": 27.8,
+    "net_per_dd": 2.5
+   }
+  },
+  "baseline_fifo": {
+   "2024": {
+    "n": 902,
+    "per_day": 2.46,
+    "win": 67.0,
+    "pf": 1.16,
+    "net_r": 45.8,
+    "dd": 19.9,
+    "net_per_dd": 2.3
+   },
+   "2025": {
+    "n": 925,
+    "per_day": 2.53,
+    "win": 68.8,
+    "pf": 1.27,
+    "net_r": 77.3,
+    "dd": 26.3,
+    "net_per_dd": 2.94
+   },
+   "2026": {
+    "n": 947,
+    "per_day": 2.83,
+    "win": 71.1,
+    "pf": 1.32,
+    "net_r": 86.9,
+    "dd": 36.1,
+    "net_per_dd": 2.4
+   }
+  }
+ },
  "engines": [
   {
    "id": "RSI2_PB_1D",
@@ -537,6 +618,22 @@
     "neighbours_total": 3
    },
    "color": "#BEF264"
+  },
+  {
+   "id": "ST4H",
+   "family": "ST_LIVE",
+   "name_tr": "Supertrend 4s",
+   "label": "ST",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "mult": 2.5
+   },
+   "source": "live",
+   "gold_ok": false,
+   "blend_only": true,
+   "evidence": {}
   }
  ]
 }

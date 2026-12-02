@@ -627,9 +627,9 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
     from app.quant import signal_engines as se
 
     spec = get_instrument(symbol)
-    packs = list(await asyncio.gather(*(_engine_pack(spec.symbol, e["id"]) for e in se.engines())))
+    packs = list(await asyncio.gather(*(_engine_pack(spec.symbol, e["id"]) for e in se.engines(include_blend_only=True))))
     peers = [(p["engine"], p.get("signals") or []) for p in packs if p.get("supported")]
-    if spec.asset_class == "CRYPTO":
+    if spec.asset_class == "CRYPTO" and not any(e["family"] == "ST_LIVE" for e in se.engines(include_blend_only=True)):
         try:
             st = await get_supertrend_signals(symbol=spec.symbol, range_key="3A")
             peers.append(("ST4H", st.get("signals") or []))
@@ -642,7 +642,14 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
         for _, sigs in peers:
             for sg in sigs:
                 sg["confirmed_by"] = []
-    return {"symbol": spec.symbol, "consensus_window_h": window_h, "engines": packs}
+    blend_cfg = se.blend_config()
+    blend: dict[str, Any] = {"enabled": False}
+    if blend_cfg:
+        bs = se.blend_from_packs(packs, blend_cfg)
+        blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
+                 "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}
+    visible = {e["id"] for e in se.engines()}
+    return {"symbol": spec.symbol, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible], "blend": blend}
 
 
 async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:

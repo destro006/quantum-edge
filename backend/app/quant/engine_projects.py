@@ -367,6 +367,15 @@ def f_rsi2_p(x, p):  # noqa: ANN001, ANN201
     return _out(x, up & _cross_up(r2, np.full(len(c), lv)), dn & _cross_dn(r2, np.full(len(c), 100 - lv)), "none"), 1.5
 
 
+def f_st_live(x, p):  # noqa: ANN001, ANN201
+    """The live Supertrend 4h engine (app/quant/supertrend_4h.py) as a family, so blends treat it like the others."""
+    from app.quant import supertrend_4h as st4h
+
+    st = st4h.supertrend_direction(x["h"], x["lo"], x["c"], x["atr10"], float(p["mult"])).astype(np.float64)
+    b, s = _flips(st)
+    return _out(x, b, s, "ema200"), st4h.SL_ATR
+
+
 FLT = ["none", "ema200"]
 Fn = Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]]
 # id: (Turkish name, function, grid {param: [values in order]}, published default)
@@ -390,4 +399,8 @@ PROJECTS: dict[str, tuple[str, Fn, dict[str, list[Any]], dict[str, Any]]] = {
     "KELTNER_P": ("Keltner (ayarlı)", f_keltner_p, {"mult": [1.5, 2.0, 2.5, 3.0], "adx": [15, 20, 25]}, {"mult": 2.0, "adx": 20}),
     "SQUEEZE_P": ("Sıkışma (ayarlı)", f_squeeze_p, {"bb": [2.0], "kc": [1.0, 1.25, 1.5, 2.0]}, {"bb": 2.0, "kc": 1.5}),
     "RSI2_P": ("RSI2 (ayarlı)", f_rsi2_p, {"lvl": [5, 10, 15, 20, 25]}, {"lvl": 15}),
+}
+# Not searched (already chosen by tools/supertrend_calibration.py); used by blends
+EXTRA: dict[str, tuple[str, Fn, dict[str, list[Any]], dict[str, Any]]] = {
+    "ST_LIVE": ("Supertrend 4s", f_st_live, {"mult": [2.5]}, {"mult": 2.5}),
 }

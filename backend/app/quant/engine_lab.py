@@ -342,9 +342,9 @@ def simulate(
 def family_name(family: str) -> str:
     if family in FAMILIES:
         return FAMILIES[family][0]
-    from app.quant.engine_projects import PROJECTS
+    from app.quant.engine_projects import EXTRA, PROJECTS
 
-    return PROJECTS[family][0]
+    return {**PROJECTS, **EXTRA}[family][0]
 
 
 def family_signal(
@@ -354,9 +354,9 @@ def family_signal(
     if family in FAMILIES:
         sig, sl_atr = FAMILIES[family][1](x)
     else:
-        from app.quant.engine_projects import PROJECTS
+        from app.quant.engine_projects import EXTRA, PROJECTS
 
-        _, fn, _, default = PROJECTS[family]
+        _, fn, _, default = {**PROJECTS, **EXTRA}[family]
         sig, sl_atr = fn(x, {**default, **(params or {})})
     sig = np.where(np.isin(sig, sides), sig, 0)
     sig[:WARMUP] = 0

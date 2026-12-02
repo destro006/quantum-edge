@@ -80,12 +80,14 @@ def registry() -> dict[str, Any]:
     return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
 
 
-def engines() -> list[dict[str, Any]]:
-    return list(registry().get("engines", []))
+def engines(include_blend_only: bool = False) -> list[dict[str, Any]]:
+    """Chart engines. `include_blend_only` adds engines that only vote in the blend (Supertrend 4h, which has its
+    own chart switch)."""
+    return [e for e in registry().get("engines", []) if include_blend_only or not e.get("blend_only")]
 
 
 def get_engine(engine_id: str) -> Optional[dict[str, Any]]:
-    return next((e for e in engines() if e["id"] == engine_id), None)
+    return next((e for e in engines(include_blend_only=True) if e["id"] == engine_id), None)
 
 
 def supports(engine: dict[str, Any], symbol: str, asset_class: str) -> bool:
@@ -184,6 +186,7 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
             "entry_price": round(entry, 8),
             "stop_loss": round(entry - d * risk, 8),
             "target": round(entry + d * target_r * risk, 8) if target_r is not None else None,
+            "exit_ts": tr["t_exit"] + tf_sec if tr["resolved"] else None,
             "outcome": "OPEN" if not tr["resolved"] else ("WIN" if tr["net_r"] > 0 else "LOSS"),
             "net_r": round(float(tr["net_r"]), 3) if tr["resolved"] else None,
             "reason_tr": reasons[0] if d == 1 else reasons[1],
@@ -231,3 +234,51 @@ def mark_confirmations(peers: Sequence[tuple[str, Sequence[dict[str, Any]]]], wi
         for s in sigs:
             t, d = int(s["entry_ts"]), str(s["direction"])
             s["confirmed_by"] = sorted({oid for oid, od, ot in flat if oid != eid and od == d and t - w <= ot <= t})
+
+
+def blend_config() -> Optional[dict[str, Any]]:
+    """The shipped blend (tools/blend_study.py): weighted vote of all engines, one position per pair."""
+    return registry().get("blend") or None
+
+
+def blend_select(cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float) -> list[dict[str, Any]]:
+    """Weighted-vote blend on ONE pair. `cands`: {eng, dir, known, done (None while open), ...} for every engine
+    signal. A signal is taken when its engine's weight plus the latest same-side (+) / opposite-side (-) vote of
+    every other engine within `window_h` hours before it reaches `threshold`, and only while the pair is flat.
+    Causal: a vote counts from the close of its bar (`known`). Returns the taken candidates with `score` and
+    `voters` added (same function as the research)."""
+    rows = sorted(cands, key=lambda z: (z["known"], z["eng"]))
+    w = int(window_h) * 3600
+    taken: list[dict[str, Any]] = []
+    busy = -1
+    for i, c in enumerate(rows):
+        score = float(weights.get(c["eng"], 0.0))
+        seen = {c["eng"]}
+        voters = []
+        for p in sorted((r for j, r in enumerate(rows) if j != i and c["known"] - w <= r["known"] <= c["known"]), key=lambda z: -z["known"]):
+            if p["eng"] in seen:
+                continue
+            seen.add(p["eng"])
+            same = p["dir"] == c["dir"]
+            score += float(weights.get(p["eng"], 0.0)) * (1 if same else -1)
+            voters.append({"engine": p["eng"], "same_side": same})
+        if score < threshold or c["known"] < busy:
+            continue
+        taken.append({**c, "score": round(score, 2), "voters": voters})
+        busy = c["done"] if c.get("done") is not None else 1 << 62
+    return taken
+
+
+def blend_from_packs(packs: Sequence[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan)."""
+    cands = []
+    for p in packs:
+        if not p.get("supported"):
+            continue
+        for sg in p.get("signals") or []:
+            cands.append({"eng": p["engine"], "dir": 1 if sg["direction"] == "BUY" else -1, "known": int(sg["entry_ts"]),
+                          "done": sg.get("exit_ts"), "signal": sg})
+    out = []
+    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"])):
+        out.append({**c["signal"], "engine": c["eng"], "score": c["score"], "voters": c["voters"]})
+    return out
