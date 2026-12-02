@@ -22,22 +22,30 @@ const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; l
   { id: "BALANCED", label: "Dengeli" },
   { id: "ACTIVE", label: "Aktif" },
 ];
-type EngineId = NonNullable<TestWorkspaceConfig["autonomous_engine"]>;
-const ENGINES: { key: "st" | "nfi"; label: string }[] = [
-  { key: "st", label: "Supertrend 4s" },
-  { key: "nfi", label: "NFI v12" },
+type SwitchKey = "harman" | "st" | "nfi";
+const ENGINES: { key: SwitchKey; token: string; label: string }[] = [
+  { key: "harman", token: "HARMAN", label: "◆ HARMAN" },
+  { key: "st", token: "SUPERTREND_4H", label: "Supertrend 4s" },
+  { key: "nfi", token: "NFI_V12", label: "NFI v12" },
 ];
 
-/** Both engines can run together; at least one stays on. */
-function toggleEngine(cur: EngineId, key: "st" | "nfi"): EngineId {
-  let st = cur === "BOTH" || cur === "SUPERTREND_4H";
-  let nfi = cur === "BOTH" || cur === "NFI_V12";
-  if (key === "st") st = !st;
-  else nfi = !nfi;
-  if (st && nfi) return "BOTH";
-  if (st) return "SUPERTREND_4H";
-  if (nfi) return "NFI_V12";
-  return cur;
+/** Engines in the setting ("HARMAN+NFI_V12", "BOTH" = Supertrend + NFI). */
+function engineSet(cur: string | undefined): Set<string> {
+  const raw = (cur ?? "HARMAN").toUpperCase();
+  if (raw === "BOTH") return new Set(["SUPERTREND_4H", "NFI_V12"]);
+  const s = new Set(raw.split("+").filter((t) => ENGINES.some((e) => e.token === t)));
+  return s.size ? s : new Set(["HARMAN"]);
+}
+
+/** Any combination can run together; at least one stays on. */
+function toggleEngine(cur: string | undefined, key: SwitchKey): string {
+  const s = engineSet(cur);
+  const tok = ENGINES.find((e) => e.key === key)!.token;
+  if (s.has(tok)) {
+    if (s.size === 1) return Array.from(s).join("+");
+    s.delete(tok);
+  } else s.add(tok);
+  return ENGINES.filter((e) => s.has(e.token)).map((e) => e.token).join("+");
 }
 const SCOPES: { id: TestWorkspaceConfig["autonomous_scope"]; label: string }[] = [
   { id: "ALL_LIVE", label: "Tüm pariteler" },
@@ -88,8 +96,9 @@ function tradeReasonTr(t: TestWorkspaceTrade): string {
   return bits.length ? bits.join(" · ") : "Motor sinyali";
 }
 
-type EngineKey = "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
+type EngineKey = "HARMAN" | "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
 const ENGINE_LABEL: Record<EngineKey, string> = {
+  HARMAN: "◆ HARMAN",
   SUPERTREND_4H: "Supertrend 4s",
   NFI_V12: "NFI v12",
   MANUAL: "Elle açılan",
@@ -98,6 +107,7 @@ const ENGINE_LABEL: Record<EngineKey, string> = {
 /** Which strategy opened a trade (Supertrend trades carry their engine id in the entry context). */
 function tradeEngine(t: TestWorkspaceTrade): EngineKey {
   const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  if (c.engine === "HARMAN") return "HARMAN";
   if (c.engine === "SUPERTREND_4H") return "SUPERTREND_4H";
   if (t.strategy_source === "MANUAL") return "MANUAL";
   return "NFI_V12";
@@ -211,7 +221,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const closed = useMemo(() => state?.closed_trades ?? [], [state]);
   const byEngine = useMemo(() => {
     const out: { key: EngineKey; n: number; wins: number; net: number }[] = [];
-    for (const key of ["SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
+    for (const key of ["HARMAN", "SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
       const ts = closed.filter((t) => tradeEngine(t) === key);
       if (key === "MANUAL" && ts.length === 0) continue;
       const pnls = ts.map((t) => Number(t.realized_pnl ?? 0));
@@ -264,9 +274,11 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
 
   const { config: cfg, summary: sm } = state;
   const running = cfg.autonomous_enabled;
-  const engine: EngineId = cfg.autonomous_engine ?? "BOTH";
-  const stOn = engine === "BOTH" || engine === "SUPERTREND_4H";
-  const nfiOn = engine === "BOTH" || engine === "NFI_V12";
+  const engine = cfg.autonomous_engine;
+  const engSet = engineSet(engine);
+  const harmanOn = engSet.has("HARMAN");
+  const stOn = engSet.has("SUPERTREND_4H");
+  const nfiOn = engSet.has("NFI_V12");
   const net = sm.equity_usd - sm.starting_balance_usd;
   const tel = state.ai_training_telemetry;
   const daily = state.daily_report;
@@ -303,17 +315,17 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
           </span>
           <span className="text-muted">Stratejiler:</span>
           {ENGINES.map((e) => {
-            const on = e.key === "st" ? stOn : nfiOn;
+            const on = engSet.has(e.token);
             return (
               <button
                 key={e.key}
                 type="button"
                 data-testid={`engine-${e.key}`}
                 aria-pressed={on}
-                disabled={busy || (on && !(stOn && nfiOn))}
+                disabled={busy || (on && engSet.size === 1)}
                 onClick={() => void patch({ autonomous_engine: toggleEngine(engine, e.key) })}
                 className={`rounded-lg px-2.5 py-1 ${on ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
-                title={on && !(stOn && nfiOn) ? "En az bir strateji açık kalmalı" : undefined}
+                title={on && engSet.size === 1 ? "En az bir strateji açık kalmalı" : undefined}
               >
                 {on ? "✓ " : ""}
                 {e.label}
@@ -349,6 +361,14 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
             </button>
           ))}
         </div>
+        {harmanOn && (
+          <p data-testid="harman-note" className="mt-2 text-[11px] leading-relaxed text-muted">
+            ◆ HARMAN: 14 motor + Supertrend tek sistem. Kripto paritelerde saatte bir oylar okunur; son 48 saatteki ağırlıklı oy
+            1,5 eşiğini geçince ve parite boştaysa işlem açılır. İşlem, tetikleyen motorun kendi planıyla yönetilir
+            (kısmi kâr, girişe stop, iz süren stop, süre sınırı). 2024–2026 testinde her yıl %69–71 isabet, PF 1,27–1,44,
+            günde ~1,6 işlem (9 kripto parite, paritede tek pozisyon).
+          </p>
+        )}
         {stOn && (
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
             Supertrend 4s: kripto pariteler, 4 saatlik mum kapanışında karar verir. Trend dönüşünde AL/SAT açar; stop 2×ATR, +0.5R&apos;de
@@ -362,7 +382,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
       {/* Per-strategy results: which engine is earning and which is losing */}
       <section data-testid="per-engine-results" className="rounded-2xl border border-hairline bg-panel p-4">
         <h2 className="mb-2 text-sm font-semibold text-ink">Strateji bazında sonuç</h2>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
           {byEngine.map((e) => (
             <div key={e.key} className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
               <div className="text-xs font-semibold text-ink">{ENGINE_LABEL[e.key]}</div>

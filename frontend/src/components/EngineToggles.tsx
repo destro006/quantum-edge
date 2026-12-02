@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
 
 function pct(v: number | null | undefined): string {
@@ -21,12 +22,44 @@ function blendTitle(layer: SignalEngineLayer): string {
 }
 
 export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer; size?: "sm" | "xs" }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = btnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(340, window.innerWidth - 16);
+      setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
+    };
+    place();
+    const onDown = (ev: MouseEvent) => {
+      const t = ev.target as Node;
+      if (!panelRef.current?.contains(t) && !btnRef.current?.contains(t)) setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && setOpen(false);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   if (layer.engines.length === 0) return null;
   const h = size === "xs" ? "h-6 px-2 text-[10.5px]" : "px-2 py-0.5 text-[10px] sm:text-[11px]";
   const anyOn = layer.engines.some((e) => layer.isOn(e.id));
   // Engines the research did not pass for this asset (e.g. most of them on gold) only add noise: hide them
   const hidden = layer.engines.filter((e) => layer.packs[e.id] && !layer.packs[e.id].supported);
   const visible = layer.engines.filter((e) => !hidden.includes(e));
+  const onCount = visible.filter((e) => layer.isOn(e.id)).length;
   const all = Object.values(layer.packs).flatMap((p) => (p.supported ? p.signals : []));
   const done = all.filter((s) => s.outcome !== "OPEN");
   const conf = done.filter((s) => (s.confirmed_by?.length ?? 0) > 0);
@@ -61,12 +94,50 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
           ✓ Yalnız teyitli{layer.confirmedOnly && conf.length > 0 ? ` · ${pct(rate(conf))}` : ""}
         </button>
       )}
+      <button
+        ref={btnRef}
+        type="button"
+        data-testid="engines-panel-btn"
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen(!open)}
+        title="Tek tek motorlar (HARMAN'ı oluşturanlar): aç / kapat"
+        className={`${h} rounded-lg border font-bold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1 ${
+          onCount > 0 ? "border-sky-400/50 bg-sky-500/10 text-sky-200" : "border-hairline bg-canvas text-muted hover:text-ink"
+        }`}
+      >
+        Motorlar {onCount}/{visible.length} {open ? "▴" : "▾"}
+      </button>
+      {open && pos && (
+        <div
+          ref={panelRef}
+          data-testid="engines-panel"
+          role="dialog"
+          aria-label="Sinyal motorları"
+          className="fixed z-[60] rounded-xl border border-hairline bg-panel p-3 shadow-2xl"
+          style={{ top: pos.top, left: pos.left, width: Math.min(340, typeof window === "undefined" ? 340 : window.innerWidth - 16) }}
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-ink">Tek tek motorlar</span>
+            <span className="flex gap-1">
+              <button type="button" data-testid="engines-all-on" className="rounded-md bg-elevated px-2 py-0.5 text-[10.5px] text-muted hover:text-ink" onClick={() => visible.forEach((e) => !layer.isOn(e.id) && layer.toggle(e.id))}>
+                Hepsini aç
+              </button>
+              <button type="button" data-testid="engines-all-off" className="rounded-md bg-elevated px-2 py-0.5 text-[10.5px] text-muted hover:text-ink" onClick={() => visible.forEach((e) => layer.isOn(e.id) && layer.toggle(e.id))}>
+                Hepsini kapat
+              </button>
+            </span>
+          </div>
+          <p className="mb-2 text-[10.5px] leading-snug text-muted">
+            HARMAN bu motorların ağırlıklı oyu. Burada açtıkların grafikte kendi rozetleriyle ayrıca görünür; HARMAN bundan etkilenmez.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
       {hidden.length > 0 && (
         <span
           className="text-[10px] text-muted whitespace-nowrap shrink-0"
           title={`Bu varlıkta testi geçmemiş motorlar gizlendi: ${hidden.map((e) => `${e.label} ${e.timeframe}`).join(", ")}`}
         >
-          +{hidden.length} motor bu varlıkta yok
+          +{hidden.length} motor bu varlıkta testi geçmedi, gizli
         </span>
       )}
       {visible.map((e) => {
@@ -100,6 +171,9 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
           </button>
         );
       })}
+          </div>
+        </div>
+      )}
     </>
   );
 }

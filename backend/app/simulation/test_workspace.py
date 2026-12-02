@@ -32,6 +32,33 @@ from app.market.lots import (
 )
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
+from app.quant.engine_lab import EXITS as _ENGINE_EXITS
+
+HARMAN_ID = "HARMAN"
+NFI_ID = "NFI_V12"
+ENGINE_PLAN_PROFILE = "ENGINE_PLAN"
+_ENGINE_TOKENS = (HARMAN_ID, st4h.ENGINE_ID, NFI_ID)
+
+
+def E_DESCRIBE(plan: dict[str, Any]) -> str:  # noqa: N802
+    ex = _ENGINE_EXITS.get(str(plan.get("name") or ""))
+    return ex.describe_tr() if ex else "motor planı"
+
+
+def engine_tokens(value: Any) -> set[str]:
+    """Engines in an `autonomous_engine` setting ("HARMAN+NFI_V12", "BOTH", ...)."""
+    raw = str(value or "").upper()
+    if raw == "BOTH":
+        return {st4h.ENGINE_ID, NFI_ID}
+    toks = {t.strip() for t in raw.split("+") if t.strip() in _ENGINE_TOKENS}
+    return toks or {HARMAN_ID}
+
+
+def normalize_engine_setting(value: Any) -> str:
+    toks = engine_tokens(value)
+    if toks == {st4h.ENGINE_ID, NFI_ID}:
+        return "BOTH"
+    return "+".join(t for t in _ENGINE_TOKENS if t in toks)
 from app.simulation.test_reporting import build_test_daily_report, istanbul_day_bounds
 
 
@@ -86,9 +113,9 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        # Entry engines of the autonomous trader: SUPERTREND_4H (default: the only engine profitable in every
-        # year tested), BOTH (with the NFI v12 path side by side) or NFI_V12 only.
-        "autonomous_engine": st4h.ENGINE_ID,
+        # Entry engines of the autonomous trader, "+"-joined: HARMAN (default: the weighted vote of every validated
+        # engine, tools/blend_study.py), SUPERTREND_4H, NFI_V12. "BOTH" = SUPERTREND_4H + NFI_V12 (older setting).
+        "autonomous_engine": HARMAN_ID,
         "autonomous_scope": "ALL_LIVE",
         "buy_sell_ai_mode": True,
         "max_open_test_positions": 4,
@@ -107,6 +134,8 @@ class TestSimulationWorkspaceService:
         self._trader_activity_log: list[dict[str, Any]] = []
         # Supertrend 4h: last closed bar checked per pair, retry time when history lagged, per-bar scan tally
         self._st_checked_bar: dict[str, int] = {}
+        self._harman_checked_hour: dict[str, int] = {}
+        self._harman_taken: set[tuple[str, int]] = set()
         self._st_retry_at: dict[str, float] = {}
         self._st_bar_tally: dict[int, dict[str, int]] = {}
         self._lock = asyncio.Lock()
@@ -155,8 +184,7 @@ class TestSimulationWorkspaceService:
         base["autonomous_stake_usd"] = round(_clamp_float(base.get("autonomous_stake_usd"), 1.0, 100_000.0, 20.0), 2)
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
-        eng = str(base.get("autonomous_engine") or st4h.ENGINE_ID).upper()
-        base["autonomous_engine"] = eng if eng in ("BOTH", st4h.ENGINE_ID, "NFI_V12") else st4h.ENGINE_ID
+        base["autonomous_engine"] = normalize_engine_setting(base.get("autonomous_engine"))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
@@ -1244,6 +1272,10 @@ class TestSimulationWorkspaceService:
             await self._finalize_closed_test_trade(pos, now_ts=now_ts)
             return True
 
+        # HARMAN positions follow the exit plan of the engine that triggered them (same numbers as the backtest)
+        if str(ctx.get("exit_profile") or "") == ENGINE_PLAN_PROFILE:
+            return await self._advance_engine_plan_position(pos, px, now_ts, spec, d, entry, qty, qty0, one_r, best_px, atr_val)
+
         # Supertrend 4h positions follow their own backtested plan (app/quant/supertrend_4h.py), not v9 physics
         if str(ctx.get("exit_profile") or "") == st4h.EXIT_PROFILE:
             return await self._advance_supertrend_position(pos, px, now_ts, spec, d, entry, qty, qty0, one_r, best_px, atr_val)
@@ -1442,6 +1474,222 @@ class TestSimulationWorkspaceService:
                 )
         return used_margin
 
+    async def _harman_entries(
+        self,
+        cfg: dict[str, Any],
+        candidate_syms: list[str],
+        open_symbols: set[str],
+        ai_open: list[dict[str, Any]],
+        max_open: int,
+        used_margin: float,
+        budget_cap: float,
+        stake_usd: float,
+        now_ts: float,
+    ) -> float:
+        """HARMAN entries (returns the margin in use afterwards): each crypto pair is looked at once per hour; a
+        blend signal whose bar closed within the last hour opens a trade with the triggering engine's own plan.
+        At most 3 pairs are evaluated per pass (each evaluation runs every engine on the pair)."""
+        from app.market.signal_ledger import get_all_engine_signals
+        from app.quant import signal_engines as se
+
+        cfg_blend = se.blend_config()
+        if not cfg_blend:
+            return used_margin
+        hour = (int(now_ts) // 3600) * 3600
+        names = {e["id"]: f"{e.get('label', e['id'])} {e['timeframe']}" for e in se.engines(include_blend_only=True)}
+        names["ST4H"] = "Supertrend 4s"
+        budget = 3
+        for sym in candidate_syms:
+            if len(ai_open) >= max_open or budget <= 0:
+                break
+            spec = get_instrument(sym)
+            if spec.asset_class != "CRYPTO" or sym in open_symbols or self._harman_checked_hour.get(sym) == hour:
+                continue
+            if not is_symbol_market_open(sym):
+                continue
+            budget -= 1
+            self._harman_checked_hour[sym] = hour
+            try:
+                pack = await get_all_engine_signals(symbol=sym)
+            except Exception as exc:
+                logger.warning("HARMAN signals failed for %s: %s", sym, exc)
+                self._harman_checked_hour.pop(sym, None)
+                continue
+            sigs = (pack.get("blend") or {}).get("signals") or []
+            if not sigs:
+                continue
+            sig = sigs[-1]
+            known = int(sig["entry_ts"])
+            if not (now_ts - st4h.MAX_ENTRY_DELAY_SEC <= known <= now_ts) or (sym, known) in self._harman_taken:
+                continue
+            eng = se.get_engine(str(sig["engine"]))
+            if eng is None:
+                continue
+            d = str(sig["direction"])
+            risk = self._news_risk_for(sym, d, now_ts)
+            if risk["block"]:
+                self._harman_taken.add((sym, known))
+                self._append_trader_log(
+                    sym, "SKIP", f"🛡️ {sym} HARMAN {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — " + " · ".join(risk["reasons_tr"])
+                )
+                continue
+            try:
+                tk = await market_feed.get_latest_tick(sym)
+            except Exception:
+                continue
+            if not tk or tk.status != "LIVE" or tk.price <= 0:
+                continue
+            plan = se.exit_plan(eng)
+            sgn = 1 if d == "BUY" else -1
+            ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
+            sl_dist = abs(float(sig["entry_price"]) - float(sig["stop_loss"]))
+            if not sl_dist > 0:
+                continue
+            first_r = plan["tp_r"] if plan["tp_r"] is not None else (plan["tp1_r"] or 1.0)
+            final_r = plan["tp_r"] if (plan["tp_r"] is not None and not plan["ma_exit"]) else (plan["cap_r"] or 10.0)
+            eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+            yes = [names.get(v["engine"], v["engine"]) for v in sig.get("voters", []) if v.get("same_side")]
+            reason = f"HARMAN oyu {float(sig['score']):.2f}: tetikleyen {names.get(eng['id'], eng['id'])}" + (f", destek {', '.join(yes)}" if yes else "")
+            tr = await self.place_order(
+                symbol=sym,
+                direction=d,
+                timeframe=plan["timeframe"],
+                stop_loss=round(ref - sgn * sl_dist, spec.decimals),
+                tp1=round(ref + sgn * first_r * sl_dist, spec.decimals),
+                tp2=round(ref + sgn * final_r * sl_dist, spec.decimals),
+                budget_usd=eff_stake,
+                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
+                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                strategy_source="AI_TRADER",
+                entry_context_override={
+                    "engine": HARMAN_ID,
+                    "trigger_engine": eng["id"],
+                    "exit_profile": ENGINE_PLAN_PROFILE,
+                    "exit_plan": plan,
+                    "timeframe": plan["timeframe"],
+                    "atr_val": float(sig.get("atr") or sl_dist / 2.0),
+                    "signal_known_ts": known,
+                    "blend_score": float(sig["score"]),
+                    "blend_voters": sig.get("voters", []),
+                    "reason_tr": reason,
+                    "rr_ratio": first_r,
+                    **risk["record"],
+                },
+            )
+            self._harman_taken.add((sym, known))
+            self._append_trader_log(sym, "OPEN", f"◆ {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {reason} · plan: {E_DESCRIBE(plan)}")
+            ai_open.append(tr)
+            open_symbols.add(sym)
+            used_margin += float(tr.get("margin_used") or eff_stake)
+        return used_margin
+
+    async def _advance_engine_plan_position(
+        self,
+        pos: dict[str, Any],
+        px: float,
+        now_ts: float,
+        spec: Any,
+        d: str,
+        entry: float,
+        qty: float,
+        qty0: float,
+        one_r: float,
+        best_px: float,
+        atr_val: float,
+    ) -> bool:
+        """The triggering engine's exit plan (app/quant/engine_lab.EXITS): an optional partial at +tp1_r with the
+        stop moved to entry + lock_r, an ATR trail, an exit at the 5-SMA (MA5 plans, checked on each closed bar of
+        the engine's timeframe) and a time stop. Stop-loss and the final target (tp2) are handled before this."""
+        ctx = pos.get("entry_context") if isinstance(pos.get("entry_context"), dict) else {}
+        plan = ctx.get("exit_plan") if isinstance(ctx.get("exit_plan"), dict) else {}
+        sym = str(pos["symbol"])
+        notional = float(pos.get("notional_size") or 0.0)
+        margin = max(0.05, float(pos.get("margin_used") or 0.05))
+        lev = max(1.0, float(pos.get("leverage") or 1.0))
+        cur_sl = float(pos["stop_loss"])
+        mfe = float(pos.get("mfe_r") or 0.0)
+        transitioned = False
+
+        tp1_r, part = plan.get("tp1_r"), float(plan.get("part") or 0.0)
+        if tp1_r is not None and part > 0 and not pos.get("tp1_hit") and mfe >= float(tp1_r):
+            close_qty = round(qty0 * part, 6)
+            rem_qty = max(1e-6, round(qty - close_qty, 6))
+            part_gross = personal_service._compute_pnl(sym, d, close_qty, entry, px)
+            part_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), part, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + part_fee, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + part_gross - part_fee, 2)
+            pos["quantity"] = rem_qty
+            pos["lot_size"] = rem_qty
+            pos["tp1_hit"] = True
+            pos["breakeven_armed"] = True
+            lock = round(entry + (1 if d == "BUY" else -1) * float(plan.get("lock_r") or 0.0) * one_r, spec.decimals)
+            pos["stop_loss"] = max(cur_sl, lock) if d == "BUY" else min(cur_sl, lock)
+            cur_sl = float(pos["stop_loss"])
+            qty = rem_qty
+            transitioned = True
+            self._append_trader_log(sym, "MANAGE", f"✅ {sym} +{float(tp1_r):.1f}R: %{part * 100:.0f} kâra alındı, stop {cur_sl}")
+
+        trail = plan.get("trail_atr")
+        if trail and (pos.get("tp1_hit") or mfe >= float(plan.get("trail_from_r") or 1.0)):
+            dist = float(trail) * atr_val
+            if d == "BUY":
+                cand = round(best_px - dist, spec.decimals)
+                if cand > cur_sl + spec.pip_size and cand < px - spec.pip_size:
+                    pos["stop_loss"] = cand
+                    transitioned = True
+            else:
+                cand = round(best_px + dist, spec.decimals)
+                if cand < cur_sl - spec.pip_size and cand > px + spec.pip_size:
+                    pos["stop_loss"] = cand
+                    transitioned = True
+
+        reason = None
+        if float(pos.get("hold_seconds") or 0.0) >= float(plan.get("max_hold_sec") or 30 * 14400):
+            reason = ("TIME_STOP", f"⏱️ {sym} süre doldu")
+        elif plan.get("ma_exit"):
+            reason = await self._ma5_exit_reason(pos, ctx, plan, sym, d, now_ts)
+        if reason:
+            rem_frac = min(1.0, qty / max(qty0, 1e-9))
+            gross = personal_service._compute_pnl(sym, d, qty, entry, px)
+            fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), rem_frac, qty=qty0)
+            pos["fee_usd"] = round(float(pos.get("fee_usd") or 0.0) + fee, 2)
+            pos["realized_pnl"] = round(float(pos.get("realized_pnl") or 0.0) + gross - fee, 2)
+            pos["unrealized_pnl"] = 0.0
+            pos["exit_price"] = px
+            pos["roe_pct"] = round((float(pos["realized_pnl"]) / margin) * 100.0, 2)
+            pos["status"] = "CLOSED"
+            pos["close_reason"] = reason[0]
+            pos["closed_at"] = _now_iso()
+            self._append_trader_log(sym, "EXIT", f"{reason[1]}, pozisyon {px} ile kapandı ({float(pos['realized_pnl']):+.2f}$)")
+            await self._finalize_closed_test_trade(pos, now_ts=now_ts)
+            return True
+        return transitioned
+
+    async def _ma5_exit_reason(self, pos: dict[str, Any], ctx: dict[str, Any], plan: dict[str, Any], sym: str, d: str, now_ts: float):  # noqa: ANN201
+        """MA5 plans: on each newly closed bar of the engine's timeframe, exit once the close is back across the 5-SMA."""
+        from app.market.history import load_deep_chart_history
+        from app.quant import signal_engines as se
+
+        tf = str(plan.get("timeframe") or "1d")
+        sec = int(se.E.TF_SEC.get(tf, 86400))
+        last_closed = (int(now_ts) // sec) * sec - sec
+        if int(ctx.get("ma_checked_bar") or 0) >= last_closed or last_closed < int(ctx.get("signal_known_ts") or 0):
+            return None
+        loader_tf, range_key = se.HISTORY.get(tf, ("1d", "6A"))
+        try:
+            hist = await load_deep_chart_history(sym, timeframe=loader_tf, range_key=range_key, include_warmup_bars=10)
+        except Exception:
+            return None
+        bars = se.prepare_bars(hist.get("_all_with_warmup") or hist.get("candles") or [], tf, now_ts)
+        if len(bars) < 5 or int(bars[-1]["time"]) < last_closed:
+            return None  # the history has not caught up with the bar that just closed
+        ctx["ma_checked_bar"] = last_closed
+        closes = [float(b["close"]) for b in bars[-5:]]
+        sma5 = sum(closes) / 5.0
+        if (d == "BUY" and closes[-1] > sma5) or (d == "SELL" and closes[-1] < sma5):
+            return ("MA5_EXIT", f"〰️ {sym} kapanış 5 SMA'ya döndü")
+        return None
+
     @staticmethod
     def _news_risk_for(sym: str, direction: str, now_ts: float) -> dict[str, Any]:
         """News risk filter for a Supertrend entry; never blocks when the news services are unavailable."""
@@ -1609,7 +1857,7 @@ class TestSimulationWorkspaceService:
             if float(pos.get("hold_seconds") or 0.0) < 120.0:
                 continue
             pctx = pos.get("entry_context") if isinstance(pos.get("entry_context"), dict) else {}
-            if str(pctx.get("exit_profile") or "") == st4h.EXIT_PROFILE:
+            if str(pctx.get("exit_profile") or "") in (st4h.EXIT_PROFILE, ENGINE_PLAN_PROFILE):
                 continue
             opp_sig = auto_stream.active_signals.get((sym, "SCALP")) or auto_stream.active_signals.get((sym, "INTRADAY"))
             if (
@@ -1663,14 +1911,19 @@ class TestSimulationWorkspaceService:
 
         tf_cur = str(cfg.get("default_timeframe") or "5m")
 
-        engine = str(cfg.get("autonomous_engine") or "BOTH")
-        if engine in ("BOTH", st4h.ENGINE_ID):
+        tokens = engine_tokens(cfg.get("autonomous_engine"))
+        if HARMAN_ID in tokens:
+            # Mutates open_symbols / ai_open, so later passes skip pairs HARMAN just opened
+            used_margin = await self._harman_entries(
+                cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
+            )
+        if st4h.ENGINE_ID in tokens:
             # Mutates open_symbols / ai_open, so the NFI pass below skips pairs Supertrend just opened
             used_margin = await self._supertrend_entries(
                 cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
             )
-            if engine == st4h.ENGINE_ID:
-                return
+        if NFI_ID not in tokens:
+            return
 
         # Rolling Pair Circuit-Breaker (`3 consecutive losses` or `5-trade PF < 0.85` -> 24h chop cooldown)
         try:

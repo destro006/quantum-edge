@@ -21,7 +21,8 @@ export interface TestWorkspaceConfig {
   autonomous_stake_usd?: number;
   autonomous_strategy: "PRO" | "PERSONAL";
   /** Entry engines: BOTH (default), SUPERTREND_4H only (backtested on 2024-2026) or NFI_V12 only */
-  autonomous_engine?: "BOTH" | "SUPERTREND_4H" | "NFI_V12";
+  /** "+"-joined engines: HARMAN, SUPERTREND_4H, NFI_V12 ("BOTH" = SUPERTREND_4H + NFI_V12) */
+  autonomous_engine?: string;
   autonomous_scope: "ALL_LIVE" | "ACTIVE_PAIR" | "FOCUS_PAIRS";
   buy_sell_ai_mode: boolean;
   max_open_test_positions: number;

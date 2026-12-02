@@ -187,6 +187,7 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
             "stop_loss": round(entry - d * risk, 8),
             "target": round(entry + d * target_r * risk, 8) if target_r is not None else None,
             "exit_ts": tr["t_exit"] + tf_sec if tr["resolved"] else None,
+            "atr": round(risk / sl_atr, 8),
             "outcome": "OPEN" if not tr["resolved"] else ("WIN" if tr["net_r"] > 0 else "LOSS"),
             "net_r": round(float(tr["net_r"]), 3) if tr["resolved"] else None,
             "reason_tr": reasons[0] if d == 1 else reasons[1],
@@ -283,3 +284,14 @@ def blend_from_packs(packs: Sequence[dict[str, Any]], cfg: dict[str, Any]) -> li
     for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"])):
         out.append({**c["signal"], "engine": c["eng"], "score": c["score"], "voters": c["voters"]})
     return out
+
+
+def exit_plan(engine: dict[str, Any]) -> dict[str, Any]:
+    """The engine's exit plan in the form the test trader manages (same numbers as the backtest)."""
+    ex = E.EXITS[engine["exit"]]
+    tf = engine["timeframe"]
+    return {
+        "name": ex.name, "tp_r": ex.tp_r, "ma_exit": ex.ma_exit, "tp1_r": ex.tp1_r, "part": ex.part, "lock_r": ex.lock_r,
+        "trail_atr": ex.trail_atr, "trail_from_r": ex.trail_from_r, "cap_r": ex.cap_r,
+        "timeframe": tf, "max_hold_sec": E.MAX_HOLD[tf] * E.TF_SEC[tf],
+    }

@@ -945,7 +945,9 @@ class AIAutopilotController:
                 from app.simulation.test_workspace import test_workspace_service
 
                 t_cfg = await test_workspace_service.get_config()
-                if str(t_cfg.get("autonomous_engine") or "") == "SUPERTREND_4H":
+                from app.simulation.test_workspace import NFI_ID, engine_tokens
+
+                if NFI_ID not in engine_tokens(t_cfg.get("autonomous_engine")):
                     return {"executed": 0, "status": "NFI_ENGINE_OFF"}
             except Exception:
                 pass
