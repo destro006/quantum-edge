@@ -617,6 +617,35 @@ async def list_signal_engines() -> dict[str, Any]:
 @router.get("/engine")
 async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Query(...)) -> dict[str, Any]:
     """One extra engine's historical signals on `symbol`, each finished trade with its result in R after costs."""
+    return await _engine_pack(symbol, engine)
+
+
+@router.get("/engines/all")
+async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, Any]:
+    """Every registry engine on `symbol` in one call, each signal marked with the other engines (Supertrend 4h
+    included) that pointed the same way in the window before it (tools/confluence_study.py)."""
+    from app.quant import signal_engines as se
+
+    spec = get_instrument(symbol)
+    packs = list(await asyncio.gather(*(_engine_pack(spec.symbol, e["id"]) for e in se.engines())))
+    peers = [(p["engine"], p.get("signals") or []) for p in packs if p.get("supported")]
+    if spec.asset_class == "CRYPTO":
+        try:
+            st = await get_supertrend_signals(symbol=spec.symbol, range_key="3A")
+            peers.append(("ST4H", st.get("signals") or []))
+        except Exception as exc:  # the consensus works without it
+            logger.info("Supertrend peers unavailable for %s: %s", spec.symbol, exc)
+    window_h = se.consensus_window_h()
+    if window_h:
+        se.mark_confirmations(peers, window_h)
+    else:
+        for _, sigs in peers:
+            for sg in sigs:
+                sg["confirmed_by"] = []
+    return {"symbol": spec.symbol, "consensus_window_h": window_h, "engines": packs}
+
+
+async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:
     import time as _time
 
     from app.quant import signal_engines as se

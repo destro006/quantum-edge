@@ -339,8 +339,25 @@ def simulate(
     return trades
 
 
-def family_signal(x: dict[str, np.ndarray], family: str, sides: tuple[int, ...]) -> tuple[np.ndarray, float]:
-    sig, sl_atr = FAMILIES[family][1](x)
+def family_name(family: str) -> str:
+    if family in FAMILIES:
+        return FAMILIES[family][0]
+    from app.quant.engine_projects import PROJECTS
+
+    return PROJECTS[family][0]
+
+
+def family_signal(
+    x: dict[str, np.ndarray], family: str, sides: tuple[int, ...], params: Optional[dict[str, Any]] = None
+) -> tuple[np.ndarray, float]:
+    """Signals of a textbook family (FAMILIES) or of a parameterised project (engine_projects.PROJECTS)."""
+    if family in FAMILIES:
+        sig, sl_atr = FAMILIES[family][1](x)
+    else:
+        from app.quant.engine_projects import PROJECTS
+
+        _, fn, _, default = PROJECTS[family]
+        sig, sl_atr = fn(x, {**default, **(params or {})})
     sig = np.where(np.isin(sig, sides), sig, 0)
     sig[:WARMUP] = 0
     return sig, sl_atr

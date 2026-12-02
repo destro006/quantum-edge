@@ -494,6 +494,10 @@ export const chartDeepApi = {
   getSignalEngines: () => reqJson<SignalEnginesResponse>("/api/signals/engines"),
 
   /** One extra engine's historical signals with each finished trade's result (display only) */
+  /** Every engine on `symbol` in one call; each signal lists the other engines that confirmed it */
+  getAllEngineSignals: (symbol: string) =>
+    reqJson<AllEngineSignalsResponse>(`/api/signals/engines/all?symbol=${encodeURIComponent(symbol)}`),
+
   getEngineSignals: (symbol: string, engine: string) =>
     reqJson<EngineSignalsResponse>(`/api/signals/engine?symbol=${encodeURIComponent(symbol)}&engine=${encodeURIComponent(engine)}`),
 
@@ -556,6 +560,8 @@ export interface SignalEngineMeta {
   exit: string;
   exit_tr: string;
   gold_ok: boolean;
+  params?: Record<string, string | number>;
+  source?: string;
   evidence: { y2024?: EngineYearStats; y2025?: EngineYearStats; y2026?: EngineYearStats; pairs_profitable?: number };
 }
 
@@ -576,6 +582,14 @@ export interface EngineSignal {
   outcome: "OPEN" | "WIN" | "LOSS";
   net_r: number | null;
   reason_tr: string;
+  /** Other engines (incl. "ST4H") that gave the same direction on this pair in the window before it */
+  confirmed_by?: string[];
+}
+
+export interface AllEngineSignalsResponse {
+  symbol: string;
+  consensus_window_h: number;
+  engines: EngineSignalsResponse[];
 }
 
 export interface EngineSignalsResponse {

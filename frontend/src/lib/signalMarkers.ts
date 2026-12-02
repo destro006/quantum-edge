@@ -69,7 +69,8 @@ export function engineSignalItems(meta: SignalEngineMeta, signals: EngineSignal[
     const r = s.net_r;
     const outcome =
       s.outcome === "OPEN" ? " ⏳" : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
-    return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ENG" as const, label: meta.label, rim: meta.color };
+    const conf = (s.confirmed_by?.length ?? 0) > 0 ? " ✓" : "";
+    return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ENG" as const, label: `${meta.label}${conf}`, rim: meta.color };
   });
 }
 
@@ -90,7 +91,9 @@ export function engineHoverRecords(meta: SignalEngineMeta, signals: EngineSignal
       tp1_price: s.target ?? Number.NaN,
       tp2_price: Number.NaN,
       score: Number.NaN,
-      combo_label_tr: `${meta.name_tr} (${meta.timeframe}): ${s.reason_tr}`,
+      combo_label_tr: `${meta.name_tr} (${meta.timeframe}): ${s.reason_tr}${
+        s.confirmed_by && s.confirmed_by.length > 0 ? ` · ✓ Teyit: ${s.confirmed_by.join(", ")}` : ""
+      }`,
       outcome: !done ? "OPEN" : s.outcome === "WIN" ? "TP_HIT" : "SL_HIT",
       outcome_label_tr: !done ? "⏳ Açık" : `${s.outcome === "WIN" ? "✅ Kazandı" : "❌ Kaybetti"} (${r >= 0 ? "+" : ""}${r.toFixed(2)}R, komisyon sonrası)`,
       realized_r: r,

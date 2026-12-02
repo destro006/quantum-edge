@@ -70,10 +70,44 @@ def test_every_new_family_is_causal() -> None:
         assert np.array_equal(np.asarray(full)[E.WARMUP:450], np.asarray(cut)[E.WARMUP:450]), fam
 
 
+def test_every_project_and_setting_is_causal() -> None:
+    """Every open-source project, at every setting in its grid, gives the same signal on bar i with or without
+    the later bars (no repainting / lookahead)."""
+    import itertools
+
+    from app.quant.engine_projects import PROJECTS
+
+    bars = _walk(11, n=650)
+    x_full, x_cut = E.indicators(bars), E.indicators(bars[:480])
+    for fam, (_, fn, grid, _) in PROJECTS.items():
+        keys = list(grid)
+        for vals in itertools.product(*(grid[k] for k in keys)):
+            p = dict(zip(keys, vals))
+            full = np.asarray(fn(x_full, p)[0])
+            cut = np.asarray(fn(x_cut, p)[0])
+            assert np.array_equal(full[E.WARMUP:480], cut[E.WARMUP:480]), (fam, p)
+
+
+def test_projects_fire_on_a_random_walk() -> None:
+    from app.quant.engine_projects import PROJECTS
+
+    x = E.indicators(_walk(12, n=1500))
+    for fam, (_, fn, _, default) in PROJECTS.items():
+        sig = np.asarray(fn(x, default)[0])
+        assert set(np.unique(sig)) <= {-1, 0, 1}, fam
+        if fam != "ELLIOT":  # a dip strategy: rare on a gentle walk
+            assert np.count_nonzero(sig[E.WARMUP:]) > 0, fam
+
+
 def test_registry_engines_are_valid_and_passed_the_gate() -> None:
     se.registry.cache_clear()
     for e in se.engines():
-        assert e["family"] in E.FAMILIES and e["exit"] in E.EXITS and e["side"] in se.SIDES
+        from app.quant.engine_projects import PROJECTS
+
+        assert (e["family"] in E.FAMILIES or e["family"] in PROJECTS) and e["exit"] in E.EXITS and e["side"] in se.SIDES
+        if e["family"] in PROJECTS:
+            grid = PROJECTS[e["family"]][2]
+            assert set(e["params"]) == set(grid) and all(e["params"][k] in grid[k] for k in grid)
         assert e["timeframe"] in se.HISTORY and e["family"] in se.REASON_TR
         ev = e["evidence"]
         assert ev["y2025"]["win"] >= 60 and ev["y2025"]["pf"] >= 1.15
@@ -158,3 +192,60 @@ async def test_gold_daily_engine_uses_the_paxg_proxy_when_gold_history_is_short(
         r = (await client.get("/api/signals/engine", params={"symbol": "XAUUSD", "engine": "DONCHIAN_1D"})).json()
     assert r["supported"] is True and r["bars"] == 700 and "PAXG" in r["note_tr"]
     assert r["signals"]
+
+
+def test_confirmations_are_causal_and_need_another_engine() -> None:
+    h = 3600
+    a = [{"direction": "SELL", "entry_ts": 100 * h}, {"direction": "BUY", "entry_ts": 300 * h}]
+    b = [{"direction": "SELL", "entry_ts": 150 * h}, {"direction": "SELL", "entry_ts": 400 * h}]
+    c = [{"direction": "SELL", "entry_ts": 160 * h}]
+    se.mark_confirmations([("A", a), ("B", b), ("C", c)], 96)
+    assert a[0]["confirmed_by"] == []  # B and C came later: they cannot confirm A
+    assert b[0]["confirmed_by"] == ["A"]  # A sold 50 h earlier
+    assert c[0]["confirmed_by"] == ["A", "B"]
+    assert a[1]["confirmed_by"] == [] and b[1]["confirmed_by"] == []  # opposite side / outside the window
+
+
+@pytest.mark.asyncio
+async def test_all_engines_endpoint_marks_confirmations(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    e2 = {**ENGINE, "id": "RSI2_PB_1H", "family": "RSI2_PB", "label": "RSI2"}
+    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE, e2], "consensus_window_h": 48})
+    sl._ENGINE_CACHE.clear()
+    bars = _walk(13, n=900)
+
+    async def fake_history(symbol: str, timeframe: str = "1h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        return {"effective_timeframe": timeframe, "candles": bars, "_all_with_warmup": bars}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        r = (await client.get("/api/signals/engines/all", params={"symbol": "BTC/USDT"})).json()
+    assert r["consensus_window_h"] == 48 and [p["engine"] for p in r["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]
+    sigs = [s for p in r["engines"] for s in p["signals"]]
+    assert sigs and all(isinstance(s["confirmed_by"], list) for s in sigs)
+    assert all(own not in s["confirmed_by"] for p in r["engines"] for own in [p["engine"]] for s in p["signals"])
+
+
+@pytest.mark.asyncio
+async def test_no_confirmation_marks_when_the_study_did_not_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE], "consensus_window_h": None})
+    sl._ENGINE_CACHE.clear()
+    bars = _walk(14, n=900)
+
+    async def fake_history(symbol: str, timeframe: str = "1h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        return {"effective_timeframe": timeframe, "candles": bars, "_all_with_warmup": bars}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        r = (await client.get("/api/signals/engines/all", params={"symbol": "BTC/USDT"})).json()
+    assert r["consensus_window_h"] is None
+    assert all(s["confirmed_by"] == [] for p in r["engines"] for s in p["signals"])

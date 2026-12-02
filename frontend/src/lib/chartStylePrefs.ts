@@ -225,3 +225,40 @@ export function useEngineToggles(scope: EngScope = "PRO"): {
   };
   return { isOn, set, raw };
 }
+
+const CONF_KEYS: Record<EngScope, string> = { PRO: "qe:engines:confirmed-only", PERSONAL: "qe:personal:engines:confirmed-only" };
+const confListeners = new Set<() => void>();
+const confCurrent: Partial<Record<EngScope, boolean>> = {};
+
+function confSnapshot(scope: EngScope): boolean {
+  if (confCurrent[scope] === undefined) {
+    try {
+      confCurrent[scope] = (typeof window === "undefined" ? null : window.localStorage.getItem(CONF_KEYS[scope])) === "1";
+    } catch {
+      confCurrent[scope] = false;
+    }
+  }
+  return confCurrent[scope] as boolean;
+}
+
+/** Show only engine signals another engine confirmed (same direction, same pair, in the window before). */
+export function useConfirmedOnly(scope: EngScope = "PRO"): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      confListeners.add(cb);
+      return () => confListeners.delete(cb);
+    },
+    () => confSnapshot(scope),
+    () => false,
+  );
+  const set = (next: boolean) => {
+    confCurrent[scope] = next;
+    try {
+      window.localStorage.setItem(CONF_KEYS[scope], next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    confListeners.forEach((l) => l());
+  };
+  return [v, set];
+}

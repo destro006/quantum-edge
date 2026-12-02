@@ -10,8 +10,27 @@ function pct(v: number | null | undefined): string {
 export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer; size?: "sm" | "xs" }) {
   if (layer.engines.length === 0) return null;
   const h = size === "xs" ? "h-6 px-2 text-[10.5px]" : "px-2 py-0.5 text-[10px] sm:text-[11px]";
+  const anyOn = layer.engines.some((e) => layer.isOn(e.id));
+  const all = Object.values(layer.packs).flatMap((p) => (p.supported ? p.signals : []));
+  const done = all.filter((s) => s.outcome !== "OPEN");
+  const conf = done.filter((s) => (s.confirmed_by?.length ?? 0) > 0);
+  const rate = (xs: typeof done) => (xs.length ? (100 * xs.filter((s) => s.outcome === "WIN").length) / xs.length : null);
   return (
     <>
+      {anyOn && layer.consensusWindowH !== null && (
+        <button
+          type="button"
+          data-testid="engine-confirmed-only-toggle"
+          aria-pressed={layer.confirmedOnly}
+          onClick={() => layer.setConfirmedOnly(!layer.confirmedOnly)}
+          title={`Teyitli sinyal: başka bir motor (Supertrend dahil) aynı paritede aynı yönü son ${layer.consensusWindowH ?? 96} saatte vermiş. 2024–2026 testinde teyitliler her yıl daha isabetli çıktı.\nBu paritede: teyitli ${pct(rate(conf))} (${conf.length}), tümü ${pct(rate(done))} (${done.length})`}
+          className={`${h} rounded-lg border font-bold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1 ${
+            layer.confirmedOnly ? "border-emerald-400/60 bg-emerald-500/10 text-emerald-300" : "border-hairline bg-canvas text-muted hover:text-ink"
+          }`}
+        >
+          ✓ Yalnız teyitli{layer.confirmedOnly && conf.length > 0 ? ` · ${pct(rate(conf))}` : ""}
+        </button>
+      )}
       {layer.engines.map((e) => {
         const on = layer.isOn(e.id);
         const p = layer.packs[e.id];

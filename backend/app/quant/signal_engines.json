@@ -1,17 +1,19 @@
 {
- "generated_at": "2026-12-02T04:57:31.309034+00:00",
- "source": "tools/engine_search.py",
- "rule_tr": "19 aile x 7 çıkış x 3 yön x 6 zaman dilimi = 2.394 varyant. 2025 verisinde seçildi (en az 60 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda da kâr); 2024 ve 2026'da geçti/kaldı kapısı (her yıl isabet ≥ %57, PF ≥ 1,05, 9 paritenin en az 6'sında kâr); ailede en az 2 varyant geçmeli. Maliyet sonrası, Binance spot.",
+ "generated_at": "2026-12-02T08:00:51.264268+00:00",
+ "source": "tools/engine_search.py + tools/project_search.py",
+ "rule_tr": "Klasik aileler (2.394 varyant) ve açık kaynak projeler (19 proje, 215 ayar, ~18.000 varyant) aynı kuralla: 2025'te seçim (en az 60 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda da kâr); 2024 ve 2026 geçti/kaldı kapısı (her yıl isabet ≥ %57, PF ≥ 1,05, 9 paritenin en az 6'sında kâr). Projelerde komşu ayar da geçmeli (plato). Maliyet sonrası, Binance spot.",
+ "consensus_window_h": null,
  "engines": [
   {
    "id": "RSI2_PB_1D",
    "family": "RSI2_PB",
    "name_tr": "RSI2 geri çekilme",
    "label": "RSI2",
-   "color": "#38BDF8",
    "timeframe": "1d",
    "exit": "MA5",
    "side": "SELL",
+   "params": {},
+   "source": "classic",
    "gold_ok": false,
    "evidence": {
     "y2024": {
@@ -34,17 +36,19 @@
     },
     "pairs_profitable": 7,
     "variants_passing": 2
-   }
+   },
+   "color": "#38BDF8"
   },
   {
    "id": "DONCHIAN_1D",
    "family": "DONCHIAN",
    "name_tr": "Donchian 20 kırılım",
    "label": "DC20",
-   "color": "#A78BFA",
    "timeframe": "1d",
    "exit": "HALF_BE",
    "side": "BUY+SELL",
+   "params": {},
+   "source": "classic",
    "gold_ok": true,
    "evidence": {
     "y2024": {
@@ -67,17 +71,19 @@
     },
     "pairs_profitable": 9,
     "variants_passing": 2
-   }
+   },
+   "color": "#A78BFA"
   },
   {
    "id": "TURTLE55_1D",
    "family": "TURTLE55",
    "name_tr": "Turtle 55 kırılım",
    "label": "T55",
-   "color": "#F472B6",
    "timeframe": "1d",
    "exit": "HALF_BE",
    "side": "BUY+SELL",
+   "params": {},
+   "source": "classic",
    "gold_ok": false,
    "evidence": {
     "y2024": {
@@ -100,50 +106,59 @@
     },
     "pairs_profitable": 8,
     "variants_passing": 3
-   }
+   },
+   "color": "#F472B6"
   },
   {
    "id": "ICHIMOKU_4H",
-   "family": "ICHIMOKU",
-   "name_tr": "Ichimoku TK kesişim",
+   "family": "ICHIMOKU_P",
+   "name_tr": "Ichimoku (ayarlı)",
    "label": "ICHI",
-   "color": "#FB923C",
    "timeframe": "4h",
    "exit": "TP0.5",
    "side": "SELL",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 10
+   },
+   "source": "tuned",
    "gold_ok": false,
    "evidence": {
     "y2024": {
-     "n": 158,
-     "win": 74.1,
-     "pf": 1.41,
-     "net_r": 15.9
+     "n": 153,
+     "win": 73.2,
+     "pf": 1.37,
+     "net_r": 14.5
     },
     "y2025": {
-     "n": 192,
-     "win": 76.0,
-     "pf": 1.48,
-     "net_r": 22.4
+     "n": 198,
+     "win": 76.3,
+     "pf": 1.49,
+     "net_r": 23.5
     },
     "y2026": {
      "n": 250,
-     "win": 71.6,
-     "pf": 1.15,
-     "net_r": 11.3
+     "win": 70.4,
+     "pf": 1.09,
+     "net_r": 6.7
     },
     "pairs_profitable": 8,
-    "variants_passing": 3
-   }
+    "neighbours_passing": 1,
+    "neighbours_total": 5
+   },
+   "color": "#FB923C"
   },
   {
    "id": "KELTNER_4H",
    "family": "KELTNER",
    "name_tr": "Keltner kırılım",
    "label": "KC",
-   "color": "#22D3EE",
    "timeframe": "4h",
    "exit": "TP0.5",
    "side": "SELL",
+   "params": {},
+   "source": "classic",
    "gold_ok": false,
    "evidence": {
     "y2024": {
@@ -166,17 +181,19 @@
     },
     "pairs_profitable": 8,
     "variants_passing": 4
-   }
+   },
+   "color": "#22D3EE"
   },
   {
    "id": "SQUEEZE_4H",
    "family": "SQUEEZE",
    "name_tr": "Sıkışma çıkışı",
    "label": "SQZ",
-   "color": "#A3E635",
    "timeframe": "4h",
    "exit": "HALF_BE",
    "side": "SELL",
+   "params": {},
+   "source": "classic",
    "gold_ok": false,
    "evidence": {
     "y2024": {
@@ -199,7 +216,327 @@
     },
     "pairs_profitable": 8,
     "variants_passing": 2
-   }
+   },
+   "color": "#A3E635"
+  },
+  {
+   "id": "WAVETREND_2H",
+   "family": "WAVETREND",
+   "name_tr": "WaveTrend",
+   "label": "WT",
+   "timeframe": "2h",
+   "exit": "TP0.5",
+   "side": "SELL",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 10,
+    "n2": 21
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 101,
+     "win": 72.3,
+     "pf": 1.11,
+     "net_r": 3.1
+    },
+    "y2025": {
+     "n": 135,
+     "win": 76.3,
+     "pf": 1.38,
+     "net_r": 12.9
+    },
+    "y2026": {
+     "n": 91,
+     "win": 79.1,
+     "pf": 1.58,
+     "net_r": 11.6
+    },
+    "pairs_profitable": 8,
+    "neighbours_passing": 1,
+    "neighbours_total": 4
+   },
+   "color": "#818CF8"
+  },
+  {
+   "id": "KELTNER_P_4H",
+   "family": "KELTNER_P",
+   "name_tr": "Keltner (ayarlı)",
+   "label": "KC",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "source": "tuned",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 75,
+     "win": 76.0,
+     "pf": 1.66,
+     "net_r": 12.2
+    },
+    "y2025": {
+     "n": 74,
+     "win": 75.7,
+     "pf": 1.71,
+     "net_r": 13.2
+    },
+    "y2026": {
+     "n": 41,
+     "win": 73.2,
+     "pf": 2.04,
+     "net_r": 11.8
+    },
+    "pairs_profitable": 6,
+    "neighbours_passing": 2,
+    "neighbours_total": 2
+   },
+   "color": "#E2E8F0"
+  },
+  {
+   "id": "UTBOT_4H",
+   "family": "UTBOT",
+   "name_tr": "UT Bot Alerts",
+   "label": "UT",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 3.0
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 132,
+     "win": 66.7,
+     "pf": 1.37,
+     "net_r": 16.3
+    },
+    "y2025": {
+     "n": 98,
+     "win": 75.5,
+     "pf": 1.83,
+     "net_r": 19.6
+    },
+    "y2026": {
+     "n": 103,
+     "win": 59.2,
+     "pf": 1.13,
+     "net_r": 5.6
+    },
+    "pairs_profitable": 6,
+    "neighbours_passing": 1,
+    "neighbours_total": 3
+   },
+   "color": "#FDA4AF"
+  },
+  {
+   "id": "AROON_4H",
+   "family": "AROON",
+   "name_tr": "Aroon",
+   "label": "AR",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 117,
+     "win": 67.5,
+     "pf": 1.32,
+     "net_r": 12.3
+    },
+    "y2025": {
+     "n": 85,
+     "win": 72.9,
+     "pf": 1.87,
+     "net_r": 19.6
+    },
+    "y2026": {
+     "n": 80,
+     "win": 70.0,
+     "pf": 2.16,
+     "net_r": 27.7
+    },
+    "pairs_profitable": 8,
+    "neighbours_passing": 1,
+    "neighbours_total": 2
+   },
+   "color": "#5EEAD4"
+  },
+  {
+   "id": "CHANDELIER_1D",
+   "family": "CHANDELIER",
+   "name_tr": "Chandelier Exit",
+   "label": "CE",
+   "timeframe": "1d",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "flt": "none",
+    "len": 30,
+    "mult": 3.0
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 96,
+     "win": 66.7,
+     "pf": 1.27,
+     "net_r": 7.9
+    },
+    "y2025": {
+     "n": 73,
+     "win": 71.2,
+     "pf": 1.56,
+     "net_r": 10.4
+    },
+    "y2026": {
+     "n": 64,
+     "win": 62.5,
+     "pf": 1.18,
+     "net_r": 4.3
+    },
+    "pairs_profitable": 6,
+    "neighbours_passing": 1,
+    "neighbours_total": 4
+   },
+   "color": "#FCD34D"
+  },
+  {
+   "id": "QQE_4H",
+   "family": "QQE",
+   "name_tr": "QQE",
+   "label": "QQE",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "factor": 4.238,
+    "flt": "ema200",
+    "rsi": 14,
+    "sf": 5
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 494,
+     "win": 65.0,
+     "pf": 1.05,
+     "net_r": 8.9
+    },
+    "y2025": {
+     "n": 517,
+     "win": 67.7,
+     "pf": 1.31,
+     "net_r": 51.8
+    },
+    "y2026": {
+     "n": 507,
+     "win": 68.6,
+     "pf": 1.12,
+     "net_r": 18.4
+    },
+    "pairs_profitable": 7,
+    "neighbours_passing": 2,
+    "neighbours_total": 4
+   },
+   "color": "#C084FC"
+  },
+  {
+   "id": "HALFTREND_4H",
+   "family": "HALFTREND",
+   "name_tr": "HalfTrend",
+   "label": "HT",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "params": {
+    "amp": 2,
+    "flt": "ema200"
+   },
+   "source": "project",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 419,
+     "win": 71.4,
+     "pf": 1.45,
+     "net_r": 53.1
+    },
+    "y2025": {
+     "n": 432,
+     "win": 67.1,
+     "pf": 1.33,
+     "net_r": 47.0
+    },
+    "y2026": {
+     "n": 425,
+     "win": 66.1,
+     "pf": 1.08,
+     "net_r": 11.4
+    },
+    "pairs_profitable": 8,
+    "neighbours_passing": 1,
+    "neighbours_total": 2
+   },
+   "color": "#67E8F9"
+  },
+  {
+   "id": "RANGEF_2H",
+   "family": "RANGEF",
+   "name_tr": "Range Filter",
+   "label": "RF",
+   "timeframe": "2h",
+   "exit": "TP0.8",
+   "side": "SELL",
+   "params": {
+    "flt": "ema200",
+    "mult": 4.0,
+    "per": 150
+   },
+   "source": "project",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 182,
+     "win": 59.3,
+     "pf": 1.1,
+     "net_r": 7.1
+    },
+    "y2025": {
+     "n": 208,
+     "win": 63.9,
+     "pf": 1.32,
+     "net_r": 24.4
+    },
+    "y2026": {
+     "n": 212,
+     "win": 63.7,
+     "pf": 1.3,
+     "net_r": 23.5
+    },
+    "pairs_profitable": 8,
+    "neighbours_passing": 1,
+    "neighbours_total": 3
+   },
+   "color": "#BEF264"
   }
  ]
 }

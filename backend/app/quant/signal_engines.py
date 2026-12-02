@@ -45,6 +45,26 @@ REASON_TR: dict[str, tuple[str, str]] = {
     "HEIKIN": ("Heikin-Ashi yeşile döndü, ADX > 20, 200 EMA üstünde", "Heikin-Ashi kırmızıya döndü, ADX > 20, 200 EMA altında"),
     "DMI": ("+DI, −DI'yi yukarı kesti; ADX > 25", "−DI, +DI'yi yukarı kesti; ADX > 25"),
     "THREE_BAR": ("200 SMA üstünde üst üste 3 daha düşük dip (geri çekilme)", "200 SMA altında üst üste 3 daha yüksek tepe (tepki)"),
+    # Open-source projects (app/quant/engine_projects.py)
+    "UTBOT": ("Fiyat UT Bot ATR iz süren stopunun üstüne çıktı", "Fiyat UT Bot ATR iz süren stopunun altına indi"),
+    "RANGEF": ("Range Filter yukarı döndü: fiyat filtrenin üstünde, filtre yükseliyor", "Range Filter aşağı döndü: fiyat filtrenin altında, filtre düşüyor"),
+    "SSL": ("Fiyat SSL kanalının üstünde kapattı, kanal yukarı döndü", "Fiyat SSL kanalının altında kapattı, kanal aşağı döndü"),
+    "QQE": ("QQE trendi yukarı döndü: yumuşatılmış RSI bandı yukarı kesti", "QQE trendi aşağı döndü: yumuşatılmış RSI bandı aşağı kesti"),
+    "WAVETREND": ("WaveTrend aşırı satım bölgesinde yukarı kesişti", "WaveTrend aşırı alım bölgesinde aşağı kesişti"),
+    "CHANDELIER": ("Fiyat Chandelier kısa stopunu yukarı kırdı", "Fiyat Chandelier uzun stopunu aşağı kırdı"),
+    "HULL": ("Hull hareketli ortalaması yukarı döndü", "Hull hareketli ortalaması aşağı döndü"),
+    "HALFTREND": ("HalfTrend yukarı döndü", "HalfTrend aşağı döndü"),
+    "PSAR": ("Parabolic SAR fiyatın altına geçti", "Parabolic SAR fiyatın üstüne geçti"),
+    "VORTEX": ("Vortex VI+ çizgisi VI− çizgisini yukarı kesti", "Vortex VI− çizgisi VI+ çizgisini yukarı kesti"),
+    "AROON": ("Aroon yukarı çizgisi aşağı çizgiyi kesti (70 üstü)", "Aroon aşağı çizgisi yukarı çizgiyi kesti (70 üstü)"),
+    "CCI": ("Yükselen trendde CCI aşırı satımdan geri döndü", "Düşen trendde CCI aşırı alımdan geri döndü"),
+    "ALLIGATOR": ("Alligator ağzını yukarı açtı (dudak > diş > çene)", "Alligator ağzını aşağı açtı (dudak < diş < çene)"),
+    "ELLIOT": ("Fiyat EMA'nın altında indirimli, Elliott dalga osilatörü onaylıyor", "Fiyat EMA'nın üstünde primli, Elliott dalga osilatörü onaylıyor"),
+    "DONCHIAN_N": ("Kanal zirvesi kırıldı, fiyat 200 EMA üstünde", "Kanal dibi kırıldı, fiyat 200 EMA altında"),
+    "ICHIMOKU_P": ("Tenkan, Kijun'u bulutun üstünde yukarı kesti", "Tenkan, Kijun'u bulutun altında aşağı kesti"),
+    "KELTNER_P": ("Fiyat üst Keltner kanalını kırdı, trend güçlü", "Fiyat alt Keltner kanalını kırdı, trend güçlü"),
+    "SQUEEZE_P": ("Bollinger sıkışması yukarı yönde çözüldü", "Bollinger sıkışması aşağı yönde çözüldü"),
+    "RSI2_P": ("Yükselen trendde RSI(2) dipten döndü", "Düşen trendde RSI(2) tepeden döndü"),
 }
 # The deep-history range that keeps each engine timeframe native (<= 6000 bars) and long enough to show history
 HISTORY: dict[str, tuple[str, str]] = {  # engine tf -> (loader tf, range key)
@@ -147,7 +167,7 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
     if len(bars) < E.WARMUP + 2:
         return []
     x = E.indicators(bars)
-    sig, sl_atr = E.family_signal(x, engine["family"], SIDES[engine["side"]])
+    sig, sl_atr = E.family_signal(x, engine["family"], SIDES[engine["side"]], engine.get("params"))
     ex = E.EXITS[engine["exit"]]
     tf_sec = E.TF_SEC[engine["timeframe"]]
     reasons = REASON_TR.get(engine["family"], ("", ""))
@@ -176,6 +196,7 @@ def public_engine(e: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": e["id"], "name_tr": e["name_tr"], "label": e["label"], "color": e["color"], "family": e["family"],
         "timeframe": e["timeframe"], "side": e["side"], "exit": e["exit"], "exit_tr": ex.describe_tr(),
+        "params": e.get("params") or {}, "source": e.get("source", "classic"),
         "gold_ok": bool(e.get("gold_ok")), "evidence": e.get("evidence", {}),
     }
 
@@ -191,3 +212,22 @@ def stats(signals: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "net_r": round(float(r.sum()), 2),
         "pf": round(float(r[r > 0].sum()) / gl, 2) if gl > 0 else None,
     }
+
+
+def consensus_window_h() -> Optional[int]:
+    """Hours before a signal in which another engine's same-direction signal counts as a confirmation, as chosen
+    by tools/confluence_study.py and stored in the registry. None = the study did not pass: no marks are shown."""
+    v = registry().get("consensus_window_h")
+    return int(v) if v else None
+
+
+def mark_confirmations(peers: Sequence[tuple[str, Sequence[dict[str, Any]]]], window_h: int) -> None:
+    """Add `confirmed_by` (ids of OTHER engines whose same-direction signal on this pair became known in the
+    `window_h` hours up to and including this one) to every signal. Causal: only earlier signals count.
+    A signal is known when its bar closes, i.e. at `entry_ts`."""
+    flat = [(eid, str(s["direction"]), int(s["entry_ts"])) for eid, sigs in peers for s in sigs]
+    w = int(window_h) * 3600
+    for eid, sigs in peers:
+        for s in sigs:
+            t, d = int(s["entry_ts"]), str(s["direction"])
+            s["confirmed_by"] = sorted({oid for oid, od, ot in flat if oid != eid and od == d and t - w <= ot <= t})

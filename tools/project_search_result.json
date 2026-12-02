@@ -1,0 +1,11059 @@
+{
+ "n_variants": 18060,
+ "n_stage1": 916,
+ "n_stage2": 170,
+ "n_plateau": 114,
+ "chosen": [
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 15
+   },
+   "exit": "MA5",
+   "side": "SELL",
+   "dev": {
+    "n": 69,
+    "win": 78.3,
+    "pf": 2.79,
+    "net_r": 9.2
+   },
+   "h1": {
+    "n": 41,
+    "win": 70.7,
+    "pf": 2.15,
+    "net_r": 4.6
+   },
+   "h2": {
+    "n": 28,
+    "win": 89.3,
+    "pf": 5.14,
+    "net_r": 4.5
+   },
+   "y2024": {
+    "n": 52,
+    "win": 61.5,
+    "pf": 1.18,
+    "net_r": 1.8
+   },
+   "y2026": {
+    "n": 158,
+    "win": 69.6,
+    "pf": 1.25,
+    "net_r": 8.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.7,
+    "net_r": -1.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 198,
+    "win": 76.3,
+    "pf": 1.49,
+    "net_r": 23.5
+   },
+   "h1": {
+    "n": 123,
+    "win": 80.5,
+    "pf": 1.92,
+    "net_r": 22.4
+   },
+   "h2": {
+    "n": 75,
+    "win": 69.3,
+    "pf": 1.05,
+    "net_r": 1.2
+   },
+   "y2024": {
+    "n": 153,
+    "win": 73.2,
+    "pf": 1.37,
+    "net_r": 14.5
+   },
+   "y2026": {
+    "n": 250,
+    "win": 70.4,
+    "pf": 1.09,
+    "net_r": 6.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.44,
+    "net_r": -3.2
+   },
+   "gold_other": {
+    "n": 49,
+    "win": 67.3,
+    "pf": 0.7,
+    "net_r": -5.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 10,
+    "n2": 21
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 135,
+    "win": 76.3,
+    "pf": 1.38,
+    "net_r": 12.9
+   },
+   "h1": {
+    "n": 57,
+    "win": 71.9,
+    "pf": 1.13,
+    "net_r": 2.2
+   },
+   "h2": {
+    "n": 78,
+    "win": 79.5,
+    "pf": 1.63,
+    "net_r": 10.7
+   },
+   "y2024": {
+    "n": 101,
+    "win": 72.3,
+    "pf": 1.11,
+    "net_r": 3.1
+   },
+   "y2026": {
+    "n": 91,
+    "win": 79.1,
+    "pf": 1.58,
+    "net_r": 11.6
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 3,
+    "win": 66.7,
+    "pf": 0.38,
+    "net_r": -0.7
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 60.0,
+    "pf": 0.33,
+    "net_r": -4.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 20
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 122,
+    "win": 76.2,
+    "pf": 1.66,
+    "net_r": 17.2
+   },
+   "h1": {
+    "n": 52,
+    "win": 76.9,
+    "pf": 1.83,
+    "net_r": 8.8
+   },
+   "h2": {
+    "n": 70,
+    "win": 75.7,
+    "pf": 1.54,
+    "net_r": 8.5
+   },
+   "y2024": {
+    "n": 139,
+    "win": 70.5,
+    "pf": 1.18,
+    "net_r": 7.5
+   },
+   "y2026": {
+    "n": 94,
+    "win": 67.0,
+    "pf": 1.09,
+    "net_r": 2.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 21,
+    "win": 81.0,
+    "pf": 1.77,
+    "net_r": 3.2
+   },
+   "gold_other": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 1.7,
+    "net_r": 3.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 1,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 74,
+    "win": 75.7,
+    "pf": 1.71,
+    "net_r": 13.2
+   },
+   "h1": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 1.57,
+    "net_r": 4.1
+   },
+   "h2": {
+    "n": 43,
+    "win": 74.4,
+    "pf": 1.81,
+    "net_r": 9.1
+   },
+   "y2024": {
+    "n": 75,
+    "win": 76.0,
+    "pf": 1.66,
+    "net_r": 12.2
+   },
+   "y2026": {
+    "n": 41,
+    "win": 73.2,
+    "pf": 2.04,
+    "net_r": 11.8
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 22,
+    "win": 68.2,
+    "pf": 0.61,
+    "net_r": -2.7
+   },
+   "gold_other": {
+    "n": 9,
+    "win": 88.9,
+    "pf": 2.95,
+    "net_r": 2.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 98,
+    "win": 75.5,
+    "pf": 1.83,
+    "net_r": 19.6
+   },
+   "h1": {
+    "n": 42,
+    "win": 76.2,
+    "pf": 2.53,
+    "net_r": 15.8
+   },
+   "h2": {
+    "n": 56,
+    "win": 75.0,
+    "pf": 1.28,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 132,
+    "win": 66.7,
+    "pf": 1.37,
+    "net_r": 16.3
+   },
+   "y2026": {
+    "n": 103,
+    "win": 59.2,
+    "pf": 1.13,
+    "net_r": 5.6
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 20,
+    "win": 85.0,
+    "pf": 9.29,
+    "net_r": 12.1
+   },
+   "gold_other": {
+    "n": 28,
+    "win": 57.1,
+    "pf": 0.2,
+    "net_r": -9.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "AROON",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 85,
+    "win": 72.9,
+    "pf": 1.87,
+    "net_r": 19.6
+   },
+   "h1": {
+    "n": 52,
+    "win": 75.0,
+    "pf": 2.23,
+    "net_r": 15.3
+   },
+   "h2": {
+    "n": 33,
+    "win": 69.7,
+    "pf": 1.43,
+    "net_r": 4.4
+   },
+   "y2024": {
+    "n": 117,
+    "win": 67.5,
+    "pf": 1.32,
+    "net_r": 12.3
+   },
+   "y2026": {
+    "n": 80,
+    "win": 70.0,
+    "pf": 2.16,
+    "net_r": 27.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 15,
+    "win": 93.3,
+    "pf": 10.97,
+    "net_r": 11.1
+   },
+   "gold_other": {
+    "n": 23,
+    "win": 60.9,
+    "pf": 0.38,
+    "net_r": -6.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 30,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 73,
+    "win": 71.2,
+    "pf": 1.56,
+    "net_r": 10.4
+   },
+   "h1": {
+    "n": 40,
+    "win": 70.0,
+    "pf": 1.15,
+    "net_r": 1.6
+   },
+   "h2": {
+    "n": 33,
+    "win": 72.7,
+    "pf": 2.19,
+    "net_r": 8.8
+   },
+   "y2024": {
+    "n": 96,
+    "win": 66.7,
+    "pf": 1.27,
+    "net_r": 7.9
+   },
+   "y2026": {
+    "n": 64,
+    "win": 62.5,
+    "pf": 1.18,
+    "net_r": 4.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 12,
+    "win": 41.7,
+    "pf": 0.43,
+    "net_r": -3.9
+   },
+   "gold_other": {
+    "n": 19,
+    "win": 52.6,
+    "pf": 0.59,
+    "net_r": -3.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 4.238,
+    "flt": "ema200",
+    "rsi": 14,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 517,
+    "win": 67.7,
+    "pf": 1.31,
+    "net_r": 51.8
+   },
+   "h1": {
+    "n": 226,
+    "win": 66.4,
+    "pf": 1.38,
+    "net_r": 28.2
+   },
+   "h2": {
+    "n": 291,
+    "win": 68.7,
+    "pf": 1.25,
+    "net_r": 23.6
+   },
+   "y2024": {
+    "n": 494,
+    "win": 65.0,
+    "pf": 1.05,
+    "net_r": 8.9
+   },
+   "y2026": {
+    "n": 507,
+    "win": 68.6,
+    "pf": 1.12,
+    "net_r": 18.4
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 52,
+    "win": 75.0,
+    "pf": 1.53,
+    "net_r": 7.9
+   },
+   "gold_other": {
+    "n": 115,
+    "win": 67.0,
+    "pf": 0.84,
+    "net_r": -5.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 2,
+    "flt": "ema200"
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 432,
+    "win": 67.1,
+    "pf": 1.33,
+    "net_r": 47.0
+   },
+   "h1": {
+    "n": 203,
+    "win": 65.5,
+    "pf": 1.51,
+    "net_r": 35.1
+   },
+   "h2": {
+    "n": 229,
+    "win": 68.6,
+    "pf": 1.16,
+    "net_r": 12.0
+   },
+   "y2024": {
+    "n": 419,
+    "win": 71.4,
+    "pf": 1.45,
+    "net_r": 53.1
+   },
+   "y2026": {
+    "n": 425,
+    "win": 66.1,
+    "pf": 1.08,
+    "net_r": 11.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 47,
+    "win": 74.5,
+    "pf": 1.58,
+    "net_r": 7.9
+   },
+   "gold_other": {
+    "n": 77,
+    "win": 70.1,
+    "pf": 1.02,
+    "net_r": 0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 4.0,
+    "per": 150
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 208,
+    "win": 63.9,
+    "pf": 1.32,
+    "net_r": 24.4
+   },
+   "h1": {
+    "n": 107,
+    "win": 65.4,
+    "pf": 1.41,
+    "net_r": 15.3
+   },
+   "h2": {
+    "n": 101,
+    "win": 62.4,
+    "pf": 1.23,
+    "net_r": 9.0
+   },
+   "y2024": {
+    "n": 182,
+    "win": 59.3,
+    "pf": 1.1,
+    "net_r": 7.1
+   },
+   "y2026": {
+    "n": 212,
+    "win": 63.7,
+    "pf": 1.3,
+    "net_r": 23.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 8,
+    "win": 12.5,
+    "pf": 0.06,
+    "net_r": -7.6
+   },
+   "gold_other": {
+    "n": 44,
+    "win": 36.4,
+    "pf": 0.32,
+    "net_r": -22.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  }
+ ],
+ "plateau_all": [
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 15
+   },
+   "exit": "MA5",
+   "side": "SELL",
+   "dev": {
+    "n": 69,
+    "win": 78.3,
+    "pf": 2.79,
+    "net_r": 9.2
+   },
+   "h1": {
+    "n": 41,
+    "win": 70.7,
+    "pf": 2.15,
+    "net_r": 4.6
+   },
+   "h2": {
+    "n": 28,
+    "win": 89.3,
+    "pf": 5.14,
+    "net_r": 4.5
+   },
+   "y2024": {
+    "n": 52,
+    "win": 61.5,
+    "pf": 1.18,
+    "net_r": 1.8
+   },
+   "y2026": {
+    "n": 158,
+    "win": 69.6,
+    "pf": 1.25,
+    "net_r": 8.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.7,
+    "net_r": -1.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 198,
+    "win": 76.3,
+    "pf": 1.49,
+    "net_r": 23.5
+   },
+   "h1": {
+    "n": 123,
+    "win": 80.5,
+    "pf": 1.92,
+    "net_r": 22.4
+   },
+   "h2": {
+    "n": 75,
+    "win": 69.3,
+    "pf": 1.05,
+    "net_r": 1.2
+   },
+   "y2024": {
+    "n": 153,
+    "win": 73.2,
+    "pf": 1.37,
+    "net_r": 14.5
+   },
+   "y2026": {
+    "n": 250,
+    "win": 70.4,
+    "pf": 1.09,
+    "net_r": 6.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.44,
+    "net_r": -3.2
+   },
+   "gold_other": {
+    "n": 49,
+    "win": 67.3,
+    "pf": 0.7,
+    "net_r": -5.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 10,
+    "n2": 21
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 135,
+    "win": 76.3,
+    "pf": 1.38,
+    "net_r": 12.9
+   },
+   "h1": {
+    "n": 57,
+    "win": 71.9,
+    "pf": 1.13,
+    "net_r": 2.2
+   },
+   "h2": {
+    "n": 78,
+    "win": 79.5,
+    "pf": 1.63,
+    "net_r": 10.7
+   },
+   "y2024": {
+    "n": 101,
+    "win": 72.3,
+    "pf": 1.11,
+    "net_r": 3.1
+   },
+   "y2026": {
+    "n": 91,
+    "win": 79.1,
+    "pf": 1.58,
+    "net_r": 11.6
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 3,
+    "win": 66.7,
+    "pf": 0.38,
+    "net_r": -0.7
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 60.0,
+    "pf": 0.33,
+    "net_r": -4.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 20
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 122,
+    "win": 76.2,
+    "pf": 1.66,
+    "net_r": 17.2
+   },
+   "h1": {
+    "n": 52,
+    "win": 76.9,
+    "pf": 1.83,
+    "net_r": 8.8
+   },
+   "h2": {
+    "n": 70,
+    "win": 75.7,
+    "pf": 1.54,
+    "net_r": 8.5
+   },
+   "y2024": {
+    "n": 139,
+    "win": 70.5,
+    "pf": 1.18,
+    "net_r": 7.5
+   },
+   "y2026": {
+    "n": 94,
+    "win": 67.0,
+    "pf": 1.09,
+    "net_r": 2.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 21,
+    "win": 81.0,
+    "pf": 1.77,
+    "net_r": 3.2
+   },
+   "gold_other": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 1.7,
+    "net_r": 3.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 1,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 192,
+    "win": 76.0,
+    "pf": 1.48,
+    "net_r": 22.4
+   },
+   "h1": {
+    "n": 118,
+    "win": 79.7,
+    "pf": 1.82,
+    "net_r": 20.0
+   },
+   "h2": {
+    "n": 74,
+    "win": 70.3,
+    "pf": 1.11,
+    "net_r": 2.4
+   },
+   "y2024": {
+    "n": 158,
+    "win": 74.1,
+    "pf": 1.41,
+    "net_r": 15.9
+   },
+   "y2026": {
+    "n": 250,
+    "win": 71.6,
+    "pf": 1.15,
+    "net_r": 11.3
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 0.62,
+    "net_r": -1.7
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 70.8,
+    "pf": 0.81,
+    "net_r": -2.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 10
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 191,
+    "win": 75.9,
+    "pf": 1.91,
+    "net_r": 42.7
+   },
+   "h1": {
+    "n": 118,
+    "win": 80.5,
+    "pf": 2.66,
+    "net_r": 38.9
+   },
+   "h2": {
+    "n": 73,
+    "win": 68.5,
+    "pf": 1.16,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 154,
+    "win": 72.7,
+    "pf": 1.5,
+    "net_r": 19.4
+   },
+   "y2026": {
+    "n": 239,
+    "win": 68.2,
+    "pf": 1.08,
+    "net_r": 6.2
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 10,
+    "win": 60.0,
+    "pf": 0.63,
+    "net_r": -1.7
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 66.7,
+    "pf": 0.73,
+    "net_r": -4.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 74,
+    "win": 75.7,
+    "pf": 1.71,
+    "net_r": 13.2
+   },
+   "h1": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 1.57,
+    "net_r": 4.1
+   },
+   "h2": {
+    "n": 43,
+    "win": 74.4,
+    "pf": 1.81,
+    "net_r": 9.1
+   },
+   "y2024": {
+    "n": 75,
+    "win": 76.0,
+    "pf": 1.66,
+    "net_r": 12.2
+   },
+   "y2026": {
+    "n": 41,
+    "win": 73.2,
+    "pf": 2.04,
+    "net_r": 11.8
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 22,
+    "win": 68.2,
+    "pf": 0.61,
+    "net_r": -2.7
+   },
+   "gold_other": {
+    "n": 9,
+    "win": 88.9,
+    "pf": 2.95,
+    "net_r": 2.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 98,
+    "win": 75.5,
+    "pf": 1.83,
+    "net_r": 19.6
+   },
+   "h1": {
+    "n": 42,
+    "win": 76.2,
+    "pf": 2.53,
+    "net_r": 15.8
+   },
+   "h2": {
+    "n": 56,
+    "win": 75.0,
+    "pf": 1.28,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 132,
+    "win": 66.7,
+    "pf": 1.37,
+    "net_r": 16.3
+   },
+   "y2026": {
+    "n": 103,
+    "win": 59.2,
+    "pf": 1.13,
+    "net_r": 5.6
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 20,
+    "win": 85.0,
+    "pf": 9.29,
+    "net_r": 12.1
+   },
+   "gold_other": {
+    "n": 28,
+    "win": 57.1,
+    "pf": 0.2,
+    "net_r": -9.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 89,
+    "win": 75.3,
+    "pf": 1.83,
+    "net_r": 18.7
+   },
+   "h1": {
+    "n": 43,
+    "win": 79.1,
+    "pf": 2.12,
+    "net_r": 10.3
+   },
+   "h2": {
+    "n": 46,
+    "win": 71.7,
+    "pf": 1.63,
+    "net_r": 8.4
+   },
+   "y2024": {
+    "n": 99,
+    "win": 70.7,
+    "pf": 1.42,
+    "net_r": 12.3
+   },
+   "y2026": {
+    "n": 52,
+    "win": 71.2,
+    "pf": 2.03,
+    "net_r": 16.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 23,
+    "win": 73.9,
+    "pf": 1.12,
+    "net_r": 0.7
+   },
+   "gold_other": {
+    "n": 12,
+    "win": 83.3,
+    "pf": 2.54,
+    "net_r": 3.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 189,
+    "win": 75.1,
+    "pf": 1.85,
+    "net_r": 40.8
+   },
+   "h1": {
+    "n": 116,
+    "win": 79.3,
+    "pf": 2.51,
+    "net_r": 36.9
+   },
+   "h2": {
+    "n": 73,
+    "win": 68.5,
+    "pf": 1.16,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 146,
+    "win": 72.6,
+    "pf": 1.52,
+    "net_r": 19.4
+   },
+   "y2026": {
+    "n": 237,
+    "win": 69.6,
+    "pf": 1.15,
+    "net_r": 11.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.51,
+    "net_r": -2.8
+   },
+   "gold_other": {
+    "n": 47,
+    "win": 66.0,
+    "pf": 0.72,
+    "net_r": -4.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 84,
+    "win": 75.0,
+    "pf": 1.86,
+    "net_r": 18.5
+   },
+   "h1": {
+    "n": 39,
+    "win": 76.9,
+    "pf": 1.98,
+    "net_r": 9.1
+   },
+   "h2": {
+    "n": 45,
+    "win": 73.3,
+    "pf": 1.76,
+    "net_r": 9.4
+   },
+   "y2024": {
+    "n": 93,
+    "win": 72.0,
+    "pf": 1.47,
+    "net_r": 12.3
+   },
+   "y2026": {
+    "n": 49,
+    "win": 69.4,
+    "pf": 1.73,
+    "net_r": 11.3
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 23,
+    "win": 73.9,
+    "pf": 0.96,
+    "net_r": -0.3
+   },
+   "gold_other": {
+    "n": 10,
+    "win": 90.0,
+    "pf": 3.45,
+    "net_r": 2.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 68,
+    "win": 75.0,
+    "pf": 1.51,
+    "net_r": 8.8
+   },
+   "h1": {
+    "n": 38,
+    "win": 71.1,
+    "pf": 1.25,
+    "net_r": 2.8
+   },
+   "h2": {
+    "n": 30,
+    "win": 80.0,
+    "pf": 1.99,
+    "net_r": 6.0
+   },
+   "y2024": {
+    "n": 80,
+    "win": 67.5,
+    "pf": 1.4,
+    "net_r": 10.0
+   },
+   "y2026": {
+    "n": 77,
+    "win": 70.1,
+    "pf": 1.52,
+    "net_r": 12.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 6,
+    "win": 50.0,
+    "pf": 0.86,
+    "net_r": -0.3
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 73.3,
+    "pf": 1.71,
+    "net_r": 3.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 1,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 9,
+    "n2": 21
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 115,
+    "win": 74.8,
+    "pf": 1.27,
+    "net_r": 8.4
+   },
+   "h1": {
+    "n": 48,
+    "win": 70.8,
+    "pf": 1.07,
+    "net_r": 1.1
+   },
+   "h2": {
+    "n": 67,
+    "win": 77.6,
+    "pf": 1.45,
+    "net_r": 7.3
+   },
+   "y2024": {
+    "n": 94,
+    "win": 71.3,
+    "pf": 1.05,
+    "net_r": 1.4
+   },
+   "y2026": {
+    "n": 82,
+    "win": 79.3,
+    "pf": 1.6,
+    "net_r": 10.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 3,
+    "win": 66.7,
+    "pf": 0.39,
+    "net_r": -0.7
+   },
+   "gold_other": {
+    "n": 14,
+    "win": 57.1,
+    "pf": 0.28,
+    "net_r": -5.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 55
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 79,
+    "win": 74.7,
+    "pf": 1.64,
+    "net_r": 10.6
+   },
+   "h1": {
+    "n": 31,
+    "win": 80.6,
+    "pf": 2.66,
+    "net_r": 7.4
+   },
+   "h2": {
+    "n": 48,
+    "win": 70.8,
+    "pf": 1.26,
+    "net_r": 3.1
+   },
+   "y2024": {
+    "n": 91,
+    "win": 72.5,
+    "pf": 1.31,
+    "net_r": 7.7
+   },
+   "y2026": {
+    "n": 67,
+    "win": 67.2,
+    "pf": 1.07,
+    "net_r": 1.5
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 14,
+    "win": 78.6,
+    "pf": 1.53,
+    "net_r": 1.7
+   },
+   "gold_other": {
+    "n": 24,
+    "win": 75.0,
+    "pf": 1.53,
+    "net_r": 2.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 187,
+    "win": 74.3,
+    "pf": 1.77,
+    "net_r": 36.8
+   },
+   "h1": {
+    "n": 114,
+    "win": 78.1,
+    "pf": 2.44,
+    "net_r": 35.2
+   },
+   "h2": {
+    "n": 73,
+    "win": 68.5,
+    "pf": 1.07,
+    "net_r": 1.5
+   },
+   "y2024": {
+    "n": 151,
+    "win": 73.5,
+    "pf": 1.56,
+    "net_r": 21.3
+   },
+   "y2026": {
+    "n": 238,
+    "win": 70.6,
+    "pf": 1.24,
+    "net_r": 16.9
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 0.57,
+    "net_r": -1.9
+   },
+   "gold_other": {
+    "n": 46,
+    "win": 67.4,
+    "pf": 0.71,
+    "net_r": -4.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 10
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 183,
+    "win": 74.3,
+    "pf": 1.41,
+    "net_r": 18.8
+   },
+   "h1": {
+    "n": 114,
+    "win": 75.4,
+    "pf": 1.57,
+    "net_r": 14.8
+   },
+   "h2": {
+    "n": 69,
+    "win": 72.5,
+    "pf": 1.2,
+    "net_r": 4.0
+   },
+   "y2024": {
+    "n": 148,
+    "win": 72.3,
+    "pf": 1.31,
+    "net_r": 12.2
+   },
+   "y2026": {
+    "n": 234,
+    "win": 69.7,
+    "pf": 1.06,
+    "net_r": 4.5
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 0.62,
+    "net_r": -1.7
+   },
+   "gold_other": {
+    "n": 43,
+    "win": 60.5,
+    "pf": 0.56,
+    "net_r": -7.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 1.5
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 359,
+    "win": 74.1,
+    "pf": 1.39,
+    "net_r": 35.7
+   },
+   "h1": {
+    "n": 189,
+    "win": 74.1,
+    "pf": 1.41,
+    "net_r": 19.2
+   },
+   "h2": {
+    "n": 170,
+    "win": 74.1,
+    "pf": 1.38,
+    "net_r": 16.5
+   },
+   "y2024": {
+    "n": 341,
+    "win": 71.6,
+    "pf": 1.21,
+    "net_r": 20.6
+   },
+   "y2026": {
+    "n": 377,
+    "win": 71.1,
+    "pf": 1.16,
+    "net_r": 17.3
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 18,
+    "win": 44.4,
+    "pf": 0.23,
+    "net_r": -8.6
+   },
+   "gold_other": {
+    "n": 58,
+    "win": 48.3,
+    "pf": 0.31,
+    "net_r": -23.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 20
+   },
+   "exit": "MA5",
+   "side": "SELL",
+   "dev": {
+    "n": 96,
+    "win": 74.0,
+    "pf": 1.97,
+    "net_r": 9.9
+   },
+   "h1": {
+    "n": 54,
+    "win": 68.5,
+    "pf": 1.95,
+    "net_r": 5.5
+   },
+   "h2": {
+    "n": 42,
+    "win": 81.0,
+    "pf": 2.0,
+    "net_r": 4.4
+   },
+   "y2024": {
+    "n": 62,
+    "win": 64.5,
+    "pf": 1.44,
+    "net_r": 5.0
+   },
+   "y2026": {
+    "n": 207,
+    "win": 67.1,
+    "pf": 1.2,
+    "net_r": 7.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.74,
+    "net_r": -0.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 296,
+    "win": 74.0,
+    "pf": 1.51,
+    "net_r": 37.9
+   },
+   "h1": {
+    "n": 151,
+    "win": 73.5,
+    "pf": 1.5,
+    "net_r": 19.0
+   },
+   "h2": {
+    "n": 145,
+    "win": 74.5,
+    "pf": 1.53,
+    "net_r": 18.9
+   },
+   "y2024": {
+    "n": 292,
+    "win": 71.9,
+    "pf": 1.08,
+    "net_r": 6.3
+   },
+   "y2026": {
+    "n": 317,
+    "win": 71.3,
+    "pf": 1.23,
+    "net_r": 20.2
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 17,
+    "win": 35.3,
+    "pf": 0.14,
+    "net_r": -9.6
+   },
+   "gold_other": {
+    "n": 56,
+    "win": 50.0,
+    "pf": 0.49,
+    "net_r": -15.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 2.0
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 274,
+    "win": 73.7,
+    "pf": 1.35,
+    "net_r": 24.8
+   },
+   "h1": {
+    "n": 142,
+    "win": 76.8,
+    "pf": 1.55,
+    "net_r": 18.4
+   },
+   "h2": {
+    "n": 132,
+    "win": 70.5,
+    "pf": 1.17,
+    "net_r": 6.4
+   },
+   "y2024": {
+    "n": 228,
+    "win": 73.7,
+    "pf": 1.36,
+    "net_r": 21.1
+   },
+   "y2026": {
+    "n": 269,
+    "win": 71.4,
+    "pf": 1.15,
+    "net_r": 12.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 12,
+    "win": 50.0,
+    "pf": 0.31,
+    "net_r": -4.6
+   },
+   "gold_other": {
+    "n": 49,
+    "win": 71.4,
+    "pf": 0.86,
+    "net_r": -2.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 40
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 443,
+    "win": 73.4,
+    "pf": 1.6,
+    "net_r": 71.6
+   },
+   "h1": {
+    "n": 233,
+    "win": 72.5,
+    "pf": 1.34,
+    "net_r": 21.5
+   },
+   "h2": {
+    "n": 210,
+    "win": 74.3,
+    "pf": 1.9,
+    "net_r": 50.0
+   },
+   "y2024": {
+    "n": 462,
+    "win": 70.6,
+    "pf": 1.27,
+    "net_r": 36.1
+   },
+   "y2026": {
+    "n": 414,
+    "win": 65.9,
+    "pf": 1.09,
+    "net_r": 12.6
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 57,
+    "win": 71.9,
+    "pf": 1.27,
+    "net_r": 4.5
+   },
+   "gold_other": {
+    "n": 88,
+    "win": 65.9,
+    "pf": 0.9,
+    "net_r": -3.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 236,
+    "win": 73.3,
+    "pf": 1.49,
+    "net_r": 30.0
+   },
+   "h1": {
+    "n": 125,
+    "win": 75.2,
+    "pf": 1.47,
+    "net_r": 14.4
+   },
+   "h2": {
+    "n": 111,
+    "win": 71.2,
+    "pf": 1.5,
+    "net_r": 15.6
+   },
+   "y2024": {
+    "n": 188,
+    "win": 73.9,
+    "pf": 1.38,
+    "net_r": 17.5
+   },
+   "y2026": {
+    "n": 221,
+    "win": 66.5,
+    "pf": 1.08,
+    "net_r": 5.4
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 11,
+    "win": 45.5,
+    "pf": 0.12,
+    "net_r": -5.9
+   },
+   "gold_other": {
+    "n": 39,
+    "win": 69.2,
+    "pf": 0.78,
+    "net_r": -2.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 247,
+    "win": 73.3,
+    "pf": 1.33,
+    "net_r": 20.7
+   },
+   "h1": {
+    "n": 127,
+    "win": 70.9,
+    "pf": 1.28,
+    "net_r": 9.6
+   },
+   "h2": {
+    "n": 120,
+    "win": 75.8,
+    "pf": 1.4,
+    "net_r": 11.1
+   },
+   "y2024": {
+    "n": 244,
+    "win": 72.5,
+    "pf": 1.12,
+    "net_r": 8.1
+   },
+   "y2026": {
+    "n": 262,
+    "win": 72.1,
+    "pf": 1.33,
+    "net_r": 23.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 17,
+    "win": 35.3,
+    "pf": 0.08,
+    "net_r": -10.3
+   },
+   "gold_other": {
+    "n": 45,
+    "win": 53.3,
+    "pf": 0.58,
+    "net_r": -9.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 179,
+    "win": 73.2,
+    "pf": 1.71,
+    "net_r": 32.5
+   },
+   "h1": {
+    "n": 111,
+    "win": 73.9,
+    "pf": 2.05,
+    "net_r": 27.5
+   },
+   "h2": {
+    "n": 68,
+    "win": 72.1,
+    "pf": 1.26,
+    "net_r": 5.0
+   },
+   "y2024": {
+    "n": 138,
+    "win": 71.7,
+    "pf": 1.7,
+    "net_r": 25.0
+   },
+   "y2026": {
+    "n": 228,
+    "win": 69.3,
+    "pf": 1.05,
+    "net_r": 3.4
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 12,
+    "win": 58.3,
+    "pf": 0.55,
+    "net_r": -2.6
+   },
+   "gold_other": {
+    "n": 41,
+    "win": 58.5,
+    "pf": 0.55,
+    "net_r": -8.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 6,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 40
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 97,
+    "win": 73.2,
+    "pf": 1.39,
+    "net_r": 9.0
+   },
+   "h1": {
+    "n": 37,
+    "win": 70.3,
+    "pf": 1.3,
+    "net_r": 2.9
+   },
+   "h2": {
+    "n": 60,
+    "win": 75.0,
+    "pf": 1.45,
+    "net_r": 6.2
+   },
+   "y2024": {
+    "n": 103,
+    "win": 68.9,
+    "pf": 1.12,
+    "net_r": 3.8
+   },
+   "y2026": {
+    "n": 74,
+    "win": 66.2,
+    "pf": 1.06,
+    "net_r": 1.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 17,
+    "win": 76.5,
+    "pf": 1.36,
+    "net_r": 1.5
+   },
+   "gold_other": {
+    "n": 25,
+    "win": 76.0,
+    "pf": 2.01,
+    "net_r": 4.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 182,
+    "win": 73.1,
+    "pf": 1.32,
+    "net_r": 15.4
+   },
+   "h1": {
+    "n": 113,
+    "win": 74.3,
+    "pf": 1.47,
+    "net_r": 12.9
+   },
+   "h2": {
+    "n": 69,
+    "win": 71.0,
+    "pf": 1.12,
+    "net_r": 2.5
+   },
+   "y2024": {
+    "n": 142,
+    "win": 72.5,
+    "pf": 1.33,
+    "net_r": 12.3
+   },
+   "y2026": {
+    "n": 233,
+    "win": 70.4,
+    "pf": 1.1,
+    "net_r": 7.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 58.3,
+    "pf": 0.49,
+    "net_r": -2.9
+   },
+   "gold_other": {
+    "n": 41,
+    "win": 58.5,
+    "pf": 0.52,
+    "net_r": -8.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 6,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "AROON",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 85,
+    "win": 72.9,
+    "pf": 1.87,
+    "net_r": 19.6
+   },
+   "h1": {
+    "n": 52,
+    "win": 75.0,
+    "pf": 2.23,
+    "net_r": 15.3
+   },
+   "h2": {
+    "n": 33,
+    "win": 69.7,
+    "pf": 1.43,
+    "net_r": 4.4
+   },
+   "y2024": {
+    "n": 117,
+    "win": 67.5,
+    "pf": 1.32,
+    "net_r": 12.3
+   },
+   "y2026": {
+    "n": 80,
+    "win": 70.0,
+    "pf": 2.16,
+    "net_r": 27.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 15,
+    "win": 93.3,
+    "pf": 10.97,
+    "net_r": 11.1
+   },
+   "gold_other": {
+    "n": 23,
+    "win": 60.9,
+    "pf": 0.38,
+    "net_r": -6.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 10,
+    "flt": "ema200",
+    "key": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 99,
+    "win": 72.7,
+    "pf": 1.63,
+    "net_r": 17.7
+   },
+   "h1": {
+    "n": 44,
+    "win": 68.2,
+    "pf": 1.78,
+    "net_r": 11.3
+   },
+   "h2": {
+    "n": 55,
+    "win": 76.4,
+    "pf": 1.48,
+    "net_r": 6.4
+   },
+   "y2024": {
+    "n": 125,
+    "win": 67.2,
+    "pf": 1.35,
+    "net_r": 14.7
+   },
+   "y2026": {
+    "n": 102,
+    "win": 61.8,
+    "pf": 1.25,
+    "net_r": 9.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 23,
+    "win": 78.3,
+    "pf": 3.89,
+    "net_r": 10.5
+   },
+   "gold_other": {
+    "n": 27,
+    "win": 59.3,
+    "pf": 0.25,
+    "net_r": -8.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 238,
+    "win": 72.7,
+    "pf": 1.56,
+    "net_r": 37.0
+   },
+   "h1": {
+    "n": 109,
+    "win": 76.1,
+    "pf": 2.23,
+    "net_r": 32.9
+   },
+   "h2": {
+    "n": 129,
+    "win": 69.8,
+    "pf": 1.11,
+    "net_r": 4.1
+   },
+   "y2024": {
+    "n": 250,
+    "win": 69.2,
+    "pf": 1.41,
+    "net_r": 31.9
+   },
+   "y2026": {
+    "n": 250,
+    "win": 66.0,
+    "pf": 1.11,
+    "net_r": 9.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 23,
+    "win": 82.6,
+    "pf": 5.22,
+    "net_r": 11.0
+   },
+   "gold_other": {
+    "n": 56,
+    "win": 51.8,
+    "pf": 0.32,
+    "net_r": -19.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 30
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 99,
+    "win": 72.7,
+    "pf": 1.37,
+    "net_r": 8.9
+   },
+   "h1": {
+    "n": 39,
+    "win": 66.7,
+    "pf": 1.07,
+    "net_r": 0.8
+   },
+   "h2": {
+    "n": 60,
+    "win": 76.7,
+    "pf": 1.64,
+    "net_r": 8.1
+   },
+   "y2024": {
+    "n": 116,
+    "win": 69.8,
+    "pf": 1.14,
+    "net_r": 5.0
+   },
+   "y2026": {
+    "n": 81,
+    "win": 67.9,
+    "pf": 1.12,
+    "net_r": 2.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 18,
+    "win": 77.8,
+    "pf": 1.46,
+    "net_r": 1.9
+   },
+   "gold_other": {
+    "n": 25,
+    "win": 76.0,
+    "pf": 2.01,
+    "net_r": 4.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 340,
+    "win": 72.6,
+    "pf": 1.78,
+    "net_r": 72.3
+   },
+   "h1": {
+    "n": 195,
+    "win": 75.4,
+    "pf": 1.98,
+    "net_r": 46.2
+   },
+   "h2": {
+    "n": 145,
+    "win": 69.0,
+    "pf": 1.58,
+    "net_r": 26.1
+   },
+   "y2024": {
+    "n": 318,
+    "win": 74.8,
+    "pf": 1.75,
+    "net_r": 58.9
+   },
+   "y2026": {
+    "n": 382,
+    "win": 67.5,
+    "pf": 1.11,
+    "net_r": 14.1
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 2.75,
+    "net_r": 11.9
+   },
+   "gold_other": {
+    "n": 82,
+    "win": 68.3,
+    "pf": 0.99,
+    "net_r": -0.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 181,
+    "win": 72.4,
+    "pf": 1.28,
+    "net_r": 13.6
+   },
+   "h1": {
+    "n": 114,
+    "win": 74.6,
+    "pf": 1.49,
+    "net_r": 13.4
+   },
+   "h2": {
+    "n": 67,
+    "win": 68.7,
+    "pf": 1.01,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 146,
+    "win": 72.6,
+    "pf": 1.38,
+    "net_r": 13.8
+   },
+   "y2026": {
+    "n": 230,
+    "win": 70.9,
+    "pf": 1.13,
+    "net_r": 8.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 72.7,
+    "pf": 0.93,
+    "net_r": -0.2
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 62.5,
+    "pf": 0.6,
+    "net_r": -6.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 10
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 111,
+    "win": 72.1,
+    "pf": 1.31,
+    "net_r": 9.4
+   },
+   "h1": {
+    "n": 61,
+    "win": 68.9,
+    "pf": 1.1,
+    "net_r": 1.9
+   },
+   "h2": {
+    "n": 50,
+    "win": 76.0,
+    "pf": 1.62,
+    "net_r": 7.5
+   },
+   "y2024": {
+    "n": 132,
+    "win": 62.9,
+    "pf": 1.07,
+    "net_r": 3.5
+   },
+   "y2026": {
+    "n": 121,
+    "win": 68.6,
+    "pf": 1.42,
+    "net_r": 16.4
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 66.7,
+    "pf": 1.09,
+    "net_r": 0.3
+   },
+   "gold_other": {
+    "n": 29,
+    "win": 69.0,
+    "pf": 1.43,
+    "net_r": 3.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 2.0
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 172,
+    "win": 72.1,
+    "pf": 1.23,
+    "net_r": 11.3
+   },
+   "h1": {
+    "n": 92,
+    "win": 75.0,
+    "pf": 1.41,
+    "net_r": 9.6
+   },
+   "h2": {
+    "n": 80,
+    "win": 68.8,
+    "pf": 1.07,
+    "net_r": 1.7
+   },
+   "y2024": {
+    "n": 169,
+    "win": 73.4,
+    "pf": 1.35,
+    "net_r": 15.4
+   },
+   "y2026": {
+    "n": 178,
+    "win": 74.7,
+    "pf": 1.37,
+    "net_r": 17.0
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 9,
+    "win": 55.6,
+    "pf": 0.39,
+    "net_r": -2.7
+   },
+   "gold_other": {
+    "n": 35,
+    "win": 74.3,
+    "pf": 0.99,
+    "net_r": -0.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 1.5
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 296,
+    "win": 72.0,
+    "pf": 1.26,
+    "net_r": 20.9
+   },
+   "h1": {
+    "n": 157,
+    "win": 71.3,
+    "pf": 1.23,
+    "net_r": 10.1
+   },
+   "h2": {
+    "n": 139,
+    "win": 72.7,
+    "pf": 1.29,
+    "net_r": 10.8
+   },
+   "y2024": {
+    "n": 287,
+    "win": 71.8,
+    "pf": 1.21,
+    "net_r": 17.4
+   },
+   "y2026": {
+    "n": 307,
+    "win": 71.3,
+    "pf": 1.17,
+    "net_r": 15.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 17,
+    "win": 41.2,
+    "pf": 0.19,
+    "net_r": -9.1
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 52.1,
+    "pf": 0.36,
+    "net_r": -16.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 3.0
+   },
+   "exit": "TP0.5",
+   "side": "BUY",
+   "dev": {
+    "n": 107,
+    "win": 72.0,
+    "pf": 1.18,
+    "net_r": 5.6
+   },
+   "h1": {
+    "n": 50,
+    "win": 74.0,
+    "pf": 1.32,
+    "net_r": 4.3
+   },
+   "h2": {
+    "n": 57,
+    "win": 70.2,
+    "pf": 1.07,
+    "net_r": 1.3
+   },
+   "y2024": {
+    "n": 112,
+    "win": 70.5,
+    "pf": 1.13,
+    "net_r": 4.5
+   },
+   "y2026": {
+    "n": 57,
+    "win": 73.7,
+    "pf": 1.27,
+    "net_r": 4.2
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 0.89,
+    "net_r": -0.9
+   },
+   "gold_other": {
+    "n": 12,
+    "win": 83.3,
+    "pf": 1.7,
+    "net_r": 1.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 3.0
+   },
+   "exit": "TP0.5",
+   "side": "BUY",
+   "dev": {
+    "n": 114,
+    "win": 71.9,
+    "pf": 1.18,
+    "net_r": 5.9
+   },
+   "h1": {
+    "n": 56,
+    "win": 75.0,
+    "pf": 1.39,
+    "net_r": 5.6
+   },
+   "h2": {
+    "n": 58,
+    "win": 69.0,
+    "pf": 1.01,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 121,
+    "win": 69.4,
+    "pf": 1.07,
+    "net_r": 2.7
+   },
+   "y2026": {
+    "n": 60,
+    "win": 75.0,
+    "pf": 1.36,
+    "net_r": 5.6
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 0.88,
+    "net_r": -0.9
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 80.0,
+    "pf": 1.37,
+    "net_r": 1.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.0
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 227,
+    "win": 71.8,
+    "pf": 1.23,
+    "net_r": 14.5
+   },
+   "h1": {
+    "n": 124,
+    "win": 73.4,
+    "pf": 1.3,
+    "net_r": 10.0
+   },
+   "h2": {
+    "n": 103,
+    "win": 69.9,
+    "pf": 1.15,
+    "net_r": 4.5
+   },
+   "y2024": {
+    "n": 207,
+    "win": 74.4,
+    "pf": 1.42,
+    "net_r": 21.9
+   },
+   "y2026": {
+    "n": 234,
+    "win": 72.6,
+    "pf": 1.23,
+    "net_r": 15.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 45.5,
+    "pf": 0.26,
+    "net_r": -5.0
+   },
+   "gold_other": {
+    "n": 42,
+    "win": 78.6,
+    "pf": 1.27,
+    "net_r": 2.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "TP0.5",
+   "side": "BUY",
+   "dev": {
+    "n": 92,
+    "win": 71.7,
+    "pf": 1.17,
+    "net_r": 4.5
+   },
+   "h1": {
+    "n": 39,
+    "win": 71.8,
+    "pf": 1.19,
+    "net_r": 2.2
+   },
+   "h2": {
+    "n": 53,
+    "win": 71.7,
+    "pf": 1.15,
+    "net_r": 2.4
+   },
+   "y2024": {
+    "n": 89,
+    "win": 74.2,
+    "pf": 1.34,
+    "net_r": 8.0
+   },
+   "y2026": {
+    "n": 48,
+    "win": 77.1,
+    "pf": 1.54,
+    "net_r": 6.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 23,
+    "win": 69.6,
+    "pf": 0.72,
+    "net_r": -2.3
+   },
+   "gold_other": {
+    "n": 11,
+    "win": 81.8,
+    "pf": 1.52,
+    "net_r": 1.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 304,
+    "win": 71.4,
+    "pf": 1.25,
+    "net_r": 21.1
+   },
+   "h1": {
+    "n": 157,
+    "win": 72.0,
+    "pf": 1.3,
+    "net_r": 12.3
+   },
+   "h2": {
+    "n": 147,
+    "win": 70.7,
+    "pf": 1.2,
+    "net_r": 8.8
+   },
+   "y2024": {
+    "n": 244,
+    "win": 78.7,
+    "pf": 1.76,
+    "net_r": 40.0
+   },
+   "y2026": {
+    "n": 315,
+    "win": 68.3,
+    "pf": 1.05,
+    "net_r": 5.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 20,
+    "win": 55.0,
+    "pf": 0.6,
+    "net_r": -3.2
+   },
+   "gold_other": {
+    "n": 59,
+    "win": 59.3,
+    "pf": 0.46,
+    "net_r": -13.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 101,
+    "win": 71.3,
+    "pf": 1.66,
+    "net_r": 19.8
+   },
+   "h1": {
+    "n": 41,
+    "win": 70.7,
+    "pf": 1.33,
+    "net_r": 4.0
+   },
+   "h2": {
+    "n": 60,
+    "win": 71.7,
+    "pf": 1.9,
+    "net_r": 15.8
+   },
+   "y2024": {
+    "n": 102,
+    "win": 74.5,
+    "pf": 1.79,
+    "net_r": 21.2
+   },
+   "y2026": {
+    "n": 75,
+    "win": 62.7,
+    "pf": 1.07,
+    "net_r": 2.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 24,
+    "win": 66.7,
+    "pf": 0.93,
+    "net_r": -0.5
+   },
+   "gold_other": {
+    "n": 18,
+    "win": 83.3,
+    "pf": 1.63,
+    "net_r": 2.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 1.5
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 216,
+    "win": 71.3,
+    "pf": 1.22,
+    "net_r": 13.1
+   },
+   "h1": {
+    "n": 115,
+    "win": 71.3,
+    "pf": 1.25,
+    "net_r": 7.9
+   },
+   "h2": {
+    "n": 101,
+    "win": 71.3,
+    "pf": 1.18,
+    "net_r": 5.2
+   },
+   "y2024": {
+    "n": 237,
+    "win": 71.3,
+    "pf": 1.18,
+    "net_r": 12.4
+   },
+   "y2026": {
+    "n": 215,
+    "win": 74.4,
+    "pf": 1.39,
+    "net_r": 21.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 33.3,
+    "pf": 0.14,
+    "net_r": -7.7
+   },
+   "gold_other": {
+    "n": 33,
+    "win": 48.5,
+    "pf": 0.31,
+    "net_r": -13.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 181,
+    "win": 71.3,
+    "pf": 1.21,
+    "net_r": 10.7
+   },
+   "h1": {
+    "n": 114,
+    "win": 72.8,
+    "pf": 1.36,
+    "net_r": 10.4
+   },
+   "h2": {
+    "n": 67,
+    "win": 68.7,
+    "pf": 1.01,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 137,
+    "win": 72.3,
+    "pf": 1.37,
+    "net_r": 12.5
+   },
+   "y2026": {
+    "n": 227,
+    "win": 70.9,
+    "pf": 1.13,
+    "net_r": 8.8
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 11,
+    "win": 72.7,
+    "pf": 0.93,
+    "net_r": -0.2
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 60.0,
+    "pf": 0.54,
+    "net_r": -7.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 30,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 73,
+    "win": 71.2,
+    "pf": 1.56,
+    "net_r": 10.4
+   },
+   "h1": {
+    "n": 40,
+    "win": 70.0,
+    "pf": 1.15,
+    "net_r": 1.6
+   },
+   "h2": {
+    "n": 33,
+    "win": 72.7,
+    "pf": 2.19,
+    "net_r": 8.8
+   },
+   "y2024": {
+    "n": 96,
+    "win": 66.7,
+    "pf": 1.27,
+    "net_r": 7.9
+   },
+   "y2026": {
+    "n": 64,
+    "win": 62.5,
+    "pf": 1.18,
+    "net_r": 4.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 12,
+    "win": 41.7,
+    "pf": 0.43,
+    "net_r": -3.9
+   },
+   "gold_other": {
+    "n": 19,
+    "win": 52.6,
+    "pf": 0.59,
+    "net_r": -3.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 14,
+    "mult": 3.0
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 83,
+    "win": 71.1,
+    "pf": 1.28,
+    "net_r": 6.2
+   },
+   "h1": {
+    "n": 41,
+    "win": 75.6,
+    "pf": 1.63,
+    "net_r": 5.7
+   },
+   "h2": {
+    "n": 42,
+    "win": 66.7,
+    "pf": 1.04,
+    "net_r": 0.5
+   },
+   "y2024": {
+    "n": 102,
+    "win": 69.6,
+    "pf": 1.19,
+    "net_r": 5.6
+   },
+   "y2026": {
+    "n": 77,
+    "win": 72.7,
+    "pf": 1.39,
+    "net_r": 7.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 66.7,
+    "pf": 0.98,
+    "net_r": -0.1
+   },
+   "gold_other": {
+    "n": 21,
+    "win": 57.1,
+    "pf": 0.66,
+    "net_r": -2.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "AROON",
+   "params": {
+    "flt": "none",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 169,
+    "win": 71.0,
+    "pf": 1.43,
+    "net_r": 20.9
+   },
+   "h1": {
+    "n": 87,
+    "win": 73.6,
+    "pf": 1.7,
+    "net_r": 15.4
+   },
+   "h2": {
+    "n": 82,
+    "win": 68.3,
+    "pf": 1.2,
+    "net_r": 5.4
+   },
+   "y2024": {
+    "n": 175,
+    "win": 69.1,
+    "pf": 1.45,
+    "net_r": 24.6
+   },
+   "y2026": {
+    "n": 135,
+    "win": 60.0,
+    "pf": 1.21,
+    "net_r": 11.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 16,
+    "win": 87.5,
+    "pf": 5.33,
+    "net_r": 9.9
+   },
+   "gold_other": {
+    "n": 35,
+    "win": 60.0,
+    "pf": 0.37,
+    "net_r": -10.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 199,
+    "win": 70.9,
+    "pf": 1.15,
+    "net_r": 8.6
+   },
+   "h1": {
+    "n": 109,
+    "win": 70.6,
+    "pf": 1.15,
+    "net_r": 4.7
+   },
+   "h2": {
+    "n": 90,
+    "win": 71.1,
+    "pf": 1.16,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 167,
+    "win": 75.4,
+    "pf": 1.53,
+    "net_r": 20.5
+   },
+   "y2026": {
+    "n": 193,
+    "win": 67.4,
+    "pf": 1.17,
+    "net_r": 9.9
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 45.5,
+    "pf": 0.1,
+    "net_r": -6.0
+   },
+   "gold_other": {
+    "n": 32,
+    "win": 78.1,
+    "pf": 1.32,
+    "net_r": 2.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 185,
+    "win": 70.8,
+    "pf": 1.17,
+    "net_r": 8.8
+   },
+   "h1": {
+    "n": 96,
+    "win": 68.8,
+    "pf": 1.12,
+    "net_r": 3.2
+   },
+   "h2": {
+    "n": 89,
+    "win": 73.0,
+    "pf": 1.24,
+    "net_r": 5.6
+   },
+   "y2024": {
+    "n": 205,
+    "win": 72.2,
+    "pf": 1.05,
+    "net_r": 3.0
+   },
+   "y2026": {
+    "n": 183,
+    "win": 76.0,
+    "pf": 1.67,
+    "net_r": 29.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 25.0,
+    "pf": 0.05,
+    "net_r": -8.4
+   },
+   "gold_other": {
+    "n": 32,
+    "win": 50.0,
+    "pf": 0.6,
+    "net_r": -7.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 335,
+    "win": 70.7,
+    "pf": 1.57,
+    "net_r": 55.8
+   },
+   "h1": {
+    "n": 192,
+    "win": 72.9,
+    "pf": 1.72,
+    "net_r": 37.1
+   },
+   "h2": {
+    "n": 143,
+    "win": 67.8,
+    "pf": 1.41,
+    "net_r": 18.7
+   },
+   "y2024": {
+    "n": 306,
+    "win": 75.2,
+    "pf": 1.82,
+    "net_r": 60.0
+   },
+   "y2026": {
+    "n": 369,
+    "win": 68.6,
+    "pf": 1.13,
+    "net_r": 15.4
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 33,
+    "win": 75.8,
+    "pf": 2.54,
+    "net_r": 12.2
+   },
+   "gold_other": {
+    "n": 82,
+    "win": 68.3,
+    "pf": 0.98,
+    "net_r": -0.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 14,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 82,
+    "win": 70.7,
+    "pf": 1.38,
+    "net_r": 8.4
+   },
+   "h1": {
+    "n": 41,
+    "win": 75.6,
+    "pf": 1.43,
+    "net_r": 3.9
+   },
+   "h2": {
+    "n": 41,
+    "win": 65.9,
+    "pf": 1.34,
+    "net_r": 4.5
+   },
+   "y2024": {
+    "n": 100,
+    "win": 70.0,
+    "pf": 1.31,
+    "net_r": 8.6
+   },
+   "y2026": {
+    "n": 77,
+    "win": 72.7,
+    "pf": 1.81,
+    "net_r": 15.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 66.7,
+    "pf": 1.12,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 21,
+    "win": 57.1,
+    "pf": 1.2,
+    "net_r": 1.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 369,
+    "win": 70.5,
+    "pf": 1.31,
+    "net_r": 34.2
+   },
+   "h1": {
+    "n": 182,
+    "win": 67.6,
+    "pf": 1.08,
+    "net_r": 4.6
+   },
+   "h2": {
+    "n": 187,
+    "win": 73.3,
+    "pf": 1.6,
+    "net_r": 29.6
+   },
+   "y2024": {
+    "n": 372,
+    "win": 71.8,
+    "pf": 1.29,
+    "net_r": 29.2
+   },
+   "y2026": {
+    "n": 325,
+    "win": 65.8,
+    "pf": 1.09,
+    "net_r": 9.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 43,
+    "win": 69.8,
+    "pf": 0.89,
+    "net_r": -1.4
+   },
+   "gold_other": {
+    "n": 62,
+    "win": 82.3,
+    "pf": 1.66,
+    "net_r": 8.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 129,
+    "win": 70.5,
+    "pf": 1.25,
+    "net_r": 10.0
+   },
+   "h1": {
+    "n": 55,
+    "win": 70.9,
+    "pf": 1.51,
+    "net_r": 8.5
+   },
+   "h2": {
+    "n": 74,
+    "win": 70.3,
+    "pf": 1.07,
+    "net_r": 1.5
+   },
+   "y2024": {
+    "n": 123,
+    "win": 73.2,
+    "pf": 1.43,
+    "net_r": 14.7
+   },
+   "y2026": {
+    "n": 105,
+    "win": 71.4,
+    "pf": 1.53,
+    "net_r": 16.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 20,
+    "win": 90.0,
+    "pf": 9.99,
+    "net_r": 11.5
+   },
+   "gold_other": {
+    "n": 18,
+    "win": 77.8,
+    "pf": 1.73,
+    "net_r": 3.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 52,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 195,
+    "win": 70.3,
+    "pf": 1.83,
+    "net_r": 46.8
+   },
+   "h1": {
+    "n": 122,
+    "win": 75.4,
+    "pf": 2.38,
+    "net_r": 40.5
+   },
+   "h2": {
+    "n": 73,
+    "win": 61.6,
+    "pf": 1.23,
+    "net_r": 6.3
+   },
+   "y2024": {
+    "n": 154,
+    "win": 63.0,
+    "pf": 1.38,
+    "net_r": 20.4
+   },
+   "y2026": {
+    "n": 245,
+    "win": 60.4,
+    "pf": 1.14,
+    "net_r": 13.6
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 10,
+    "win": 60.0,
+    "pf": 0.86,
+    "net_r": -0.6
+   },
+   "gold_other": {
+    "n": 46,
+    "win": 54.3,
+    "pf": 0.73,
+    "net_r": -6.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 336,
+    "win": 69.6,
+    "pf": 1.49,
+    "net_r": 48.6
+   },
+   "h1": {
+    "n": 187,
+    "win": 71.1,
+    "pf": 1.7,
+    "net_r": 34.9
+   },
+   "h2": {
+    "n": 149,
+    "win": 67.8,
+    "pf": 1.28,
+    "net_r": 13.7
+   },
+   "y2024": {
+    "n": 284,
+    "win": 75.0,
+    "pf": 2.02,
+    "net_r": 69.4
+   },
+   "y2026": {
+    "n": 353,
+    "win": 69.7,
+    "pf": 1.13,
+    "net_r": 14.1
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 2.32,
+    "net_r": 9.1
+   },
+   "gold_other": {
+    "n": 68,
+    "win": 61.8,
+    "pf": 0.84,
+    "net_r": -4.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 55
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 398,
+    "win": 69.6,
+    "pf": 1.36,
+    "net_r": 44.5
+   },
+   "h1": {
+    "n": 206,
+    "win": 68.9,
+    "pf": 1.12,
+    "net_r": 7.5
+   },
+   "h2": {
+    "n": 192,
+    "win": 70.3,
+    "pf": 1.63,
+    "net_r": 37.0
+   },
+   "y2024": {
+    "n": 417,
+    "win": 70.0,
+    "pf": 1.19,
+    "net_r": 23.2
+   },
+   "y2026": {
+    "n": 378,
+    "win": 65.3,
+    "pf": 1.06,
+    "net_r": 7.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 51,
+    "win": 72.5,
+    "pf": 1.36,
+    "net_r": 5.1
+   },
+   "gold_other": {
+    "n": 78,
+    "win": 66.7,
+    "pf": 0.86,
+    "net_r": -3.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 22,
+    "mult": 3.0
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 79,
+    "win": 69.6,
+    "pf": 1.19,
+    "net_r": 4.3
+   },
+   "h1": {
+    "n": 40,
+    "win": 72.5,
+    "pf": 1.37,
+    "net_r": 3.7
+   },
+   "h2": {
+    "n": 39,
+    "win": 66.7,
+    "pf": 1.04,
+    "net_r": 0.5
+   },
+   "y2024": {
+    "n": 97,
+    "win": 69.1,
+    "pf": 1.16,
+    "net_r": 4.4
+   },
+   "y2026": {
+    "n": 78,
+    "win": 66.7,
+    "pf": 1.07,
+    "net_r": 1.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 14,
+    "win": 71.4,
+    "pf": 1.22,
+    "net_r": 0.8
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 62.5,
+    "pf": 0.87,
+    "net_r": -0.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 120,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 276,
+    "win": 69.6,
+    "pf": 1.18,
+    "net_r": 14.9
+   },
+   "h1": {
+    "n": 140,
+    "win": 69.3,
+    "pf": 1.12,
+    "net_r": 4.9
+   },
+   "h2": {
+    "n": 136,
+    "win": 69.9,
+    "pf": 1.24,
+    "net_r": 10.0
+   },
+   "y2024": {
+    "n": 221,
+    "win": 77.8,
+    "pf": 1.71,
+    "net_r": 34.7
+   },
+   "y2026": {
+    "n": 294,
+    "win": 68.7,
+    "pf": 1.06,
+    "net_r": 5.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 19,
+    "win": 47.4,
+    "pf": 0.34,
+    "net_r": -6.7
+   },
+   "gold_other": {
+    "n": 56,
+    "win": 55.4,
+    "pf": 0.41,
+    "net_r": -14.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 193,
+    "win": 69.4,
+    "pf": 1.75,
+    "net_r": 43.4
+   },
+   "h1": {
+    "n": 120,
+    "win": 74.2,
+    "pf": 2.23,
+    "net_r": 37.1
+   },
+   "h2": {
+    "n": 73,
+    "win": 61.6,
+    "pf": 1.23,
+    "net_r": 6.3
+   },
+   "y2024": {
+    "n": 146,
+    "win": 63.0,
+    "pf": 1.39,
+    "net_r": 19.6
+   },
+   "y2026": {
+    "n": 243,
+    "win": 61.3,
+    "pf": 1.19,
+    "net_r": 18.4
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 11,
+    "win": 54.5,
+    "pf": 0.69,
+    "net_r": -1.8
+   },
+   "gold_other": {
+    "n": 45,
+    "win": 53.3,
+    "pf": 0.7,
+    "net_r": -6.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 124,
+    "win": 69.4,
+    "pf": 1.59,
+    "net_r": 23.1
+   },
+   "h1": {
+    "n": 50,
+    "win": 74.0,
+    "pf": 1.8,
+    "net_r": 10.7
+   },
+   "h2": {
+    "n": 74,
+    "win": 66.2,
+    "pf": 1.48,
+    "net_r": 12.5
+   },
+   "y2024": {
+    "n": 133,
+    "win": 74.4,
+    "pf": 1.7,
+    "net_r": 23.9
+   },
+   "y2026": {
+    "n": 88,
+    "win": 67.0,
+    "pf": 1.48,
+    "net_r": 13.8
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 1.3,
+    "net_r": 1.8
+   },
+   "gold_other": {
+    "n": 21,
+    "win": 81.0,
+    "pf": 1.43,
+    "net_r": 1.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 3,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 137,
+    "win": 69.3,
+    "pf": 1.61,
+    "net_r": 26.2
+   },
+   "h1": {
+    "n": 60,
+    "win": 73.3,
+    "pf": 1.87,
+    "net_r": 14.3
+   },
+   "h2": {
+    "n": 77,
+    "win": 66.2,
+    "pf": 1.44,
+    "net_r": 11.9
+   },
+   "y2024": {
+    "n": 153,
+    "win": 77.1,
+    "pf": 1.95,
+    "net_r": 33.1
+   },
+   "y2026": {
+    "n": 105,
+    "win": 62.9,
+    "pf": 1.31,
+    "net_r": 12.1
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 28,
+    "win": 75.0,
+    "pf": 1.44,
+    "net_r": 2.6
+   },
+   "gold_other": {
+    "n": 25,
+    "win": 72.0,
+    "pf": 0.93,
+    "net_r": -0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 26,
+    "s": 120,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 296,
+    "win": 69.3,
+    "pf": 1.51,
+    "net_r": 45.8
+   },
+   "h1": {
+    "n": 169,
+    "win": 71.6,
+    "pf": 1.68,
+    "net_r": 32.3
+   },
+   "h2": {
+    "n": 127,
+    "win": 66.1,
+    "pf": 1.31,
+    "net_r": 13.4
+   },
+   "y2024": {
+    "n": 289,
+    "win": 76.5,
+    "pf": 2.0,
+    "net_r": 64.9
+   },
+   "y2026": {
+    "n": 337,
+    "win": 68.0,
+    "pf": 1.11,
+    "net_r": 12.1
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 31,
+    "win": 74.2,
+    "pf": 2.59,
+    "net_r": 12.7
+   },
+   "gold_other": {
+    "n": 77,
+    "win": 66.2,
+    "pf": 0.93,
+    "net_r": -1.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 22,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 78,
+    "win": 69.2,
+    "pf": 1.47,
+    "net_r": 10.5
+   },
+   "h1": {
+    "n": 40,
+    "win": 72.5,
+    "pf": 1.43,
+    "net_r": 4.3
+   },
+   "h2": {
+    "n": 38,
+    "win": 65.8,
+    "pf": 1.51,
+    "net_r": 6.2
+   },
+   "y2024": {
+    "n": 94,
+    "win": 70.2,
+    "pf": 1.24,
+    "net_r": 6.2
+   },
+   "y2026": {
+    "n": 78,
+    "win": 66.7,
+    "pf": 1.39,
+    "net_r": 9.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 14,
+    "win": 71.4,
+    "pf": 1.64,
+    "net_r": 2.4
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 56.2,
+    "pf": 0.8,
+    "net_r": -1.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 288,
+    "win": 69.1,
+    "pf": 1.35,
+    "net_r": 31.2
+   },
+   "h1": {
+    "n": 151,
+    "win": 72.2,
+    "pf": 1.37,
+    "net_r": 16.0
+   },
+   "h2": {
+    "n": 137,
+    "win": 65.7,
+    "pf": 1.33,
+    "net_r": 15.2
+   },
+   "y2024": {
+    "n": 254,
+    "win": 77.6,
+    "pf": 1.86,
+    "net_r": 47.0
+   },
+   "y2026": {
+    "n": 231,
+    "win": 65.4,
+    "pf": 1.22,
+    "net_r": 17.3
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 37,
+    "win": 67.6,
+    "pf": 0.8,
+    "net_r": -2.2
+   },
+   "gold_other": {
+    "n": 51,
+    "win": 70.6,
+    "pf": 0.82,
+    "net_r": -3.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 14,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 533,
+    "win": 68.9,
+    "pf": 1.22,
+    "net_r": 36.0
+   },
+   "h1": {
+    "n": 258,
+    "win": 68.2,
+    "pf": 1.4,
+    "net_r": 32.2
+   },
+   "h2": {
+    "n": 275,
+    "win": 69.5,
+    "pf": 1.04,
+    "net_r": 3.8
+   },
+   "y2024": {
+    "n": 473,
+    "win": 69.8,
+    "pf": 1.2,
+    "net_r": 27.2
+   },
+   "y2026": {
+    "n": 475,
+    "win": 71.4,
+    "pf": 1.13,
+    "net_r": 18.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 46,
+    "win": 58.7,
+    "pf": 0.37,
+    "net_r": -13.6
+   },
+   "gold_other": {
+    "n": 95,
+    "win": 66.3,
+    "pf": 0.71,
+    "net_r": -9.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 125,
+    "win": 68.8,
+    "pf": 1.58,
+    "net_r": 22.2
+   },
+   "h1": {
+    "n": 58,
+    "win": 63.8,
+    "pf": 1.2,
+    "net_r": 4.1
+   },
+   "h2": {
+    "n": 67,
+    "win": 73.1,
+    "pf": 2.02,
+    "net_r": 18.1
+   },
+   "y2024": {
+    "n": 140,
+    "win": 82.9,
+    "pf": 3.25,
+    "net_r": 54.8
+   },
+   "y2026": {
+    "n": 114,
+    "win": 71.9,
+    "pf": 1.34,
+    "net_r": 10.9
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 20,
+    "win": 80.0,
+    "pf": 4.06,
+    "net_r": 11.0
+   },
+   "gold_other": {
+    "n": 25,
+    "win": 60.0,
+    "pf": 1.13,
+    "net_r": 1.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 14,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 319,
+    "win": 68.7,
+    "pf": 1.27,
+    "net_r": 27.1
+   },
+   "h1": {
+    "n": 166,
+    "win": 65.7,
+    "pf": 1.39,
+    "net_r": 22.0
+   },
+   "h2": {
+    "n": 153,
+    "win": 71.9,
+    "pf": 1.12,
+    "net_r": 5.1
+   },
+   "y2024": {
+    "n": 231,
+    "win": 69.3,
+    "pf": 1.23,
+    "net_r": 15.4
+   },
+   "y2026": {
+    "n": 309,
+    "win": 72.2,
+    "pf": 1.2,
+    "net_r": 16.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 45.5,
+    "pf": 0.1,
+    "net_r": -6.2
+   },
+   "gold_other": {
+    "n": 54,
+    "win": 68.5,
+    "pf": 0.97,
+    "net_r": -0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 153,
+    "win": 68.6,
+    "pf": 1.34,
+    "net_r": 16.7
+   },
+   "h1": {
+    "n": 73,
+    "win": 67.1,
+    "pf": 1.35,
+    "net_r": 8.3
+   },
+   "h2": {
+    "n": 80,
+    "win": 70.0,
+    "pf": 1.33,
+    "net_r": 8.3
+   },
+   "y2024": {
+    "n": 144,
+    "win": 72.2,
+    "pf": 1.43,
+    "net_r": 17.6
+   },
+   "y2026": {
+    "n": 130,
+    "win": 70.8,
+    "pf": 1.36,
+    "net_r": 13.8
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 23,
+    "win": 87.0,
+    "pf": 10.77,
+    "net_r": 13.7
+   },
+   "gold_other": {
+    "n": 21,
+    "win": 66.7,
+    "pf": 1.04,
+    "net_r": 0.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 207,
+    "win": 68.6,
+    "pf": 1.27,
+    "net_r": 18.0
+   },
+   "h1": {
+    "n": 106,
+    "win": 70.8,
+    "pf": 1.12,
+    "net_r": 3.8
+   },
+   "h2": {
+    "n": 101,
+    "win": 66.3,
+    "pf": 1.42,
+    "net_r": 14.2
+   },
+   "y2024": {
+    "n": 191,
+    "win": 74.3,
+    "pf": 1.57,
+    "net_r": 27.3
+   },
+   "y2026": {
+    "n": 167,
+    "win": 68.3,
+    "pf": 1.29,
+    "net_r": 15.1
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 31,
+    "win": 58.1,
+    "pf": 0.54,
+    "net_r": -5.8
+   },
+   "gold_other": {
+    "n": 37,
+    "win": 75.7,
+    "pf": 1.06,
+    "net_r": 0.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 10,
+    "n2": 21
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 133,
+    "win": 68.4,
+    "pf": 1.55,
+    "net_r": 24.3
+   },
+   "h1": {
+    "n": 57,
+    "win": 68.4,
+    "pf": 1.58,
+    "net_r": 10.9
+   },
+   "h2": {
+    "n": 76,
+    "win": 68.4,
+    "pf": 1.53,
+    "net_r": 13.5
+   },
+   "y2024": {
+    "n": 101,
+    "win": 60.4,
+    "pf": 1.08,
+    "net_r": 3.4
+   },
+   "y2026": {
+    "n": 90,
+    "win": 72.2,
+    "pf": 1.82,
+    "net_r": 21.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 3,
+    "win": 33.3,
+    "pf": 0.23,
+    "net_r": -1.9
+   },
+   "gold_other": {
+    "n": 14,
+    "win": 50.0,
+    "pf": 0.48,
+    "net_r": -4.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 291,
+    "win": 68.4,
+    "pf": 1.47,
+    "net_r": 41.3
+   },
+   "h1": {
+    "n": 158,
+    "win": 68.4,
+    "pf": 1.59,
+    "net_r": 27.3
+   },
+   "h2": {
+    "n": 133,
+    "win": 68.4,
+    "pf": 1.33,
+    "net_r": 14.1
+   },
+   "y2024": {
+    "n": 256,
+    "win": 77.3,
+    "pf": 2.34,
+    "net_r": 73.0
+   },
+   "y2026": {
+    "n": 317,
+    "win": 69.4,
+    "pf": 1.14,
+    "net_r": 13.3
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 27,
+    "win": 70.4,
+    "pf": 1.76,
+    "net_r": 6.2
+   },
+   "gold_other": {
+    "n": 62,
+    "win": 61.3,
+    "pf": 0.88,
+    "net_r": -2.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 331,
+    "win": 68.3,
+    "pf": 1.38,
+    "net_r": 38.1
+   },
+   "h1": {
+    "n": 183,
+    "win": 68.9,
+    "pf": 1.52,
+    "net_r": 27.8
+   },
+   "h2": {
+    "n": 148,
+    "win": 67.6,
+    "pf": 1.21,
+    "net_r": 10.3
+   },
+   "y2024": {
+    "n": 275,
+    "win": 75.6,
+    "pf": 2.12,
+    "net_r": 71.3
+   },
+   "y2026": {
+    "n": 347,
+    "win": 70.3,
+    "pf": 1.22,
+    "net_r": 22.3
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 2.32,
+    "net_r": 9.1
+   },
+   "gold_other": {
+    "n": 66,
+    "win": 62.1,
+    "pf": 0.79,
+    "net_r": -5.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 259,
+    "win": 68.3,
+    "pf": 1.3,
+    "net_r": 24.3
+   },
+   "h1": {
+    "n": 131,
+    "win": 71.8,
+    "pf": 1.22,
+    "net_r": 8.4
+   },
+   "h2": {
+    "n": 128,
+    "win": 64.8,
+    "pf": 1.36,
+    "net_r": 15.9
+   },
+   "y2024": {
+    "n": 231,
+    "win": 76.2,
+    "pf": 1.71,
+    "net_r": 37.7
+   },
+   "y2026": {
+    "n": 200,
+    "win": 69.0,
+    "pf": 1.4,
+    "net_r": 25.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 36,
+    "win": 66.7,
+    "pf": 0.73,
+    "net_r": -3.1
+   },
+   "gold_other": {
+    "n": 43,
+    "win": 79.1,
+    "pf": 1.27,
+    "net_r": 2.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 25
+   },
+   "exit": "MA5",
+   "side": "SELL",
+   "dev": {
+    "n": 110,
+    "win": 68.2,
+    "pf": 1.52,
+    "net_r": 6.8
+   },
+   "h1": {
+    "n": 61,
+    "win": 65.6,
+    "pf": 1.87,
+    "net_r": 5.4
+   },
+   "h2": {
+    "n": 49,
+    "win": 71.4,
+    "pf": 1.21,
+    "net_r": 1.5
+   },
+   "y2024": {
+    "n": 69,
+    "win": 63.8,
+    "pf": 1.26,
+    "net_r": 3.5
+   },
+   "y2026": {
+    "n": 242,
+    "win": 65.3,
+    "pf": 1.15,
+    "net_r": 6.9
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 14,
+    "win": 50.0,
+    "pf": 0.8,
+    "net_r": -0.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 1,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 163,
+    "win": 68.1,
+    "pf": 1.5,
+    "net_r": 26.1
+   },
+   "h1": {
+    "n": 78,
+    "win": 67.9,
+    "pf": 1.4,
+    "net_r": 9.8
+   },
+   "h2": {
+    "n": 85,
+    "win": 68.2,
+    "pf": 1.6,
+    "net_r": 16.3
+   },
+   "y2024": {
+    "n": 154,
+    "win": 79.2,
+    "pf": 2.49,
+    "net_r": 48.8
+   },
+   "y2026": {
+    "n": 141,
+    "win": 68.8,
+    "pf": 1.11,
+    "net_r": 4.6
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 20,
+    "win": 80.0,
+    "pf": 3.6,
+    "net_r": 9.3
+   },
+   "gold_other": {
+    "n": 29,
+    "win": 62.1,
+    "pf": 1.06,
+    "net_r": 0.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 168,
+    "win": 67.9,
+    "pf": 1.28,
+    "net_r": 15.4
+   },
+   "h1": {
+    "n": 79,
+    "win": 65.8,
+    "pf": 1.24,
+    "net_r": 6.4
+   },
+   "h2": {
+    "n": 89,
+    "win": 69.7,
+    "pf": 1.32,
+    "net_r": 9.0
+   },
+   "y2024": {
+    "n": 158,
+    "win": 70.3,
+    "pf": 1.3,
+    "net_r": 14.5
+   },
+   "y2026": {
+    "n": 135,
+    "win": 69.6,
+    "pf": 1.26,
+    "net_r": 10.9
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 27,
+    "win": 74.1,
+    "pf": 3.54,
+    "net_r": 9.9
+   },
+   "gold_other": {
+    "n": 22,
+    "win": 63.6,
+    "pf": 0.92,
+    "net_r": -0.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 177,
+    "win": 67.8,
+    "pf": 1.68,
+    "net_r": 36.8
+   },
+   "h1": {
+    "n": 109,
+    "win": 67.9,
+    "pf": 1.79,
+    "net_r": 24.9
+   },
+   "h2": {
+    "n": 68,
+    "win": 67.6,
+    "pf": 1.53,
+    "net_r": 11.9
+   },
+   "y2024": {
+    "n": 141,
+    "win": 64.5,
+    "pf": 1.48,
+    "net_r": 22.3
+   },
+   "y2026": {
+    "n": 230,
+    "win": 59.6,
+    "pf": 1.11,
+    "net_r": 10.5
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 1.08,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 42,
+    "win": 47.6,
+    "pf": 0.58,
+    "net_r": -9.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 10
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 124,
+    "win": 67.7,
+    "pf": 1.49,
+    "net_r": 19.8
+   },
+   "h1": {
+    "n": 55,
+    "win": 69.1,
+    "pf": 1.61,
+    "net_r": 10.2
+   },
+   "h2": {
+    "n": 69,
+    "win": 66.7,
+    "pf": 1.4,
+    "net_r": 9.6
+   },
+   "y2024": {
+    "n": 143,
+    "win": 78.3,
+    "pf": 2.47,
+    "net_r": 46.6
+   },
+   "y2026": {
+    "n": 110,
+    "win": 70.9,
+    "pf": 1.2,
+    "net_r": 6.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 19,
+    "win": 89.5,
+    "pf": 5.46,
+    "net_r": 10.4
+   },
+   "gold_other": {
+    "n": 24,
+    "win": 75.0,
+    "pf": 2.36,
+    "net_r": 8.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 60,
+    "s": 52,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 189,
+    "win": 67.7,
+    "pf": 1.35,
+    "net_r": 21.4
+   },
+   "h1": {
+    "n": 108,
+    "win": 67.6,
+    "pf": 1.32,
+    "net_r": 10.9
+   },
+   "h2": {
+    "n": 81,
+    "win": 67.9,
+    "pf": 1.39,
+    "net_r": 10.5
+   },
+   "y2024": {
+    "n": 213,
+    "win": 71.4,
+    "pf": 1.52,
+    "net_r": 31.7
+   },
+   "y2026": {
+    "n": 180,
+    "win": 65.6,
+    "pf": 1.07,
+    "net_r": 4.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 17,
+    "win": 88.2,
+    "pf": 5.04,
+    "net_r": 9.2
+   },
+   "gold_other": {
+    "n": 33,
+    "win": 63.6,
+    "pf": 0.98,
+    "net_r": -0.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 4.238,
+    "flt": "ema200",
+    "rsi": 14,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 517,
+    "win": 67.7,
+    "pf": 1.31,
+    "net_r": 51.8
+   },
+   "h1": {
+    "n": 226,
+    "win": 66.4,
+    "pf": 1.38,
+    "net_r": 28.2
+   },
+   "h2": {
+    "n": 291,
+    "win": 68.7,
+    "pf": 1.25,
+    "net_r": 23.6
+   },
+   "y2024": {
+    "n": 494,
+    "win": 65.0,
+    "pf": 1.05,
+    "net_r": 8.9
+   },
+   "y2026": {
+    "n": 507,
+    "win": 68.6,
+    "pf": 1.12,
+    "net_r": 18.4
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 52,
+    "win": 75.0,
+    "pf": 1.53,
+    "net_r": 7.9
+   },
+   "gold_other": {
+    "n": 115,
+    "win": 67.0,
+    "pf": 0.84,
+    "net_r": -5.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 60,
+    "s": 120,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 71,
+    "win": 67.6,
+    "pf": 1.68,
+    "net_r": 15.1
+   },
+   "h1": {
+    "n": 45,
+    "win": 60.0,
+    "pf": 1.16,
+    "net_r": 2.8
+   },
+   "h2": {
+    "n": 26,
+    "win": 80.8,
+    "pf": 3.41,
+    "net_r": 12.4
+   },
+   "y2024": {
+    "n": 96,
+    "win": 71.9,
+    "pf": 1.66,
+    "net_r": 18.4
+   },
+   "y2026": {
+    "n": 67,
+    "win": 70.1,
+    "pf": 1.76,
+    "net_r": 14.2
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 9,
+    "win": 100.0,
+    "pf": 99.0,
+    "net_r": 9.0
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 66.7,
+    "pf": 1.78,
+    "net_r": 3.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 60,
+    "s": 60,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 187,
+    "win": 67.4,
+    "pf": 1.35,
+    "net_r": 20.9
+   },
+   "h1": {
+    "n": 106,
+    "win": 67.9,
+    "pf": 1.36,
+    "net_r": 11.6
+   },
+   "h2": {
+    "n": 81,
+    "win": 66.7,
+    "pf": 1.33,
+    "net_r": 9.3
+   },
+   "y2024": {
+    "n": 214,
+    "win": 70.6,
+    "pf": 1.4,
+    "net_r": 25.4
+   },
+   "y2026": {
+    "n": 183,
+    "win": 66.7,
+    "pf": 1.1,
+    "net_r": 6.3
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 18,
+    "win": 88.9,
+    "pf": 5.71,
+    "net_r": 10.8
+   },
+   "gold_other": {
+    "n": 33,
+    "win": 63.6,
+    "pf": 0.99,
+    "net_r": -0.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 156,
+    "win": 67.3,
+    "pf": 1.37,
+    "net_r": 18.8
+   },
+   "h1": {
+    "n": 72,
+    "win": 70.8,
+    "pf": 1.6,
+    "net_r": 12.2
+   },
+   "h2": {
+    "n": 84,
+    "win": 64.3,
+    "pf": 1.21,
+    "net_r": 6.6
+   },
+   "y2024": {
+    "n": 157,
+    "win": 77.7,
+    "pf": 2.42,
+    "net_r": 51.1
+   },
+   "y2026": {
+    "n": 134,
+    "win": 67.2,
+    "pf": 1.1,
+    "net_r": 4.3
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 20,
+    "win": 90.0,
+    "pf": 4.79,
+    "net_r": 8.8
+   },
+   "gold_other": {
+    "n": 29,
+    "win": 75.9,
+    "pf": 2.06,
+    "net_r": 7.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 6,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 2,
+    "flt": "ema200"
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 432,
+    "win": 67.1,
+    "pf": 1.33,
+    "net_r": 47.0
+   },
+   "h1": {
+    "n": 203,
+    "win": 65.5,
+    "pf": 1.51,
+    "net_r": 35.1
+   },
+   "h2": {
+    "n": 229,
+    "win": 68.6,
+    "pf": 1.16,
+    "net_r": 12.0
+   },
+   "y2024": {
+    "n": 419,
+    "win": 71.4,
+    "pf": 1.45,
+    "net_r": 53.1
+   },
+   "y2026": {
+    "n": 425,
+    "win": 66.1,
+    "pf": 1.08,
+    "net_r": 11.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 47,
+    "win": 74.5,
+    "pf": 1.58,
+    "net_r": 7.9
+   },
+   "gold_other": {
+    "n": 77,
+    "win": 70.1,
+    "pf": 1.02,
+    "net_r": 0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 4.238,
+    "flt": "ema200",
+    "rsi": 6,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 601,
+    "win": 67.1,
+    "pf": 1.2,
+    "net_r": 40.1
+   },
+   "h1": {
+    "n": 261,
+    "win": 64.4,
+    "pf": 1.13,
+    "net_r": 11.9
+   },
+   "h2": {
+    "n": 340,
+    "win": 69.1,
+    "pf": 1.27,
+    "net_r": 28.2
+   },
+   "y2024": {
+    "n": 596,
+    "win": 66.8,
+    "pf": 1.06,
+    "net_r": 11.8
+   },
+   "y2026": {
+    "n": 566,
+    "win": 73.0,
+    "pf": 1.39,
+    "net_r": 60.4
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 58,
+    "win": 72.4,
+    "pf": 1.34,
+    "net_r": 5.8
+   },
+   "gold_other": {
+    "n": 132,
+    "win": 72.0,
+    "pf": 1.07,
+    "net_r": 2.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 5.5,
+    "flt": "ema200",
+    "rsi": 14,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 446,
+    "win": 67.0,
+    "pf": 1.29,
+    "net_r": 42.6
+   },
+   "h1": {
+    "n": 208,
+    "win": 64.4,
+    "pf": 1.24,
+    "net_r": 17.5
+   },
+   "h2": {
+    "n": 238,
+    "win": 69.3,
+    "pf": 1.34,
+    "net_r": 25.1
+   },
+   "y2024": {
+    "n": 430,
+    "win": 67.7,
+    "pf": 1.22,
+    "net_r": 30.0
+   },
+   "y2026": {
+    "n": 451,
+    "win": 68.1,
+    "pf": 1.13,
+    "net_r": 17.9
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 47,
+    "win": 78.7,
+    "pf": 1.81,
+    "net_r": 8.4
+   },
+   "gold_other": {
+    "n": 102,
+    "win": 67.6,
+    "pf": 0.77,
+    "net_r": -7.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 159,
+    "win": 66.7,
+    "pf": 1.34,
+    "net_r": 17.7
+   },
+   "h1": {
+    "n": 75,
+    "win": 65.3,
+    "pf": 1.19,
+    "net_r": 4.8
+   },
+   "h2": {
+    "n": 84,
+    "win": 67.9,
+    "pf": 1.48,
+    "net_r": 12.9
+   },
+   "y2024": {
+    "n": 153,
+    "win": 80.4,
+    "pf": 2.67,
+    "net_r": 51.1
+   },
+   "y2026": {
+    "n": 139,
+    "win": 71.2,
+    "pf": 1.35,
+    "net_r": 13.7
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 20,
+    "win": 80.0,
+    "pf": 3.6,
+    "net_r": 9.3
+   },
+   "gold_other": {
+    "n": 28,
+    "win": 64.3,
+    "pf": 1.16,
+    "net_r": 1.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 3,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 176,
+    "win": 66.5,
+    "pf": 1.58,
+    "net_r": 32.5
+   },
+   "h1": {
+    "n": 108,
+    "win": 66.7,
+    "pf": 1.69,
+    "net_r": 22.4
+   },
+   "h2": {
+    "n": 68,
+    "win": 66.2,
+    "pf": 1.43,
+    "net_r": 10.1
+   },
+   "y2024": {
+    "n": 136,
+    "win": 65.4,
+    "pf": 1.54,
+    "net_r": 23.8
+   },
+   "y2026": {
+    "n": 229,
+    "win": 59.8,
+    "pf": 1.12,
+    "net_r": 11.5
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 12,
+    "win": 58.3,
+    "pf": 0.86,
+    "net_r": -0.8
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 45.0,
+    "pf": 0.52,
+    "net_r": -10.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 4,
+   "neighbours_total": 6,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 5.5,
+    "flt": "none",
+    "rsi": 6,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 768,
+    "win": 66.5,
+    "pf": 1.17,
+    "net_r": 44.4
+   },
+   "h1": {
+    "n": 350,
+    "win": 66.9,
+    "pf": 1.31,
+    "net_r": 36.2
+   },
+   "h2": {
+    "n": 418,
+    "win": 66.3,
+    "pf": 1.06,
+    "net_r": 8.2
+   },
+   "y2024": {
+    "n": 787,
+    "win": 69.1,
+    "pf": 1.26,
+    "net_r": 62.3
+   },
+   "y2026": {
+    "n": 766,
+    "win": 69.5,
+    "pf": 1.09,
+    "net_r": 20.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 86,
+    "win": 67.4,
+    "pf": 1.03,
+    "net_r": 0.9
+   },
+   "gold_other": {
+    "n": 174,
+    "win": 66.1,
+    "pf": 0.77,
+    "net_r": -13.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 176,
+    "win": 65.9,
+    "pf": 1.51,
+    "net_r": 29.8
+   },
+   "h1": {
+    "n": 110,
+    "win": 67.3,
+    "pf": 1.67,
+    "net_r": 22.4
+   },
+   "h2": {
+    "n": 66,
+    "win": 63.6,
+    "pf": 1.3,
+    "net_r": 7.4
+   },
+   "y2024": {
+    "n": 140,
+    "win": 65.0,
+    "pf": 1.61,
+    "net_r": 26.2
+   },
+   "y2026": {
+    "n": 225,
+    "win": 58.7,
+    "pf": 1.07,
+    "net_r": 7.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 1.08,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 39,
+    "win": 51.3,
+    "pf": 0.69,
+    "net_r": -6.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 22,
+    "mult": 4.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 258,
+    "win": 65.9,
+    "pf": 1.42,
+    "net_r": 38.2
+   },
+   "h1": {
+    "n": 138,
+    "win": 69.6,
+    "pf": 1.66,
+    "net_r": 28.6
+   },
+   "h2": {
+    "n": 120,
+    "win": 61.7,
+    "pf": 1.2,
+    "net_r": 9.6
+   },
+   "y2024": {
+    "n": 189,
+    "win": 59.8,
+    "pf": 1.07,
+    "net_r": 5.5
+   },
+   "y2026": {
+    "n": 228,
+    "win": 65.8,
+    "pf": 1.4,
+    "net_r": 32.3
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 36.4,
+    "pf": 0.24,
+    "net_r": -6.3
+   },
+   "gold_other": {
+    "n": 44,
+    "win": 61.4,
+    "pf": 0.79,
+    "net_r": -4.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 60,
+    "s": 52,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 85,
+    "win": 65.9,
+    "pf": 1.42,
+    "net_r": 12.0
+   },
+   "h1": {
+    "n": 49,
+    "win": 63.3,
+    "pf": 1.27,
+    "net_r": 4.7
+   },
+   "h2": {
+    "n": 36,
+    "win": 69.4,
+    "pf": 1.65,
+    "net_r": 7.3
+   },
+   "y2024": {
+    "n": 111,
+    "win": 71.2,
+    "pf": 1.7,
+    "net_r": 23.0
+   },
+   "y2026": {
+    "n": 78,
+    "win": 71.8,
+    "pf": 1.97,
+    "net_r": 20.2
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 12,
+    "win": 100.0,
+    "pf": 99.0,
+    "net_r": 10.6
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 66.7,
+    "pf": 1.77,
+    "net_r": 3.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 60,
+    "s": 60,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 85,
+    "win": 65.9,
+    "pf": 1.42,
+    "net_r": 12.0
+   },
+   "h1": {
+    "n": 49,
+    "win": 63.3,
+    "pf": 1.27,
+    "net_r": 4.7
+   },
+   "h2": {
+    "n": 36,
+    "win": 69.4,
+    "pf": 1.65,
+    "net_r": 7.3
+   },
+   "y2024": {
+    "n": 111,
+    "win": 71.2,
+    "pf": 1.62,
+    "net_r": 20.4
+   },
+   "y2026": {
+    "n": 81,
+    "win": 72.8,
+    "pf": 2.02,
+    "net_r": 21.2
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 12,
+    "win": 100.0,
+    "pf": 99.0,
+    "net_r": 10.6
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 66.7,
+    "pf": 1.77,
+    "net_r": 3.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 45,
+    "n1": 9,
+    "n2": 21
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 114,
+    "win": 65.8,
+    "pf": 1.37,
+    "net_r": 15.4
+   },
+   "h1": {
+    "n": 48,
+    "win": 68.8,
+    "pf": 1.6,
+    "net_r": 9.5
+   },
+   "h2": {
+    "n": 66,
+    "win": 63.6,
+    "pf": 1.23,
+    "net_r": 5.9
+   },
+   "y2024": {
+    "n": 94,
+    "win": 60.6,
+    "pf": 1.09,
+    "net_r": 3.5
+   },
+   "y2026": {
+    "n": 81,
+    "win": 72.8,
+    "pf": 1.88,
+    "net_r": 20.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 3,
+    "win": 33.3,
+    "pf": 0.23,
+    "net_r": -1.9
+   },
+   "gold_other": {
+    "n": 13,
+    "win": 53.8,
+    "pf": 0.54,
+    "net_r": -3.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 3,
+    "flt": "ema200"
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 369,
+    "win": 65.0,
+    "pf": 1.25,
+    "net_r": 32.2
+   },
+   "h1": {
+    "n": 185,
+    "win": 63.8,
+    "pf": 1.49,
+    "net_r": 31.7
+   },
+   "h2": {
+    "n": 184,
+    "win": 66.3,
+    "pf": 1.01,
+    "net_r": 0.5
+   },
+   "y2024": {
+    "n": 338,
+    "win": 67.2,
+    "pf": 1.18,
+    "net_r": 19.7
+   },
+   "y2026": {
+    "n": 362,
+    "win": 64.9,
+    "pf": 1.07,
+    "net_r": 8.5
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 30,
+    "win": 70.0,
+    "pf": 1.86,
+    "net_r": 7.9
+   },
+   "gold_other": {
+    "n": 60,
+    "win": 65.0,
+    "pf": 0.64,
+    "net_r": -8.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 167,
+    "win": 64.7,
+    "pf": 1.46,
+    "net_r": 25.5
+   },
+   "h1": {
+    "n": 99,
+    "win": 66.7,
+    "pf": 1.71,
+    "net_r": 20.8
+   },
+   "h2": {
+    "n": 68,
+    "win": 61.8,
+    "pf": 1.18,
+    "net_r": 4.7
+   },
+   "y2024": {
+    "n": 124,
+    "win": 62.9,
+    "pf": 1.38,
+    "net_r": 16.2
+   },
+   "y2026": {
+    "n": 216,
+    "win": 59.3,
+    "pf": 1.11,
+    "net_r": 9.6
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 8,
+    "win": 37.5,
+    "pf": 0.37,
+    "net_r": -3.6
+   },
+   "gold_other": {
+    "n": 38,
+    "win": 50.0,
+    "pf": 0.68,
+    "net_r": -6.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 175,
+    "win": 64.6,
+    "pf": 1.42,
+    "net_r": 25.5
+   },
+   "h1": {
+    "n": 109,
+    "win": 65.1,
+    "pf": 1.51,
+    "net_r": 18.1
+   },
+   "h2": {
+    "n": 66,
+    "win": 63.6,
+    "pf": 1.3,
+    "net_r": 7.4
+   },
+   "y2024": {
+    "n": 131,
+    "win": 65.6,
+    "pf": 1.64,
+    "net_r": 25.4
+   },
+   "y2026": {
+    "n": 222,
+    "win": 58.6,
+    "pf": 1.07,
+    "net_r": 6.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 11,
+    "win": 63.6,
+    "pf": 1.08,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 39,
+    "win": 48.7,
+    "pf": 0.62,
+    "net_r": -7.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 10,
+    "flt": "ema200",
+    "key": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 422,
+    "win": 64.5,
+    "pf": 1.18,
+    "net_r": 26.3
+   },
+   "h1": {
+    "n": 188,
+    "win": 59.0,
+    "pf": 1.12,
+    "net_r": 9.1
+   },
+   "h2": {
+    "n": 234,
+    "win": 68.8,
+    "pf": 1.23,
+    "net_r": 17.2
+   },
+   "y2024": {
+    "n": 399,
+    "win": 68.7,
+    "pf": 1.33,
+    "net_r": 39.5
+   },
+   "y2026": {
+    "n": 397,
+    "win": 69.5,
+    "pf": 1.2,
+    "net_r": 23.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 43,
+    "win": 79.1,
+    "pf": 1.79,
+    "net_r": 8.1
+   },
+   "gold_other": {
+    "n": 81,
+    "win": 71.6,
+    "pf": 1.39,
+    "net_r": 9.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 433,
+    "win": 64.4,
+    "pf": 1.19,
+    "net_r": 28.6
+   },
+   "h1": {
+    "n": 193,
+    "win": 57.5,
+    "pf": 1.06,
+    "net_r": 4.7
+   },
+   "h2": {
+    "n": 240,
+    "win": 70.0,
+    "pf": 1.33,
+    "net_r": 23.9
+   },
+   "y2024": {
+    "n": 397,
+    "win": 69.3,
+    "pf": 1.43,
+    "net_r": 50.4
+   },
+   "y2026": {
+    "n": 402,
+    "win": 71.1,
+    "pf": 1.26,
+    "net_r": 29.9
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 42,
+    "win": 81.0,
+    "pf": 2.12,
+    "net_r": 10.3
+   },
+   "gold_other": {
+    "n": 83,
+    "win": 71.1,
+    "pf": 1.43,
+    "net_r": 10.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "QQE",
+   "params": {
+    "factor": 5.5,
+    "flt": "ema200",
+    "rsi": 6,
+    "sf": 5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 516,
+    "win": 64.3,
+    "pf": 1.18,
+    "net_r": 32.4
+   },
+   "h1": {
+    "n": 225,
+    "win": 61.3,
+    "pf": 1.12,
+    "net_r": 10.8
+   },
+   "h2": {
+    "n": 291,
+    "win": 66.7,
+    "pf": 1.22,
+    "net_r": 21.6
+   },
+   "y2024": {
+    "n": 504,
+    "win": 65.9,
+    "pf": 1.08,
+    "net_r": 14.2
+   },
+   "y2026": {
+    "n": 522,
+    "win": 72.0,
+    "pf": 1.33,
+    "net_r": 47.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 53,
+    "win": 66.0,
+    "pf": 0.92,
+    "net_r": -1.5
+   },
+   "gold_other": {
+    "n": 120,
+    "win": 66.7,
+    "pf": 0.94,
+    "net_r": -2.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 22,
+    "mult": 4.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 390,
+    "win": 64.1,
+    "pf": 1.31,
+    "net_r": 45.0
+   },
+   "h1": {
+    "n": 192,
+    "win": 66.7,
+    "pf": 1.45,
+    "net_r": 29.8
+   },
+   "h2": {
+    "n": 198,
+    "win": 61.6,
+    "pf": 1.19,
+    "net_r": 15.2
+   },
+   "y2024": {
+    "n": 346,
+    "win": 59.0,
+    "pf": 1.06,
+    "net_r": 9.1
+   },
+   "y2026": {
+    "n": 354,
+    "win": 61.6,
+    "pf": 1.18,
+    "net_r": 25.1
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 40,
+    "win": 47.5,
+    "pf": 0.46,
+    "net_r": -13.3
+   },
+   "gold_other": {
+    "n": 71,
+    "win": 60.6,
+    "pf": 0.79,
+    "net_r": -6.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 4.0,
+    "per": 150
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 208,
+    "win": 63.9,
+    "pf": 1.32,
+    "net_r": 24.4
+   },
+   "h1": {
+    "n": 107,
+    "win": 65.4,
+    "pf": 1.41,
+    "net_r": 15.3
+   },
+   "h2": {
+    "n": 101,
+    "win": 62.4,
+    "pf": 1.23,
+    "net_r": 9.0
+   },
+   "y2024": {
+    "n": 182,
+    "win": 59.3,
+    "pf": 1.1,
+    "net_r": 7.1
+   },
+   "y2026": {
+    "n": 212,
+    "win": 63.7,
+    "pf": 1.3,
+    "net_r": 23.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 8,
+    "win": 12.5,
+    "pf": 0.06,
+    "net_r": -7.6
+   },
+   "gold_other": {
+    "n": 44,
+    "win": 36.4,
+    "pf": 0.32,
+    "net_r": -22.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 331,
+    "win": 62.5,
+    "pf": 1.29,
+    "net_r": 35.1
+   },
+   "h1": {
+    "n": 181,
+    "win": 65.2,
+    "pf": 1.53,
+    "net_r": 31.1
+   },
+   "h2": {
+    "n": 150,
+    "win": 59.3,
+    "pf": 1.06,
+    "net_r": 4.0
+   },
+   "y2024": {
+    "n": 289,
+    "win": 65.7,
+    "pf": 1.5,
+    "net_r": 48.1
+   },
+   "y2026": {
+    "n": 360,
+    "win": 58.6,
+    "pf": 1.06,
+    "net_r": 9.2
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 30,
+    "win": 76.7,
+    "pf": 1.86,
+    "net_r": 6.9
+   },
+   "gold_other": {
+    "n": 70,
+    "win": 54.3,
+    "pf": 0.78,
+    "net_r": -7.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "TP0.8",
+   "side": "BUY",
+   "dev": {
+    "n": 154,
+    "win": 62.3,
+    "pf": 1.23,
+    "net_r": 13.7
+   },
+   "h1": {
+    "n": 67,
+    "win": 64.2,
+    "pf": 1.33,
+    "net_r": 8.2
+   },
+   "h2": {
+    "n": 87,
+    "win": 60.9,
+    "pf": 1.16,
+    "net_r": 5.5
+   },
+   "y2024": {
+    "n": 139,
+    "win": 61.2,
+    "pf": 1.17,
+    "net_r": 9.3
+   },
+   "y2026": {
+    "n": 122,
+    "win": 60.7,
+    "pf": 1.13,
+    "net_r": 6.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 22,
+    "win": 86.4,
+    "pf": 3.11,
+    "net_r": 7.5
+   },
+   "gold_other": {
+    "n": 19,
+    "win": 73.7,
+    "pf": 1.52,
+    "net_r": 3.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 1,
+   "neighbours_total": 2,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 2.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 251,
+    "win": 62.2,
+    "pf": 1.27,
+    "net_r": 25.7
+   },
+   "h1": {
+    "n": 132,
+    "win": 67.4,
+    "pf": 1.55,
+    "net_r": 24.3
+   },
+   "h2": {
+    "n": 119,
+    "win": 56.3,
+    "pf": 1.03,
+    "net_r": 1.4
+   },
+   "y2024": {
+    "n": 204,
+    "win": 63.7,
+    "pf": 1.39,
+    "net_r": 28.0
+   },
+   "y2026": {
+    "n": 246,
+    "win": 59.8,
+    "pf": 1.14,
+    "net_r": 14.1
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 12,
+    "win": 41.7,
+    "pf": 0.41,
+    "net_r": -4.6
+   },
+   "gold_other": {
+    "n": 47,
+    "win": 57.4,
+    "pf": 0.85,
+    "net_r": -3.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 52,
+    "t": 9
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 331,
+    "win": 61.9,
+    "pf": 1.24,
+    "net_r": 30.0
+   },
+   "h1": {
+    "n": 184,
+    "win": 64.1,
+    "pf": 1.38,
+    "net_r": 24.3
+   },
+   "h2": {
+    "n": 147,
+    "win": 59.2,
+    "pf": 1.09,
+    "net_r": 5.7
+   },
+   "y2024": {
+    "n": 282,
+    "win": 67.0,
+    "pf": 1.68,
+    "net_r": 58.4
+   },
+   "y2026": {
+    "n": 351,
+    "win": 59.5,
+    "pf": 1.11,
+    "net_r": 15.9
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 29,
+    "win": 75.9,
+    "pf": 1.8,
+    "net_r": 6.4
+   },
+   "gold_other": {
+    "n": 68,
+    "win": 54.4,
+    "pf": 0.78,
+    "net_r": -7.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 289,
+    "win": 61.6,
+    "pf": 1.24,
+    "net_r": 25.8
+   },
+   "h1": {
+    "n": 153,
+    "win": 63.4,
+    "pf": 1.4,
+    "net_r": 21.0
+   },
+   "h2": {
+    "n": 136,
+    "win": 59.6,
+    "pf": 1.08,
+    "net_r": 4.8
+   },
+   "y2024": {
+    "n": 259,
+    "win": 65.3,
+    "pf": 1.47,
+    "net_r": 41.0
+   },
+   "y2026": {
+    "n": 320,
+    "win": 59.1,
+    "pf": 1.09,
+    "net_r": 11.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 24,
+    "win": 66.7,
+    "pf": 1.11,
+    "net_r": 1.0
+   },
+   "gold_other": {
+    "n": 61,
+    "win": 59.0,
+    "pf": 0.95,
+    "net_r": -1.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 3.0,
+    "per": 100
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 313,
+    "win": 61.3,
+    "pf": 1.18,
+    "net_r": 21.8
+   },
+   "h1": {
+    "n": 155,
+    "win": 64.5,
+    "pf": 1.34,
+    "net_r": 19.0
+   },
+   "h2": {
+    "n": 158,
+    "win": 58.2,
+    "pf": 1.04,
+    "net_r": 2.8
+   },
+   "y2024": {
+    "n": 250,
+    "win": 61.6,
+    "pf": 1.17,
+    "net_r": 17.0
+   },
+   "y2026": {
+    "n": 321,
+    "win": 62.3,
+    "pf": 1.2,
+    "net_r": 25.3
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 14,
+    "win": 42.9,
+    "pf": 0.37,
+    "net_r": -5.7
+   },
+   "gold_other": {
+    "n": 55,
+    "win": 52.7,
+    "pf": 0.61,
+    "net_r": -11.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 14,
+    "mult": 4.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 375,
+    "win": 61.3,
+    "pf": 1.18,
+    "net_r": 27.3
+   },
+   "h1": {
+    "n": 183,
+    "win": 63.4,
+    "pf": 1.3,
+    "net_r": 20.3
+   },
+   "h2": {
+    "n": 192,
+    "win": 59.4,
+    "pf": 1.09,
+    "net_r": 7.0
+   },
+   "y2024": {
+    "n": 331,
+    "win": 61.9,
+    "pf": 1.21,
+    "net_r": 27.1
+   },
+   "y2026": {
+    "n": 346,
+    "win": 61.6,
+    "pf": 1.17,
+    "net_r": 22.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 38,
+    "win": 36.8,
+    "pf": 0.29,
+    "net_r": -20.4
+   },
+   "gold_other": {
+    "n": 71,
+    "win": 49.3,
+    "pf": 0.5,
+    "net_r": -21.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 10
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 327,
+    "win": 61.2,
+    "pf": 1.21,
+    "net_r": 26.6
+   },
+   "h1": {
+    "n": 177,
+    "win": 63.3,
+    "pf": 1.4,
+    "net_r": 24.4
+   },
+   "h2": {
+    "n": 150,
+    "win": 58.7,
+    "pf": 1.03,
+    "net_r": 2.2
+   },
+   "y2024": {
+    "n": 282,
+    "win": 67.0,
+    "pf": 1.59,
+    "net_r": 53.5
+   },
+   "y2026": {
+    "n": 350,
+    "win": 59.4,
+    "pf": 1.1,
+    "net_r": 14.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 30,
+    "win": 73.3,
+    "pf": 1.55,
+    "net_r": 5.1
+   },
+   "gold_other": {
+    "n": 66,
+    "win": 54.5,
+    "pf": 0.8,
+    "net_r": -6.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 3,
+   "neighbours_total": 6,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 3.0
+   },
+   "exit": "TP0.8",
+   "side": "BUY",
+   "dev": {
+    "n": 183,
+    "win": 61.2,
+    "pf": 1.17,
+    "net_r": 12.2
+   },
+   "h1": {
+    "n": 86,
+    "win": 59.3,
+    "pf": 1.07,
+    "net_r": 2.6
+   },
+   "h2": {
+    "n": 97,
+    "win": 62.9,
+    "pf": 1.26,
+    "net_r": 9.5
+   },
+   "y2024": {
+    "n": 163,
+    "win": 59.5,
+    "pf": 1.09,
+    "net_r": 6.1
+   },
+   "y2026": {
+    "n": 146,
+    "win": 60.3,
+    "pf": 1.11,
+    "net_r": 6.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 27,
+    "win": 88.9,
+    "pf": 3.9,
+    "net_r": 10.4
+   },
+   "gold_other": {
+    "n": 22,
+    "win": 63.6,
+    "pf": 0.95,
+    "net_r": -0.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 3,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 20,
+    "mult": 2.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 209,
+    "win": 60.8,
+    "pf": 1.2,
+    "net_r": 16.2
+   },
+   "h1": {
+    "n": 116,
+    "win": 64.7,
+    "pf": 1.36,
+    "net_r": 15.0
+   },
+   "h2": {
+    "n": 93,
+    "win": 55.9,
+    "pf": 1.03,
+    "net_r": 1.2
+   },
+   "y2024": {
+    "n": 186,
+    "win": 63.4,
+    "pf": 1.39,
+    "net_r": 25.4
+   },
+   "y2026": {
+    "n": 214,
+    "win": 60.7,
+    "pf": 1.2,
+    "net_r": 16.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 11,
+    "win": 36.4,
+    "pf": 0.33,
+    "net_r": -5.3
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 67.5,
+    "pf": 1.28,
+    "net_r": 3.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 3.0,
+    "per": 150
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 309,
+    "win": 60.8,
+    "pf": 1.15,
+    "net_r": 18.5
+   },
+   "h1": {
+    "n": 159,
+    "win": 64.2,
+    "pf": 1.32,
+    "net_r": 18.2
+   },
+   "h2": {
+    "n": 150,
+    "win": 57.3,
+    "pf": 1.0,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 235,
+    "win": 60.4,
+    "pf": 1.11,
+    "net_r": 10.5
+   },
+   "y2026": {
+    "n": 299,
+    "win": 61.5,
+    "pf": 1.16,
+    "net_r": 19.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 14,
+    "win": 50.0,
+    "pf": 0.52,
+    "net_r": -3.9
+   },
+   "gold_other": {
+    "n": 57,
+    "win": 52.6,
+    "pf": 0.62,
+    "net_r": -11.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "2h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 3.0,
+    "per": 50
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 333,
+    "win": 60.7,
+    "pf": 1.15,
+    "net_r": 20.0
+   },
+   "h1": {
+    "n": 170,
+    "win": 61.2,
+    "pf": 1.17,
+    "net_r": 11.5
+   },
+   "h2": {
+    "n": 163,
+    "win": 60.1,
+    "pf": 1.13,
+    "net_r": 8.5
+   },
+   "y2024": {
+    "n": 259,
+    "win": 64.1,
+    "pf": 1.31,
+    "net_r": 29.8
+   },
+   "y2026": {
+    "n": 339,
+    "win": 62.2,
+    "pf": 1.21,
+    "net_r": 27.8
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 19,
+    "win": 36.8,
+    "pf": 0.27,
+    "net_r": -10.3
+   },
+   "gold_other": {
+    "n": 55,
+    "win": 61.8,
+    "pf": 0.88,
+    "net_r": -2.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 1,
+   "neighbours_total": 4,
+   "plateau": true
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 60,
+    "t": 9
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 326,
+    "win": 60.1,
+    "pf": 1.15,
+    "net_r": 19.6
+   },
+   "h1": {
+    "n": 180,
+    "win": 61.1,
+    "pf": 1.22,
+    "net_r": 14.6
+   },
+   "h2": {
+    "n": 146,
+    "win": 58.9,
+    "pf": 1.08,
+    "net_r": 5.0
+   },
+   "y2024": {
+    "n": 273,
+    "win": 68.1,
+    "pf": 1.76,
+    "net_r": 61.3
+   },
+   "y2026": {
+    "n": 345,
+    "win": 59.7,
+    "pf": 1.12,
+    "net_r": 16.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 29,
+    "win": 75.9,
+    "pf": 1.8,
+    "net_r": 6.4
+   },
+   "gold_other": {
+    "n": 66,
+    "win": 54.5,
+    "pf": 0.78,
+    "net_r": -6.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 2,
+   "neighbours_total": 5,
+   "plateau": true
+  }
+ ],
+ "stage2_lone": [
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 104,
+    "win": 77.9,
+    "pf": 1.51,
+    "net_r": 10.3
+   },
+   "h1": {
+    "n": 51,
+    "win": 78.4,
+    "pf": 1.12,
+    "net_r": 1.2
+   },
+   "h2": {
+    "n": 53,
+    "win": 77.4,
+    "pf": 1.87,
+    "net_r": 9.2
+   },
+   "y2024": {
+    "n": 110,
+    "win": 69.1,
+    "pf": 1.61,
+    "net_r": 20.3
+   },
+   "y2026": {
+    "n": 67,
+    "win": 65.7,
+    "pf": 1.53,
+    "net_r": 11.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 19,
+    "win": 78.9,
+    "pf": 1.54,
+    "net_r": 2.3
+   },
+   "gold_other": {
+    "n": 19,
+    "win": 78.9,
+    "pf": 4.47,
+    "net_r": 8.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 1,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 55
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 66,
+    "win": 77.3,
+    "pf": 1.76,
+    "net_r": 8.8
+   },
+   "h1": {
+    "n": 29,
+    "win": 82.8,
+    "pf": 2.08,
+    "net_r": 3.8
+   },
+   "h2": {
+    "n": 37,
+    "win": 73.0,
+    "pf": 1.63,
+    "net_r": 5.0
+   },
+   "y2024": {
+    "n": 73,
+    "win": 72.6,
+    "pf": 1.69,
+    "net_r": 13.5
+   },
+   "y2026": {
+    "n": 50,
+    "win": 72.0,
+    "pf": 1.7,
+    "net_r": 9.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 13,
+    "win": 76.9,
+    "pf": 1.55,
+    "net_r": 1.8
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 75.0,
+    "pf": 2.99,
+    "net_r": 6.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "ELLIOT",
+   "params": {
+    "base": 14,
+    "ewo": 4.0,
+    "offset": 0.96
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 84,
+    "win": 76.2,
+    "pf": 1.68,
+    "net_r": 12.8
+   },
+   "h1": {
+    "n": 39,
+    "win": 74.4,
+    "pf": 1.56,
+    "net_r": 5.1
+   },
+   "h2": {
+    "n": 45,
+    "win": 77.8,
+    "pf": 1.81,
+    "net_r": 7.7
+   },
+   "y2024": {
+    "n": 66,
+    "win": 68.2,
+    "pf": 1.05,
+    "net_r": 1.0
+   },
+   "y2026": {
+    "n": 48,
+    "win": 68.8,
+    "pf": 1.07,
+    "net_r": 1.0
+   },
+   "pairs_profitable": 6,
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "SSL",
+   "params": {
+    "flt": "none",
+    "len": 50
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 67,
+    "win": 76.1,
+    "pf": 1.62,
+    "net_r": 9.2
+   },
+   "h1": {
+    "n": 40,
+    "win": 80.0,
+    "pf": 1.87,
+    "net_r": 7.0
+   },
+   "h2": {
+    "n": 27,
+    "win": 70.4,
+    "pf": 1.32,
+    "net_r": 2.2
+   },
+   "y2024": {
+    "n": 88,
+    "win": 70.5,
+    "pf": 1.22,
+    "net_r": 5.4
+   },
+   "y2026": {
+    "n": 65,
+    "win": 70.8,
+    "pf": 1.26,
+    "net_r": 4.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 7,
+    "win": 57.1,
+    "pf": 0.64,
+    "net_r": -0.9
+   },
+   "gold_other": {
+    "n": 12,
+    "win": 58.3,
+    "pf": 0.61,
+    "net_r": -1.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "SSL",
+   "params": {
+    "flt": "none",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 67,
+    "win": 76.1,
+    "pf": 1.84,
+    "net_r": 12.3
+   },
+   "h1": {
+    "n": 40,
+    "win": 80.0,
+    "pf": 1.84,
+    "net_r": 6.8
+   },
+   "h2": {
+    "n": 27,
+    "win": 70.4,
+    "pf": 1.83,
+    "net_r": 5.5
+   },
+   "y2024": {
+    "n": 88,
+    "win": 70.5,
+    "pf": 1.43,
+    "net_r": 10.3
+   },
+   "y2026": {
+    "n": 65,
+    "win": 70.8,
+    "pf": 1.86,
+    "net_r": 15.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 7,
+    "win": 57.1,
+    "pf": 1.11,
+    "net_r": 0.3
+   },
+   "gold_other": {
+    "n": 12,
+    "win": 58.3,
+    "pf": 0.9,
+    "net_r": -0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "SSL",
+   "params": {
+    "flt": "none",
+    "len": 10
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 121,
+    "win": 76.0,
+    "pf": 1.37,
+    "net_r": 9.0
+   },
+   "h1": {
+    "n": 61,
+    "win": 82.0,
+    "pf": 1.64,
+    "net_r": 6.4
+   },
+   "h2": {
+    "n": 60,
+    "win": 70.0,
+    "pf": 1.18,
+    "net_r": 2.6
+   },
+   "y2024": {
+    "n": 117,
+    "win": 74.4,
+    "pf": 1.11,
+    "net_r": 3.2
+   },
+   "y2026": {
+    "n": 104,
+    "win": 59.6,
+    "pf": 1.13,
+    "net_r": 5.0
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 12,
+    "win": 75.0,
+    "pf": 0.65,
+    "net_r": -1.1
+   },
+   "gold_other": {
+    "n": 26,
+    "win": 53.8,
+    "pf": 0.55,
+    "net_r": -4.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 20
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 66,
+    "win": 75.8,
+    "pf": 1.67,
+    "net_r": 10.8
+   },
+   "h1": {
+    "n": 36,
+    "win": 69.4,
+    "pf": 1.13,
+    "net_r": 1.5
+   },
+   "h2": {
+    "n": 30,
+    "win": 83.3,
+    "pf": 2.85,
+    "net_r": 9.4
+   },
+   "y2024": {
+    "n": 49,
+    "win": 71.4,
+    "pf": 1.27,
+    "net_r": 3.8
+   },
+   "y2026": {
+    "n": 162,
+    "win": 73.5,
+    "pf": 1.66,
+    "net_r": 28.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 9,
+    "win": 66.7,
+    "pf": 1.55,
+    "net_r": 1.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 30,
+    "mult": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 84,
+    "win": 75.0,
+    "pf": 1.35,
+    "net_r": 6.9
+   },
+   "h1": {
+    "n": 43,
+    "win": 86.0,
+    "pf": 2.21,
+    "net_r": 6.7
+   },
+   "h2": {
+    "n": 41,
+    "win": 63.4,
+    "pf": 1.01,
+    "net_r": 0.2
+   },
+   "y2024": {
+    "n": 89,
+    "win": 74.2,
+    "pf": 1.14,
+    "net_r": 3.2
+   },
+   "y2026": {
+    "n": 72,
+    "win": 76.4,
+    "pf": 2.26,
+    "net_r": 19.3
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 9,
+    "win": 44.4,
+    "pf": 0.15,
+    "net_r": -4.4
+   },
+   "gold_other": {
+    "n": 17,
+    "win": 47.1,
+    "pf": 0.6,
+    "net_r": -2.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 30,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 140,
+    "win": 74.3,
+    "pf": 1.77,
+    "net_r": 28.4
+   },
+   "h1": {
+    "n": 59,
+    "win": 71.2,
+    "pf": 1.67,
+    "net_r": 11.7
+   },
+   "h2": {
+    "n": 81,
+    "win": 76.5,
+    "pf": 1.86,
+    "net_r": 16.7
+   },
+   "y2024": {
+    "n": 177,
+    "win": 68.9,
+    "pf": 1.34,
+    "net_r": 18.3
+   },
+   "y2026": {
+    "n": 133,
+    "win": 60.2,
+    "pf": 1.1,
+    "net_r": 5.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 23,
+    "win": 87.0,
+    "pf": 4.85,
+    "net_r": 12.6
+   },
+   "gold_other": {
+    "n": 31,
+    "win": 77.4,
+    "pf": 0.8,
+    "net_r": -1.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "none",
+    "key": 2.0
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 74,
+    "win": 74.3,
+    "pf": 1.66,
+    "net_r": 10.2
+   },
+   "h1": {
+    "n": 35,
+    "win": 82.9,
+    "pf": 2.74,
+    "net_r": 9.1
+   },
+   "h2": {
+    "n": 39,
+    "win": 66.7,
+    "pf": 1.11,
+    "net_r": 1.1
+   },
+   "y2024": {
+    "n": 79,
+    "win": 70.9,
+    "pf": 1.16,
+    "net_r": 3.6
+   },
+   "y2026": {
+    "n": 58,
+    "win": 70.7,
+    "pf": 1.2,
+    "net_r": 3.4
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 9,
+    "win": 88.9,
+    "pf": 3.34,
+    "net_r": 2.6
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 50.0,
+    "pf": 0.45,
+    "net_r": -4.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 8,
+    "flt": "ema200"
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 131,
+    "win": 74.0,
+    "pf": 1.34,
+    "net_r": 11.7
+   },
+   "h1": {
+    "n": 66,
+    "win": 75.8,
+    "pf": 1.48,
+    "net_r": 7.8
+   },
+   "h2": {
+    "n": 65,
+    "win": 72.3,
+    "pf": 1.21,
+    "net_r": 3.9
+   },
+   "y2024": {
+    "n": 104,
+    "win": 78.8,
+    "pf": 1.73,
+    "net_r": 16.4
+   },
+   "y2026": {
+    "n": 121,
+    "win": 70.2,
+    "pf": 1.08,
+    "net_r": 3.0
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 4,
+    "win": 75.0,
+    "pf": 0.87,
+    "net_r": -0.1
+   },
+   "gold_other": {
+    "n": 20,
+    "win": 65.0,
+    "pf": 0.72,
+    "net_r": -1.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "SQUEEZE_P",
+   "params": {
+    "bb": 2.0,
+    "kc": 1.25
+   },
+   "exit": "TP0.5",
+   "side": "BUY",
+   "dev": {
+    "n": 77,
+    "win": 74.0,
+    "pf": 1.29,
+    "net_r": 6.1
+   },
+   "h1": {
+    "n": 48,
+    "win": 75.0,
+    "pf": 1.37,
+    "net_r": 4.6
+   },
+   "h2": {
+    "n": 29,
+    "win": 72.4,
+    "pf": 1.18,
+    "net_r": 1.5
+   },
+   "y2024": {
+    "n": 128,
+    "win": 75.0,
+    "pf": 1.38,
+    "net_r": 12.6
+   },
+   "y2026": {
+    "n": 107,
+    "win": 70.1,
+    "pf": 1.05,
+    "net_r": 1.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 20,
+    "win": 70.0,
+    "pf": 0.71,
+    "net_r": -2.0
+   },
+   "gold_other": {
+    "n": 46,
+    "win": 67.4,
+    "pf": 0.77,
+    "net_r": -3.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "SQUEEZE_P",
+   "params": {
+    "bb": 2.0,
+    "kc": 1.25
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 77,
+    "win": 74.0,
+    "pf": 1.44,
+    "net_r": 9.2
+   },
+   "h1": {
+    "n": 48,
+    "win": 75.0,
+    "pf": 1.61,
+    "net_r": 7.6
+   },
+   "h2": {
+    "n": 29,
+    "win": 72.4,
+    "pf": 1.19,
+    "net_r": 1.6
+   },
+   "y2024": {
+    "n": 121,
+    "win": 75.2,
+    "pf": 1.89,
+    "net_r": 27.3
+   },
+   "y2026": {
+    "n": 104,
+    "win": 70.2,
+    "pf": 1.75,
+    "net_r": 24.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 18,
+    "win": 72.2,
+    "pf": 1.85,
+    "net_r": 4.8
+   },
+   "gold_other": {
+    "n": 42,
+    "win": 69.0,
+    "pf": 1.51,
+    "net_r": 6.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 14,
+    "mult": 4.0
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 250,
+    "win": 72.8,
+    "pf": 1.21,
+    "net_r": 14.5
+   },
+   "h1": {
+    "n": 131,
+    "win": 75.6,
+    "pf": 1.4,
+    "net_r": 13.3
+   },
+   "h2": {
+    "n": 119,
+    "win": 69.7,
+    "pf": 1.03,
+    "net_r": 1.2
+   },
+   "y2024": {
+    "n": 181,
+    "win": 70.7,
+    "pf": 1.1,
+    "net_r": 5.2
+   },
+   "y2026": {
+    "n": 225,
+    "win": 73.8,
+    "pf": 1.24,
+    "net_r": 14.5
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 10,
+    "win": 50.0,
+    "pf": 0.18,
+    "net_r": -5.0
+   },
+   "gold_other": {
+    "n": 46,
+    "win": 58.7,
+    "pf": 0.38,
+    "net_r": -13.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "CCI",
+   "params": {
+    "len": 14,
+    "lvl": 150
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 283,
+    "win": 72.8,
+    "pf": 1.21,
+    "net_r": 17.0
+   },
+   "h1": {
+    "n": 148,
+    "win": 74.3,
+    "pf": 1.33,
+    "net_r": 12.7
+   },
+   "h2": {
+    "n": 135,
+    "win": 71.1,
+    "pf": 1.1,
+    "net_r": 4.2
+   },
+   "y2024": {
+    "n": 192,
+    "win": 70.3,
+    "pf": 1.06,
+    "net_r": 3.7
+   },
+   "y2026": {
+    "n": 265,
+    "win": 75.5,
+    "pf": 1.36,
+    "net_r": 24.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 6,
+    "win": 50.0,
+    "pf": 0.23,
+    "net_r": -2.7
+   },
+   "gold_other": {
+    "n": 50,
+    "win": 64.0,
+    "pf": 0.49,
+    "net_r": -10.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "DONCHIAN_N",
+   "params": {
+    "n": 40
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 202,
+    "win": 72.8,
+    "pf": 1.86,
+    "net_r": 47.9
+   },
+   "h1": {
+    "n": 105,
+    "win": 66.7,
+    "pf": 1.24,
+    "net_r": 8.4
+   },
+   "h2": {
+    "n": 97,
+    "win": 79.4,
+    "pf": 2.91,
+    "net_r": 39.5
+   },
+   "y2024": {
+    "n": 263,
+    "win": 70.0,
+    "pf": 1.35,
+    "net_r": 27.4
+   },
+   "y2026": {
+    "n": 177,
+    "win": 64.4,
+    "pf": 1.17,
+    "net_r": 10.7
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 44,
+    "win": 77.3,
+    "pf": 2.08,
+    "net_r": 10.1
+   },
+   "gold_other": {
+    "n": 53,
+    "win": 66.0,
+    "pf": 0.86,
+    "net_r": -2.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "CCI",
+   "params": {
+    "len": 20,
+    "lvl": 200
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 198,
+    "win": 72.7,
+    "pf": 1.15,
+    "net_r": 8.3
+   },
+   "h1": {
+    "n": 91,
+    "win": 72.5,
+    "pf": 1.15,
+    "net_r": 4.0
+   },
+   "h2": {
+    "n": 107,
+    "win": 72.9,
+    "pf": 1.14,
+    "net_r": 4.3
+   },
+   "y2024": {
+    "n": 143,
+    "win": 72.7,
+    "pf": 1.13,
+    "net_r": 5.3
+   },
+   "y2026": {
+    "n": 173,
+    "win": 76.9,
+    "pf": 1.37,
+    "net_r": 15.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 6,
+    "win": 33.3,
+    "pf": 0.07,
+    "net_r": -4.7
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 56.2,
+    "pf": 0.25,
+    "net_r": -18.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 2,
+    "flt": "ema200"
+   },
+   "exit": "TP0.5",
+   "side": "SELL",
+   "dev": {
+    "n": 279,
+    "win": 72.4,
+    "pf": 1.24,
+    "net_r": 18.4
+   },
+   "h1": {
+    "n": 143,
+    "win": 72.0,
+    "pf": 1.24,
+    "net_r": 9.4
+   },
+   "h2": {
+    "n": 136,
+    "win": 72.8,
+    "pf": 1.24,
+    "net_r": 9.1
+   },
+   "y2024": {
+    "n": 213,
+    "win": 71.8,
+    "pf": 1.25,
+    "net_r": 14.3
+   },
+   "y2026": {
+    "n": 288,
+    "win": 70.5,
+    "pf": 1.1,
+    "net_r": 9.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 7,
+    "win": 57.1,
+    "pf": 0.35,
+    "net_r": -2.2
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 70.0,
+    "pf": 0.81,
+    "net_r": -2.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "CCI",
+   "params": {
+    "len": 14,
+    "lvl": 150
+   },
+   "exit": "TP0.5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 65,
+    "win": 72.3,
+    "pf": 1.26,
+    "net_r": 4.7
+   },
+   "h1": {
+    "n": 34,
+    "win": 73.5,
+    "pf": 1.34,
+    "net_r": 3.1
+   },
+   "h2": {
+    "n": 31,
+    "win": 71.0,
+    "pf": 1.17,
+    "net_r": 1.6
+   },
+   "y2024": {
+    "n": 80,
+    "win": 71.2,
+    "pf": 1.2,
+    "net_r": 4.6
+   },
+   "y2026": {
+    "n": 82,
+    "win": 69.5,
+    "pf": 1.09,
+    "net_r": 2.2
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 4,
+    "win": 100.0,
+    "pf": 99.0,
+    "net_r": 1.7
+   },
+   "gold_other": {
+    "n": 10,
+    "win": 60.0,
+    "pf": 0.61,
+    "net_r": -1.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 2,
+    "flt": "ema200"
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 277,
+    "win": 72.2,
+    "pf": 1.58,
+    "net_r": 45.1
+   },
+   "h1": {
+    "n": 142,
+    "win": 71.8,
+    "pf": 1.93,
+    "net_r": 36.8
+   },
+   "h2": {
+    "n": 135,
+    "win": 72.6,
+    "pf": 1.22,
+    "net_r": 8.3
+   },
+   "y2024": {
+    "n": 210,
+    "win": 72.4,
+    "pf": 1.35,
+    "net_r": 19.5
+   },
+   "y2026": {
+    "n": 284,
+    "win": 68.7,
+    "pf": 1.1,
+    "net_r": 8.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 7,
+    "win": 57.1,
+    "pf": 0.06,
+    "net_r": -3.2
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 67.5,
+    "pf": 0.85,
+    "net_r": -1.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 22,
+    "mult": 4.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 82,
+    "win": 72.0,
+    "pf": 1.88,
+    "net_r": 20.1
+   },
+   "h1": {
+    "n": 44,
+    "win": 72.7,
+    "pf": 2.15,
+    "net_r": 13.4
+   },
+   "h2": {
+    "n": 38,
+    "win": 71.1,
+    "pf": 1.59,
+    "net_r": 6.7
+   },
+   "y2024": {
+    "n": 119,
+    "win": 70.6,
+    "pf": 1.31,
+    "net_r": 11.2
+   },
+   "y2026": {
+    "n": 89,
+    "win": 60.7,
+    "pf": 1.1,
+    "net_r": 3.4
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 16,
+    "win": 93.8,
+    "pf": 9.08,
+    "net_r": 9.2
+   },
+   "gold_other": {
+    "n": 21,
+    "win": 61.9,
+    "pf": 0.6,
+    "net_r": -3.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 4.0,
+    "per": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 89,
+    "win": 71.9,
+    "pf": 1.5,
+    "net_r": 12.9
+   },
+   "h1": {
+    "n": 47,
+    "win": 66.0,
+    "pf": 1.35,
+    "net_r": 5.8
+   },
+   "h2": {
+    "n": 42,
+    "win": 78.6,
+    "pf": 1.77,
+    "net_r": 7.1
+   },
+   "y2024": {
+    "n": 136,
+    "win": 66.2,
+    "pf": 1.27,
+    "net_r": 12.5
+   },
+   "y2026": {
+    "n": 96,
+    "win": 62.5,
+    "pf": 1.15,
+    "net_r": 5.5
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 18,
+    "win": 77.8,
+    "pf": 2.78,
+    "net_r": 8.0
+   },
+   "gold_other": {
+    "n": 24,
+    "win": 66.7,
+    "pf": 1.19,
+    "net_r": 1.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "ema200",
+    "len": 30,
+    "mult": 3.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 332,
+    "win": 71.1,
+    "pf": 1.43,
+    "net_r": 42.2
+   },
+   "h1": {
+    "n": 142,
+    "win": 71.8,
+    "pf": 1.62,
+    "net_r": 25.2
+   },
+   "h2": {
+    "n": 190,
+    "win": 70.5,
+    "pf": 1.3,
+    "net_r": 17.0
+   },
+   "y2024": {
+    "n": 327,
+    "win": 67.6,
+    "pf": 1.21,
+    "net_r": 21.5
+   },
+   "y2026": {
+    "n": 313,
+    "win": 67.1,
+    "pf": 1.1,
+    "net_r": 9.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 28,
+    "win": 82.1,
+    "pf": 2.92,
+    "net_r": 10.6
+   },
+   "gold_other": {
+    "n": 64,
+    "win": 71.9,
+    "pf": 0.85,
+    "net_r": -2.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "CCI",
+   "params": {
+    "len": 20,
+    "lvl": 200
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 198,
+    "win": 70.7,
+    "pf": 1.28,
+    "net_r": 15.8
+   },
+   "h1": {
+    "n": 91,
+    "win": 69.2,
+    "pf": 1.48,
+    "net_r": 12.8
+   },
+   "h2": {
+    "n": 107,
+    "win": 72.0,
+    "pf": 1.1,
+    "net_r": 3.0
+   },
+   "y2024": {
+    "n": 143,
+    "win": 72.0,
+    "pf": 1.07,
+    "net_r": 3.0
+   },
+   "y2026": {
+    "n": 172,
+    "win": 73.8,
+    "pf": 1.48,
+    "net_r": 20.5
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 6,
+    "win": 33.3,
+    "pf": 0.13,
+    "net_r": -4.4
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 37.5,
+    "pf": 0.1,
+    "net_r": -23.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "SQUEEZE_P",
+   "params": {
+    "bb": 2.0,
+    "kc": 1.25
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 210,
+    "win": 70.5,
+    "pf": 1.43,
+    "net_r": 27.6
+   },
+   "h1": {
+    "n": 116,
+    "win": 73.3,
+    "pf": 1.81,
+    "net_r": 26.2
+   },
+   "h2": {
+    "n": 94,
+    "win": 67.0,
+    "pf": 1.04,
+    "net_r": 1.4
+   },
+   "y2024": {
+    "n": 260,
+    "win": 68.8,
+    "pf": 1.2,
+    "net_r": 15.8
+   },
+   "y2026": {
+    "n": 241,
+    "win": 71.4,
+    "pf": 1.54,
+    "net_r": 38.2
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 27,
+    "win": 48.1,
+    "pf": 0.19,
+    "net_r": -10.2
+   },
+   "gold_other": {
+    "n": 74,
+    "win": 51.4,
+    "pf": 0.56,
+    "net_r": -16.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 15,
+    "mult": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 537,
+    "win": 70.2,
+    "pf": 1.36,
+    "net_r": 56.1
+   },
+   "h1": {
+    "n": 268,
+    "win": 66.4,
+    "pf": 1.07,
+    "net_r": 5.7
+   },
+   "h2": {
+    "n": 269,
+    "win": 74.0,
+    "pf": 1.72,
+    "net_r": 50.4
+   },
+   "y2024": {
+    "n": 612,
+    "win": 69.9,
+    "pf": 1.11,
+    "net_r": 20.0
+   },
+   "y2026": {
+    "n": 532,
+    "win": 66.5,
+    "pf": 1.08,
+    "net_r": 13.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 68,
+    "win": 66.2,
+    "pf": 0.94,
+    "net_r": -1.3
+   },
+   "gold_other": {
+    "n": 111,
+    "win": 56.8,
+    "pf": 0.68,
+    "net_r": -17.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "HULL",
+   "params": {
+    "flt": "none",
+    "len": 34
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 171,
+    "win": 70.2,
+    "pf": 1.15,
+    "net_r": 7.3
+   },
+   "h1": {
+    "n": 92,
+    "win": 68.5,
+    "pf": 1.01,
+    "net_r": 0.4
+   },
+   "h2": {
+    "n": 79,
+    "win": 72.2,
+    "pf": 1.35,
+    "net_r": 6.9
+   },
+   "y2024": {
+    "n": 140,
+    "win": 68.6,
+    "pf": 1.21,
+    "net_r": 8.2
+   },
+   "y2026": {
+    "n": 123,
+    "win": 68.3,
+    "pf": 1.43,
+    "net_r": 14.7
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 14,
+    "win": 64.3,
+    "pf": 1.09,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 34,
+    "win": 55.9,
+    "pf": 0.74,
+    "net_r": -3.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 5
+   },
+   "exit": "MA5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 69,
+    "win": 69.6,
+    "pf": 1.57,
+    "net_r": 5.7
+   },
+   "h1": {
+    "n": 39,
+    "win": 66.7,
+    "pf": 1.24,
+    "net_r": 1.6
+   },
+   "h2": {
+    "n": 30,
+    "win": 73.3,
+    "pf": 2.22,
+    "net_r": 4.1
+   },
+   "y2024": {
+    "n": 82,
+    "win": 58.5,
+    "pf": 1.33,
+    "net_r": 4.9
+   },
+   "y2026": {
+    "n": 78,
+    "win": 75.6,
+    "pf": 1.86,
+    "net_r": 11.3
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 6,
+    "win": 33.3,
+    "pf": 0.14,
+    "net_r": -2.5
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 37.5,
+    "pf": 0.18,
+    "net_r": -3.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 1,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "SQUEEZE_P",
+   "params": {
+    "bb": 2.0,
+    "kc": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 192,
+    "win": 69.3,
+    "pf": 1.33,
+    "net_r": 18.4
+   },
+   "h1": {
+    "n": 98,
+    "win": 69.4,
+    "pf": 1.48,
+    "net_r": 14.2
+   },
+   "h2": {
+    "n": 94,
+    "win": 69.1,
+    "pf": 1.16,
+    "net_r": 4.2
+   },
+   "y2024": {
+    "n": 212,
+    "win": 66.5,
+    "pf": 1.08,
+    "net_r": 5.9
+   },
+   "y2026": {
+    "n": 236,
+    "win": 73.3,
+    "pf": 1.47,
+    "net_r": 29.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 24,
+    "win": 29.2,
+    "pf": 0.13,
+    "net_r": -17.2
+   },
+   "gold_other": {
+    "n": 44,
+    "win": 50.0,
+    "pf": 0.37,
+    "net_r": -14.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 2.0,
+    "per": 50
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 273,
+    "win": 69.2,
+    "pf": 1.24,
+    "net_r": 19.5
+   },
+   "h1": {
+    "n": 133,
+    "win": 65.4,
+    "pf": 1.38,
+    "net_r": 17.1
+   },
+   "h2": {
+    "n": 140,
+    "win": 72.9,
+    "pf": 1.06,
+    "net_r": 2.3
+   },
+   "y2024": {
+    "n": 204,
+    "win": 73.5,
+    "pf": 1.42,
+    "net_r": 22.5
+   },
+   "y2026": {
+    "n": 272,
+    "win": 71.3,
+    "pf": 1.29,
+    "net_r": 21.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 9,
+    "win": 33.3,
+    "pf": 0.03,
+    "net_r": -6.6
+   },
+   "gold_other": {
+    "n": 53,
+    "win": 69.8,
+    "pf": 1.1,
+    "net_r": 1.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "1h",
+   "family": "AROON",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 834,
+    "win": 68.9,
+    "pf": 1.2,
+    "net_r": 53.2
+   },
+   "h1": {
+    "n": 419,
+    "win": 69.7,
+    "pf": 1.32,
+    "net_r": 42.7
+   },
+   "h2": {
+    "n": 415,
+    "win": 68.2,
+    "pf": 1.08,
+    "net_r": 10.5
+   },
+   "y2024": {
+    "n": 852,
+    "win": 69.6,
+    "pf": 1.14,
+    "net_r": 36.1
+   },
+   "y2026": {
+    "n": 792,
+    "win": 69.9,
+    "pf": 1.07,
+    "net_r": 17.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 87,
+    "win": 37.9,
+    "pf": 0.68,
+    "net_r": -13.4
+   },
+   "gold_other": {
+    "n": 203,
+    "win": 42.9,
+    "pf": 0.38,
+    "net_r": -57.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HALFTREND",
+   "params": {
+    "amp": 8,
+    "flt": "ema200"
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 230,
+    "win": 68.7,
+    "pf": 1.4,
+    "net_r": 28.9
+   },
+   "h1": {
+    "n": 125,
+    "win": 71.2,
+    "pf": 1.44,
+    "net_r": 15.7
+   },
+   "h2": {
+    "n": 105,
+    "win": 65.7,
+    "pf": 1.36,
+    "net_r": 13.2
+   },
+   "y2024": {
+    "n": 204,
+    "win": 74.0,
+    "pf": 1.46,
+    "net_r": 24.6
+   },
+   "y2026": {
+    "n": 204,
+    "win": 67.2,
+    "pf": 1.08,
+    "net_r": 5.7
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 21,
+    "win": 85.7,
+    "pf": 3.6,
+    "net_r": 9.2
+   },
+   "gold_other": {
+    "n": 37,
+    "win": 56.8,
+    "pf": 0.56,
+    "net_r": -6.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 20
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 364,
+    "win": 68.7,
+    "pf": 1.18,
+    "net_r": 20.3
+   },
+   "h1": {
+    "n": 189,
+    "win": 68.8,
+    "pf": 1.23,
+    "net_r": 12.9
+   },
+   "h2": {
+    "n": 175,
+    "win": 68.6,
+    "pf": 1.13,
+    "net_r": 7.4
+   },
+   "y2024": {
+    "n": 399,
+    "win": 65.7,
+    "pf": 1.09,
+    "net_r": 12.2
+   },
+   "y2026": {
+    "n": 365,
+    "win": 69.0,
+    "pf": 1.09,
+    "net_r": 9.6
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 43,
+    "win": 76.7,
+    "pf": 1.77,
+    "net_r": 8.1
+   },
+   "gold_other": {
+    "n": 83,
+    "win": 57.8,
+    "pf": 0.63,
+    "net_r": -13.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "SSL",
+   "params": {
+    "flt": "none",
+    "len": 30
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 814,
+    "win": 68.6,
+    "pf": 1.16,
+    "net_r": 41.2
+   },
+   "h1": {
+    "n": 400,
+    "win": 67.2,
+    "pf": 1.25,
+    "net_r": 33.5
+   },
+   "h2": {
+    "n": 414,
+    "win": 69.8,
+    "pf": 1.06,
+    "net_r": 7.6
+   },
+   "y2024": {
+    "n": 785,
+    "win": 70.6,
+    "pf": 1.13,
+    "net_r": 31.1
+   },
+   "y2026": {
+    "n": 770,
+    "win": 68.4,
+    "pf": 1.09,
+    "net_r": 23.9
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 79,
+    "win": 41.8,
+    "pf": 0.26,
+    "net_r": -31.1
+   },
+   "gold_other": {
+    "n": 158,
+    "win": 52.5,
+    "pf": 0.47,
+    "net_r": -38.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "RSI2_P",
+   "params": {
+    "lvl": 15
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 60,
+    "win": 68.3,
+    "pf": 1.78,
+    "net_r": 14.2
+   },
+   "h1": {
+    "n": 33,
+    "win": 60.6,
+    "pf": 1.3,
+    "net_r": 3.6
+   },
+   "h2": {
+    "n": 27,
+    "win": 77.8,
+    "pf": 2.73,
+    "net_r": 10.5
+   },
+   "y2024": {
+    "n": 46,
+    "win": 58.7,
+    "pf": 1.07,
+    "net_r": 1.3
+   },
+   "y2026": {
+    "n": 133,
+    "win": 59.4,
+    "pf": 1.1,
+    "net_r": 5.2
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 0,
+    "win": 0.0,
+    "pf": 0.0,
+    "net_r": 0.0
+   },
+   "gold_other": {
+    "n": 9,
+    "win": 55.6,
+    "pf": 0.87,
+    "net_r": -0.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "RANGEF",
+   "params": {
+    "flt": "ema200",
+    "mult": 2.0,
+    "per": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 472,
+    "win": 68.0,
+    "pf": 1.22,
+    "net_r": 33.1
+   },
+   "h1": {
+    "n": 218,
+    "win": 63.3,
+    "pf": 1.2,
+    "net_r": 15.2
+   },
+   "h2": {
+    "n": 254,
+    "win": 72.0,
+    "pf": 1.25,
+    "net_r": 17.8
+   },
+   "y2024": {
+    "n": 459,
+    "win": 72.8,
+    "pf": 1.44,
+    "net_r": 54.4
+   },
+   "y2026": {
+    "n": 452,
+    "win": 68.1,
+    "pf": 1.24,
+    "net_r": 33.9
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 51,
+    "win": 70.6,
+    "pf": 1.46,
+    "net_r": 7.2
+   },
+   "gold_other": {
+    "n": 102,
+    "win": 75.5,
+    "pf": 1.72,
+    "net_r": 16.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "WAVETREND",
+   "params": {
+    "flt": "ema200",
+    "lvl": 53,
+    "n1": 12,
+    "n2": 21
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 84,
+    "win": 67.9,
+    "pf": 1.51,
+    "net_r": 14.5
+   },
+   "h1": {
+    "n": 34,
+    "win": 64.7,
+    "pf": 1.33,
+    "net_r": 4.2
+   },
+   "h2": {
+    "n": 50,
+    "win": 70.0,
+    "pf": 1.65,
+    "net_r": 10.3
+   },
+   "y2024": {
+    "n": 73,
+    "win": 61.6,
+    "pf": 1.14,
+    "net_r": 4.1
+   },
+   "y2026": {
+    "n": 47,
+    "win": 63.8,
+    "pf": 1.25,
+    "net_r": 4.4
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 3,
+    "win": 33.3,
+    "pf": 0.23,
+    "net_r": -1.9
+   },
+   "gold_other": {
+    "n": 8,
+    "win": 50.0,
+    "pf": 0.48,
+    "net_r": -2.5
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "CCI",
+   "params": {
+    "len": 14,
+    "lvl": 150
+   },
+   "exit": "MA5",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 67,
+    "win": 67.2,
+    "pf": 2.17,
+    "net_r": 9.4
+   },
+   "h1": {
+    "n": 36,
+    "win": 63.9,
+    "pf": 3.21,
+    "net_r": 6.6
+   },
+   "h2": {
+    "n": 31,
+    "win": 71.0,
+    "pf": 1.56,
+    "net_r": 2.8
+   },
+   "y2024": {
+    "n": 80,
+    "win": 67.5,
+    "pf": 1.26,
+    "net_r": 3.3
+   },
+   "y2026": {
+    "n": 82,
+    "win": 79.3,
+    "pf": 2.34,
+    "net_r": 14.0
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 4,
+    "win": 100.0,
+    "pf": 99.0,
+    "net_r": 1.8
+   },
+   "gold_other": {
+    "n": 10,
+    "win": 30.0,
+    "pf": 0.16,
+    "net_r": -3.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "CHANDELIER",
+   "params": {
+    "flt": "none",
+    "len": 30,
+    "mult": 2.0
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 73,
+    "win": 67.1,
+    "pf": 1.61,
+    "net_r": 13.8
+   },
+   "h1": {
+    "n": 37,
+    "win": 78.4,
+    "pf": 2.67,
+    "net_r": 13.5
+   },
+   "h2": {
+    "n": 36,
+    "win": 55.6,
+    "pf": 1.02,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 80,
+    "win": 57.5,
+    "pf": 1.08,
+    "net_r": 2.3
+   },
+   "y2026": {
+    "n": 67,
+    "win": 68.7,
+    "pf": 1.78,
+    "net_r": 13.8
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 9,
+    "win": 22.2,
+    "pf": 0.21,
+    "net_r": -5.8
+   },
+   "gold_other": {
+    "n": 17,
+    "win": 47.1,
+    "pf": 0.72,
+    "net_r": -2.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "UTBOT",
+   "params": {
+    "atr": 14,
+    "flt": "ema200",
+    "key": 2.0
+   },
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "dev": {
+    "n": 273,
+    "win": 67.0,
+    "pf": 1.21,
+    "net_r": 18.2
+   },
+   "h1": {
+    "n": 134,
+    "win": 61.9,
+    "pf": 1.37,
+    "net_r": 17.9
+   },
+   "h2": {
+    "n": 139,
+    "win": 71.9,
+    "pf": 1.01,
+    "net_r": 0.3
+   },
+   "y2024": {
+    "n": 194,
+    "win": 70.1,
+    "pf": 1.33,
+    "net_r": 18.0
+   },
+   "y2026": {
+    "n": 259,
+    "win": 73.4,
+    "pf": 1.31,
+    "net_r": 20.9
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 9,
+    "win": 55.6,
+    "pf": 0.06,
+    "net_r": -4.4
+   },
+   "gold_other": {
+    "n": 44,
+    "win": 65.9,
+    "pf": 0.98,
+    "net_r": -0.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "SQUEEZE_P",
+   "params": {
+    "bb": 2.0,
+    "kc": 1.5
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 342,
+    "win": 67.0,
+    "pf": 1.19,
+    "net_r": 21.1
+   },
+   "h1": {
+    "n": 186,
+    "win": 65.1,
+    "pf": 1.12,
+    "net_r": 8.1
+   },
+   "h2": {
+    "n": 156,
+    "win": 69.2,
+    "pf": 1.29,
+    "net_r": 13.0
+   },
+   "y2024": {
+    "n": 422,
+    "win": 67.8,
+    "pf": 1.23,
+    "net_r": 31.4
+   },
+   "y2026": {
+    "n": 395,
+    "win": 70.1,
+    "pf": 1.39,
+    "net_r": 46.8
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 53,
+    "win": 62.3,
+    "pf": 1.23,
+    "net_r": 5.1
+   },
+   "gold_other": {
+    "n": 90,
+    "win": 60.0,
+    "pf": 0.64,
+    "net_r": -13.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "AROON",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 200,
+    "win": 66.0,
+    "pf": 1.2,
+    "net_r": 13.7
+   },
+   "h1": {
+    "n": 105,
+    "win": 69.5,
+    "pf": 1.38,
+    "net_r": 11.9
+   },
+   "h2": {
+    "n": 95,
+    "win": 62.1,
+    "pf": 1.05,
+    "net_r": 1.7
+   },
+   "y2024": {
+    "n": 236,
+    "win": 72.5,
+    "pf": 1.46,
+    "net_r": 30.2
+   },
+   "y2026": {
+    "n": 176,
+    "win": 68.8,
+    "pf": 1.47,
+    "net_r": 25.6
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 21,
+    "win": 71.4,
+    "pf": 1.8,
+    "net_r": 5.5
+   },
+   "gold_other": {
+    "n": 40,
+    "win": 65.0,
+    "pf": 0.61,
+    "net_r": -6.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "SSL",
+   "params": {
+    "flt": "ema200",
+    "len": 50
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 299,
+    "win": 65.9,
+    "pf": 1.34,
+    "net_r": 34.7
+   },
+   "h1": {
+    "n": 159,
+    "win": 62.3,
+    "pf": 1.37,
+    "net_r": 22.2
+   },
+   "h2": {
+    "n": 140,
+    "win": 70.0,
+    "pf": 1.29,
+    "net_r": 12.5
+   },
+   "y2024": {
+    "n": 258,
+    "win": 67.1,
+    "pf": 1.22,
+    "net_r": 18.9
+   },
+   "y2026": {
+    "n": 288,
+    "win": 63.2,
+    "pf": 1.05,
+    "net_r": 5.7
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 26,
+    "win": 80.8,
+    "pf": 1.75,
+    "net_r": 4.4
+   },
+   "gold_other": {
+    "n": 51,
+    "win": 68.6,
+    "pf": 0.67,
+    "net_r": -5.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "VORTEX",
+   "params": {
+    "flt": "none",
+    "len": 28
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 93,
+    "win": 65.6,
+    "pf": 1.43,
+    "net_r": 13.6
+   },
+   "h1": {
+    "n": 51,
+    "win": 68.6,
+    "pf": 1.54,
+    "net_r": 8.8
+   },
+   "h2": {
+    "n": 42,
+    "win": 61.9,
+    "pf": 1.32,
+    "net_r": 4.8
+   },
+   "y2024": {
+    "n": 117,
+    "win": 61.5,
+    "pf": 1.25,
+    "net_r": 10.2
+   },
+   "y2026": {
+    "n": 85,
+    "win": 62.4,
+    "pf": 1.68,
+    "net_r": 16.6
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 10,
+    "win": 50.0,
+    "pf": 0.68,
+    "net_r": -1.5
+   },
+   "gold_other": {
+    "n": 17,
+    "win": 64.7,
+    "pf": 1.09,
+    "net_r": 0.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "AROON",
+   "params": {
+    "flt": "ema200",
+    "len": 14
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 511,
+    "win": 65.2,
+    "pf": 1.19,
+    "net_r": 33.4
+   },
+   "h1": {
+    "n": 255,
+    "win": 61.6,
+    "pf": 1.07,
+    "net_r": 6.7
+   },
+   "h2": {
+    "n": 256,
+    "win": 68.8,
+    "pf": 1.33,
+    "net_r": 26.7
+   },
+   "y2024": {
+    "n": 510,
+    "win": 69.8,
+    "pf": 1.24,
+    "net_r": 35.4
+   },
+   "y2026": {
+    "n": 505,
+    "win": 72.3,
+    "pf": 1.24,
+    "net_r": 33.2
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 51,
+    "win": 70.6,
+    "pf": 1.3,
+    "net_r": 5.1
+   },
+   "gold_other": {
+    "n": 116,
+    "win": 73.3,
+    "pf": 1.17,
+    "net_r": 5.7
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "PSAR",
+   "params": {
+    "flt": "ema200",
+    "max": 0.2,
+    "step": 0.02
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 651,
+    "win": 65.1,
+    "pf": 1.16,
+    "net_r": 36.0
+   },
+   "h1": {
+    "n": 303,
+    "win": 63.0,
+    "pf": 1.12,
+    "net_r": 12.5
+   },
+   "h2": {
+    "n": 348,
+    "win": 67.0,
+    "pf": 1.2,
+    "net_r": 23.5
+   },
+   "y2024": {
+    "n": 641,
+    "win": 65.7,
+    "pf": 1.08,
+    "net_r": 16.7
+   },
+   "y2026": {
+    "n": 591,
+    "win": 68.0,
+    "pf": 1.16,
+    "net_r": 29.5
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 70,
+    "win": 74.3,
+    "pf": 1.43,
+    "net_r": 7.7
+   },
+   "gold_other": {
+    "n": 134,
+    "win": 73.1,
+    "pf": 1.26,
+    "net_r": 9.4
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "ALLIGATOR",
+   "params": {
+    "flt": "ema200",
+    "scale": 1.0
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 149,
+    "win": 65.1,
+    "pf": 1.38,
+    "net_r": 19.8
+   },
+   "h1": {
+    "n": 72,
+    "win": 65.3,
+    "pf": 1.28,
+    "net_r": 7.0
+   },
+   "h2": {
+    "n": 77,
+    "win": 64.9,
+    "pf": 1.46,
+    "net_r": 12.8
+   },
+   "y2024": {
+    "n": 175,
+    "win": 65.1,
+    "pf": 1.34,
+    "net_r": 20.8
+   },
+   "y2026": {
+    "n": 135,
+    "win": 64.4,
+    "pf": 1.09,
+    "net_r": 4.4
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 23,
+    "win": 91.3,
+    "pf": 8.97,
+    "net_r": 13.2
+   },
+   "gold_other": {
+    "n": 35,
+    "win": 71.4,
+    "pf": 1.01,
+    "net_r": 0.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HULL",
+   "params": {
+    "flt": "ema200",
+    "len": 120
+   },
+   "exit": "HALF_BE",
+   "side": "BUY",
+   "dev": {
+    "n": 99,
+    "win": 64.6,
+    "pf": 1.68,
+    "net_r": 23.9
+   },
+   "h1": {
+    "n": 53,
+    "win": 66.0,
+    "pf": 1.86,
+    "net_r": 15.2
+   },
+   "h2": {
+    "n": 46,
+    "win": 63.0,
+    "pf": 1.5,
+    "net_r": 8.7
+   },
+   "y2024": {
+    "n": 124,
+    "win": 75.8,
+    "pf": 2.06,
+    "net_r": 32.3
+   },
+   "y2026": {
+    "n": 86,
+    "win": 65.1,
+    "pf": 1.36,
+    "net_r": 10.2
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 18,
+    "win": 83.3,
+    "pf": 2.44,
+    "net_r": 3.5
+   },
+   "gold_other": {
+    "n": 28,
+    "win": 75.0,
+    "pf": 0.85,
+    "net_r": -1.2
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "CCI",
+   "params": {
+    "len": 20,
+    "lvl": 200
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 197,
+    "win": 64.0,
+    "pf": 1.27,
+    "net_r": 20.1
+   },
+   "h1": {
+    "n": 91,
+    "win": 64.8,
+    "pf": 1.34,
+    "net_r": 11.2
+   },
+   "h2": {
+    "n": 106,
+    "win": 63.2,
+    "pf": 1.22,
+    "net_r": 8.9
+   },
+   "y2024": {
+    "n": 141,
+    "win": 62.4,
+    "pf": 1.18,
+    "net_r": 9.8
+   },
+   "y2026": {
+    "n": 173,
+    "win": 62.4,
+    "pf": 1.16,
+    "net_r": 10.8
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 6,
+    "win": 33.3,
+    "pf": 0.19,
+    "net_r": -4.1
+   },
+   "gold_other": {
+    "n": 45,
+    "win": 51.1,
+    "pf": 0.43,
+    "net_r": -15.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 3,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "HULL",
+   "params": {
+    "flt": "ema200",
+    "len": 120
+   },
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 246,
+    "win": 63.4,
+    "pf": 1.26,
+    "net_r": 23.6
+   },
+   "h1": {
+    "n": 127,
+    "win": 66.1,
+    "pf": 1.48,
+    "net_r": 20.3
+   },
+   "h2": {
+    "n": 119,
+    "win": 60.5,
+    "pf": 1.07,
+    "net_r": 3.3
+   },
+   "y2024": {
+    "n": 235,
+    "win": 74.9,
+    "pf": 1.76,
+    "net_r": 44.8
+   },
+   "y2026": {
+    "n": 230,
+    "win": 70.0,
+    "pf": 1.18,
+    "net_r": 12.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 23,
+    "win": 73.9,
+    "pf": 1.08,
+    "net_r": 0.4
+   },
+   "gold_other": {
+    "n": 53,
+    "win": 64.2,
+    "pf": 0.64,
+    "net_r": -7.1
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "VORTEX",
+   "params": {
+    "flt": "none",
+    "len": 28
+   },
+   "exit": "NFI_PART",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 87,
+    "win": 63.2,
+    "pf": 1.75,
+    "net_r": 23.7
+   },
+   "h1": {
+    "n": 48,
+    "win": 68.8,
+    "pf": 2.07,
+    "net_r": 16.1
+   },
+   "h2": {
+    "n": 39,
+    "win": 56.4,
+    "pf": 1.46,
+    "net_r": 7.5
+   },
+   "y2024": {
+    "n": 103,
+    "win": 64.1,
+    "pf": 1.68,
+    "net_r": 22.1
+   },
+   "y2026": {
+    "n": 81,
+    "win": 59.3,
+    "pf": 2.0,
+    "net_r": 25.5
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 10,
+    "win": 50.0,
+    "pf": 1.16,
+    "net_r": 0.8
+   },
+   "gold_other": {
+    "n": 15,
+    "win": 53.3,
+    "pf": 0.9,
+    "net_r": -0.8
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "ICHIMOKU_P",
+   "params": {
+    "k": 30,
+    "s": 120,
+    "t": 20
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 425,
+    "win": 62.4,
+    "pf": 1.24,
+    "net_r": 39.5
+   },
+   "h1": {
+    "n": 215,
+    "win": 66.5,
+    "pf": 1.51,
+    "net_r": 37.2
+   },
+   "h2": {
+    "n": 210,
+    "win": 58.1,
+    "pf": 1.03,
+    "net_r": 2.3
+   },
+   "y2024": {
+    "n": 367,
+    "win": 59.1,
+    "pf": 1.08,
+    "net_r": 12.2
+   },
+   "y2026": {
+    "n": 468,
+    "win": 59.6,
+    "pf": 1.06,
+    "net_r": 12.7
+   },
+   "pairs_profitable": 6,
+   "gold_dev": {
+    "n": 27,
+    "win": 40.7,
+    "pf": 0.36,
+    "net_r": -12.0
+   },
+   "gold_other": {
+    "n": 80,
+    "win": 57.5,
+    "pf": 0.73,
+    "net_r": -10.6
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 4,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "CCI",
+   "params": {
+    "len": 14,
+    "lvl": 200
+   },
+   "exit": "TP0.8",
+   "side": "SELL",
+   "dev": {
+    "n": 151,
+    "win": 62.3,
+    "pf": 1.22,
+    "net_r": 13.1
+   },
+   "h1": {
+    "n": 70,
+    "win": 60.0,
+    "pf": 1.12,
+    "net_r": 3.5
+   },
+   "h2": {
+    "n": 81,
+    "win": 64.2,
+    "pf": 1.32,
+    "net_r": 9.6
+   },
+   "y2024": {
+    "n": 76,
+    "win": 60.5,
+    "pf": 1.15,
+    "net_r": 4.7
+   },
+   "y2026": {
+    "n": 111,
+    "win": 65.8,
+    "pf": 1.41,
+    "net_r": 16.2
+   },
+   "pairs_profitable": 9,
+   "gold_dev": {
+    "n": 5,
+    "win": 60.0,
+    "pf": 0.75,
+    "net_r": -0.6
+   },
+   "gold_other": {
+    "n": 28,
+    "win": 57.1,
+    "pf": 0.7,
+    "net_r": -4.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "1d",
+   "family": "VORTEX",
+   "params": {
+    "flt": "none",
+    "len": 28
+   },
+   "exit": "TP1.0",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 89,
+    "win": 61.8,
+    "pf": 1.4,
+    "net_r": 13.4
+   },
+   "h1": {
+    "n": 50,
+    "win": 66.0,
+    "pf": 1.66,
+    "net_r": 11.4
+   },
+   "h2": {
+    "n": 39,
+    "win": 56.4,
+    "pf": 1.12,
+    "net_r": 2.0
+   },
+   "y2024": {
+    "n": 113,
+    "win": 61.9,
+    "pf": 1.53,
+    "net_r": 20.7
+   },
+   "y2026": {
+    "n": 82,
+    "win": 58.5,
+    "pf": 1.64,
+    "net_r": 17.0
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 10,
+    "win": 50.0,
+    "pf": 0.85,
+    "net_r": -0.7
+   },
+   "gold_other": {
+    "n": 16,
+    "win": 56.2,
+    "pf": 1.05,
+    "net_r": 0.3
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "2h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "TP0.8",
+   "side": "BUY+SELL",
+   "dev": {
+    "n": 282,
+    "win": 61.3,
+    "pf": 1.18,
+    "net_r": 20.5
+   },
+   "h1": {
+    "n": 151,
+    "win": 63.6,
+    "pf": 1.3,
+    "net_r": 17.3
+   },
+   "h2": {
+    "n": 131,
+    "win": 58.8,
+    "pf": 1.06,
+    "net_r": 3.3
+   },
+   "y2024": {
+    "n": 231,
+    "win": 63.6,
+    "pf": 1.31,
+    "net_r": 26.4
+   },
+   "y2026": {
+    "n": 242,
+    "win": 61.2,
+    "pf": 1.16,
+    "net_r": 15.5
+   },
+   "pairs_profitable": 8,
+   "gold_dev": {
+    "n": 28,
+    "win": 71.4,
+    "pf": 1.27,
+    "net_r": 2.5
+   },
+   "gold_other": {
+    "n": 48,
+    "win": 66.7,
+    "pf": 1.11,
+    "net_r": 2.0
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": true,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  },
+  {
+   "tf": "4h",
+   "family": "KELTNER_P",
+   "params": {
+    "adx": 25,
+    "mult": 3.0
+   },
+   "exit": "TP1.0",
+   "side": "BUY",
+   "dev": {
+    "n": 80,
+    "win": 61.2,
+    "pf": 1.42,
+    "net_r": 13.2
+   },
+   "h1": {
+    "n": 33,
+    "win": 69.7,
+    "pf": 2.03,
+    "net_r": 10.6
+   },
+   "h2": {
+    "n": 47,
+    "win": 55.3,
+    "pf": 1.12,
+    "net_r": 2.7
+   },
+   "y2024": {
+    "n": 83,
+    "win": 57.8,
+    "pf": 1.31,
+    "net_r": 11.1
+   },
+   "y2026": {
+    "n": 45,
+    "win": 57.8,
+    "pf": 1.32,
+    "net_r": 6.1
+   },
+   "pairs_profitable": 7,
+   "gold_dev": {
+    "n": 20,
+    "win": 50.0,
+    "pf": 0.75,
+    "net_r": -2.9
+   },
+   "gold_other": {
+    "n": 9,
+    "win": 77.8,
+    "pf": 2.76,
+    "net_r": 3.9
+   },
+   "stage1": true,
+   "stage2": true,
+   "gold_ok": false,
+   "neighbours_passing": 0,
+   "neighbours_total": 2,
+   "plateau": false
+  }
+ ],
+ "published_defaults": [
+  {
+   "family": "UTBOT",
+   "default": {
+    "key": 1.0,
+    "atr": 10,
+    "flt": "none"
+   },
+   "stage1": 5,
+   "stage2": 0
+  },
+  {
+   "family": "RANGEF",
+   "default": {
+    "per": 100,
+    "mult": 3.0,
+    "flt": "none"
+   },
+   "stage1": 3,
+   "stage2": 0
+  },
+  {
+   "family": "SSL",
+   "default": {
+    "len": 10,
+    "flt": "none"
+   },
+   "stage1": 4,
+   "stage2": 1
+  },
+  {
+   "family": "QQE",
+   "default": {
+    "rsi": 14,
+    "sf": 5,
+    "factor": 4.238,
+    "flt": "none"
+   },
+   "stage1": 6,
+   "stage2": 0
+  },
+  {
+   "family": "WAVETREND",
+   "default": {
+    "n1": 10,
+    "n2": 21,
+    "lvl": 53,
+    "flt": "none"
+   },
+   "stage1": 4,
+   "stage2": 0
+  },
+  {
+   "family": "CHANDELIER",
+   "default": {
+    "len": 22,
+    "mult": 3.0,
+    "flt": "none"
+   },
+   "stage1": 6,
+   "stage2": 2
+  },
+  {
+   "family": "HULL",
+   "default": {
+    "len": 55,
+    "flt": "none"
+   },
+   "stage1": 0,
+   "stage2": 0
+  },
+  {
+   "family": "HALFTREND",
+   "default": {
+    "amp": 2,
+    "flt": "none"
+   },
+   "stage1": 5,
+   "stage2": 0
+  },
+  {
+   "family": "PSAR",
+   "default": {
+    "step": 0.02,
+    "max": 0.2,
+    "flt": "none"
+   },
+   "stage1": 2,
+   "stage2": 0
+  },
+  {
+   "family": "VORTEX",
+   "default": {
+    "len": 14,
+    "flt": "none"
+   },
+   "stage1": 4,
+   "stage2": 0
+  },
+  {
+   "family": "AROON",
+   "default": {
+    "len": 25,
+    "flt": "none"
+   },
+   "stage1": 1,
+   "stage2": 0
+  },
+  {
+   "family": "CCI",
+   "default": {
+    "len": 20,
+    "lvl": 100
+   },
+   "stage1": 0,
+   "stage2": 0
+  },
+  {
+   "family": "ALLIGATOR",
+   "default": {
+    "scale": 1.0,
+    "flt": "none"
+   },
+   "stage1": 4,
+   "stage2": 0
+  },
+  {
+   "family": "ELLIOT",
+   "default": {
+    "base": 20,
+    "offset": 0.975,
+    "ewo": 2.0
+   },
+   "stage1": 11,
+   "stage2": 0
+  },
+  {
+   "family": "DONCHIAN_N",
+   "default": {
+    "n": 20
+   },
+   "stage1": 8,
+   "stage2": 2
+  },
+  {
+   "family": "ICHIMOKU_P",
+   "default": {
+    "t": 9,
+    "k": 26,
+    "s": 52
+   },
+   "stage1": 12,
+   "stage2": 3
+  },
+  {
+   "family": "KELTNER_P",
+   "default": {
+    "mult": 2.0,
+    "adx": 20
+   },
+   "stage1": 8,
+   "stage2": 4
+  },
+  {
+   "family": "SQUEEZE_P",
+   "default": {
+    "bb": 2.0,
+    "kc": 1.5
+   },
+   "stage1": 4,
+   "stage2": 2
+  },
+  {
+   "family": "RSI2_P",
+   "default": {
+    "lvl": 15
+   },
+   "stage1": 6,
+   "stage2": 2
+  }
+ ],
+ "per_family": {
+  "UTBOT": {
+   "variants": 1008,
+   "stage1": 38,
+   "stage2": 7,
+   "plateau": 5
+  },
+  "RANGEF": {
+   "variants": 1512,
+   "stage1": 98,
+   "stage2": 7,
+   "plateau": 4
+  },
+  "SSL": {
+   "variants": 672,
+   "stage1": 18,
+   "stage2": 5,
+   "plateau": 0
+  },
+  "QQE": {
+   "variants": 1008,
+   "stage1": 48,
+   "stage2": 5,
+   "plateau": 5
+  },
+  "WAVETREND": {
+   "variants": 1512,
+   "stage1": 88,
+   "stage2": 5,
+   "plateau": 4
+  },
+  "CHANDELIER": {
+   "variants": 1512,
+   "stage1": 90,
+   "stage2": 16,
+   "plateau": 10
+  },
+  "HULL": {
+   "variants": 672,
+   "stage1": 8,
+   "stage2": 3,
+   "plateau": 0
+  },
+  "HALFTREND": {
+   "variants": 672,
+   "stage1": 27,
+   "stage2": 6,
+   "plateau": 2
+  },
+  "PSAR": {
+   "variants": 504,
+   "stage1": 13,
+   "stage2": 1,
+   "plateau": 0
+  },
+  "VORTEX": {
+   "variants": 504,
+   "stage1": 14,
+   "stage2": 3,
+   "plateau": 0
+  },
+  "AROON": {
+   "variants": 504,
+   "stage1": 21,
+   "stage2": 5,
+   "plateau": 2
+  },
+  "CCI": {
+   "variants": 756,
+   "stage1": 58,
+   "stage2": 7,
+   "plateau": 0
+  },
+  "ALLIGATOR": {
+   "variants": 504,
+   "stage1": 15,
+   "stage2": 1,
+   "plateau": 0
+  },
+  "ELLIOT": {
+   "variants": 2268,
+   "stage1": 124,
+   "stage2": 1,
+   "plateau": 0
+  },
+  "DONCHIAN_N": {
+   "variants": 420,
+   "stage1": 30,
+   "stage2": 9,
+   "plateau": 6
+  },
+  "ICHIMOKU_P": {
+   "variants": 2268,
+   "stage1": 121,
+   "stage2": 42,
+   "plateau": 40
+  },
+  "KELTNER_P": {
+   "variants": 1008,
+   "stage1": 66,
+   "stage2": 34,
+   "plateau": 31
+  },
+  "SQUEEZE_P": {
+   "variants": 336,
+   "stage1": 18,
+   "stage2": 5,
+   "plateau": 0
+  },
+  "RSI2_P": {
+   "variants": 420,
+   "stage1": 21,
+   "stage2": 8,
+   "plateau": 5
+  }
+ }
+}
