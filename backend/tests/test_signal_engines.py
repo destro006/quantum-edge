@@ -130,3 +130,31 @@ async def test_engine_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     assert r["stats"]["count"] == len(done)
     assert all((s["outcome"] == "WIN") == (s["net_r"] > 0) for s in done)
     assert fx["supported"] is False and gold["supported"] is False and bad["supported"] is False
+
+
+@pytest.mark.asyncio
+async def test_gold_daily_engine_uses_the_paxg_proxy_when_gold_history_is_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    eng = {**ENGINE, "id": "DONCHIAN_1D", "family": "DONCHIAN", "timeframe": "1d", "exit": "HALF_BE", "gold_ok": True}
+    monkeypatch.setattr(se, "registry", lambda: {"engines": [eng]})
+    sl._ENGINE_CACHE.clear()
+    short = _walk(8, n=120, step=86400)
+    long = _walk(9, n=700, step=86400)
+
+    async def fake_history(symbol: str, timeframe: str = "1d", range_key: str = "6A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        assert symbol == "XAUUSD" and timeframe == "1d" and include_warmup_bars >= 400
+        return {"effective_timeframe": "1d", "candles": short, "_all_with_warmup": short}
+
+    async def fake_proxy(min_bars: int, now_ts: float) -> list[dict[str, Any]]:
+        return long
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    monkeypatch.setattr(se, "gold_daily_proxy", fake_proxy)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        r = (await client.get("/api/signals/engine", params={"symbol": "XAUUSD", "engine": "DONCHIAN_1D"})).json()
+    assert r["supported"] is True and r["bars"] == 700 and "PAXG" in r["note_tr"]
+    assert r["signals"]

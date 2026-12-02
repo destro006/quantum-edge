@@ -116,6 +116,32 @@ def prepare_bars(raw: Sequence[dict[str, Any]], engine_tf: str, now_ts: float) -
     return rows
 
 
+_PAXG_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+async def gold_daily_proxy(min_bars: int, now_ts: float) -> list[dict[str, Any]]:
+    """Daily PAXG/USDT bars from Binance: the gold proxy the research measured the gold engines on. Used when the
+    gold feed has too little daily history for an engine to warm up. Cached for 6 hours."""
+    import httpx
+
+    hit = _PAXG_CACHE.get("1d")
+    if hit and now_ts - hit[0] < 6 * 3600 and len(hit[1]) >= min_bars:
+        return hit[1]
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        r = await client.get(
+            "https://data-api.binance.vision/api/v3/klines",
+            params={"symbol": "PAXGUSDT", "interval": "1d", "limit": min(1000, max(min_bars, 400))},
+        )
+        r.raise_for_status()
+        rows = [
+            {"time": int(k[0]) // 1000, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]), "close": float(k[4]), "volume": float(k[5])}
+            for k in r.json()
+        ]
+    rows = [b for b in rows if b["time"] + 86400 <= now_ts]
+    _PAXG_CACHE["1d"] = (now_ts, rows)
+    return rows
+
+
 def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost: float) -> list[dict[str, Any]]:
     """Every signal of `engine` on closed `bars`, with its plan and (once finished) its result in R after costs."""
     if len(bars) < E.WARMUP + 2:

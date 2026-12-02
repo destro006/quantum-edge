@@ -643,8 +643,19 @@ async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Quer
         return {**base, "supported": True, "signals": [], "note_tr": "Geçmiş şu an alınamadı."}
     raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
     bars = se.prepare_bars(raw, eng["timeframe"], now)
+    proxy_note = None
+    if spec.symbol in se.GOLD_SYMBOLS and eng["timeframe"] == "1d" and len(bars) < se.E.WARMUP + 120:
+        try:
+            proxy = await se.gold_daily_proxy(se.E.WARMUP + 200, now)
+            if len(proxy) > len(bars):
+                bars = proxy
+                proxy_note = "Altın günlük geçmişi kısa: araştırmadaki gibi PAXG/USDT (Binance) günlük mumlarıyla hesaplandı."
+        except Exception as exc:
+            logger.info("PAXG daily proxy unavailable: %s", exc)
     sigs = se.engine_signals(eng, bars, se.cost_for(spec.symbol, spec.asset_class))
     out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs), "bars": len(bars)}
+    if proxy_note:
+        out["note_tr"] = proxy_note
     if len(bars) < se.E.WARMUP + 2:
         out["note_tr"] = f"Yeterli gerçek geçmiş yok ({len(bars)}/{se.E.WARMUP + 2} mum); motor ısınınca sinyal verir."
     if len(_ENGINE_CACHE) > 400:
