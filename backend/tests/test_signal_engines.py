@@ -292,6 +292,8 @@ async def test_all_engines_endpoint_returns_the_blend(monkeypatch: pytest.Monkey
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
         r = (await client.get("/api/signals/engines/all", params={"symbol": "BTC/USDT"})).json()
         lst = (await client.get("/api/signals/engines")).json()
+        fx = (await client.get("/api/signals/engines/all", params={"symbol": "EURUSD"})).json()
+    assert fx["blend"]["enabled"] is False and "kripto" in fx["blend"]["note_tr"]
     assert [p["engine"] for p in r["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]  # the voter-only engine is not a chart engine
     assert [e["id"] for e in lst["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]
     b = r["blend"]

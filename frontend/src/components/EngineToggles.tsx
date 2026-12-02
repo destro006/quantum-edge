@@ -13,6 +13,7 @@ function blendTitle(layer: SignalEngineLayer): string {
   const years = Object.entries(ev)
     .map(([y, v]) => `${y}: ${pct(v.win)} isabet, PF ${v.pf.toFixed(2)}, günde ${v.per_day.toFixed(1)} işlem, en büyük düşüş ${v.dd.toFixed(0)}R`)
     .join("\n");
+  if (b && !b.enabled) return `HARMAN: ${b.note_tr ?? "bu varlıkta yok"}`;
   const live = b?.stats && b.stats.count > 0 ? `\nBu paritede: ${pct(b.stats.win_rate_pct)} isabet (${b.stats.count} işlem)` : "";
   return `HARMAN: 14 motor + Supertrend tek sistem. Her motorun oyu 2025 başarısıyla ağırlıklı; son ${b?.window_h ?? 48} saatteki oylar ${
     b?.threshold ?? ""
@@ -44,7 +45,7 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
           layer.blendOn ? "border-white/70 bg-white/10 text-white" : "border-hairline bg-canvas text-muted hover:text-ink"
         } ${blendMissing ? "opacity-50" : ""}`}
       >
-        ◆ HARMAN{layer.blendOn ? blendLive : ""}
+        ◆ HARMAN{layer.blendOn ? (blendMissing ? " · yok" : blendLive) : ""}
       </button>
       {anyOn && layer.consensusWindowH !== null && (
         <button

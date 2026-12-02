@@ -644,7 +644,9 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
                 sg["confirmed_by"] = []
     blend_cfg = se.blend_config()
     blend: dict[str, Any] = {"enabled": False}
-    if blend_cfg:
+    if blend_cfg and spec.asset_class != "CRYPTO":
+        blend = {"enabled": False, "note_tr": "Harman sistemi yalnız kripto paritelerde test edildi."}
+    elif blend_cfg:
         bs = se.blend_from_packs(packs, blend_cfg)
         blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
                  "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}

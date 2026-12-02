@@ -603,6 +603,7 @@ export interface BlendYearStats {
 
 export interface BlendPack {
   enabled: boolean;
+  note_tr?: string;
   design?: string;
   threshold?: number;
   window_h?: number;
