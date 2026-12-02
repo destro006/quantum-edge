@@ -11,6 +11,9 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
   if (layer.engines.length === 0) return null;
   const h = size === "xs" ? "h-6 px-2 text-[10.5px]" : "px-2 py-0.5 text-[10px] sm:text-[11px]";
   const anyOn = layer.engines.some((e) => layer.isOn(e.id));
+  // Engines the research did not pass for this asset (e.g. most of them on gold) only add noise: hide them
+  const hidden = layer.engines.filter((e) => layer.packs[e.id] && !layer.packs[e.id].supported);
+  const visible = layer.engines.filter((e) => !hidden.includes(e));
   const all = Object.values(layer.packs).flatMap((p) => (p.supported ? p.signals : []));
   const done = all.filter((s) => s.outcome !== "OPEN");
   const conf = done.filter((s) => (s.confirmed_by?.length ?? 0) > 0);
@@ -31,7 +34,15 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
           ✓ Yalnız teyitli{layer.confirmedOnly && conf.length > 0 ? ` · ${pct(rate(conf))}` : ""}
         </button>
       )}
-      {layer.engines.map((e) => {
+      {hidden.length > 0 && (
+        <span
+          className="text-[10px] text-muted whitespace-nowrap shrink-0"
+          title={`Bu varlıkta testi geçmemiş motorlar gizlendi: ${hidden.map((e) => `${e.label} ${e.timeframe}`).join(", ")}`}
+        >
+          +{hidden.length} motor bu varlıkta yok
+        </span>
+      )}
+      {visible.map((e) => {
         const on = layer.isOn(e.id);
         const p = layer.packs[e.id];
         const ev = e.evidence ?? {};
