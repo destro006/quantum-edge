@@ -27,6 +27,8 @@ import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, 
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
+import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
+import { EngineToggles } from "@/components/EngineToggles";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
@@ -139,7 +141,11 @@ export function ChartWorkspace() {
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
   const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  stHoverRef.current = showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : [];
+  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO");
+  stHoverRef.current = [
+    ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
+    ...engineLayer.hoverRecords,
+  ];
   const haPrevRef = useRef<OhlcBar | null>(null);
   const haLastRef = useRef<OhlcBar | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -421,6 +427,7 @@ export function ChartWorkspace() {
     if (showSupertrend && stPack?.supported && stPack.symbol === analysis.symbol) {
       items = [...items, ...supertrendSignalItems(stPack.signals)];
     }
+    items = [...items, ...engineLayer.items(analysis.symbol)];
     if (showEliminated && elimPack && elimPack.symbol === analysis.symbol) {
       items = [...items, ...eliminatedSignalItems(elimPack.eliminated)];
     }
@@ -487,7 +494,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack, engineLayer.version]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -828,6 +835,8 @@ export function ChartWorkspace() {
               </button>
             ))}
           </div>
+
+          <EngineToggles layer={engineLayer} />
 
           <button
             type="button"

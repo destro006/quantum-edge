@@ -1,0 +1,205 @@
+{
+ "generated_at": "2026-12-02T04:57:31.309034+00:00",
+ "source": "tools/engine_search.py",
+ "rule_tr": "19 aile x 7 çıkış x 3 yön x 6 zaman dilimi = 2.394 varyant. 2025 verisinde seçildi (en az 60 işlem, isabet ≥ %60, PF ≥ 1,15, iki yarıyılda da kâr); 2024 ve 2026'da geçti/kaldı kapısı (her yıl isabet ≥ %57, PF ≥ 1,05, 9 paritenin en az 6'sında kâr); ailede en az 2 varyant geçmeli. Maliyet sonrası, Binance spot.",
+ "engines": [
+  {
+   "id": "RSI2_PB_1D",
+   "family": "RSI2_PB",
+   "name_tr": "RSI2 geri çekilme",
+   "label": "RSI2",
+   "color": "#38BDF8",
+   "timeframe": "1d",
+   "exit": "MA5",
+   "side": "SELL",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 52,
+     "win": 61.5,
+     "pf": 1.18,
+     "net_r": 1.8
+    },
+    "y2025": {
+     "n": 69,
+     "win": 78.3,
+     "pf": 2.79,
+     "net_r": 9.2
+    },
+    "y2026": {
+     "n": 158,
+     "win": 69.6,
+     "pf": 1.25,
+     "net_r": 8.1
+    },
+    "pairs_profitable": 7,
+    "variants_passing": 2
+   }
+  },
+  {
+   "id": "DONCHIAN_1D",
+   "family": "DONCHIAN",
+   "name_tr": "Donchian 20 kırılım",
+   "label": "DC20",
+   "color": "#A78BFA",
+   "timeframe": "1d",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "gold_ok": true,
+   "evidence": {
+    "y2024": {
+     "n": 110,
+     "win": 69.1,
+     "pf": 1.61,
+     "net_r": 20.3
+    },
+    "y2025": {
+     "n": 104,
+     "win": 77.9,
+     "pf": 1.51,
+     "net_r": 10.3
+    },
+    "y2026": {
+     "n": 67,
+     "win": 65.7,
+     "pf": 1.53,
+     "net_r": 11.0
+    },
+    "pairs_profitable": 9,
+    "variants_passing": 2
+   }
+  },
+  {
+   "id": "TURTLE55_1D",
+   "family": "TURTLE55",
+   "name_tr": "Turtle 55 kırılım",
+   "label": "T55",
+   "color": "#F472B6",
+   "timeframe": "1d",
+   "exit": "HALF_BE",
+   "side": "BUY+SELL",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 73,
+     "win": 72.6,
+     "pf": 1.69,
+     "net_r": 13.5
+    },
+    "y2025": {
+     "n": 66,
+     "win": 77.3,
+     "pf": 1.76,
+     "net_r": 8.8
+    },
+    "y2026": {
+     "n": 50,
+     "win": 72.0,
+     "pf": 1.7,
+     "net_r": 9.4
+    },
+    "pairs_profitable": 8,
+    "variants_passing": 3
+   }
+  },
+  {
+   "id": "ICHIMOKU_4H",
+   "family": "ICHIMOKU",
+   "name_tr": "Ichimoku TK kesişim",
+   "label": "ICHI",
+   "color": "#FB923C",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "SELL",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 158,
+     "win": 74.1,
+     "pf": 1.41,
+     "net_r": 15.9
+    },
+    "y2025": {
+     "n": 192,
+     "win": 76.0,
+     "pf": 1.48,
+     "net_r": 22.4
+    },
+    "y2026": {
+     "n": 250,
+     "win": 71.6,
+     "pf": 1.15,
+     "net_r": 11.3
+    },
+    "pairs_profitable": 8,
+    "variants_passing": 3
+   }
+  },
+  {
+   "id": "KELTNER_4H",
+   "family": "KELTNER",
+   "name_tr": "Keltner kırılım",
+   "label": "KC",
+   "color": "#22D3EE",
+   "timeframe": "4h",
+   "exit": "TP0.5",
+   "side": "SELL",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 207,
+     "win": 74.4,
+     "pf": 1.42,
+     "net_r": 21.9
+    },
+    "y2025": {
+     "n": 227,
+     "win": 71.8,
+     "pf": 1.23,
+     "net_r": 14.5
+    },
+    "y2026": {
+     "n": 234,
+     "win": 72.6,
+     "pf": 1.23,
+     "net_r": 15.0
+    },
+    "pairs_profitable": 8,
+    "variants_passing": 4
+   }
+  },
+  {
+   "id": "SQUEEZE_4H",
+   "family": "SQUEEZE",
+   "name_tr": "Sıkışma çıkışı",
+   "label": "SQZ",
+   "color": "#A3E635",
+   "timeframe": "4h",
+   "exit": "HALF_BE",
+   "side": "SELL",
+   "gold_ok": false,
+   "evidence": {
+    "y2024": {
+     "n": 212,
+     "win": 66.5,
+     "pf": 1.08,
+     "net_r": 5.9
+    },
+    "y2025": {
+     "n": 192,
+     "win": 69.3,
+     "pf": 1.33,
+     "net_r": 18.4
+    },
+    "y2026": {
+     "n": 236,
+     "win": 73.3,
+     "pf": 1.47,
+     "net_r": 29.5
+    },
+    "pairs_profitable": 8,
+    "variants_passing": 2
+   }
+  }
+ ]
+}

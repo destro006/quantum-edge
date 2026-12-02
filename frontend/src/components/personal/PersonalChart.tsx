@@ -33,6 +33,8 @@ import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, 
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
+import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
+import { EngineToggles } from "@/components/EngineToggles";
 import { readPersonalLastView, savePersonalLastView, type PersonalLastView } from "@/lib/personalLastView";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
@@ -227,7 +229,11 @@ export const PersonalChart = memo(function PersonalChart({
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
   const stPack = useSupertrendSignals(sym, showSupertrend);
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  stHoverRef.current = showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : [];
+  const engineLayer = useSignalEngineLayer(sym, workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
+  stHoverRef.current = [
+    ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
+    ...engineLayer.hoverRecords,
+  ];
   const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   // Grey "Elendi" badges: what the NFI guards blocked in this window and what happened afterwards
   const [showEliminated, setShowEliminated] = useShowEliminated(workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
@@ -610,6 +616,7 @@ export const PersonalChart = memo(function PersonalChart({
     if (showSupertrend && stPack?.supported && stPack.symbol === data.symbol) {
       signalItems = [...signalItems, ...supertrendSignalItems(stPack.signals)];
     }
+    signalItems = [...signalItems, ...engineLayer.items(data.symbol)];
     if (showEliminated && elimPack && elimPack.symbol === data.symbol) {
       signalItems = [...signalItems, ...eliminatedSignalItems(elimPack.eliminated)];
     }
@@ -784,6 +791,7 @@ export const PersonalChart = memo(function PersonalChart({
     stPack,
     showEliminated,
     elimPack,
+    engineLayer.version,
   ]);
 
   // Draw Single-Click / Double-Click AI Structural `Giriş / SL / TP1 / TP2` Price Lines
@@ -1177,6 +1185,8 @@ export const PersonalChart = memo(function PersonalChart({
             {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
             <span>NFI Sinyalleri: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
           </button>
+
+          <EngineToggles layer={engineLayer} size="xs" />
 
           <button
             type="button"

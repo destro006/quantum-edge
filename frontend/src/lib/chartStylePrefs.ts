@@ -169,3 +169,59 @@ export function useCandleStyle(): [CandleStyle, (s: CandleStyle) => void] {
   );
   return [style, setCandleStyle];
 }
+
+type EngScope = "PRO" | "PERSONAL";
+const ENG_KEYS: Record<EngScope, string> = { PRO: "qe:engines:v1", PERSONAL: "qe:personal:engines:v1" };
+// Personal collects every validated signal by default; Pro keeps a clean chart until switched on
+const ENG_DEFAULT_ON: Record<EngScope, boolean> = { PRO: false, PERSONAL: true };
+const engListeners = new Set<() => void>();
+const engCurrent: Partial<Record<EngScope, string>> = {};
+
+function engSnapshot(scope: EngScope): string {
+  if (engCurrent[scope] === undefined) {
+    try {
+      engCurrent[scope] = (typeof window === "undefined" ? null : window.localStorage.getItem(ENG_KEYS[scope])) ?? "{}";
+    } catch {
+      engCurrent[scope] = "{}";
+    }
+  }
+  return engCurrent[scope] as string;
+}
+
+function parseEng(raw: string): Record<string, boolean> {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** On / off per extra signal engine (like the NFI and Supertrend switches), remembered on this device. */
+export function useEngineToggles(scope: EngScope = "PRO"): {
+  isOn: (id: string) => boolean;
+  set: (id: string, on: boolean) => void;
+  raw: string;
+} {
+  const raw = useSyncExternalStore(
+    (cb) => {
+      engListeners.add(cb);
+      return () => engListeners.delete(cb);
+    },
+    () => engSnapshot(scope),
+    () => "{}",
+  );
+  const map = parseEng(raw);
+  const isOn = (id: string) => (id in map ? Boolean(map[id]) : ENG_DEFAULT_ON[scope]);
+  const set = (id: string, on: boolean) => {
+    const next = JSON.stringify({ ...parseEng(engSnapshot(scope)), [id]: on });
+    engCurrent[scope] = next;
+    try {
+      window.localStorage.setItem(ENG_KEYS[scope], next);
+    } catch {
+      /* session only */
+    }
+    engListeners.forEach((l) => l());
+  };
+  return { isOn, set, raw };
+}

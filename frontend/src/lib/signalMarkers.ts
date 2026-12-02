@@ -1,6 +1,6 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
-import type { EliminatedSignal, ImmutableSignalRecord, SupertrendSignal } from "@/lib/chartDeepApi";
+import type { EliminatedSignal, EngineSignal, ImmutableSignalRecord, SignalEngineMeta, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
  * BUY / SELL colours: BUY green, SELL red. On the chart they are drawn as callout badges with a white rim
@@ -57,7 +57,47 @@ export interface SignalItem {
   synthetic?: boolean;
   /** "ST" = Supertrend 4h signal: gold rim, "ST" prefix, drawn one step further from the candle.
    *  "ELIM" = NFI candidate a guard blocked: grey, "Elendi" prefix, drawn furthest out (display only). */
-  kind?: "ST" | "ELIM";
+  kind?: "ST" | "ELIM" | "ENG";
+  /** "ENG" only: the engine's short badge prefix and rim colour */
+  label?: string;
+  rim?: string;
+}
+
+/** Extra-engine signals (StochRSI, Connors...): the engine's label as prefix, its own rim colour. */
+export function engineSignalItems(meta: SignalEngineMeta, signals: EngineSignal[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.net_r;
+    const outcome =
+      s.outcome === "OPEN" ? " ⏳" : `${s.outcome === "WIN" ? " ✅" : " ❌"} ${r !== null && r >= 0 ? "+" : ""}${(r ?? 0).toFixed(1)}R`;
+    return { time: s.entry_ts, direction: s.direction, outcomeText: outcome, kind: "ENG" as const, label: meta.label, rim: meta.color };
+  });
+}
+
+/** Extra-engine signals in the hover-card shape, so each badge explains why it fired and how it ended. */
+export function engineHoverRecords(meta: SignalEngineMeta, signals: EngineSignal[], symbol: string): ImmutableSignalRecord[] {
+  return signals.map((s) => {
+    const r = s.net_r ?? 0;
+    const done = s.outcome !== "OPEN";
+    return {
+      id: `eng-${meta.id}-${symbol}-${s.entry_ts}`,
+      symbol,
+      timeframe: meta.timeframe,
+      mode: "PRO",
+      bar_ts: s.entry_ts,
+      direction: s.direction,
+      entry_price: s.entry_price,
+      sl_price: s.stop_loss,
+      tp1_price: s.target ?? Number.NaN,
+      tp2_price: Number.NaN,
+      score: Number.NaN,
+      combo_label_tr: `${meta.name_tr} (${meta.timeframe}): ${s.reason_tr}`,
+      outcome: !done ? "OPEN" : s.outcome === "WIN" ? "TP_HIT" : "SL_HIT",
+      outcome_label_tr: !done ? "⏳ Açık" : `${s.outcome === "WIN" ? "✅ Kazandı" : "❌ Kaybetti"} (${r >= 0 ? "+" : ""}${r.toFixed(2)}R, komisyon sonrası)`,
+      realized_r: r,
+      resolved_ts: null,
+      badge_tr: `${meta.label} · ${meta.name_tr} ${meta.timeframe} · çıkış: ${meta.exit_tr}`,
+    };
+  });
 }
 
 export const SUPERTREND_RIM = "#F5C542";
@@ -143,17 +183,20 @@ export function buildSignalLayers(
   for (const raw of items) {
     if (raw.time < first || raw.time >= last + Math.max(step, 1)) continue;
     const barTime = floorToBar(times, raw.time);
-    const k = `${barTime}:${raw.direction}:${raw.kind ?? ""}`;
+    const k = `${barTime}:${raw.direction}:${raw.kind ?? ""}:${raw.label ?? ""}`;
     const prev = latest.get(k);
     if (!prev || raw.time >= prev.time) latest.set(k, raw);
   }
-  // Bars that already carry a non-Supertrend badge in a direction: the Supertrend badge moves one step out
-  const stackedOn = new Set<string>();
-  const stBars = new Set<string>();
+  // Several badges on one bar and side stack outwards: NFI, then Supertrend, then the extra engines, then "Elendi"
+  const rank = (v: SignalItem) => (!v.kind ? "0" : v.kind === "ST" ? "1" : v.kind === "ENG" ? `2${v.label ?? ""}` : "9");
+  const stackIndex = new Map<string, number>();
+  const perBar = new Map<string, string[]>();
   for (const [k, v] of Array.from(latest.entries())) {
     const bar = k.split(":").slice(0, 2).join(":");
-    if (!v.kind) stackedOn.add(bar);
-    if (v.kind === "ST") stBars.add(bar);
+    perBar.set(bar, [...(perBar.get(bar) ?? []), `${rank(v)}|${k}`]);
+  }
+  for (const list of Array.from(perBar.values())) {
+    list.sort().forEach((entry, i) => stackIndex.set(entry.slice(entry.indexOf("|") + 1), i));
   }
   for (const raw of Array.from(latest.values())) {
     // A signal outside the loaded candles used to be snapped onto the edge bar, so older signals piled up
@@ -161,6 +204,7 @@ export function buildSignalLayers(
     // also when the signal came from a finer timeframe than the chart's candles.
     if (raw.time < first || raw.time >= last + Math.max(step, 1)) continue;
     const barTime = floorToBar(times, raw.time);
+    const stackKey = `${barTime}:${raw.direction}:${raw.kind ?? ""}:${raw.label ?? ""}`;
     const it = { ...raw, time: barTime };
     const bar = bars.get(it.time);
     const m = signalMarker(it.time, it.direction, it.outcomeText, it.synthetic);
@@ -173,14 +217,9 @@ export function buildSignalLayers(
         text:
           it.kind === "ELIM"
             ? `Elendi ${it.direction}${it.outcomeText}`
-            : `${it.kind === "ST" ? "ST " : ""}${String(m.text ?? "").replace(/^[▲▼]\s*/, "")}`,
-        rim: it.kind === "ST" ? SUPERTREND_RIM : it.kind === "ELIM" ? ELIM_RIM : undefined,
-        offsetPx:
-          it.kind === "ELIM"
-            ? (stackedOn.has(`${it.time}:${it.direction}`) ? 28 : 0) + (stBars.has(`${it.time}:${it.direction}`) ? 28 : 0)
-            : it.kind === "ST" && stackedOn.has(`${it.time}:${it.direction}`)
-              ? 28
-              : 0,
+            : `${it.kind === "ST" ? "ST " : it.kind === "ENG" ? `${it.label ?? ""} ` : ""}${String(m.text ?? "").replace(/^[▲▼]\s*/, "")}`,
+        rim: it.kind === "ST" ? SUPERTREND_RIM : it.kind === "ELIM" ? ELIM_RIM : it.kind === "ENG" ? it.rim : undefined,
+        offsetPx: 28 * (stackIndex.get(stackKey) ?? 0),
         fill: it.kind === "ELIM" ? ELIM_FILL : signalMarkerColor(it.direction, it.synthetic),
         fillDark: it.kind === "ELIM" ? ELIM_FILL_DARK : it.synthetic ? "#475569" : isBuy ? SIGNAL_BUY_DARK : SIGNAL_SELL_DARK,
       });

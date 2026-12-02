@@ -598,6 +598,57 @@ async def get_supertrend_signals(
     }
 
 
+_ENGINE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+@router.get("/engines")
+async def list_signal_engines() -> dict[str, Any]:
+    """The extra signal engines that passed tools/engine_search.py, with their 2024 / 2025 / 2026 evidence."""
+    from app.quant import signal_engines as se
+
+    reg = se.registry()
+    return {
+        "engines": [se.public_engine(e) for e in se.engines()],
+        "rule_tr": reg.get("rule_tr"),
+        "generated_at": reg.get("generated_at"),
+    }
+
+
+@router.get("/engine")
+async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Query(...)) -> dict[str, Any]:
+    """One extra engine's historical signals on `symbol`, each finished trade with its result in R after costs."""
+    import time as _time
+
+    from app.quant import signal_engines as se
+
+    eng = se.get_engine(engine)
+    spec = get_instrument(symbol)
+    if eng is None:
+        return {"symbol": spec.symbol, "engine": engine, "supported": False, "signals": [], "note_tr": "Bilinmeyen motor."}
+    base: dict[str, Any] = {"symbol": spec.symbol, "engine": eng["id"], "timeframe": eng["timeframe"], "meta": se.public_engine(eng)}
+    if not se.supports(eng, spec.symbol, spec.asset_class):
+        return {**base, "supported": False, "signals": [], "note_tr": "Bu motor bu varlıkta test edilmedi veya testi geçemedi."}
+    key = (spec.symbol, eng["id"])
+    now = _time.time()
+    hit = _ENGINE_CACHE.get(key)
+    if hit and now - hit[0] < 120:
+        return hit[1]
+    loader_tf, range_key = se.HISTORY[eng["timeframe"]]
+    try:
+        hist = await load_deep_chart_history(spec.symbol, timeframe=loader_tf, range_key=range_key, include_warmup_bars=260)
+    except Exception as exc:
+        logger.warning("Engine %s history failed for %s: %s", eng["id"], spec.symbol, exc)
+        return {**base, "supported": True, "signals": [], "note_tr": "Geçmiş şu an alınamadı."}
+    raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
+    bars = se.prepare_bars(raw, eng["timeframe"], now)
+    sigs = se.engine_signals(eng, bars, se.cost_for(spec.symbol, spec.asset_class))
+    out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs)}
+    if len(_ENGINE_CACHE) > 400:
+        _ENGINE_CACHE.clear()
+    _ENGINE_CACHE[key] = (now, out)
+    return out
+
+
 _TREND_BARS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 

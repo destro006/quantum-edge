@@ -1,0 +1,132 @@
+"""Extra signal engines: same signals and results as the research tool, valid registry, 2h resampling and the
+chart endpoints (per-engine signals, unsupported assets)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any
+
+import numpy as np
+import pytest
+
+from app.quant import engine_lab as E
+from app.quant import signal_engines as se
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _walk(seed: int, n: int = 700, step: int = 3600, start_ts: int = 1_700_000_000 - 1_700_000_000 % 7200) -> list[dict[str, Any]]:
+    rng = np.random.default_rng(seed)
+    px = 100.0
+    out = []
+    for i in range(n):
+        o = px
+        px = max(1.0, px * (1.0 + rng.normal(0.0003, 0.012)))
+        hi = max(o, px) * (1.0 + abs(rng.normal(0, 0.004)))
+        lo = min(o, px) * (1.0 - abs(rng.normal(0, 0.004)))
+        out.append({"time": start_ts + i * step, "open": o, "high": hi, "low": lo, "close": px, "volume": 1000.0 + 50 * i % 7})
+    return out
+
+
+def test_shared_families_match_the_strategy_lab() -> None:
+    """The app's copies of the older families fire on exactly the bars the research lab used."""
+    sys.path.insert(0, str(REPO / "tools"))
+    import strategy_lab as lab
+
+    pairs = {"RSI2_PB": lab.f_rsi2_pullback, "CONNORS": lab.f_connors_rsi2, "DONCHIAN": lab.f_donchian,
+             "SUPERTREND": lab.f_supertrend, "BB_RANGE": lab.f_bb_range, "CLUCMAY": lab.f_clucmay, "ROUTER": lab.f_regime_router}
+    for seed in (1, 2):
+        bars = _walk(seed)
+        x_app, x_lab = E.indicators(bars), lab.indicators(bars)
+        for fam, fn in pairs.items():
+            ours, sl_ours = E.FAMILIES[fam][1](x_app)
+            ref, sl_ref, _ = fn(x_lab)
+            assert sl_ours == sl_ref, fam
+            assert np.array_equal(np.asarray(ours)[E.WARMUP:], np.asarray(ref)[E.WARMUP:]), fam
+
+
+def test_simulate_matches_the_strategy_lab() -> None:
+    sys.path.insert(0, str(REPO / "tools"))
+    import strategy_lab as lab
+
+    bars = _walk(3)
+    x_app, x_lab = E.indicators(bars), lab.indicators(bars)
+    sig, sl_atr = E.family_signal(x_app, "CONNORS", (1, -1))
+    for name in ("TP0.8", "MA5", "NFI_PART", "TREND"):
+        ours = [t for t in E.simulate(x_app, sig, sl_atr, E.EXITS[name], 0.001, 96) if t["resolved"]]
+        ref = {t["t"]: t["net_r"] for t in lab.simulate(x_lab, sig, sl_atr, lab.EXIT_BY_NAME[name], 0.001, 96)}
+        assert ours
+        for t in ours:
+            assert t["net_r"] == pytest.approx(ref[t["t"]], abs=1e-9), name
+
+
+def test_every_new_family_is_causal() -> None:
+    """A family's signal on bar i must not change when later bars are added."""
+    bars = _walk(4, n=600)
+    for fam in E.FAMILIES:
+        full = E.FAMILIES[fam][1](E.indicators(bars))[0]
+        cut = E.FAMILIES[fam][1](E.indicators(bars[:450]))[0]
+        assert np.array_equal(np.asarray(full)[E.WARMUP:450], np.asarray(cut)[E.WARMUP:450]), fam
+
+
+def test_registry_engines_are_valid_and_passed_the_gate() -> None:
+    se.registry.cache_clear()
+    for e in se.engines():
+        assert e["family"] in E.FAMILIES and e["exit"] in E.EXITS and e["side"] in se.SIDES
+        assert e["timeframe"] in se.HISTORY and e["family"] in se.REASON_TR
+        ev = e["evidence"]
+        assert ev["y2025"]["win"] >= 60 and ev["y2025"]["pf"] >= 1.15
+        for y in ("y2024", "y2026"):
+            assert ev[y]["win"] >= 57 and ev[y]["pf"] >= 1.05
+    assert len({e["id"] for e in se.engines()}) == len(se.engines())
+
+
+def test_resample_1h_to_2h_keeps_complete_utc_buckets() -> None:
+    bars = _walk(5, n=9, start_ts=7200 * 1000 + 3600)  # starts on an odd hour: the first bucket is incomplete
+    out = se.resample(bars, 7200)
+    assert [b["time"] % 7200 for b in out] == [0] * len(out)
+    assert len(out) == 4
+    first = out[0]
+    src = bars[1:3]
+    assert first["open"] == src[0]["open"] and first["close"] == src[1]["close"]
+    assert first["high"] == max(b["high"] for b in src) and first["low"] == min(b["low"] for b in src)
+
+
+ENGINE = {"id": "CONNORS_1H", "family": "CONNORS", "name_tr": "Connors RSI2", "label": "CRSI", "color": "#38BDF8",
+          "timeframe": "1h", "exit": "TP0.8", "side": "BUY+SELL", "gold_ok": False,
+          "evidence": {"y2024": {"n": 100, "win": 62.0, "pf": 1.2, "net_r": 10.0}}}
+
+
+@pytest.mark.asyncio
+async def test_engine_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    import app.market.signal_ledger as sl
+    from app.main import app
+
+    bars = _walk(6, n=900)
+    monkeypatch.setattr(se, "registry", lambda: {"engines": [ENGINE], "rule_tr": "test"})
+    sl._ENGINE_CACHE.clear()
+
+    async def fake_history(symbol: str, timeframe: str = "1h", range_key: str = "3A", allow_network: bool = True, include_warmup_bars: int = 0) -> dict[str, Any]:
+        assert timeframe == "1h" and include_warmup_bars >= E.WARMUP
+        return {"effective_timeframe": "1h", "candles": bars, "_all_with_warmup": bars}
+
+    monkeypatch.setattr(sl, "load_deep_chart_history", fake_history)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        lst = (await client.get("/api/signals/engines")).json()
+        r = (await client.get("/api/signals/engine", params={"symbol": "BTC/USDT", "engine": "CONNORS_1H"})).json()
+        fx = (await client.get("/api/signals/engine", params={"symbol": "EURUSD", "engine": "CONNORS_1H"})).json()
+        gold = (await client.get("/api/signals/engine", params={"symbol": "XAUUSD", "engine": "CONNORS_1H"})).json()
+        bad = (await client.get("/api/signals/engine", params={"symbol": "BTC/USDT", "engine": "NOPE"})).json()
+    assert lst["engines"][0]["id"] == "CONNORS_1H" and "hedef" in lst["engines"][0]["exit_tr"]
+    assert r["supported"] is True and r["signals"]
+    s0 = r["signals"][0]
+    assert s0["direction"] in ("BUY", "SELL") and s0["reason_tr"] and s0["entry_ts"] == s0["signal_bar_ts"] + 3600
+    d = 1 if s0["direction"] == "BUY" else -1
+    assert (s0["entry_price"] - s0["stop_loss"]) * d > 0 and (s0["target"] - s0["entry_price"]) * d > 0
+    done = [s for s in r["signals"] if s["outcome"] != "OPEN"]
+    assert r["stats"]["count"] == len(done)
+    assert all((s["outcome"] == "WIN") == (s["net_r"] > 0) for s in done)
+    assert fx["supported"] is False and gold["supported"] is False and bad["supported"] is False

@@ -490,6 +490,13 @@ export const chartDeepApi = {
       `/api/signals/eliminated?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
     ),
 
+  /** Extra signal engines that passed tools/engine_search.py (each can be switched on / off on the chart) */
+  getSignalEngines: () => reqJson<SignalEnginesResponse>("/api/signals/engines"),
+
+  /** One extra engine's historical signals with each finished trade's result (display only) */
+  getEngineSignals: (symbol: string, engine: string) =>
+    reqJson<EngineSignalsResponse>(`/api/signals/engine?symbol=${encodeURIComponent(symbol)}&engine=${encodeURIComponent(engine)}`),
+
   /** Shadow meta-label engine report (records every candidate, never trades) */
   getMetaShadowReport: (symbol?: string) =>
     reqJson<MetaShadowReport>(`/api/signals/meta-shadow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
@@ -527,6 +534,59 @@ export interface SupertrendSignal {
   net_r: number | null;
   /** Why it fired: Supertrend flip direction + 200-EMA side (engine's own rule values) */
   reason_tr?: string;
+}
+
+export interface EngineYearStats {
+  n: number;
+  win: number;
+  pf: number;
+  net_r: number;
+}
+
+export interface SignalEngineMeta {
+  id: string;
+  name_tr: string;
+  /** Short badge prefix, e.g. "SRSI" */
+  label: string;
+  /** Badge rim colour */
+  color: string;
+  family: string;
+  timeframe: string;
+  side: string;
+  exit: string;
+  exit_tr: string;
+  gold_ok: boolean;
+  evidence: { y2024?: EngineYearStats; y2025?: EngineYearStats; y2026?: EngineYearStats; pairs_profitable?: number };
+}
+
+export interface SignalEnginesResponse {
+  engines: SignalEngineMeta[];
+  rule_tr?: string;
+  generated_at?: string;
+}
+
+export interface EngineSignal {
+  engine: string;
+  direction: "BUY" | "SELL";
+  signal_bar_ts: number;
+  entry_ts: number;
+  entry_price: number;
+  stop_loss: number;
+  target: number | null;
+  outcome: "OPEN" | "WIN" | "LOSS";
+  net_r: number | null;
+  reason_tr: string;
+}
+
+export interface EngineSignalsResponse {
+  symbol: string;
+  engine: string;
+  timeframe?: string;
+  supported: boolean;
+  signals: EngineSignal[];
+  stats?: { count: number; open: number; win_rate_pct: number | null; net_r: number; pf: number | null };
+  meta?: SignalEngineMeta;
+  note_tr?: string;
 }
 
 export interface SupertrendSignalsResponse {
