@@ -635,7 +635,9 @@ async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Quer
         return hit[1]
     loader_tf, range_key = se.HISTORY[eng["timeframe"]]
     try:
-        hist = await load_deep_chart_history(spec.symbol, timeframe=loader_tf, range_key=range_key, include_warmup_bars=260)
+        # Daily bars of weekday-only markets (gold) cover ~5/7 of the calendar: ask for more so 210 real bars warm up
+        warm = 420 if eng["timeframe"] == "1d" else 260
+        hist = await load_deep_chart_history(spec.symbol, timeframe=loader_tf, range_key=range_key, include_warmup_bars=warm)
     except Exception as exc:
         logger.warning("Engine %s history failed for %s: %s", eng["id"], spec.symbol, exc)
         return {**base, "supported": True, "signals": [], "note_tr": "Geçmiş şu an alınamadı."}
