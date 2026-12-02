@@ -1419,7 +1419,7 @@ class TestSimulationWorkspaceService:
             self._append_trader_log(
                 sym,
                 "OPEN",
-                f"🧭 {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {sig['reason_tr']} · stop 2×ATR, +0.7R'de yarısı kâra",
+                f"🧭 {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {sig['reason_tr']} · stop 2×ATR, +{st4h.TP1_R:.1f}R'de yarısı kâra",
             )
             tally["opened"] += 1
             ai_open.append(tr)
@@ -1478,7 +1478,7 @@ class TestSimulationWorkspaceService:
         best_px: float,
         atr_val: float,
     ) -> bool:
-        """Supertrend 4h exit plan: half off at +0.7R with the stop moved to entry, the rest trailed 3 x ATR,
+        """Supertrend 4h exit plan: half off at +TP1_R with the stop moved to entry, the rest trailed 3 x ATR,
         time stop after 30 bars. Stop-loss and the +8R target are handled by the shared checks before this."""
         sym = str(pos["symbol"])
         notional = float(pos.get("notional_size") or 0.0)

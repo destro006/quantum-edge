@@ -351,9 +351,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         </div>
         {stOn && (
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
-            Supertrend 4s: kripto pariteler, 4 saatlik mum kapanışında karar verir. Trend dönüşünde AL/SAT açar; stop 2×ATR, +0.7R&apos;de
-            pozisyonun yarısı kâra alınır ve stop girişe çekilir. 2024–2026 testinde kazanma oranı %60–67 — canlıda
-            sonuçları burada izleyin. Sinyal seyrektir: tüm kripto paritelerde haftada ortalama 3–4 işlem beklenir.
+            Supertrend 4s: kripto pariteler, 4 saatlik mum kapanışında karar verir. Trend dönüşünde AL/SAT açar; stop 2×ATR, +0.5R&apos;de
+            pozisyonun yarısı kâra alınır ve stop girişe çekilir. 2024–2026 testinde kazanma oranı %64–70 — canlıda
+            sonuçları burada izleyin. Tüm kripto paritelerde haftada ortalama 6–7 işlem beklenir.
           </p>
         )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}

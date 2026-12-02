@@ -39,7 +39,9 @@ def test_signals_match_the_research_tool() -> None:
     for seed in (1, 2, 3):
         bars = _walk(seed)
         ours = st4h.compute_arrays(bars)["signal"]
-        ref, sl_atr, _ = lab.f_supertrend(lab.indicators(bars))
+        x = lab.indicators(bars)
+        x["st"] = lab._supertrend(x["h"], x["lo"], x["c"], lab._atr_adx_di(x["h"], x["lo"], x["c"], 10)[0], st4h.SIGNAL_MULT)
+        ref, sl_atr, _ = lab.f_supertrend(x)
         ref = ref.copy()
         ref[: st4h.MIN_BARS] = 0
         assert sl_atr == st4h.SL_ATR
@@ -188,11 +190,13 @@ def test_chart_outcomes_match_the_research_backtest() -> None:
     sys.path.insert(0, str(REPO / "tools"))
     import strategy_lab as lab
 
-    plan = lab.Exit("YARI@0.7R+BE", tp1_r=0.7, part=0.5, lock_r=0.0, trail_atr=3.0, trail_from_r=0.7, cap_r=8.0)
+    tp1 = st4h.TP1_R
+    plan = lab.Exit("YARI+BE", tp1_r=tp1, part=st4h.TP1_PART, lock_r=0.0, trail_atr=3.0, trail_from_r=tp1, cap_r=8.0)
     for seed in (4, 5, 6):
         bars = _walk(seed, n=700)
         now = int(bars[-1]["time"]) + st4h.BAR_SEC + 60
         x = lab.indicators(bars)
+        x["st"] = lab._supertrend(x["h"], x["lo"], x["c"], lab._atr_adx_di(x["h"], x["lo"], x["c"], 10)[0], st4h.SIGNAL_MULT)
         sig, sl_atr, _ = lab.f_supertrend(x)
         ref = {tr["t"]: tr["net_r"] for tr in lab.simulate(x, sig, sl_atr, plan, st4h.ROUNDTRIP_COST_FRAC, st4h.MAX_HOLD_BARS)}
         ours = {s["signal_bar_ts"]: s for s in st4h.historical_signals(bars, now)}

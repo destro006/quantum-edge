@@ -1,17 +1,22 @@
 """
 Supertrend 10/3 on closed 4h candles — the autonomous /test trader's default entry engine.
 
-Chosen by `tools/strategy_lab.py` on Binance spot candles, 9 crypto pairs, after costs:
+Calibrated by `tools/supertrend_calibration.py` (Binance spot, 9 crypto pairs, after costs; picked on 2025,
+checked on 2024 and 2026). Signal x2.5 with the first target at +0.5R versus the earlier x3 / +0.7R:
 
-                 win     PF     net
-    2024        64.1%   1.40   +33.6R   (bull year)
-    2025        67.1%   1.66   +51.7R
-    2026        59.5%   1.09    +8.9R   (bear year; weakest — keep watching it live)
+                 trades        win             net R          max drawdown
+    2024        312 vs 257   69.6 vs 62.6%   +37.0 vs +23.6    8.6 vs 13.8R
+    2025        335 vs 263   70.4 vs 66.5%   +43.7 vs +58.7   13.7 vs 14.9R
+    2026        337 vs 254   63.8 vs 57.9%    +0.2 vs  +1.4   39.6 vs 43.4R  (flat year for every variant)
 
-Entry   : the Supertrend (ATR 10, x3) flips on a closed 4h bar, in the direction of the 200-EMA
+More signals and a higher hit rate for the same three-year profit. Gold (PAXG) lost under every variant:
+the engine stays crypto-only.
+
+Entry   : the signal Supertrend (ATR 10, x2.5) flips on a closed 4h bar, in the direction of the 200-EMA
           (flip up above it -> BUY, flip down below it -> SELL); entry at the next bar's open.
+Trend   : `st` (ATR 10, x3) stays the 4h trend used by the chart filter and the shadow-model features.
 Stop    : 2.0 x ATR(14) of the signal bar.
-Exit    : at +0.7R close half and move the stop to entry; the other half is trailed 3.0 x ATR(14) from its
+Exit    : at +0.5R close half and move the stop to entry; the other half is trailed 3.0 x ATR(14) from its
           best price; +8R hard target; time stop after 30 bars (5 days).
 
 Everything here is causal: values at bar i depend only on bars 0..i.
@@ -30,9 +35,10 @@ EXIT_PROFILE = "ST_HALF_BE"
 TIMEFRAME = "4h"
 BAR_SEC = 14400
 ST_ATR_LEN = 10
-ST_MULT = 3.0
+ST_MULT = 3.0  # trend definition (filters, features)
+SIGNAL_MULT = 2.5  # entry flips
 SL_ATR = 2.0
-TP1_R = 0.7
+TP1_R = 0.5
 TP1_PART = 0.5
 TRAIL_ATR = 3.0
 TP2_R = 8.0
@@ -70,10 +76,11 @@ def compute_arrays(bars: Sequence[dict[str, Any]]) -> dict[str, np.ndarray]:
     atr10 = _atr_adx_di(h, lo, c, ST_ATR_LEN)[0]
     ema200 = _ema(c, 200)
     st = supertrend_direction(h, lo, c, atr10)
+    st_sig = st if SIGNAL_MULT == ST_MULT else supertrend_direction(h, lo, c, atr10, SIGNAL_MULT)
     sig = np.zeros(len(c), dtype=np.int64)
     if len(c) > 1:
-        flip_up = (st[1:] > 0) & (st[:-1] <= 0)
-        flip_dn = (st[1:] < 0) & (st[:-1] >= 0)
+        flip_up = (st_sig[1:] > 0) & (st_sig[:-1] <= 0)
+        flip_dn = (st_sig[1:] < 0) & (st_sig[:-1] >= 0)
         sig[1:] = np.where(flip_up & (c[1:] > ema200[1:]), 1, np.where(flip_dn & (c[1:] < ema200[1:]), -1, 0))
     sig[:MIN_BARS] = 0
     return {"close": c, "atr14": atr14, "ema200": ema200, "st": st, "signal": sig}
