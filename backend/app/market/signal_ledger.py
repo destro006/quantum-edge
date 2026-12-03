@@ -617,6 +617,20 @@ async def list_signal_engines(symbol: Optional[str] = Query(None)) -> dict[str, 
     }
 
 
+@router.get("/fable")
+async def get_fable_report() -> dict[str, Any]:
+    """Fable decision layer: status, and every HARMAN candidate with Fable's verdict and (later) its outcome."""
+    from app.ai import fable_decider as fd
+    from app.simulation.test_workspace import test_workspace_service
+
+    try:
+        mode = fd.normalize_mode((await test_workspace_service.get_config()).get("fable_mode"))
+    except Exception:
+        mode = None
+    rep = await asyncio.to_thread(fd.report_sync)
+    return {"model": fd.MODEL, "effort": fd.EFFORT, "api_key_present": fd.api_key_present(), "mode": mode, **rep}
+
+
 @router.get("/engine")
 async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Query(...)) -> dict[str, Any]:
     """One extra engine's historical signals on `symbol`, each finished trade with its result in R after costs."""

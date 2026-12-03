@@ -502,6 +502,9 @@ export const chartDeepApi = {
   getEngineSignals: (symbol: string, engine: string) =>
     reqJson<EngineSignalsResponse>(`/api/signals/engine?symbol=${encodeURIComponent(symbol)}&engine=${encodeURIComponent(engine)}`),
 
+  /** Fable decision layer: status and the forward ledger of HARMAN candidates with Fable's verdicts */
+  getFableReport: () => reqJson<FableReport>("/api/signals/fable"),
+
   /** Shadow meta-label engine report (records every candidate, never trades) */
   getMetaShadowReport: (symbol?: string) =>
     reqJson<MetaShadowReport>(`/api/signals/meta-shadow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
@@ -683,4 +686,46 @@ export interface MetaShadowReport {
   by_probability: (ShadowStats & { range: string })[];
   eliminated_by_guard: Record<string, Record<string, ShadowStats>>;
   model: { version?: string; threshold?: number; trained_at?: string; training?: Record<string, unknown> };
+}
+
+export interface FableStats {
+  count: number;
+  win_rate_pct?: number;
+  net_r?: number;
+  pf?: number | null;
+}
+
+export interface FableDecision {
+  created_at: string;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  trigger_engine: string | null;
+  blend_score: number | null;
+  mode: string;
+  source: "FABLE" | "FALLBACK";
+  decision: "TAKE" | "SKIP";
+  confidence: number | null;
+  size_multiplier: number | null;
+  reason_tr: string | null;
+  executed: number;
+  outcome: "WIN" | "LOSS" | null;
+  net_r: number | null;
+  latency_s: number | null;
+}
+
+export interface FableReport {
+  model: string;
+  effort: string;
+  api_key_present: boolean;
+  mode: "DECIDE" | "SHADOW" | "OFF" | null;
+  candidates: number;
+  fable_answers: number;
+  fallbacks: number;
+  resolved: number;
+  harman_all: FableStats;
+  fable_take: FableStats;
+  fable_skip: FableStats;
+  fable_sized_r: number;
+  tokens: { input: number; output: number };
+  recent: FableDecision[];
 }

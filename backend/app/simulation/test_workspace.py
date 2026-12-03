@@ -12,7 +12,7 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import time
-from typing import Any
+from typing import Any, Optional
 import uuid
 
 import pandas as pd
@@ -33,6 +33,7 @@ from app.market.lots import (
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
 from app.quant.engine_lab import EXITS as _ENGINE_EXITS
+from app.ai import fable_decider
 
 HARMAN_ID = "HARMAN"
 NFI_ID = "NFI_V12"
@@ -116,6 +117,9 @@ def default_test_workspace_config() -> dict[str, Any]:
         # Entry engines of the autonomous trader, "+"-joined: HARMAN (default: the weighted vote of every validated
         # engine, tools/blend_study.py), SUPERTREND_4H, NFI_V12. "BOTH" = SUPERTREND_4H + NFI_V12 (older setting).
         "autonomous_engine": HARMAN_ID,
+        # HARMAN's final decision: DECIDE = Claude Fable 5.2 takes or skips each candidate and sizes it (0.5-1.5x);
+        # SHADOW = HARMAN decides, Fable's verdict is only recorded; OFF = no Fable (app/ai/fable_decider.py).
+        "fable_mode": "DECIDE",
         "autonomous_scope": "ALL_LIVE",
         "buy_sell_ai_mode": True,
         "max_open_test_positions": 4,
@@ -136,6 +140,7 @@ class TestSimulationWorkspaceService:
         self._st_checked_bar: dict[str, int] = {}
         self._harman_checked_hour: dict[str, int] = {}
         self._harman_taken: set[tuple[str, int]] = set()
+        self._fable_tasks: set[Any] = set()
         self._st_retry_at: dict[str, float] = {}
         self._st_bar_tally: dict[int, dict[str, int]] = {}
         self._lock = asyncio.Lock()
@@ -185,6 +190,7 @@ class TestSimulationWorkspaceService:
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
         base["autonomous_engine"] = normalize_engine_setting(base.get("autonomous_engine"))
+        base["fable_mode"] = fable_decider.normalize_mode(base.get("fable_mode"))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
@@ -1533,55 +1539,234 @@ class TestSimulationWorkspaceService:
                     sym, "SKIP", f"🛡️ {sym} HARMAN {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — " + " · ".join(risk["reasons_tr"])
                 )
                 continue
-            try:
-                tk = await market_feed.get_latest_tick(sym)
-            except Exception:
-                continue
-            if not tk or tk.status != "LIVE" or tk.price <= 0:
-                continue
-            plan = se.exit_plan(eng)
-            sgn = 1 if d == "BUY" else -1
-            ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
-            sl_dist = abs(float(sig["entry_price"]) - float(sig["stop_loss"]))
-            if not sl_dist > 0:
-                continue
-            first_r = plan["tp_r"] if plan["tp_r"] is not None else (plan["tp1_r"] or 1.0)
-            final_r = plan["tp_r"] if (plan["tp_r"] is not None and not plan["ma_exit"]) else (plan["cap_r"] or 10.0)
             eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
-            yes = [names.get(v["engine"], v["engine"]) for v in sig.get("voters", []) if v.get("same_side")]
-            reason = f"HARMAN oyu {float(sig['score']):.2f}: tetikleyen {names.get(eng['id'], eng['id'])}" + (f", destek {', '.join(yes)}" if yes else "")
-            tr = await self.place_order(
-                symbol=sym,
-                direction=d,
-                timeframe=plan["timeframe"],
-                stop_loss=round(ref - sgn * sl_dist, spec.decimals),
-                tp1=round(ref + sgn * first_r * sl_dist, spec.decimals),
-                tp2=round(ref + sgn * final_r * sl_dist, spec.decimals),
-                budget_usd=eff_stake,
-                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
-                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
-                strategy_source="AI_TRADER",
-                entry_context_override={
-                    "engine": HARMAN_ID,
-                    "trigger_engine": eng["id"],
-                    "exit_profile": ENGINE_PLAN_PROFILE,
-                    "exit_plan": plan,
-                    "timeframe": plan["timeframe"],
-                    "atr_val": float(sig.get("atr") or sl_dist / 2.0),
-                    "signal_known_ts": known,
-                    "blend_score": float(sig["score"]),
-                    "blend_voters": sig.get("voters", []),
-                    "reason_tr": reason,
-                    "rr_ratio": first_r,
-                    **risk["record"],
-                },
-            )
             self._harman_taken.add((sym, known))
-            self._append_trader_log(sym, "OPEN", f"◆ {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {reason} · plan: {E_DESCRIBE(plan)}")
+            mode = fable_decider.normalize_mode(cfg.get("fable_mode"))
+            if mode != "OFF":
+                # Fable decides in the background: a decision can take a minute and position management must not wait
+                task = asyncio.create_task(
+                    self._fable_decide_and_open(cfg, sym, sig, eng, market, eff_stake, risk, pack, names, mode, now_ts)
+                )
+                self._fable_tasks.add(task)
+                task.add_done_callback(self._fable_tasks.discard)
+                open_symbols.add(sym)  # reserved for this pass
+                continue
+            tr = await self._harman_open(cfg, sym, sig, eng, eff_stake, risk, names)
+            if tr is None:
+                continue
             ai_open.append(tr)
             open_symbols.add(sym)
             used_margin += float(tr.get("margin_used") or eff_stake)
         return used_margin
+
+    async def _harman_open(
+        self,
+        cfg: dict[str, Any],
+        sym: str,
+        sig: dict[str, Any],
+        eng: dict[str, Any],
+        stake: float,
+        risk: dict[str, Any],
+        names: dict[str, str],
+        fable: Optional[dict[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Open one HARMAN paper trade with the triggering engine's plan, at the live price (levels keep the
+        signal's stop distance in price, so R stays what the backtest measured)."""
+        from app.quant import signal_engines as se
+
+        spec = get_instrument(sym)
+        d = str(sig["direction"])
+        try:
+            tk = await market_feed.get_latest_tick(sym)
+        except Exception:
+            return None
+        if not tk or tk.status != "LIVE" or tk.price <= 0:
+            return None
+        plan = se.exit_plan(eng)
+        sgn = 1 if d == "BUY" else -1
+        ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
+        sl_dist = abs(float(sig["entry_price"]) - float(sig["stop_loss"]))
+        if not sl_dist > 0:
+            return None
+        first_r = plan["tp_r"] if plan["tp_r"] is not None else (plan["tp1_r"] or 1.0)
+        final_r = plan["tp_r"] if (plan["tp_r"] is not None and not plan["ma_exit"]) else (plan["cap_r"] or 10.0)
+        yes = [names.get(v["engine"], v["engine"]) for v in sig.get("voters", []) if v.get("same_side")]
+        reason = f"HARMAN oyu {float(sig['score']):.2f}: tetikleyen {names.get(eng['id'], eng['id'])}" + (f", destek {', '.join(yes)}" if yes else "")
+        fable_ctx: dict[str, Any] = {}
+        if fable:
+            fable_ctx = {
+                "fable_mode": fable.get("mode"),
+                "fable_source": fable.get("source"),
+                "fable_decision": fable.get("decision"),
+                "fable_confidence": fable.get("confidence"),
+                "fable_size_multiplier": fable.get("size_multiplier"),
+                "fable_reason_tr": fable.get("reason_tr"),
+            }
+        tr = await self.place_order(
+            symbol=sym,
+            direction=d,
+            timeframe=plan["timeframe"],
+            stop_loss=round(ref - sgn * sl_dist, spec.decimals),
+            tp1=round(ref + sgn * first_r * sl_dist, spec.decimals),
+            tp2=round(ref + sgn * final_r * sl_dist, spec.decimals),
+            budget_usd=max(1.0, round(stake, 2)),
+            leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
+            mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+            strategy_source="AI_TRADER",
+            entry_context_override={
+                "engine": HARMAN_ID,
+                "trigger_engine": eng["id"],
+                "exit_profile": ENGINE_PLAN_PROFILE,
+                "exit_plan": plan,
+                "timeframe": plan["timeframe"],
+                "atr_val": float(sig.get("atr") or sl_dist / 2.0),
+                "signal_known_ts": int(sig["entry_ts"]),
+                "blend_score": float(sig["score"]),
+                "blend_voters": sig.get("voters", []),
+                "reason_tr": reason,
+                "rr_ratio": first_r,
+                **risk["record"],
+                **fable_ctx,
+            },
+        )
+        fable_txt = ""
+        if fable and fable.get("source") == "FABLE":
+            fable_txt = f" · Fable {fable.get('decision')} ×{fable.get('size_multiplier')}: {fable.get('reason_tr')}"
+        self._append_trader_log(sym, "OPEN", f"◆ {sym} {'AL' if d == 'BUY' else 'SAT'} açıldı — {reason} · plan: {E_DESCRIBE(plan)}{fable_txt}")
+        return tr
+
+    async def _fable_decide_and_open(
+        self,
+        cfg: dict[str, Any],
+        sym: str,
+        sig: dict[str, Any],
+        eng: dict[str, Any],
+        market: str,
+        stake: float,
+        risk: dict[str, Any],
+        pack: dict[str, Any],
+        names: dict[str, str],
+        mode: str,
+        now_ts: float,
+    ) -> None:
+        """Ask Fable about one HARMAN candidate, then open it if the mode and the answer say so. Every candidate is
+        written to the Fable ledger (outcome filled in later), so 'HARMAN alone' and 'with Fable' can be compared."""
+        d = str(sig["direction"])
+        try:
+            ctx = await self._fable_context(sym, sig, eng, market, risk, pack, names, now_ts)
+        except Exception as exc:  # the decision still runs on the candidate alone
+            logger.warning("Fable context failed for %s: %s", sym, exc)
+            ctx = {"candidate": {"symbol": sym, "direction": d, "blend_score": sig.get("score"), "trigger_engine": eng.get("id")}}
+        verdict = await fable_decider.ask_fable(ctx)
+        verdict["mode"] = mode
+        take = mode == "SHADOW" or verdict["decision"] == "TAKE"
+        executed = False
+        side = "AL" if d == "BUY" else "SAT"
+        if not take:
+            self._append_trader_log(sym, "SKIP", f"◆ {sym} HARMAN {side} adayı Fable tarafından alınmadı — {verdict.get('reason_tr')}")
+        else:
+            open_now = await self._storage().load_test_workspace_trades(status="OPEN", limit=200)
+            ai_open = [p for p in open_now if str(p.get("strategy_source") or "") in ("AI_TRADER", "AUTO_PRO", "AUTO_PERSONAL")]
+            max_open = min(4, int(cfg.get("max_open_test_positions") or 4))
+            if any(str(p.get("symbol")) == sym for p in open_now):
+                self._append_trader_log(sym, "SKIP", f"◆ {sym} HARMAN {side}: Fable kararı gelene kadar paritede pozisyon açıldı, atlandı")
+            elif len(ai_open) >= max_open:
+                self._append_trader_log(sym, "SKIP", f"◆ {sym} HARMAN {side}: pozisyon sınırı dolu ({max_open}), atlandı")
+            else:
+                size = verdict["size_multiplier"] if (mode == "DECIDE" and verdict.get("source") == "FABLE") else 1.0
+                tr = await self._harman_open(cfg, sym, sig, eng, stake * float(size or 1.0), risk, names, fable=verdict)
+                executed = tr is not None
+        cand = {"symbol": sym, "direction": d, "known": int(sig["entry_ts"]), "trigger_engine": eng.get("id"), "score": sig.get("score")}
+        try:
+            await asyncio.to_thread(fable_decider.record_sync, cand, verdict, mode, executed)
+        except Exception as exc:
+            logger.warning("Fable ledger write failed: %s", exc)
+
+    async def _fable_context(
+        self,
+        sym: str,
+        sig: dict[str, Any],
+        eng: dict[str, Any],
+        market: str,
+        risk: dict[str, Any],
+        pack: dict[str, Any],
+        names: dict[str, str],
+        now_ts: float,
+    ) -> dict[str, Any]:
+        """Everything the deterministic system knows about this candidate, compact and JSON-ready."""
+        from app.market.history import load_deep_chart_history
+        from app.quant import engine_lab as E
+        from app.quant import signal_engines as se
+
+        def iso(ts: Any) -> Optional[str]:
+            return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else None
+
+        def r4(v: Any) -> Any:
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return None
+            return round(f, 4) if f == f else None
+
+        tf = eng["timeframe"]
+        if str(eng.get("source", "")).startswith("gold-"):
+            bars = await se.gold_proxy_bars(tf, 400, now_ts)
+        else:
+            loader_tf, rk = se.HISTORY[tf]
+            hist = await load_deep_chart_history(sym, timeframe=loader_tf, range_key=rk, include_warmup_bars=260)
+            bars = se.prepare_bars(hist.get("_all_with_warmup") or hist.get("candles") or [], tf, now_ts)
+        ind: dict[str, Any] = {}
+        if len(bars) > E.WARMUP:
+            x = E.indicators(bars)
+            i = len(bars) - 1
+            c = float(x["c"][i])
+            ind = {
+                "close": r4(c), "rsi14": r4(x["rsi14"][i]), "adx14": r4(x["adx"][i]), "atr14_pct": r4(100 * x["atr"][i] / c),
+                "dist_ema50_pct": r4(100 * (c / x["ema50"][i] - 1)), "dist_ema200_pct": r4(100 * (c / x["ema200"][i] - 1)),
+                "change_24_bars_pct": r4(100 * (c / x["c"][max(0, i - 24)] - 1)),
+            }
+        candles = [[iso(b["time"]), r4(b["open"]), r4(b["high"]), r4(b["low"]), r4(b["close"])] for b in bars[-40:]]
+
+        engines_on_pair = []
+        for p in pack.get("engines") or []:
+            meta = p.get("meta") or {}
+            ev = meta.get("evidence") or {}
+            done = [s_ for s_ in (p.get("signals") or []) if s_.get("outcome") != "OPEN"][-5:]
+            engines_on_pair.append({
+                "engine": names.get(p.get("engine"), p.get("engine")),
+                "side": meta.get("side"),
+                "tested_win_pf": {y: [ev[y]["win"], ev[y]["pf"]] for y in ("y2024", "y2025", "y2026") if isinstance(ev.get(y), dict)},
+                "on_this_pair": p.get("stats"),
+                "last_results": [[s_["direction"], iso(s_["entry_ts"]), s_.get("net_r")] for s_ in done],
+            })
+        blend = pack.get("blend") or {}
+        recent_blend = [[s_["direction"], iso(s_["entry_ts"]), s_.get("outcome"), s_.get("net_r")] for s_ in (blend.get("signals") or [])[-9:-1]]
+
+        open_now = await self._storage().load_test_workspace_trades(status="OPEN", limit=50)
+        closed = await self._storage().load_test_workspace_trades(status="CLOSED", limit=40)
+        harman_closed = [t for t in closed if (t.get("entry_context") or {}).get("engine") == HARMAN_ID][:10]
+        d = str(sig["direction"])
+        plan = se.exit_plan(eng)
+        return {
+            "now_utc": iso(now_ts),
+            "candidate": {
+                "symbol": sym, "market": market, "direction": d, "signal_time_utc": iso(sig["entry_ts"]),
+                "trigger_engine": names.get(eng["id"], eng["id"]), "trigger_timeframe": tf,
+                "entry_ref": r4(sig.get("entry_price")), "stop_distance_pct": r4(100 * abs(float(sig["entry_price"]) - float(sig["stop_loss"])) / float(sig["entry_price"])),
+                "exit_plan": E_DESCRIBE(plan), "max_hold_hours": round(plan["max_hold_sec"] / 3600),
+                "blend_score": sig.get("score"), "blend_threshold": blend.get("threshold"),
+                "votes": [{"engine": names.get(v["engine"], v["engine"]), "same_side": v["same_side"]} for v in sig.get("voters", [])],
+            },
+            "harman_tested": blend.get("evidence"),
+            "harman_on_this_pair": {"stats": blend.get("stats"), "previous_signals": recent_blend},
+            "engines_on_this_pair": engines_on_pair,
+            "market": {"timeframe": tf, "indicators": ind, "last_40_candles_ohlc": candles},
+            "news_and_macro": {"record": risk.get("record"), "warnings_tr": risk.get("reasons_tr")},
+            "portfolio": {
+                "open_positions": [{"symbol": t.get("symbol"), "direction": t.get("direction"), "engine": (t.get("entry_context") or {}).get("engine")} for t in open_now],
+                "recent_harman_results": [{"symbol": t.get("symbol"), "direction": t.get("direction"), "pnl_usd": t.get("realized_pnl"), "close_reason": t.get("close_reason")} for t in harman_closed],
+            },
+        }
 
     async def _advance_engine_plan_position(
         self,

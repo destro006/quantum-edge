@@ -22,3 +22,4 @@ optuna==5.1.0
 scikit-learn==1.9.1
 orjson==3.13.0
 tzdata==2026.6
+anthropic==2.16.0

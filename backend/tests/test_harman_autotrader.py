@@ -31,6 +31,7 @@ def _service(tmp_path: Path) -> TestSimulationWorkspaceService:
 
 def test_engine_setting_tokens() -> None:
     assert tw.normalize_engine_setting(None) == "HARMAN"  # new default
+    assert tw.default_test_workspace_config()["fable_mode"] == "DECIDE"  # the final decision is Fable's
     assert tw.normalize_engine_setting("BOTH") == "BOTH"  # older setting kept
     assert tw.engine_tokens("BOTH") == {"SUPERTREND_4H", "NFI_V12"}
     assert tw.normalize_engine_setting("nfi_v12+harman") == "HARMAN+NFI_V12"
@@ -71,7 +72,7 @@ async def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known_ago: float
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
     monkeypatch.setattr(svc, "place_order", fake_place)
     monkeypatch.setattr(svc, "_news_risk_for", lambda sym, d, now_ts: {"block": False, "reasons_tr": [], "record": {"news_alignment": "NONE"}})
-    cfg = svc._normalize_config({})
+    cfg = svc._normalize_config({"fable_mode": "OFF"})  # HARMAN's own path; Fable's is in test_fable_decider.py
     await svc._harman_entries(cfg, ["BTC/USDT", "XAUUSD"], set(), [], 3, 0.0, 100.0, 20.0, now)
     # a second pass in the same hour does not look again (and never re-opens the same signal)
     await svc._harman_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, now + 5)

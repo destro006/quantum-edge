@@ -23,6 +23,8 @@ export interface TestWorkspaceConfig {
   /** Entry engines: BOTH (default), SUPERTREND_4H only (backtested on 2024-2026) or NFI_V12 only */
   /** "+"-joined engines: HARMAN, SUPERTREND_4H, NFI_V12 ("BOTH" = SUPERTREND_4H + NFI_V12) */
   autonomous_engine?: string;
+  /** HARMAN's final decision: DECIDE = Claude Fable 5.2, SHADOW = Fable only recorded, OFF = HARMAN alone */
+  fable_mode?: "DECIDE" | "SHADOW" | "OFF";
   autonomous_scope: "ALL_LIVE" | "ACTIVE_PAIR" | "FOCUS_PAIRS";
   buy_sell_ai_mode: boolean;
   max_open_test_positions: number;

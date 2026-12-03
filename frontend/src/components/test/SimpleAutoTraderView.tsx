@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { MetaShadowPanel } from "@/components/test/MetaShadowPanel";
+import { FablePanel } from "@/components/test/FablePanel";
 import {
   testWorkspaceApi,
   type TestWorkspaceConfig,
@@ -378,6 +379,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
       </section>
+
+      {/* HARMAN's final decision: Claude Fable (or HARMAN alone) */}
+      {harmanOn && <FablePanel mode={cfg.fable_mode} busy={busy} onMode={(m) => void patch({ fable_mode: m })} />}
 
       {/* Per-strategy results: which engine is earning and which is losing */}
       <section data-testid="per-engine-results" className="rounded-2xl border border-hairline bg-panel p-4">
