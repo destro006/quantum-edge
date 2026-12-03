@@ -262,7 +262,10 @@ def blend_config(market: str = "CRYPTO") -> Optional[dict[str, Any]]:
     return registry(market).get("blend") or None
 
 
-def blend_select(cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float) -> list[dict[str, Any]]:
+def blend_select(
+    cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float,
+    accept: Optional[Any] = None,
+) -> list[dict[str, Any]]:
     """Weighted-vote blend on ONE pair. `cands`: {eng, dir, known, done (None while open), ...} for every engine
     signal. A signal is taken when its engine's weight plus the latest same-side (+) / opposite-side (-) vote of
     every other engine within `window_h` hours before it reaches `threshold`, and only while the pair is flat.
@@ -284,6 +287,8 @@ def blend_select(cands: Sequence[dict[str, Any]], weights: dict[str, float], win
             score += float(weights.get(p["eng"], 0.0)) * (1 if same else -1)
             voters.append({"engine": p["eng"], "same_side": same})
         if score < threshold or c["known"] < busy:
+            continue
+        if accept is not None and not accept(c):  # e.g. a market-regime filter; a rejected signal leaves the pair flat
             continue
         taken.append({**c, "score": round(score, 2), "voters": voters})
         busy = c["done"] if c.get("done") is not None else 1 << 62

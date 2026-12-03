@@ -337,3 +337,12 @@ def test_gold_has_its_own_engine_set_and_blend() -> None:
     cfg = se.blend_config("GOLD")
     if cfg:
         assert set(cfg["weights"]) <= {e["id"] for e in gold} and cfg["threshold"] > 0
+
+
+def test_blend_accept_filter_leaves_the_pair_flat() -> None:
+    h = 3600
+    c = [{"eng": "A", "dir": 1, "known": 100 * h, "done": 300 * h}, {"eng": "B", "dir": 1, "known": 150 * h, "done": 160 * h}]
+    w = {"A": 2.0, "B": 2.0}
+    assert [g["eng"] for g in se.blend_select(c, w, 48, 1.5)] == ["A"]  # B arrives while A's trade is open
+    # a filter that rejects A: the pair stays flat, so B can be taken
+    assert [g["eng"] for g in se.blend_select(c, w, 48, 1.5, accept=lambda x: x["eng"] != "A")] == ["B"]
