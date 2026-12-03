@@ -146,10 +146,18 @@ def main() -> None:
     conf_path = REPO / "tools" / "confluence_result.json"
     window = json.loads(conf_path.read_text(encoding="utf-8")).get("ship_window_h") if conf_path.exists() else None
     print(f"  consensus window: {window} h" if window else "  consensus: study did not pass -> no confirmation marks")
+    uni_path = REPO / "tools" / "universe_result.json"
+    extra: list[str] = []
+    if uni_path.exists():
+        uni = json.loads(uni_path.read_text(encoding="utf-8"))
+        if uni.get("passes"):
+            # every extra pool pair with enough history (a data check, not a performance pick)
+            extra = sorted(sym for sym, v in uni["per_pair"].items() if v["n"] >= 20)
+    print(f"  extra crypto pairs for HARMAN: {len(extra)}")
     blend = blend_section(args.blend)
     print(f"  blend: {blend['design'] if blend else 'none'}")
     out = {"generated_at": datetime.now(timezone.utc).isoformat(), "source": "tools/engine_search.py + tools/project_search.py",
-           "rule_tr": RULE_TR, "consensus_window_h": window, "blend": blend, "engines": engines + [ST_VOTER]}
+           "rule_tr": RULE_TR, "consensus_window_h": window, "blend": blend, "extra_crypto_pairs": extra, "engines": engines + [ST_VOTER]}
     DST.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{len(engines)} engines -> {DST}")
     for e in engines:

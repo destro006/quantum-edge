@@ -314,3 +314,9 @@ def exit_plan(engine: dict[str, Any]) -> dict[str, Any]:
         "trail_atr": ex.trail_atr, "trail_from_r": ex.trail_from_r, "cap_r": ex.cap_r,
         "timeframe": tf, "max_hold_sec": E.MAX_HOLD[tf] * E.TF_SEC[tf],
     }
+
+
+def extra_crypto_pairs() -> list[str]:
+    """App pool crypto pairs that HARMAN may trade beyond the core feed's six; written into the registry only when
+    tools/universe_check.py passed on them (out of sample)."""
+    return [str(x) for x in (registry().get("extra_crypto_pairs") or [])]

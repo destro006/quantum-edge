@@ -46,6 +46,27 @@ def E_DESCRIBE(plan: dict[str, Any]) -> str:  # noqa: N802
     return ex.describe_tr() if ex else "motor planı"
 
 
+POOL_QUOTE_MAX_AGE_S = 90.0
+
+
+async def live_quote(symbol: str) -> Any:
+    """Latest quote: the core feed (6 crypto + majors); for the app's other pool pairs (e.g. SUI/USDT) the
+    multi-exchange pool collector, if its price is fresh. Raises FeedUnavailableError-like errors when neither has one."""
+    try:
+        return await market_feed.get_latest_tick(symbol)
+    except Exception:
+        from types import SimpleNamespace
+
+        from app.market.multi_exchange_collector import multi_exchange_collector
+
+        snap = multi_exchange_collector.tickers.get(symbol)
+        if snap is None or not snap.price or snap.price <= 0 or time.time() - float(snap.updated_ts or 0) > POOL_QUOTE_MAX_AGE_S:
+            raise
+        bid = float(snap.bid or snap.price)
+        ask = float(snap.ask or snap.price)
+        return SimpleNamespace(status="LIVE", price=float(snap.price), bid=bid, ask=ask, market_open=bool(snap.market_open))
+
+
 def engine_tokens(value: Any) -> set[str]:
     """Engines in an `autonomous_engine` setting ("HARMAN+NFI_V12", "BOTH", ...)."""
     raw = str(value or "").upper()
@@ -190,6 +211,12 @@ class TestSimulationWorkspaceService:
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
         base["autonomous_engine"] = normalize_engine_setting(base.get("autonomous_engine"))
+        if not base.get("harman_default_v1"):
+            # HARMAN comes switched on (owner's request, once): added to whatever engines were chosen before.
+            # After this the owner's own switches decide; it is never forced back on.
+            toks = engine_tokens(base["autonomous_engine"]) | {HARMAN_ID}
+            base["autonomous_engine"] = normalize_engine_setting("+".join(toks))
+            base["harman_default_v1"] = True
         base["fable_mode"] = fable_decider.normalize_mode(base.get("fable_mode"))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
@@ -696,7 +723,7 @@ class TestSimulationWorkspaceService:
         if d not in ("BUY", "SELL"):
             raise ValueError("Yön BUY (AL) veya SELL (SAT) olmalıdır.")
 
-        tick = await market_feed.get_latest_tick(spec.symbol)
+        tick = await live_quote(spec.symbol)
         live_ref = (tick.ask if d == "BUY" else tick.bid) or tick.price
         entry_px = round(
             float(entry_price_override) if (entry_price_override and entry_price_override > 0) else float(live_ref),
@@ -1499,6 +1526,9 @@ class TestSimulationWorkspaceService:
         from app.quant import signal_engines as se
 
         hour = (int(now_ts) // 3600) * 3600
+        if str(cfg.get("autonomous_scope") or "ALL_LIVE").upper() == "ALL_LIVE":
+            # the validated pool pairs too (tools/universe_check.py), after the core list
+            candidate_syms = list(candidate_syms) + [p_ for p_ in se.extra_crypto_pairs() if p_ not in candidate_syms]
         names = {e["id"]: f"{e.get('label', e['id'])} {e['timeframe']}" for m in ("CRYPTO", "GOLD") for e in se.engines(include_blend_only=True, market=m)}
         names["ST4H"] = "Supertrend 4s"
         budget = 3
@@ -1577,7 +1607,7 @@ class TestSimulationWorkspaceService:
         spec = get_instrument(sym)
         d = str(sig["direction"])
         try:
-            tk = await market_feed.get_latest_tick(sym)
+            tk = await live_quote(sym)
         except Exception:
             return None
         if not tk or tk.status != "LIVE" or tk.price <= 0:
@@ -1998,6 +2028,15 @@ class TestSimulationWorkspaceService:
             for t in market_feed.latest_ticks():
                 if t.status in ("LIVE", "DELAYED") and getattr(t, "market_open", True) and t.price > 0:
                     prices[t.symbol] = t.price
+            for t in open_trades:
+                sym_ = str(t.get("symbol"))
+                if sym_ not in prices:
+                    try:
+                        q = await live_quote(sym_)
+                        if q.price > 0:
+                            prices[sym_] = float(q.price)
+                    except Exception:
+                        pass
 
         any_transition = False
         for pos in open_trades:

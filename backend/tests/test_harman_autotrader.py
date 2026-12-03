@@ -180,3 +180,53 @@ async def test_ma5_plan_exits_when_the_close_is_back_across_the_sma(tmp_path: Pa
     series["closes"] = [97_000, 98_000, 99_000, 100_000, 98_000]  # SMA 98,400 > 98,000
     await svc._advance_test_position_mtm(pos, 98_000.0, now + 1)
     assert svc.closed and svc.closed[-1]["close_reason"] == "MA5_EXIT"  # type: ignore[attr-defined]
+
+
+
+def test_harman_is_switched_on_once_for_existing_settings(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    old = svc._normalize_config({"autonomous_engine": "BOTH"})  # a setting saved before HARMAN existed
+    assert tw.engine_tokens(old["autonomous_engine"]) == {"HARMAN", "SUPERTREND_4H", "NFI_V12"}
+    assert old["harman_default_v1"] is True
+    # the owner turns it off later: it stays off
+    later = svc._normalize_config({**old, "autonomous_engine": "SUPERTREND_4H"})
+    assert later["autonomous_engine"] == "SUPERTREND_4H"
+
+
+
+@pytest.mark.asyncio
+async def test_pool_pairs_quote_from_the_pool_collector(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.market.multi_exchange_collector import PoolTickerSnapshot, multi_exchange_collector
+
+    async def no_core(symbol: str) -> Any:
+        raise RuntimeError("VERİ AKIŞI BAĞLI DEĞİL")
+
+    monkeypatch.setattr(tw.market_feed, "get_latest_tick", no_core)
+    monkeypatch.setitem(multi_exchange_collector.tickers, "SUI/USDT",
+                        PoolTickerSnapshot(symbol="SUI/USDT", price=3.21, bid=3.2, ask=3.22, updated_ts=time.time()))
+    q = await tw.live_quote("SUI/USDT")
+    assert q.status == "LIVE" and q.ask == 3.22 and q.bid == 3.2
+    monkeypatch.setitem(multi_exchange_collector.tickers, "SUI/USDT",
+                        PoolTickerSnapshot(symbol="SUI/USDT", price=3.21, updated_ts=time.time() - 600))  # stale
+    with pytest.raises(RuntimeError):
+        await tw.live_quote("SUI/USDT")
+
+
+@pytest.mark.asyncio
+async def test_validated_pool_pairs_join_the_harman_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = _service(tmp_path)
+    seen: list[str] = []
+
+    async def fake_all(symbol: str) -> dict[str, Any]:
+        seen.append(symbol)
+        return {"blend": {"signals": []}}
+
+    import app.market.signal_ledger as sl
+
+    reg = {"engines": [ENG], "blend": {"design": "SCORE_1.5", "threshold": 1.5, "window_h": 48, "weights": {}}, "extra_crypto_pairs": ["SUI/USDT"]}
+    monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
+    monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "none.json")
+    monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
+    monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
+    await svc._harman_entries(svc._normalize_config({"fable_mode": "OFF"}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, time.time())
+    assert seen == ["BTC/USDT", "SUI/USDT"]

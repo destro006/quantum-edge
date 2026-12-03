@@ -324,7 +324,14 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
                 data-testid={`engine-${e.key}`}
                 aria-pressed={on}
                 disabled={busy || (on && engSet.size === 1)}
-                onClick={() => void patch({ autonomous_engine: toggleEngine(engine, e.key) })}
+                onClick={() =>
+                  void patch(
+                    // Ticking HARMAN also starts the autonomous trader (owner's request)
+                    e.key === "harman" && !on
+                      ? { autonomous_engine: toggleEngine(engine, e.key), autonomous_enabled: true }
+                      : { autonomous_engine: toggleEngine(engine, e.key) },
+                  )
+                }
                 className={`rounded-lg px-2.5 py-1 ${on ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
                 title={on && engSet.size === 1 ? "En az bir strateji açık kalmalı" : undefined}
               >

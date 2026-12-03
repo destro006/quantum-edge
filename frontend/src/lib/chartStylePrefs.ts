@@ -175,7 +175,7 @@ const ENG_KEYS: Record<EngScope, string> = { PRO: "qe:engines:v1", PERSONAL: "qe
 // The blended system ("HARMAN") leads in Personal; single engines are opt-in everywhere
 const ENG_DEFAULT_ON: Record<EngScope, boolean> = { PRO: false, PERSONAL: false };
 export const BLEND_ID = "HARMAN";
-const BLEND_DEFAULT_ON: Record<EngScope, boolean> = { PRO: false, PERSONAL: true };
+const BLEND_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true }; // HARMAN on everywhere by default
 const engListeners = new Set<() => void>();
 const engCurrent: Partial<Record<EngScope, string>> = {};
 

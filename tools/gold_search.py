@@ -2,7 +2,7 @@
 Gold: which engines give accurate XAUUSD signals, and a gold-only HARMAN built from them.
 
 Data: Binance PAXGUSDT (gold-backed token, the proxy used throughout the research) 2024-01 .. now, timeframes
-{1h, 2h, 4h, 1d}; round-trip cost 0.05 % (XAUUSD spread + slippage). Same code as the app (engine_lab /
+{15m, 30m, 1h, 2h, 4h, 1d} (15m / 30m added in the second run, for more gold signals); round-trip cost 0.05 % (XAUUSD spread + slippage). Same code as the app (engine_lab /
 engine_projects); every classic family and every project setting is tried (tools/engine_search.py and
 tools/project_search.py search spaces).
 
@@ -43,7 +43,7 @@ import project_search as PS  # noqa: E402
 import strategy_lab as L  # noqa: E402
 
 SYM, COST = "PAXGUSDT", 0.0005
-TFS = ("1h", "2h", "4h", "1d")
+TFS = ("15m", "30m", "1h", "2h", "4h", "1d")
 CACHE = REPO / "tools" / ".bt_cache"
 OUT = REPO / "tools" / "gold_result.json"
 DST = REPO / "backend" / "app" / "quant" / "signal_engines_gold.json"
