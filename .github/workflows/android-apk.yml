@@ -60,12 +60,36 @@ jobs:
           npx cap sync android
           test -f app/src/main/assets/public/index.html
 
+      # The release keystore is never committed (*.jks is gitignored). Store it as repository secrets:
+      #   QE_KEYSTORE_BASE64  = base64 of quantum-release.jks   (base64 -w0 quantum-release.jks)
+      #   QE_KEYSTORE_PASSWORD, QE_KEY_ALIAS, QE_KEY_PASSWORD  (optional: build.gradle has defaults)
+      # Always the same key, so installed apps update in place.
+      - name: Restore Release Keystore from Secrets
+        working-directory: mobile-android
+        env:
+          QE_KEYSTORE_BASE64: ${{ secrets.QE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$QE_KEYSTORE_BASE64" ]; then
+            echo "::error title=Android signing key missing::Add the repository secret QE_KEYSTORE_BASE64 (base64 of quantum-release.jks, e.g. 'base64 -w0 quantum-release.jks'). Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "$QE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/quantum-release.jks"
+          test -s "$RUNNER_TEMP/quantum-release.jks"
+          echo "QE_KEYSTORE_PATH=$RUNNER_TEMP/quantum-release.jks" >> "$GITHUB_ENV"
+
       - name: Assemble Signed Universal Release APK
         working-directory: mobile-android
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          QE_KEYSTORE_PASSWORD: ${{ secrets.QE_KEYSTORE_PASSWORD }}
+          QE_KEY_ALIAS: ${{ secrets.QE_KEY_ALIAS }}
+          QE_KEY_PASSWORD: ${{ secrets.QE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          # empty secrets must not override the build.gradle defaults
+          [ -n "$QE_KEYSTORE_PASSWORD" ] || unset QE_KEYSTORE_PASSWORD
+          [ -n "$QE_KEY_ALIAS" ] || unset QE_KEY_ALIAS
+          [ -n "$QE_KEY_PASSWORD" ] || unset QE_KEY_PASSWORD
           ./gradlew assembleRelease --no-daemon
 
       - name: Stage & Verify Signed APK (V1 + V2 Signature)
