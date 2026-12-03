@@ -38,6 +38,7 @@ LABELS = {
     "KELTNER": "KC", "SQUEEZE": "SQZ", "ICHIMOKU": "ICHI", "WILLR": "W%R", "HEIKIN": "HA", "DMI": "DMI", "THREE_BAR": "3M",
     "UTBOT": "UT", "RANGEF": "RF", "SSL": "SSL", "QQE": "QQE", "WAVETREND": "WT", "CHANDELIER": "CE", "HULL": "HULL",
     "HALFTREND": "HT", "PSAR": "SAR", "VORTEX": "VTX", "AROON": "AR", "CCI": "CCI", "ALLIGATOR": "ALG", "ELLIOT": "EWO",
+    "TSMOM": "TSM", "VOLBREAK": "VB", "ZSCORE": "Z",
     "DONCHIAN_N": "DC", "ICHIMOKU_P": "ICHI", "KELTNER_P": "KC", "SQUEEZE_P": "SQZ", "RSI2_P": "RSI2",
 }
 TUNED_OF = {"DONCHIAN_N": "DONCHIAN", "ICHIMOKU_P": "ICHIMOKU", "KELTNER_P": "KELTNER", "SQUEEZE_P": "SQUEEZE", "RSI2_P": "RSI2_PB"}
@@ -117,9 +118,12 @@ def main() -> None:
         e["evidence"]["variants_passing"] = passing[r["family"]]
         engines.append(e)
 
-    if SRC_PROJECTS.exists():
-        proj = json.loads(SRC_PROJECTS.read_text(encoding="utf-8"))
-        for r in proj["chosen"]:
+    proj_chosen: list[dict[str, Any]] = []
+    for src in (SRC_PROJECTS, REPO / "tools" / "model_zoo_result.json"):  # round 4 families: model_zoo_result.json
+        if src.exists():
+            proj_chosen += json.loads(src.read_text(encoding="utf-8"))["chosen"]
+    if proj_chosen:
+        for r in proj_chosen:
             base = TUNED_OF.get(r["family"])
             if base is None:
                 engines.append(_entry(r, "project"))

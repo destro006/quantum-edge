@@ -323,6 +323,41 @@ def f_elliot(x, p):  # noqa: ANN001, ANN201
                 sell & ~np.nan_to_num(_prev(sell.astype(float)), nan=0).astype(bool), "none"), 1.5
 
 
+# ----------------------------------------------------------------------------- other model families (round 4)
+def f_tsmom(x, p):  # noqa: ANN001, ANN201
+    """Time-series momentum (Moskowitz-Ooi-Pedersen): the sign of the return over the last `len` bars; a signal
+    when that sign flips."""
+    c = x["c"]
+    n = int(p["len"])
+    ret = c / _prev(c, n) - 1.0
+    with np.errstate(invalid="ignore"):
+        st = _state_from(ret > 0, ret < 0)
+    st[: n + 1] = 0
+    b, s = _flips(st)
+    return _out(x, b, s, p["flt"]), 2.0
+
+
+def f_vol_breakout(x, p):  # noqa: ANN001, ANN201
+    """Larry Williams volatility breakout: the close clears this bar's open by k x the previous bar's range."""
+    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
+    rng = _prev(h - lo)
+    k = float(p["k"])
+    with np.errstate(invalid="ignore"):
+        up = c > o + k * rng
+        dn = c < o - k * rng
+    return _out(x, up & ~np.nan_to_num(_prev(up.astype(float)), nan=0).astype(bool),
+                dn & ~np.nan_to_num(_prev(dn.astype(float)), nan=0).astype(bool), p["flt"]), 2.0
+
+
+def f_zscore(x, p):  # noqa: ANN001, ANN201
+    """Z-score mean reversion: the close's distance from its n-bar mean in standard deviations crosses back
+    inside -k / +k."""
+    c, n, k = x["c"], int(p["n"]), float(p["k"])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        z = (c - _rolling_mean(c, n)) / _rolling_std(c, n)
+    return _out(x, _cross_up(z, np.full(len(c), -k)), _cross_dn(z, np.full(len(c), k)), p["flt"]), 1.5
+
+
 # ----------------------------------------------------------------------------- tuned grids of the live engines
 def f_donchian_n(x, p):  # noqa: ANN001, ANN201
     n, c = int(p["n"]), x["c"]
@@ -394,6 +429,9 @@ PROJECTS: dict[str, tuple[str, Fn, dict[str, list[Any]], dict[str, Any]]] = {
     "CCI": ("CCI geri dönüş", f_cci, {"len": [14, 20, 30], "lvl": [100, 150, 200]}, {"len": 20, "lvl": 100}),
     "ALLIGATOR": ("Williams Alligator", f_alligator, {"scale": [1.0, 1.5, 2.0], "flt": FLT}, {"scale": 1.0, "flt": "none"}),
     "ELLIOT": ("ElliotV5 (Freqtrade)", f_elliot, {"base": [14, 20, 30], "offset": [0.96, 0.975, 0.985], "ewo": [1.0, 2.0, 4.0]}, {"base": 20, "offset": 0.975, "ewo": 2.0}),
+    "TSMOM": ("Zaman serisi momentumu", f_tsmom, {"len": [20, 50, 100, 200], "flt": FLT}, {"len": 50, "flt": "none"}),
+    "VOLBREAK": ("Volatilite kırılımı (L. Williams)", f_vol_breakout, {"k": [0.5, 0.7, 1.0, 1.3], "flt": FLT}, {"k": 0.7, "flt": "none"}),
+    "ZSCORE": ("Z-skoru ortalamaya dönüş", f_zscore, {"n": [20, 50, 100], "k": [2.0, 2.5, 3.0], "flt": FLT}, {"n": 20, "k": 2.0, "flt": "none"}),
     "DONCHIAN_N": ("Donchian kırılım (ayarlı)", f_donchian_n, {"n": [20, 30, 40, 55, 80]}, {"n": 20}),
     "ICHIMOKU_P": ("Ichimoku (ayarlı)", f_ichimoku_p, {"t": [9, 10, 20], "k": [26, 30, 60], "s": [52, 60, 120]}, {"t": 9, "k": 26, "s": 52}),
     "KELTNER_P": ("Keltner (ayarlı)", f_keltner_p, {"mult": [1.5, 2.0, 2.5, 3.0], "adx": [15, 20, 25]}, {"mult": 2.0, "adx": 20}),

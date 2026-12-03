@@ -97,7 +97,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=str(REPO / "tools" / ".bt_cache"))
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--families", default="", help="comma list: search only these projects")
+    ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
+    if args.families:
+        keep = set(args.families.split(","))
+        for k in [k for k in PROJECTS if k not in keep]:
+            PROJECTS.pop(k)
     jobs = [(tf, sym, cost, args.cache) for tf in TFS for sym, cost in ES.PAIRS]
     with Pool(args.jobs) as pool:
         parts = pool.map(_work, jobs)
@@ -167,7 +173,7 @@ def main() -> None:
             for fam in PROJECTS
         },
     }
-    OUT.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    Path(args.out).write_text(json.dumps(res, indent=1), encoding="utf-8")
     print(f"{len(allr)} variants · stage1 {res['n_stage1']} · stage2 {res['n_stage2']} · plateau {res['n_plateau']}")
     for fam, v in res["per_family"].items():
         print(f"  {fam:11s} {v}")
