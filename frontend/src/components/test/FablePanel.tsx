@@ -30,6 +30,18 @@ function Row({ label, s, tone }: { label: string; s?: FableStats; tone?: string 
 export function FablePanel({ mode, busy, onMode }: { mode?: string; busy: boolean; onMode: (m: "DECIDE" | "SHADOW" | "OFF") => void }) {
   const [rep, setRep] = useState<FableReport | null>(null);
   const [err, setErr] = useState(false);
+  const [ping, setPing] = useState<{ busy: boolean; text?: string; ok?: boolean }>({ busy: false });
+
+  const runPing = async () => {
+    setPing({ busy: true });
+    try {
+      const r = await chartDeepApi.pingFable();
+      setPing({ busy: false, ok: r.ok, text: r.ok ? `Fable yanıt verdi (${r.verdict?.latency_s ?? "?"} sn).` : r.detail_tr ?? "Bağlantı kurulamadı." });
+      void load();
+    } catch {
+      setPing({ busy: false, ok: false, text: "Sunucuya ulaşılamadı." });
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -61,6 +73,24 @@ export function FablePanel({ mode, busy, onMode }: { mode?: string; busy: boolea
             {rep.api_key_present ? `${rep.model} · bağlı` : "API anahtarı yok: HARMAN kararı uygulanıyor"}
           </span>
         )}
+      </div>
+      {rep?.last_status?.ok === false && rep.last_status.detail_tr && (
+        <p data-testid="fable-last-error" className="mb-2 rounded-lg bg-short/10 px-2 py-1 text-[11px] text-short">
+          Son Fable hatası: {rep.last_status.detail_tr}
+        </p>
+      )}
+      <div className="mb-2 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          data-testid="fable-ping"
+          disabled={ping.busy}
+          onClick={() => void runPing()}
+          title="Fable'a tek bir deneme isteği gönderir (birkaç sent); anahtar, model ve ayarların çalıştığını doğrular. İşlem açmaz."
+          className="rounded-lg bg-elevated px-2.5 py-1 text-muted hover:text-ink"
+        >
+          {ping.busy ? "Deneniyor…" : "Bağlantıyı test et"}
+        </button>
+        {ping.text && <span className={`self-center text-[11px] ${ping.ok ? "text-long" : "text-short"}`}>{ping.text}</span>}
       </div>
       <div className="mb-2 flex flex-wrap gap-1.5">
         {MODES.map((m) => (

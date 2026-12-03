@@ -628,7 +628,18 @@ async def get_fable_report() -> dict[str, Any]:
     except Exception:
         mode = None
     rep = await asyncio.to_thread(fd.report_sync)
-    return {"model": fd.MODEL, "effort": fd.EFFORT, "api_key_present": fd.api_key_present(), "mode": mode, **rep}
+    return {"model": fd.MODEL, "effort": fd.EFFORT, "api_key_present": fd.api_key_present(), "mode": mode,
+            "last_status": dict(fd.LAST_STATUS), **rep}
+
+
+@router.post("/fable/ping")
+async def ping_fable() -> dict[str, Any]:
+    """Connection test: one real Fable request with a tiny test context (a few cents). Not a trade."""
+    from app.ai import fable_decider as fd
+
+    if not fd.api_key_present():
+        return {"ok": False, "detail_tr": "ANTHROPIC_API_KEY tanımlı değil (Railway > Variables)."}
+    return await fd.ping()
 
 
 @router.get("/engine")

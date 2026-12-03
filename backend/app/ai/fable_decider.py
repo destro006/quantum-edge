@@ -136,7 +136,15 @@ def clamp_verdict(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+LAST_STATUS: dict[str, Any] = {"ok": None, "at": None, "detail_tr": None}
+
+
+def _note(ok: bool, detail_tr: Optional[str]) -> None:
+    LAST_STATUS.update({"ok": ok, "at": datetime.now(timezone.utc).isoformat(), "detail_tr": detail_tr})
+
+
 def fallback_verdict(why_tr: str) -> dict[str, Any]:
+    _note(False, why_tr)
     return {"decision": "TAKE", "confidence": None, "size_multiplier": 1.0, "key_factors": [], "reason_tr": why_tr, "source": "FALLBACK"}
 
 
@@ -188,7 +196,7 @@ async def ask_fable(ctx: dict[str, Any]) -> dict[str, Any]:
         return fallback_verdict("Fable hız sınırında; HARMAN kararı uygulandı.")
     except anthropic.APIStatusError as exc:
         logger.warning("Fable API error %s: %s", exc.status_code, exc.message)
-        return fallback_verdict(f"Fable hata verdi ({exc.status_code}); HARMAN kararı uygulandı.")
+        return fallback_verdict(f"Fable hata verdi ({exc.status_code}: {str(exc.message)[:200]}); HARMAN kararı uygulandı.")
     except anthropic.APIConnectionError:
         return fallback_verdict("Fable'a bağlanılamadı; HARMAN kararı uygulandı.")
     latency = round(time.monotonic() - t0, 1)
@@ -201,6 +209,7 @@ async def ask_fable(ctx: dict[str, Any]) -> dict[str, Any]:
         logger.warning("Fable answer unusable: %s", exc)
         return fallback_verdict("Fable yanıtı okunamadı; HARMAN kararı uygulandı.")
     usage = getattr(resp, "usage", None)
+    _note(True, None)
     return {
         **verdict,
         "source": "FABLE",
@@ -330,3 +339,16 @@ async def background_fable_outcome_loop() -> None:
         except Exception as exc:
             logger.warning("Fable outcome loop error: %s", exc)
         await asyncio.sleep(1800)
+
+
+PING_CONTEXT: dict[str, Any] = {
+    "note": "CONNECTION TEST from the Quantum Edge app: not a real trade. Answer SKIP with size 1.0 and reason_tr 'Bağlantı testi'.",
+    "candidate": {"symbol": "TEST/USDT", "direction": "BUY", "blend_score": 1.6, "blend_threshold": 1.5},
+}
+
+
+async def ping() -> dict[str, Any]:
+    """One real request with a tiny test context, to confirm key, model and parameters work end to end."""
+    v = await ask_fable(PING_CONTEXT)
+    ok = v.get("source") == "FABLE"
+    return {"ok": ok, "verdict": v, "detail_tr": None if ok else v.get("reason_tr")}

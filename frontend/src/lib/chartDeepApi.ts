@@ -505,6 +505,10 @@ export const chartDeepApi = {
   /** Fable decision layer: status and the forward ledger of HARMAN candidates with Fable's verdicts */
   getFableReport: () => reqJson<FableReport>("/api/signals/fable"),
 
+  /** One real Fable request with a test context (connection check, not a trade) */
+  pingFable: () =>
+    reqJson<{ ok: boolean; detail_tr?: string | null; verdict?: { reason_tr?: string; latency_s?: number } }>("/api/signals/fable/ping", { method: "POST" }),
+
   /** Shadow meta-label engine report (records every candidate, never trades) */
   getMetaShadowReport: (symbol?: string) =>
     reqJson<MetaShadowReport>(`/api/signals/meta-shadow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
@@ -718,6 +722,7 @@ export interface FableReport {
   effort: string;
   api_key_present: boolean;
   mode: "DECIDE" | "SHADOW" | "OFF" | null;
+  last_status?: { ok: boolean | null; at: string | null; detail_tr: string | null };
   candidates: number;
   fable_answers: number;
   fallbacks: number;

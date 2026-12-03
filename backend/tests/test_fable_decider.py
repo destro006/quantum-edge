@@ -203,3 +203,15 @@ async def test_outcomes_are_filled_from_the_blend_replay(tmp_path: Path, monkeyp
     assert await fd.resolve_outcomes_once(now_ts=10_000, path=db) == 1
     rep = fd.report_sync(path=db)
     assert rep["resolved"] == 1 and rep["fable_skip"]["net_r"] == 0.5  # a skipped winner counts against Fable
+
+
+
+@pytest.mark.asyncio
+async def test_ping_and_last_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(fd, "_client", _FakeClient(_resp({"decision": "SKIP", "confidence": 0.5, "size_multiplier": 1.0, "key_factors": [], "reason_tr": "Bağlantı testi"})))
+    r = await fd.ping()
+    assert r["ok"] is True and fd.LAST_STATUS["ok"] is True
+    monkeypatch.setattr(fd, "_client", _FakeClient(_resp("", stop="refusal")))
+    r = await fd.ping()
+    assert r["ok"] is False and fd.LAST_STATUS["ok"] is False and "yanıtlamadı" in fd.LAST_STATUS["detail_tr"]
