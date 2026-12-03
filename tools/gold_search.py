@@ -6,6 +6,11 @@ Data: Binance PAXGUSDT (gold-backed token, the proxy used throughout the researc
 engine_projects); every classic family and every project setting is tried (tools/engine_search.py and
 tools/project_search.py search spaces).
 
+Third run (owner: "the best gold signal software"): the 2026 gold decline showed engines chosen in 2024-26 lean on
+the uptrend, so the history now starts in 2020 and 2021, 2022 (a falling year) and 2023 join the gate:
+  2b. Older-regime gate: each of 2021, 2022, 2023 with n >= 10 trades must have PF >= 1.0 and win >= 55 %.
+      The gold HARMAN must also have PF >= 1.0 in each of 2021, 2022 and 2023.
+
 Rule, fixed before the run (one instrument has fewer trades, so the counts are lower than for 9 crypto pairs):
   1. Development (2025): n >= 25, win >= 60 %, PF >= 1.15, net R > 0 in both halves of 2025.
   2. Gate (2024 and 2026, pass/fail only): each year n >= 15, win >= 57 %, PF >= 1.05.
@@ -47,7 +52,28 @@ TFS = ("15m", "30m", "1h", "2h", "4h", "1d")
 CACHE = REPO / "tools" / ".bt_cache"
 OUT = REPO / "tools" / "gold_result.json"
 DST = REPO / "backend" / "app" / "quant" / "signal_engines_gold.json"
-YEARS = {"2024": (ES.Y2024, ES.Y2025), "2025": (ES.Y2025, ES.Y2026), "2026": (ES.Y2026, 1796169600)}
+Y2021, Y2022, Y2023 = 1609459200, 1640995200, 1672531200
+YEARS = {"2021": (Y2021, Y2022), "2022": (Y2022, Y2023), "2023": (Y2023, ES.Y2024),
+         "2024": (ES.Y2024, ES.Y2025), "2025": (ES.Y2025, ES.Y2026), "2026": (ES.Y2026, 1796169600)}
+OLD_YEARS = ("2021", "2022", "2023")
+
+
+def _period_long(t: int) -> str | None:
+    if Y2021 <= t < Y2022:
+        return "y2021"
+    if Y2022 <= t < Y2023:
+        return "y2022"
+    if Y2023 <= t < ES.Y2024:
+        return "y2023"
+    return _period_short(t)
+
+
+_period_short = ES._period
+# the workers (forked) read these module globals: longer history and the extra periods
+ES.START_MS = 1593561600000  # 2020-07-01 (PAXG on Binance; warm-up before 2021)
+ES.START_1D_MS = 1593561600000
+ES.PERIODS = ("y2021", "y2022", "y2023") + tuple(ES.PERIODS)
+ES._period = _period_long
 
 
 def _job(a: tuple[str, str]) -> dict[str, Any]:
@@ -69,7 +95,10 @@ def _row(key: str, acc: dict[str, list[float]], kind: str) -> dict[str, Any]:
          "y2024": ES._merge([acc["y2024"]]), "y2026": ES._merge([acc["y2026"]])}
     d = r["dev"]
     r["stage1"] = d["n"] >= 25 and d["win"] >= 60 and d["pf"] >= 1.15 and r["h1"]["net_r"] > 0 and r["h2"]["net_r"] > 0
-    r["stage2"] = r["stage1"] and all(r[y]["n"] >= 15 and r[y]["win"] >= 57 and r[y]["pf"] >= 1.05 for y in ("y2024", "y2026"))
+    for y in ("y2021", "y2022", "y2023"):
+        r[y] = ES._merge([acc[y]])
+    old_ok = all(r[y]["n"] < 10 or (r[y]["pf"] >= 1.0 and r[y]["win"] >= 55) for y in ("y2021", "y2022", "y2023"))
+    r["stage2"] = r["stage1"] and old_ok and all(r[y]["n"] >= 15 and r[y]["win"] >= 57 and r[y]["pf"] >= 1.05 for y in ("y2024", "y2026"))
     return r
 
 
@@ -110,7 +139,8 @@ def engine_entry(r: dict[str, Any], i: int) -> dict[str, Any]:
         "id": f"G_{fam}_{r['tf']}".upper(), "family": fam, "name_tr": E.family_name(fam), "label": BR.LABELS.get(fam, fam[:4]),
         "color": BR.COLORS[i % len(BR.COLORS)], "timeframe": r["tf"], "exit": r["exit"], "side": r["side"], "params": r["params"],
         "source": "gold-" + r["kind"], "gold_ok": True,
-        "evidence": {"y2024": r["y2024"], "y2025": r["dev"], "y2026": r["y2026"], "pairs_profitable": 1,
+        "evidence": {"y2021": r["y2021"], "y2022": r["y2022"], "y2023": r["y2023"],
+                     "y2024": r["y2024"], "y2025": r["dev"], "y2026": r["y2026"], "pairs_profitable": 1,
                      **({"neighbours_passing": r["neighbours_passing"], "neighbours_total": r["neighbours_total"]} if "neighbours_passing" in r else {})},
     }
 
@@ -146,7 +176,8 @@ def blend(engines: list[dict[str, Any]]) -> dict[str, Any]:
         row = {y: BS.stats([t for t in taken if lo <= t["known"] < hi], (hi - lo) / 86400) for y, (lo, hi) in YEARS.items()}
         d = row["2025"]
         row["dev_ok"] = d["win"] >= 65 and d["pf"] >= 1.30 and d["per_day"] >= 0.2
-        row["gate_ok"] = all(row[y]["win"] >= 60 and row[y]["pf"] >= 1.15 and row[y]["per_day"] >= 0.15 for y in ("2024", "2026"))
+        row["gate_ok"] = all(row[y]["win"] >= 60 and row[y]["pf"] >= 1.15 and row[y]["per_day"] >= 0.15 for y in ("2024", "2026")) and all(
+            row[y]["n"] == 0 or row[y]["pf"] >= 1.0 for y in OLD_YEARS)
         designs[name] = row
     ranked = sorted((k for k, v in designs.items() if v["dev_ok"] and k != "FIFO"), key=lambda k: -designs[k]["2025"]["net_per_dd"])
     pick = ranked[0] if ranked else None
