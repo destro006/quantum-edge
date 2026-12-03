@@ -99,6 +99,8 @@ def main() -> None:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--blend", default=None, help="blend design to ship when the rule's own pick failed the gate")
+    ap.add_argument("--extra-pairs-by-owner", action="store_true",
+                    help="the owner chose to trade the extra pool pairs although the universe check was below its bar")
     args = ap.parse_args()
     classic = json.loads(SRC_CLASSIC.read_text(encoding="utf-8"))
     engines: list[dict[str, Any]] = []
@@ -150,14 +152,17 @@ def main() -> None:
     extra: list[str] = []
     if uni_path.exists():
         uni = json.loads(uni_path.read_text(encoding="utf-8"))
-        if uni.get("passes"):
+        if uni.get("passes") or args.extra_pairs_by_owner:
             # every extra pool pair with enough history (a data check, not a performance pick)
             extra = sorted(sym for sym, v in uni["per_pair"].items() if v["n"] >= 20)
     print(f"  extra crypto pairs for HARMAN: {len(extra)}")
     blend = blend_section(args.blend)
     print(f"  blend: {blend['design'] if blend else 'none'}")
     out = {"generated_at": datetime.now(timezone.utc).isoformat(), "source": "tools/engine_search.py + tools/project_search.py",
-           "rule_tr": RULE_TR, "consensus_window_h": window, "blend": blend, "extra_crypto_pairs": extra, "engines": engines + [ST_VOTER]}
+           "rule_tr": RULE_TR, "consensus_window_h": window, "blend": blend, "extra_crypto_pairs": extra,
+           "extra_crypto_pairs_note_tr": (None if not extra else
+               "Ek pariteler sahibin kararıyla açıldı: testte her yıl kârlı (%68-69 isabet, PF 1,11/1,15/1,13), "
+               "önceden konan PF ≥ 1,15 eşiğinin biraz altında." if args.extra_pairs_by_owner else "Evren testi geçti."), "engines": engines + [ST_VOTER]}
     DST.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{len(engines)} engines -> {DST}")
     for e in engines:

@@ -217,6 +217,11 @@ class TestSimulationWorkspaceService:
             toks = engine_tokens(base["autonomous_engine"]) | {HARMAN_ID}
             base["autonomous_engine"] = normalize_engine_setting("+".join(toks))
             base["harman_default_v1"] = True
+        if not base.get("nfi_off_v1"):
+            # NFI v12 lost money after costs in 2024, 2025 and 2026; the owner asked to switch it off (once)
+            toks = engine_tokens(base["autonomous_engine"]) - {NFI_ID}
+            base["autonomous_engine"] = normalize_engine_setting("+".join(toks) or HARMAN_ID)
+            base["nfi_off_v1"] = True
         base["fable_mode"] = fable_decider.normalize_mode(base.get("fable_mode"))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"

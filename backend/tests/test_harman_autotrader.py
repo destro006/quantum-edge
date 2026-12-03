@@ -186,8 +186,10 @@ async def test_ma5_plan_exits_when_the_close_is_back_across_the_sma(tmp_path: Pa
 def test_harman_is_switched_on_once_for_existing_settings(tmp_path: Path) -> None:
     svc = _service(tmp_path)
     old = svc._normalize_config({"autonomous_engine": "BOTH"})  # a setting saved before HARMAN existed
-    assert tw.engine_tokens(old["autonomous_engine"]) == {"HARMAN", "SUPERTREND_4H", "NFI_V12"}
-    assert old["harman_default_v1"] is True
+    assert tw.engine_tokens(old["autonomous_engine"]) == {"HARMAN", "SUPERTREND_4H"}  # HARMAN on, NFI off (owner)
+    assert old["harman_default_v1"] is True and old["nfi_off_v1"] is True
+    # the owner turns NFI back on later: it stays on
+    assert "NFI_V12" in tw.engine_tokens(svc._normalize_config({**old, "autonomous_engine": "HARMAN+NFI_V12"})["autonomous_engine"])
     # the owner turns it off later: it stays off
     later = svc._normalize_config({**old, "autonomous_engine": "SUPERTREND_4H"})
     assert later["autonomous_engine"] == "SUPERTREND_4H"
