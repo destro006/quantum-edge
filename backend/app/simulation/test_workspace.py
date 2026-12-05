@@ -34,6 +34,7 @@ from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
 from app.quant.engine_lab import EXITS as _ENGINE_EXITS
 from app.ai import fable_decider
+from app.simulation import risk_gate
 
 HARMAN_ID = "HARMAN"
 NFI_ID = "NFI_V12"
@@ -162,6 +163,7 @@ class TestSimulationWorkspaceService:
         self._harman_checked_hour: dict[str, int] = {}
         self._harman_taken: set[tuple[str, int]] = set()
         self._fable_tasks: set[Any] = set()
+        self._risk_logged: dict[tuple[str, str], float] = {}
         self._st_retry_at: dict[str, float] = {}
         self._st_bar_tally: dict[int, dict[str, int]] = {}
         self._lock = asyncio.Lock()
@@ -223,6 +225,10 @@ class TestSimulationWorkspaceService:
             base["autonomous_engine"] = normalize_engine_setting("+".join(toks) or HARMAN_ID)
             base["nfi_off_v1"] = True
         base["fable_mode"] = fable_decider.normalize_mode(base.get("fable_mode"))
+        base["risk_max_daily_loss_pct"] = round(_clamp_float(base.get("risk_max_daily_loss_pct"), 0.5, 50.0, 5.0), 2)
+        base["risk_max_drawdown_pct"] = round(_clamp_float(base.get("risk_max_drawdown_pct"), 2.0, 90.0, 25.0), 2)
+        base["risk_max_same_side_crypto"] = max(1, min(20, int(base.get("risk_max_same_side_crypto") or 3)))
+        base["risk_suspended"] = bool(base.get("risk_suspended", False))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
@@ -1454,6 +1460,8 @@ class TestSimulationWorkspaceService:
                     + " · ".join(risk["reasons_tr"]),
                 )
                 continue
+            if not await self._risk_allows(cfg, sym, d, spec.asset_class, None):
+                continue
             try:
                 tk = await market_feed.get_latest_tick(sym)
             except Exception:
@@ -1594,6 +1602,27 @@ class TestSimulationWorkspaceService:
             used_margin += float(tr.get("margin_used") or eff_stake)
         return used_margin
 
+    async def _risk_allows(self, cfg: dict[str, Any], sym: str, d: str, asset_class: str, signal_known_ts: Optional[int]) -> bool:
+        """Deterministic risk gate (app/simulation/risk_gate.py); logs the reason once per pair and rule."""
+        st = self._storage()
+        open_t = await st.load_test_workspace_trades(status="OPEN", limit=200)
+        closed_t = await st.load_test_workspace_trades(status="CLOSED", limit=500)
+        ok, why = risk_gate.check(cfg, symbol=sym, direction=d, asset_class=asset_class, signal_known_ts=signal_known_ts,
+                                  open_trades=open_t, closed_trades=closed_t, now_ts=time.time())
+        if not ok:
+            key = (sym, why[:40])
+            if self._risk_logged.get(key, 0.0) < time.time() - 3600:
+                self._risk_logged[key] = time.time()
+                self._append_trader_log(sym, "SKIP", f"🛡️ {sym} {'AL' if d == 'BUY' else 'SAT'} açılmadı — {why}")
+        return ok
+
+    async def risk_status(self) -> dict[str, Any]:
+        cfg = await self.get_config()
+        st = self._storage()
+        open_t = await st.load_test_workspace_trades(status="OPEN", limit=200)
+        closed_t = await st.load_test_workspace_trades(status="CLOSED", limit=500)
+        return risk_gate.status(cfg, open_t, closed_t, time.time())
+
     async def _harman_open(
         self,
         cfg: dict[str, Any],
@@ -1611,6 +1640,8 @@ class TestSimulationWorkspaceService:
 
         spec = get_instrument(sym)
         d = str(sig["direction"])
+        if not await self._risk_allows(cfg, sym, d, spec.asset_class, int(sig["entry_ts"])):
+            return None
         try:
             tk = await live_quote(sym)
         except Exception:

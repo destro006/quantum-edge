@@ -34,7 +34,14 @@ class TestWorkspaceConfigUpdate(BaseModel):
     autonomous_mode_preset: Optional[Literal["ACTIVE", "BALANCED", "SNIPER"]] = None
     autonomous_stake_usd: Optional[float] = Field(default=None, ge=1.0, le=100_000.0)
     autonomous_strategy: Optional[Literal["PRO", "PERSONAL"]] = None
-    autonomous_engine: Optional[Literal["BOTH", "SUPERTREND_4H", "NFI_V12"]] = None
+    # "+"-joined engines (HARMAN, SUPERTREND_4H, NFI_V12) or "BOTH"; normalised by the service
+    autonomous_engine: Optional[str] = Field(default=None, pattern=r"^(BOTH|(HARMAN|SUPERTREND_4H|NFI_V12)(\+(HARMAN|SUPERTREND_4H|NFI_V12)){0,2})$")
+    fable_mode: Optional[Literal["DECIDE", "SHADOW", "OFF"]] = None
+    risk_max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.5, le=50.0)
+    risk_max_drawdown_pct: Optional[float] = Field(default=None, ge=2.0, le=90.0)
+    risk_max_same_side_crypto: Optional[int] = Field(default=None, ge=1, le=20)
+    risk_suspended: Optional[bool] = None
+    risk_peak_reset_at: Optional[str] = None
     autonomous_scope: Optional[Literal["ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS"]] = None
     buy_sell_ai_mode: Optional[bool] = None
     max_open_test_positions: Optional[int] = Field(default=None, ge=1, le=50)
@@ -92,6 +99,12 @@ async def get_test_workspace_state() -> dict[str, Any]:
 async def update_test_workspace_config(body: TestWorkspaceConfigUpdate) -> dict[str, Any]:
     cfg = await test_workspace_service.update_config(body.model_dump(exclude_none=True))
     return {"config": cfg, "state": await test_workspace_service.get_state()}
+
+
+@router.get("/risk")
+async def get_test_workspace_risk() -> dict[str, Any]:
+    """Deterministic risk gate status: daily loss, drawdown, correlated exposure, kill switch."""
+    return await test_workspace_service.risk_status()
 
 
 @router.get("/signals")

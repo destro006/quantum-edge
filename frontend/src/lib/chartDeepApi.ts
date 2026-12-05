@@ -502,6 +502,9 @@ export const chartDeepApi = {
   getEngineSignals: (symbol: string, engine: string) =>
     reqJson<EngineSignalsResponse>(`/api/signals/engine?symbol=${encodeURIComponent(symbol)}&engine=${encodeURIComponent(engine)}`),
 
+  /** AI Strategy Evolution Center: audit (historical + untouched holdout), paper results, risk gate, live-money state */
+  getEvolutionReport: () => reqJson<EvolutionReport>("/api/evolution/report"),
+
   /** Fable decision layer: status and the forward ledger of HARMAN candidates with Fable's verdicts */
   getFableReport: () => reqJson<FableReport>("/api/signals/fable"),
 
@@ -733,4 +736,64 @@ export interface FableReport {
   fable_sized_r: number;
   tokens: { input: number; output: number };
   recent: FableDecision[];
+}
+
+export interface EvoPeriod {
+  n: number;
+  per_day: number;
+  win?: number;
+  pf?: number;
+  net_r?: number;
+  exp_r?: number;
+  max_dd?: number;
+  sharpe?: number;
+}
+
+export type EvoTable = Record<string, EvoPeriod> & { holdout: EvoPeriod; recent: EvoPeriod };
+
+export interface EvolutionReport {
+  champion: { name: string; engines: number; design: string | null; registry_generated_at: string | null; extra_pairs: number };
+  historical_and_holdout: {
+    generated_at?: string;
+    n_trials?: number;
+    core?: Record<string, EvoTable>;
+    extra?: Record<string, EvoTable>;
+    stats?: {
+      dsr?: { dsr: number; sr: number; sr0: number };
+      exp_r_ci_holdout?: [number, number] | null;
+      exp_r_ci_recent?: [number, number] | null;
+      mc_dd_holdout?: { p50: number; p95: number; p99: number; actual: number } | null;
+      pbo_designs?: { pbo: number; combinations: number };
+      cost_stress?: Record<string, EvoPeriod>;
+    };
+    decisions?: Record<string, unknown>;
+    decision?: {
+      verdict: string;
+      date: string;
+      integrated_tr: string[];
+      rejected_tr: string[];
+      insufficient_tr: string[];
+      champion_before: string;
+      champion_after: string;
+    };
+  };
+  paper: {
+    harman: { count: number; win_rate_pct: number | null; net_usd: number; pf: number | null; net_r: number | null };
+    supertrend: { count: number; win_rate_pct: number | null; net_usd: number; pf: number | null; net_r: number | null };
+    open_positions: number;
+    engine_setting: string;
+    running: boolean;
+  };
+  risk: {
+    suspended: boolean;
+    daily_realised_usd: number;
+    daily_limit_usd: number;
+    drawdown_usd: number;
+    drawdown_limit_usd: number;
+    open_long_crypto: number;
+    open_short_crypto: number;
+    max_same_side_crypto: number;
+  };
+  fable: { mode: string | null; api_key_present: boolean };
+  live_money: { enabled: boolean };
 }

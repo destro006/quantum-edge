@@ -41,6 +41,11 @@ LABELS = {
     "TSMOM": "TSM", "VOLBREAK": "VB", "ZSCORE": "Z",
     "DONCHIAN_N": "DC", "ICHIMOKU_P": "ICHI", "KELTNER_P": "KC", "SQUEEZE_P": "SQZ", "RSI2_P": "RSI2",
 }
+# Engines a champion-challenger audit removed; the search may still pick them, the registry will not.
+RETIRED = {
+    "VOLBREAK_4H": "tools/evolution_audit.py 2026-12-05: the 14-engine HARMAN beat the 15-engine one on the untouched "
+                   "2021-2023 holdout (PF 1.17 vs 1.14, max drawdown 25R vs 36R) and on 2024-2026 (PF 1.41 vs 1.34).",
+}
 TUNED_OF = {"DONCHIAN_N": "DONCHIAN", "ICHIMOKU_P": "ICHIMOKU", "KELTNER_P": "KELTNER", "SQUEEZE_P": "SQUEEZE", "RSI2_P": "RSI2_PB"}
 COLORS = ["#38BDF8", "#A78BFA", "#F472B6", "#FB923C", "#22D3EE", "#A3E635", "#818CF8", "#E2E8F0", "#FDA4AF", "#5EEAD4",
           "#FCD34D", "#C084FC", "#67E8F9", "#BEF264", "#FCA5A5", "#93C5FD"]
@@ -125,6 +130,10 @@ def main() -> None:
     if proj_chosen:
         for r in proj_chosen:
             base = TUNED_OF.get(r["family"])
+            eid = f"{r['family']}_{r['tf']}".upper()
+            if eid in RETIRED:
+                print(f"  retired {eid}: {RETIRED[eid][:70]}...")
+                continue
             if base is None:
                 engines.append(_entry(r, "project"))
                 continue

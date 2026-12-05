@@ -25,6 +25,12 @@ export interface TestWorkspaceConfig {
   autonomous_engine?: string;
   /** HARMAN's final decision: DECIDE = Claude Fable 5.2, SHADOW = Fable only recorded, OFF = HARMAN alone */
   fable_mode?: "DECIDE" | "SHADOW" | "OFF";
+  /** Deterministic risk gate (backend app/simulation/risk_gate.py) */
+  risk_suspended?: boolean;
+  risk_peak_reset_at?: string;
+  risk_max_daily_loss_pct?: number;
+  risk_max_drawdown_pct?: number;
+  risk_max_same_side_crypto?: number;
   autonomous_scope: "ALL_LIVE" | "ACTIVE_PAIR" | "FOCUS_PAIRS";
   buy_sell_ai_mode: boolean;
   max_open_test_positions: number;

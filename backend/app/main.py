@@ -110,6 +110,7 @@ from app.simulation.live_arena_3mode import arena_router, background_live_arena_
 from app.simulation.models import QuickEnterRequest, SetSimCapitalRequest, SetTrialModeRequest
 from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
+from app.research.router import router as evolution_router
 from app.ai.fable_decider import background_fable_outcome_loop
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
@@ -388,6 +389,7 @@ app = FastAPI(
 app.include_router(accounts_router)
 app.include_router(personal_router)
 app.include_router(test_workspace_router)
+app.include_router(evolution_router)
 app.include_router(autopilot_router)
 app.include_router(backtest_router)
 app.include_router(test_hub_router)

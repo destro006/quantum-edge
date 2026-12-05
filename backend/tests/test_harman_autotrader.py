@@ -232,3 +232,24 @@ async def test_validated_pool_pairs_join_the_harman_scan(tmp_path: Path, monkeyp
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
     await svc._harman_entries(svc._normalize_config({"fable_mode": "OFF"}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, time.time())
     assert seen == ["BTC/USDT", "SUI/USDT"]
+
+
+
+@pytest.mark.asyncio
+async def test_risk_gate_kill_switch_blocks_harman_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    svc, placed, _ = await _run(tmp_path, monkeypatch, known_ago=600)  # baseline: it opens
+    assert len(placed) == 1
+    svc2 = _service(tmp_path / "b")
+    (tmp_path / "b").mkdir(exist_ok=True)
+    cfg = svc2._normalize_config({"fable_mode": "OFF", "risk_suspended": True})
+    sig = {"engine": "KELTNER_P_4H", "direction": "BUY", "entry_ts": int(time.time() - 600), "entry_price": 100.0, "stop_loss": 98.0, "score": 2.0, "voters": []}
+    got: list[Any] = []
+
+    async def fake_place(**kw: Any) -> dict[str, Any]:
+        got.append(kw)
+        return kw
+
+    monkeypatch.setattr(svc2, "place_order", fake_place)
+    tr = await svc2._harman_open(cfg, "BTC/USDT", sig, ENG, 20.0, {"record": {}}, {})
+    assert tr is None and got == []
+    assert any(e["kind"] == "SKIP" and "Risk kalkanı" in e["message_tr"] for e in svc2._trader_activity_log)
