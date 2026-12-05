@@ -48,6 +48,9 @@ def E_DESCRIBE(plan: dict[str, Any]) -> str:  # noqa: N802
 
 
 POOL_QUOTE_MAX_AGE_S = 90.0
+HARMAN_SLOT_SEC = 7200  # 2h / 4h / 1d bars all close on 2-hour boundaries (UTC)
+HARMAN_WINDOW_SEC = 45 * 60  # look for the new close's signal during this long after it
+HARMAN_RECHECK_SEC = 600
 
 
 async def live_quote(symbol: str) -> Any:
@@ -160,7 +163,8 @@ class TestSimulationWorkspaceService:
         self._trader_activity_log: list[dict[str, Any]] = []
         # Supertrend 4h: last closed bar checked per pair, retry time when history lagged, per-bar scan tally
         self._st_checked_bar: dict[str, int] = {}
-        self._harman_checked_hour: dict[str, int] = {}
+        self._harman_checked_hour: dict[str, int] = {}  # last check time per pair
+        self._harman_done_slot: dict[str, int] = {}
         self._harman_taken: set[tuple[str, int]] = set()
         self._fable_tasks: set[Any] = set()
         self._risk_logged: dict[tuple[str, str], float] = {}
@@ -1538,7 +1542,13 @@ class TestSimulationWorkspaceService:
         from app.market.signal_ledger import get_all_engine_signals
         from app.quant import signal_engines as se
 
-        hour = (int(now_ts) // 3600) * 3600
+        # HARMAN's engines run on 2h / 4h / 1d bars, which all close on 2-hour boundaries. Right after each close
+        # every pair is checked every HARMAN_RECHECK_SEC for HARMAN_WINDOW_SEC (the history can lag a few minutes),
+        # and only a signal of that latest close is taken. (An hourly check used to miss a signal whose bar data
+        # arrived after the check: the next check found it more than an hour old.)
+        slot = (int(now_ts) // HARMAN_SLOT_SEC) * HARMAN_SLOT_SEC
+        if now_ts - slot > HARMAN_WINDOW_SEC:
+            return used_margin
         if str(cfg.get("autonomous_scope") or "ALL_LIVE").upper() == "ALL_LIVE":
             # the validated pool pairs too (tools/universe_check.py), after the core list
             candidate_syms = list(candidate_syms) + [p_ for p_ in se.extra_crypto_pairs() if p_ not in candidate_syms]
@@ -1552,12 +1562,17 @@ class TestSimulationWorkspaceService:
             market = se.market_for(sym)
             # crypto HARMAN on crypto pairs; gold has its own HARMAN when its research passed (tools/gold_search.py)
             allowed = (market == "CRYPTO" and spec.asset_class == "CRYPTO") or market == "GOLD"
-            if not allowed or not se.blend_config(market) or sym in open_symbols or self._harman_checked_hour.get(sym) == hour:
+            if not allowed or not se.blend_config(market) or sym in open_symbols:
                 continue
+            last = self._harman_checked_hour.get(sym, 0)
+            if last >= slot and now_ts - last < HARMAN_RECHECK_SEC:
+                continue
+            if self._harman_done_slot.get(sym) == slot:
+                continue  # this close's signal was already found (taken or skipped)
             if not is_symbol_market_open(sym):
                 continue
             budget -= 1
-            self._harman_checked_hour[sym] = hour
+            self._harman_checked_hour[sym] = int(now_ts)
             try:
                 pack = await get_all_engine_signals(symbol=sym)
             except Exception as exc:
@@ -1569,8 +1584,9 @@ class TestSimulationWorkspaceService:
                 continue
             sig = sigs[-1]
             known = int(sig["entry_ts"])
-            if not (now_ts - st4h.MAX_ENTRY_DELAY_SEC <= known <= now_ts) or (sym, known) in self._harman_taken:
+            if not (slot <= known <= now_ts) or (sym, known) in self._harman_taken:
                 continue
+            self._harman_done_slot[sym] = slot
             eng = se.get_engine(str(sig["engine"]), market)
             if eng is None:
                 continue

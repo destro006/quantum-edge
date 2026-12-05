@@ -43,7 +43,7 @@ ENG = {"id": "KELTNER_P_4H", "family": "KELTNER_P", "label": "KC", "timeframe": 
 
 async def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known_ago: float, blend_on: bool = True) -> tuple[Any, list[dict[str, Any]], float]:
     svc = _service(tmp_path)
-    now = time.time()
+    now = (time.time() // 7200) * 7200 + 900  # inside the window after a 2-hour close
     known = int(now - known_ago)
     sig = {"engine": "KELTNER_P_4H", "direction": "BUY", "entry_ts": known, "entry_price": 100.0, "stop_loss": 98.0,
            "target": 101.0, "atr": 1.0, "outcome": "OPEN", "net_r": None, "score": 2.4,
@@ -127,7 +127,7 @@ def _position(plan_name: str, tf: str = "4h", opened_ago_s: float = 60.0) -> dic
 async def test_half_be_plan_banks_half_then_trails(tmp_path: Path) -> None:
     svc = _service(tmp_path)
     pos = _position("HALF_BE")
-    now = time.time()
+    now = (time.time() // 7200) * 7200 + 900  # inside the window after a 2-hour close
     await svc._advance_test_position_mtm(pos, 98_900.0, now)  # +0.55R for a SELL
     assert pos["tp1_hit"] is True and pos["quantity"] == pytest.approx(0.0005)
     assert pos["stop_loss"] == pytest.approx(100_000.0)
@@ -158,7 +158,7 @@ async def test_time_stop_uses_the_engines_own_hold_limit(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_ma5_plan_exits_when_the_close_is_back_across_the_sma(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     svc = _service(tmp_path)
-    now = time.time()
+    now = (time.time() // 7200) * 7200 + 900  # inside the window after a 2-hour close
     day = 86400
     last_closed = (int(now) // day) * day - day
     pos = _position("MA5", tf="1d")
@@ -230,7 +230,7 @@ async def test_validated_pool_pairs_join_the_harman_scan(tmp_path: Path, monkeyp
     monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "none.json")
     monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
-    await svc._harman_entries(svc._normalize_config({"fable_mode": "OFF"}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, time.time())
+    await svc._harman_entries(svc._normalize_config({"fable_mode": "OFF"}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, (time.time() // 7200) * 7200 + 900)
     assert seen == ["BTC/USDT", "SUI/USDT"]
 
 
@@ -253,3 +253,48 @@ async def test_risk_gate_kill_switch_blocks_harman_entries(tmp_path: Path, monke
     tr = await svc2._harman_open(cfg, "BTC/USDT", sig, ENG, 20.0, {"record": {}}, {})
     assert tr is None and got == []
     assert any(e["kind"] == "SKIP" and "Risk kalkanı" in e["message_tr"] for e in svc2._trader_activity_log)
+
+
+
+@pytest.mark.asyncio
+async def test_signal_whose_data_arrives_late_is_still_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: the bar closes at the 2-hour boundary, the first check (5 min later) has no data for it yet,
+    the next check 10 minutes later finds the signal; it must still open (the old hourly check missed it)."""
+    import app.market.signal_ledger as sl
+
+    svc = _service(tmp_path)
+    slot = (int(time.time()) // 7200) * 7200
+    sig = {"engine": "KELTNER_P_4H", "direction": "BUY", "entry_ts": slot, "entry_price": 100.0, "stop_loss": 98.0,
+           "atr": 1.0, "outcome": "OPEN", "net_r": None, "score": 2.4, "voters": []}
+    state = {"ready": False}
+    placed: list[dict[str, Any]] = []
+
+    async def fake_all(symbol: str) -> dict[str, Any]:
+        return {"blend": {"signals": [sig] if state["ready"] else []}}
+
+    async def fake_tick(symbol: str) -> Any:
+        return SimpleNamespace(status="LIVE", price=200.0, bid=199.9, ask=200.1, market_open=True)
+
+    async def fake_place(**kw: Any) -> dict[str, Any]:
+        placed.append(kw)
+        return {"margin_used": 10.0, **kw}
+
+    reg = {"engines": [ENG], "blend": {"design": "SCORE_1.5", "threshold": 1.5, "window_h": 48, "weights": {}}}
+    monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
+    monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "none.json")
+    monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
+    monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
+    monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
+    monkeypatch.setattr(svc, "place_order", fake_place)
+    monkeypatch.setattr(svc, "_news_risk_for", lambda sym, d, now_ts: {"block": False, "reasons_tr": [], "record": {}})
+    cfg = svc._normalize_config({"fable_mode": "OFF"})
+    await svc._harman_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, slot + 300)  # data not there yet
+    assert placed == []
+    await svc._harman_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, slot + 420)  # too soon to recheck
+    state["ready"] = True
+    await svc._harman_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, slot + 960)  # 10+ min later: found
+    assert len(placed) == 1
+    await svc._harman_entries(cfg, ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, slot + 1600)  # never twice
+    assert len(placed) == 1
+    await svc._harman_entries(cfg, ["ETH/USDT"], set(), [], 3, 0.0, 100.0, 20.0, slot + 3600)  # outside the window
+    assert len(placed) == 1

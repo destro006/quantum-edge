@@ -111,7 +111,7 @@ ENG = {"id": "QQE_4H", "family": "QQE", "label": "QQE", "timeframe": "4h", "exit
 
 async def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, verdict: dict[str, Any]) -> tuple[list[dict[str, Any]], Path, Any]:
     svc = _service(tmp_path)
-    now = time.time()
+    now = (time.time() // 7200) * 7200 + 900  # inside the window after a 2-hour close
     sig = {"engine": "QQE_4H", "direction": "SELL", "entry_ts": int(now - 600), "entry_price": 100.0, "stop_loss": 102.0,
            "target": 99.0, "atr": 1.0, "outcome": "OPEN", "net_r": None, "score": 2.0, "voters": [{"engine": "ST4H", "same_side": True}]}
     placed: list[dict[str, Any]] = []
