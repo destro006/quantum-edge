@@ -882,15 +882,15 @@
    "Şampiyon–rakip denetimi, dokunulmamış 2021–2023 son testiyle",
    "Deterministik risk kalkanı: günlük zarar, düşüşte askıya alma, korelasyon sınırı, tekrar sinyal engeli, acil durdurma",
    "Şampiyon değişikliği: önceki 14 motorlu HARMAN geri geldi (volatilite kırılımı emekli edildi)",
-   "Ayar hatası düzeltildi: test ekranındaki HARMAN, Fable modu ve risk ayarları sunucuda reddediliyordu"
+   "Ayar hatası düzeltildi: test ekranındaki HARMAN, Fable modu ve risk ayarları sunucuda reddediliyordu",
+   "41 ek parite kapatıldı (2026-12-05, sahibin kararı): son testte PF 1,06 ve 87R düşüşle kâr kenarı çok inceydi"
   ],
   "rejected_tr": [
    "Kendi kendine strateji üreten çok-ajanlı yapay zekâ döngüsü: Deflated Sharpe 0,44 zaten çoklu deneme sınırında olduğumuzu gösteriyor; otomatik daha fazla arama sahte keşif riskini büyütür. Yapay zekâ ajanları geçmiş fiyatları bildiği için geriye dönük test edilemez; API anahtarı da yok.",
    "LEAN, Qlib, VectorBT, Backtrader, Optuna, MLflow: mevcut motor kütüphanesi araştırma ile uygulamayı birebir aynı kodla çalıştırıyor ve test ediliyor; bu çerçeveler bağımlılık ve yeni hata kaynağı ekler, kanıtlanmış bir fayda getirmez. Optuna gibi otomatik optimizasyon aşırı uyumu artırır."
   ],
   "insufficient_tr": [
-   "Fable karar katmanı: ileriye dönük veri gerekiyor (API anahtarı eklenince defter dolacak).",
-   "41 ek parite: son testte PF 1,06 (2021'de 0,97) ve büyük düşüş; kâr kenarı ince. Sahibin kararıyla açık, risk kalkanı altında kağıt işlemde izleniyor."
+   "Fable karar katmanı: ileriye dönük veri gerekiyor (API anahtarı eklenince defter dolacak)."
   ],
   "champion_before": "HARMAN 15 motor (volatilite kırılımı dahil)",
   "champion_after": "HARMAN 14 motor"
