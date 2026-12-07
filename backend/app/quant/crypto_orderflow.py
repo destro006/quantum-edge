@@ -1135,6 +1135,7 @@ def build_forming_bar_candidate_preview(
     f_c = float(forming_bar.get("close", 0.0))
     f_ts = int(forming_bar.get("time", 0))
 
+    bias = closed_trend_bias(closed_candles)
     cand_dir: Optional[str] = None
     note_tr = ""
     if f_h > prior_hi and f_c < prior_hi:
@@ -1152,6 +1153,10 @@ def build_forming_bar_candidate_preview(
 
     if cand_dir is None:
         return None
+    # Never show a counter-trend candidate: on a clear closed-candle uptrend a "SELL" preview only confuses
+    # (and the reverse). Without a clear trend both directions may show.
+    if (bias == "BUY" and cand_dir == "SELL") or (bias == "SELL" and cand_dir == "BUY"):
+        return None
 
     d_sign = 1.0 if cand_dir == "BUY" else -1.0
     sl_d = atr_v * 1.35
@@ -1167,4 +1172,27 @@ def build_forming_bar_candidate_preview(
         "tp1_price": round(f_c + d_sign * (sl_d * 1.55), dec),
         "tp2_price": round(f_c + d_sign * (sl_d * 3.10), dec),
         "reason_tr": note_tr,
+        "bias": bias,
+        "stage_tr": "Mum kapanışı teyidi bekleniyor (kapanış onaylarsa AL/SAT olur)",
     }
+
+
+def closed_trend_bias(closed_candles: list[dict[str, Any]]) -> str:
+    """'BUY' / 'SELL' / 'NEUTRAL' from closed candles only: close and EMA20 on the same side of EMA50."""
+    closes = np.array([float(b["close"]) for b in closed_candles[-150:]], dtype=np.float64)
+    if len(closes) < 60:
+        return "NEUTRAL"
+
+    def ema(x: np.ndarray, n: int) -> float:
+        k = 2.0 / (n + 1.0)
+        v = float(x[0])
+        for c in x[1:]:
+            v = float(c) * k + v * (1.0 - k)
+        return v
+
+    e20, e50, c = ema(closes, 20), ema(closes, 50), float(closes[-1])
+    if c > e50 and e20 > e50:
+        return "BUY"
+    if c < e50 and e20 < e50:
+        return "SELL"
+    return "NEUTRAL"

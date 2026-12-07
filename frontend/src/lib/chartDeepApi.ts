@@ -72,6 +72,10 @@ export interface FormingCandidatePreview {
   tp1_price: number;
   tp2_price: number;
   reason_tr: string;
+  /** Closed-candle trend the candidate agrees with (counter-trend candidates are not shown) */
+  bias?: "BUY" | "SELL" | "NEUTRAL";
+  /** What the engine is waiting for */
+  stage_tr?: string;
 }
 
 export interface ExpertMarketCommentary {

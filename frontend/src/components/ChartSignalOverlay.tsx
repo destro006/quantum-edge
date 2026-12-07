@@ -117,10 +117,17 @@ export function ExpertMarketCommentaryStrip({
           ? `⏳ PUSUDA BEKLE — Mum Kapanışı (${countdownText || formatCountdownSec(formingPreview.seconds_to_close)})`
           : "⏳ PUSUDA BEKLE — Orta Bant / Mum Kapanışı Bekleniyor");
 
-  const reasonText =
+  // What the engine waits for: an active setup, a closed-candle confirmation, or a pullback into FVG / support
+  const stageText = isBuy || isSell
+    ? "Aktif kurulum: giriş, stop ve hedefler grafikte"
+    : formingPreview
+      ? `${formingPreview.direction === "BUY" ? "⏳ ADAY AL" : "⏳ ADAY SAT"} · ${formingPreview.stage_tr ?? "Mum kapanışı teyidi bekleniyor"}`
+      : "Geri çekilme (FVG / destek-direnç) ya da kapanış teyidi bekleniyor";
+  const reasonText = `${
     commentary?.reason_tr ||
     formingPreview?.reason_tr ||
-    "Fiyat kurumsal ilgi bölgesi (PDH/PDL, Killzone veya FVG) onayı için izleniyor.";
+    "Fiyat kurumsal ilgi bölgesi (PDH/PDL, Killzone veya FVG) onayı için izleniyor."
+  } · ${stageText}`;
 
   return (
     <div

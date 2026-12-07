@@ -675,7 +675,8 @@ export function evaluatePreTradeDangers(input: {
     warnings.push({
       id: "OVERSIZED_LOT",
       severity: "critical",
-      titleTr: "🚨 Yüksek Zarar Riski — Şu An Girme",
+      // A position-size warning, not a timing signal: the setup may be valid, the chosen lot is too big for the balance
+      titleTr: "🚨 Lot Bakiyeye Göre Çok Büyük — Lotu Küçült",
       detailTr: `Seçilen ${formatLotLabel(input.symbol, input.lotSize)} ($${safeBal.toFixed(0)} bakiyeye göre) çok yüksek — ${reasonParts.join("; ")}. Stop olmadan likidasyon veya ağır kayıp yaşayabilirsin!`,
       safeLotSuggestion: safeLot < input.lotSize ? safeLot : undefined,
     });
