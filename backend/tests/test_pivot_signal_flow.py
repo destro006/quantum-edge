@@ -61,3 +61,37 @@ def test_downtrend_is_the_mirror_image() -> None:
 def test_pump_and_dump_guards_are_still_in_the_core() -> None:
     """The NFI vetoes this change must not touch: still defined and still distinct bits."""
     assert nfi.VETO_PUMP and nfi.VETO_DUMP and nfi.VETO_PUMP != nfi.VETO_DUMP
+
+
+# ----------------------------------------------------------------------------- NFI weighted-confluence challenger
+def test_confluence_score_keeps_hard_guards_absolute() -> None:
+    from app.quant import nfi_confluence as nc
+
+    assert nc.score([]) == 100 and nc.takes([])
+    assert nc.score(["PUMP"]) is None and not nc.takes(["PUMP"]) and not nc.takes(["DUMP", "CHOP"])
+    assert not nc.takes(["RETIRED"])
+    assert nc.takes(["CHOP"]) and nc.takes(["COOLDOWN"]) and nc.takes(["FEE"])  # one soft guard: 75 / 80 / 70
+    assert nc.takes(["CHOP", "COOLDOWN"])  # 55: the bar
+    assert not nc.takes(["FEE", "CHOP"]) and not nc.takes(["FEE", "COOLDOWN"])  # 45 / 50
+    assert nc.verdict(20, 1.5, 1.4, 1.2) == "MEASURING"
+    assert nc.verdict(150, 1.1, 1.3, 1.2) == "PROMOTE"
+    assert nc.verdict(150, 0.9, 1.3, 1.2) == "REJECT" and nc.verdict(150, 1.1, 1.1, 1.2) == "REJECT"
+
+
+def test_shadow_report_measures_the_challenger(tmp_path: Any) -> None:
+    from app.market import meta_shadow as ms
+
+    db = tmp_path / "s.db"
+    conn = ms._connect(db)
+    rows = [  # (guards, current_take, net_r)
+        ("", 1, 1.0), ("", 1, -1.0), ("CHOP", 0, 0.5), ("COOLDOWN", 0, -1.0), ("PUMP", 0, 2.0), ("FEE,CHOP", 0, 3.0),
+    ]
+    for i, (g, cur, r) in enumerate(rows):
+        conn.execute("INSERT INTO meta_shadow VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     ("BTC/USDT", "1h", 1000 + i, "SELL", "S1", g, 0.5, 0, cur, "WIN" if r > 0 else "LOSS", r, "v1", "2026-12-07", "2026-12-07"))
+    conn.commit()
+    conn.close()
+    ch = ms.report_sync(path=db)["nfi_confluence_challenger"]
+    assert ch["challenger"]["count"] == 4  # the 2 current + CHOP + COOLDOWN; PUMP and FEE+CHOP stay out
+    assert ch["extra_only"]["count"] == 2 and ch["extra_only"]["net_r"] == -0.5
+    assert ch["verdict"] == "MEASURING"

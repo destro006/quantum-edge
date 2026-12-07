@@ -260,7 +260,23 @@ def report_sync(path: Optional[Path] = None, symbol: Optional[str] = None) -> di
             if sel:
                 per_guard.setdefault(sym, {})[g] = _stats(sel, 7)
     first = min((r[8] for r in rows), default=None)
+    from app.quant import nfi_confluence as nc
+
+    def _g(r: Any) -> list[str]:
+        return [x for x in str(r[2]).split(",") if x]
+
+    chall = [r for r in done if nc.takes(_g(r))]
+    extra = [r for r in chall if r[5] != 1]  # taken by the challenger only (the guards blocked them)
+    st_cur, st_ch, st_ex = _stats([r for r in done if r[5] == 1], 7), _stats(chall, 7), _stats(extra, 7)
+    high = [r for r in chall if (nc.score(_g(r)) or 0) >= nc.HIGH_AT]
+    challenger = {
+        "rule_tr": "Pump/Dump/L1 mutlak; ölü bant −25, komisyon −30, bekleme −20; puan ≥ 55 alınır",
+        "challenger": st_ch, "extra_only": st_ex, "high_conviction": _stats(high, 7),
+        "min_extra": nc.MIN_EXTRA,
+        "verdict": nc.verdict(st_ex.get("count", 0), st_ex.get("pf"), st_ch.get("pf"), st_cur.get("pf")),
+    }
     return {
+        "nfi_confluence_challenger": challenger,
         "since": first,
         "recorded": len(rows),
         "resolved": len(done),

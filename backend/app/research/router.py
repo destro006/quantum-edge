@@ -47,6 +47,16 @@ def _paper_stats(closed: list[dict[str, Any]], engine: str) -> dict[str, Any]:
     }
 
 
+def _nfi_challenger() -> dict[str, Any]:
+    """NFI weighted-confluence challenger, measured forward on the meta-shadow ledger (never trades)."""
+    try:
+        from app.market.meta_shadow import report_sync
+
+        return report_sync().get("nfi_confluence_challenger") or {}
+    except Exception:
+        return {}
+
+
 @router.get("/report")
 async def evolution_report() -> dict[str, Any]:
     from app.ai import fable_decider as fd
@@ -77,6 +87,7 @@ async def evolution_report() -> dict[str, Any]:
             "running": bool(cfg.get("autonomous_enabled")),
         },
         "risk": await test_workspace_service.risk_status(),
+        "nfi_challenger": await asyncio.to_thread(_nfi_challenger),
         "fable": {"mode": cfg.get("fable_mode"), "api_key_present": fd.api_key_present(), "last_status": dict(fd.LAST_STATUS)},
         "live_money": {"enabled": bool(getattr(settings, "allow_live_broker_orders", False))},
     }

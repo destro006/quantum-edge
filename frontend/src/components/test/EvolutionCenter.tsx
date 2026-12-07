@@ -219,6 +219,25 @@ export function EvolutionCenter({ busy, onPatch }: { busy: boolean; onPatch: (p:
         </div>
       </div>
 
+      {/* 3b. NFI weighted-confluence challenger (forward, never trades) */}
+      {rep.nfi_challenger?.verdict && (
+        <div data-testid="nfi-challenger" className="mt-3 rounded-xl bg-elevated/40 p-2 text-[11px] text-muted">
+          <div className="mb-1 flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+            NFI ağırlıklı puan rakibi <Tag kind="PAPER" />
+            <span className={`rounded px-1.5 py-0.5 text-[10px] ${
+              rep.nfi_challenger.verdict === "PROMOTE" ? "bg-long/15 text-long" : rep.nfi_challenger.verdict === "REJECT" ? "bg-short/15 text-short" : "bg-amber-500/15 text-amber-300"
+            }`}>
+              {rep.nfi_challenger.verdict === "PROMOTE" ? "Terfi önerilir" : rep.nfi_challenger.verdict === "REJECT" ? "Reddedildi" : `Ölçülüyor (${rep.nfi_challenger.extra_only?.count ?? 0}/${rep.nfi_challenger.min_extra ?? 100} ek aday)`}
+            </span>
+          </div>
+          <div>{rep.nfi_challenger.rule_tr}. İşlem açmaz; her NFI adayı canlıda kaydedilip sonucu ölçülür.</div>
+          <div>
+            Rakip toplam: {rep.nfi_challenger.challenger?.count ?? 0} aday · PF {f(rep.nfi_challenger.challenger?.pf ?? null)} · yalnız rakibin açtıkları:{" "}
+            {rep.nfi_challenger.extra_only?.count ?? 0} aday · isabet %{f(rep.nfi_challenger.extra_only?.win_rate_pct ?? null, 0)} · PF {f(rep.nfi_challenger.extra_only?.pf ?? null)}
+          </div>
+        </div>
+      )}
+
       {/* 4. Decision log */}
       {dec && (
         <details className="mt-3" open>

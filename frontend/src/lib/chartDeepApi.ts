@@ -800,4 +800,12 @@ export interface EvolutionReport {
   };
   fable: { mode: string | null; api_key_present: boolean };
   live_money: { enabled: boolean };
+  /** NFI weighted-confluence challenger, measured forward on the shadow ledger (never trades) */
+  nfi_challenger?: {
+    rule_tr?: string;
+    challenger?: { count: number; win_rate_pct?: number; net_r?: number; pf?: number | null };
+    extra_only?: { count: number; win_rate_pct?: number; net_r?: number; pf?: number | null };
+    min_extra?: number;
+    verdict?: "MEASURING" | "PROMOTE" | "REJECT";
+  };
 }
