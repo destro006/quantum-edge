@@ -33,7 +33,7 @@ from app.market.lots import (
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
 from app.quant.engine_lab import EXITS as _ENGINE_EXITS
-from app.ai import fable_decider
+from app.ai import fable_decider, tradingagents_shadow
 from app.simulation import risk_gate
 
 HARMAN_ID = "HARMAN"
@@ -1590,6 +1590,13 @@ class TestSimulationWorkspaceService:
             eng = se.get_engine(str(sig["engine"]), market)
             if eng is None:
                 continue
+            # TradingAgents shadow trainer: its opinion is recorded next to the real result; it never decides here
+            tradingagents_shadow.schedule({
+                "symbol": sym, "direction": str(sig["direction"]), "known": int(sig["entry_ts"]),
+                "trigger_engine": names.get(eng["id"], eng["id"]), "score": sig.get("score"),
+                "voters": ", ".join(str(v.get("engine")) for v in (sig.get("voters") or []) if isinstance(v, dict) and v.get("same_side")) or None,
+                "entry_price": sig.get("entry_price"), "stop_loss": sig.get("stop_loss"), "reason_tr": sig.get("reason_tr"),
+            })
             d = str(sig["direction"])
             risk = self._news_risk_for(sym, d, now_ts)
             if risk["block"]:

@@ -633,6 +633,14 @@ async def get_fable_report() -> dict[str, Any]:
             "last_status": dict(fd.LAST_STATUS), **rep}
 
 
+@router.get("/tradingagents")
+async def get_tradingagents_report() -> dict[str, Any]:
+    """TradingAgents shadow trainer: status, its verdict on each HARMAN candidate and the real outcome."""
+    from app.ai import tradingagents_shadow as ta
+
+    return await asyncio.to_thread(ta.report_sync)
+
+
 @router.post("/fable/ping")
 async def ping_fable() -> dict[str, Any]:
     """Connection test: one real Fable request with a tiny test context (a few cents). Not a trade."""

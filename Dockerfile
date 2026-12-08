@@ -21,6 +21,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# TradingAgents CLI (TauricResearch, Apache-2.0): the standalone release binary, pinned and checksum-verified
+# (SHA256SUMS of the v1.0.2 release). Used only by the shadow trainer (app/ai/tradingagents_shadow.py), which
+# never trades; it stays idle until a model key (e.g. ANTHROPIC_API_KEY) is set in Railway.
+ARG TRADINGAGENTS_VERSION=v1.0.2
+ARG TRADINGAGENTS_SHA256_X64=24e589a01d049377fa03a49e20850a9eaf576606e488d942b71949797c321f9f
+RUN if [ "$(uname -m)" = "x86_64" ]; then \
+      curl -fsSL -o /usr/local/bin/tradingagents \
+        "https://github.com/TauricResearch/TradingAgents/releases/download/${TRADINGAGENTS_VERSION}/tradingagents-linux-x64" \
+      && echo "${TRADINGAGENTS_SHA256_X64}  /usr/local/bin/tradingagents" | sha256sum -c - \
+      && chmod +x /usr/local/bin/tradingagents; \
+    else echo "TradingAgents: no pinned binary for $(uname -m); shadow trainer stays off"; fi
+ENV TRADINGAGENTS_SYNC=off
+
 # Python quantitative backend venv
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN python3 -m venv /opt/venv \
