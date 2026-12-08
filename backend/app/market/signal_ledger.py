@@ -242,7 +242,8 @@ def evaluate_causal_non_repainting_signals(
                 "tp1_dist": tp1_dist,
                 "score": round(float(cand["base_score"]), 1),
                 "nfi_tag": str(cand["nfi_tag"]),
-                "combo_label_tr": f"{cand['nfi_tag_label_tr']} · {cand['nfi_explain_tr']}",
+                "combo_label_tr": f"{cand['nfi_tag_label_tr']} · {cand['nfi_explain_tr']}"
+                + (f" · {cand['confluence_note_tr']}" if cand.get("confluence_note_tr") else ""),
             }
         )
 

@@ -98,7 +98,8 @@ async def candidates_for_chart(symbol: str, timeframe: str, range_key: str = "1A
     cost = cost_frac_for(spec.asset_class)
     med = float(np.median([float(b["close"]) for b in bars]))
     a = compute_nfi_from_candles(
-        bars, timeframe=eff_tf, roundtrip_cost_px=med * cost, htf_bars=htf or None, retired_override=frozenset()
+        bars, timeframe=eff_tf, roundtrip_cost_px=med * cost, htf_bars=htf or None, retired_override=frozenset(),
+        confluence=False,  # the ledger always measures against the all-guards rule
     )
     st_dir = st_close = None
     h4 = htf.get("4h") or []
@@ -207,13 +208,32 @@ async def record_cycle(symbols: tuple[str, ...] = SHADOW_SYMBOLS, timeframes: tu
     return total
 
 
+async def refresh_confluence_switch() -> str:
+    """Turn the NFI confluence rule on while its pre-registered forward verdict is PROMOTE, off otherwise."""
+    from app.quant import nfi_confluence as nc
+
+    try:
+        rep = await asyncio.to_thread(report_sync)
+        v = str((rep.get("nfi_confluence_challenger") or {}).get("verdict") or "MEASURING")
+    except Exception as exc:
+        logger.warning("Confluence verdict unavailable (%s); keeping all-guards NFI", exc)
+        v = "UNKNOWN"
+    was = nc.is_active()
+    nc.set_active(v == "PROMOTE")
+    if was != nc.is_active():
+        logger.warning("NFI confluence rule %s (forward verdict %s)", "ON" if nc.is_active() else "OFF", v)
+    return v
+
+
 async def background_meta_shadow_loop() -> None:
+    await refresh_confluence_switch()
     await asyncio.sleep(120.0)  # let warm-up finish
     while True:
         try:
             n = await record_cycle()
             if n:
                 logger.info("Meta shadow: %d new candidates recorded", n)
+            await refresh_confluence_switch()
         except asyncio.CancelledError:
             break
         except Exception:

@@ -172,8 +172,9 @@ export function useCandleStyle(): [CandleStyle, (s: CandleStyle) => void] {
 
 type EngScope = "PRO" | "PERSONAL";
 const ENG_KEYS: Record<EngScope, string> = { PRO: "qe:engines:v1", PERSONAL: "qe:personal:engines:v1" };
-// The blended system ("HARMAN") leads in Personal; single engines are opt-in everywhere
-const ENG_DEFAULT_ON: Record<EngScope, boolean> = { PRO: false, PERSONAL: false };
+// Owner's choice (2026-12-08): every validated single engine is drawn by default next to HARMAN, for more
+// BUY / SELL on the charts. Charts only: the autonomous trader still trades HARMAN's weighted vote.
+const ENG_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true };
 export const BLEND_ID = "HARMAN";
 const BLEND_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true }; // HARMAN on everywhere by default
 const engListeners = new Set<() => void>();

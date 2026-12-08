@@ -54,7 +54,7 @@ export function SignalHoverCard({ signal, decimals }: { signal: ImmutableSignalR
         Giriş {fx(signal.entry_price)} · SL {fx(signal.sl_price)} · TP1 {fx(signal.tp1_price)} · TP2 {fx(signal.tp2_price)}
       </div>
       {signal.badge_tr && <div className="mt-1 text-[10px] text-[#38BDF8]">{signal.badge_tr}</div>}
-      {!signal.id.startsWith("st-") && (
+      {!/^(st|blend|eng)-/.test(signal.id) && (
         <div className="mt-1.5 text-[10.5px] text-amber-300">
           ⚠️ NFI sinyali: 4 saatlik trendle aynı yönde olduğu için gösteriliyor; testlerde komisyon sonrası zayıf kaldı.
         </div>
