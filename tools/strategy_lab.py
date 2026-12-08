@@ -20,6 +20,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -66,7 +67,9 @@ def fetch_binance(symbol: str, tf: str, cache: Path, start_ms: int = START_MS, e
         for attempt in range(4):
             try:
                 r = httpx.get(
-                    "https://data-api.binance.vision/api/v3/klines",
+                    # QE_KLINES_URL: the app's read-only relay (/api/evolution/klines) when this machine cannot
+                    # reach the exchange; same parameters and JSON shape as Binance.
+                    os.environ.get("QE_KLINES_URL", "https://data-api.binance.vision/api/v3/klines"),
                     params={"symbol": symbol, "interval": tf, "startTime": start, "endTime": end_ms - 1, "limit": 1000},
                     timeout=60,
                 )

@@ -57,6 +57,34 @@ def _nfi_challenger() -> dict[str, Any]:
         return {}
 
 
+# Read-only Binance public-kline relay for the offline research tools (tools/strategy_lab.py `QE_KLINES_URL`):
+# the research machine cannot reach the exchanges, the server can. Public market data only, fixed pairs and
+# intervals, one page (<= 1000 bars) per call, same JSON shape as Binance /api/v3/klines.
+RESEARCH_KLINE_SYMBOLS = frozenset({"BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT"})
+RESEARCH_KLINE_INTERVALS = frozenset({"1h", "2h", "4h", "1d"})
+
+
+@router.get("/klines")
+async def research_klines(symbol: str, interval: str, startTime: int, endTime: int, limit: int = 1000) -> Any:  # noqa: N803
+    import httpx
+    from fastapi import HTTPException
+
+    sym = symbol.upper()
+    if sym not in RESEARCH_KLINE_SYMBOLS or interval not in RESEARCH_KLINE_INTERVALS:
+        raise HTTPException(status_code=400, detail="symbol / interval not allowed")
+    params = {"symbol": sym, "interval": interval, "startTime": int(startTime), "endTime": int(endTime),
+              "limit": max(1, min(1000, int(limit)))}
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for base in ("https://data-api.binance.vision", "https://api.binance.com"):
+            try:
+                r = await client.get(f"{base}/api/v3/klines", params=params)
+                if r.status_code == 200:
+                    return r.json()
+            except Exception:
+                continue
+    raise HTTPException(status_code=502, detail="exchange unreachable")
+
+
 @router.get("/report")
 async def evolution_report() -> dict[str, Any]:
     from app.ai import fable_decider as fd
