@@ -18,7 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.backtest.blind_engine import BlindBacktestConfig, run_blind_backtest_pair
-from app.brain.meta_learner import brain_service
 from app.brain.triple_barrier import (
     compute_concurrency_uniqueness,
     compute_exponential_time_decay,
@@ -263,9 +262,6 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
 
     monkeypatch.setattr(be_mod, "load_historical_candles_for_backtest", _mock_loader)
     with TestClient(app) as client:
-        # Read the version after app startup: the lifespan reloads it from the brain DB, so a value read
-        # before the client started could already be stale (order-dependent failure in the full suite).
-        ver_before = int(brain_service.brain_version)
         resp = client.post(
             "/api/backtest/retrain-quant-v9?wait=true",
             json={"scope_preset": "CUSTOM", "symbols": ["BTC/USDT", "ETH/USDT"], "timeframe": "15m", "lookback_days": 14},
@@ -275,7 +271,10 @@ def test_qlib20_scale_free_triple_barrier_and_purged_embargo_lifts_oos_expectanc
         assert payload["quant_v9_meta_report"]["feature_count"] == 20
         assert payload["quant_v9_meta_report"]["embargo_bars"] == 10
         assert Path(settings.brain_db_path).exists()
-        assert int(brain_service.brain_version) >= ver_before + 1
+        # The retrain's own before/after versions: the global brain_service can be reloaded by other background
+        # work between the request and this line (order-dependent failure in the full suite).
+        s1 = payload["two_stage_evolution"]["stage1_discovery"]
+        assert int(s1["brain_version_after"]) >= int(s1["brain_version_before"]) + 1
 
 
 def test_quarter_kelly_and_ev_gate_blocks_negative_ev_and_scales_positive_edge() -> None:

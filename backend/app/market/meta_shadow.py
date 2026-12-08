@@ -226,8 +226,9 @@ async def refresh_confluence_switch() -> str:
 
 
 async def background_meta_shadow_loop() -> None:
+    await asyncio.sleep(30.0)  # stay off the volume during boot; NFI runs the all-guards rule until the first read
     await refresh_confluence_switch()
-    await asyncio.sleep(120.0)  # let warm-up finish
+    await asyncio.sleep(90.0)  # let warm-up finish
     while True:
         try:
             n = await record_cycle()

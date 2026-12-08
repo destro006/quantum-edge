@@ -163,8 +163,9 @@ async def record_cycle() -> int:
 
 
 async def background_harman_shadow_loop() -> None:
+    await asyncio.sleep(30)  # stay off the volume during boot; the switch is OFF until the first read anyway
     await refresh_switch()
-    await asyncio.sleep(300)
+    await asyncio.sleep(270)
     while True:
         try:
             n = await record_cycle()

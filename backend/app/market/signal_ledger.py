@@ -25,7 +25,7 @@ from typing import Any, Literal, Optional
 
 import aiosqlite
 import numpy as np
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 
 from app.backtest.blind_engine import (
     _causal_adx,
@@ -639,6 +639,35 @@ async def get_tradingagents_report() -> dict[str, Any]:
     from app.ai import tradingagents_shadow as ta
 
     return await asyncio.to_thread(ta.report_sync)
+
+
+@router.get("/claude-review/pending")
+async def get_claude_review_pending() -> dict[str, Any]:
+    """Fresh HARMAN candidates waiting for the owner's Claude review (candles up to their entry only)."""
+    from app.ai import claude_reviewer as cr
+
+    return {"candidates": await cr.pending()}
+
+
+@router.post("/claude-review")
+async def post_claude_review(body: dict[str, Any], x_review_token: Optional[str] = Header(None)) -> dict[str, Any]:
+    """Record one review verdict (AGREE / DISAGREE + reason). Needs the CLAUDE_REVIEW_TOKEN secret; never trades."""
+    from app.ai import claude_reviewer as cr
+
+    ok = cr.token_ok(x_review_token)
+    if ok is None:
+        raise HTTPException(status_code=503, detail="reviews disabled: CLAUDE_REVIEW_TOKEN is not set")
+    if not ok:
+        raise HTTPException(status_code=401, detail="bad review token")
+    return await cr.submit(body)
+
+
+@router.get("/claude-review")
+async def get_claude_review_report() -> dict[str, Any]:
+    """The owner's Claude reviews of HARMAN candidates with their real results, measured forward."""
+    from app.ai import claude_reviewer as cr
+
+    return await asyncio.to_thread(cr.report_sync)
 
 
 @router.get("/harman-shadow")

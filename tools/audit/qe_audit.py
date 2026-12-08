@@ -176,7 +176,7 @@ async def build_schema(tmpdir: str):
 
 
 sql_issues = []
-with tempfile.TemporaryDirectory() as td:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     try:
         asyncio.run(build_schema(td))
     except Exception as e:
