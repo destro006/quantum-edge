@@ -71,7 +71,16 @@ function usd(v: number): string {
   return `${sign}$${Math.abs(v).toFixed(2)}`;
 }
 
+/**
+ * Result in R after costs: net P/L (partial TP1 exits and fees included) over the dollars risked at entry, so the
+ * R and the $ figure of a trade always agree. Old trades without a recorded risk fall back to the price move.
+ */
 function tradeR(t: TestWorkspaceTrade): number | null {
+  const riskUsd = Number(t.initial_risk_usd ?? (t.entry_context as Record<string, unknown> | undefined)?.initial_risk_usd);
+  if (Number.isFinite(riskUsd) && riskUsd > 0) {
+    const pnl = t.status === "CLOSED" ? Number(t.realized_pnl ?? 0) : Number(t.realized_pnl ?? 0) + Number(t.unrealized_pnl ?? 0);
+    return pnl / riskUsd;
+  }
   const sl0 = t.initial_stop_loss ?? t.stop_loss;
   const exit = t.exit_price ?? t.current_price;
   const risk = Math.abs(t.entry_price - sl0);
