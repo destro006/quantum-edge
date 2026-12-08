@@ -13,7 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
@@ -196,6 +196,8 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
     tf_sec = E.TF_SEC[engine["timeframe"]]
     reasons = REASON_TR.get(engine["family"], ("", ""))
     out: list[dict[str, Any]] = []
+    from app.quant.harman_fixes import bar_features
+
     for tr in E.simulate(x, sig, sl_atr, ex, cost, E.MAX_HOLD[engine["timeframe"]]):
         d = tr["dir"]
         entry, risk = tr["entry"], tr["risk"]
@@ -213,6 +215,7 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
             "outcome": "OPEN" if not tr["resolved"] else ("WIN" if tr["net_r"] > 0 else "LOSS"),
             "net_r": round(float(tr["net_r"]), 3) if tr["resolved"] else None,
             "reason_tr": reasons[0] if d == 1 else reasons[1],
+            "feat": bar_features(x, int(tr["i"]), d),  # market condition at the signal (HARMAN-FIX challenger)
         })
     return out
 
@@ -298,13 +301,18 @@ def blend_select(
     return taken
 
 
-def blend_from_packs(packs: Sequence[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan)."""
+def blend_from_packs(
+    packs: Sequence[dict[str, Any]], cfg: dict[str, Any], drop: Optional[Callable[[str, dict[str, Any]], bool]] = None,
+) -> list[dict[str, Any]]:
+    """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan).
+    `drop(engine_id, signal)`: candidates it returns True for take no part (the HARMAN-FIX challenger)."""
     cands = []
     for p in packs:
         if not p.get("supported"):
             continue
         for sg in p.get("signals") or []:
+            if drop is not None and drop(p["engine"], sg):
+                continue
             cands.append({"eng": p["engine"], "dir": 1 if sg["direction"] == "BUY" else -1, "known": int(sg["entry_ts"]),
                           "done": sg.get("exit_ts"), "signal": sg})
     out = []

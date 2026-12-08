@@ -6,6 +6,7 @@ import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { MetaShadowPanel } from "@/components/test/MetaShadowPanel";
 import { FablePanel } from "@/components/test/FablePanel";
 import { TradingAgentsPanel } from "@/components/test/TradingAgentsPanel";
+import { HarmanShadowPanel } from "@/components/test/HarmanShadowPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
   testWorkspaceApi,
@@ -391,6 +392,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
 
       {/* HARMAN's final decision: Claude Fable (or HARMAN alone) */}
       {harmanOn && <FablePanel mode={cfg.fable_mode} busy={busy} onMode={(m) => void patch({ fable_mode: m })} />}
+      {harmanOn && <HarmanShadowPanel />}
       {harmanOn && <TradingAgentsPanel />}
 
       {/* Evidence, champion vs challengers, risk gate and kill switch */}

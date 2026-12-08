@@ -641,6 +641,14 @@ async def get_tradingagents_report() -> dict[str, Any]:
     return await asyncio.to_thread(ta.report_sync)
 
 
+@router.get("/harman-shadow")
+async def get_harman_shadow_report() -> dict[str, Any]:
+    """HARMAN vs HARMAN-FIX, measured forward from 2026-12-09: each variant's signals and real results."""
+    from app.market import harman_shadow as hs
+
+    return await asyncio.to_thread(hs.report_sync)
+
+
 @router.post("/fable/ping")
 async def ping_fable() -> dict[str, Any]:
     """Connection test: one real Fable request with a tiny test context (a few cents). Not a trade."""
@@ -688,10 +696,63 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
         bs = se.blend_from_packs(packs, blend_cfg)
         blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
                  "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}
+    blend_challenger: dict[str, Any] = {"enabled": False}
+    if blend.get("enabled") and market == "CRYPTO":
+        blend_challenger = await _harman_fix_challenger(spec.symbol, packs, blend_cfg)
     if not blend_cfg and market == "GOLD":
         blend = {"enabled": False, "note_tr": "Altın için harman sistemi testi geçemedi; motorlar tek tek kullanılabilir."}
     visible = {e["id"] for e in se.engines(market=market)}
-    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible], "blend": blend}
+    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible],
+            "blend": blend, "blend_challenger": blend_challenger}
+
+
+_CTX4H_CACHE: dict[str, tuple[float, Any]] = {}
+
+
+async def _context_4h(symbol: str) -> Any:
+    """Supertrend / EMA200 context of a pair's closed 4h bars (cached 10 min; None when unavailable)."""
+    import time as _time
+
+    from app.quant import harman_fixes as hf
+    from app.quant import signal_engines as se
+
+    now = _time.time()
+    hit = _CTX4H_CACHE.get(symbol)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    try:
+        hist = await load_deep_chart_history(symbol, timeframe="4h", range_key="6A", include_warmup_bars=260)
+        raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
+        ctx = hf.context_4h(se.prepare_bars(raw, "4h", now))
+    except Exception as exc:
+        logger.info("4h context unavailable for %s: %s", symbol, exc)
+        ctx = None
+    _CTX4H_CACHE[symbol] = (now, ctx)
+    return ctx
+
+
+async def _harman_fix_challenger(symbol: str, packs: list[dict[str, Any]], blend_cfg: dict[str, Any]) -> dict[str, Any]:
+    """HARMAN-FIX: the same weighted vote without the candidates the engine-failure fixes remove
+    (app/quant/harman_fixes.py). Measured forward against HARMAN by app/market/harman_shadow.py."""
+    from app.quant import harman_fixes as hf
+    from app.quant import signal_engines as se
+
+    pair_ctx, btc_ctx = await asyncio.gather(_context_4h(symbol), _context_4h("BTC/USDT"))
+    for p in packs:
+        for sg in p.get("signals") or []:
+            hf.add_context(sg, pair_ctx, btc_ctx)
+    dropped: dict[str, int] = {}
+
+    def drop(eng_id: str, sg: dict[str, Any]) -> bool:
+        why = hf.dropped_by(eng_id, sg.get("feat"))
+        if why:
+            dropped[why] = dropped.get(why, 0) + 1
+        return why is not None
+
+    bs = se.blend_from_packs(packs, blend_cfg, drop=drop)
+    return {"enabled": True, "design": "HARMAN-FIX", "fixes": hf.ENGINE_FIXES, "fix_labels_tr": hf.FIX_TR,
+            "context_ready": pair_ctx is not None and btc_ctx is not None, "dropped_candidates": dropped,
+            "signals": bs, "stats": se.stats(bs)}
 
 
 async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:

@@ -1579,7 +1579,11 @@ class TestSimulationWorkspaceService:
                 logger.warning("HARMAN signals failed for %s: %s", sym, exc)
                 self._harman_checked_hour.pop(sym, None)
                 continue
-            sigs = (pack.get("blend") or {}).get("signals") or []
+            # HARMAN-FIX replaces HARMAN only while its forward shadow verdict is PROMOTE (app/market/harman_shadow.py)
+            from app.market import harman_shadow
+
+            use_key = "blend_challenger" if harman_shadow.is_active() and (pack.get("blend_challenger") or {}).get("enabled") else "blend"
+            sigs = (pack.get(use_key) or {}).get("signals") or []
             if not sigs:
                 continue
             sig = sigs[-1]
