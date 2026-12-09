@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { MetaShadowPanel } from "@/components/test/MetaShadowPanel";
 import { FablePanel } from "@/components/test/FablePanel";
+import { TradingAgentsPanel } from "@/components/test/TradingAgentsPanel";
+import { HarmanShadowPanel } from "@/components/test/HarmanShadowPanel";
+import { ClaudeReviewPanel } from "@/components/test/ClaudeReviewPanel";
+import { AgentDeskPanel } from "@/components/test/AgentDeskPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
   testWorkspaceApi,
@@ -69,7 +73,16 @@ function usd(v: number): string {
   return `${sign}$${Math.abs(v).toFixed(2)}`;
 }
 
+/**
+ * Result in R after costs: net P/L (partial TP1 exits and fees included) over the dollars risked at entry, so the
+ * R and the $ figure of a trade always agree. Old trades without a recorded risk fall back to the price move.
+ */
 function tradeR(t: TestWorkspaceTrade): number | null {
+  const riskUsd = Number(t.initial_risk_usd ?? (t.entry_context as Record<string, unknown> | undefined)?.initial_risk_usd);
+  if (Number.isFinite(riskUsd) && riskUsd > 0) {
+    const pnl = t.status === "CLOSED" ? Number(t.realized_pnl ?? 0) : Number(t.realized_pnl ?? 0) + Number(t.unrealized_pnl ?? 0);
+    return pnl / riskUsd;
+  }
   const sl0 = t.initial_stop_loss ?? t.stop_loss;
   const exit = t.exit_price ?? t.current_price;
   const risk = Math.abs(t.entry_price - sl0);
@@ -388,8 +401,14 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
       </section>
 
+      {/* In-app agent desk: always on, in the background, no API key */}
+      <AgentDeskPanel />
+
       {/* HARMAN's final decision: Claude Fable (or HARMAN alone) */}
       {harmanOn && <FablePanel mode={cfg.fable_mode} busy={busy} onMode={(m) => void patch({ fable_mode: m })} />}
+      {harmanOn && <HarmanShadowPanel />}
+      {harmanOn && <ClaudeReviewPanel />}
+      {harmanOn && <TradingAgentsPanel />}
 
       {/* Evidence, champion vs challengers, risk gate and kill switch */}
       <EvolutionCenter busy={busy} onPatch={(p) => void patch(p as Partial<TestWorkspaceConfig>)} />

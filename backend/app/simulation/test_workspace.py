@@ -33,7 +33,7 @@ from app.market.lots import (
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
 from app.quant.engine_lab import EXITS as _ENGINE_EXITS
-from app.ai import fable_decider
+from app.ai import agent_desk, fable_decider, tradingagents_shadow
 from app.simulation import risk_gate
 
 HARMAN_ID = "HARMAN"
@@ -1562,7 +1562,12 @@ class TestSimulationWorkspaceService:
             market = se.market_for(sym)
             # crypto HARMAN on crypto pairs; gold has its own HARMAN when its research passed (tools/gold_search.py)
             allowed = (market == "CRYPTO" and spec.asset_class == "CRYPTO") or market == "GOLD"
-            if not allowed or not se.blend_config(market) or sym in open_symbols:
+            # gold HARMAN may hold a second same-direction position (blend `max_open_per_pair`, tools/more_signals_study.py)
+            stack = int((se.blend_config(market) or {}).get("max_open_per_pair") or 1)
+            mine = [t for t in ai_open if str(t.get("symbol") or "") == sym]
+            if not allowed or not se.blend_config(market):
+                continue
+            if sym in open_symbols and (stack < 2 or not mine or len(mine) >= stack):
                 continue
             last = self._harman_checked_hour.get(sym, 0)
             if last >= slot and now_ts - last < HARMAN_RECHECK_SEC:
@@ -1579,7 +1584,11 @@ class TestSimulationWorkspaceService:
                 logger.warning("HARMAN signals failed for %s: %s", sym, exc)
                 self._harman_checked_hour.pop(sym, None)
                 continue
-            sigs = (pack.get("blend") or {}).get("signals") or []
+            # HARMAN-FIX replaces HARMAN only while its forward shadow verdict is PROMOTE (app/market/harman_shadow.py)
+            from app.market import harman_shadow
+
+            use_key = "blend_challenger" if harman_shadow.is_active() and (pack.get("blend_challenger") or {}).get("enabled") else "blend"
+            sigs = (pack.get(use_key) or {}).get("signals") or []
             if not sigs:
                 continue
             sig = sigs[-1]
@@ -1590,7 +1599,32 @@ class TestSimulationWorkspaceService:
             eng = se.get_engine(str(sig["engine"]), market)
             if eng is None:
                 continue
+            # TradingAgents shadow trainer: its opinion is recorded next to the real result; it never decides here
+            tradingagents_shadow.schedule({
+                "symbol": sym, "direction": str(sig["direction"]), "known": int(sig["entry_ts"]),
+                "trigger_engine": names.get(eng["id"], eng["id"]), "score": sig.get("score"),
+                "voters": ", ".join(str(v.get("engine")) for v in (sig.get("voters") or []) if isinstance(v, dict) and v.get("same_side")) or None,
+                "entry_price": sig.get("entry_price"), "stop_loss": sig.get("stop_loss"), "reason_tr": sig.get("reason_tr"),
+            })
             d = str(sig["direction"])
+            if mine and any(str(t.get("direction") or "") != d for t in mine):
+                self._harman_taken.add((sym, known))  # a second position only in the open one's direction
+                continue
+            # Agent desk (app/ai/agent_desk.py): its verdict is always recorded; it filters only after its forward
+            # verdict is PROMOTE. A failed or slow desk never blocks a trade.
+            desk_c = {"symbol": sym, "direction": d, "known": known, "trigger_engine": names.get(eng["id"], eng["id"])}
+            if agent_desk.is_active():
+                desk = await agent_desk.gate(desk_c)
+                if desk and desk.get("verdict") == "DISAGREE":
+                    self._harman_taken.add((sym, known))
+                    self._harman_done_slot[sym] = slot
+                    self._append_trader_log(
+                        sym, "SKIP", f"🧑‍💼 {sym} HARMAN {'AL' if d == 'BUY' else 'SAT'} ajan masası katılmadığı için açılmadı — "
+                        + str(desk.get("summary_tr") or "")[:220]
+                    )
+                    continue
+            else:
+                agent_desk.schedule(desk_c)
             risk = self._news_risk_for(sym, d, now_ts)
             if risk["block"]:
                 self._harman_taken.add((sym, known))

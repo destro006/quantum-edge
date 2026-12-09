@@ -415,8 +415,12 @@ def compute_nfi_freqcore_arrays(
     cooldown_bars: int = NFI_COOLDOWN_BARS,
     band_buffer_atr: Optional[float] = None,
     retired_override: Optional[frozenset[int]] = None,
+    confluence: Optional[bool] = None,
 ) -> dict[str, np.ndarray]:
     """
+    `confluence`: weighted-confluence rule (app/quant/nfi_confluence.py) — PUMP / DUMP / retired tags still block,
+    CHOP / FEE / COOLDOWN only lower a 100-point score and a candidate scoring >= 55 is emitted. `None` follows the
+    runtime switch (ON only while the forward shadow verdict is PROMOTE).
     Computes all `nfi_*` indicator, guard, condition and signal arrays on closed candles.
     `retired_override`: signal types to drop for this call only (default: `settings.nfi_retired_tags`); an empty
     set lets every candidate get its guard mask (used to study what the guards block).
@@ -632,8 +636,12 @@ def compute_nfi_freqcore_arrays(
     veto_mask = np.zeros(n, dtype=np.int16)
     score = np.zeros(n, dtype=np.float64)
     sl_dist = np.zeros(n, dtype=np.float64)
+    conf_score = np.zeros(n, dtype=np.float64)
     last_sig = -10_000
     retired = retired_tags() if retired_override is None else retired_override
+    from app.quant import nfi_confluence as _nc
+
+    use_conf = _nc.is_active() if confluence is None else bool(confluence)
     for t in range(1, n):
         fired: list[int] = []
         if cond_l1[t] and not cond_l1[t - 1]:
@@ -663,7 +671,10 @@ def compute_nfi_freqcore_arrays(
             mask |= VETO_COOLDOWN
         veto_mask[t] = mask
         if mask:
-            continue
+            cs = _nc.score(_nc.guards_from_mask(mask)) if use_conf else None
+            if cs is None or cs < _nc.TAKE_AT:
+                continue
+            conf_score[t] = float(cs)  # emitted by the confluence rule despite soft guards
 
         a = float(atr[t])
         c = float(closes[t])
@@ -736,6 +747,7 @@ def compute_nfi_freqcore_arrays(
         "nfi_signal_dir": sig_dir,
         "nfi_score": score,
         "nfi_sl_dist": sl_dist,
+        "nfi_conf_score": conf_score,
     }
 
 
@@ -791,6 +803,7 @@ def compute_nfi_from_candles(
     htf_bars: Optional[dict[str, Sequence[dict[str, Any]]]] = None,
     band_buffer_atr: Optional[float] = None,
     retired_override: Optional[frozenset[int]] = None,
+    confluence: Optional[bool] = None,
 ) -> dict[str, np.ndarray]:
     rows = [c for c in candles if not c.get("synthetic")]
     t = np.array([int(c.get("time", 0)) for c in rows], dtype=np.int64)
@@ -802,7 +815,7 @@ def compute_nfi_from_candles(
     cost = None if roundtrip_cost_px is None else np.full(len(rows), float(roundtrip_cost_px), dtype=np.float64)
     out = compute_nfi_freqcore_arrays(
         t, o, h, lo, cl, v, tf_sec=timeframe_seconds(timeframe), roundtrip_cost_px_arr=cost, htf_bars=htf_bars,
-        band_buffer_atr=band_buffer_atr, retired_override=retired_override,
+        band_buffer_atr=band_buffer_atr, retired_override=retired_override, confluence=confluence,
     )
     out["times"] = t
     out["opens"] = o
@@ -875,8 +888,9 @@ def evaluate_nfi_freqcore_at(
     a = max(float(arrs["nfi_atr14"][idx]), 1e-12)
     sl = float(arrs["nfi_sl_dist"][idx]) or NFI_SL_MIN_ATR * a
     rt = max(0.0, float(roundtrip_cost_px or 0.0))
-    if rt > 0.0 and 2.0 * a < 4.0 * rt:
-        return None
+    conf = float(arrs["nfi_conf_score"][idx]) if "nfi_conf_score" in arrs else 0.0
+    if rt > 0.0 and 2.0 * a < 4.0 * rt and conf <= 0.0:
+        return None  # (a confluence-admitted candidate already paid the FEE penalty in its score)
     tp1 = max(NFI_TP1_R * sl, 3.2 * rt)
     tp2 = max(NFI_TP2_R * sl, tp1 * 1.6)
     return {
@@ -896,7 +910,18 @@ def evaluate_nfi_freqcore_at(
         "trailing_atr_mult": NFI_TRAIL_ATR,
         "base_score": float(arrs["nfi_score"][idx]),
         "signal_engine_version": NFI_CORE_VERSION,
+        "confluence_score": conf if conf > 0.0 else None,
+        "confluence_note_tr": _confluence_note_tr(int(arrs["nfi_veto_mask"][idx]), conf) if conf > 0.0 else None,
     }
+
+
+def _confluence_note_tr(mask: int, conf: float) -> str:
+    from app.quant import nfi_confluence as _nc
+
+    names = {"CHOP": "ölü bant", "FEE": "komisyon", "COOLDOWN": "bekleme"}
+    pen = ", ".join(f"{names.get(g, g)} −{_nc.PENALTY.get(g, 0)}" for g in _nc.guards_from_mask(mask))
+    return f"Puanlı onay {conf:.0f}/100 ({pen}) — eski sert kural bunu elerdi"
+
 
 
 def nfi_minimal_roi_should_exit(profit_r: float, bars_held: int, rsi4_now: float, direction: int) -> bool:

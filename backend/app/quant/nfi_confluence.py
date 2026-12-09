@@ -50,6 +50,26 @@ def takes(guards: Iterable[str]) -> bool:
     return s is not None and s >= TAKE_AT
 
 
+# Runtime switch: ON while the forward verdict on the meta-shadow ledger is PROMOTE (set by the shadow loop, so a
+# later REJECT reverts NFI to the all-guards rule by itself). Off by default (tests, research, cold start).
+_ACTIVE = False
+
+_MASK_BITS = (("PUMP", 1), ("DUMP", 2), ("CHOP", 4), ("FEE", 8), ("COOLDOWN", 16))
+
+
+def set_active(on: bool) -> None:
+    global _ACTIVE
+    _ACTIVE = bool(on)
+
+
+def is_active() -> bool:
+    return _ACTIVE
+
+
+def guards_from_mask(mask: int) -> list[str]:
+    return [name for name, bit in _MASK_BITS if int(mask) & bit]
+
+
 def verdict(
     extra_n: int, extra_pf: float | None, challenger_pf: float | None, current_pf: float | None, days: float = MIN_DAYS
 ) -> str:

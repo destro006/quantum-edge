@@ -25,7 +25,7 @@ from typing import Any, Literal, Optional
 
 import aiosqlite
 import numpy as np
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 
 from app.backtest.blind_engine import (
     _causal_adx,
@@ -200,7 +200,8 @@ def evaluate_causal_non_repainting_signals(
     fee_rate = 0.0008 if spec.asset_class == "CRYPTO" else 0.00010
     rt_cost_px = max(spec.pip_size * 1.2, last_close * 0.0001) + last_close * fee_rate
     arrs = compute_nfi_from_candles(
-        closed_candles, timeframe=timeframe, roundtrip_cost_px=rt_cost_px, htf_bars=htf_bars
+        closed_candles, timeframe=timeframe, roundtrip_cost_px=rt_cost_px, htf_bars=htf_bars,
+        confluence=None if spec.asset_class == "CRYPTO" else False,  # confluence rule is crypto-only
     )
     times = arrs["times"]
     opens = arrs["opens"]
@@ -242,7 +243,8 @@ def evaluate_causal_non_repainting_signals(
                 "tp1_dist": tp1_dist,
                 "score": round(float(cand["base_score"]), 1),
                 "nfi_tag": str(cand["nfi_tag"]),
-                "combo_label_tr": f"{cand['nfi_tag_label_tr']} · {cand['nfi_explain_tr']}",
+                "combo_label_tr": f"{cand['nfi_tag_label_tr']} · {cand['nfi_explain_tr']}"
+                + (f" · {cand['confluence_note_tr']}" if cand.get("confluence_note_tr") else ""),
             }
         )
 
@@ -607,11 +609,15 @@ async def list_signal_engines(symbol: Optional[str] = Query(None)) -> dict[str, 
     own set (tools/gold_search.py): pass `symbol` to get the set for that pair."""
     from app.quant import signal_engines as se
 
-    market = se.market_for(get_instrument(symbol).symbol) if symbol else "CRYPTO"
+    from app.ai import agent_desk as ad
+
+    spec = get_instrument(symbol) if symbol else None
+    market = se.market_for(spec.symbol) if spec else "CRYPTO"
     reg = se.registry(market)
+    desk = [ad.desk_engine_meta(market)] if spec is None or _desk_supported(spec) else []
     return {
         "market": market,
-        "engines": [se.public_engine(e) for e in se.engines(market=market)],
+        "engines": [se.public_engine(e) for e in se.engines(market=market)] + desk,
         "rule_tr": reg.get("rule_tr"),
         "generated_at": reg.get("generated_at"),
     }
@@ -632,6 +638,84 @@ async def get_fable_report() -> dict[str, Any]:
             "last_status": dict(fd.LAST_STATUS), **rep}
 
 
+@router.get("/tradingagents")
+async def get_tradingagents_report() -> dict[str, Any]:
+    """TradingAgents shadow trainer: status, its verdict on each HARMAN candidate and the real outcome."""
+    from app.ai import tradingagents_shadow as ta
+
+    return await asyncio.to_thread(ta.report_sync)
+
+
+@router.get("/claude-review/pending")
+async def get_claude_review_pending() -> dict[str, Any]:
+    """Fresh HARMAN candidates waiting for the owner's Claude review (candles up to their entry only)."""
+    from app.ai import claude_reviewer as cr
+
+    return {"candidates": await cr.pending()}
+
+
+@router.post("/claude-review")
+async def post_claude_review(body: dict[str, Any], x_review_token: Optional[str] = Header(None)) -> dict[str, Any]:
+    """Record one review verdict (AGREE / DISAGREE + reason). Needs the CLAUDE_REVIEW_TOKEN secret; never trades."""
+    from app.ai import claude_reviewer as cr
+
+    ok = cr.token_ok(x_review_token)
+    if ok is None:
+        raise HTTPException(status_code=503, detail="reviews disabled: CLAUDE_REVIEW_TOKEN is not set")
+    if not ok:
+        raise HTTPException(status_code=401, detail="bad review token")
+    return await cr.submit(body)
+
+
+@router.get("/claude-review")
+async def get_claude_review_report() -> dict[str, Any]:
+    """The owner's Claude reviews of HARMAN candidates with their real results, measured forward."""
+    from app.ai import claude_reviewer as cr
+
+    return await asyncio.to_thread(cr.report_sync)
+
+
+_DESK_SEM = asyncio.Semaphore(2)
+
+
+@router.post("/agent-desk/run")
+async def run_agent_desk(body: dict[str, Any]) -> dict[str, Any]:
+    """'Ajan analizini başlat': the in-app agent team analyses one instrument now on live data (no API key,
+    no cost). Information only; never trades."""
+    from app.ai import agent_desk as ad
+
+    sym = str((body or {}).get("symbol") or "BTC/USDT").strip()
+    try:
+        spec = get_instrument(sym)
+    except Exception:
+        raise HTTPException(status_code=400, detail="unknown symbol")
+    if _DESK_SEM.locked():
+        raise HTTPException(status_code=429, detail="agent desk busy, try again in a few seconds")
+    async with _DESK_SEM:
+        try:
+            return await asyncio.wait_for(ad.analyze(spec.symbol), timeout=90.0)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=504, detail="agent desk timed out")
+
+
+@router.get("/agent-desk")
+async def get_agent_desk_report() -> dict[str, Any]:
+    """The agent desk's verdicts on HARMAN candidates with their real results (forward), its history check and
+    the latest analyses."""
+    from app.ai import agent_desk as ad
+
+    ad.start_history_check()
+    return await asyncio.to_thread(ad.report_sync)
+
+
+@router.get("/harman-shadow")
+async def get_harman_shadow_report() -> dict[str, Any]:
+    """HARMAN vs HARMAN-FIX, measured forward from 2026-12-09: each variant's signals and real results."""
+    from app.market import harman_shadow as hs
+
+    return await asyncio.to_thread(hs.report_sync)
+
+
 @router.post("/fable/ping")
 async def ping_fable() -> dict[str, Any]:
     """Connection test: one real Fable request with a tiny test context (a few cents). Not a trade."""
@@ -649,7 +733,7 @@ async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Quer
 
 
 @router.get("/engines/all")
-async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, Any]:
+async def get_all_engine_signals(symbol: str = Query("BTC/USDT"), desk: bool = Query(False)) -> dict[str, Any]:
     """Every registry engine on `symbol` in one call, each signal marked with the other engines (Supertrend 4h
     included) that pointed the same way in the window before it (tools/confluence_study.py)."""
     from app.quant import signal_engines as se
@@ -676,13 +760,91 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
     if blend_cfg and market == "CRYPTO" and spec.asset_class != "CRYPTO":
         blend = {"enabled": False, "note_tr": "Harman sistemi yalnız kripto paritelerde test edildi."}
     elif blend_cfg:
-        bs = se.blend_from_packs(packs, blend_cfg)
+        from app.market import harman_shadow as hs
+
+        # Gold's session filter stays on unless its forward check turned it off (app/market/harman_shadow.py)
+        session_on = bool(blend_cfg.get("skip_hours_utc")) and hs.gold_filter_on()
+        bs = se.blend_from_packs(packs, blend_cfg, ignore_session=not session_on)
         blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
-                 "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}
+                 "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {}),
+                 "session_filter": {"on": session_on, "skip_hours_utc": blend_cfg.get("skip_hours_utc") or [],
+                                    "note_tr": blend_cfg.get("session_filter_tr")} if blend_cfg.get("skip_hours_utc") else None}
+    blend_challenger: dict[str, Any] = {"enabled": False}
+    if blend.get("enabled") and market == "CRYPTO":
+        blend_challenger = await _harman_fix_challenger(spec.symbol, packs, blend_cfg)
+    blend_unfiltered: dict[str, Any] = {"enabled": False}
+    if blend.get("enabled") and blend_cfg.get("skip_hours_utc"):
+        ub = se.blend_from_packs(packs, blend_cfg, ignore_session=True)
+        blend_unfiltered = {"enabled": True, "design": "HARMAN (seans filtresiz)", "signals": ub, "stats": se.stats(ub)}
     if not blend_cfg and market == "GOLD":
         blend = {"enabled": False, "note_tr": "Altın için harman sistemi testi geçemedi; motorlar tek tek kullanılabilir."}
     visible = {e["id"] for e in se.engines(market=market)}
-    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible], "blend": blend}
+    shown = [p for p in packs if p["engine"] in visible]
+    if desk is True and _desk_supported(spec):
+        # The agent desk under its own name (chart requests only: `desk=1`; the trader's and loops' calls skip it), after the blend: it never votes in HARMAN (app/ai/agent_desk.py)
+        from app.ai import agent_desk as ad
+
+        try:
+            shown.append(await ad.desk_engine_pack(spec.symbol, packs, market, se.cost_for(spec.symbol, spec.asset_class)))
+        except Exception as exc:
+            logger.info("Agent desk pack failed for %s: %s", spec.symbol, exc)
+    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": shown,
+            "blend": blend, "blend_challenger": blend_challenger, "blend_unfiltered": blend_unfiltered}
+
+
+def _desk_supported(spec: Any) -> bool:
+    from app.quant import signal_engines as se
+
+    return spec.asset_class == "CRYPTO" or spec.symbol in se.GOLD_SYMBOLS
+
+
+_CTX4H_CACHE: dict[str, tuple[float, Any]] = {}
+
+
+async def _context_4h(symbol: str) -> Any:
+    """Supertrend / EMA200 context of a pair's closed 4h bars (cached 10 min; None when unavailable)."""
+    import time as _time
+
+    from app.quant import harman_fixes as hf
+    from app.quant import signal_engines as se
+
+    now = _time.time()
+    hit = _CTX4H_CACHE.get(symbol)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    try:
+        hist = await load_deep_chart_history(symbol, timeframe="4h", range_key="6A", include_warmup_bars=260)
+        raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
+        ctx = hf.context_4h(se.prepare_bars(raw, "4h", now))
+    except Exception as exc:
+        logger.info("4h context unavailable for %s: %s", symbol, exc)
+        ctx = None
+    _CTX4H_CACHE[symbol] = (now, ctx)
+    return ctx
+
+
+async def _harman_fix_challenger(symbol: str, packs: list[dict[str, Any]], blend_cfg: dict[str, Any]) -> dict[str, Any]:
+    """HARMAN-FIX: the same weighted vote without the candidates the engine-failure fixes remove
+    (app/quant/harman_fixes.py). Measured forward against HARMAN by app/market/harman_shadow.py."""
+    from app.quant import harman_fixes as hf
+    from app.quant import signal_engines as se
+
+    pair_ctx, btc_ctx = await asyncio.gather(_context_4h(symbol), _context_4h("BTC/USDT"))
+    for p in packs:
+        for sg in p.get("signals") or []:
+            hf.add_context(sg, pair_ctx, btc_ctx)
+    dropped: dict[str, int] = {}
+
+    def drop(eng_id: str, sg: dict[str, Any]) -> bool:
+        why = hf.dropped_by(eng_id, sg.get("feat"))
+        if why:
+            dropped[why] = dropped.get(why, 0) + 1
+        return why is not None
+
+    bs = se.blend_from_packs(packs, blend_cfg, drop=drop)
+    return {"enabled": True, "design": "HARMAN-FIX", "fixes": hf.ENGINE_FIXES, "fix_labels_tr": hf.FIX_TR,
+            "context_ready": pair_ctx is not None and btc_ctx is not None, "dropped_candidates": dropped,
+            "signals": bs, "stats": se.stats(bs)}
 
 
 async def _engine_pack(symbol: str, engine: str) -> dict[str, Any]:

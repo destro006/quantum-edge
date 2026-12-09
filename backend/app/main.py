@@ -112,6 +112,11 @@ from app.simulation.service import background_sim_loop, sim_service
 from app.simulation.test_workspace import background_test_workspace_loop
 from app.research.router import router as evolution_router
 from app.ai.fable_decider import background_fable_outcome_loop
+from app.ai.tradingagents_shadow import background_tradingagents_outcome_loop
+from app.market.harman_shadow import background_harman_shadow_loop
+from app.ai.claude_reviewer import background_claude_review_outcome_loop
+from app.ai.agent_desk import background_agent_desk_loop
+from app.notifications.release_notice import background_release_notice
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
     ISTANBUL,
@@ -294,6 +299,16 @@ async def _deferred_startup_warmup() -> None:
         asyncio.create_task(_auto_bootcamp_after_ready())
 
 
+def _tradingagents_status() -> dict[str, Any]:
+    try:
+        from app.ai import tradingagents_shadow as ta
+
+        st = ta.status()
+        return {k: st[k] for k in ("installed", "key_present", "ready", "model", "daily_cap", "blocked_tr")}
+    except Exception as exc:
+        return {"ready": False, "error": str(exc)}
+
+
 async def _supervised_loop(name: str, loop_fn: Any) -> None:
     """Supervises a background async loop so unexpected exceptions auto-recover instead of dying."""
     while True:
@@ -350,6 +365,11 @@ async def lifespan(_app: FastAPI):
         # Shadow meta-label engine: scores and records every NFI candidate, never trades
         asyncio.create_task(_supervised_loop("meta_shadow_loop", background_meta_shadow_loop)),
         asyncio.create_task(_supervised_loop("fable_outcome_loop", background_fable_outcome_loop)),
+        asyncio.create_task(_supervised_loop("tradingagents_outcome_loop", background_tradingagents_outcome_loop)),
+        asyncio.create_task(_supervised_loop("harman_shadow_loop", background_harman_shadow_loop)),
+        asyncio.create_task(_supervised_loop("claude_review_outcome_loop", background_claude_review_outcome_loop)),
+        asyncio.create_task(_supervised_loop("agent_desk_loop", background_agent_desk_loop)),
+        asyncio.create_task(_supervised_loop("release_notice", background_release_notice)),
     ]
     try:
         yield
@@ -526,6 +546,7 @@ async def health() -> dict[str, Any]:
         "last_500_error": _LAST_500_ERROR,
         "brain_db_integrity": _BRAIN_DB_INTEGRITY,
         "brain_db_repair": _BRAIN_DB_REPAIR,
+        "tradingagents": _tradingagents_status(),
         "disk_rescue": get_last_rescue_report(),
     }
 
@@ -1955,6 +1976,14 @@ async def get_mobile_digest(
         from app.alerts.triggers import trigger_alert_service
 
         push_cards.extend(trigger_alert_service.recent_mobile_push_cards(ack_set, now_ts, max_cards=2))
+    except Exception:
+        pass
+    try:
+        from app.notifications.release_notice import push_card as _release_card
+
+        _rc = _release_card(now_ts, ack_set)
+        if _rc:
+            push_cards.insert(0, _rc)
     except Exception:
         pass
     latest_sig_payload: dict[str, Any] | None = None

@@ -13,7 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
@@ -196,6 +196,8 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
     tf_sec = E.TF_SEC[engine["timeframe"]]
     reasons = REASON_TR.get(engine["family"], ("", ""))
     out: list[dict[str, Any]] = []
+    from app.quant.harman_fixes import bar_features
+
     for tr in E.simulate(x, sig, sl_atr, ex, cost, E.MAX_HOLD[engine["timeframe"]]):
         d = tr["dir"]
         entry, risk = tr["entry"], tr["risk"]
@@ -213,6 +215,7 @@ def engine_signals(engine: dict[str, Any], bars: Sequence[dict[str, Any]], cost:
             "outcome": "OPEN" if not tr["resolved"] else ("WIN" if tr["net_r"] > 0 else "LOSS"),
             "net_r": round(float(tr["net_r"]), 3) if tr["resolved"] else None,
             "reason_tr": reasons[0] if d == 1 else reasons[1],
+            "feat": bar_features(x, int(tr["i"]), d),  # market condition at the signal (HARMAN-FIX challenger)
         })
     return out
 
@@ -267,13 +270,14 @@ def blend_config(market: str = "CRYPTO") -> Optional[dict[str, Any]]:
 
 def blend_select(
     cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float,
-    accept: Optional[Any] = None,
+    accept: Optional[Any] = None, max_open: int = 1,
 ) -> list[dict[str, Any]]:
     """Weighted-vote blend on ONE pair. `cands`: {eng, dir, known, done (None while open), ...} for every engine
     signal. A signal is taken when its engine's weight plus the latest same-side (+) / opposite-side (-) vote of
     every other engine within `window_h` hours before it reaches `threshold`, and only while the pair is flat.
     Causal: a vote counts from the close of its bar (`known`). Returns the taken candidates with `score` and
-    `voters` added (same function as the research)."""
+    `voters` added (same function as the research). `max_open` > 1 (gold, tools/more_signals_study.py STACK2):
+    a further same-direction signal may open while fewer than `max_open` positions are open."""
     rows = sorted(cands, key=lambda z: (z["known"], z["eng"]))
     w = int(window_h) * 3600
     taken: list[dict[str, Any]] = []
@@ -289,6 +293,14 @@ def blend_select(
             same = p["dir"] == c["dir"]
             score += float(weights.get(p["eng"], 0.0)) * (1 if same else -1)
             voters.append({"engine": p["eng"], "same_side": same})
+        if max_open > 1:
+            if score < threshold or (accept is not None and not accept(c)):
+                continue
+            open_ = [t for t in taken if (t["done"] if t.get("done") is not None else 1 << 62) > c["known"]]
+            if len(open_) >= max_open or any(t["dir"] != c["dir"] for t in open_):
+                continue
+            taken.append({**c, "score": round(score, 2), "voters": voters})
+            continue
         if score < threshold or c["known"] < busy:
             continue
         if accept is not None and not accept(c):  # e.g. a market-regime filter; a rejected signal leaves the pair flat
@@ -298,17 +310,34 @@ def blend_select(
     return taken
 
 
-def blend_from_packs(packs: Sequence[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan)."""
+def session_ok(cfg: dict[str, Any], known: int) -> bool:
+    """False when the blend's `skip_hours_utc` (gold: the Asian session, tools/gold_accuracy_study.py) holds the
+    hour a signal becomes known."""
+    skip = cfg.get("skip_hours_utc") or ()
+    return not skip or (int(known) // 3600) % 24 not in skip
+
+
+def blend_from_packs(
+    packs: Sequence[dict[str, Any]], cfg: dict[str, Any], drop: Optional[Callable[[str, dict[str, Any]], bool]] = None,
+    ignore_session: bool = False,
+) -> list[dict[str, Any]]:
+    """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan).
+    `drop(engine_id, signal)`: candidates it returns True for take no part (the HARMAN-FIX challenger).
+    The blend's session filter (`skip_hours_utc`) leaves the pair flat at those hours unless `ignore_session`;
+    other engines' votes are unchanged (same as the research)."""
     cands = []
     for p in packs:
         if not p.get("supported"):
             continue
         for sg in p.get("signals") or []:
+            if drop is not None and drop(p["engine"], sg):
+                continue
             cands.append({"eng": p["engine"], "dir": 1 if sg["direction"] == "BUY" else -1, "known": int(sg["entry_ts"]),
                           "done": sg.get("exit_ts"), "signal": sg})
     out = []
-    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"])):
+    accept = None if ignore_session or not cfg.get("skip_hours_utc") else (lambda c: session_ok(cfg, c["known"]))
+    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"]), accept=accept,
+                          max_open=int(cfg.get("max_open_per_pair") or 1)):
         out.append({**c["signal"], "engine": c["eng"], "score": c["score"], "voters": c["voters"]})
     return out
 

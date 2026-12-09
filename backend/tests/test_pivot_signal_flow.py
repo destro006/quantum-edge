@@ -104,3 +104,13 @@ def test_shadow_report_measures_the_challenger(tmp_path: Any) -> None:
     assert ch["challenger"]["count"] == 4  # the 2 current + CHOP + COOLDOWN; PUMP and FEE+CHOP stay out
     assert ch["extra_only"]["count"] == 2 and ch["extra_only"]["net_r"] == -0.5
     assert ch["current"]["count"] == 2 and ch["verdict"] == "MEASURING"
+
+
+def test_confluence_rule_never_applies_to_gold() -> None:
+    """Even while the rule is switched on, gold keeps every NFI guard (its soft guards protect)."""
+    import inspect
+
+    from app.quant import alpha_v9
+
+    src = inspect.getsource(alpha_v9.compute_causal_quant_v9_arrays)
+    assert 'confluence=None if str(asset_class).upper() == "CRYPTO" else False' in src

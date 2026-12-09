@@ -588,6 +588,8 @@ def compute_causal_quant_v9_arrays(
             tf_sec=int(tf_sec),
             roundtrip_cost_px_arr=roundtrip_cost_px_arr,
             htf_bars=htf_bars,
+            # the confluence rule is crypto-only: gold's soft guards protect on the shadow ledger (nfi_confluence)
+            confluence=None if str(asset_class).upper() == "CRYPTO" else False,
         )
         if include_nfi
         else {}
@@ -1261,7 +1263,14 @@ def _q9_cache_key(
         _tail("1h"),
         _tail("4h"),
         body.hexdigest(),
+        _nfi_confluence_on(),  # arrays differ when the confluence rule is switched on / off
     )
+
+
+def _nfi_confluence_on() -> bool:
+    from app.quant import nfi_confluence as nc
+
+    return nc.is_active()
 
 
 def evaluate_quant_v9_entry(
