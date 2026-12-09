@@ -261,7 +261,7 @@ def _stats(rows: list[tuple[Any, ...]], idx_r: int) -> dict[str, Any]:
 def report_sync(path: Optional[Path] = None, symbol: Optional[str] = None) -> dict[str, Any]:
     conn = _connect(path)
     try:
-        q = "SELECT symbol, timeframe, guards, meta_prob, meta_take, current_take, outcome, net_r, recorded_at, bar_ts FROM meta_shadow"
+        q = "SELECT symbol, timeframe, guards, meta_prob, meta_take, current_take, outcome, net_r, recorded_at, bar_ts, direction, tag FROM meta_shadow"
         args: tuple[Any, ...] = ()
         if symbol:
             q += " WHERE symbol = ?"
@@ -293,10 +293,19 @@ def report_sync(path: Optional[Path] = None, symbol: Optional[str] = None) -> di
     st_cur, st_ch, st_ex = _stats([r for r in fwd if r[5] == 1], 7), _stats(chall, 7), _stats(extra, 7)
     high = [r for r in chall if (nc.score(_g(r)) or 0) >= nc.HIGH_AT]
     days = max(0.0, (max((int(r[9]) for r in fwd), default=nc.REGISTERED_TS) - nc.REGISTERED_TS) / 86400.0)
+    # where the current system's forward signals win or lose (timeframe x direction, and by NFI tag)
+    cur_f = [r for r in fwd if r[5] == 1]
+    breakdown = {
+        "by_timeframe_direction": {f"{tf} {d}": _stats([r for r in cur_f if r[1] == tf and r[10] == d], 7)
+                                   for tf in sorted({r[1] for r in cur_f}) for d in ("BUY", "SELL")
+                                   if any(r[1] == tf and r[10] == d for r in cur_f)},
+        "by_tag": {t: _stats([r for r in cur_f if r[11] == t], 7) for t in sorted({str(r[11]) for r in cur_f})},
+    }
     challenger = {
         "rule_tr": "Pump/Dump/L1 mutlak; ölü bant −25, komisyon −30, bekleme −20; puan ≥ 55 alınır (yalnız kripto)",
         "evidence_tr": "Yalnız kural sabitlendikten (07.12.2026) sonra oluşan kripto adaylar sayılır; geriye dönük doldurulan geçmiş kanıt değildir.",
         "current": st_cur, "challenger": st_ch, "extra_only": st_ex, "high_conviction": _stats(high, 7),
+        "current_breakdown": breakdown,
         "min_extra": nc.MIN_EXTRA, "min_days": nc.MIN_DAYS, "days": round(days, 1),
         "verdict": nc.verdict(st_ex.get("count", 0), st_ex.get("pf"), st_ch.get("pf"), st_cur.get("pf"), days),
     }

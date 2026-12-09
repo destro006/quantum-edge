@@ -104,6 +104,7 @@ def test_shadow_report_measures_the_challenger(tmp_path: Any) -> None:
     assert ch["challenger"]["count"] == 4  # the 2 current + CHOP + COOLDOWN; PUMP and FEE+CHOP stay out
     assert ch["extra_only"]["count"] == 2 and ch["extra_only"]["net_r"] == -0.5
     assert ch["current"]["count"] == 2 and ch["verdict"] == "MEASURING"
+    assert ch["current_breakdown"]["by_timeframe_direction"]["1h SELL"]["count"] == 2
 
 
 def test_confluence_rule_never_applies_to_gold() -> None:
