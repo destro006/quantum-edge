@@ -289,7 +289,8 @@ def council_agent(packs: Sequence[dict[str, Any]], at_ts: float, weights: dict[s
     return _agent("council", math.tanh(total / 2.0), pts, votes=len(pts), net_weight=round(total, 2))
 
 
-def derivatives_agent(funding_raw: Optional[float], oi_delta_pct: Optional[float], price_chg_pct: Optional[float]) -> dict[str, Any]:
+def derivatives_agent(funding_raw: Optional[float], oi_delta_pct: Optional[float], price_chg_pct: Optional[float],
+                      source: str = "") -> dict[str, Any]:
     f = _fin(funding_raw)
     if f is None:
         return _agent("derivatives", 0.0, [(0, "Fonlama / açık pozisyon verisi yok (yalnızca kripto vadeli)")], data_ok=False)
@@ -321,11 +322,22 @@ def derivatives_agent(funding_raw: Optional[float], oi_delta_pct: Optional[float
             pts.append((-1, f"Açık pozisyon +%{oi:.1f} ve fiyat düşüyor: düşüşe yeni short giriyor"))
         elif oi < -1.0:
             pts.append((0, f"Açık pozisyon %{oi:.1f}: pozisyonlar kapanıyor, hareket zayıflayabilir"))
-    return _agent("derivatives", score, pts, funding_pct=round(fp, 4), oi_delta_pct=oi)
+    if source:
+        pts.append((0, f"Kaynak: {source} vadeli"))
+    return _agent("derivatives", score, pts, funding_pct=round(fp, 4), oi_delta_pct=oi, source=source or None)
 
 
 def _coin(symbol: str) -> str:
     return symbol.split("/")[0].upper()
+
+
+def event_currencies(symbol: str, is_crypto: bool) -> set[str]:
+    """Macro calendar currencies that move this instrument: crypto follows USD events only; FX / metals their
+    own legs (XAUUSD -> XAU, USD)."""
+    if is_crypto:
+        return {"USD"}
+    s = symbol.replace("/", "").upper()
+    return {s[:3], s[3:6]} if len(s) >= 6 else {"USD"}
 
 
 def news_agent(headlines: Sequence[dict[str, Any]], symbol: str, events: Sequence[dict[str, Any]], is_crypto: bool) -> dict[str, Any]:
@@ -345,10 +357,14 @@ def news_agent(headlines: Sequence[dict[str, Any]], symbol: str, events: Sequenc
         rel.append((float(s), title))
     pts: list[tuple[int, str]] = []
     veto = None
+    ccys = event_currencies(symbol, is_crypto)
     for ev in events:
         mu = _fin(ev.get("minutes_until"))
+        if str(ev.get("currency") or "").upper() not in ccys:
+            continue
         if str(ev.get("impact")).upper() == "HIGH" and mu is not None and -60 <= mu <= EVENT_VETO_MIN:
-            veto = f"{ev.get('currency', '')} {ev.get('title', '')} ({int(mu)} dk sonra)".strip()
+            when = f"{int(mu)} dk sonra" if mu >= 0 else f"{int(-mu)} dk önce"
+            veto = f"{ev.get('currency', '')} {ev.get('title', '')} ({when})".strip()
             pts.append((0, f"Yüksek etkili olay yakın: {veto}"))
             break
     if not rel:
@@ -466,7 +482,11 @@ def _events() -> list[dict[str, Any]]:
         return []
 
 
-def _derivs(symbol: str) -> tuple[Optional[float], Optional[float]]:
+_DERIV_CACHE: dict[str, tuple[float, Optional[float], Optional[float], str]] = {}
+BYBIT_REST = "https://api.bybit.com"
+
+
+def _derivs_feed(symbol: str) -> tuple[Optional[float], Optional[float]]:
     try:
         from app.market.feed import market_feed
 
@@ -476,6 +496,46 @@ def _derivs(symbol: str) -> tuple[Optional[float], Optional[float]]:
         return f, oi
     except Exception:
         return None, None
+
+
+def parse_bybit(tickers: dict[str, Any], oi_hist: dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
+    """Funding (decimal) from /v5/market/tickers and the 1h open-interest change (%) from /v5/market/open-interest
+    (newest first)."""
+    lst = ((tickers or {}).get("result") or {}).get("list") or []
+    funding = _fin(lst[0].get("fundingRate")) if lst else None
+    rows = ((oi_hist or {}).get("result") or {}).get("list") or []
+    oi = None
+    if len(rows) >= 2:
+        last, prev = _fin(rows[0].get("openInterest")), _fin(rows[1].get("openInterest"))
+        if last is not None and prev:
+            oi = round((last - prev) / prev * 100.0, 3)
+    return funding, oi
+
+
+async def _derivs(symbol: str) -> tuple[Optional[float], Optional[float], str]:
+    """Binance futures via the live feed; when that is unavailable (geo-blocked), Bybit's public API. Cached 10 min."""
+    f, oi = _derivs_feed(symbol)
+    if f is not None:
+        return f, oi, "Binance"
+    hit = _DERIV_CACHE.get(symbol)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1], hit[2], hit[3]
+    pair = symbol.replace("/", "").upper()
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r1, r2 = await asyncio.gather(
+                client.get(f"{BYBIT_REST}/v5/market/tickers", params={"category": "linear", "symbol": pair}),
+                client.get(f"{BYBIT_REST}/v5/market/open-interest",
+                           params={"category": "linear", "symbol": pair, "intervalTime": "1h", "limit": 2}),
+            )
+        f, oi = parse_bybit(r1.json() if r1.status_code == 200 else {}, r2.json() if r2.status_code == 200 else {})
+    except Exception as exc:
+        logger.info("Agent desk: Bybit derivatives unavailable for %s: %s", symbol, exc)
+        f, oi = None, None
+    _DERIV_CACHE[symbol] = (time.time(), f, oi, "Bybit")
+    return f, oi, "Bybit"
 
 
 def _engine_names() -> dict[str, str]:
@@ -512,13 +572,13 @@ async def analyze(symbol: str, direction: Optional[str] = None, trigger: str = "
     chg = None
     if _usable(x4, j4, need=2):
         chg = (float(x4["c"][j4]) / float(x4["c"][j4 - 1]) - 1.0) * 100.0  # type: ignore[index]
-    funding, oi = _derivs(sym) if is_crypto else (None, None)
+    funding, oi, deriv_src = await _derivs(sym) if is_crypto else (None, None, "")
     agents = [
         technical_agent(x4, j4, x1d, j1d),
         regime_agent(x4, j4, btc4, jb, is_btc=(sym == "BTC/USDT" or not is_crypto)),
         council_agent(pack.get("engines") or [], (int(known) - 1) if known else now, blend_cfg.get("weights") or {},
                       names=_engine_names()),
-        derivatives_agent(funding, oi, chg),
+        derivatives_agent(funding, oi, chg, source=deriv_src),
         news_agent(heads, sym, _events(), is_crypto),
     ]
     final = risk_manager(agents, x4, j4, direction)

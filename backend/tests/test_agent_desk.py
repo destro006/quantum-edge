@@ -198,3 +198,43 @@ def test_run_endpoint_rejects_unknown_symbol():
 def test_weights_sum_to_one():
     assert math.isclose(sum(ad.WEIGHTS.values()), 1.0)
     assert np.isfinite(ad.DECIDE_AT)
+
+
+def test_event_veto_only_counts_relevant_currencies():
+    nz = [{"impact": "HIGH", "minutes_until": 30, "currency": "NZD", "title": "Official Cash Rate"}]
+    us = [{"impact": "HIGH", "minutes_until": -20, "currency": "USD", "title": "CPI"}]
+    assert ad.news_agent([], "BTC/USDT", nz, True)["event_veto"] is None
+    v = ad.news_agent([], "BTC/USDT", us, True)["event_veto"]
+    assert v and "20 dk önce" in v
+    assert ad.event_currencies("XAUUSD", False) == {"XAU", "USD"}
+
+
+def test_bybit_derivatives_parsing():
+    t = {"result": {"list": [{"fundingRate": "0.0006"}]}}
+    oi = {"result": {"list": [{"openInterest": "102"}, {"openInterest": "100"}]}}
+    f, d = ad.parse_bybit(t, oi)
+    assert f == pytest.approx(0.0006) and d == pytest.approx(2.0)
+    assert ad.parse_bybit({}, {}) == (None, None)
+    a = ad.derivatives_agent(f, d, -1.0, source="Bybit")
+    assert a["score"] < 0 and a["source"] == "Bybit"
+
+
+def test_release_notice_card_once_per_release(tmp_path: Path):
+    from app.notifications import release_notice as rn
+
+    notes = tmp_path / "n.json"
+    notes.write_text('{"title_tr": "Deneme", "body_tr": "Gövde"}', encoding="utf-8")
+    c = rn.push_card(1000.0, set(), rid="abc", started_ts=900.0, path=notes)
+    assert c["event_uid"] == "release-abc" and "Deneme" in c["title"] and c["body"] == "Gövde"
+    assert rn.push_card(1000.0, {"release-abc"}, rid="abc", started_ts=900.0, path=notes) is None  # already shown
+    assert rn.push_card(900.0 + rn.RELEASE_CARD_TTL_S + 1, set(), rid="abc", started_ts=900.0, path=notes) is None
+    assert rn.push_card(1000.0, set(), rid="", started_ts=900.0, path=notes) is None  # no release id: local run
+
+
+def test_release_notice_ntfy_sent_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.notifications import release_notice as rn
+
+    marker = tmp_path / "m.txt"
+    monkeypatch.setattr(rn, "release_id", lambda: "r1")
+    marker.write_text("r1", encoding="utf-8")
+    assert asyncio.run(rn.announce_once(marker)) is False  # this release was already announced
