@@ -60,7 +60,8 @@ def _nfi_challenger() -> dict[str, Any]:
 # Read-only Binance public-kline relay for the offline research tools (tools/strategy_lab.py `QE_KLINES_URL`):
 # the research machine cannot reach the exchanges, the server can. Public market data only, fixed pairs and
 # intervals, one page (<= 1000 bars) per call, same JSON shape as Binance /api/v3/klines.
-RESEARCH_KLINE_SYMBOLS = frozenset({"BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT"})
+RESEARCH_KLINE_SYMBOLS = frozenset({"BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT",
+                                    "PAXGUSDT"})  # PAXG: the gold proxy every gold engine is researched on
 RESEARCH_KLINE_INTERVALS = frozenset({"1h", "2h", "4h", "1d"})
 
 
