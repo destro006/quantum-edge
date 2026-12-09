@@ -9,6 +9,11 @@ replay the chart shows), and compared on signals that appear after that moment o
 Rule, fixed before any result: once HARMAN has >= MIN_RESOLVED resolved signals since MEASURE_FROM,
 PROMOTE if HARMAN-FIX's PF >= HARMAN's PF and its net R >= HARMAN's net R; otherwise REJECT. While PROMOTE the
 autonomous test trader takes HARMAN-FIX's signals; a later REJECT (or an unreadable ledger) switches it back.
+
+Gold (2026-12-09): the gold HARMAN skips signals known in the Asian session (tools/gold_accuracy_study.py passed
+its pre-set rule). XAUUSD's filtered (GOLD_HARMAN) and unfiltered (GOLD_ALL) blends are recorded the same way.
+Rule, fixed now: once GOLD_HARMAN has >= GOLD_MIN_RESOLVED resolved signals, KEEP the filter if its PF >= the
+unfiltered PF; otherwise REVERT (the filter turns off). An unreadable ledger keeps the filter on.
 """
 
 from __future__ import annotations
@@ -26,9 +31,13 @@ MEASURE_FROM = 1796774400  # 2026-12-09 00:00 UTC: only signals known after this
 MIN_RESOLVED = 60
 CORE_PAIRS = ("BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "BNB/USDT", "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT")
 VARIANTS = {"HARMAN": "blend", "HARMAN_FIX": "blend_challenger"}
+GOLD_SYMBOL = "XAUUSD"
+GOLD_VARIANTS = {"GOLD_HARMAN": "blend", "GOLD_ALL": "blend_unfiltered"}
+GOLD_MIN_RESOLVED = 30
 LOOP_SEC = 3600
 
 _ACTIVE = False
+_GOLD_FILTER = True
 
 DDL = """
 CREATE TABLE IF NOT EXISTS harman_shadow (
@@ -53,6 +62,24 @@ def is_active() -> bool:
 def set_active(on: bool) -> None:
     global _ACTIVE
     _ACTIVE = bool(on)
+
+
+def gold_filter_on() -> bool:
+    """True unless the gold session filter's forward check said REVERT."""
+    return _GOLD_FILTER
+
+
+def set_gold_filter(on: bool) -> None:
+    global _GOLD_FILTER
+    _GOLD_FILTER = bool(on)
+
+
+def gold_verdict_rule(filtered: dict[str, Any], unfiltered: dict[str, Any]) -> str:
+    if filtered["count"] < GOLD_MIN_RESOLVED:
+        return "MEASURING"
+    pf_f = filtered["pf"] if filtered["pf"] is not None else float("inf")
+    pf_u = unfiltered["pf"] if unfiltered["pf"] is not None else float("inf")
+    return "KEEP" if pf_f >= pf_u else "REVERT"
 
 
 def _db_path() -> Path:
@@ -119,15 +146,20 @@ def report_sync(path: Optional[Path] = None) -> dict[str, Any]:
     finally:
         conn.close()
     done = {v: [float(r["net_r"]) for r in rows if r["variant"] == v and r["outcome"] in ("WIN", "LOSS") and r["net_r"] is not None]
-            for v in VARIANTS}
+            for v in (*VARIANTS, *GOLD_VARIANTS)}
     champ, chall = _stats(done["HARMAN"]), _stats(done["HARMAN_FIX"])
+    g_f, g_u = _stats(done["GOLD_HARMAN"]), _stats(done["GOLD_ALL"])
+    gold = {"rule_tr": (f"XAUUSD: seans filtreli HARMAN'ın {GOLD_MIN_RESOLVED} sonuçlanmış sinyalinden sonra kâr faktörü "
+                        "filtresiz sürümden düşük değilse filtre KALIR; düşükse filtre kapanır (GERİ AL)."),
+            "filtered": g_f, "unfiltered": g_u, "verdict": gold_verdict_rule(g_f, g_u), "filter_on": gold_filter_on()}
     return {
         "measure_from": datetime.fromtimestamp(MEASURE_FROM, tz=timezone.utc).isoformat(),
         "rule_tr": (f"HARMAN'ın {MIN_RESOLVED} sonuçlanmış sinyalinden sonra: HARMAN-FIX'in kâr faktörü ve net R'si "
                     "HARMAN'dan düşük değilse TERFİ (test işlemcisi HARMAN-FIX sinyallerini alır); değilse RED."),
         "harman": champ, "harman_fix": chall, "verdict": verdict_rule(champ, chall), "active": is_active(),
         "open": {v: sum(1 for r in rows if r["variant"] == v and r["outcome"] == "OPEN") for v in VARIANTS},
-        "recent": rows[:30],
+        "recent": [r for r in rows if r["variant"] in VARIANTS][:30],
+        "gold": gold,
     }
 
 
@@ -141,6 +173,14 @@ async def refresh_switch() -> str:
     set_active(v == "PROMOTE")
     if was != is_active():
         logger.warning("HARMAN-FIX %s (forward verdict %s)", "ON" if is_active() else "OFF", v)
+    try:
+        gv = str(((await asyncio.to_thread(report_sync)).get("gold") or {}).get("verdict") or "MEASURING")
+    except Exception:
+        gv = "UNKNOWN"
+    g_was = gold_filter_on()
+    set_gold_filter(gv != "REVERT")
+    if g_was != gold_filter_on():
+        logger.warning("Gold session filter %s (forward verdict %s)", "ON" if gold_filter_on() else "OFF", gv)
     return v
 
 
@@ -159,6 +199,14 @@ async def record_cycle() -> int:
             if blend.get("enabled"):
                 total += await asyncio.to_thread(store_sync, variant, sym, blend.get("signals") or [])
         await asyncio.sleep(0)
+    try:
+        pack = await get_all_engine_signals(symbol=GOLD_SYMBOL)
+        for variant, key in GOLD_VARIANTS.items():
+            blend = pack.get(key) or {}
+            if blend.get("enabled"):
+                total += await asyncio.to_thread(store_sync, variant, GOLD_SYMBOL, blend.get("signals") or [])
+    except Exception as exc:
+        logger.info("HARMAN shadow skipped %s: %s", GOLD_SYMBOL, exc)
     return total
 
 

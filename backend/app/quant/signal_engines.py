@@ -301,11 +301,21 @@ def blend_select(
     return taken
 
 
+def session_ok(cfg: dict[str, Any], known: int) -> bool:
+    """False when the blend's `skip_hours_utc` (gold: the Asian session, tools/gold_accuracy_study.py) holds the
+    hour a signal becomes known."""
+    skip = cfg.get("skip_hours_utc") or ()
+    return not skip or (int(known) // 3600) % 24 not in skip
+
+
 def blend_from_packs(
     packs: Sequence[dict[str, Any]], cfg: dict[str, Any], drop: Optional[Callable[[str, dict[str, Any]], bool]] = None,
+    ignore_session: bool = False,
 ) -> list[dict[str, Any]]:
     """Blend signals for one pair from /api/signals/engines/all packs (each signal keeps its engine's plan).
-    `drop(engine_id, signal)`: candidates it returns True for take no part (the HARMAN-FIX challenger)."""
+    `drop(engine_id, signal)`: candidates it returns True for take no part (the HARMAN-FIX challenger).
+    The blend's session filter (`skip_hours_utc`) leaves the pair flat at those hours unless `ignore_session`;
+    other engines' votes are unchanged (same as the research)."""
     cands = []
     for p in packs:
         if not p.get("supported"):
@@ -316,7 +326,8 @@ def blend_from_packs(
             cands.append({"eng": p["engine"], "dir": 1 if sg["direction"] == "BUY" else -1, "known": int(sg["entry_ts"]),
                           "done": sg.get("exit_ts"), "signal": sg})
     out = []
-    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"])):
+    accept = None if ignore_session or not cfg.get("skip_hours_utc") else (lambda c: session_ok(cfg, c["known"]))
+    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"]), accept=accept):
         out.append({**c["signal"], "engine": c["eng"], "score": c["score"], "voters": c["voters"]})
     return out
 

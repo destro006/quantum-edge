@@ -755,17 +755,27 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
     if blend_cfg and market == "CRYPTO" and spec.asset_class != "CRYPTO":
         blend = {"enabled": False, "note_tr": "Harman sistemi yalnız kripto paritelerde test edildi."}
     elif blend_cfg:
-        bs = se.blend_from_packs(packs, blend_cfg)
+        from app.market import harman_shadow as hs
+
+        # Gold's session filter stays on unless its forward check turned it off (app/market/harman_shadow.py)
+        session_on = bool(blend_cfg.get("skip_hours_utc")) and hs.gold_filter_on()
+        bs = se.blend_from_packs(packs, blend_cfg, ignore_session=not session_on)
         blend = {"enabled": True, "design": blend_cfg.get("design"), "threshold": blend_cfg["threshold"],
-                 "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {})}
+                 "window_h": blend_cfg["window_h"], "signals": bs, "stats": se.stats(bs), "evidence": blend_cfg.get("evidence", {}),
+                 "session_filter": {"on": session_on, "skip_hours_utc": blend_cfg.get("skip_hours_utc") or [],
+                                    "note_tr": blend_cfg.get("session_filter_tr")} if blend_cfg.get("skip_hours_utc") else None}
     blend_challenger: dict[str, Any] = {"enabled": False}
     if blend.get("enabled") and market == "CRYPTO":
         blend_challenger = await _harman_fix_challenger(spec.symbol, packs, blend_cfg)
+    blend_unfiltered: dict[str, Any] = {"enabled": False}
+    if blend.get("enabled") and blend_cfg.get("skip_hours_utc"):
+        ub = se.blend_from_packs(packs, blend_cfg, ignore_session=True)
+        blend_unfiltered = {"enabled": True, "design": "HARMAN (seans filtresiz)", "signals": ub, "stats": se.stats(ub)}
     if not blend_cfg and market == "GOLD":
         blend = {"enabled": False, "note_tr": "Altın için harman sistemi testi geçemedi; motorlar tek tek kullanılabilir."}
     visible = {e["id"] for e in se.engines(market=market)}
     return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible],
-            "blend": blend, "blend_challenger": blend_challenger}
+            "blend": blend, "blend_challenger": blend_challenger, "blend_unfiltered": blend_unfiltered}
 
 
 _CTX4H_CACHE: dict[str, tuple[float, Any]] = {}

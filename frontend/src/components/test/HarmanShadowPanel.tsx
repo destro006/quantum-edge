@@ -18,7 +18,15 @@ interface Report {
   verdict: "MEASURING" | "PROMOTE" | "REJECT";
   active: boolean;
   open: Record<string, number>;
+  gold?: {
+    rule_tr: string;
+    filtered: Side;
+    unfiltered: Side;
+    verdict: "MEASURING" | "KEEP" | "REVERT";
+    filter_on: boolean;
+  };
 }
+const GOLD_TR = { MEASURING: "Ölçülüyor", KEEP: "Filtre kalıyor", REVERT: "Filtre kapandı" } as const;
 const VERDICT_TR: Record<Report["verdict"], string> = { MEASURING: "Ölçülüyor", PROMOTE: "Rakip kazandı", REJECT: "Rakip kaybetti" };
 
 function Cell({ s }: { s?: Side }) {
@@ -85,6 +93,30 @@ export function HarmanShadowPanel() {
         </tbody>
       </table>
       <p className="mt-2 text-[10.5px] text-muted">{rep.rule_tr}</p>
+      {rep.gold && (
+        <div data-testid="gold-session-shadow" className="mt-3 border-t border-hairline pt-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-gold">XAUUSD seans filtresi</h3>
+            <span className={`rounded-full px-2 py-0.5 ${rep.gold.filter_on ? "bg-long/10 text-long" : "bg-elevated text-muted"}`}>
+              {rep.gold.filter_on ? "Açık: Asya seansı sinyalleri alınmıyor" : "Kapalı"}
+            </span>
+            <span className="ml-auto text-muted">Karar: {GOLD_TR[rep.gold.verdict]}</span>
+          </div>
+          <table className="mt-1 w-full">
+            <tbody>
+              <tr className="border-t border-hairline">
+                <td className="py-1 text-gold">Seans filtreli</td>
+                <Cell s={rep.gold.filtered} />
+              </tr>
+              <tr className="border-t border-hairline">
+                <td className="py-1 text-ink">Filtresiz</td>
+                <Cell s={rep.gold.unfiltered} />
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-1 text-[10.5px] text-muted">{rep.gold.rule_tr}</p>
+        </div>
+      )}
     </section>
   );
 }
