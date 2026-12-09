@@ -244,3 +244,25 @@ def test_okx_derivatives_parsing():
     f, d = ad.parse_okx({"data": [{"fundingRate": "-0.0004"}]}, {"data": [["2", "99", "1"], ["1", "100", "1"]]})
     assert f == pytest.approx(-0.0004) and d == pytest.approx(-1.0)
     assert ad.parse_okx({}, {}) == (None, None)
+
+
+def test_gold_news_needs_gold_or_dollar_words_and_xauusd_comes_first():
+    heads = [{"title": "Canadian dollar steadies as oil weighs", "assets": ["XAUUSD", "USDCAD"]},
+             {"title": "Gold rallies to record as safe-haven demand surges", "assets": ["XAUUSD"]},
+             {"title": "Oil prices slip on supply news", "assets": ["XAUUSD"]}]
+    a = ad.news_agent(heads, "XAUUSD", [], False)
+    assert a["headlines"] == 1  # only the gold headline: the Canadian dollar and oil are not gold drivers
+    assert ad.auto_pairs()[0] == "XAUUSD"
+
+
+def test_gold_replay_runs_on_registry_engines():
+    from app.quant import signal_engines as se
+
+    engines_ = se.engines(include_blend_only=True, market="GOLD")
+    if not engines_:
+        pytest.skip("no gold registry")
+    step = {"2h": 7200, "4h": H4, "1d": 86400}
+    bars = {tf: _bars(900 if tf != "1d" else 400, 0.0015, start=2000.0, seed=5, step=sec) for tf, sec in step.items()}
+    res = ad.gold_replay(bars, engines_, se.blend_config("GOLD") or {}, se.GOLD_COST)
+    assert set(res) >= {"harman", "harman_verdicts", "desk_signals", "span_days"}
+    assert res["desk_signals"]["count"] >= 0

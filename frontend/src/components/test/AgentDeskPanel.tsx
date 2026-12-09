@@ -76,12 +76,20 @@ interface Report {
     span_days?: number;
     desk_signals?: Stats;
     error_tr?: string;
+    gold?: {
+      harman?: Stats;
+      harman_verdicts?: { all: Stats; agree: Stats; disagree: Stats };
+      desk_signals?: Stats;
+      span_days?: number;
+      source_tr?: string;
+      error_tr?: string;
+    };
   };
   desk_signals: { rule_tr: string; stats: Stats; verdict: string; open: DeskSignal[]; recent: DeskSignal[] };
   auto: { runs: number; signals: number; last_pass: number; pairs: string[]; last_error: string | null };
 }
 
-const PAIRS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "BNB/USDT", "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT"];
+const PAIRS = ["XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "BNB/USDT", "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT"];
 const DEC_TR: Record<Decision, string> = { BUY: "AL", SELL: "SAT", WAIT: "BEKLE" };
 const VERDICT_TR: Record<string, string> = { MEASURING: "Ölçülüyor", PROMOTE: "Terfi", REJECT: "Reddedildi" };
 const tone = (v: number) => (v > 0.05 ? "text-long" : v < -0.05 ? "text-short" : "text-muted");
@@ -105,7 +113,7 @@ function StatRow({ label, s }: { label: string; s?: Stats }) {
 }
 
 export function AgentDeskPanel() {
-  const [symbol, setSymbol] = useState("BTC/USDT");
+  const [symbol, setSymbol] = useState("XAUUSD");
   const [run, setRun] = useState<Run | null>(null);
   const [rep, setRep] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
@@ -279,13 +287,46 @@ export function AgentDeskPanel() {
         </div>
       )}
 
+      {hc?.status === "DONE" && hc.gold && (
+        <div data-testid="agent-desk-gold" className="mt-3 rounded-xl border border-gold/30 bg-gold/5 p-3">
+          <h3 className="font-semibold text-gold">XAUUSD geçmiş testi</h3>
+          {hc.gold.error_tr ? (
+            <p className="text-[11px] text-muted">Hesaplanamadı: {hc.gold.error_tr}</p>
+          ) : (
+            <>
+              <p className="text-[11px] text-muted">{hc.gold.span_days} gün · {hc.gold.source_tr}</p>
+              <table className="mt-1 w-full">
+                <thead>
+                  <tr className="text-muted">
+                    <th className="text-left font-normal">Sistem</th>
+                    <th className="text-right font-normal">Adet</th>
+                    <th className="text-right font-normal">İsabet</th>
+                    <th className="text-right font-normal">Net</th>
+                    <th className="text-right font-normal">PF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <StatRow label="Altın HARMAN" s={hc.gold.harman} />
+                  <StatRow label="HARMAN · masa katıldı" s={hc.gold.harman_verdicts?.agree} />
+                  <StatRow label="HARMAN · masa katılmadı" s={hc.gold.harman_verdicts?.disagree} />
+                  <StatRow label="Masanın kendi sinyalleri" s={hc.gold.desk_signals} />
+                </tbody>
+              </table>
+              <p className="mt-1 text-[11px] text-muted">
+                Ayda ~{hc.gold.harman?.per_month ?? "—"} HARMAN, ~{hc.gold.desk_signals?.per_month ?? "—"} masa sinyali.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
       {hc && (
         <div className="mt-3">
           <h3 className="font-semibold text-ink">Geçmiş testi (yalnız geçmişte yeniden oynatılabilen ajanlar)</h3>
           {hc.status === "DONE" && hc.desk_signals ? (
             <>
               <p className="text-[11px] text-muted">
-                {hc.span_days} gün · 9 parite. Masa sinyalleri: {hc.desk_signals.count} sinyal (parite başına ayda ~
+                {hc.span_days} gün · 9 kripto parite. Masa sinyalleri: {hc.desk_signals.count} sinyal (parite başına ayda ~
                 {hc.desk_signals.per_month ?? "—"}, tüm paritelerde ayda ~{hc.desk_signals.per_month_all_pairs ?? "—"}) · isabet{" "}
                 {fmtWin(hc.desk_signals)} · {fmtR(hc.desk_signals)} · PF {fmtPf(hc.desk_signals)}
               </p>

@@ -63,6 +63,9 @@ COIN_WORDS = {
     "BTC": ("bitcoin", "btc"), "ETH": ("ethereum", "ether", " eth"), "SOL": ("solana", " sol "), "XRP": ("xrp", "ripple"),
     "BNB": ("bnb", "binance coin"), "DOGE": ("doge", "dogecoin"), "ADA": ("cardano", " ada "), "AVAX": ("avalanche", "avax"),
     "LINK": ("chainlink", " link "),
+    # gold moves on its own news and on US-dollar / Fed / inflation news (inverse to the dollar)
+    "XAUUSD": ("gold", "xau", "bullion", "precious metal", "fed ", "fomc", "powell", "us dollar", "u.s. dollar", "greenback", "dxy", "treasury",
+               "yields", "cpi", "inflation", "payrolls", "nfp", "safe haven", "safe-haven"),
 }
 AGENT_META = {
     "technical": ("Teknik analist", "4 saatlik ve günlük kapanmış mumlarda trend, Supertrend, MACD ve RSI"),
@@ -344,13 +347,15 @@ def news_agent(headlines: Sequence[dict[str, Any]], symbol: str, events: Sequenc
     from app.ai.intelligence import local_finlexicon_score
 
     coin = _coin(symbol)
-    words = COIN_WORDS.get(coin, (coin.lower(),))
+    words = COIN_WORDS.get(symbol.replace("/", "").upper()) or COIN_WORDS.get(coin, (coin.lower(),))
     rel: list[tuple[float, str]] = []
     for h in headlines:
         title = str(h.get("title") or "")
         low = f" {title.lower()} "
         assets = h.get("assets") or []
-        hit = symbol in assets or any(w in low for w in words) or (is_crypto and ("crypto" in low or "bitcoin" in low))
+        # feed-level asset tags are broad (every FX headline is tagged with gold too): outside crypto the title
+        # itself must mention the instrument or its macro drivers
+        hit = any(w in low for w in words) or (is_crypto and (symbol in assets or "crypto" in low or "bitcoin" in low))
         if not hit:
             continue
         s, _ = local_finlexicon_score(title, symbol)
@@ -1077,7 +1082,7 @@ _auto_state: dict[str, Any] = {"last_pass": 0.0, "last_bar": 0, "runs": 0, "sign
 def auto_pairs() -> list[str]:
     from app.quant import signal_engines as se
 
-    return list(dict.fromkeys(list(CORE_PAIRS) + se.extra_crypto_pairs()))
+    return list(dict.fromkeys(["XAUUSD"] + list(CORE_PAIRS) + se.extra_crypto_pairs()))
 
 
 async def auto_pass(path: Optional[Path] = None) -> int:
@@ -1144,9 +1149,89 @@ async def run_history_check() -> dict[str, Any]:
     if span_days > 0:
         ds_all["per_month_all_pairs"] = round(ds_all["count"] / span_days * 30.0, 1)
         ds_all["per_month"] = round(ds_all["count"] / span_days * 30.0 / n_pairs, 1)
-    return {**res, "signals": len(rows), "per_pair": per_pair, "span_days": round(span_days),
+    try:
+        gold = await run_gold_history_check()
+    except Exception as exc:
+        logger.warning("Agent desk gold history failed: %s", exc)
+        gold = {"error_tr": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    return {**res, "signals": len(rows), "per_pair": per_pair, "span_days": round(span_days), "gold": gold,
             "desk_signals": ds_all, "desk_signals_recent": sorted(sig_rows, key=lambda r: -r["known"])[:30],
             "agents_used_tr": "Teknik analist, rejim analisti ve motor konseyi (geçmişte bakılmadan yeniden oynatılabilenler)"}
+
+
+async def paxg_history(tf: str, n_bars: int) -> list[dict[str, Any]]:
+    """Closed PAXG/USDT bars (the gold proxy every gold engine was researched on), paged back from now."""
+    import httpx
+
+    from app.quant import engine_lab as E
+
+    sec = E.TF_SEC[tf]
+    rows: dict[int, dict[str, Any]] = {}
+    end_ms: Optional[int] = None
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        while len(rows) < n_bars:
+            params: dict[str, Any] = {"symbol": "PAXGUSDT", "interval": tf, "limit": 1000}
+            if end_ms is not None:
+                params["endTime"] = end_ms
+            r = await client.get("https://data-api.binance.vision/api/v3/klines", params=params)
+            r.raise_for_status()
+            page = r.json()
+            if not page:
+                break
+            for k in page:
+                t = int(k[0]) // 1000
+                rows[t] = {"time": t, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]),
+                           "close": float(k[4]), "volume": float(k[5])}
+            first = int(page[0][0])
+            if end_ms is not None and first >= end_ms:
+                break
+            end_ms = first - 1
+            if len(page) < 1000:
+                break
+    now = time.time()
+    return [rows[t] for t in sorted(rows) if t + sec <= now]
+
+
+def gold_replay(bars: dict[str, list[dict[str, Any]]], engines_: Sequence[dict[str, Any]], blend_cfg: dict[str, Any],
+                cost: float) -> dict[str, Any]:
+    """Gold HARMAN and the desk on long PAXG history: every gold engine recomputed on its own timeframe, the gold
+    blend from them, then the same causal replays as crypto (no BTC context, no derivatives, no news)."""
+    from app.quant import engine_lab as E
+    from app.quant import signal_engines as se
+
+    packs = []
+    for eng in engines_:
+        b = bars.get(eng["timeframe"]) or []
+        packs.append({"engine": eng["id"], "supported": True, "signals": se.engine_signals(eng, b, cost)})
+    blend = se.blend_from_packs(packs, blend_cfg) if blend_cfg else []
+    x4 = E.indicators(bars["4h"]) if len(bars.get("4h") or []) >= 260 else None
+    x1d = E.indicators(bars["1d"]) if len(bars.get("1d") or []) >= 30 else None
+    weights = blend_cfg.get("weights") or {}
+    rr = replay_verdicts(blend, packs, x4, x1d, None, weights, True)
+    firsts = [min(int(sg["entry_ts"]) for sg in p["signals"]) for p in packs if p["signals"]]
+    start = (float(min(firsts)) + COUNCIL_WINDOW_H * 3600) if firsts else 0.0
+    if x4 is not None:
+        start = max(start, float(x4["t"][210]))
+    ds = replay_desk_signals(x4, x1d, None, packs, weights, True, cost, start)
+    days = ((float(x4["t"][-1]) - start) / 86400.0) if x4 is not None else 0.0
+    harman = signal_stats(blend, days)
+    return {"harman": harman, "harman_verdicts": split_stats(rr), "desk_signals": signal_stats(ds, days),
+            "span_days": round(days), "desk_signals_recent": sorted(ds, key=lambda r: -r["known"])[:15],
+            "source_tr": "PAXG/USDT (Binance) mumları: altın motorlarının araştırıldığı veri; canlı analiz XAUUSD fiyatıyla yapılır."}
+
+
+async def run_gold_history_check() -> dict[str, Any]:
+    from app.quant import signal_engines as se
+
+    blend_cfg = se.blend_config("GOLD") or {}
+    engines_ = se.engines(include_blend_only=True, market="GOLD")
+    if not engines_:
+        return {"error_tr": "Altın motor kaydı bulunamadı."}
+    need = {"2h": 4800, "4h": 2900, "1d": 1000}
+    tfs = sorted({e["timeframe"] for e in engines_} | {"4h", "1d"})
+    got = await asyncio.gather(*(paxg_history(tf, need.get(tf, 2000)) for tf in tfs))
+    bars = dict(zip(tfs, got))
+    return await asyncio.to_thread(gold_replay, bars, engines_, blend_cfg, se.GOLD_COST)
 
 
 async def ensure_history_check(force: bool = False) -> None:
