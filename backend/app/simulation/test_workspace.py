@@ -33,7 +33,7 @@ from app.market.lots import (
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
 from app.quant.engine_lab import EXITS as _ENGINE_EXITS
-from app.ai import fable_decider, tradingagents_shadow
+from app.ai import agent_desk, fable_decider, tradingagents_shadow
 from app.simulation import risk_gate
 
 HARMAN_ID = "HARMAN"
@@ -1602,6 +1602,21 @@ class TestSimulationWorkspaceService:
                 "entry_price": sig.get("entry_price"), "stop_loss": sig.get("stop_loss"), "reason_tr": sig.get("reason_tr"),
             })
             d = str(sig["direction"])
+            # Agent desk (app/ai/agent_desk.py): its verdict is always recorded; it filters only after its forward
+            # verdict is PROMOTE. A failed or slow desk never blocks a trade.
+            desk_c = {"symbol": sym, "direction": d, "known": known, "trigger_engine": names.get(eng["id"], eng["id"])}
+            if agent_desk.is_active():
+                desk = await agent_desk.gate(desk_c)
+                if desk and desk.get("verdict") == "DISAGREE":
+                    self._harman_taken.add((sym, known))
+                    self._harman_done_slot[sym] = slot
+                    self._append_trader_log(
+                        sym, "SKIP", f"🧑‍💼 {sym} HARMAN {'AL' if d == 'BUY' else 'SAT'} ajan masası katılmadığı için açılmadı — "
+                        + str(desk.get("summary_tr") or "")[:220]
+                    )
+                    continue
+            else:
+                agent_desk.schedule(desk_c)
             risk = self._news_risk_for(sym, d, now_ts)
             if risk["block"]:
                 self._harman_taken.add((sym, known))

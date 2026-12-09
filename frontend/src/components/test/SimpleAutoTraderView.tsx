@@ -8,6 +8,7 @@ import { FablePanel } from "@/components/test/FablePanel";
 import { TradingAgentsPanel } from "@/components/test/TradingAgentsPanel";
 import { HarmanShadowPanel } from "@/components/test/HarmanShadowPanel";
 import { ClaudeReviewPanel } from "@/components/test/ClaudeReviewPanel";
+import { AgentDeskPanel } from "@/components/test/AgentDeskPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
   testWorkspaceApi,
@@ -399,6 +400,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
       </section>
+
+      {/* In-app agent desk: always on, in the background, no API key */}
+      <AgentDeskPanel />
 
       {/* HARMAN's final decision: Claude Fable (or HARMAN alone) */}
       {harmanOn && <FablePanel mode={cfg.fable_mode} busy={busy} onMode={(m) => void patch({ fable_mode: m })} />}

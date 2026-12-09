@@ -115,6 +115,7 @@ from app.ai.fable_decider import background_fable_outcome_loop
 from app.ai.tradingagents_shadow import background_tradingagents_outcome_loop
 from app.market.harman_shadow import background_harman_shadow_loop
 from app.ai.claude_reviewer import background_claude_review_outcome_loop
+from app.ai.agent_desk import background_agent_desk_loop
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
     ISTANBUL,
@@ -366,6 +367,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("tradingagents_outcome_loop", background_tradingagents_outcome_loop)),
         asyncio.create_task(_supervised_loop("harman_shadow_loop", background_harman_shadow_loop)),
         asyncio.create_task(_supervised_loop("claude_review_outcome_loop", background_claude_review_outcome_loop)),
+        asyncio.create_task(_supervised_loop("agent_desk_loop", background_agent_desk_loop)),
     ]
     try:
         yield

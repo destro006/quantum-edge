@@ -670,6 +670,39 @@ async def get_claude_review_report() -> dict[str, Any]:
     return await asyncio.to_thread(cr.report_sync)
 
 
+_DESK_SEM = asyncio.Semaphore(2)
+
+
+@router.post("/agent-desk/run")
+async def run_agent_desk(body: dict[str, Any]) -> dict[str, Any]:
+    """'Ajan analizini başlat': the in-app agent team analyses one instrument now on live data (no API key,
+    no cost). Information only; never trades."""
+    from app.ai import agent_desk as ad
+
+    sym = str((body or {}).get("symbol") or "BTC/USDT").strip()
+    try:
+        spec = get_instrument(sym)
+    except Exception:
+        raise HTTPException(status_code=400, detail="unknown symbol")
+    if _DESK_SEM.locked():
+        raise HTTPException(status_code=429, detail="agent desk busy, try again in a few seconds")
+    async with _DESK_SEM:
+        try:
+            return await asyncio.wait_for(ad.analyze(spec.symbol), timeout=90.0)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=504, detail="agent desk timed out")
+
+
+@router.get("/agent-desk")
+async def get_agent_desk_report() -> dict[str, Any]:
+    """The agent desk's verdicts on HARMAN candidates with their real results (forward), its history check and
+    the latest analyses."""
+    from app.ai import agent_desk as ad
+
+    ad.start_history_check()
+    return await asyncio.to_thread(ad.report_sync)
+
+
 @router.get("/harman-shadow")
 async def get_harman_shadow_report() -> dict[str, Any]:
     """HARMAN vs HARMAN-FIX, measured forward from 2026-12-09: each variant's signals and real results."""

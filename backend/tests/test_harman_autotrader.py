@@ -68,6 +68,8 @@ async def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known_ago: float
     monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
     monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "no_gold_registry.json")  # gold: no HARMAN of its own here
     monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
+    # the agent desk's background analysis reads the engines too; these tests count the trader's own reads
+    monkeypatch.setattr(tw.agent_desk, "schedule", lambda c: None)
     monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
     monkeypatch.setattr(svc, "place_order", fake_place)
@@ -229,6 +231,8 @@ async def test_validated_pool_pairs_join_the_harman_scan(tmp_path: Path, monkeyp
     monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
     monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "none.json")
     monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
+    # the agent desk's background analysis reads the engines too; these tests count the trader's own reads
+    monkeypatch.setattr(tw.agent_desk, "schedule", lambda c: None)
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
     await svc._harman_entries(svc._normalize_config({"fable_mode": "OFF"}), ["BTC/USDT"], set(), [], 3, 0.0, 100.0, 20.0, (time.time() // 7200) * 7200 + 900)
     assert seen == ["BTC/USDT", "SUI/USDT"]
@@ -283,6 +287,8 @@ async def test_signal_whose_data_arrives_late_is_still_taken(tmp_path: Path, mon
     monkeypatch.setattr(se, "registry", lambda *a, **k: reg)
     monkeypatch.setattr(se, "GOLD_REGISTRY_PATH", tmp_path / "none.json")
     monkeypatch.setattr(sl, "get_all_engine_signals", fake_all)
+    # the agent desk's background analysis reads the engines too; these tests count the trader's own reads
+    monkeypatch.setattr(tw.agent_desk, "schedule", lambda c: None)
     monkeypatch.setattr(tw.market_feed, "get_latest_tick", fake_tick)
     monkeypatch.setattr(tw, "is_symbol_market_open", lambda s: True)
     monkeypatch.setattr(svc, "place_order", fake_place)
