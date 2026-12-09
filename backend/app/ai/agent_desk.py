@@ -512,30 +512,75 @@ def parse_bybit(tickers: dict[str, Any], oi_hist: dict[str, Any]) -> tuple[Optio
     return funding, oi
 
 
+OKX_REST = "https://www.okx.com"
+_deriv_status: dict[str, Any] = {}
+
+
+def parse_okx(funding: dict[str, Any], oi_hist: dict[str, Any]) -> tuple[Optional[float], Optional[float]]:
+    """Funding (decimal) from /api/v5/public/funding-rate and the 1h open-interest change (%) from
+    /api/v5/rubik/stat/contracts/open-interest-volume (rows [ts, oi, volume], newest first)."""
+    data = (funding or {}).get("data") or []
+    f = _fin(data[0].get("fundingRate")) if data else None
+    rows = (oi_hist or {}).get("data") or []
+    oi = None
+    if len(rows) >= 2:
+        last, prev = _fin(rows[0][1]), _fin(rows[1][1])
+        if last is not None and prev:
+            oi = round((last - prev) / prev * 100.0, 3)
+    return f, oi
+
+
+async def _fetch_bybit(client: Any, pair: str) -> tuple[Optional[float], Optional[float], str]:
+    r1, r2 = await asyncio.gather(
+        client.get(f"{BYBIT_REST}/v5/market/tickers", params={"category": "linear", "symbol": pair}),
+        client.get(f"{BYBIT_REST}/v5/market/open-interest",
+                   params={"category": "linear", "symbol": pair, "intervalTime": "1h", "limit": 2}),
+    )
+    f, oi = parse_bybit(r1.json() if r1.status_code == 200 else {}, r2.json() if r2.status_code == 200 else {})
+    return f, oi, f"HTTP {r1.status_code}"
+
+
+async def _fetch_okx(client: Any, coin: str) -> tuple[Optional[float], Optional[float], str]:
+    r1, r2 = await asyncio.gather(
+        client.get(f"{OKX_REST}/api/v5/public/funding-rate", params={"instId": f"{coin}-USDT-SWAP"}),
+        client.get(f"{OKX_REST}/api/v5/rubik/stat/contracts/open-interest-volume", params={"ccy": coin, "period": "1H"}),
+    )
+    f, oi = parse_okx(r1.json() if r1.status_code == 200 else {}, r2.json() if r2.status_code == 200 else {})
+    return f, oi, f"HTTP {r1.status_code}"
+
+
 async def _derivs(symbol: str) -> tuple[Optional[float], Optional[float], str]:
-    """Binance futures via the live feed; when that is unavailable (geo-blocked), Bybit's public API. Cached 10 min."""
+    """Binance futures via the live feed; when that is unavailable (geo-blocked), Bybit, then OKX public APIs.
+    Cached 10 min. Which source answered (or why none did) is kept in `_deriv_status` for the report."""
     f, oi = _derivs_feed(symbol)
     if f is not None:
+        _deriv_status[symbol] = "Binance"
         return f, oi, "Binance"
     hit = _DERIV_CACHE.get(symbol)
     if hit and time.time() - hit[0] < 600:
         return hit[1], hit[2], hit[3]
     pair = symbol.replace("/", "").upper()
+    tried: list[str] = []
+    f = oi = None
+    src = ""
     try:
         import httpx
 
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r1, r2 = await asyncio.gather(
-                client.get(f"{BYBIT_REST}/v5/market/tickers", params={"category": "linear", "symbol": pair}),
-                client.get(f"{BYBIT_REST}/v5/market/open-interest",
-                           params={"category": "linear", "symbol": pair, "intervalTime": "1h", "limit": 2}),
-            )
-        f, oi = parse_bybit(r1.json() if r1.status_code == 200 else {}, r2.json() if r2.status_code == 200 else {})
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+            for name, fn, arg in (("Bybit", _fetch_bybit, pair), ("OKX", _fetch_okx, _coin(symbol))):
+                try:
+                    f, oi, why = await fn(client, arg)
+                except Exception as exc:
+                    f, oi, why = None, None, type(exc).__name__
+                if f is not None:
+                    src = name
+                    break
+                tried.append(f"{name}: {why}")
     except Exception as exc:
-        logger.info("Agent desk: Bybit derivatives unavailable for %s: %s", symbol, exc)
-        f, oi = None, None
-    _DERIV_CACHE[symbol] = (time.time(), f, oi, "Bybit")
-    return f, oi, "Bybit"
+        tried.append(type(exc).__name__)
+    _deriv_status[symbol] = src or ("yok (" + "; ".join(tried) + ")")
+    _DERIV_CACHE[symbol] = (time.time(), f, oi, src)
+    return f, oi, src
 
 
 def _engine_names() -> dict[str, str]:
@@ -804,6 +849,7 @@ def report_sync(path: Optional[Path] = None) -> dict[str, Any]:
         "recent_runs": recent_runs_sync(12, path),
         "desk_signals": desk_signals_report(path),
         "auto": {**_auto_state, "pairs": auto_pairs(), "refresh_s": AUTO_REFRESH_S},
+        "derivatives_sources": dict(_deriv_status),
     }
 
 

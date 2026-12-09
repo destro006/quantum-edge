@@ -238,3 +238,9 @@ def test_release_notice_ntfy_sent_once(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(rn, "release_id", lambda: "r1")
     marker.write_text("r1", encoding="utf-8")
     assert asyncio.run(rn.announce_once(marker)) is False  # this release was already announced
+
+
+def test_okx_derivatives_parsing():
+    f, d = ad.parse_okx({"data": [{"fundingRate": "-0.0004"}]}, {"data": [["2", "99", "1"], ["1", "100", "1"]]})
+    assert f == pytest.approx(-0.0004) and d == pytest.approx(-1.0)
+    assert ad.parse_okx({}, {}) == (None, None)
