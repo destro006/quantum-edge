@@ -44,6 +44,7 @@ MIN_PER_SIDE = 15
 PF_EDGE = 0.15
 H4 = 4 * 3600
 D1 = 86400
+DESK_ENGINE_ID = "AJAN_MASASI"
 COUNCIL_WINDOW_H = 48
 WEIGHTS = {"technical": 0.35, "council": 0.25, "regime": 0.15, "derivatives": 0.15, "news": 0.10}
 DECIDE_AT = 0.25        # |final score| needed for AL / SAT
@@ -263,7 +264,7 @@ def council_index(packs: Sequence[dict[str, Any]]) -> list[tuple[str, np.ndarray
     """Per supported engine: its signals' known times (sorted) and directions."""
     out = []
     for p in packs:
-        if not p.get("supported"):
+        if not p.get("supported") or p.get("engine") == DESK_ENGINE_ID:  # the desk never votes on itself
             continue
         sg = sorted(((int(s.get("entry_ts") or 0), 1 if s.get("direction") == "BUY" else -1) for s in (p.get("signals") or [])))
         if sg:
@@ -1286,3 +1287,71 @@ async def background_agent_desk_loop() -> None:
             _auto_state["last_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
             logger.warning("Agent desk loop error: %s", exc)
         await asyncio.sleep(120)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The desk as its own signal source on the chart (owner's request, 2026-12-09: "kendi isimleriyle yayınla"): its
+# BUY / SELL signals are shown next to the engines under its own name. It is NOT part of HARMAN or the trader, and
+# its numbers are shown as they are (tools/more_signals_study.py, causal replay, costs included).
+DESK_EVIDENCE: dict[str, dict[str, Any]] = {"CRYPTO": {"y2024": {"n": 338, "win": 37.9, "pf": 1.02, "net_r": 3.7}, "y2025": {"n": 348, "win": 38.8, "pf": 1.14, "net_r": 30.3}, "y2026": {"n": 364, "win": 37.6, "pf": 1.01, "net_r": 1.4}}, "GOLD": {"y2024": {"n": 35, "win": 34.3, "pf": 0.86, "net_r": -3.0}, "y2025": {"n": 32, "win": 46.9, "pf": 1.26, "net_r": 4.7}, "y2026": {"n": 41, "win": 29.3, "pf": 0.8, "net_r": -5.8}}}  # tools/more_signals_result.json desk_alone
+_DESK_PACK_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+DESK_PACK_TTL = 1800
+
+
+def desk_engine_meta(market: str) -> dict[str, Any]:
+    return {
+        "id": DESK_ENGINE_ID, "name_tr": "Ajan masası (teknik + rejim + motor konseyi)", "label": "AJAN", "color": "#F59E0B",
+        "family": "AGENT_DESK", "timeframe": "4h", "side": "BUY+SELL", "exit": "DESK",
+        "exit_tr": f"{STOP_ATR:g} ATR stop, {TARGET_ATR:g} ATR hedef, en çok {MAX_HOLD_BARS} mum (4s)",
+        "params": {}, "source": "agent-desk", "gold_ok": market == "GOLD", "status": "MEASURING",
+        "note_tr": ("Ajan masasının kendi al/sat sinyalleri. HARMAN'a ve test işlemcisine girmez; geçmiş testi aşağıdaki "
+                    "gibidir, ileriye dönük ölçüm sürüyor."),
+        "evidence": DESK_EVIDENCE.get(market) or {},
+    }
+
+
+def desk_pack_signals(rows: Sequence[dict[str, Any]], x4: dict[str, np.ndarray]) -> list[dict[str, Any]]:
+    """replay_desk_signals rows in the chart's engine-signal shape."""
+    out = []
+    t = x4["t"]
+    for r in rows:
+        j = int(np.searchsorted(t, int(r["known"]) - H4))
+        if j >= len(t):
+            continue
+        entry = float(x4["c"][j])
+        atr = float(x4["atr"][j])
+        stop, target = plan_levels(r["direction"], entry, atr)
+        out.append({"engine": DESK_ENGINE_ID, "direction": r["direction"], "signal_bar_ts": int(t[j]), "entry_ts": int(r["known"]),
+                    "entry_price": round(entry, 6), "stop_loss": round(stop, 6), "target": round(target, 6),
+                    "outcome": r.get("outcome") or "OPEN", "net_r": r.get("net_r"), "exit_ts": r.get("exit_ts"),
+                    "reason_tr": f"Ajan masası {'AL' if r['direction'] == 'BUY' else 'SAT'} (skor {float(r.get('score') or 0):+.2f}, güven %{int(r.get('confidence') or 0)})"})
+    return out
+
+
+async def desk_engine_pack(symbol: str, engine_packs: Sequence[dict[str, Any]], market: str, cost: float) -> dict[str, Any]:
+    """The desk's signals on `symbol` (causal replay of the chart's 4h history), cached 30 min."""
+    base = {"symbol": symbol, "engine": DESK_ENGINE_ID, "timeframe": "4h", "meta": desk_engine_meta(market)}
+    hit = _DESK_PACK_CACHE.get(symbol)
+    now = time.time()
+    if hit and now - hit[0] < DESK_PACK_TTL:
+        return hit[1]
+    from app.quant import signal_engines as se
+
+    is_crypto = market == "CRYPTO"
+    x4, x1d, btc4 = await asyncio.gather(
+        _bars(symbol, "4h", 1300), _bars(symbol, "1d", 500),
+        _bars("BTC/USDT", "4h", 1300) if is_crypto and symbol != "BTC/USDT" else asyncio.sleep(0, result=None))
+    if symbol == "BTC/USDT":
+        btc4 = x4
+    if x4 is None or len(x4["t"]) < 260:
+        out = {**base, "supported": True, "signals": [], "note_tr": "Ajan masası için yeterli 4s geçmişi yok."}
+    else:
+        weights = (se.blend_config(market) or {}).get("weights") or {}
+        rows = await asyncio.to_thread(replay_desk_signals, x4, x1d, btc4, list(engine_packs), weights,
+                                       symbol == "BTC/USDT" or not is_crypto, cost)
+        sigs = desk_pack_signals(rows, x4)
+        out = {**base, "supported": True, "signals": sigs, "stats": se.stats(sigs), "bars": int(len(x4["t"]))}
+    if len(_DESK_PACK_CACHE) > 80:
+        _DESK_PACK_CACHE.clear()
+    _DESK_PACK_CACHE[symbol] = (now, out)
+    return out

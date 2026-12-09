@@ -608,11 +608,15 @@ async def list_signal_engines(symbol: Optional[str] = Query(None)) -> dict[str, 
     own set (tools/gold_search.py): pass `symbol` to get the set for that pair."""
     from app.quant import signal_engines as se
 
-    market = se.market_for(get_instrument(symbol).symbol) if symbol else "CRYPTO"
+    from app.ai import agent_desk as ad
+
+    spec = get_instrument(symbol) if symbol else None
+    market = se.market_for(spec.symbol) if spec else "CRYPTO"
     reg = se.registry(market)
+    desk = [ad.desk_engine_meta(market)] if spec is None or _desk_supported(spec) else []
     return {
         "market": market,
-        "engines": [se.public_engine(e) for e in se.engines(market=market)],
+        "engines": [se.public_engine(e) for e in se.engines(market=market)] + desk,
         "rule_tr": reg.get("rule_tr"),
         "generated_at": reg.get("generated_at"),
     }
@@ -728,7 +732,7 @@ async def get_engine_signals(symbol: str = Query("BTC/USDT"), engine: str = Quer
 
 
 @router.get("/engines/all")
-async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, Any]:
+async def get_all_engine_signals(symbol: str = Query("BTC/USDT"), desk: bool = Query(False)) -> dict[str, Any]:
     """Every registry engine on `symbol` in one call, each signal marked with the other engines (Supertrend 4h
     included) that pointed the same way in the window before it (tools/confluence_study.py)."""
     from app.quant import signal_engines as se
@@ -774,8 +778,23 @@ async def get_all_engine_signals(symbol: str = Query("BTC/USDT")) -> dict[str, A
     if not blend_cfg and market == "GOLD":
         blend = {"enabled": False, "note_tr": "Altın için harman sistemi testi geçemedi; motorlar tek tek kullanılabilir."}
     visible = {e["id"] for e in se.engines(market=market)}
-    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": [p for p in packs if p["engine"] in visible],
+    shown = [p for p in packs if p["engine"] in visible]
+    if desk is True and _desk_supported(spec):
+        # The agent desk under its own name (chart requests only: `desk=1`; the trader's and loops' calls skip it), after the blend: it never votes in HARMAN (app/ai/agent_desk.py)
+        from app.ai import agent_desk as ad
+
+        try:
+            shown.append(await ad.desk_engine_pack(spec.symbol, packs, market, se.cost_for(spec.symbol, spec.asset_class)))
+        except Exception as exc:
+            logger.info("Agent desk pack failed for %s: %s", spec.symbol, exc)
+    return {"symbol": spec.symbol, "market": market, "consensus_window_h": window_h, "engines": shown,
             "blend": blend, "blend_challenger": blend_challenger, "blend_unfiltered": blend_unfiltered}
+
+
+def _desk_supported(spec: Any) -> bool:
+    from app.quant import signal_engines as se
+
+    return spec.asset_class == "CRYPTO" or spec.symbol in se.GOLD_SYMBOLS
 
 
 _CTX4H_CACHE: dict[str, tuple[float, Any]] = {}

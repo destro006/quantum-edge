@@ -1,0 +1,929 @@
+{
+ "rules_tr": "More signals study (owner's request, 2026-12-09: \"Sinyallerin \u00e7o\u011falmas\u0131 i\u00e7in harman\u0131n i\u00e7ine bu motorlar\u0131 veya ajanlar\u0131",
+ "gold": {
+  "desk_weight": 0.4467,
+  "desk_alone": {
+   "2021": {
+    "n": 40,
+    "per_day": 0.11,
+    "win": 30.0,
+    "pf": 0.54,
+    "net_r": -12.3,
+    "dd": 12.3,
+    "net_per_dd": -1.0
+   },
+   "2022": {
+    "n": 39,
+    "per_day": 0.11,
+    "win": 30.8,
+    "pf": 0.69,
+    "net_r": -8.7,
+    "dd": 12.4,
+    "net_per_dd": -0.7
+   },
+   "2023": {
+    "n": 33,
+    "per_day": 0.09,
+    "win": 39.4,
+    "pf": 1.17,
+    "net_r": 3.5,
+    "dd": 4.8,
+    "net_per_dd": 0.72
+   },
+   "2024": {
+    "n": 35,
+    "per_day": 0.1,
+    "win": 34.3,
+    "pf": 0.86,
+    "net_r": -3.0,
+    "dd": 10.9,
+    "net_per_dd": -0.28
+   },
+   "2025": {
+    "n": 32,
+    "per_day": 0.09,
+    "win": 46.9,
+    "pf": 1.26,
+    "net_r": 4.7,
+    "dd": 4.6,
+    "net_per_dd": 1.01
+   },
+   "2026": {
+    "n": 41,
+    "per_day": 0.12,
+    "win": 29.3,
+    "pf": 0.8,
+    "net_r": -5.8,
+    "dd": 15.3,
+    "net_per_dd": -0.38
+   },
+   "total": {
+    "n": 220,
+    "per_day": 0.1,
+    "win": 34.5,
+    "pf": 0.85,
+    "net_r": -21.7,
+    "dd": 26.0,
+    "net_per_dd": -0.83
+   }
+  },
+  "BASE": {
+   "2021": {
+    "n": 76,
+    "per_day": 0.21,
+    "win": 59.2,
+    "pf": 0.72,
+    "net_r": -8.0,
+    "dd": 13.2,
+    "net_per_dd": -0.61
+   },
+   "2022": {
+    "n": 90,
+    "per_day": 0.25,
+    "win": 66.7,
+    "pf": 0.98,
+    "net_r": -0.6,
+    "dd": 4.4,
+    "net_per_dd": -0.14
+   },
+   "2023": {
+    "n": 77,
+    "per_day": 0.21,
+    "win": 66.2,
+    "pf": 1.11,
+    "net_r": 2.9,
+    "dd": 4.6,
+    "net_per_dd": 0.62
+   },
+   "2024": {
+    "n": 106,
+    "per_day": 0.29,
+    "win": 70.8,
+    "pf": 1.27,
+    "net_r": 8.1,
+    "dd": 5.4,
+    "net_per_dd": 1.49
+   },
+   "2025": {
+    "n": 117,
+    "per_day": 0.32,
+    "win": 79.5,
+    "pf": 2.41,
+    "net_r": 33.3,
+    "dd": 3.7,
+    "net_per_dd": 8.9
+   },
+   "2026": {
+    "n": 70,
+    "per_day": 0.21,
+    "win": 67.1,
+    "pf": 1.61,
+    "net_r": 14.8,
+    "dd": 3.5,
+    "net_per_dd": 4.27
+   },
+   "total": {
+    "n": 536,
+    "per_day": 0.25,
+    "win": 69.2,
+    "pf": 1.31,
+    "net_r": 50.4,
+    "dd": 13.5,
+    "net_per_dd": 3.74
+   }
+  },
+  "T125": {
+   "2021": {
+    "n": 88,
+    "per_day": 0.24,
+    "win": 61.4,
+    "pf": 0.74,
+    "net_r": -8.1,
+    "dd": 15.4,
+    "net_per_dd": -0.52
+   },
+   "2022": {
+    "n": 96,
+    "per_day": 0.26,
+    "win": 64.6,
+    "pf": 0.88,
+    "net_r": -4.1,
+    "dd": 7.9,
+    "net_per_dd": -0.52
+   },
+   "2023": {
+    "n": 84,
+    "per_day": 0.23,
+    "win": 66.7,
+    "pf": 1.06,
+    "net_r": 1.7,
+    "dd": 6.2,
+    "net_per_dd": 0.27
+   },
+   "2024": {
+    "n": 109,
+    "per_day": 0.3,
+    "win": 69.7,
+    "pf": 1.28,
+    "net_r": 9.0,
+    "dd": 6.9,
+    "net_per_dd": 1.29
+   },
+   "2025": {
+    "n": 127,
+    "per_day": 0.35,
+    "win": 77.2,
+    "pf": 1.96,
+    "net_r": 27.6,
+    "dd": 4.3,
+    "net_per_dd": 6.4
+   },
+   "2026": {
+    "n": 77,
+    "per_day": 0.23,
+    "win": 66.2,
+    "pf": 1.42,
+    "net_r": 11.5,
+    "dd": 4.5,
+    "net_per_dd": 2.56
+   },
+   "total": {
+    "n": 581,
+    "per_day": 0.27,
+    "win": 68.3,
+    "pf": 1.21,
+    "net_r": 37.6,
+    "dd": 17.1,
+    "net_per_dd": 2.2
+   },
+   "verdict": {
+    "years_ok": [
+     "2024"
+    ],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "T100": {
+   "2021": {
+    "n": 91,
+    "per_day": 0.25,
+    "win": 62.6,
+    "pf": 0.79,
+    "net_r": -6.3,
+    "dd": 13.7,
+    "net_per_dd": -0.46
+   },
+   "2022": {
+    "n": 100,
+    "per_day": 0.27,
+    "win": 65.0,
+    "pf": 0.92,
+    "net_r": -3.0,
+    "dd": 6.8,
+    "net_per_dd": -0.44
+   },
+   "2023": {
+    "n": 90,
+    "per_day": 0.25,
+    "win": 67.8,
+    "pf": 1.09,
+    "net_r": 2.7,
+    "dd": 5.8,
+    "net_per_dd": 0.47
+   },
+   "2024": {
+    "n": 109,
+    "per_day": 0.3,
+    "win": 70.6,
+    "pf": 1.35,
+    "net_r": 11.0,
+    "dd": 5.7,
+    "net_per_dd": 1.93
+   },
+   "2025": {
+    "n": 129,
+    "per_day": 0.35,
+    "win": 78.3,
+    "pf": 2.17,
+    "net_r": 31.3,
+    "dd": 4.3,
+    "net_per_dd": 7.26
+   },
+   "2026": {
+    "n": 79,
+    "per_day": 0.24,
+    "win": 65.8,
+    "pf": 1.4,
+    "net_r": 11.2,
+    "dd": 4.7,
+    "net_per_dd": 2.39
+   },
+   "total": {
+    "n": 598,
+    "per_day": 0.28,
+    "win": 69.1,
+    "pf": 1.26,
+    "net_r": 47.0,
+    "dd": 13.7,
+    "net_per_dd": 3.44
+   },
+   "verdict": {
+    "years_ok": [
+     "2024"
+    ],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "STACK2": {
+   "2021": {
+    "n": 136,
+    "per_day": 0.37,
+    "win": 58.8,
+    "pf": 0.62,
+    "net_r": -19.4,
+    "dd": 25.8,
+    "net_per_dd": -0.75
+   },
+   "2022": {
+    "n": 157,
+    "per_day": 0.43,
+    "win": 66.9,
+    "pf": 0.98,
+    "net_r": -1.2,
+    "dd": 10.6,
+    "net_per_dd": -0.11
+   },
+   "2023": {
+    "n": 144,
+    "per_day": 0.39,
+    "win": 68.8,
+    "pf": 1.1,
+    "net_r": 4.8,
+    "dd": 13.6,
+    "net_per_dd": 0.35
+   },
+   "2024": {
+    "n": 181,
+    "per_day": 0.49,
+    "win": 72.4,
+    "pf": 1.33,
+    "net_r": 16.4,
+    "dd": 8.4,
+    "net_per_dd": 1.95
+   },
+   "2025": {
+    "n": 199,
+    "per_day": 0.55,
+    "win": 80.4,
+    "pf": 2.42,
+    "net_r": 56.0,
+    "dd": 5.8,
+    "net_per_dd": 9.68
+   },
+   "2026": {
+    "n": 119,
+    "per_day": 0.36,
+    "win": 68.9,
+    "pf": 1.6,
+    "net_r": 23.5,
+    "dd": 7.1,
+    "net_per_dd": 3.33
+   },
+   "total": {
+    "n": 936,
+    "per_day": 0.43,
+    "win": 70.2,
+    "pf": 1.29,
+    "net_r": 80.1,
+    "dd": 27.7,
+    "net_per_dd": 2.9
+   },
+   "verdict": {
+    "years_ok": [
+     "2024",
+     "2025",
+     "2026"
+    ],
+    "more_signals": true,
+    "net_ok": true,
+    "passes": true
+   }
+  },
+  "DESK": {
+   "2021": {
+    "n": 78,
+    "per_day": 0.21,
+    "win": 55.1,
+    "pf": 0.74,
+    "net_r": -8.4,
+    "dd": 13.7,
+    "net_per_dd": -0.61
+   },
+   "2022": {
+    "n": 91,
+    "per_day": 0.25,
+    "win": 60.4,
+    "pf": 1.02,
+    "net_r": 0.8,
+    "dd": 8.2,
+    "net_per_dd": 0.09
+   },
+   "2023": {
+    "n": 79,
+    "per_day": 0.22,
+    "win": 60.8,
+    "pf": 1.13,
+    "net_r": 4.0,
+    "dd": 5.5,
+    "net_per_dd": 0.74
+   },
+   "2024": {
+    "n": 108,
+    "per_day": 0.3,
+    "win": 67.6,
+    "pf": 1.22,
+    "net_r": 7.5,
+    "dd": 5.7,
+    "net_per_dd": 1.32
+   },
+   "2025": {
+    "n": 119,
+    "per_day": 0.33,
+    "win": 73.1,
+    "pf": 1.93,
+    "net_r": 30.6,
+    "dd": 4.5,
+    "net_per_dd": 6.78
+   },
+   "2026": {
+    "n": 73,
+    "per_day": 0.22,
+    "win": 60.3,
+    "pf": 1.32,
+    "net_r": 9.5,
+    "dd": 7.9,
+    "net_per_dd": 1.21
+   },
+   "total": {
+    "n": 548,
+    "per_day": 0.25,
+    "win": 63.9,
+    "pf": 1.22,
+    "net_r": 44.0,
+    "dd": 13.7,
+    "net_per_dd": 3.21
+   },
+   "verdict": {
+    "years_ok": [],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "DESK_T125": {
+   "2021": {
+    "n": 89,
+    "per_day": 0.24,
+    "win": 57.3,
+    "pf": 0.78,
+    "net_r": -7.5,
+    "dd": 15.2,
+    "net_per_dd": -0.49
+   },
+   "2022": {
+    "n": 100,
+    "per_day": 0.27,
+    "win": 58.0,
+    "pf": 0.84,
+    "net_r": -6.8,
+    "dd": 12.9,
+    "net_per_dd": -0.53
+   },
+   "2023": {
+    "n": 83,
+    "per_day": 0.23,
+    "win": 61.4,
+    "pf": 1.09,
+    "net_r": 3.0,
+    "dd": 6.0,
+    "net_per_dd": 0.5
+   },
+   "2024": {
+    "n": 110,
+    "per_day": 0.3,
+    "win": 68.2,
+    "pf": 1.33,
+    "net_r": 10.9,
+    "dd": 5.7,
+    "net_per_dd": 1.92
+   },
+   "2025": {
+    "n": 124,
+    "per_day": 0.34,
+    "win": 74.2,
+    "pf": 1.88,
+    "net_r": 28.9,
+    "dd": 5.1,
+    "net_per_dd": 5.68
+   },
+   "2026": {
+    "n": 78,
+    "per_day": 0.23,
+    "win": 60.3,
+    "pf": 1.26,
+    "net_r": 8.2,
+    "dd": 7.8,
+    "net_per_dd": 1.06
+   },
+   "total": {
+    "n": 584,
+    "per_day": 0.27,
+    "win": 64.0,
+    "pf": 1.18,
+    "net_r": 36.7,
+    "dd": 20.4,
+    "net_per_dd": 1.8
+   },
+   "verdict": {
+    "years_ok": [
+     "2024"
+    ],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "UNION": {
+   "2021": {
+    "n": 87,
+    "per_day": 0.24,
+    "win": 55.2,
+    "pf": 0.68,
+    "net_r": -11.6,
+    "dd": 14.2,
+    "net_per_dd": -0.82
+   },
+   "2022": {
+    "n": 102,
+    "per_day": 0.28,
+    "win": 60.8,
+    "pf": 0.82,
+    "net_r": -7.3,
+    "dd": 10.7,
+    "net_per_dd": -0.68
+   },
+   "2023": {
+    "n": 85,
+    "per_day": 0.23,
+    "win": 64.7,
+    "pf": 1.2,
+    "net_r": 6.2,
+    "dd": 6.5,
+    "net_per_dd": 0.95
+   },
+   "2024": {
+    "n": 114,
+    "per_day": 0.31,
+    "win": 66.7,
+    "pf": 1.09,
+    "net_r": 3.4,
+    "dd": 7.8,
+    "net_per_dd": 0.44
+   },
+   "2025": {
+    "n": 124,
+    "per_day": 0.34,
+    "win": 76.6,
+    "pf": 2.05,
+    "net_r": 30.4,
+    "dd": 3.7,
+    "net_per_dd": 8.13
+   },
+   "2026": {
+    "n": 78,
+    "per_day": 0.23,
+    "win": 60.3,
+    "pf": 1.22,
+    "net_r": 6.9,
+    "dd": 8.4,
+    "net_per_dd": 0.82
+   },
+   "total": {
+    "n": 590,
+    "per_day": 0.27,
+    "win": 64.9,
+    "pf": 1.14,
+    "net_r": 28.2,
+    "dd": 23.3,
+    "net_per_dd": 1.21
+   },
+   "verdict": {
+    "years_ok": [],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "passing": [
+   "STACK2"
+  ],
+  "ship": "STACK2"
+ },
+ "crypto": {
+  "desk_weight": 0.6839,
+  "desk_alone": {
+   "2024": {
+    "n": 338,
+    "per_day": 0.92,
+    "win": 37.9,
+    "pf": 1.02,
+    "net_r": 3.7,
+    "dd": 23.4,
+    "net_per_dd": 0.16
+   },
+   "2025": {
+    "n": 348,
+    "per_day": 0.95,
+    "win": 38.8,
+    "pf": 1.14,
+    "net_r": 30.3,
+    "dd": 36.0,
+    "net_per_dd": 0.84
+   },
+   "2026": {
+    "n": 364,
+    "per_day": 1.09,
+    "win": 37.6,
+    "pf": 1.01,
+    "net_r": 1.4,
+    "dd": 60.5,
+    "net_per_dd": 0.02
+   },
+   "total": {
+    "n": 1050,
+    "per_day": 0.98,
+    "win": 38.1,
+    "pf": 1.05,
+    "net_r": 35.3,
+    "dd": 60.5,
+    "net_per_dd": 0.58
+   }
+  },
+  "BASE": {
+   "2024": {
+    "n": 568,
+    "per_day": 1.55,
+    "win": 68.8,
+    "pf": 1.27,
+    "net_r": 47.4,
+    "dd": 15.4,
+    "net_per_dd": 3.08
+   },
+   "2025": {
+    "n": 580,
+    "per_day": 1.59,
+    "win": 70.7,
+    "pf": 1.44,
+    "net_r": 72.0,
+    "dd": 14.6,
+    "net_per_dd": 4.92
+   },
+   "2026": {
+    "n": 562,
+    "per_day": 1.68,
+    "win": 71.2,
+    "pf": 1.43,
+    "net_r": 69.4,
+    "dd": 27.8,
+    "net_per_dd": 2.49
+   },
+   "total": {
+    "n": 1710,
+    "per_day": 1.6,
+    "win": 70.2,
+    "pf": 1.38,
+    "net_r": 188.8,
+    "dd": 27.8,
+    "net_per_dd": 6.78
+   }
+  },
+  "T125": {
+   "2024": {
+    "n": 608,
+    "per_day": 1.66,
+    "win": 68.6,
+    "pf": 1.26,
+    "net_r": 49.4,
+    "dd": 17.8,
+    "net_per_dd": 2.78
+   },
+   "2025": {
+    "n": 621,
+    "per_day": 1.7,
+    "win": 70.4,
+    "pf": 1.36,
+    "net_r": 64.0,
+    "dd": 17.3,
+    "net_per_dd": 3.7
+   },
+   "2026": {
+    "n": 591,
+    "per_day": 1.76,
+    "win": 71.2,
+    "pf": 1.41,
+    "net_r": 69.8,
+    "dd": 32.6,
+    "net_per_dd": 2.14
+   },
+   "total": {
+    "n": 1820,
+    "per_day": 1.71,
+    "win": 70.1,
+    "pf": 1.34,
+    "net_r": 183.2,
+    "dd": 32.6,
+    "net_per_dd": 5.62
+   },
+   "verdict": {
+    "years_ok": [
+     "2024",
+     "2026"
+    ],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "T100": {
+   "2024": {
+    "n": 622,
+    "per_day": 1.7,
+    "win": 66.9,
+    "pf": 1.2,
+    "net_r": 38.9,
+    "dd": 21.0,
+    "net_per_dd": 1.85
+   },
+   "2025": {
+    "n": 647,
+    "per_day": 1.77,
+    "win": 71.3,
+    "pf": 1.37,
+    "net_r": 66.1,
+    "dd": 14.9,
+    "net_per_dd": 4.43
+   },
+   "2026": {
+    "n": 614,
+    "per_day": 1.83,
+    "win": 72.5,
+    "pf": 1.48,
+    "net_r": 79.7,
+    "dd": 29.5,
+    "net_per_dd": 2.7
+   },
+   "total": {
+    "n": 1883,
+    "per_day": 1.77,
+    "win": 70.2,
+    "pf": 1.34,
+    "net_r": 184.7,
+    "dd": 29.5,
+    "net_per_dd": 6.25
+   },
+   "verdict": {
+    "years_ok": [
+     "2026"
+    ],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "STACK2": {
+   "2024": {
+    "n": 1016,
+    "per_day": 2.78,
+    "win": 68.7,
+    "pf": 1.26,
+    "net_r": 83.1,
+    "dd": 28.3,
+    "net_per_dd": 2.93
+   },
+   "2025": {
+    "n": 1044,
+    "per_day": 2.86,
+    "win": 71.2,
+    "pf": 1.44,
+    "net_r": 128.3,
+    "dd": 26.4,
+    "net_per_dd": 4.86
+   },
+   "2026": {
+    "n": 1008,
+    "per_day": 3.01,
+    "win": 69.2,
+    "pf": 1.35,
+    "net_r": 106.6,
+    "dd": 58.2,
+    "net_per_dd": 1.83
+   },
+   "total": {
+    "n": 3068,
+    "per_day": 2.88,
+    "win": 69.7,
+    "pf": 1.35,
+    "net_r": 318.0,
+    "dd": 58.2,
+    "net_per_dd": 5.46
+   },
+   "verdict": {
+    "years_ok": [
+     "2024",
+     "2025"
+    ],
+    "more_signals": true,
+    "net_ok": true,
+    "passes": false
+   }
+  },
+  "DESK": {
+   "2024": {
+    "n": 604,
+    "per_day": 1.65,
+    "win": 61.9,
+    "pf": 1.16,
+    "net_r": 35.0,
+    "dd": 18.2,
+    "net_per_dd": 1.92
+   },
+   "2025": {
+    "n": 627,
+    "per_day": 1.72,
+    "win": 64.3,
+    "pf": 1.39,
+    "net_r": 85.3,
+    "dd": 20.3,
+    "net_per_dd": 4.2
+   },
+   "2026": {
+    "n": 621,
+    "per_day": 1.85,
+    "win": 61.4,
+    "pf": 1.22,
+    "net_r": 53.9,
+    "dd": 39.1,
+    "net_per_dd": 1.38
+   },
+   "total": {
+    "n": 1852,
+    "per_day": 1.74,
+    "win": 62.5,
+    "pf": 1.25,
+    "net_r": 174.2,
+    "dd": 39.1,
+    "net_per_dd": 4.45
+   },
+   "verdict": {
+    "years_ok": [],
+    "more_signals": false,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "DESK_T125": {
+   "2024": {
+    "n": 668,
+    "per_day": 1.83,
+    "win": 60.6,
+    "pf": 1.11,
+    "net_r": 28.4,
+    "dd": 19.7,
+    "net_per_dd": 1.44
+   },
+   "2025": {
+    "n": 690,
+    "per_day": 1.89,
+    "win": 61.9,
+    "pf": 1.29,
+    "net_r": 76.8,
+    "dd": 22.4,
+    "net_per_dd": 3.42
+   },
+   "2026": {
+    "n": 682,
+    "per_day": 2.04,
+    "win": 59.5,
+    "pf": 1.18,
+    "net_r": 51.1,
+    "dd": 47.5,
+    "net_per_dd": 1.08
+   },
+   "total": {
+    "n": 2040,
+    "per_day": 1.91,
+    "win": 60.7,
+    "pf": 1.2,
+    "net_r": 156.2,
+    "dd": 47.5,
+    "net_per_dd": 3.29
+   },
+   "verdict": {
+    "years_ok": [],
+    "more_signals": true,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "UNION": {
+   "2024": {
+    "n": 713,
+    "per_day": 1.95,
+    "win": 61.7,
+    "pf": 1.11,
+    "net_r": 30.6,
+    "dd": 26.1,
+    "net_per_dd": 1.17
+   },
+   "2025": {
+    "n": 746,
+    "per_day": 2.04,
+    "win": 63.0,
+    "pf": 1.27,
+    "net_r": 72.7,
+    "dd": 28.5,
+    "net_per_dd": 2.55
+   },
+   "2026": {
+    "n": 744,
+    "per_day": 2.22,
+    "win": 62.5,
+    "pf": 1.23,
+    "net_r": 63.7,
+    "dd": 51.4,
+    "net_per_dd": 1.24
+   },
+   "total": {
+    "n": 2203,
+    "per_day": 2.07,
+    "win": 62.4,
+    "pf": 1.2,
+    "net_r": 167.0,
+    "dd": 51.4,
+    "net_per_dd": 3.25
+   },
+   "verdict": {
+    "years_ok": [],
+    "more_signals": true,
+    "net_ok": false,
+    "passes": false
+   }
+  },
+  "passing": [],
+  "ship": null
+ }
+}

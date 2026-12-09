@@ -1562,7 +1562,12 @@ class TestSimulationWorkspaceService:
             market = se.market_for(sym)
             # crypto HARMAN on crypto pairs; gold has its own HARMAN when its research passed (tools/gold_search.py)
             allowed = (market == "CRYPTO" and spec.asset_class == "CRYPTO") or market == "GOLD"
-            if not allowed or not se.blend_config(market) or sym in open_symbols:
+            # gold HARMAN may hold a second same-direction position (blend `max_open_per_pair`, tools/more_signals_study.py)
+            stack = int((se.blend_config(market) or {}).get("max_open_per_pair") or 1)
+            mine = [t for t in ai_open if str(t.get("symbol") or "") == sym]
+            if not allowed or not se.blend_config(market):
+                continue
+            if sym in open_symbols and (stack < 2 or not mine or len(mine) >= stack):
                 continue
             last = self._harman_checked_hour.get(sym, 0)
             if last >= slot and now_ts - last < HARMAN_RECHECK_SEC:
@@ -1602,6 +1607,9 @@ class TestSimulationWorkspaceService:
                 "entry_price": sig.get("entry_price"), "stop_loss": sig.get("stop_loss"), "reason_tr": sig.get("reason_tr"),
             })
             d = str(sig["direction"])
+            if mine and any(str(t.get("direction") or "") != d for t in mine):
+                self._harman_taken.add((sym, known))  # a second position only in the open one's direction
+                continue
             # Agent desk (app/ai/agent_desk.py): its verdict is always recorded; it filters only after its forward
             # verdict is PROMOTE. A failed or slow desk never blocks a trade.
             desk_c = {"symbol": sym, "direction": d, "known": known, "trigger_engine": names.get(eng["id"], eng["id"])}

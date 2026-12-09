@@ -201,6 +201,126 @@
      "dd": 13.5
     }
    }
+  },
+  "max_open_per_pair": 2,
+  "stack_tr": "Aynı yönde ikinci pozisyona izin verilir (en çok 2). tools/more_signals_study.py: önceden sabitlenen kuralı geçti; 2021-2026 günde 0.25 -> 0.43 sinyal, PF 1.31 -> 1.29, net +50.4R -> +80.1R; en büyük düşüş 13.5R -> 27.7R (iki pozisyon birlikte).",
+  "stack_evidence": {
+   "one_position": {
+    "2021": {
+     "n": 76,
+     "per_day": 0.21,
+     "win": 59.2,
+     "pf": 0.72,
+     "net_r": -8.0,
+     "dd": 13.2
+    },
+    "2022": {
+     "n": 90,
+     "per_day": 0.25,
+     "win": 66.7,
+     "pf": 0.98,
+     "net_r": -0.6,
+     "dd": 4.4
+    },
+    "2023": {
+     "n": 77,
+     "per_day": 0.21,
+     "win": 66.2,
+     "pf": 1.11,
+     "net_r": 2.9,
+     "dd": 4.6
+    },
+    "2024": {
+     "n": 106,
+     "per_day": 0.29,
+     "win": 70.8,
+     "pf": 1.27,
+     "net_r": 8.1,
+     "dd": 5.4
+    },
+    "2025": {
+     "n": 117,
+     "per_day": 0.32,
+     "win": 79.5,
+     "pf": 2.41,
+     "net_r": 33.3,
+     "dd": 3.7
+    },
+    "2026": {
+     "n": 70,
+     "per_day": 0.21,
+     "win": 67.1,
+     "pf": 1.61,
+     "net_r": 14.8,
+     "dd": 3.5
+    },
+    "total": {
+     "n": 536,
+     "per_day": 0.25,
+     "win": 69.2,
+     "pf": 1.31,
+     "net_r": 50.4,
+     "dd": 13.5
+    }
+   },
+   "two_positions": {
+    "2021": {
+     "n": 136,
+     "per_day": 0.37,
+     "win": 58.8,
+     "pf": 0.62,
+     "net_r": -19.4,
+     "dd": 25.8
+    },
+    "2022": {
+     "n": 157,
+     "per_day": 0.43,
+     "win": 66.9,
+     "pf": 0.98,
+     "net_r": -1.2,
+     "dd": 10.6
+    },
+    "2023": {
+     "n": 144,
+     "per_day": 0.39,
+     "win": 68.8,
+     "pf": 1.1,
+     "net_r": 4.8,
+     "dd": 13.6
+    },
+    "2024": {
+     "n": 181,
+     "per_day": 0.49,
+     "win": 72.4,
+     "pf": 1.33,
+     "net_r": 16.4,
+     "dd": 8.4
+    },
+    "2025": {
+     "n": 199,
+     "per_day": 0.55,
+     "win": 80.4,
+     "pf": 2.42,
+     "net_r": 56.0,
+     "dd": 5.8
+    },
+    "2026": {
+     "n": 119,
+     "per_day": 0.36,
+     "win": 68.9,
+     "pf": 1.6,
+     "net_r": 23.5,
+     "dd": 7.1
+    },
+    "total": {
+     "n": 936,
+     "per_day": 0.43,
+     "win": 70.2,
+     "pf": 1.29,
+     "net_r": 80.1,
+     "dd": 27.7
+    }
+   }
   }
  },
  "engines": [

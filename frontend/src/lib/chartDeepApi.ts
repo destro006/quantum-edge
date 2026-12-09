@@ -501,7 +501,7 @@ export const chartDeepApi = {
   /** One extra engine's historical signals with each finished trade's result (display only) */
   /** Every engine on `symbol` in one call; each signal lists the other engines that confirmed it */
   getAllEngineSignals: (symbol: string) =>
-    reqJson<AllEngineSignalsResponse>(`/api/signals/engines/all?symbol=${encodeURIComponent(symbol)}`),
+    reqJson<AllEngineSignalsResponse>(`/api/signals/engines/all?symbol=${encodeURIComponent(symbol)}&desk=true`),
 
   getEngineSignals: (symbol: string, engine: string) =>
     reqJson<EngineSignalsResponse>(`/api/signals/engine?symbol=${encodeURIComponent(symbol)}&engine=${encodeURIComponent(engine)}`),

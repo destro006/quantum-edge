@@ -1,5 +1,5 @@
 {
-  "title_tr": "XAUUSD: Asya seansı filtresi",
-  "body_tr": "Altın HARMAN artık Asya seansında (22:00-06:00 UTC) çıkan sinyalleri almıyor. 2021-2026 testinde kâr faktörü 1,22'den 1,31'e çıktı, en büyük düşüş 17,5R'den 13,5R'ye indi. Filtresiz sürüm ölçülmeye devam ediyor; 30 sinyal sonra filtre daha kötüyse kendiliğinden kapanır.",
+  "title_tr": "Ajan masası grafikte + altında ikinci pozisyon",
+  "body_tr": "Ajan masasının al/sat sinyalleri artık grafikte 'AJAN' adıyla kendi motoru olarak görünüyor; HARMAN'a karışmıyor. Altın HARMAN aynı yönde ikinci pozisyona izin veriyor: 2021-2026 testinde sinyal günde 0,25'ten 0,43'e çıktı, kâr faktörü 1,29 kaldı.",
   "deep_link": "/test"
 }

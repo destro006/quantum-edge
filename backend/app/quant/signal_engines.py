@@ -270,13 +270,14 @@ def blend_config(market: str = "CRYPTO") -> Optional[dict[str, Any]]:
 
 def blend_select(
     cands: Sequence[dict[str, Any]], weights: dict[str, float], window_h: int, threshold: float,
-    accept: Optional[Any] = None,
+    accept: Optional[Any] = None, max_open: int = 1,
 ) -> list[dict[str, Any]]:
     """Weighted-vote blend on ONE pair. `cands`: {eng, dir, known, done (None while open), ...} for every engine
     signal. A signal is taken when its engine's weight plus the latest same-side (+) / opposite-side (-) vote of
     every other engine within `window_h` hours before it reaches `threshold`, and only while the pair is flat.
     Causal: a vote counts from the close of its bar (`known`). Returns the taken candidates with `score` and
-    `voters` added (same function as the research)."""
+    `voters` added (same function as the research). `max_open` > 1 (gold, tools/more_signals_study.py STACK2):
+    a further same-direction signal may open while fewer than `max_open` positions are open."""
     rows = sorted(cands, key=lambda z: (z["known"], z["eng"]))
     w = int(window_h) * 3600
     taken: list[dict[str, Any]] = []
@@ -292,6 +293,14 @@ def blend_select(
             same = p["dir"] == c["dir"]
             score += float(weights.get(p["eng"], 0.0)) * (1 if same else -1)
             voters.append({"engine": p["eng"], "same_side": same})
+        if max_open > 1:
+            if score < threshold or (accept is not None and not accept(c)):
+                continue
+            open_ = [t for t in taken if (t["done"] if t.get("done") is not None else 1 << 62) > c["known"]]
+            if len(open_) >= max_open or any(t["dir"] != c["dir"] for t in open_):
+                continue
+            taken.append({**c, "score": round(score, 2), "voters": voters})
+            continue
         if score < threshold or c["known"] < busy:
             continue
         if accept is not None and not accept(c):  # e.g. a market-regime filter; a rejected signal leaves the pair flat
@@ -327,7 +336,8 @@ def blend_from_packs(
                           "done": sg.get("exit_ts"), "signal": sg})
     out = []
     accept = None if ignore_session or not cfg.get("skip_hours_utc") else (lambda c: session_ok(cfg, c["known"]))
-    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"]), accept=accept):
+    for c in blend_select(cands, cfg["weights"], int(cfg["window_h"]), float(cfg["threshold"]), accept=accept,
+                          max_open=int(cfg.get("max_open_per_pair") or 1)):
         out.append({**c["signal"], "engine": c["eng"], "score": c["score"], "voters": c["voters"]})
     return out
 

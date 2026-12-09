@@ -295,7 +295,8 @@ async def test_all_engines_endpoint_returns_the_blend(monkeypatch: pytest.Monkey
         fx = (await client.get("/api/signals/engines/all", params={"symbol": "EURUSD"})).json()
     assert fx["blend"]["enabled"] is False and "kripto" in fx["blend"]["note_tr"]
     assert [p["engine"] for p in r["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]  # the voter-only engine is not a chart engine
-    assert [e["id"] for e in lst["engines"]] == ["CONNORS_1H", "RSI2_PB_1H"]
+    # the agent desk is listed under its own name; its signals come only with `desk=true` (chart requests)
+    assert [e["id"] for e in lst["engines"]] == ["CONNORS_1H", "RSI2_PB_1H", "AJAN_MASASI"]
     b = r["blend"]
     assert b["enabled"] and b["signals"] and b["stats"]["count"] == sum(1 for s in b["signals"] if s["outcome"] != "OPEN")
     assert all(s["score"] >= 0.5 for s in b["signals"])
