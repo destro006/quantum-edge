@@ -240,7 +240,7 @@ def _stats(rows: list[tuple[Any, ...]], idx_r: int) -> dict[str, Any]:
 def report_sync(path: Optional[Path] = None, symbol: Optional[str] = None) -> dict[str, Any]:
     conn = _connect(path)
     try:
-        q = "SELECT symbol, timeframe, guards, meta_prob, meta_take, current_take, outcome, net_r, recorded_at FROM meta_shadow"
+        q = "SELECT symbol, timeframe, guards, meta_prob, meta_take, current_take, outcome, net_r, recorded_at, bar_ts FROM meta_shadow"
         args: tuple[Any, ...] = ()
         if symbol:
             q += " WHERE symbol = ?"
@@ -265,15 +265,19 @@ def report_sync(path: Optional[Path] = None, symbol: Optional[str] = None) -> di
     def _g(r: Any) -> list[str]:
         return [x for x in str(r[2]).split(",") if x]
 
-    chall = [r for r in done if nc.takes(_g(r))]
+    # forward evidence only: crypto candidates whose bar came after the rule was fixed (see nfi_confluence)
+    fwd = [r for r in done if nc.counts(r[0], r[9])]
+    chall = [r for r in fwd if nc.takes(_g(r))]
     extra = [r for r in chall if r[5] != 1]  # taken by the challenger only (the guards blocked them)
-    st_cur, st_ch, st_ex = _stats([r for r in done if r[5] == 1], 7), _stats(chall, 7), _stats(extra, 7)
+    st_cur, st_ch, st_ex = _stats([r for r in fwd if r[5] == 1], 7), _stats(chall, 7), _stats(extra, 7)
     high = [r for r in chall if (nc.score(_g(r)) or 0) >= nc.HIGH_AT]
+    days = max(0.0, (max((int(r[9]) for r in fwd), default=nc.REGISTERED_TS) - nc.REGISTERED_TS) / 86400.0)
     challenger = {
-        "rule_tr": "Pump/Dump/L1 mutlak; ölü bant −25, komisyon −30, bekleme −20; puan ≥ 55 alınır",
-        "challenger": st_ch, "extra_only": st_ex, "high_conviction": _stats(high, 7),
-        "min_extra": nc.MIN_EXTRA,
-        "verdict": nc.verdict(st_ex.get("count", 0), st_ex.get("pf"), st_ch.get("pf"), st_cur.get("pf")),
+        "rule_tr": "Pump/Dump/L1 mutlak; ölü bant −25, komisyon −30, bekleme −20; puan ≥ 55 alınır (yalnız kripto)",
+        "evidence_tr": "Yalnız kural sabitlendikten (07.12.2026) sonra oluşan kripto adaylar sayılır; geriye dönük doldurulan geçmiş kanıt değildir.",
+        "current": st_cur, "challenger": st_ch, "extra_only": st_ex, "high_conviction": _stats(high, 7),
+        "min_extra": nc.MIN_EXTRA, "min_days": nc.MIN_DAYS, "days": round(days, 1),
+        "verdict": nc.verdict(st_ex.get("count", 0), st_ex.get("pf"), st_ch.get("pf"), st_cur.get("pf"), days),
     }
     return {
         "nfi_confluence_challenger": challenger,

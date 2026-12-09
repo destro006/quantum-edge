@@ -806,6 +806,10 @@ export interface EvolutionReport {
     challenger?: { count: number; win_rate_pct?: number; net_r?: number; pf?: number | null };
     extra_only?: { count: number; win_rate_pct?: number; net_r?: number; pf?: number | null };
     min_extra?: number;
+    min_days?: number;
+    days?: number;
+    evidence_tr?: string;
+    current?: { count: number; win_rate_pct?: number; net_r?: number; pf?: number | null };
     verdict?: "MEASURING" | "PROMOTE" | "REJECT";
   };
 }

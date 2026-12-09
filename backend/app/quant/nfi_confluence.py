@@ -11,6 +11,11 @@ outcome), next to the current all-guards system. Rule, fixed before any result: 
 candidates that only the challenger takes, recommend promotion if those extra candidates have PF >= 1.0 and the
 challenger's total PF is not below the current system's; otherwise reject. Earlier multi-year tests found
 guard-blocked candidates losing (CHOP PF 0.91, COOLDOWN 0.94), so a rejection is the expected outcome.
+
+Correction (2026-12-09): the ledger's first cycle back-filled a month of candidates whose outcomes were already
+known, and the first report counted them ("PROMOTE" on 368 old candidates). That is not forward evidence. Only
+candidates whose bar is at or after REGISTERED_TS (the commit that fixed this rule) count, the forward window must
+span MIN_DAYS, and gold is excluded: on the same ledger gold's soft guards do protect (CHOP PF 0.68, COOLDOWN 0.35).
 """
 
 from __future__ import annotations
@@ -22,6 +27,14 @@ PENALTY = {"CHOP": 25, "FEE": 30, "COOLDOWN": 20}
 TAKE_AT = 55
 HIGH_AT = 70
 MIN_EXTRA = 100
+MIN_DAYS = 30
+REGISTERED_TS = 1796637215  # 2026-12-07T09:53:35Z, commit 433ca5c: candidates before this are not evidence
+EXCLUDED_SYMBOLS = frozenset({"XAUUSD"})
+
+
+def counts(symbol: str, bar_ts: int) -> bool:
+    """Whether a ledger row is forward evidence for the challenger."""
+    return symbol not in EXCLUDED_SYMBOLS and int(bar_ts) >= REGISTERED_TS
 
 
 def score(guards: Iterable[str]) -> int | None:
@@ -37,8 +50,10 @@ def takes(guards: Iterable[str]) -> bool:
     return s is not None and s >= TAKE_AT
 
 
-def verdict(extra_n: int, extra_pf: float | None, challenger_pf: float | None, current_pf: float | None) -> str:
-    if extra_n < MIN_EXTRA:
+def verdict(
+    extra_n: int, extra_pf: float | None, challenger_pf: float | None, current_pf: float | None, days: float = MIN_DAYS
+) -> str:
+    if extra_n < MIN_EXTRA or days < MIN_DAYS:
         return "MEASURING"
     if extra_pf is not None and extra_pf >= 1.0 and (challenger_pf or 0) >= (current_pf or 0):
         return "PROMOTE"

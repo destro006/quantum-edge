@@ -76,6 +76,7 @@ def test_confluence_score_keeps_hard_guards_absolute() -> None:
     assert nc.verdict(20, 1.5, 1.4, 1.2) == "MEASURING"
     assert nc.verdict(150, 1.1, 1.3, 1.2) == "PROMOTE"
     assert nc.verdict(150, 0.9, 1.3, 1.2) == "REJECT" and nc.verdict(150, 1.1, 1.1, 1.2) == "REJECT"
+    assert nc.verdict(150, 1.1, 1.3, 1.2, days=10) == "MEASURING"  # not enough forward time yet
 
 
 def test_shadow_report_measures_the_challenger(tmp_path: Any) -> None:
@@ -86,12 +87,20 @@ def test_shadow_report_measures_the_challenger(tmp_path: Any) -> None:
     rows = [  # (guards, current_take, net_r)
         ("", 1, 1.0), ("", 1, -1.0), ("CHOP", 0, 0.5), ("COOLDOWN", 0, -1.0), ("PUMP", 0, 2.0), ("FEE,CHOP", 0, 3.0),
     ]
+    from app.quant import nfi_confluence as nc
+
+    t0 = nc.REGISTERED_TS
     for i, (g, cur, r) in enumerate(rows):
         conn.execute("INSERT INTO meta_shadow VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                     ("BTC/USDT", "1h", 1000 + i, "SELL", "S1", g, 0.5, 0, cur, "WIN" if r > 0 else "LOSS", r, "v1", "2026-12-07", "2026-12-07"))
+                     ("BTC/USDT", "1h", t0 + 3600 * i, "SELL", "S1", g, 0.5, 0, cur, "WIN" if r > 0 else "LOSS", r, "v1", "2026-12-07", "2026-12-07"))
+    # not evidence: a back-filled candidate from before the rule was fixed, and gold (its soft guards protect)
+    conn.execute("INSERT INTO meta_shadow VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 ("BTC/USDT", "1h", t0 - 3600, "SELL", "S1", "CHOP", 0.5, 0, 0, "WIN", 5.0, "v1", "2026-12-02", "2026-12-02"))
+    conn.execute("INSERT INTO meta_shadow VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 ("XAUUSD", "1h", t0 + 60, "SELL", "S1", "CHOP", 0.5, 0, 0, "WIN", 5.0, "v1", "2026-12-07", "2026-12-07"))
     conn.commit()
     conn.close()
     ch = ms.report_sync(path=db)["nfi_confluence_challenger"]
     assert ch["challenger"]["count"] == 4  # the 2 current + CHOP + COOLDOWN; PUMP and FEE+CHOP stay out
     assert ch["extra_only"]["count"] == 2 and ch["extra_only"]["net_r"] == -0.5
-    assert ch["verdict"] == "MEASURING"
+    assert ch["current"]["count"] == 2 and ch["verdict"] == "MEASURING"

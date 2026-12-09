@@ -227,12 +227,12 @@ export function EvolutionCenter({ busy, onPatch }: { busy: boolean; onPatch: (p:
             <span className={`rounded px-1.5 py-0.5 text-[10px] ${
               rep.nfi_challenger.verdict === "PROMOTE" ? "bg-long/15 text-long" : rep.nfi_challenger.verdict === "REJECT" ? "bg-short/15 text-short" : "bg-amber-500/15 text-amber-300"
             }`}>
-              {rep.nfi_challenger.verdict === "PROMOTE" ? "Terfi önerilir" : rep.nfi_challenger.verdict === "REJECT" ? "Reddedildi" : `Ölçülüyor (${rep.nfi_challenger.extra_only?.count ?? 0}/${rep.nfi_challenger.min_extra ?? 100} ek aday)`}
+              {rep.nfi_challenger.verdict === "PROMOTE" ? "Terfi önerilir" : rep.nfi_challenger.verdict === "REJECT" ? "Reddedildi" : `Ölçülüyor (${rep.nfi_challenger.extra_only?.count ?? 0}/${rep.nfi_challenger.min_extra ?? 100} ek aday · ${f(rep.nfi_challenger.days ?? 0, 0)}/${rep.nfi_challenger.min_days ?? 30} gün)`}
             </span>
           </div>
-          <div>{rep.nfi_challenger.rule_tr}. İşlem açmaz; her NFI adayı canlıda kaydedilip sonucu ölçülür.</div>
+          <div>{rep.nfi_challenger.rule_tr}. İşlem açmaz; her NFI adayı canlıda kaydedilip sonucu ölçülür. {rep.nfi_challenger.evidence_tr}</div>
           <div>
-            Rakip toplam: {rep.nfi_challenger.challenger?.count ?? 0} aday · PF {f(rep.nfi_challenger.challenger?.pf ?? null)} · yalnız rakibin açtıkları:{" "}
+            Mevcut sistem: {rep.nfi_challenger.current?.count ?? 0} aday · PF {f(rep.nfi_challenger.current?.pf ?? null)} · Rakip toplam: {rep.nfi_challenger.challenger?.count ?? 0} aday · PF {f(rep.nfi_challenger.challenger?.pf ?? null)} · yalnız rakibin açtıkları:{" "}
             {rep.nfi_challenger.extra_only?.count ?? 0} aday · isabet %{f(rep.nfi_challenger.extra_only?.win_rate_pct ?? null, 0)} · PF {f(rep.nfi_challenger.extra_only?.pf ?? null)}
           </div>
         </div>
