@@ -176,7 +176,9 @@ const ENG_KEYS: Record<EngScope, string> = { PRO: "qe:engines:v1", PERSONAL: "qe
 // BUY / SELL on the charts. Charts only: the autonomous trader still trades HARMAN's weighted vote.
 const ENG_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true };
 export const BLEND_ID = "HARMAN";
+export const APEX_ID = "APEX";
 const BLEND_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true }; // HARMAN on everywhere by default
+const APEX_DEFAULT_ON: Record<EngScope, boolean> = { PRO: true, PERSONAL: true }; // APEX overlay on by default per workspace
 const engListeners = new Set<() => void>();
 const engCurrent: Partial<Record<EngScope, string>> = {};
 
@@ -215,7 +217,14 @@ export function useEngineToggles(scope: EngScope = "PRO"): {
     () => "{}",
   );
   const map = parseEng(raw);
-  const isOn = (id: string) => (id in map ? Boolean(map[id]) : id === BLEND_ID ? BLEND_DEFAULT_ON[scope] : ENG_DEFAULT_ON[scope]);
+  const isOn = (id: string) =>
+    id in map
+      ? Boolean(map[id])
+      : id === BLEND_ID
+        ? BLEND_DEFAULT_ON[scope]
+        : id === APEX_ID
+          ? APEX_DEFAULT_ON[scope]
+          : ENG_DEFAULT_ON[scope];
   const set = (id: string, on: boolean) => {
     const next = JSON.stringify({ ...parseEng(engSnapshot(scope)), [id]: on });
     engCurrent[scope] = next;

@@ -37,9 +37,10 @@ from app.ai import agent_desk, fable_decider, tradingagents_shadow
 from app.simulation import risk_gate
 
 HARMAN_ID = "HARMAN"
+APEX_ID = "APEX"
 NFI_ID = "NFI_V12"
 ENGINE_PLAN_PROFILE = "ENGINE_PLAN"
-_ENGINE_TOKENS = (HARMAN_ID, st4h.ENGINE_ID, NFI_ID)
+_ENGINE_TOKENS = (HARMAN_ID, APEX_ID, st4h.ENGINE_ID, NFI_ID)
 
 
 def E_DESCRIBE(plan: dict[str, Any]) -> str:  # noqa: N802
@@ -72,8 +73,10 @@ async def live_quote(symbol: str) -> Any:
 
 
 def engine_tokens(value: Any) -> set[str]:
-    """Engines in an `autonomous_engine` setting ("HARMAN+NFI_V12", "BOTH", ...)."""
-    raw = str(value or "").upper()
+    """Engines in an `autonomous_engine` setting ("HARMAN+APEX", "APEX", "BOTH", "NONE", ...)."""
+    raw = str(value or "").strip().upper()
+    if raw == "NONE":
+        return set()
     if raw == "BOTH":
         return {st4h.ENGINE_ID, NFI_ID}
     toks = {t.strip() for t in raw.split("+") if t.strip() in _ENGINE_TOKENS}
@@ -81,6 +84,8 @@ def engine_tokens(value: Any) -> set[str]:
 
 
 def normalize_engine_setting(value: Any) -> str:
+    if str(value or "").strip().upper() == "NONE":
+        return "NONE"
     toks = engine_tokens(value)
     if toks == {st4h.ENGINE_ID, NFI_ID}:
         return "BOTH"
@@ -166,6 +171,9 @@ class TestSimulationWorkspaceService:
         self._harman_checked_hour: dict[str, int] = {}  # last check time per pair
         self._harman_done_slot: dict[str, int] = {}
         self._harman_taken: set[tuple[str, int]] = set()
+        self._apex_checked_hour: dict[str, int] = {}
+        self._apex_done_slot: dict[str, int] = {}
+        self._apex_taken: set[tuple[str, int]] = set()
         self._fable_tasks: set[Any] = set()
         self._risk_logged: dict[tuple[str, str], float] = {}
         self._st_retry_at: dict[str, float] = {}
@@ -256,6 +264,14 @@ class TestSimulationWorkspaceService:
         norm = self._normalize_config(merged)
         await self._storage().save_test_workspace_config(norm)
         self._config_cache = norm
+        if "autonomous_engine" in patch:
+            try:
+                from app.apex.config_state import update_apex_config
+
+                apex_on_in_test = APEX_ID in engine_tokens(norm.get("autonomous_engine"))
+                await update_apex_config({"test_trader_enabled": apex_on_in_test})
+            except Exception as exc:
+                logger.debug("APEX test_trader_enabled sync warning: %s", exc)
         return dict(norm)
 
     async def _broadcast_positions_delta(self) -> None:
@@ -1652,6 +1668,168 @@ class TestSimulationWorkspaceService:
             used_margin += float(tr.get("margin_used") or eff_stake)
         return used_margin
 
+    async def _apex_entries(
+        self,
+        cfg: dict[str, Any],
+        candidate_syms: list[str],
+        open_symbols: set[str],
+        ai_open: list[dict[str, Any]],
+        max_open: int,
+        used_margin: float,
+        budget_cap: float,
+        stake_usd: float,
+        now_ts: float,
+    ) -> float:
+        """Isolated APEX (`APEX_TRUTH_V1`) entries for `/test` $100 simulated trader.
+        Immediately returns with zero work if APEX master switch (`enabled`) is OFF."""
+        from app.apex import (
+            evaluate_apex_for_symbol,
+            get_apex_config,
+            is_apex_enabled_fast,
+            load_apex_registry_sync,
+        )
+        from app.apex.regime import timeframe_to_seconds
+
+        if not is_apex_enabled_fast():
+            return used_margin
+        apex_cfg = await get_apex_config()
+        if not apex_cfg.get("enabled", True):
+            return used_margin
+
+        slot = (int(now_ts) // HARMAN_SLOT_SEC) * HARMAN_SLOT_SEC
+        if now_ts - slot > HARMAN_WINDOW_SEC:
+            return used_margin
+
+        reg_doc = await asyncio.to_thread(load_apex_registry_sync)
+        pairs_reg = reg_doc.get("pairs") or {}
+        budget = 3
+
+        for sym in candidate_syms:
+            if len(ai_open) >= max_open or budget <= 0:
+                break
+            pinfo = pairs_reg.get(sym)
+            if not pinfo or not pinfo.get("supported") or sym in open_symbols:
+                continue
+            last = self._apex_checked_hour.get(sym, 0)
+            if last >= slot and now_ts - last < HARMAN_RECHECK_SEC:
+                continue
+            if self._apex_done_slot.get(sym) == slot:
+                continue
+            if not is_symbol_market_open(sym):
+                continue
+
+            budget -= 1
+            self._apex_checked_hour[sym] = int(now_ts)
+            try:
+                pack = await evaluate_apex_for_symbol(sym, range_key="1A", now_ts=now_ts, mark_live_forward=True)
+            except Exception as exc:
+                logger.warning("APEX evaluation failed for %s: %s", sym, exc)
+                self._apex_checked_hour.pop(sym, None)
+                continue
+
+            sigs = pack.get("signals") or []
+            if not sigs:
+                continue
+            sig = sigs[-1]
+            known = int(sig["entry_ts"])
+            if not (slot <= known <= now_ts) or (sym, known) in self._apex_taken:
+                continue
+            self._apex_done_slot[sym] = slot
+            d = str(sig["direction"])
+            spec = get_instrument(sym)
+
+            risk = self._news_risk_for(sym, d, now_ts)
+            if risk["block"]:
+                self._apex_taken.add((sym, known))
+                self._append_trader_log(
+                    sym,
+                    "SKIP",
+                    f"🛡️ {sym} APEX {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — "
+                    + " · ".join(risk["reasons_tr"]),
+                )
+                continue
+            if not await self._risk_allows(cfg, sym, d, spec.asset_class, known):
+                self._apex_taken.add((sym, known))
+                continue
+            try:
+                tk = await live_quote(sym)
+            except Exception:
+                continue
+            if not tk or tk.status != "LIVE" or tk.price <= 0:
+                continue
+
+            tf = str(sig.get("timeframe") or pinfo.get("timeframe") or "4h")
+            tf_sec = timeframe_to_seconds(tf)
+            ex_raw = pinfo.get("exit_config") or {}
+            tp1_r = float(ex_raw.get("tp1_r") or 1.5)
+            tp2_r = float(ex_raw.get("tp2_r") or 3.0)
+            part = float(ex_raw.get("tp1_part") or 0.50)
+            lock_r = float(ex_raw.get("lock_r_after_tp1") or 0.15)
+            trail_atr = float(ex_raw.get("chandelier_atr_mult") or 2.6)
+            max_hold_bars = int(ex_raw.get("max_hold_bars") or 32)
+
+            ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
+            sl_dist = abs(float(sig["entry_price"]) - float(sig["sl_price"]))
+            if sl_dist <= 0:
+                continue
+            sgn = 1 if d == "BUY" else -1
+            eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+            next_bar_open_close_ts = ((int(now_ts) // tf_sec) + 1) * tf_sec
+
+            apex_plan = {
+                "name": "APEX_ASYM",
+                "tp_r": None,
+                "ma_exit": False,
+                "tp1_r": tp1_r,
+                "part": part,
+                "lock_r": lock_r,
+                "lock_after_ts": next_bar_open_close_ts,
+                "lock_applied": False,
+                "trail_atr": trail_atr,
+                "trail_from_r": tp1_r,
+                "cap_r": tp2_r,
+                "timeframe": tf,
+                "max_hold_sec": max_hold_bars * tf_sec,
+            }
+            self._apex_taken.add((sym, known))
+            tr = await self.place_order(
+                symbol=sym,
+                direction=d,
+                timeframe=tf,
+                stop_loss=round(ref - sgn * sl_dist, spec.decimals),
+                tp1=round(ref + sgn * tp1_r * sl_dist, spec.decimals),
+                tp2=round(ref + sgn * tp2_r * sl_dist, spec.decimals),
+                budget_usd=eff_stake,
+                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
+                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                strategy_source="AI_TRADER",
+                entry_context_override={
+                    "engine": APEX_ID,
+                    "engine_version": "APEX_TRUTH_V1",
+                    "exit_profile": ENGINE_PLAN_PROFILE,
+                    "exit_plan": apex_plan,
+                    "timeframe": tf,
+                    "atr_val": sl_dist / 1.65,
+                    "signal_known_ts": known,
+                    "confluence_score": float(sig.get("score") or 80.0),
+                    "reason_tr": str(sig.get("reason_tr") or "◈ APEX 3 sütun onayı"),
+                    "rr_ratio": tp2_r,
+                    **risk["record"],
+                },
+            )
+            if tr is None:
+                continue
+            self._append_trader_log(
+                sym,
+                "OPEN",
+                f"◈ {sym} APEX {'AL' if d == 'BUY' else 'SAT'} açıldı — {sig.get('regime_label_tr')} · "
+                f"+{tp1_r:.1f}R (%50) / +{tp2_r:.1f}R hedef",
+            )
+            ai_open.append(tr)
+            open_symbols.add(sym)
+            used_margin += float(tr.get("margin_used") or eff_stake)
+        return used_margin
+
     async def _risk_allows(self, cfg: dict[str, Any], sym: str, d: str, asset_class: str, signal_known_ts: Optional[int]) -> bool:
         """Deterministic risk gate (app/simulation/risk_gate.py); logs the reason once per pair and rule."""
         st = self._storage()
@@ -1923,12 +2101,26 @@ class TestSimulationWorkspaceService:
             pos["lot_size"] = rem_qty
             pos["tp1_hit"] = True
             pos["breakeven_armed"] = True
-            lock = round(entry + (1 if d == "BUY" else -1) * float(plan.get("lock_r") or 0.0) * one_r, spec.decimals)
-            pos["stop_loss"] = max(cur_sl, lock) if d == "BUY" else min(cur_sl, lock)
-            cur_sl = float(pos["stop_loss"])
+            lock_after = float(plan.get("lock_after_ts") or 0.0)
+            if lock_after <= 0.0 or now_ts >= lock_after:
+                lock = round(entry + (1 if d == "BUY" else -1) * float(plan.get("lock_r") or 0.0) * one_r, spec.decimals)
+                pos["stop_loss"] = max(cur_sl, lock) if d == "BUY" else min(cur_sl, lock)
+                cur_sl = float(pos["stop_loss"])
+                plan["lock_applied"] = True
             qty = rem_qty
             transitioned = True
             self._append_trader_log(sym, "MANAGE", f"✅ {sym} +{float(tp1_r):.1f}R: %{part * 100:.0f} kâra alındı, stop {cur_sl}")
+
+        if pos.get("tp1_hit") and not plan.get("lock_applied"):
+            lock_after = float(plan.get("lock_after_ts") or 0.0)
+            if lock_after > 0.0 and now_ts >= lock_after:
+                lock = round(entry + (1 if d == "BUY" else -1) * float(plan.get("lock_r") or 0.0) * one_r, spec.decimals)
+                next_sl = max(cur_sl, lock) if d == "BUY" else min(cur_sl, lock)
+                if next_sl != cur_sl:
+                    pos["stop_loss"] = next_sl
+                    cur_sl = next_sl
+                    transitioned = True
+                plan["lock_applied"] = True
 
         trail = plan.get("trail_atr")
         if trail and (pos.get("tp1_hit") or mfe >= float(plan.get("trail_from_r") or 1.0)):
@@ -2225,6 +2417,10 @@ class TestSimulationWorkspaceService:
         if HARMAN_ID in tokens:
             # Mutates open_symbols / ai_open, so later passes skip pairs HARMAN just opened
             used_margin = await self._harman_entries(
+                cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
+            )
+        if APEX_ID in tokens:
+            used_margin = await self._apex_entries(
                 cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
             )
         if st4h.ENGINE_ID in tokens:

@@ -1047,6 +1047,7 @@ export function ChartWorkspace() {
           formingPreview={proFormingPreview}
           historicalSignals={[]}
           viewMode={showPastSignals ? overlayViewMode : "LIVE_ONLY"}
+          inspectedApexSignal={hoveredSignal?.id.startsWith("apex-") ? hoveredSignal : null}
         />
 
         {hoveredSignal && <SignalHoverCard signal={hoveredSignal} decimals={dec} />}

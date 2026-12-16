@@ -280,6 +280,7 @@ export function ChartSignalOverlay({
   historicalSignals = [],
   viewMode = "ALL_SIGNALS",
   suppressPositionBox = false,
+  inspectedApexSignal = null,
 }: {
   chartRef: MutableRefObject<IChartApi | null>;
   candleSeriesRef: MutableRefObject<ISeriesApi<"Candlestick"> | null>;
@@ -296,9 +297,11 @@ export function ChartSignalOverlay({
   historicalSignals?: ImmutableSignalRecord[];
   viewMode?: OverlaySignalViewMode;
   suppressPositionBox?: boolean;
+  inspectedApexSignal?: ImmutableSignalRecord | null;
 }) {
   const [liveBox, setLiveBox] = useState<BoxCoords | null>(null);
   const [draftBox, setDraftBox] = useState<BoxCoords | null>(null);
+  const [apexBox, setApexBox] = useState<BoxCoords | null>(null);
   const [badges, setBadges] = useState<PositionedBadge[]>([]);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const rafRef = useRef<number | null>(null);
@@ -335,6 +338,7 @@ export function ChartSignalOverlay({
     if (!chart || !cs || !el || candles.length === 0) {
       setLiveBox(null);
       setDraftBox(null);
+      setApexBox(null);
       setBadges([]);
       return;
     }
@@ -392,6 +396,27 @@ export function ChartSignalOverlay({
       );
     } else {
       setDraftBox(null);
+    }
+
+    // 1C. Inspected APEX Signal Level Box (Entry / SL / TP1 +1.5R / TP2 +3.0R)
+    if (inspectedApexSignal && !draftClickPlan) {
+      setApexBox(
+        buildBoxCoords(
+          cs,
+          tsApi,
+          inspectedApexSignal.bar_ts,
+          inspectedApexSignal.entry_price,
+          inspectedApexSignal.sl_price,
+          inspectedApexSignal.tp1_price,
+          inspectedApexSignal.tp2_price,
+          inspectedApexSignal.direction === "BUY",
+          latestX,
+          plotRight,
+          plotBottom
+        )
+      );
+    } else {
+      setApexBox(null);
     }
 
     // 2. Chart badges for qualified signals, personal markers, forming previews, and history.
@@ -503,6 +528,7 @@ export function ChartSignalOverlay({
     historicalSignals,
     viewMode,
     suppressPositionBox,
+    inspectedApexSignal,
   ]);
 
   const scheduleSync = useCallback(() => {
@@ -808,6 +834,93 @@ export function ChartSignalOverlay({
                 ✕ Kapat
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* 1C. Inspected APEX Signal Asymmetric R:R Box (Entry / SL -1.0R / TP1 +1.5R / TP2 +3.0R) */}
+      {apexBox && inspectedApexSignal && !draftClickPlan && (
+        <div data-testid="chart-apex-signal-box">
+          <div
+            style={{
+              left: `${apexBox.left}px`,
+              top: `${apexBox.profitTop}px`,
+              width: `${apexBox.width}px`,
+              height: `${apexBox.profitHeight}px`,
+              backgroundColor: "rgba(56, 189, 248, 0.13)",
+              borderTop: apexBox.isBuy ? "2px solid #38BDF8" : "none",
+              borderBottom: !apexBox.isBuy ? "2px solid #38BDF8" : "none",
+              borderLeft: "1.5px solid rgba(56, 189, 248, 0.65)",
+              borderRight: "1px dashed rgba(56, 189, 248, 0.35)",
+            }}
+            className="absolute"
+          />
+          <div
+            style={{
+              left: `${apexBox.left}px`,
+              top: `${apexBox.stopTop}px`,
+              width: `${apexBox.width}px`,
+              height: `${apexBox.stopHeight}px`,
+              backgroundColor: "rgba(255, 59, 105, 0.15)",
+              borderBottom: apexBox.isBuy ? "2px solid #FF3B69" : "none",
+              borderTop: !apexBox.isBuy ? "2px solid #FF3B69" : "none",
+              borderLeft: "1.5px solid rgba(255, 59, 105, 0.55)",
+              borderRight: "1px dashed rgba(255, 59, 105, 0.30)",
+            }}
+            className="absolute"
+          />
+          {apexBox.tp1Y !== null && (
+            <div
+              style={{
+                left: `${apexBox.left}px`,
+                top: `${apexBox.tp1Y}px`,
+                width: `${apexBox.width}px`,
+                borderTop: "1px dashed rgba(0, 245, 160, 0.80)",
+              }}
+              className="absolute"
+            >
+              {!isCompactMobile && (
+                <span className="absolute right-1.5 -top-4 px-1.5 py-0.2 rounded bg-[#051B14]/95 border border-[#00F5A0]/60 font-mono text-[9.5px] font-bold text-[#00F5A0] whitespace-nowrap">
+                  ◈ TP1 (+1.5R %50): {inspectedApexSignal.tp1_price.toFixed(decimals)}
+                </span>
+              )}
+            </div>
+          )}
+          <div
+            style={{
+              left: `${apexBox.left}px`,
+              top: `${apexBox.entryY}px`,
+              width: `${apexBox.width}px`,
+              borderTop: "1.5px solid #38BDF8",
+            }}
+            className="absolute"
+          />
+          <div
+            style={{
+              left: `${clampNum(apexBox.left + 6, 8, Math.max(12, dims.w - 230))}px`,
+              top: `${clampNum(apexBox.tp2Y - 10, 4, Math.max(12, dims.h - 48))}px`,
+            }}
+            className="absolute px-2 py-0.5 rounded-md bg-[#061826]/95 border border-[#38BDF8] shadow-md font-mono text-[10px] font-bold text-[#38BDF8] whitespace-nowrap"
+          >
+            ◈ TP2 (+3.0R): {inspectedApexSignal.tp2_price.toFixed(decimals)}
+          </div>
+          <div
+            style={{
+              left: `${clampNum(apexBox.left + 6, 8, Math.max(12, dims.w - 260))}px`,
+              top: `${clampNum(apexBox.entryY - 10, 22, Math.max(26, dims.h - 66))}px`,
+            }}
+            className="absolute px-2 py-0.5 rounded-md bg-[#07111E]/95 border border-[#38BDF8]/80 shadow-xl font-mono text-[10px] font-extrabold text-white whitespace-nowrap"
+          >
+            ◈ APEX {inspectedApexSignal.direction === "BUY" ? "AL" : "SAT"}: {inspectedApexSignal.entry_price.toFixed(decimals)}
+          </div>
+          <div
+            style={{
+              left: `${clampNum(apexBox.left + 6, 8, Math.max(12, dims.w - 210))}px`,
+              top: `${clampNum(apexBox.slY - 10, 4, Math.max(12, dims.h - 46))}px`,
+            }}
+            className="absolute px-2 py-0.5 rounded-md bg-[#22070E]/95 border border-[#FF3B69] shadow-md font-mono text-[10px] font-bold text-[#FDA4AF] whitespace-nowrap"
+          >
+            🛑 STOP (-1.0R): {inspectedApexSignal.sl_price.toFixed(decimals)}
           </div>
         </div>
       )}

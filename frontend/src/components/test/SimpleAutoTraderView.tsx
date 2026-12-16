@@ -9,6 +9,7 @@ import { TradingAgentsPanel } from "@/components/test/TradingAgentsPanel";
 import { HarmanShadowPanel } from "@/components/test/HarmanShadowPanel";
 import { ClaudeReviewPanel } from "@/components/test/ClaudeReviewPanel";
 import { AgentDeskPanel } from "@/components/test/AgentDeskPanel";
+import { ApexTruthPanel } from "@/components/test/ApexTruthPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
   testWorkspaceApi,
@@ -28,29 +29,33 @@ const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; l
   { id: "BALANCED", label: "Dengeli" },
   { id: "ACTIVE", label: "Aktif" },
 ];
-type SwitchKey = "harman" | "st" | "nfi";
+type SwitchKey = "harman" | "apex" | "st" | "nfi";
 const ENGINES: { key: SwitchKey; token: string; label: string }[] = [
   { key: "harman", token: "HARMAN", label: "◆ HARMAN" },
+  { key: "apex", token: "APEX", label: "◈ APEX" },
   { key: "st", token: "SUPERTREND_4H", label: "Supertrend 4s" },
   { key: "nfi", token: "NFI_V12", label: "NFI v12" },
 ];
 
-/** Engines in the setting ("HARMAN+NFI_V12", "BOTH" = Supertrend + NFI). */
+/** Engines in the setting ("HARMAN+APEX", "APEX", "NONE", "BOTH" = Supertrend + NFI). */
 function engineSet(cur: string | undefined): Set<string> {
-  const raw = (cur ?? "HARMAN").toUpperCase();
+  const raw = (cur ?? "HARMAN").trim().toUpperCase();
+  if (raw === "NONE") return new Set();
   if (raw === "BOTH") return new Set(["SUPERTREND_4H", "NFI_V12"]);
   const s = new Set(raw.split("+").filter((t) => ENGINES.some((e) => e.token === t)));
   return s.size ? s : new Set(["HARMAN"]);
 }
 
-/** Any combination can run together; at least one stays on. */
+/** Any combination can run together (including APEX alone or turning all switches completely OFF). */
 function toggleEngine(cur: string | undefined, key: SwitchKey): string {
   const s = engineSet(cur);
   const tok = ENGINES.find((e) => e.key === key)!.token;
   if (s.has(tok)) {
-    if (s.size === 1) return Array.from(s).join("+");
     s.delete(tok);
-  } else s.add(tok);
+  } else {
+    s.add(tok);
+  }
+  if (s.size === 0) return "NONE";
   return ENGINES.filter((e) => s.has(e.token)).map((e) => e.token).join("+");
 }
 const SCOPES: { id: TestWorkspaceConfig["autonomous_scope"]; label: string }[] = [
@@ -111,17 +116,19 @@ function tradeReasonTr(t: TestWorkspaceTrade): string {
   return bits.length ? bits.join(" · ") : "Motor sinyali";
 }
 
-type EngineKey = "HARMAN" | "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
+type EngineKey = "HARMAN" | "APEX" | "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
 const ENGINE_LABEL: Record<EngineKey, string> = {
   HARMAN: "◆ HARMAN",
+  APEX: "◈ APEX",
   SUPERTREND_4H: "Supertrend 4s",
   NFI_V12: "NFI v12",
   MANUAL: "Elle açılan",
 };
 
-/** Which strategy opened a trade (Supertrend trades carry their engine id in the entry context). */
+/** Which strategy opened a trade (Supertrend / HARMAN / APEX trades carry their engine id in the entry context). */
 function tradeEngine(t: TestWorkspaceTrade): EngineKey {
   const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  if (c.engine === "APEX") return "APEX";
   if (c.engine === "HARMAN") return "HARMAN";
   if (c.engine === "SUPERTREND_4H") return "SUPERTREND_4H";
   if (t.strategy_source === "MANUAL") return "MANUAL";
@@ -236,7 +243,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const closed = useMemo(() => state?.closed_trades ?? [], [state]);
   const byEngine = useMemo(() => {
     const out: { key: EngineKey; n: number; wins: number; net: number }[] = [];
-    for (const key of ["HARMAN", "SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
+    for (const key of ["HARMAN", "APEX", "SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
       const ts = closed.filter((t) => tradeEngine(t) === key);
       if (key === "MANUAL" && ts.length === 0) continue;
       const pnls = ts.map((t) => Number(t.realized_pnl ?? 0));
@@ -292,6 +299,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const engine = cfg.autonomous_engine;
   const engSet = engineSet(engine);
   const harmanOn = engSet.has("HARMAN");
+  const apexOn = engSet.has("APEX");
   const stOn = engSet.has("SUPERTREND_4H");
   const nfiOn = engSet.has("NFI_V12");
   const net = sm.equity_usd - sm.starting_balance_usd;
@@ -331,23 +339,29 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
           <span className="text-muted">Stratejiler:</span>
           {ENGINES.map((e) => {
             const on = engSet.has(e.token);
+            const isApexBtn = e.key === "apex";
             return (
               <button
                 key={e.key}
                 type="button"
                 data-testid={`engine-${e.key}`}
                 aria-pressed={on}
-                disabled={busy || (on && engSet.size === 1)}
+                disabled={busy}
                 onClick={() =>
                   void patch(
-                    // Ticking HARMAN also starts the autonomous trader (owner's request)
-                    e.key === "harman" && !on
+                    // Ticking HARMAN or APEX also starts the autonomous trader
+                    (e.key === "harman" || e.key === "apex") && !on
                       ? { autonomous_engine: toggleEngine(engine, e.key), autonomous_enabled: true }
                       : { autonomous_engine: toggleEngine(engine, e.key) },
                   )
                 }
-                className={`rounded-lg px-2.5 py-1 ${on ? "bg-gold/20 text-gold" : "bg-elevated text-muted hover:text-ink"}`}
-                title={on && engSet.size === 1 ? "En az bir strateji açık kalmalı" : undefined}
+                className={`rounded-lg px-2.5 py-1 ${
+                  on
+                    ? isApexBtn
+                      ? "bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50 font-semibold"
+                      : "bg-gold/20 text-gold"
+                    : "bg-elevated text-muted hover:text-ink"
+                }`}
               >
                 {on ? "✓ " : ""}
                 {e.label}
@@ -391,6 +405,13 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
             günde ~1,6 işlem (9 kripto parite, paritede tek pozisyon).
           </p>
         )}
+        {apexOn && (
+          <p data-testid="apex-note" className="mt-2 text-[11px] leading-relaxed text-[#38BDF8]/90">
+            ◈ APEX (APEX_TRUTH_V1): Yalnızca kapanmış mumlarda 4 durumlu rejim + 3 dikgen alfa sütunu + komisyon korumalı
+            asimetrik çıkış (+1.5R&apos;de %50 kâr al ve sonraki mumda +0.15R kilit, +3.0R ana hedef). Purged Walk-Forward
+            (2024–2026, 1.5x stresli maliyet) kapısını geçen paritelerde (SOL/USDT 2s, LINK/USDT 4s) işlem açar.
+          </p>
+        )}
         {stOn && (
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
             Supertrend 4s: kripto pariteler, 4 saatlik mum kapanışında karar verir. Trend dönüşünde AL/SAT açar; stop 2×ATR, +0.5R&apos;de
@@ -400,6 +421,9 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         )}
         {error && <div className="mt-2 text-xs text-amber-300">{error}</div>}
       </section>
+
+      {/* Isolated APEX_TRUTH_V1 control, Walk-Forward vs Forward scorecard & live Turkish Veto X-Ray */}
+      <ApexTruthPanel onConfigChanged={() => void load()} />
 
       {/* In-app agent desk: always on, in the background, no API key */}
       <AgentDeskPanel />

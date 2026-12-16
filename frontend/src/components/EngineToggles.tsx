@@ -21,6 +21,26 @@ function blendTitle(layer: SignalEngineLayer): string {
   } eşiğini geçince, parite boştaysa işlem. Her işlem tetikleyen motorun planıyla çıkar.\nTest (9 kripto parite, maliyet sonrası, paritede tek pozisyon):\n${years}${live}`;
 }
 
+function apexTitle(layer: SignalEngineLayer): string {
+  const a = layer.apex;
+  if (!layer.apexOn) {
+    return "◈ APEX (APEX_TRUTH_V1): Sadece kapanmış mumda çalışan 3 sütunlu (Rejim + Yapı/Hacim + Türev/Makro) sıfır halüsinasyon motoru. Tek tıkla grafikte aç.";
+  }
+  if (a && !a.enabled) {
+    return "◈ APEX: Ana şalter kapalı (/test ekranındaki APEX panelinden açılabilir).";
+  }
+  if (a && !a.supported) {
+    return `◈ APEX (${a.symbol}): ${a.status_tr}`;
+  }
+  const st = a?.stats;
+  const liveLine =
+    st && st.count > 0
+      ? `\nBu pencerede: ${pct(st.win_rate_pct)} isabet, PF ${st.profit_factor.toFixed(2)}, net ${st.net_r >= 0 ? "+" : ""}${st.net_r.toFixed(1)}R (${st.count} işlem)`
+      : "";
+  const xr = a?.xray ? `\nCanlı Rejim X-Ray: ${a.xray.regime_label_tr} — ${a.xray.summary_tr}` : "";
+  return `◈ APEX (APEX_TRUTH_V1 · ${a?.timeframe ?? "4h"}): Yalnızca kapanmış mumda 4 durumlu rejim + 3 dikgen alfa sütunu + kötümser SL-öncelikli +1.5R (%50) / +3.0R asimetrik çıkış.\n${a?.status_tr ?? "Purged Walk-Forward (1.5x stresli maliyet) doğrulamalı."}${liveLine}${xr}`;
+}
+
 export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer; size?: "sm" | "xs" }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -53,8 +73,36 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
     };
   }, [open]);
 
-  if (layer.engines.length === 0) return null;
   const h = size === "xs" ? "h-6 px-2 text-[10.5px]" : "px-2 py-0.5 text-[10px] sm:text-[11px]";
+  const apexMasterOff = layer.apexOn && layer.apex && !layer.apex.enabled;
+  const apexUnsupported = layer.apexOn && layer.apex && layer.apex.enabled && !layer.apex.supported;
+  const apexLive =
+    layer.apexOn && layer.apex?.enabled && layer.apex.supported && layer.apex.stats && layer.apex.stats.count > 0
+      ? ` · ${pct(layer.apex.stats.win_rate_pct)}`
+      : layer.apexOn && layer.apex?.enabled && layer.apex.supported
+        ? ` · ${layer.apex.timeframe}`
+        : "";
+
+  const apexButton = (
+    <button
+      type="button"
+      data-testid="engine-toggle-APEX"
+      aria-pressed={layer.apexOn}
+      onClick={layer.toggleApex}
+      title={apexTitle(layer)}
+      className={`${h} rounded-lg border font-extrabold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1 ${
+        layer.apexOn
+          ? "border-[#38BDF8]/80 bg-[#38BDF8]/15 text-[#38BDF8] shadow-[0_0_10px_rgba(56,189,248,0.18)]"
+          : "border-hairline bg-canvas text-muted hover:text-ink"
+      } ${apexMasterOff || apexUnsupported ? "opacity-65" : ""}`}
+    >
+      ◈ APEX
+      {layer.apexOn ? (apexMasterOff ? " · kapalı" : apexUnsupported ? " · kilitli" : apexLive) : ""}
+    </button>
+  );
+
+  if (layer.engines.length === 0) return apexButton;
+
   const anyOn = layer.engines.some((e) => layer.isOn(e.id));
   // Engines the research did not pass for this asset (e.g. most of them on gold) only add noise: hide them
   const hidden = layer.engines.filter((e) => layer.packs[e.id] && !layer.packs[e.id].supported);
@@ -80,6 +128,7 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
       >
         ◆ HARMAN{layer.blendOn ? (blendMissing ? " · yok" : blendLive) : ""}
       </button>
+      {apexButton}
       {anyOn && layer.consensusWindowH !== null && (
         <button
           type="button"
@@ -129,7 +178,7 @@ export function EngineToggles({ layer, size = "sm" }: { layer: SignalEngineLayer
             </span>
           </div>
           <p className="mb-2 text-[10.5px] leading-snug text-muted">
-            HARMAN bu motorların ağırlıklı oyu. Burada açtıkların grafikte kendi rozetleriyle ayrıca görünür; HARMAN bundan etkilenmez.
+            HARMAN bu motorların ağırlıklı oyu. Burada açtıkların grafikte kendi rozetleriyle ayrıca görünür; HARMAN ve APEX bundan etkilenmez.
           </p>
           <div className="flex flex-wrap gap-1.5">
       {hidden.length > 0 && (

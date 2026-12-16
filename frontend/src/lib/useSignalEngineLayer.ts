@@ -1,9 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { apexApi, type ApexSignalsResponse } from "@/lib/apexApi";
 import { chartDeepApi, type BlendPack, type EngineSignalsResponse, type ImmutableSignalRecord, type SignalEngineMeta } from "@/lib/chartDeepApi";
-import { BLEND_ID, useConfirmedOnly, useEngineToggles } from "@/lib/chartStylePrefs";
-import { blendHoverRecords, blendSignalItems, engineHoverRecords, engineSignalItems, type SignalItem } from "@/lib/signalMarkers";
+import { APEX_ID, BLEND_ID, useConfirmedOnly, useEngineToggles } from "@/lib/chartStylePrefs";
+import {
+  apexHoverRecords,
+  apexSignalItems,
+  blendHoverRecords,
+  blendSignalItems,
+  engineHoverRecords,
+  engineSignalItems,
+  type SignalItem,
+} from "@/lib/signalMarkers";
 
 const enginesCache = new Map<string, SignalEngineMeta[]>();
 const enginesInflight = new Map<string, Promise<SignalEngineMeta[]>>();
@@ -40,6 +49,10 @@ export interface SignalEngineLayer {
   blend: BlendPack | null;
   blendOn: boolean;
   toggleBlend: () => void;
+  /** Isolated APEX (`APEX_TRUTH_V1`) closed-bar 3-pillar engine on this pair */
+  apex: ApexSignalsResponse | null;
+  apexOn: boolean;
+  toggleApex: () => void;
   /** Badges for every switched-on engine that supports `symbol` (only confirmed ones in confirmed-only mode) */
   items: (symbol: string) => SignalItem[];
   hoverRecords: ImmutableSignalRecord[];
@@ -48,7 +61,7 @@ export interface SignalEngineLayer {
 }
 
 /** The validated extra engines on a chart: their list, per-engine switches, each engine's signals and which
- *  signals another engine confirmed (one request per pair, refreshed every 5 minutes). */
+ *  signals another engine confirmed (one request per pair, refreshed every 5 minutes), plus isolated APEX. */
 export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | "PERSONAL"): SignalEngineLayer {
   const [engines, setEngines] = useState<SignalEngineMeta[]>((symbol && enginesCache.get(symbol)) || []);
   const { isOn, set, raw } = useEngineToggles(scope);
@@ -56,7 +69,9 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
   const [packs, setPacks] = useState<Record<string, EngineSignalsResponse>>({});
   const [windowH, setWindowH] = useState<number | null>(null);
   const [blend, setBlend] = useState<BlendPack | null>(null);
+  const [apex, setApex] = useState<ApexSignalsResponse | null>(null);
   const blendOn = isOn(BLEND_ID);
+  const apexOn = isOn(APEX_ID);
 
   useEffect(() => {
     if (!symbol) return;
@@ -67,10 +82,10 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
     };
   }, [symbol]);
 
-  const anyOn = blendOn || engines.some((e) => isOn(e.id));
+  const anyLegacyOn = blendOn || engines.some((e) => isOn(e.id));
 
   useEffect(() => {
-    if (!symbol || !anyOn) {
+    if (!symbol || !anyLegacyOn) {
       setPacks({});
       setBlend(null);
       return;
@@ -95,17 +110,43 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
       alive = false;
       window.clearInterval(t);
     };
-  }, [symbol, anyOn]);
+  }, [symbol, anyLegacyOn]);
+
+  useEffect(() => {
+    if (!symbol || !apexOn) {
+      setApex(null);
+      return;
+    }
+    let alive = true;
+    const loadApex = async () => {
+      try {
+        const res = await apexApi.getSignals(symbol, "3A");
+        if (!alive) return;
+        setApex(res);
+      } catch {
+        /* isolated failure: legacy chart engines continue unaffected */
+      }
+    };
+    void loadApex();
+    const t = window.setInterval(() => void loadApex(), 180_000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [symbol, apexOn]);
 
   const keep = (sigs: EngineSignalsResponse["signals"]) =>
     confirmedOnly && windowH !== null ? sigs.filter((s) => (s.confirmed_by?.length ?? 0) > 0) : sigs;
 
-  const version = `${raw}|${confirmedOnly ? 1 : 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
+  const version = `${raw}|${confirmedOnly ? 1 : 0}|a${apex?.enabled ? 1 : 0}:${apex?.supported ? 1 : 0}:${apex?.signals?.length ?? -1}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
     .map((p) => `${p.engine}:${p.symbol}:${p.signals.length}:${p.stats?.count ?? 0}`)
     .join(",")}`;
 
   const hoverRecords = useMemo(() => {
     const out: ImmutableSignalRecord[] = [];
+    if (apexOn && apex?.enabled && apex.supported && apex.signals?.length && symbol) {
+      out.push(...apexHoverRecords(apex.signals, symbol));
+    }
     for (const e of engines) {
       const p = packs[e.id];
       if (isOn(e.id) && p?.supported) out.push(...engineHoverRecords(e, keep(p.signals), p.symbol));
@@ -130,8 +171,14 @@ export function useSignalEngineLayer(symbol: string | undefined, scope: "PRO" | 
     blend,
     blendOn,
     toggleBlend: () => set(BLEND_ID, !blendOn),
+    apex,
+    apexOn,
+    toggleApex: () => set(APEX_ID, !apexOn),
     items: (sym) => {
       const out: SignalItem[] = [];
+      if (apexOn && apex?.enabled && apex.supported && apex.signals && symbol === sym) {
+        out.push(...apexSignalItems(apex.signals));
+      }
       if (blendOn && blend?.enabled && blend.signals && symbol === sym) out.push(...blendSignalItems(blend.signals));
       for (const e of engines) {
         const p = packs[e.id];

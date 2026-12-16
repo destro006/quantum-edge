@@ -1340,6 +1340,7 @@ export const PersonalChart = memo(function PersonalChart({
           countdownText={countdown}
           historicalSignals={[]}
           viewMode={showImmutableSignals ? overlayViewMode : "LIVE_ONLY"}
+          inspectedApexSignal={hoveredImmutable?.id.startsWith("apex-") ? hoveredImmutable : null}
         />
 
         {/* Classic MT5 One-Click Chart Lot Bar */}

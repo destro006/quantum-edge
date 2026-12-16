@@ -116,6 +116,7 @@ from app.ai.tradingagents_shadow import background_tradingagents_outcome_loop
 from app.market.harman_shadow import background_harman_shadow_loop
 from app.ai.claude_reviewer import background_claude_review_outcome_loop
 from app.ai.agent_desk import background_agent_desk_loop
+from app.apex import apex_router, background_apex_loop, init_apex_db
 from app.notifications.release_notice import background_release_notice
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
@@ -333,6 +334,10 @@ async def lifespan(_app: FastAPI):
     except Exception:
         _startup_logger.exception("Primary init_db warning during boot; continuing with degraded guard")
     try:
+        await init_apex_db()
+    except Exception:
+        _startup_logger.exception("APEX init_apex_db warning during boot; continuing")
+    try:
         await brain_service.ensure_v9_startup_ready()
     except Exception:
         _startup_logger.exception("brain_service.ensure_v9_startup_ready warning during boot")
@@ -369,6 +374,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("harman_shadow_loop", background_harman_shadow_loop)),
         asyncio.create_task(_supervised_loop("claude_review_outcome_loop", background_claude_review_outcome_loop)),
         asyncio.create_task(_supervised_loop("agent_desk_loop", background_agent_desk_loop)),
+        asyncio.create_task(_supervised_loop("apex_loop", background_apex_loop)),
         asyncio.create_task(_supervised_loop("release_notice", background_release_notice)),
     ]
     try:
@@ -418,6 +424,7 @@ app.include_router(signal_ledger_router)
 app.include_router(pool_router)
 app.include_router(arena_router)
 app.include_router(assistant_router)
+app.include_router(apex_router)
 specialist_registry.bind_app(app)
 
 _explicit_origins, _allow_all_origins = settings.resolved_cors_origins

@@ -1,5 +1,5 @@
 {
-  "title_tr": "Ajan masası grafikte + altında ikinci pozisyon",
-  "body_tr": "Ajan masasının al/sat sinyalleri artık grafikte 'AJAN' adıyla kendi motoru olarak görünüyor; HARMAN'a karışmıyor. Altın HARMAN aynı yönde ikinci pozisyona izin veriyor: 2021-2026 testinde sinyal günde 0,25'ten 0,43'e çıktı, kâr faktörü 1,29 kaldı.",
+  "title_tr": "İzole ◈ APEX (APEX_TRUTH_V1) sinyal ve rejim motoru yayında",
+  "body_tr": "Yalnızca kapanmış mumlarda çalışan 3 sütunlu APEX motoru eklendi. Purged Walk-Forward (2024-2026, 1.5x maliyet) kapısını geçen SOL/USDT (2s, PF 1.49) ve LINK/USDT (4s, PF 4.52) aktif; grafikte ve /test ekranında tek tıkla açılıp kapatılabilir.",
   "deep_link": "/test"
 }

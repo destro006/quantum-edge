@@ -34,8 +34,11 @@ class TestWorkspaceConfigUpdate(BaseModel):
     autonomous_mode_preset: Optional[Literal["ACTIVE", "BALANCED", "SNIPER"]] = None
     autonomous_stake_usd: Optional[float] = Field(default=None, ge=1.0, le=100_000.0)
     autonomous_strategy: Optional[Literal["PRO", "PERSONAL"]] = None
-    # "+"-joined engines (HARMAN, SUPERTREND_4H, NFI_V12) or "BOTH"; normalised by the service
-    autonomous_engine: Optional[str] = Field(default=None, pattern=r"^(BOTH|(HARMAN|SUPERTREND_4H|NFI_V12)(\+(HARMAN|SUPERTREND_4H|NFI_V12)){0,2})$")
+    # "+"-joined engines (HARMAN, APEX, SUPERTREND_4H, NFI_V12), "BOTH", or "NONE"; normalised by the service
+    autonomous_engine: Optional[str] = Field(
+        default=None,
+        pattern=r"^(NONE|BOTH|(HARMAN|APEX|SUPERTREND_4H|NFI_V12)(\+(HARMAN|APEX|SUPERTREND_4H|NFI_V12)){0,3})$",
+    )
     fable_mode: Optional[Literal["DECIDE", "SHADOW", "OFF"]] = None
     risk_max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.5, le=50.0)
     risk_max_drawdown_pct: Optional[float] = Field(default=None, ge=2.0, le=90.0)

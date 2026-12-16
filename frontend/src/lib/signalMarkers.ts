@@ -1,5 +1,6 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
+import type { ApexSignalRecord } from "@/lib/apexApi";
 import type { BlendSignal, EliminatedSignal, EngineSignal, ImmutableSignalRecord, SignalEngineMeta, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
@@ -75,6 +76,50 @@ export function engineSignalItems(meta: SignalEngineMeta, signals: EngineSignal[
 }
 
 export const BLEND_RIM = "#F8FAFC";
+export const APEX_RIM = "#38BDF8";
+
+/** APEX (`APEX_TRUTH_V1`) zero-hallucination closed-bar signals: electric-cyan rim (`◈ APEX`). */
+export function apexSignalItems(signals: ApexSignalRecord[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.realized_r;
+    const outcome =
+      s.outcome === "OPEN"
+        ? " ⏳"
+        : `${s.outcome === "TP_HIT" ? " ✅" : " ❌"} ${r >= 0 ? "+" : ""}${r.toFixed(1)}R`;
+    return {
+      time: s.entry_ts,
+      direction: s.direction,
+      outcomeText: outcome,
+      kind: "ENG" as const,
+      label: "◈ APEX",
+      rim: APEX_RIM,
+    };
+  });
+}
+
+/** APEX signals mapped into `ImmutableSignalRecord` for chart hover/click inspection & 3-pillar Turkish card. */
+export function apexHoverRecords(signals: ApexSignalRecord[], symbol: string): ImmutableSignalRecord[] {
+  return signals.map((s) => ({
+    id: s.id || `apex-${symbol.replace("/", "")}-${s.timeframe}-${s.bar_ts}`,
+    symbol: s.symbol || symbol,
+    timeframe: s.timeframe,
+    mode: "PRO",
+    bar_ts: s.entry_ts,
+    direction: s.direction,
+    entry_price: s.entry_price,
+    sl_price: s.sl_price,
+    tp1_price: s.tp1_price,
+    tp2_price: s.tp2_price,
+    score: s.score,
+    combo_label_tr: `◈ APEX (${s.timeframe}) · Rejim: ${s.regime_label_tr} · ${s.pillar_a_tr} · ${s.pillar_b_tr} · ${s.pillar_c_tr}`,
+    outcome: s.outcome,
+    outcome_label_tr: s.outcome_label_tr,
+    realized_r: s.realized_r,
+    resolved_ts: s.resolved_ts,
+    signal_engine: "APEX_TRUTH_V1",
+    badge_tr: `◈ APEX (APEX_TRUTH_V1) · TP1 +${s.tp1_r.toFixed(1)}R (%50) · TP2 +${s.tp2_r.toFixed(1)}R · Kötümser SL-Öncelikli`,
+  }));
+}
 
 /** The blended system's trades: "HARMAN" badge (white rim) + the engine that triggered it. */
 export function blendSignalItems(signals: BlendSignal[]): SignalItem[] {
@@ -234,7 +279,7 @@ export function buildSignalLayers(
   }
   // Several badges on one bar and side stack outwards: NFI, then Supertrend, then the extra engines, then "Elendi"
   const rank = (v: SignalItem) =>
-    !v.kind ? "0" : v.label === "HARMAN" ? "05" : v.kind === "ST" ? "1" : v.kind === "ENG" ? `2${v.label ?? ""}` : "9";
+    !v.kind ? "0" : v.label === "◈ APEX" ? "04" : v.label === "HARMAN" ? "05" : v.kind === "ST" ? "1" : v.kind === "ENG" ? `2${v.label ?? ""}` : "9";
   const stackIndex = new Map<string, number>();
   const perBar = new Map<string, string[]>();
   for (const [k, v] of Array.from(latest.entries())) {
@@ -299,7 +344,7 @@ export function sortMarkers(markers: SeriesMarker<Time>[]): SeriesMarker<Time>[]
 }
 
 const TF_SECONDS: Record<string, number> = {
-  "1m": 60, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400,
+  "1m": 60, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400,
 };
 
 /** Signal at (or within one bar of) the hovered time, so the tooltip opens even when the cursor is a bar off. */
