@@ -1,5 +1,5 @@
 """
-NOVA (`NOVA_ADAPTIVE_V2`) — Dynamic 50-Strategy Self-Adapting Multi-Timeframe (15m · 30m · 1h · 4h) Signal System.
+NOVA (`NOVA_DUAL_WAVE_V3`) — Bidirectional (`5 AL + 5 SAT`) Responsive Wave-Aligned & Self-Adapting Signal System.
 """
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 
 NOVA_ENGINE_ID: str = "NOVA"
-NOVA_ENGINE_VERSION: str = "NOVA_ADAPTIVE_V2"
+NOVA_ENGINE_VERSION: str = "NOVA_DUAL_WAVE_V3"
 
 
 async def init_nova_db() -> None:

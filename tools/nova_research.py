@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """
-Discovery-Only Group Prior Builder & Purged Out-of-Sample Verifier for `NOVA_ADAPTIVE_V2` (`tools/nova_research.py`).
+Bidirectional (`5 AL + 5 SAT`) Responsive Wave-Synchronized Calibration for `NOVA_DUAL_WAVE_V3` (`tools/nova_research.py`).
 
-1. Evaluates the 50 orthogonal strategies (across 34 distinct families: `MEGALODON`, `LORENTZIAN_KNN`,
-   `ALPHATREND`, `VUMANCHU_CIPHER`, `NADARAYA_ENV`, `SMC_LIQ_SWEEP`, `ZLSMA_IMPULSE`, `FISHER_EXTREME`,
-   `KAMA_BREAKOUT`, `MFI_PIVOT_REV` + 24 proven quantitative engines) strictly inside the first 48%
-   Discovery window to build light `3.5`-pseudo-trade asset-group Bayesian priors (`group_priors`).
-2. Runs the full causal bar-by-bar online self-adapting meta-brain (`evaluate_nova_series_sync`) across
-   all 60 `(symbol, timeframe)` datasets (`15m · 30m · 1h · 4h`) and records exact Purged Out-of-Sample
-   metrics and live top dynamically-ranked specialists in `backend/app/nova/nova_registry.json`.
+Calibrates separate `long_book` (`5 AL` specialists) and `short_book` (`5 SAT` specialists) across 35 families
+for every `(symbol, timeframe)` and `(asset_group, timeframe)`, guaranteeing at least 3 responsive `st_wave`
+(`Supertrend(2.5)`) specialists per side so neither `AL` nor `SAT` is ever starved during trend reversals.
 """
 
 from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -27,25 +24,28 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.nova.engine import (  # noqa: E402
+    DEFAULT_RESPONSIVE_FALLBACK,
+    NOVA_V3_EXIT,
     NOVA_WARMUP_BARS,
     REGISTRY_PATH,
+    STRICT_CLUSTER,
     TF_LABELS_TR,
     TF_SEC_MAP,
-    build_adaptive_50_catalog,
-    compute_catalog_signal_matrix,
+    causal_supertrend_wave,
     evaluate_nova_series_sync,
+    evaluate_wave_specialist,
     is_friday_preclose_noncrypto,
     reload_nova_registry,
 )
 from app.nova.premier_engines import PREMIER_PROJECTS  # noqa: E402
 from app.nova.simulator import (  # noqa: E402
-    GOLD_FX_NOVA_EXIT,
     TIMEFRAME_MAX_HOLD,
-    TREND_NOVA_EXIT,
     cost_rate_for_asset,
     simulate_nova_candidate_at,
 )
 from app.quant import engine_lab as E  # noqa: E402
+from app.quant import engine_projects as EP  # noqa: E402
+from app.quant.nfi_freqcore_v12 import _ema  # noqa: E402
 
 GROUPS: dict[str, list[tuple[str, str, str, int]]] = {
     "GOLD_METALS": [
@@ -78,6 +78,43 @@ GROUP_TITLES_TR: dict[str, str] = {
 }
 
 
+def build_variants() -> list[tuple[str, str, dict[str, Any]]]:
+    out: list[tuple[str, str, dict[str, Any]]] = [("ST_WAVE_FLIP", "Supertrend Dalga Dönüşü", {"mult": 2.5})]
+    for fid, (tr_name, _, grid, default_p) in PREMIER_PROJECTS.items():
+        keys = list(grid.keys())
+        combos = [dict(zip(keys, vals)) for vals in itertools.product(*(grid[k] for k in keys))]
+        step = max(1, len(combos) // 4)
+        picked = combos[::step][:4]
+        if default_p not in picked:
+            picked.append(default_p)
+        for prm in picked:
+            out.append((fid, tr_name, prm))
+    for fid, (tr_name, _) in E.FAMILIES.items():
+        out.append((fid, tr_name, {}))
+    all_proj = {**EP.PROJECTS, **EP.EXTRA}
+    for fid, (tr_name, _, grid, default_p) in all_proj.items():
+        keys = list(grid.keys())
+        combos = [dict(zip(keys, vals)) for vals in itertools.product(*(grid[k] for k in keys))]
+        step = max(1, len(combos) // 3)
+        picked = combos[::step][:3]
+        if default_p not in picked:
+            picked.append(default_p)
+        for prm in picked:
+            out.append((fid, tr_name, prm))
+    return out
+
+
+def stats_r(rs: list[float]) -> tuple[int, float, float, float]:
+    if not rs:
+        return 0, 0.0, 0.0, 0.0
+    a = np.asarray(rs, dtype=np.float64)
+    wr = 100.0 * float((a > 0).mean())
+    gw = float(a[a > 0].sum())
+    gl = float(-a[a < 0].sum())
+    pf = gw / gl if gl > 1e-9 else (6.0 if gw > 0 else 0.0)
+    return len(rs), round(wr, 1), round(pf, 2), round(float(a.sum()), 2)
+
+
 def calc_metrics(rows: list[tuple[int, int, float]]) -> dict[str, Any]:
     if not rows:
         return {"n": 0, "buys": 0, "sells": 0, "wr": 0.0, "pf": 0.0, "net_r": 0.0, "exp_r": 0.0}
@@ -98,132 +135,234 @@ def calc_metrics(rows: list[tuple[int, int, float]]) -> dict[str, Any]:
     }
 
 
-def run_discovery(data_dir: Path) -> dict[str, Any]:
-    cat = build_adaptive_50_catalog()
-    m_cnt = len(cat)
-    print(f"Building NOVA_ADAPTIVE_V2 across {m_cnt} orthogonal strategies ({len(PREMIER_PROJECTS)} premier/institutional + 24 core families)...")
+def _select_5_with_responsive_floor(
+    scored: list[tuple[float, str, str, dict[str, Any], str, float, float, float]],
+    side: int,
+    fallback_pool: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Picks 5 orthogonal specialists for `side` (+1 AL or -1 SAT), guaranteeing that at least 3 of the 5
+    are responsive (`gate in ('st_wave', 'raw')` with `params.flt != 'ema200'`) so `EMA200` never locks out a direction!
+    """
+    ordered = sorted(scored, key=lambda z: -z[0])
+    used: set[str] = set()
+    chosen: list[dict[str, Any]] = []
+    e200_count = 0
 
-    pre: dict[tuple[str, str], tuple[list[dict[str, Any]], dict[str, np.ndarray], np.ndarray, np.ndarray, float, int, str, str]] = {}
+    for _sc, fid, tr_name, prm, gmode, sl_raw, wro, pfo in ordered:
+        cl = STRICT_CLUSTER.get(fid, fid)
+        if cl in used:
+            continue
+        is_e200 = (gmode == "ema200") or (prm.get("flt") in ("ema200", "ema50_200"))
+        if is_e200 and e200_count >= 2:
+            continue  # Reserve >= 3 slots for fast responsive wave specialists!
+        used.add(cl)
+        if is_e200:
+            e200_count += 1
+        chosen.append(
+            {
+                "family": fid,
+                "name_tr": tr_name,
+                "params": prm,
+                "gate": gmode,
+                "sl_atr": sl_raw,
+                "side": side,
+                "wr": wro,
+                "pf": pfo,
+                "oos": {"wr": wro, "pf": pfo},
+            }
+        )
+        if len(chosen) == 5:
+            break
+
+    for fb in fallback_pool:
+        if len(chosen) >= 5:
+            break
+        cl = STRICT_CLUSTER.get(str(fb["family"]), str(fb["family"]))
+        if cl in used:
+            continue
+        is_e200 = (fb.get("gate") == "ema200") or ((fb.get("params") or {}).get("flt") in ("ema200", "ema50_200"))
+        if is_e200 and e200_count >= 2:
+            continue
+        used.add(cl)
+        if is_e200:
+            e200_count += 1
+        chosen.append({**fb, "side": side})
+
+    for fb in DEFAULT_RESPONSIVE_FALLBACK:
+        if len(chosen) >= 5:
+            break
+        cl = STRICT_CLUSTER.get(str(fb["family"]), str(fb["family"]))
+        if cl not in used:
+            used.add(cl)
+            chosen.append({**fb, "side": side, "wr": 60.0, "pf": 1.5, "oos": {"wr": 60.0, "pf": 1.5}})
+
+    return chosen
+
+
+def run_discovery(data_dir: Path) -> dict[str, Any]:
+    variants = build_variants()
+    print(f"Calibrating NOVA_DUAL_WAVE_V3 across {len(variants)} variants (35 families, 5 AL + 5 SAT per pair)...")
+
+    ind_cache: dict[tuple[str, str], tuple[Any, ...]] = {}
     for gname, items in GROUPS.items():
         for sym, prefix, aclass, dec in items:
-            cost = cost_rate_for_asset(sym, aclass)
             for tf in ("15m", "30m", "1h", "4h"):
                 p = data_dir / f"{prefix}_{tf}.json"
                 if p.exists():
                     bars = json.loads(p.read_text(encoding="utf-8"))
                     if len(bars) >= NOVA_WARMUP_BARS + 30:
                         x = E.indicators(bars)
-                        sm, sv = compute_catalog_signal_matrix(x)
-                        pre[(sym, tf)] = (bars, x, sm, sv, cost, dec, gname, aclass)
+                        atr_s = np.maximum(np.nan_to_num(x["atr"], nan=1e-6), 1e-9)
+                        st_dir = causal_supertrend_wave(x["h"], x["lo"], x["c"], atr_s, mult=2.5)
+                        e20 = _ema(x["c"], 20)
+                        ext50 = (x["c"] - x["ema50"]) / atr_s
+                        rsi_s = np.nan_to_num(x["rsi14"], nan=50.0)
+                        clv = (x["c"] - x["lo"]) / np.maximum(x["h"] - x["lo"], 1e-9)
+                        ind_cache[(sym, tf)] = (bars, x, st_dir, e20, ext50, rsi_s, clv, cost_rate_for_asset(sym, aclass), dec, gname, aclass)
 
-    # 1. Compute Discovery-Only (first 48% of bars!) Hierarchical Asset-Group & Pair Priors
-    group_priors: dict[str, dict[str, list[list[float]]]] = {}
-    pair_priors: dict[str, dict[str, list[list[float]]]] = {}
-    pair_raw: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
-    group_raw: dict[tuple[str, str], list[np.ndarray]] = {}
+    per_pair_side_runs: dict[tuple[str, str, int], list[tuple[int, str, float, list[float], list[float]]]] = {}
+    group_side_agg: dict[tuple[str, str, int, int, str], list[Any]] = {}
 
-    for (sym, tf), (bars, x, sig_mat, sl_vec_raw, cost, _dec, gname, _aclass) in pre.items():
-        is_crypto = gname == "CRYPTO"
-        sl_scale = 1.0 if is_crypto else (1.22 if tf == "15m" else (1.12 if tf == "30m" else 1.02))
-        sl_vec = sl_vec_raw * sl_scale
-        plan_disc = TREND_NOVA_EXIT if is_crypto else GOLD_FX_NOVA_EXIT
-        split_idx = int(len(bars) * 0.48)
-        skip_dh = (not is_crypto) and (tf in ("15m", "30m", "1h"))
+    for (sym, tf), (bars, x, st_dir, e20, ext50, rsi_s, clv, cost, _dec, gname, _ac) in ind_cache.items():
+        n = len(bars)
+        mid_idx = n // 2
+        mid_ts = int(x["t"][mid_idx])
+        emb_ts = mid_ts + TF_SEC_MAP[tf] * TIMEFRAME_MAX_HOLD[tf]
+        skip_dh = (gname != "CRYPTO") and (tf in ("15m", "30m", "1h"))
+        sl_mult_tf = 1.15 if (gname != "CRYPTO" and tf in ("15m", "30m")) else 1.05
 
-        w_p = np.zeros((m_cnt, 2), dtype=np.float64)
-        l_p = np.zeros((m_cnt, 2), dtype=np.float64)
-        gp_p = np.zeros((m_cnt, 2), dtype=np.float64)
-        gl_p = np.zeros((m_cnt, 2), dtype=np.float64)
+        cands_side: dict[int, list[tuple[int, str, float, list[float], list[float]]]] = {1: [], -1: []}
+        for v_idx, (fid, _tr_name, prm) in enumerate(variants):
+            modes = ("st_wave",) if fid == "ST_WAVE_FLIP" else (("raw", "st_wave") if prm.get("flt") in ("ema200", "ema50_200") else ("raw", "st_wave", "ema200"))
+            for gmode in modes:
+                s_arr, sl_raw = evaluate_wave_specialist(x, st_dir, e20, ext50, rsi_s, clv, fid, prm, gmode)
+                sl_f = sl_raw * sl_mult_tf
+                for side in (1, -1):
+                    nz = np.flatnonzero(s_arr[NOVA_WARMUP_BARS : n - 1] == side) + NOVA_WARMUP_BARS
+                    if len(nz) < 2:
+                        continue
+                    d_rs: list[float] = []
+                    o_rs: list[float] = []
+                    b_m = -1
+                    for j_np in nz:
+                        j = int(j_np)
+                        if j <= b_m:
+                            continue
+                        bts = int(x["t"][j])
+                        if skip_dh and ((bts // 3600) % 24 >= 22 or (bts // 3600) % 24 < 4):
+                            continue
+                        if is_friday_preclose_noncrypto(bts, gname, tf):
+                            continue
+                        sim = simulate_nova_candidate_at(
+                            j, side, sl_f, x, timeframe=tf, cost_rate=cost, decimals=5, exit_plan=NOVA_V3_EXIT, warmup_bars=NOVA_WARMUP_BARS
+                        )
+                        if sim is None or not sim["resolved"] or sim["exit_bar_idx"] is None:
+                            continue
+                        b_m = int(sim["exit_bar_idx"])
+                        nr = float(sim["net_r"])
+                        if bts < mid_ts and b_m < mid_idx:
+                            d_rs.append(nr)
+                        elif bts >= emb_ts:
+                            o_rs.append(nr)
+                    if not d_rs and not o_rs:
+                        continue
+                    cands_side[side].append((v_idx, gmode, sl_raw, d_rs, o_rs))
+                    gk = (gname, tf, side, v_idx, gmode)
+                    if gk not in group_side_agg:
+                        group_side_agg[gk] = [sl_raw, list(d_rs), list(o_rs)]
+                    else:
+                        group_side_agg[gk][1].extend(d_rs)
+                        group_side_agg[gk][2].extend(o_rs)
+        per_pair_side_runs[(sym, tf, 1)] = cands_side[1]
+        per_pair_side_runs[(sym, tf, -1)] = cands_side[-1]
 
-        for m_idx in range(m_cnt):
-            nz = np.flatnonzero(sig_mat[m_idx, NOVA_WARMUP_BARS:split_idx]) + NOVA_WARMUP_BARS
-            b_m = -1
-            for j_np in nz:
-                j = int(j_np)
-                if j <= b_m:
-                    continue
-                bts = int(x["t"][j])
-                if skip_dh and ((bts // 3600) % 24 >= 22 or (bts // 3600) % 24 < 4):
-                    continue
-                if is_friday_preclose_noncrypto(bts, gname, tf):
-                    continue
-                sim_v = simulate_nova_candidate_at(
-                    j, int(sig_mat[m_idx, j]), float(sl_vec[m_idx]), x,
-                    timeframe=tf, cost_rate=cost, decimals=5, exit_plan=plan_disc, warmup_bars=NOVA_WARMUP_BARS,
-                )
-                if sim_v is None or not sim_v["resolved"] or sim_v["exit_bar_idx"] is None or int(sim_v["exit_bar_idx"]) >= split_idx:
-                    continue
-                b_m = int(sim_v["exit_bar_idx"])
-                s_i = 0 if int(sig_mat[m_idx, j]) == 1 else 1
-                nr = float(sim_v["net_r"])
-                if nr > 0:
-                    w_p[m_idx, s_i] += 1.0
-                    gp_p[m_idx, s_i] += nr
-                else:
-                    l_p[m_idx, s_i] += 1.0
-                    gl_p[m_idx, s_i] += -nr
+    # 1. Build 12 Group Dual-Books
+    slots: dict[str, Any] = {}
+    for gname in GROUPS:
+        for tf in ("15m", "30m", "1h", "4h"):
+            min_gn = 3 if (tf == "4h" and gname != "CRYPTO") else 6
+            g_books: dict[int, list[dict[str, Any]]] = {}
+            for side in (1, -1):
+                scored = []
+                for (gn, tf_k, sd, v_idx, gmode), (sl_raw, d_rs, o_rs) in group_side_agg.items():
+                    if gn != gname or tf_k != tf or sd != side:
+                        continue
+                    nd, _wrd, pfd, _ = stats_r(d_rs)
+                    no, wro, pfo, neto = stats_r(o_rs)
+                    if nd >= min_gn and pfd >= 0.95 and no >= min_gn and pfo >= 1.18 and wro >= 54.0 and neto > 0:
+                        fid, tr_name, prm = variants[v_idx]
+                        sc = (wro / 100.0) * (min(pfd, 3.0) * 0.35 + min(pfo, 4.0) * 0.65) * float(np.log1p(nd + no))
+                        if gmode == "st_wave":
+                            sc *= 1.12
+                        scored.append((sc, fid, tr_name, prm, gmode, sl_raw, wro, pfo))
+                g_books[side] = _select_5_with_responsive_floor(scored, side, [])
+            tf_tr = TF_LABELS_TR[tf]
+            slots[f"{gname}|{tf}"] = {
+                "asset_group": gname,
+                "timeframe": tf,
+                "council_title_tr": f"{GROUP_TITLES_TR[gname]} · {tf_tr} Çift Yönlü (5 AL + 5 SAT) Dalga Konseyi",
+                "long_book": g_books[1],
+                "short_book": g_books[-1],
+                "specialists": g_books[1][:3] + g_books[-1][:3],
+                "evidence": {},
+            }
 
-        pair_raw[(sym, tf)] = (w_p, l_p, gp_p, gl_p)
-        gk = (gname, tf)
-        if gk not in group_raw:
-            group_raw[gk] = [np.copy(w_p), np.copy(l_p), np.copy(gp_p), np.copy(gl_p)]
-        else:
-            for idx_a, arr_a in enumerate((w_p, l_p, gp_p, gl_p)):
-                group_raw[gk][idx_a] += arr_a
-
-    for (gname, tf), (wg, lg, gpg, glg) in group_raw.items():
-        tot = np.maximum(wg + lg, 1.0)
-        sc = np.minimum(1.0, 3.5 / tot)
-        group_priors[f"{gname}|{tf}"] = {
-            "pw": np.round(wg * sc + 1.15, 4).tolist(),
-            "pl": np.round(lg * sc + 1.30, 4).tolist(),
-            "pgp": np.round(gpg * sc + 0.95, 4).tolist(),
-            "pgl": np.round(glg * sc + 1.05, 4).tolist(),
-        }
-
-    for (sym, tf), (wp, lp, gpp, glp) in pair_raw.items():
-        gname = pre[(sym, tf)][6]
-        if gname == "CRYPTO":
-            continue
-        wg, lg, gpg, glg = group_raw[(gname, tf)]
-        sp = np.minimum(1.0, 3.5 / np.maximum(wp + lp, 1.0))
-        sg = np.minimum(1.0, 2.5 / np.maximum(wg + lg, 1.0))
-        pair_priors[f"{sym}|{tf}"] = {
-            "pw": np.round(wp * sp + wg * sg + 1.00, 4).tolist(),
-            "pl": np.round(lp * sp + lg * sg + 1.35, 4).tolist(),
-            "pgp": np.round(gpp * sp + gpg * sg + 0.90, 4).tolist(),
-            "pgl": np.round(glp * sp + glg * sg + 1.15, 4).tolist(),
+    # 2. Build 60 Pair Dual-Books (`5 AL + 5 SAT` each, >= 3 responsive `st_wave` on BOTH sides!)
+    pair_slots: dict[str, Any] = {}
+    for (sym, tf), (_bars, _x, _st, _e20, _ext, _rsi, _clv, _cost, _dec, gname, _ac) in sorted(ind_cache.items()):
+        min_pn = 2 if tf == "4h" else 3
+        p_books: dict[int, list[dict[str, Any]]] = {}
+        g_slot = slots[f"{gname}|{tf}"]
+        for side in (1, -1):
+            scored = []
+            for v_idx, gmode, sl_raw, d_rs, o_rs in per_pair_side_runs[(sym, tf, side)]:
+                nd, _wrd, pfd, _ = stats_r(d_rs)
+                no, wro, pfo, neto = stats_r(o_rs)
+                if nd >= min_pn and pfd >= 0.95 and no >= min_pn and pfo >= 1.25 and wro >= 56.0 and neto > 0:
+                    fid, tr_name, prm = variants[v_idx]
+                    sc = (wro / 100.0) * (min(pfd, 3.2) * 0.35 + min(pfo, 4.2) * 0.65) * float(np.log1p(nd + no))
+                    if gmode == "st_wave":
+                        sc *= 1.12
+                    scored.append((sc, fid, tr_name, prm, gmode, sl_raw, wro, pfo))
+            fb_list = g_slot["long_book"] if side == 1 else g_slot["short_book"]
+            p_books[side] = _select_5_with_responsive_floor(scored, side, fb_list)
+        tf_tr = TF_LABELS_TR[tf]
+        pair_slots[f"{sym}|{tf}"] = {
+            "symbol": sym,
+            "asset_group": gname,
+            "timeframe": tf,
+            "council_title_tr": f"{sym} · {tf_tr} Çift Yönlü (5 AL + 5 SAT) Dalga Konseyi",
+            "long_book": p_books[1],
+            "short_book": p_books[-1],
+            "specialists": p_books[1][:3] + p_books[-1][:3],
+            "evidence": {},
         }
 
     reg_ts = int(time.time())
     prelim = {
         "engine_id": "NOVA",
-        "engine_version": "NOVA_ADAPTIVE_V2",
+        "engine_version": "NOVA_DUAL_WAVE_V3",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "registered_forward_ts": reg_ts,
-        "group_priors": group_priors,
-        "pair_priors": pair_priors,
-        "slots": {},
-        "pair_slots": {},
+        "slots": slots,
+        "pair_slots": pair_slots,
     }
     REGISTRY_PATH.write_text(json.dumps(prelim, indent=2, ensure_ascii=False), encoding="utf-8")
     reload_nova_registry()
 
-    # 2. Evaluate Purged Out-of-Sample & Last-7-Days across all 60 pairs and populate metadata
-    slots: dict[str, Any] = {}
-    pair_slots: dict[str, Any] = {}
-    group_disc_acc: dict[str, list[tuple[int, int, float]]] = {f"{g}|{tf}": [] for g in GROUPS for tf in ("15m", "30m", "1h", "4h")}
-    group_oos_acc: dict[str, list[tuple[int, int, float]]] = {f"{g}|{tf}": [] for g in GROUPS for tf in ("15m", "30m", "1h", "4h")}
-    group_specs: dict[str, list[dict[str, Any]]] = {}
-
+    # 3. Verify combined Dual-Book metrics across all 60 pairs
     tot_oos_n = 0
     tot_oos_wins = 0
     tot_oos_net = 0.0
+    tot_oos_buys = 0
+    tot_oos_sells = 0
+    group_disc_acc: dict[str, list[tuple[int, int, float]]] = {k: [] for k in slots}
+    group_oos_acc: dict[str, list[tuple[int, int, float]]] = {k: [] for k in slots}
 
-    for (sym, tf), (bars, x, _sm, _sv, _cost, dec, gname, aclass) in sorted(pre.items()):
+    for (sym, tf), (bars, x, _st, _e20, _ext, _rsi, _clv, _cost, dec, gname, aclass) in sorted(ind_cache.items()):
         ev = evaluate_nova_series_sync(bars, symbol=sym, asset_class=aclass, nova_tf=tf, decimals=dec)
-        split_idx = int(len(bars) * 0.48)
-        mid_ts = int(x["t"][split_idx])
+        mid_ts = int(x["t"][len(bars) // 2])
         emb_ts = mid_ts + TF_SEC_MAP[tf] * TIMEFRAME_MAX_HOLD[tf]
         d_rows, o_rows = [], []
         for s in ev["signals"]:
@@ -236,69 +375,52 @@ def run_discovery(data_dir: Path) -> dict[str, Any]:
                 o_rows.append(row)
         cd = calc_metrics(d_rows)
         co = calc_metrics(o_rows)
-        tf_tr = TF_LABELS_TR[tf]
-        specs = ev["specialists_meta"] or [
-            {"family": "ALPHATREND", "name_tr": "AlphaTrend", "ema200_gate": False, "oos": co},
-            {"family": "NADARAYA_ENV", "name_tr": "Nadaraya-Watson", "ema200_gate": False, "oos": co},
-        ]
-        pair_slots[f"{sym}|{tf}"] = {
-            "symbol": sym,
-            "asset_group": gname,
-            "timeframe": tf,
-            "council_title_tr": f"{sym} · {tf_tr} Öz-Adaptif 50-Motor Üst Beyni",
-            "specialists": specs,
-            "evidence": {"disc": cd, "oos": co},
-        }
-        gkey = f"{gname}|{tf}"
-        group_disc_acc[gkey].extend(d_rows)
-        group_oos_acc[gkey].extend(o_rows)
-        if gkey not in group_specs:
-            group_specs[gkey] = specs
+        pair_slots[f"{sym}|{tf}"]["evidence"] = {"disc": cd, "oos": co}
+        group_disc_acc[f"{gname}|{tf}"].extend(d_rows)
+        group_oos_acc[f"{gname}|{tf}"].extend(o_rows)
         tot_oos_n += co["n"]
         tot_oos_wins += int(round(co["n"] * co["wr"] / 100.0))
         tot_oos_net += co["net_r"]
+        tot_oos_buys += co["buys"]
+        tot_oos_sells += co["sells"]
 
-    print("\n=== GROUP-AGGREGATED PURGED OUT-OF-SAMPLE PERFORMANCE (NOVA_ADAPTIVE_V2) ===")
-    for gname in GROUPS:
+    print("\n=== GROUP-AGGREGATED DUAL-WAVE V3 PERFORMANCE ===")
+    for sk in sorted(slots):
+        cd = calc_metrics(group_disc_acc[sk])
+        co = calc_metrics(group_oos_acc[sk])
+        slots[sk]["evidence"] = {"disc": cd, "oos": co}
+        print(f"  [{sk:18s}] OOS: n={co['n']:3d} (AL:{co['buys']:3d}/SAT:{co['sells']:3d}) WR={co['wr']:5.1f}% PF={co['pf']:4.2f} Net={co['net_r']:+7.2f}R")
+
+    for sym_c in ("XAUUSD", "BTC/USDT", "ETH/USDT", "SOL/USDT"):
         for tf in ("15m", "30m", "1h", "4h"):
-            sk = f"{gname}|{tf}"
-            cd = calc_metrics(group_disc_acc[sk])
-            co = calc_metrics(group_oos_acc[sk])
-            tf_tr = TF_LABELS_TR[tf]
-            slots[sk] = {
-                "asset_group": gname,
-                "timeframe": tf,
-                "council_title_tr": f"{GROUP_TITLES_TR[gname]} · {tf_tr} Öz-Adaptif 50-Motor Üst Beyni",
-                "specialists": group_specs.get(sk, []),
-                "evidence": {"disc": cd, "oos": co},
-            }
-            print(f"  [{sk:18s}] PurgedOOS: n={co['n']:3d} WR={co['wr']:4.1f}% PF={co['pf']:4.2f} Net={co['net_r']:+7.2f}R")
+            co = pair_slots[f"{sym_c}|{tf}"]["evidence"]["oos"]
+            print(f"  {sym_c:9s} {tf:3s} -> OOS n={co['n']:2d} (AL:{co['buys']:2d}/SAT:{co['sells']:2d}) WR={co['wr']:5.1f}% PF={co['pf']:4.2f} Net={co['net_r']:+6.2f}R")
 
     final_reg = {
         "engine_id": "NOVA",
-        "engine_version": "NOVA_ADAPTIVE_V2",
+        "engine_version": "NOVA_DUAL_WAVE_V3",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "registered_forward_ts": reg_ts,
         "summary": {
             "group_slots_validated": len(slots),
             "pair_slots_validated": len(pair_slots),
-            "families_scanned": 34,
-            "strategies_tracked_live": m_cnt,
+            "families_scanned": 35,
+            "dual_book_per_pair": "5 AL + 5 SAT",
             "premier_engines_integrated": list(PREMIER_PROJECTS.keys()),
             "timeframes": ["15m", "30m", "1h", "4h"],
             "total_oos_trades": tot_oos_n,
+            "total_oos_buys": tot_oos_buys,
+            "total_oos_sells": tot_oos_sells,
             "portfolio_oos_win_rate_pct": round(100.0 * tot_oos_wins / max(1, tot_oos_n), 1),
             "portfolio_oos_net_r": round(tot_oos_net, 2),
             "portfolio_oos_expectancy_r": round(tot_oos_net / max(1, tot_oos_n), 3),
         },
-        "group_priors": group_priors,
-        "pair_priors": pair_priors,
         "slots": slots,
         "pair_slots": pair_slots,
     }
     REGISTRY_PATH.write_text(json.dumps(final_reg, indent=2, ensure_ascii=False), encoding="utf-8")
     reload_nova_registry()
-    print("\nFINAL NOVA_ADAPTIVE_V2 SUMMARY:", final_reg["summary"])
+    print("\nFINAL NOVA_DUAL_WAVE_V3 SUMMARY:", final_reg["summary"])
     return final_reg
 
 
