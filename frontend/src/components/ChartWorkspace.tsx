@@ -143,8 +143,11 @@ export function ChartWorkspace() {
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
   const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
+  const stUnsupported =
+    stPack?.supported === false ||
+    (!selectedSymbol.includes("/") && !selectedSymbol.toUpperCase().endsWith("USDT"));
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey);
+  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey, timeframe);
   stHoverRef.current = [
     ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
     ...engineLayer.hoverRecords,
@@ -856,14 +859,22 @@ export function ChartWorkspace() {
           <button
             type="button"
             data-testid="pro-supertrend-toggle"
-            aria-pressed={showSupertrend}
-            onClick={() => setShowSupertrend(!showSupertrend)}
-            title="Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
+            aria-pressed={showSupertrend && !stUnsupported}
+            onClick={() => !stUnsupported && setShowSupertrend(!showSupertrend)}
+            title={
+              stUnsupported
+                ? stPack?.note_tr ?? "Supertrend 4s yalnızca kripto paritelerinde desteklenir (Altın/FX/Endeks için kapalıdır)."
+                : "Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
+            }
             className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-              showSupertrend ? "border-[#F5C542]/60 bg-[#1A160A] text-[#F5C542]" : "border-hairline bg-canvas text-muted hover:text-ink"
+              stUnsupported
+                ? "border-hairline bg-canvas text-muted opacity-60 cursor-not-allowed"
+                : showSupertrend
+                  ? "border-[#F5C542]/60 bg-[#1A160A] text-[#F5C542]"
+                  : "border-hairline bg-canvas text-muted hover:text-ink"
             }`}
           >
-            {showSupertrend ? "Supertrend ✓" : "Supertrend"}
+            {stUnsupported ? "Supertrend: Yalnız Kripto" : showSupertrend ? "Supertrend ✓" : "Supertrend"}
           </button>
 
           <button

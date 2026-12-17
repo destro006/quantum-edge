@@ -1,5 +1,5 @@
 """
-4-State Mathematical Market Regime Gate for APEX (`APEX_TRUTH_V1_2`).
+4-State Mathematical Market Regime Gate for APEX (`APEX_TRUTH_V2`).
 
 Strictly causal on closed bars only (`bar_ts + tf_sec <= now_ts`).
 Computes vectorized, zero-lookahead:
@@ -7,17 +7,19 @@ Computes vectorized, zero-lookahead:
   - Choppiness Index (`CHOP_14`)
   - Rolling 500-bar ATR/Close Volatility Percentile (`vol_pct`)
   - Wilder ATR(14), ADX(14), +DI/-DI & DI/ADX slopes
-  - Bollinger / Keltner Compression Ratio, Trailing Prior-Bar Squeeze Arrays & Volume Z-Score
-  - Higher-Timeframe (4H + 1D) Swing Structure & EMA50/EMA200 slope
+  - Bollinger / Keltner Compression Ratio, Trailing Prior-Bar Squeeze Arrays, Volume Z-Score,
+    True Range Expansion (`tr_ratio`), Close Location Value (`clv`), and Body-to-Range Ratio (`body_ratio`)
+  - Higher-Timeframe (4H + 1D) Swing Structure, EMA50/EMA200 slope, and causal `4H EMA50`
+    extension in 4H ATR units (`htf_4h_ext_atr`) for `STRUCTURAL_REVERSAL_CHOCH`
 
 Classifies every closed bar into:
   - `TREND_EXPANSION`   (established directional efficiency: `ER_20 >= er_min` and `CHOP_14 <= chop_max`)
   - `COMPRESSION_COIL`  (genuine prior volatility squeeze resolving without requiring backward `ER_20`)
-  - `CHOP_NOISE`        (uncompressed low-efficiency sideways whipsaw — hard veto)
+  - `CHOP_NOISE`        (uncompressed mid-range sideways whipsaw — hard veto, except extreme 4H extension CHoCH)
   - `EXTREME_SHOCK`     (`vol_pct >= 0.92` or `TR >= 4.0 * ATR` liquidation/news whipsaw — hard veto)
 
-Hard Anti-Hallucination Vetoes immediately block signals during `CHOP_NOISE`, `EXTREME_SHOCK`,
-synthetic/fallback feeds, weekend market closure, or illiquid `XAUUSD` rollover hours (`22:00-04:00 UTC`).
+Hard Anti-Hallucination Vetoes immediately block signals during `EXTREME_SHOCK`, synthetic/fallback feeds,
+weekend market closure, or illiquid `XAUUSD` rollover hours (`22:00-04:00 UTC`).
 """
 
 from __future__ import annotations
@@ -420,7 +422,7 @@ def causal_vol_percentile(atr: np.ndarray, close: np.ndarray, lookback: int = 50
 
 
 def _compute_single_htf_structure(bars: Sequence[dict[str, Any]]) -> Optional[dict[str, np.ndarray]]:
-    """Compute causal structure score in [-1, +1] on closed HTF (4H or 1D) bars."""
+    """Compute causal structure score in [-1, +1], EMA50, EMA200, and ATR14 on closed HTF (4H or 1D) bars."""
     if len(bars) < 55:
         return None
     t = np.array([int(b["time"]) for b in bars], dtype=np.int64)
@@ -448,10 +450,14 @@ def _compute_single_htf_structure(bars: Sequence[dict[str, Any]]) -> Optional[di
             ema_s = 1.0
         elif c[i] < e200 and e50 < e200:
             ema_s = -1.0
-        elif c[i] > e50 and slope50 > 0.10:
-            ema_s = 0.45
-        elif c[i] < e50 and slope50 < -0.10:
-            ema_s = -0.45
+        elif c[i] > e50 and slope50 > 0.08:
+            ema_s = 0.55
+        elif c[i] < e50 and slope50 < -0.08:
+            ema_s = -0.55
+        elif c[i] > e50:
+            ema_s = 0.25
+        elif c[i] < e50:
+            ema_s = -0.25
 
         swing_s = 0.0
         if math.isfinite(hh_10[i]) and math.isfinite(hh_10[i - 10]):
@@ -460,8 +466,8 @@ def _compute_single_htf_structure(bars: Sequence[dict[str, Any]]) -> Optional[di
             elif hh_10[i] <= hh_10[i - 10] and ll_10[i] <= ll_10[i - 10]:
                 swing_s = -1.0
 
-        slope_s = max(-1.0, min(1.0, 0.6 * math.tanh(slope50) + 0.4 * math.tanh(slope200)))
-        score[i] = max(-1.0, min(1.0, 0.50 * ema_s + 0.30 * swing_s + 0.20 * slope_s))
+        slope_s = max(-1.0, min(1.0, 0.70 * math.tanh(slope50) + 0.30 * math.tanh(slope200)))
+        score[i] = max(-1.0, min(1.0, 0.48 * ema_s + 0.30 * swing_s + 0.22 * slope_s))
 
     return {"t": t, "c": c, "ema50": ema50, "ema200": ema200, "atr": atr, "score": score}
 
@@ -469,19 +475,24 @@ def _compute_single_htf_structure(bars: Sequence[dict[str, Any]]) -> Optional[di
 def align_causal_htf_bias(
     base_times: np.ndarray,
     base_tf_sec: int,
+    base_close: Optional[np.ndarray] = None,
     htf_4h_bars: Optional[Sequence[dict[str, Any]]] = None,
     htf_1d_bars: Optional[Sequence[dict[str, Any]]] = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Map closed 4H and 1D structure onto each base bar `i` using ONLY HTF bars whose close
-    timestamp is `<= base_times[i] + base_tf_sec` (zero intrabar HTF lookahead).
+    Map closed 4H and 1D structure AND causal `4H EMA50` / `4H ATR14` / `4H EMA50 extension (ATR)`
+    onto each base bar `i` using ONLY HTF bars whose close timestamp is `<= base_times[i] + base_tf_sec`
+    (zero intrabar HTF lookahead).
     """
     n = len(base_times)
     bias_4h = np.zeros(n, dtype=np.float64)
     bias_1d = np.zeros(n, dtype=np.float64)
     combined = np.zeros(n, dtype=np.float64)
+    ema50_4h = np.full(n, np.nan, dtype=np.float64)
+    atr_4h = np.full(n, np.nan, dtype=np.float64)
+    ext_4h_atr = np.zeros(n, dtype=np.float64)
     if n == 0:
-        return combined, bias_4h, bias_1d
+        return combined, bias_4h, bias_1d, ema50_4h, atr_4h, ext_4h_atr
 
     st4 = _compute_single_htf_structure(htf_4h_bars) if htf_4h_bars else None
     st1d = _compute_single_htf_structure(htf_1d_bars) if htf_1d_bars else None
@@ -494,6 +505,12 @@ def align_causal_htf_bias(
         idx4 = np.searchsorted(closes4, base_closes, side="right") - 1
         valid4 = idx4 >= 25
         bias_4h[valid4] = st4["score"][idx4[valid4]]  # type: ignore[index]
+        ema50_4h[valid4] = st4["ema50"][idx4[valid4]]  # type: ignore[index]
+        atr_4h[valid4] = st4["atr"][idx4[valid4]]  # type: ignore[index]
+        if base_close is not None and len(base_close) == n:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ok_ext = valid4 & np.isfinite(ema50_4h) & np.isfinite(atr_4h) & (atr_4h > 1e-12)
+                ext_4h_atr[ok_ext] = (base_close[ok_ext] - ema50_4h[ok_ext]) / atr_4h[ok_ext]
 
     if has1d:
         closes1d = st1d["t"] + 86400  # type: ignore[index]
@@ -502,12 +519,12 @@ def align_causal_htf_bias(
         bias_1d[valid1d] = st1d["score"][idx1d[valid1d]]  # type: ignore[index]
 
     if has4 and has1d:
-        combined = 0.60 * bias_4h + 0.40 * bias_1d
+        combined = 0.65 * bias_4h + 0.35 * bias_1d
     elif has4:
         combined = bias_4h.copy()
     elif has1d:
         combined = bias_1d.copy()
-    return combined, bias_4h, bias_1d
+    return combined, bias_4h, bias_1d, ema50_4h, atr_4h, ext_4h_atr
 
 
 def compute_causal_feature_arrays(
@@ -517,7 +534,8 @@ def compute_causal_feature_arrays(
     htf_1d_bars: Optional[Sequence[dict[str, Any]]] = None,
 ) -> dict[str, np.ndarray]:
     """
-    Compute all causal technical, regime, KAMA, volatility compression, and HTF arrays on closed bars.
+    Compute all causal technical, regime, KAMA, volatility compression, Spot Gold/FX price-action
+    participation (`tr_ratio`, `body_ratio`, `clv`), and HTF (`4H EMA50` extension) arrays on closed bars.
     Every element at index `i` is strictly invariant to mutations at indices `> i`.
     """
     tf_sec = timeframe_to_seconds(timeframe)
@@ -539,6 +557,8 @@ def compute_causal_feature_arrays(
             "c": empty,
             "v": empty,
             "tr": empty,
+            "tr_ratio": empty,
+            "body_ratio": empty,
             "atr14": empty,
             "atr5": empty,
             "atr20": empty,
@@ -569,6 +589,9 @@ def compute_causal_feature_arrays(
             "htf_bias": empty,
             "htf_4h_bias": empty,
             "htf_1d_bias": empty,
+            "htf_4h_ema50": empty,
+            "htf_4h_atr14": empty,
+            "htf_4h_ext_atr": empty,
         }
 
     tr, atr14, adx14, pdi14, mdi14 = causal_atr_adx_di(h, lo, c, 14)
@@ -617,6 +640,8 @@ def compute_causal_feature_arrays(
         bb_kc_ratio = np.where(np.isfinite(raw_bb_kc), raw_bb_kc, 1.5)
         raw_atr_r = np.where(atr20 > 1e-12, atr5 / atr20, 1.0)
         atr_ratio = np.where(np.isfinite(raw_atr_r), raw_atr_r, 1.0)
+        raw_tr_r = np.where(atr14 > 1e-12, tr / atr14, 1.0)
+        tr_ratio = np.where(np.isfinite(raw_tr_r), raw_tr_r, 1.0)
 
     # Causal trailing 6-bar prior squeeze metrics `[i-6 .. i-1]` (strictly BEFORE bar `i`!)
     prior_min_bb_kc = np.full(n, 1.5, dtype=np.float64)
@@ -628,7 +653,6 @@ def compute_causal_feature_arrays(
         prior_min_vol_pct[i] = float(np.min(vol_pct[s_idx:i]))
         prior_min_atr_ratio[i] = float(np.min(atr_ratio[s_idx:i]))
 
-    # `coil_recent[i]`: was volatility compressed in any of the prior 6 bars `[i-6 .. i-1]`?
     coil_bar = ((bb_kc_ratio <= 1.08) | ((atr_ratio <= 0.88) & (vol_pct <= 0.38))).astype(np.float64)
     coil_recent = np.zeros(n, dtype=np.float64)
     for i in range(1, n):
@@ -645,10 +669,11 @@ def compute_causal_feature_arrays(
         elif mv > 1e-12:
             vol_z[i] = (float(v[i]) / mv) - 1.0
 
-    # Close Location Value CLV in [0, 1]
+    # Close Location Value CLV in [0, 1] and Body-to-Range ratio in [0, 1]
     span_hl = h - lo
     with np.errstate(divide="ignore", invalid="ignore"):
         clv = np.where(span_hl > 1e-12, (c - lo) / span_hl, 0.5)
+        body_ratio = np.where(span_hl > 1e-12, np.abs(c - o) / span_hl, 0.0)
 
     eff_4h = htf_4h_bars
     if eff_4h is None and tf_sec <= 14400 and (14400 % tf_sec == 0):
@@ -657,9 +682,10 @@ def compute_causal_feature_arrays(
     if eff_1d is None and tf_sec <= 86400 and (86400 % tf_sec == 0):
         eff_1d = closed_bars if tf_sec == 86400 else resample_closed_bars_utc(closed_bars, timeframe, "1d")
 
-    htf_bias, htf_4h_bias, htf_1d_bias = align_causal_htf_bias(
+    htf_bias, htf_4h_bias, htf_1d_bias, htf_4h_ema50, htf_4h_atr14, htf_4h_ext_atr = align_causal_htf_bias(
         t,
         tf_sec,
+        base_close=c,
         htf_4h_bars=eff_4h,
         htf_1d_bars=eff_1d,
     )
@@ -672,6 +698,8 @@ def compute_causal_feature_arrays(
         "c": c,
         "v": v,
         "tr": tr,
+        "tr_ratio": tr_ratio,
+        "body_ratio": body_ratio,
         "atr14": atr14,
         "atr5": atr5,
         "atr20": atr20,
@@ -702,6 +730,9 @@ def compute_causal_feature_arrays(
         "htf_bias": htf_bias,
         "htf_4h_bias": htf_4h_bias,
         "htf_1d_bias": htf_1d_bias,
+        "htf_4h_ema50": htf_4h_ema50,
+        "htf_4h_atr14": htf_4h_atr14,
+        "htf_4h_ext_atr": htf_4h_ext_atr,
     }
 
 
@@ -744,26 +775,22 @@ def evaluate_regime_at(
     er_min_override: Optional[float] = None,
     chop_max_override: Optional[float] = None,
     shock_vol_pct: float = 0.92,
-    coil_bb_kc_max: float = 1.10,
-    coil_vol_pct_max: float = 0.36,
+    coil_bb_kc_max: float = 1.12,
+    coil_vol_pct_max: float = 0.38,
+    choch_4h_ext_atr: float = 2.0,
 ) -> dict[str, Any]:
     """
-    Classify market regime at closed bar `idx` into one of 4 deterministic states and apply
-    Hard Anti-Hallucination Vetoes while resolving the Coil-vs-ER_20 paradox:
-      - `TREND_EXPANSION`  : `ER_20 >= er_min` and `CHOP_14 <= chop_max` -> eligible for `TREND_VALUE_SWEEP`
-                             (and `COMPRESSION_BREAKOUT` when `has_prior_coil` is also True).
-      - `COMPRESSION_COIL` : Prior bars `[idx-6 .. idx-1]` compressed (`bb_kc_ratio <= coil_bb_kc_max` or
-                             low ATR percentile squeeze) WITHOUT requiring backward `ER_20 >= er_min` ->
-                             eligible strictly for `COMPRESSION_BREAKOUT`.
-      - `CHOP_NOISE`       : Low efficiency (`ER_20 < er_min` or `CHOP_14 > chop_max`) WITHOUT prior volatility
-                             coil -> hard veto.
-      - `EXTREME_SHOCK`    : `vol_pct >= shock_vol_pct` or `TR >= 4.0 * ATR` -> hard veto.
+    Classify market regime at closed bar `idx` into one of 4 deterministic states and expose
+    eligibility flags for all 3 causal archetypes:
+      - `is_trend_expansion`   -> `TREND_VALUE_SWEEP`
+      - `has_prior_coil`       -> `COMPRESSION_BREAKOUT`
+      - `is_reversal_extended` -> `STRUCTURAL_REVERSAL_CHOCH` (`>= 2.0 ATR` from `4H EMA50`)
     """
     tf_sec = timeframe_to_seconds(timeframe)
     sym_u = str(symbol or "").strip().upper()
     is_inst = str(strictness_mode or "INSTITUTIONAL").upper() != "BALANCED"
 
-    er_min = float(er_min_override) if er_min_override is not None else (0.26 if is_inst else 0.22)
+    er_min = float(er_min_override) if er_min_override is not None else (0.25 if is_inst else 0.21)
     chop_max = float(chop_max_override) if chop_max_override is not None else (61.8 if is_inst else 63.5)
 
     n = len(arrays["c"])
@@ -774,6 +801,8 @@ def evaluate_regime_at(
             "allowed": False,
             "has_prior_coil": False,
             "is_trend_expansion": False,
+            "is_reversal_extended": False,
+            "htf_4h_ext_atr": 0.0,
             "veto_code": "WARMUP",
             "veto_tr": f"Veto: İndikatör ısınma serisi tamamlanmadı ({max(0, idx)}/{APEX_WARMUP_BARS} kapalı mum)",
             "er20": 0.0,
@@ -783,6 +812,8 @@ def evaluate_regime_at(
             "adx_slope": 0.0,
             "di_spread": 0.0,
             "htf_bias": 0.0,
+            "htf_4h_bias": 0.0,
+            "htf_1d_bias": 0.0,
             "htf_label_tr": "Isınıyor",
         }
 
@@ -793,6 +824,8 @@ def evaluate_regime_at(
             "allowed": False,
             "has_prior_coil": False,
             "is_trend_expansion": False,
+            "is_reversal_extended": False,
+            "htf_4h_ext_atr": 0.0,
             "veto_code": "FALLBACK_FEED",
             "veto_tr": "Veto: Canlı veri akışı doğrulanamadı (sentetik veya yedek akışta sinyal üretilmez)",
             "er20": 0.0,
@@ -802,6 +835,8 @@ def evaluate_regime_at(
             "adx_slope": 0.0,
             "di_spread": 0.0,
             "htf_bias": 0.0,
+            "htf_4h_bias": 0.0,
+            "htf_1d_bias": 0.0,
             "htf_label_tr": "Veri Bekleniyor",
         }
 
@@ -812,7 +847,17 @@ def evaluate_regime_at(
     adx_sl = float(arrays["adx_slope"][idx])
     di_sp = float(arrays["di_spread"][idx])
     htf = float(arrays["htf_bias"][idx])
+    htf_4h = float(arrays["htf_4h_bias"][idx]) if "htf_4h_bias" in arrays else htf
+    htf_1d = float(arrays["htf_1d_bias"][idx]) if "htf_1d_bias" in arrays else htf
     bb_kc = float(arrays["bb_kc_ratio"][idx])
+    ext4_arr = arrays.get("htf_4h_ext_atr")
+    ext4_now = float(ext4_arr[idx]) if (ext4_arr is not None and math.isfinite(ext4_arr[idx])) else 0.0
+    if ext4_arr is not None:
+        win4 = ext4_arr[max(0, idx - 4) : idx + 1]
+        max_abs_ext4 = float(np.max(np.abs(win4))) if len(win4) > 0 else abs(ext4_now)
+    else:
+        max_abs_ext4 = abs(ext4_now)
+
     prev_atr = (
         float(arrays["atr14"][idx - 1])
         if idx > 0 and math.isfinite(arrays["atr14"][idx - 1])
@@ -821,12 +866,13 @@ def evaluate_regime_at(
     tr_mult = float(arrays["tr"][idx]) / max(prev_atr, 1e-12)
     bar_close_ts = int(arrays["t"][idx]) + tf_sec
 
-    if htf >= 0.22:
-        htf_label_tr = "Üst Zaman Dilimi Yükseliş (4S/1G Boğa)"
-    elif htf <= -0.22:
-        htf_label_tr = "Üst Zaman Dilimi Düşüş (4S/1G Ayı)"
+    primary_htf = htf_4h if tf_sec <= 7200 else htf
+    if primary_htf >= 0.15:
+        htf_label_tr = "4S Yapı Yükseliş (Boğa)" if tf_sec <= 7200 else "4S/1G Yapı Yükseliş (Boğa)"
+    elif primary_htf <= -0.15:
+        htf_label_tr = "4S Yapı Düşüş (Ayı)" if tf_sec <= 7200 else "4S/1G Yapı Düşüş (Ayı)"
     else:
-        htf_label_tr = "Üst Zaman Dilimi Nötr / Geçiş"
+        htf_label_tr = "4S Yapı Nötr / Geçiş"
 
     # 1. Gold dead-hour (22:00-04:00 UTC) / TradFi weekend hard veto
     if sym_u in GOLD_SYMBOLS:
@@ -839,6 +885,8 @@ def evaluate_regime_at(
                 "allowed": False,
                 "has_prior_coil": False,
                 "is_trend_expansion": False,
+                "is_reversal_extended": False,
+                "htf_4h_ext_atr": round(ext4_now, 2),
                 "veto_code": "GOLD_DEAD_HOURS",
                 "veto_tr": dead_reason,
                 "er20": round(er, 4),
@@ -848,6 +896,8 @@ def evaluate_regime_at(
                 "adx_slope": round(adx_sl, 2),
                 "di_spread": round(di_sp, 2),
                 "htf_bias": round(htf, 3),
+                "htf_4h_bias": round(htf_4h, 3),
+                "htf_1d_bias": round(htf_1d, 3),
                 "htf_label_tr": htf_label_tr,
             }
     elif sym_u in TRADFI_WEEKEND_SYMBOLS:
@@ -859,6 +909,8 @@ def evaluate_regime_at(
                 "allowed": False,
                 "has_prior_coil": False,
                 "is_trend_expansion": False,
+                "is_reversal_extended": False,
+                "htf_4h_ext_atr": round(ext4_now, 2),
                 "veto_code": "WEEKEND_CLOSED",
                 "veto_tr": wk_reason,
                 "er20": round(er, 4),
@@ -868,6 +920,8 @@ def evaluate_regime_at(
                 "adx_slope": round(adx_sl, 2),
                 "di_spread": round(di_sp, 2),
                 "htf_bias": round(htf, 3),
+                "htf_4h_bias": round(htf_4h, 3),
+                "htf_1d_bias": round(htf_1d, 3),
                 "htf_label_tr": htf_label_tr,
             }
 
@@ -879,6 +933,8 @@ def evaluate_regime_at(
             "allowed": False,
             "has_prior_coil": False,
             "is_trend_expansion": False,
+            "is_reversal_extended": False,
+            "htf_4h_ext_atr": round(ext4_now, 2),
             "veto_code": "EXTREME_SHOCK",
             "veto_tr": (
                 f"Veto: Aşırı oynaklık şoku (Oynaklık yüzdeliği %{vp * 100:.0f} ≥ %{shock_vol_pct * 100:.0f}"
@@ -891,10 +947,12 @@ def evaluate_regime_at(
             "adx_slope": round(adx_sl, 2),
             "di_spread": round(di_sp, 2),
             "htf_bias": round(htf, 3),
+            "htf_4h_bias": round(htf_4h, 3),
+            "htf_1d_bias": round(htf_1d, 3),
             "htf_label_tr": htf_label_tr,
         }
 
-    # Causal trailing 6-bar prior-coil & directional trend flags
+    # Causal trailing 6-bar prior-coil, directional trend, and 4H-extension reversal flags
     prior_bb_kc = (
         float(arrays["prior_min_bb_kc"][idx])
         if "prior_min_bb_kc" in arrays
@@ -907,9 +965,10 @@ def evaluate_regime_at(
     eff_coil_max = float(coil_bb_kc_max) + (0.04 if not is_inst else 0.0)
     has_prior_coil = bool(
         (prior_bb_kc <= eff_coil_max or (prior_vp <= coil_vol_pct_max and prior_atr_r <= 0.90))
-        and prev_vp <= 0.72
+        and prev_vp <= 0.75
     )
     is_trend_expansion = bool(er >= er_min and chop <= chop_max)
+    is_reversal_extended = bool(max_abs_ext4 >= float(choch_4h_ext_atr))
 
     # 3. Established directional regime (`TREND_EXPANSION`)
     if is_trend_expansion:
@@ -919,6 +978,8 @@ def evaluate_regime_at(
             "allowed": True,
             "has_prior_coil": has_prior_coil,
             "is_trend_expansion": True,
+            "is_reversal_extended": is_reversal_extended,
+            "htf_4h_ext_atr": round(ext4_now, 2),
             "veto_code": None,
             "veto_tr": None,
             "er20": round(er, 4),
@@ -928,11 +989,12 @@ def evaluate_regime_at(
             "adx_slope": round(adx_sl, 2),
             "di_spread": round(di_sp, 2),
             "htf_bias": round(htf, 3),
+            "htf_4h_bias": round(htf_4h, 3),
+            "htf_1d_bias": round(htf_1d, 3),
             "htf_label_tr": htf_label_tr,
         }
 
     # 4. Prior Volatility Squeeze Regime (`COMPRESSION_COIL`) — allowed WITHOUT backward ER_20 floor
-    #    (strictly gated downstream by `COMPRESSION_BREAKOUT` BOS displacement + CLV + Volume Z-score)
     if has_prior_coil:
         return {
             "regime": REGIME_COMPRESSION_COIL,
@@ -940,6 +1002,8 @@ def evaluate_regime_at(
             "allowed": True,
             "has_prior_coil": True,
             "is_trend_expansion": False,
+            "is_reversal_extended": is_reversal_extended,
+            "htf_4h_ext_atr": round(ext4_now, 2),
             "veto_code": None,
             "veto_tr": None,
             "er20": round(er, 4),
@@ -949,10 +1013,36 @@ def evaluate_regime_at(
             "adx_slope": round(adx_sl, 2),
             "di_spread": round(di_sp, 2),
             "htf_bias": round(htf, 3),
+            "htf_4h_bias": round(htf_4h, 3),
+            "htf_1d_bias": round(htf_1d, 3),
             "htf_label_tr": htf_label_tr,
         }
 
-    # 5. Uncompressed Chop / Noise hard veto
+    # 5. Extreme 4H Extension Reversal Window (eligible strictly for `STRUCTURAL_REVERSAL_CHOCH`)
+    if is_reversal_extended:
+        return {
+            "regime": REGIME_TREND_EXPANSION,
+            "regime_label_tr": "4S Aşırı Uzama / Dönüş Bölgesi",
+            "allowed": True,
+            "has_prior_coil": False,
+            "is_trend_expansion": False,
+            "is_reversal_extended": True,
+            "htf_4h_ext_atr": round(ext4_now, 2),
+            "veto_code": None,
+            "veto_tr": None,
+            "er20": round(er, 4),
+            "chop14": round(chop, 2),
+            "vol_pct": round(vp, 4),
+            "adx14": round(adx, 2),
+            "adx_slope": round(adx_sl, 2),
+            "di_spread": round(di_sp, 2),
+            "htf_bias": round(htf, 3),
+            "htf_4h_bias": round(htf_4h, 3),
+            "htf_1d_bias": round(htf_1d, 3),
+            "htf_label_tr": htf_label_tr,
+        }
+
+    # 6. Uncompressed mid-range Chop / Noise hard veto
     why_bits: list[str] = []
     if er < er_min:
         why_bits.append(f"ER {er:.2f} < {er_min:.2f}")
@@ -964,6 +1054,8 @@ def evaluate_regime_at(
         "allowed": False,
         "has_prior_coil": False,
         "is_trend_expansion": False,
+        "is_reversal_extended": False,
+        "htf_4h_ext_atr": round(ext4_now, 2),
         "veto_code": "CHOP_NOISE",
         "veto_tr": f"Veto: Yatay testere rejimi ({', '.join(why_bits)} · sıkışma yayı yok)",
         "er20": round(er, 4),
@@ -973,5 +1065,7 @@ def evaluate_regime_at(
         "adx_slope": round(adx_sl, 2),
         "di_spread": round(di_sp, 2),
         "htf_bias": round(htf, 3),
+        "htf_4h_bias": round(htf_4h, 3),
+        "htf_1d_bias": round(htf_1d, 3),
         "htf_label_tr": htf_label_tr,
     }

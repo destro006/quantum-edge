@@ -56,7 +56,7 @@ export interface SignalEngineLayer {
   blend: BlendPack | null;
   blendOn: boolean;
   toggleBlend: () => void;
-  /** Isolated APEX (`APEX_TRUTH_V1_2`) closed-bar dual-archetype 3-pillar engine on this pair */
+  /** Isolated APEX (`APEX_TRUTH_V2`) closed-bar dual-book 3-archetype engine on this pair */
   apex: ApexSignalsResponse | null;
   apexRangeKey: ChartHistoryRangeKey;
   apexOn: boolean;
@@ -74,6 +74,7 @@ export function useSignalEngineLayer(
   symbol: string | undefined,
   scope: "PRO" | "PERSONAL",
   rangeKey: ChartHistoryRangeKey = "3A",
+  chartTf?: string,
 ): SignalEngineLayer {
   const [engines, setEngines] = useState<SignalEngineMeta[]>((symbol && enginesCache.get(symbol)) || []);
   const { isOn, set, raw } = useEngineToggles(scope);
@@ -132,7 +133,7 @@ export function useSignalEngineLayer(
     let alive = true;
     const loadApex = async () => {
       try {
-        const res = await apexApi.getSignals(symbol, rangeKey);
+        const res = await apexApi.getSignals(symbol, rangeKey, chartTf);
         if (!alive) return;
         setApex(res);
       } catch {
@@ -145,12 +146,12 @@ export function useSignalEngineLayer(
       alive = false;
       window.clearInterval(t);
     };
-  }, [symbol, apexOn, rangeKey]);
+  }, [symbol, apexOn, rangeKey, chartTf]);
 
   const keep = (sigs: EngineSignalsResponse["signals"]) =>
     confirmedOnly && windowH !== null ? sigs.filter((s) => (s.confirmed_by?.length ?? 0) > 0) : sigs;
 
-  const version = `${raw}|${rangeKey}|${confirmedOnly ? 1 : 0}|a${apex?.enabled ? 1 : 0}:${apex?.supported ? 1 : 0}:${apex?.signals?.length ?? -1}:${apex?.last_signal?.entry_ts ?? 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
+  const version = `${raw}|${rangeKey}|${chartTf ?? ""}|${confirmedOnly ? 1 : 0}|a${apex?.enabled ? 1 : 0}:${apex?.supported ? 1 : 0}:${apex?.signals?.length ?? -1}:${apex?.last_signal?.entry_ts ?? 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
     .map((p) => `${p.engine}:${p.symbol}:${p.signals.length}:${p.stats?.count ?? 0}`)
     .join(",")}`;
 

@@ -70,7 +70,7 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
         className="rounded-2xl border border-[#38BDF8]/35 bg-panel p-4 text-xs"
       >
         <div className="flex items-center justify-between">
-          <span className="font-semibold text-[#38BDF8]">◈ APEX (APEX_TRUTH_V1_2) Sıfır-Halüsinasyon Motoru</span>
+          <span className="font-semibold text-[#38BDF8]">◈ APEX (APEX_TRUTH_V2) Sıfır-Halüsinasyon Motoru</span>
           <span className="text-muted">{statusMsg ?? "APEX motor verisi hazırlanıyor…"}</span>
         </div>
       </section>
@@ -92,7 +92,7 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-extrabold text-[#38BDF8]">
-              ◈ APEX ({state.engine_version || "APEX_TRUTH_V1_2"}) — İzole Sıfır-Halüsinasyon Sinyal &amp; Rejim Motoru
+              ◈ APEX ({state.engine_version || "APEX_TRUTH_V2"}) — İzole Çift Yönlü (AL+SAT) Sıfır-Halüsinasyon Motoru
             </h2>
             <span
               className={`rounded-full px-2.5 py-0.5 font-semibold ${
@@ -105,8 +105,8 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-muted">
-            Yalnızca kapanmış mumlarda iki dikgen arketip (Sıkışma Kırılımı + Trend İçi Likidite Süpürmesi) + komisyon korumalı
-            (+1.5R %50 / +3.0R) kötümser SL-öncelikli yürütme. Diğer motorlardan (%100) bağımsız çalışır.
+            Yalnızca kapanmış mumlarda çift yönlü (AL+SAT) üç dikgen arketip (Sıkışma Kırılımı + Trend İçi Süpürme + Yapısal CHoCH Dönüşü)
+            ve komisyon korumalı (+1.5R %50 / +3.0R) kötümser SL-öncelikli yürütme. Diğer motorlardan (%100) bağımsız çalışır.
           </p>
         </div>
 
@@ -203,8 +203,8 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
             </span>
           </div>
           <p className="text-[10.5px] text-muted leading-snug">
-            2021–2023 keşif penceresinde (1s/2s/4s + yön rejimi) seçilip 31 gün embargo sonrası dokunulmamış 2024–2026 verisinde
-            ≥18 işlem, PF ≥ 1.30 ve E[R] &gt; +0.15R kapısını geçen pariteler aktifleşir; geçemeyenler dürüstlük kilidinde kalır.
+            2021–2023 keşif penceresinde çift yönlü (AL+SAT) seçilip 31 gün embargo sonrası dokunulmamış 2024–2026 verisinde
+            aktif kadans (1s/2s ≥30, 2026 ≥8, her iki yön ≥4), 1.5x stresli PF ≥ 1.25 (normal ≥ 1.35) ve E[R] &gt; +0.12R kapısını geçen pariteler aktifleşir.
           </p>
           <div className="grid grid-cols-4 gap-1.5 pt-1 font-mono">
             <div className="rounded-lg bg-canvas/80 px-2 py-1.5">
@@ -311,6 +311,11 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
                     <td className="px-2.5 py-2 font-mono font-semibold text-ink whitespace-nowrap">
                       {p.symbol}{" "}
                       <span className="text-[10px] text-muted font-normal">({p.timeframe})</span>
+                      {p.supported && (
+                        <span className="ml-1.5 rounded bg-[#38BDF8]/15 px-1 py-0 text-[9.5px] font-bold text-[#38BDF8]">
+                          AL+SAT
+                        </span>
+                      )}
                     </td>
                     <td className="px-2.5 py-2 whitespace-nowrap">
                       <span

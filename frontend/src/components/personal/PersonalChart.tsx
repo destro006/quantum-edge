@@ -229,18 +229,20 @@ export const PersonalChart = memo(function PersonalChart({
   const [activeOscTab, setActiveOscTab] = useState<OscKey>("stoch_rsi");
 
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
+  const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   const stPack = useSupertrendSignals(sym, showSupertrend);
+  const stUnsupported = stPack?.supported === false || (!sym.includes("/") && !sym.toUpperCase().endsWith("USDT"));
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
   const engineLayer = useSignalEngineLayer(
     sym,
     workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO",
     rangeKey,
+    tf,
   );
   stHoverRef.current = [
     ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
     ...engineLayer.hoverRecords,
   ];
-  const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
   // Grey "Elendi" badges: what the NFI guards blocked in this window and what happened afterwards
   const [showEliminated, setShowEliminated] = useShowEliminated(workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
   const elimPack = useEliminatedSignals(sym, tf, rangeKey, showEliminated);
@@ -1220,24 +1222,29 @@ export const PersonalChart = memo(function PersonalChart({
           <button
             type="button"
             data-testid="toggle-supertrend-signals-btn"
-            aria-pressed={showSupertrend}
-            onClick={() => setShowSupertrend(!showSupertrend)}
+            aria-pressed={showSupertrend && !stUnsupported}
+            onClick={() => !stUnsupported && setShowSupertrend(!showSupertrend)}
             title={
-              stPack?.supported === false
-                ? stPack.note_tr ?? "Supertrend 4s bu paritede yok"
+              stUnsupported
+                ? stPack?.note_tr ?? "Supertrend 4s yalnızca kripto paritelerinde desteklenir (Altın/FX/Endeks için kapalıdır)."
                 : "Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
             }
             className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
-              showSupertrend
-                ? "bg-[#1A160A] border-[#F5C542]/60 text-[#F5C542]"
-                : "bg-[#070A10] border-[#1E2636] text-muted"
+              stUnsupported
+                ? "bg-[#070A10] border-[#1E2636] text-muted opacity-60 cursor-not-allowed"
+                : showSupertrend
+                  ? "bg-[#1A160A] border-[#F5C542]/60 text-[#F5C542]"
+                  : "bg-[#070A10] border-[#1E2636] text-muted"
             }`}
           >
             <span>
-              Supertrend: {showSupertrend ? "AÇIK" : "GİZLİ"}
-              {showSupertrend && stPack?.stats && stPack.stats.count > 0
-                ? ` · %${Math.round(stPack.stats.win_rate_pct ?? 0)} isabet`
-                : ""}
+              {stUnsupported
+                ? "Supertrend: Yalnız Kripto"
+                : `Supertrend: ${showSupertrend ? "AÇIK" : "GİZLİ"}${
+                    showSupertrend && stPack?.stats && stPack.stats.count > 0
+                      ? ` · %${Math.round(stPack.stats.win_rate_pct ?? 0)} isabet`
+                      : ""
+                  }`}
             </span>
           </button>
 

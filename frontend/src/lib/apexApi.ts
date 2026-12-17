@@ -1,4 +1,4 @@
-/** Typed API client for APEX (`APEX_TRUTH_V1_2`) Zero-Hallucination Signal & Regime Engine. */
+/** Typed API client for APEX (`APEX_TRUTH_V2`) Zero-Hallucination Dual-Book Signal & Regime Engine. */
 
 import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 
@@ -30,6 +30,9 @@ export interface ApexScorecard {
   positive_years?: number;
   compression_breakout_trades?: number;
   trend_value_sweep_trades?: number;
+  structural_reversal_choch_trades?: number;
+  buy_trades?: number;
+  sell_trades?: number;
 }
 
 export interface ApexPairXray {
@@ -47,6 +50,10 @@ export interface ApexPairXray {
   adx14: number;
   htf_bias: number;
   htf_label_tr: string;
+  long_ready?: boolean;
+  short_ready?: boolean;
+  long_status_tr?: string;
+  short_status_tr?: string;
   summary_tr: string;
   updated_at?: string;
 }
@@ -161,6 +168,8 @@ export interface ApexSignalsResponse {
   supported: boolean;
   supported_symbols?: string[];
   timeframe: string;
+  chart_tf?: string | null;
+  projection_note_tr?: string | null;
   range_key: string;
   window_start_ts: number;
   strictness_mode: ApexStrictnessMode;
@@ -194,8 +203,9 @@ export const apexApi = {
     return (await res.json()) as ApexStateResponse;
   },
 
-  async getSignals(symbol: string, rangeKey = "3A"): Promise<ApexSignalsResponse> {
+  async getSignals(symbol: string, rangeKey = "3A", chartTf?: string): Promise<ApexSignalsResponse> {
     const qs = new URLSearchParams({ symbol, range: rangeKey });
+    if (chartTf) qs.set("chart_tf", chartTf);
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/apex/signals?${qs.toString()}`, {
       cache: "no-store",
     });

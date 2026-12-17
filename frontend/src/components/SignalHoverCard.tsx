@@ -30,9 +30,13 @@ function parseApexPillarsTr(combo: string): {
     (p) =>
       p.startsWith("Yapı") ||
       p.startsWith("EMA20") ||
-      p.startsWith("4S/1G") ||
+      p.startsWith("4S") ||
       p.startsWith("Hacim") ||
-      p.startsWith("CLV"),
+      p.startsWith("CLV") ||
+      p.startsWith("CHoCH") ||
+      p.startsWith("TR/") ||
+      p.startsWith("Gövde") ||
+      p.startsWith("Süpürme"),
   );
   const derivParts = parts.filter(
     (p) =>

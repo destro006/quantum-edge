@@ -1,5 +1,5 @@
 """
-Comprehensive verification suite for APEX (`APEX_TRUTH_V1_2`) Zero-Hallucination Signal & Regime Engine.
+Comprehensive verification suite for APEX (`APEX_TRUTH_V2`) Zero-Hallucination Dual-Book Signal & Regime Engine.
 
 Proves:
   1. Bit-Identical Causality (Future Perturbation Invariance): mutating candles `T .. N-1` never alters
@@ -39,7 +39,9 @@ from app.apex import (
 )
 from app.apex.alpha_pillars import (
     ARCHETYPE_COMPRESSION_BREAKOUT,
+    ARCHETYPE_STRUCTURAL_REVERSAL_CHOCH,
     ARCHETYPE_TREND_VALUE_SWEEP,
+    ApexDualBookParams,
     ApexPillarParams,
     INSTITUTIONAL_DEFAULT_PARAMS,
     check_macro_event_veto,
@@ -167,6 +169,8 @@ def test_apex_bit_identical_causality_future_perturbation() -> None:
     feat_a = compute_causal_feature_arrays(bars_a, "4h")
     feat_b = compute_causal_feature_arrays(bars_b, "4h")
     assert "kama20" in feat_a and "prior_min_bb_kc" in feat_a
+    assert "htf_4h_ema50" in feat_a and "htf_4h_ext_atr" in feat_a
+    assert "tr_ratio" in feat_a and "body_ratio" in feat_a
 
     for key, arr_a in feat_a.items():
         arr_b = feat_b[key]
@@ -494,10 +498,16 @@ def test_complete_isolation_and_live_on_off_toggle_via_api(tmp_path: Path, monke
         assert r_state_on.status_code == 200
         body_on = r_state_on.json()
         assert body_on["engine_id"] == APEX_ENGINE_ID
-        assert body_on["engine_version"] == "APEX_TRUTH_V1_2"
-        assert APEX_ENGINE_VERSION == "APEX_TRUTH_V1_2"
+        assert body_on["engine_version"] == "APEX_TRUTH_V2"
+        assert APEX_ENGINE_VERSION == "APEX_TRUTH_V2"
         assert body_on["config"]["enabled"] is True
         assert is_apex_enabled_fast() is True
+
+        r_proj = client.get("/api/apex/signals", params={"symbol": "XAUUSD", "range": "1H", "chart_tf": "15m"})
+        assert r_proj.status_code == 200
+        proj_body = r_proj.json()
+        assert proj_body["chart_tf"] == "15m"
+        assert proj_body["engine_version"] == "APEX_TRUTH_V2"
 
         legacy_before = _capture_legacy_fingerprints()
 
@@ -639,3 +649,91 @@ def test_sqlite_data_hygiene_nonblocking_ast_and_row_caps(tmp_path: Path) -> Non
     snap = query_apex_ledger_snapshot_sync(db_path=db_file)
     assert snap["ledger_row_counts"]["signals"] <= MAX_APEX_SIGNALS_ROWS
     assert snap["ledger_row_counts"]["vetoes"] <= MAX_APEX_VETO_ROWS
+
+
+def test_v2_dual_book_choch_and_spot_gold_volume_fix() -> None:
+    """
+    Verify APEX_TRUTH_V2 core fixes:
+      1. Spot Gold (`XAUUSD` / `COMMODITIES`) ignores unreliable orderbook `vol_z` and uses
+         `TR/ATR >= tr_exp_min` + `CLV` + `body_ratio >= 0.55`.
+      2. Archetype 3 (`STRUCTURAL_REVERSAL_CHOCH`) fires on >= 2.0 ATR extension from 4H EMA50
+         with major swing sweep + confirmed 1H CHoCH reclaim and tight sweep-wick stop-loss.
+      3. Asymmetric Dual Book (`long_params` vs `short_params`) enforces per-side rules cleanly.
+    """
+    bars = _build_synthetic_structured_bars(260, seed=19, tf_sec=3600, start_px=3000.0)
+    arrays = compute_causal_feature_arrays(bars, "1h")
+    idx = 250
+
+    # Craft a clean 1H bullish CHoCH reversal on XAUUSD with terrible orderbook vol_z (-2.5)
+    # but strong TR/ATR (1.45), strong CLV (0.88), strong body_ratio (0.76), extended -2.6 ATR below 4H EMA50
+    arrays_gold = {k: v.copy() for k, v in arrays.items()}
+    wed_10_utc = 1_704_276_000  # 2024-01-03 10:00:00 UTC (London session)
+    arrays_gold["t"][idx] = wed_10_utc - 3600
+    atr = 10.0
+    arrays_gold["atr14"][idx] = atr
+    arrays_gold["htf_4h_ema50"][idx] = 3060.0
+    arrays_gold["htf_4h_atr14"][idx] = 20.0
+    arrays_gold["htf_4h_ext_atr"][idx] = -2.60  # Extended >= 2.0 ATR below 4H EMA50
+    arrays_gold["htf_4h_bias"][idx] = -0.60     # Counter-4H / counter-1D downtrend
+    arrays_gold["htf_1d_bias"][idx] = -0.60
+    arrays_gold["htf_bias"][idx] = -0.60
+    arrays_gold["er20"][idx] = 0.20
+    arrays_gold["prior_min_bb_kc"][idx] = 1.40
+    arrays_gold["chop14"][idx] = 52.0
+    arrays_gold["vol_pct"][idx] = 0.50
+    arrays_gold["rsi14"][idx] = 38.0
+    arrays_gold["ema20"][idx] = 3010.0
+    arrays_gold["kama20"][idx] = 3012.0
+    arrays_gold["ema50"][idx] = 3035.0
+    # Prior 16-bar swing low = 2995.0, prior 3-bar local LH = 3006.0
+    arrays_gold["lo"][idx - 16 : idx] = 3002.0
+    arrays_gold["lo"][idx - 8] = 2995.0
+    arrays_gold["h"][idx - 6 : idx] = 3005.0
+    arrays_gold["c"][idx - 6 : idx] = 3003.0
+    # Reversal CHoCH bar: sweeps 2995.0 down to 2991.0, closes strongly at 3008.5 (above 3005.0 LH)
+    arrays_gold["o"][idx] = 2996.0
+    arrays_gold["lo"][idx] = 2991.0
+    arrays_gold["h"][idx] = 3010.0
+    arrays_gold["c"][idx] = 3008.5
+    arrays_gold["tr"][idx] = 19.0
+    arrays_gold["tr_ratio"][idx] = 1.90
+    arrays_gold["body_ratio"][idx] = (3008.5 - 2996.0) / (3010.0 - 2991.0)  # ~0.658 >= 0.55
+    arrays_gold["clv"][idx] = (3008.5 - 2991.0) / (3010.0 - 2991.0)         # ~0.921 >= 0.65
+    arrays_gold["vol_z"][idx] = -2.50  # Completely unreliable Spot Gold volume -> MUST be ignored!
+
+    dual = ApexDualBookParams(
+        long_params=ApexPillarParams(allow_sides="BUY+SELL", min_body_to_range=0.55, tr_exp_min=0.85),
+        short_params=ApexPillarParams(allow_sides="BUY+SELL", min_body_to_range=0.55, tr_exp_min=0.85),
+        allow_sides="BUY+SELL",
+    )
+    ev = evaluate_apex_bar_at(
+        idx,
+        arrays_gold,
+        symbol="XAUUSD",
+        asset_class="COMMODITIES",
+        timeframe="1h",
+        decimals=2,
+        cost_rate=0.0005,
+        dual_book=dual,
+    )
+    assert ev["signal"] is True, f"Expected Spot Gold CHoCH BUY despite vol_z=-2.5, got veto: {ev.get('veto_tr')}"
+    assert ev["direction"] == "BUY"
+    assert ev["trigger_type"] == ARCHETYPE_STRUCTURAL_REVERSAL_CHOCH
+    assert "TR " in ev["pillars"]["pillar_b_tr"] and "Gövde" in ev["pillars"]["pillar_b_tr"]
+    assert float(ev["geometry"]["sl_price"]) < 2991.0  # Tight structural SL behind sweep wick
+
+    # Now drop body_ratio below 0.55 (weak wick-heavy candle) -> MUST veto with WEAK_BODY_TO_RANGE
+    arrays_weak = {k: v.copy() for k, v in arrays_gold.items()}
+    arrays_weak["body_ratio"][idx] = 0.32
+    ev_weak = evaluate_apex_bar_at(
+        idx,
+        arrays_weak,
+        symbol="XAUUSD",
+        asset_class="COMMODITIES",
+        timeframe="1h",
+        decimals=2,
+        cost_rate=0.0005,
+        dual_book=dual,
+    )
+    assert ev_weak["signal"] is False
+    assert ev_weak["veto_code"] == "WEAK_BODY_TO_RANGE"

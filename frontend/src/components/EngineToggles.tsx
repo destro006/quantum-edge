@@ -39,7 +39,7 @@ function blendTitle(layer: SignalEngineLayer): string {
 function apexTitle(layer: SignalEngineLayer): string {
   const a = layer.apex;
   if (!layer.apexOn) {
-    return "◈ APEX (APEX_TRUTH_V1_2): Sadece kapanmış mumda çalışan iki arketipli (Sıkışma Kırılımı + Trend İçi Likidite Süpürmesi) sıfır halüsinasyon motoru. Tek tıkla grafikte aç.";
+    return "◈ APEX (APEX_TRUTH_V2): Sadece kapanmış mumda çalışan çift yönlü (AL+SAT) üç arketipli (Sıkışma Kırılımı + Trend İçi Süpürme + Yapısal CHoCH Dönüşü) sıfır halüsinasyon motoru. Tek tıkla grafikte aç.";
   }
   if (a && !a.enabled) {
     return "◈ APEX: Ana şalter kapalı (/test ekranındaki APEX panelinden açılabilir).";
@@ -56,8 +56,12 @@ function apexTitle(layer: SignalEngineLayer): string {
   const lastSig = a?.last_signal
     ? `\nSon APEX sinyali: ${fmtShortTsTr(a.last_signal.entry_ts)} ${a.last_signal.direction === "BUY" ? "AL" : "SAT"} (${a.last_signal.outcome_label_tr})`
     : "";
+  const dualLine = a?.xray
+    ? `\nAL Defteri: ${a.xray.long_status_tr ?? (a.xray.long_ready ? "Hazır" : "Beklemede")}\nSAT Defteri: ${a.xray.short_status_tr ?? (a.xray.short_ready ? "Hazır" : "Beklemede")}`
+    : "";
   const xr = a?.xray ? `\nCanlı Rejim X-Ray: ${a.xray.regime_label_tr} — ${a.xray.summary_tr}` : "";
-  return `◈ APEX (APEX_TRUTH_V1_2 · ${a?.timeframe ?? "4h"}): Sıkışma Kırılımı + Trend İçi Likidite Süpürmesi · Kötümser SL-öncelikli +1.5R (%50) / +3.0R asimetrik çıkış.\n${a?.status_tr ?? "Purged Walk-Forward (1.5x stresli maliyet) doğrulamalı."}${liveLine}${lastSig}${xr}`;
+  const projLine = a?.projection_note_tr ? `\n${a.projection_note_tr}` : "";
+  return `◈ APEX (APEX_TRUTH_V2 · ${a?.timeframe ?? "1h"}): Çift Yönlü AL+SAT · Sıkışma Kırılımı + Trend İçi Süpürme + Yapısal CHoCH · Kötümser SL-öncelikli +1.5R (%50) / +3.0R çıkış.\n${a?.status_tr ?? "Purged Walk-Forward (1.5x stresli maliyet) doğrulamalı."}${liveLine}${lastSig}${dualLine}${xr}${projLine}`;
 }
 
 export function EngineToggles({
@@ -122,6 +126,38 @@ export function EngineToggles({
     ? `Son sinyal: ${fmtShortTsTr(lastSig.entry_ts)} ${lastSig.direction === "BUY" ? "AL" : "SAT"} (${lastSig.outcome_label_tr})`
     : "Son 6 ayda kayıtlı sinyal yok";
   const liveVetoTr = a?.xray?.summary_tr || "Kapanmış mum 3 sütun onayı bekleniyor";
+  const longReady = Boolean(a?.xray?.long_ready);
+  const shortReady = Boolean(a?.xray?.short_ready);
+  const longStatusTr = a?.xray?.long_status_tr || (longReady ? "AL: Hazır" : "AL: Beklemede");
+  const shortStatusTr = a?.xray?.short_status_tr || (shortReady ? "SAT: Hazır" : "SAT: Beklemede");
+  const windowSigCount = a?.signals?.length ?? 0;
+
+  const dualReadinessPills = (
+    <>
+      <span
+        data-testid="apex-long-readiness"
+        title={longStatusTr}
+        className={`rounded px-1.5 py-0 font-mono text-[9.5px] font-bold whitespace-nowrap ${
+          longReady
+            ? "border border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
+            : "border border-hairline bg-canvas/70 text-muted"
+        }`}
+      >
+        AL: {longReady ? "Hazır" : "Bekle"}
+      </span>
+      <span
+        data-testid="apex-short-readiness"
+        title={shortStatusTr}
+        className={`rounded px-1.5 py-0 font-mono text-[9.5px] font-bold whitespace-nowrap ${
+          shortReady
+            ? "border border-rose-400/50 bg-rose-500/15 text-rose-300"
+            : "border border-hairline bg-canvas/70 text-muted"
+        }`}
+      >
+        SAT: {shortReady ? "Hazır" : "Bekle"}
+      </span>
+    </>
+  );
 
   const apexStatusBanner =
     layer.apexOn && a ? (
@@ -174,12 +210,13 @@ export function EngineToggles({
       ) : apexUnlockedZeroInRange ? (
         <span
           data-testid="apex-chart-status-banner"
-          title={`${a.symbol} (${a.timeframe}) · ${layer.apexRangeKey} aralığında yeni APEX sinyali yok.\n${lastSigLabelTr}\nCanlı Durum: ${liveVetoTr}`}
+          title={`${a.symbol} (${a.timeframe}) · ${layer.apexRangeKey} aralığında yeni APEX sinyali yok.\n${lastSigLabelTr}\n${longStatusTr}\n${shortStatusTr}\nCanlı Durum: ${liveVetoTr}`}
           className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#071322] px-2 py-0.5 text-[10px] text-sky-100 max-w-full"
         >
           <span className="font-semibold text-[#38BDF8] whitespace-nowrap">
-            {layer.apexRangeKey} aralığında 0 sinyal
+            {layer.apexRangeKey}: 0 sinyal
           </span>
+          {dualReadinessPills}
           <span className="text-sky-200/90 whitespace-nowrap">· {lastSigLabelTr}</span>
           {onSelectRange && (a.total_signals_available ?? 0) > 0 && layer.apexRangeKey !== "3A" && (
             <button
@@ -196,7 +233,18 @@ export function EngineToggles({
             · {liveVetoTr}
           </span>
         </span>
-      ) : null
+      ) : (
+        <span
+          data-testid="apex-chart-status-banner"
+          title={`${a.symbol} (${a.timeframe}) · ${layer.apexRangeKey} aralığında ${windowSigCount} APEX sinyali.\n${longStatusTr}\n${shortStatusTr}\n${a.projection_note_tr ?? ""}`}
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[#38BDF8]/30 bg-[#071322]/90 px-2 py-0.5 text-[10px] text-sky-100 max-w-full"
+        >
+          <span className="font-semibold text-[#38BDF8] whitespace-nowrap">
+            {layer.apexRangeKey}: {windowSigCount} sinyal
+          </span>
+          {dualReadinessPills}
+        </span>
+      )
     ) : null;
 
   const apexButton = (

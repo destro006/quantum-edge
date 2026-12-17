@@ -1805,7 +1805,7 @@ class TestSimulationWorkspaceService:
                 strategy_source="AI_TRADER",
                 entry_context_override={
                     "engine": APEX_ID,
-                    "engine_version": "APEX_TRUTH_V1_2",
+                    "engine_version": "APEX_TRUTH_V2",
                     "exit_profile": ENGINE_PLAN_PROFILE,
                     "exit_plan": apex_plan,
                     "timeframe": tf,

@@ -1,6 +1,6 @@
 """
-Isolated FastAPI Router (`/api/apex/*`), Live Closed-Bar Evaluator & Supervised Background Loop
-for APEX (`APEX_TRUTH_V1_2`).
+Isolated FastAPI Router (`/api/apex/*`), Live Closed-Bar Dual-Book Evaluator & Supervised Background Loop
+for APEX (`APEX_TRUTH_V2`).
 
 Isolation & Zero-Overhead OFF Guarantee:
   - When `config["enabled"] == False`, `background_apex_loop` idles via `is_apex_enabled_fast()`
@@ -22,8 +22,11 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from app.apex.alpha_pillars import (
+    ApexDualBookParams,
     ApexPillarParams,
     build_causal_btc_leader_arrays,
+    compute_dual_book_readiness,
+    dual_book_from_entry,
     evaluate_apex_bar_at,
     fetch_live_derivatives_snapshot,
     params_from_dict,
@@ -66,7 +69,7 @@ from app.market.instruments import INSTRUMENTS, get_instrument
 logger = logging.getLogger("quantum_edge.apex.router")
 
 APEX_ENGINE_ID = "APEX"
-APEX_ENGINE_VERSION = "APEX_TRUTH_V1_2"
+APEX_ENGINE_VERSION = "APEX_TRUTH_V2"
 REGISTRY_PATH = Path(__file__).with_name("apex_registry.json")
 
 RANGE_SECONDS: dict[str, int] = {
@@ -83,7 +86,7 @@ RANGE_SECONDS: dict[str, int] = {
     "6M": 86400 * 210,
 }
 
-router = APIRouter(prefix="/api/apex", tags=["apex-truth-v1-2"])
+router = APIRouter(prefix="/api/apex", tags=["apex-truth-v2"])
 
 _REGISTRY_CACHE: tuple[float, dict[str, Any]] = (0.0, {})
 _EVAL_CACHE: dict[tuple[str, str], tuple[float, int, dict[str, Any]]] = {}
@@ -244,9 +247,10 @@ def evaluate_causal_apex_series_sync(
     timeframe: str,
     decimals: int,
     strictness_mode: str,
-    params: ApexPillarParams,
-    exit_cfg: ApexExitConfig,
-    cost_rate: float,
+    params: Optional[ApexPillarParams] = None,
+    dual_book: Optional[ApexDualBookParams] = None,
+    exit_cfg: ApexExitConfig = DEFAULT_APEX_EXIT,
+    cost_rate: float = 0.0010,
     htf_4h_bars: Optional[list[dict[str, Any]]] = None,
     htf_1d_bars: Optional[list[dict[str, Any]]] = None,
     btc_4h_bars: Optional[list[dict[str, Any]]] = None,
@@ -264,12 +268,29 @@ def evaluate_causal_apex_series_sync(
     Run inside `asyncio.to_thread` when invoked from async endpoints/loops.
     """
     tf_sec = timeframe_to_seconds(timeframe)
+    if dual_book is None and isinstance(params, ApexDualBookParams):
+        dual_book = params
+    if dual_book is not None:
+        long_prm = dual_book.long_params
+        short_prm = dual_book.short_params
+        eff_allow = dual_book.allow_sides
+    else:
+        single_p = params or params_from_dict(None, strictness_mode=strictness_mode)
+        long_prm = single_p
+        short_prm = single_p
+        eff_allow = single_p.allow_sides
+        dual_book = ApexDualBookParams(long_params=long_prm, short_params=short_prm, allow_sides=eff_allow)
+
     n = len(closed_bars)
     if n < APEX_WARMUP_BARS + 1:
         reg_warm = {
             "regime": REGIME_CHOP_NOISE,
             "regime_label_tr": REGIME_LABELS_TR[REGIME_CHOP_NOISE],
             "allowed": False,
+            "long_ready": False,
+            "short_ready": False,
+            "long_status_tr": "AL: Isınıyor",
+            "short_status_tr": "SAT: Isınıyor",
             "er20": 0.0,
             "chop14": 100.0,
             "vol_pct": 0.5,
@@ -320,12 +341,23 @@ def evaluate_causal_apex_series_sync(
                     strictness_mode=strictness_mode,
                     feed_status=live_feed_status if is_latest else "LIVE",
                     is_fallback=live_is_fallback if is_latest else False,
-                    er_min_override=params.er_min,
-                    chop_max_override=params.chop_max,
-                    shock_vol_pct=params.shock_vol_pct,
-                    coil_bb_kc_max=params.coil_bb_kc_max,
-                    coil_vol_pct_max=params.coil_vol_pct_max,
+                    er_min_override=min(long_prm.er_min, short_prm.er_min),
+                    chop_max_override=max(long_prm.chop_max, short_prm.chop_max),
+                    shock_vol_pct=min(long_prm.shock_vol_pct, short_prm.shock_vol_pct),
+                    coil_bb_kc_max=max(long_prm.coil_bb_kc_max, short_prm.coil_bb_kc_max),
+                    coil_vol_pct_max=max(long_prm.coil_vol_pct_max, short_prm.coil_vol_pct_max),
+                    choch_4h_ext_atr=min(long_prm.choch_4h_ext_atr, short_prm.choch_4h_ext_atr),
                 )
+                reg_busy = {
+                    **reg_busy,
+                    **compute_dual_book_readiness(
+                        reg_busy,
+                        timeframe=timeframe,
+                        long_prm=long_prm,
+                        short_prm=short_prm,
+                        allow_sides=eff_allow,
+                    ),
+                }
                 latest_eval = {
                     "signal": False,
                     "bar_idx": idx,
@@ -346,7 +378,7 @@ def evaluate_causal_apex_series_sync(
             decimals=decimals,
             cost_rate=cost_rate,
             strictness_mode=strictness_mode,
-            params=params,
+            dual_book=dual_book,
             exit_cfg=exit_cfg,
             btc_leader=btc_leader,
             derivatives_snapshot=live_derivatives if is_latest else None,
@@ -471,6 +503,7 @@ async def evaluate_apex_for_symbol(
     symbol: str,
     *,
     range_key: str = "3A",
+    chart_tf: Optional[str] = None,
     now_ts: Optional[float] = None,
     mark_live_forward: bool = False,
     allow_alerts: bool = False,
@@ -503,6 +536,12 @@ async def evaluate_apex_for_symbol(
     tf_sec = timeframe_to_seconds(tf)
     supported = bool(pair_entry and pair_entry.get("supported"))
     exit_cfg = _exit_config_from_entry(pair_entry or {})
+    norm_chart_tf = str(chart_tf).strip().lower() if chart_tf else None
+    projection_note_tr = (
+        f"{norm_chart_tf} grafik üzerinde doğrulanmış {tf} APEX sinyalleri (kapanmış mum) yansıtılıyor"
+        if (norm_chart_tf and norm_chart_tf != tf)
+        else None
+    )
 
     # Master OFF Switch -> zero computation, zero network, zero signals
     if not cfg.get("enabled", True):
@@ -514,6 +553,8 @@ async def evaluate_apex_for_symbol(
             "supported": supported,
             "supported_symbols": supported_syms,
             "timeframe": tf,
+            "chart_tf": norm_chart_tf,
+            "projection_note_tr": projection_note_tr,
             "range_key": rk,
             "window_start_ts": window_start_ts,
             "strictness_mode": cfg["strictness_mode"],
@@ -568,6 +609,8 @@ async def evaluate_apex_for_symbol(
             "supported": False,
             "supported_symbols": supported_syms,
             "timeframe": tf,
+            "chart_tf": norm_chart_tf,
+            "projection_note_tr": projection_note_tr,
             "range_key": rk,
             "window_start_ts": window_start_ts,
             "strictness_mode": cfg["strictness_mode"],
@@ -641,7 +684,7 @@ async def evaluate_apex_for_symbol(
 
         feed_st, is_fb = _live_feed_health(canon_sym)
         macro_evs = _current_macro_events()
-        prm = params_from_dict((pair_entry or {}).get("params"), strictness_mode=cfg["strictness_mode"])
+        dbook = dual_book_from_entry(pair_entry, strictness_mode=cfg["strictness_mode"])
         cost_rate = float(
             (pair_entry or {}).get("normal_cost_rate")
             or base_cost_for_asset(canon_sym, asset_class, stressed=False)
@@ -655,7 +698,7 @@ async def evaluate_apex_for_symbol(
             timeframe=tf,
             decimals=decimals,
             strictness_mode=cfg["strictness_mode"],
-            params=prm,
+            dual_book=dbook,
             exit_cfg=exit_cfg,
             cost_rate=cost_rate,
             htf_4h_bars=bars_4h,
@@ -732,6 +775,10 @@ async def evaluate_apex_for_symbol(
             "adx14": float(reg_info.get("adx14") or 0.0),
             "htf_bias": float(reg_info.get("htf_bias") or 0.0),
             "htf_label_tr": str(reg_info.get("htf_label_tr") or ""),
+            "long_ready": bool(reg_info.get("long_ready", False)),
+            "short_ready": bool(reg_info.get("short_ready", False)),
+            "long_status_tr": str(reg_info.get("long_status_tr") or "AL: Beklemede"),
+            "short_status_tr": str(reg_info.get("short_status_tr") or "SAT: Beklemede"),
             "summary_tr": sum_tr,
         }
         _EVAL_CACHE[cache_key] = (now, current_slot, {"merged_signals": all_merged, "xray": xray_out})
@@ -762,6 +809,8 @@ async def evaluate_apex_for_symbol(
         "supported": True,
         "supported_symbols": supported_syms,
         "timeframe": tf,
+        "chart_tf": norm_chart_tf or tf,
+        "projection_note_tr": projection_note_tr,
         "range_key": rk,
         "window_start_ts": window_start_ts,
         "strictness_mode": cfg["strictness_mode"],
@@ -929,6 +978,7 @@ async def post_apex_config(body: ApexConfigPatchRequest) -> dict[str, Any]:
 async def get_apex_signals(
     symbol: str = Query("BTC/USDT"),
     range_key: str = Query("3A", alias="range"),
+    chart_tf: Optional[str] = Query(None),
 ) -> dict[str, Any]:
     """Return causal closed-bar APEX chart signals, entry/SL/TP1/TP2 levels, and 3-pillar Turkish breakdown."""
     norm_sym = symbol.strip()
@@ -937,6 +987,7 @@ async def get_apex_signals(
     return await evaluate_apex_for_symbol(
         norm_sym,
         range_key=range_key,
+        chart_tf=chart_tf,
         mark_live_forward=False,
         allow_alerts=False,
     )
