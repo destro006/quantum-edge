@@ -303,7 +303,7 @@ export function NovaAndLegacyControls({
                 ✦ {novaPack?.council_title_tr ?? `NOVA · ${tfChip} Uzman Konseyi`}
               </div>
               <div className="text-[10.5px] text-muted">
-                15dk · 30dk · 1sa · 4sa ayrı uzman motorlar · Kapanmış mum kilidi
+                50 motor canlı öz-adaptif üst beyin · Zayıf motorlar otomatik karantinada
               </div>
             </div>
             <button
@@ -328,7 +328,7 @@ export function NovaAndLegacyControls({
           {novaPack?.specialists && novaPack.specialists.length > 0 && (
             <div className="mb-2 rounded-lg border border-hairline bg-elevated/50 p-2">
               <div className="text-[10.5px] font-semibold text-ink mb-1">
-                Bu Parite &amp; Zaman Diliminin Aktif Uzmanları:
+                Şu An Formda Olan Lider Motorlar (En Az 2 Bağımsız Motor Uzlaşısı Zorunlu):
               </div>
               <div className="flex flex-wrap gap-1">
                 {novaPack.specialists.map((sp) => (

@@ -1,5 +1,5 @@
 {
-  "title_tr": "✦ NOVA Çoklu-Periyot (15dk–4sa) Sinyal Sistemi & Çift Kontrol",
-  "body_tr": "Her parite ve zaman dilimi (15dk, 30dk, 1sa, 4sa) için Megalodon, Lorentzian ML (K-NN), AlphaTrend, VuManChu ve 24 kantitatif motor arasından seçilmiş özel NOVA konseyleri eklendi. Eski sinyallerin tamamı 'Diğer Sinyaller' tek kontrolünde toplandı.",
-  "deep_link": "/ozel"
+  "title_tr": "✦ NOVA v2 Öz-Adaptif 50-Motor Üst Beyni & Canlı Rejim Zekâsı",
+  "body_tr": "Sabit 3 motor yerine 34 farklı strateji ailesinden 50 motoru (Megalodon, Lorentzian ML, AlphaTrend, VuManChu, Nadaraya-Watson Çekirdek Zarfı, SMC Likidite Süpürmesi, Zero-Lag LSMA, Ehlers Fisher, Kaufman KAMA dahil) her kapanan mumda canlı puanlayan, hata yapan motoru anında karantinaya alıp yalnız en az 2 formda bağımsız motor uzlaştığında sinyal üreten NOVA v2 yayında.",
+  "deep_link": "/"
 }

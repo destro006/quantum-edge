@@ -1,5 +1,5 @@
 """
-NOVA (`NOVA_OMEGA_V1`) — Isolated Multi-Timeframe (15m · 30m · 1h · 4h) Quantitative Signal System.
+NOVA (`NOVA_ADAPTIVE_V2`) — Dynamic 50-Strategy Self-Adapting Multi-Timeframe (15m · 30m · 1h · 4h) Signal System.
 """
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 
 NOVA_ENGINE_ID: str = "NOVA"
-NOVA_ENGINE_VERSION: str = "NOVA_OMEGA_V1"
+NOVA_ENGINE_VERSION: str = "NOVA_ADAPTIVE_V2"
 
 
 async def init_nova_db() -> None:

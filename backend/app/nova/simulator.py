@@ -1,12 +1,12 @@
 """
-Pessimistic SL-first asymmetric simulator for NOVA (`+1.35R` 50% partial + `+2.80R` Chandelier runner).
+Pessimistic SL-first regime-adaptive simulator for NOVA (`NOVA_ADAPTIVE_V2`).
 
 Guarantees:
 1. Signal on closed bar `i` enters at bar `i + 1` open (zero intrabar lookahead).
 2. Stop-Loss is checked FIRST on every bar `k >= i + 1` (pessimistic intrabar tie-breaker).
-3. Breakeven/fee-lock (`+0.15R`) after `TP1` (`+1.35R`) activates strictly at the END of bar `k`
+3. Breakeven/fee-lock (`+0.16R`) after `TP1` activates strictly at the END of bar `k`
    (protecting bars `k + 1 .. end`, never assuming optimistic same-bar bounce survival).
-4. Hard Fee-Erosion Veto: skips setups where round-trip transaction cost exceeds `14%` of `TP1` distance.
+4. Hard Fee-Erosion Veto: skips setups where round-trip transaction cost exceeds `max_fee_to_tp1_ratio` of `TP1`.
 5. One active position at a time per `(symbol, timeframe)` — zero consecutive overlapping arrow spam.
 """
 
@@ -21,30 +21,57 @@ import numpy as np
 
 @dataclass(frozen=True)
 class NovaExitPlan:
-    tp1_r: float = 1.35
-    tp1_part: float = 0.50
-    lock_r_after_tp1: float = 0.15
-    tp2_r: float = 2.80
-    trail_atr_mult: float = 2.20
-    max_fee_to_tp1_ratio: float = 0.14
+    tp1_r: float = 1.05
+    tp1_part: float = 0.58
+    lock_r_after_tp1: float = 0.16
+    tp2_r: float = 2.50
+    trail_atr_mult: float = 1.95
+    max_fee_to_tp1_ratio: float = 0.15
 
     def describe_tr(self) -> str:
         p_pct = int(round(self.tp1_part * 100))
         r_pct = 100 - p_pct
         return (
-            f"+{self.tp1_r:.2f}R'de %{p_pct} kısmi kâr al, sonraki mumda stop +{self.lock_r_after_tp1:.2f}R "
-            f"komisyon korumasına çekilir; kalan %{r_pct} için +{self.tp2_r:.2f}R hedef + "
-            f"{self.trail_atr_mult:.1f}x ATR iz süren stop"
+            f"Rejime uyumlu dinamik çıkış: +{self.tp1_r:.2f}R'de %{p_pct} kısmi kâr al, sonraki mumda stop "
+            f"+{self.lock_r_after_tp1:.2f}R kâr kilidine çekilir; kalan %{r_pct} için +{self.tp2_r:.2f}R hedef + "
+            f"{self.trail_atr_mult:.1f}x ATR iz süren stop (yatay rejimde +0.85R hızlı kâr kilidi)"
         )
 
 
-DEFAULT_NOVA_EXIT = NovaExitPlan()
+TREND_NOVA_EXIT = NovaExitPlan(
+    tp1_r=1.05,
+    tp1_part=0.58,
+    lock_r_after_tp1=0.16,
+    tp2_r=2.50,
+    trail_atr_mult=1.95,
+    max_fee_to_tp1_ratio=0.15,
+)
+
+RANGE_NOVA_EXIT = NovaExitPlan(
+    tp1_r=0.85,
+    tp1_part=0.65,
+    lock_r_after_tp1=0.15,
+    tp2_r=2.05,
+    trail_atr_mult=1.65,
+    max_fee_to_tp1_ratio=0.16,
+)
+
+GOLD_FX_NOVA_EXIT = NovaExitPlan(
+    tp1_r=1.18,
+    tp1_part=0.52,
+    lock_r_after_tp1=0.18,
+    tp2_r=2.65,
+    trail_atr_mult=2.05,
+    max_fee_to_tp1_ratio=0.14,
+)
+
+DEFAULT_NOVA_EXIT = TREND_NOVA_EXIT
 
 TIMEFRAME_MAX_HOLD: dict[str, int] = {
-    "15m": 32,
-    "30m": 32,
-    "1h": 30,
-    "2h": 26,
+    "15m": 28,
+    "30m": 28,
+    "1h": 28,
+    "2h": 24,
     "4h": 24,
 }
 
@@ -78,7 +105,7 @@ def simulate_nova_candidate_at(
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
     If `idx == n - 1` (the latest just-closed bar with no `idx + 1` bar yet), emits an `OPEN` live signal
-    anchored to `close[idx]` with causal `ATR[idx]` geometry!
+    anchored to `close[idx]` with causal `ATR[idx]` geometry.
     """
     t_arr, o, h, lo, c, atr = x["t"], x["o"], x["h"], x["lo"], x["c"], x["atr"]
     n = len(c)
@@ -102,9 +129,8 @@ def simulate_nova_candidate_at(
     tp1_price = entry_raw + d * exit_plan.tp1_r * risk
     tp2_price = entry_raw + d * exit_plan.tp2_r * risk
     cost_r = (cost_rate * entry_raw) / risk
-    max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 30)
+    max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 28)
 
-    # Just-closed latest bar: trade is live/OPEN, zero future bars exist yet
     if idx + 1 >= n:
         return {
             "bar_idx": idx,
@@ -118,6 +144,8 @@ def simulate_nova_candidate_at(
             "sl_price": round(sl_initial, decimals),
             "tp1_price": round(tp1_price, decimals),
             "tp2_price": round(tp2_price, decimals),
+            "tp1_r": exit_plan.tp1_r,
+            "tp2_r": exit_plan.tp2_r,
             "sl_dist": risk,
             "cost_r": round(cost_r, 4),
             "fee_tp1_pct": round(fee_ratio * 100.0, 2),
@@ -142,7 +170,6 @@ def simulate_nova_candidate_at(
 
     for k in range(idx + 1, k_end + 1):
         ok, hk, lk = float(o[k]), float(h[k]), float(lo[k])
-        # 1. Pessimistic SL check FIRST
         if (d == 1 and lk <= sl) or (d == -1 and hk >= sl):
             fill = (min(ok, sl) if d == 1 else max(ok, sl)) if k > idx + 1 else sl
             exit_r = (fill - entry_raw) * d / risk
@@ -153,7 +180,6 @@ def simulate_nova_candidate_at(
         fav = hk if d == 1 else lk
         mfe = (fav - entry_raw) * d / risk
 
-        # 2. Full TP2 target reached
         if mfe >= exit_plan.tp2_r:
             if not part_done:
                 banked = exit_plan.tp1_part * exit_plan.tp1_r
@@ -164,7 +190,6 @@ def simulate_nova_candidate_at(
             k_exit = k
             break
 
-        # 3. TP1 partial reached — stop moves to fee-covered breakeven for bar k+1 onward
         if not part_done and mfe >= exit_plan.tp1_r:
             part_done = True
             banked = exit_plan.tp1_part * exit_plan.tp1_r
@@ -174,7 +199,6 @@ def simulate_nova_candidate_at(
             best = fav
             continue
 
-        # 4. Chandelier ATR runner trail on bars after TP1
         if part_done and exit_plan.trail_atr_mult > 0:
             atr_k = float(atr[k]) if (math.isfinite(atr[k]) and atr[k] > 0) else atr_val
             best = max(best, fav) if d == 1 else min(best, fav)
@@ -207,6 +231,8 @@ def simulate_nova_candidate_at(
         "sl_price": round(sl_initial, decimals),
         "tp1_price": round(tp1_price, decimals),
         "tp2_price": round(tp2_price, decimals),
+        "tp1_r": exit_plan.tp1_r,
+        "tp2_r": exit_plan.tp2_r,
         "sl_dist": risk,
         "cost_r": round(cost_r, 4),
         "fee_tp1_pct": round(fee_ratio * 100.0, 2),
