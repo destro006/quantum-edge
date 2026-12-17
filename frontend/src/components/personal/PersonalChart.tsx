@@ -31,7 +31,9 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowEliminated, useShowLegacyMaster, useShowNfiSignals, useShowNovaSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useNovaSignals } from "@/lib/useNovaSignals";
+import { NovaAndLegacyControls } from "@/components/NovaAndLegacyControls";
 import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
 import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
 import { EngineToggles } from "@/components/EngineToggles";
@@ -230,7 +232,11 @@ export const PersonalChart = memo(function PersonalChart({
 
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
   const tf = activeTimeframe || data?.timeframe || config.default_timeframe || "5m";
-  const stPack = useSupertrendSignals(sym, showSupertrend);
+  const scopeKey = workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO";
+  const [novaOn, setNovaOn] = useShowNovaSignals(scopeKey);
+  const [legacyMasterOn, setLegacyMasterOn] = useShowLegacyMaster(scopeKey);
+  const novaLayer = useNovaSignals(sym, tf, rangeKey, novaOn);
+  const stPack = useSupertrendSignals(sym, legacyMasterOn && showSupertrend);
   const stUnsupported = stPack?.supported === false || (!sym.includes("/") && !sym.toUpperCase().endsWith("USDT"));
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
   const engineLayer = useSignalEngineLayer(
@@ -240,12 +246,13 @@ export const PersonalChart = memo(function PersonalChart({
     tf,
   );
   stHoverRef.current = [
-    ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
-    ...engineLayer.hoverRecords,
+    ...novaLayer.hoverRecords,
+    ...(legacyMasterOn && showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
+    ...(legacyMasterOn ? engineLayer.hoverRecords : []),
   ];
   // Grey "Elendi" badges: what the NFI guards blocked in this window and what happened afterwards
   const [showEliminated, setShowEliminated] = useShowEliminated(workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
-  const elimPack = useEliminatedSignals(sym, tf, rangeKey, showEliminated);
+  const elimPack = useEliminatedSignals(sym, tf, rangeKey, legacyMasterOn && showEliminated);
   const dec = data?.decimals ?? 2;
   const bid = liveTick?.bid ?? data?.tick?.bid;
   const ask = liveTick?.ask ?? data?.tick?.ask;
@@ -610,23 +617,27 @@ export const PersonalChart = memo(function PersonalChart({
 
     // 100% Honest Non-Repainting Historical BUY/SELL Markers (`TP_HIT` = ✅, `SL_HIT` = ❌ kept permanently!)
     const markers: SeriesMarker<Time>[] = [];
-    let signalItems: SignalItem[] = [];
-    if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
-      signalItems = immutableSignalItems(immutablePack.signals);
-    } else if (showImmutableSignals && (config.show_buy_sell_signals ?? config.show_past_markers)) {
-      signalItems = data.markers.map((m) => ({
-        time: m.trigger_time,
-        direction: m.direction,
-        outcomeText: m.status === "SL_HIT" ? " ❌ (SL)" : " ✅",
-      }));
-    }
-    // Badges sit on the candles as drawn (Heikin Ashi or normal)
-    if (showSupertrend && stPack?.supported && stPack.symbol === data.symbol) {
-      signalItems = [...signalItems, ...supertrendSignalItems(stPack.signals)];
-    }
-    signalItems = [...signalItems, ...engineLayer.items(data.symbol)];
-    if (showEliminated && elimPack && elimPack.symbol === data.symbol) {
-      signalItems = [...signalItems, ...eliminatedSignalItems(elimPack.eliminated)];
+    let signalItems: SignalItem[] = [...novaLayer.items];
+    if (legacyMasterOn) {
+      if (showImmutableSignals && immutablePack && immutablePack.symbol === data.symbol && immutablePack.signals.length > 0) {
+        signalItems = [...signalItems, ...immutableSignalItems(immutablePack.signals)];
+      } else if (showImmutableSignals && (config.show_buy_sell_signals ?? config.show_past_markers)) {
+        signalItems = [
+          ...signalItems,
+          ...data.markers.map((m) => ({
+            time: m.trigger_time,
+            direction: m.direction,
+            outcomeText: m.status === "SL_HIT" ? " ❌ (SL)" : " ✅",
+          })),
+        ];
+      }
+      if (showSupertrend && stPack?.supported && stPack.symbol === data.symbol) {
+        signalItems = [...signalItems, ...supertrendSignalItems(stPack.signals)];
+      }
+      signalItems = [...signalItems, ...engineLayer.items(data.symbol)];
+      if (showEliminated && elimPack && elimPack.symbol === data.symbol) {
+        signalItems = [...signalItems, ...eliminatedSignalItems(elimPack.eliminated)];
+      }
     }
     const layers = buildSignalLayers(signalItems, barExtremes(shownCandles));
     markers.push(...layers.markers);
@@ -796,6 +807,9 @@ export const PersonalChart = memo(function PersonalChart({
     effectiveOsc,
     isHa,
     showSupertrend,
+    novaOn,
+    novaLayer.items,
+    legacyMasterOn,
     stPack,
     showEliminated,
     elimPack,
@@ -1180,73 +1194,26 @@ export const PersonalChart = memo(function PersonalChart({
             ))}
           </div>
 
-          <button
-            type="button"
-            data-testid="toggle-immutable-signals-btn"
-            onClick={() => setShowImmutableSignals(!showImmutableSignals)}
-            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
-              showImmutableSignals
-                ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
-                : "bg-[#070A10] border-[#1E2636] text-muted"
-            }`}
-          >
-            {showImmutableSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>NFI Sinyalleri: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
-          </button>
-
-          <EngineToggles
-            layer={engineLayer}
+          <NovaAndLegacyControls
             size="xs"
-            onSelectSymbol={onSelectSymbol}
+            timeframe={tf}
+            rangeKey={rangeKey}
             onSelectRange={setRangeKey}
+            novaOn={novaOn}
+            onToggleNova={() => setNovaOn(!novaOn)}
+            novaPack={novaLayer.pack}
+            legacyMasterOn={legacyMasterOn}
+            onToggleLegacyMaster={() => setLegacyMasterOn(!legacyMasterOn)}
+            showNfi={showImmutableSignals}
+            onToggleNfi={() => setShowImmutableSignals(!showImmutableSignals)}
+            showSupertrend={showSupertrend}
+            onToggleSupertrend={() => setShowSupertrend(!showSupertrend)}
+            stPack={stPack}
+            showEliminated={showEliminated}
+            onToggleEliminated={() => setShowEliminated(!showEliminated)}
+            elimPack={elimPack}
+            engineLayer={engineLayer}
           />
-
-          <button
-            type="button"
-            data-testid="toggle-eliminated-signals-btn"
-            aria-pressed={showEliminated}
-            onClick={() => setShowEliminated(!showEliminated)}
-            title="NFI korumalarının elediği sinyaller (gri): neden elendiği ve alınsaydı ne olacağı. İşlemleri değiştirmez."
-            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
-              showEliminated ? "bg-slate-500/15 border-slate-400/50 text-slate-200" : "bg-[#070A10] border-[#1E2636] text-muted"
-            }`}
-          >
-            <span>
-              Elenenler: {showEliminated ? "AÇIK" : "GİZLİ"}
-              {showEliminated && elimPack?.stats && elimPack.stats.resolved > 0
-                ? ` · ${elimPack.stats.would_have_won}/${elimPack.stats.resolved} kazanırdı (${elimPack.stats.net_r_if_taken >= 0 ? "+" : ""}${elimPack.stats.net_r_if_taken.toFixed(1)}R)`
-                : ""}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="toggle-supertrend-signals-btn"
-            aria-pressed={showSupertrend && !stUnsupported}
-            onClick={() => !stUnsupported && setShowSupertrend(!showSupertrend)}
-            title={
-              stUnsupported
-                ? stPack?.note_tr ?? "Supertrend 4s yalnızca kripto paritelerinde desteklenir (Altın/FX/Endeks için kapalıdır)."
-                : "Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
-            }
-            className={`h-6 px-2 rounded-lg border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${
-              stUnsupported
-                ? "bg-[#070A10] border-[#1E2636] text-muted opacity-60 cursor-not-allowed"
-                : showSupertrend
-                  ? "bg-[#1A160A] border-[#F5C542]/60 text-[#F5C542]"
-                  : "bg-[#070A10] border-[#1E2636] text-muted"
-            }`}
-          >
-            <span>
-              {stUnsupported
-                ? "Supertrend: Yalnız Kripto"
-                : `Supertrend: ${showSupertrend ? "AÇIK" : "GİZLİ"}${
-                    showSupertrend && stPack?.stats && stPack.stats.count > 0
-                      ? ` · %${Math.round(stPack.stats.win_rate_pct ?? 0)} isabet`
-                      : ""
-                  }`}
-            </span>
-          </button>
 
           <button
             type="button"

@@ -36,11 +36,12 @@ from app.quant.engine_lab import EXITS as _ENGINE_EXITS
 from app.ai import agent_desk, fable_decider, tradingagents_shadow
 from app.simulation import risk_gate
 
+NOVA_ID = "NOVA"
 HARMAN_ID = "HARMAN"
 APEX_ID = "APEX"
 NFI_ID = "NFI_V12"
 ENGINE_PLAN_PROFILE = "ENGINE_PLAN"
-_ENGINE_TOKENS = (HARMAN_ID, APEX_ID, st4h.ENGINE_ID, NFI_ID)
+_ENGINE_TOKENS = (NOVA_ID, HARMAN_ID, APEX_ID, st4h.ENGINE_ID, NFI_ID)
 
 
 def E_DESCRIBE(plan: dict[str, Any]) -> str:  # noqa: N802
@@ -174,6 +175,7 @@ class TestSimulationWorkspaceService:
         self._apex_checked_hour: dict[str, int] = {}
         self._apex_done_slot: dict[str, int] = {}
         self._apex_taken: set[tuple[str, int]] = set()
+        self._nova_taken: set[tuple[str, str, int]] = set()
         self._fable_tasks: set[Any] = set()
         self._risk_logged: dict[tuple[str, str], float] = {}
         self._st_retry_at: dict[str, float] = {}
@@ -270,6 +272,8 @@ class TestSimulationWorkspaceService:
 
                 apex_on_in_test = APEX_ID in engine_tokens(norm.get("autonomous_engine"))
                 await update_apex_config({"test_trader_enabled": apex_on_in_test})
+                from app.nova.config_state import update_nova_config
+                await update_nova_config({"test_trader_enabled": NOVA_ID in engine_tokens(norm.get("autonomous_engine"))})
             except Exception as exc:
                 logger.debug("APEX test_trader_enabled sync warning: %s", exc)
         return dict(norm)
@@ -1668,6 +1672,128 @@ class TestSimulationWorkspaceService:
             used_margin += float(tr.get("margin_used") or eff_stake)
         return used_margin
 
+
+    async def _nova_entries(
+        self,
+        cfg: dict[str, Any],
+        candidate_syms: list[str],
+        open_symbols: set[str],
+        ai_open: list[dict[str, Any]],
+        max_open: int,
+        used_margin: float,
+        budget_cap: float,
+        stake_usd: float,
+        now_ts: float,
+    ) -> float:
+        """Isolated NOVA (`15m..4h`) autonomous paper trader pass when NOVA is toggled ON."""
+        from app.nova.config_state import get_nova_config
+        from app.nova.engine import TF_SEC_MAP, resolve_nova_timeframe
+        from app.nova.router import evaluate_latest_nova_for_autotrader
+        from app.nova.simulator import DEFAULT_NOVA_EXIT, TIMEFRAME_MAX_HOLD
+
+        nova_cfg = await get_nova_config()
+        if not nova_cfg.get("enabled", True):
+            return used_margin
+
+        req_tf = str(cfg.get("default_timeframe") or "1h")
+        nova_tf, _, _ = resolve_nova_timeframe(req_tf)
+        tf_sec = TF_SEC_MAP.get(nova_tf, 3600)
+
+        for sym in candidate_syms:
+            if len(ai_open) >= max_open or (budget_cap - used_margin) < 1.0:
+                break
+            if sym in open_symbols:
+                continue
+            try:
+                sig = await evaluate_latest_nova_for_autotrader(sym, nova_tf)
+            except Exception:
+                continue
+            if not sig:
+                continue
+            bar_ts = int(sig["bar_ts"])
+            if (sym, nova_tf, bar_ts) in self._nova_taken:
+                continue
+            d = str(sig["direction"])
+            spec = get_instrument(sym)
+            risk = self._news_risk_for(sym, d, now_ts)
+            if risk["block"]:
+                self._nova_taken.add((sym, nova_tf, bar_ts))
+                continue
+            if not await self._risk_allows(cfg, sym, d, spec.asset_class, bar_ts):
+                self._nova_taken.add((sym, nova_tf, bar_ts))
+                continue
+            try:
+                tk = await live_quote(sym)
+            except Exception:
+                continue
+            if not tk or tk.status != "LIVE" or tk.price <= 0:
+                continue
+
+            ref = float((tk.ask if d == "BUY" else tk.bid) or tk.price)
+            sl_dist = abs(float(sig["entry_price"]) - float(sig["sl_price"]))
+            if sl_dist <= 0:
+                continue
+            sgn = 1 if d == "BUY" else -1
+            eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
+            next_bar_close_ts = ((int(now_ts) // tf_sec) + 1) * tf_sec
+            tp1_r = DEFAULT_NOVA_EXIT.tp1_r
+            tp2_r = DEFAULT_NOVA_EXIT.tp2_r
+            max_hold_bars = TIMEFRAME_MAX_HOLD.get(nova_tf, 30)
+
+            nova_plan = {
+                "name": "NOVA_ASYM",
+                "tp_r": None,
+                "ma_exit": False,
+                "tp1_r": tp1_r,
+                "part": DEFAULT_NOVA_EXIT.tp1_part,
+                "lock_r": DEFAULT_NOVA_EXIT.lock_r_after_tp1,
+                "lock_after_ts": next_bar_close_ts,
+                "lock_applied": False,
+                "trail_atr": DEFAULT_NOVA_EXIT.trail_atr_mult,
+                "trail_from_r": tp1_r,
+                "cap_r": tp2_r,
+                "timeframe": nova_tf,
+                "max_hold_sec": max_hold_bars * tf_sec,
+            }
+            self._nova_taken.add((sym, nova_tf, bar_ts))
+            tr = await self.place_order(
+                symbol=sym,
+                direction=d,
+                timeframe=nova_tf,
+                stop_loss=round(ref - sgn * sl_dist, spec.decimals),
+                tp1=round(ref + sgn * tp1_r * sl_dist, spec.decimals),
+                tp2=round(ref + sgn * tp2_r * sl_dist, spec.decimals),
+                budget_usd=eff_stake,
+                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
+                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                strategy_source="AI_TRADER",
+                entry_context_override={
+                    "engine": NOVA_ID,
+                    "engine_version": "NOVA_OMEGA_V1",
+                    "exit_profile": ENGINE_PLAN_PROFILE,
+                    "exit_plan": nova_plan,
+                    "timeframe": nova_tf,
+                    "atr_val": sl_dist / 1.8,
+                    "signal_known_ts": bar_ts,
+                    "confluence_score": float(sig.get("score") or 85.0),
+                    "reason_tr": str(sig.get("reason_tr") or "✦ NOVA uzman konseyi onayı"),
+                    "rr_ratio": tp2_r,
+                    **risk["record"],
+                },
+            )
+            if tr is None:
+                continue
+            self._append_trader_log(
+                sym,
+                "OPEN",
+                f"✦ {sym} NOVA ({nova_tf}) {'AL' if d == 'BUY' else 'SAT'} açıldı — {sig.get('specialist_label_tr')} · "
+                f"+{tp1_r:.2f}R (%50) / +{tp2_r:.2f}R hedef",
+            )
+            ai_open.append(tr)
+            open_symbols.add(sym)
+            used_margin += float(tr.get("margin_used") or eff_stake)
+        return used_margin
+
     async def _apex_entries(
         self,
         cfg: dict[str, Any],
@@ -2414,6 +2540,10 @@ class TestSimulationWorkspaceService:
         tf_cur = str(cfg.get("default_timeframe") or "5m")
 
         tokens = engine_tokens(cfg.get("autonomous_engine"))
+        if NOVA_ID in tokens:
+            used_margin = await self._nova_entries(
+                cfg, candidate_syms, open_symbols, ai_open, max_open, used_margin, budget_cap, stake_usd, now_ts
+            )
         if HARMAN_ID in tokens:
             # Mutates open_symbols / ai_open, so later passes skip pairs HARMAN just opened
             used_margin = await self._harman_entries(

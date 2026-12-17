@@ -274,3 +274,87 @@ export function useConfirmedOnly(scope: EngScope = "PRO"): [boolean, (v: boolean
   };
   return [v, set];
 }
+
+
+type SignalGroupScope = "PRO" | "PERSONAL";
+const NOVA_KEYS: Record<SignalGroupScope, string> = {
+  PRO: "qe:nova:on:v1",
+  PERSONAL: "qe:personal:nova:on:v1",
+};
+const novaListeners = new Set<() => void>();
+const novaCurrent: Partial<Record<SignalGroupScope, boolean>> = {};
+
+function novaSnapshot(scope: SignalGroupScope): boolean {
+  if (novaCurrent[scope] === undefined) {
+    try {
+      const raw = typeof window === "undefined" ? null : window.localStorage.getItem(NOVA_KEYS[scope]);
+      novaCurrent[scope] = raw === null ? true : raw === "1";
+    } catch {
+      novaCurrent[scope] = true;
+    }
+  }
+  return novaCurrent[scope] as boolean;
+}
+
+/** Control 1: Dedicated NOVA multi-timeframe (15dk-4sa) signals switch (ON by default). */
+export function useShowNovaSignals(scope: SignalGroupScope = "PRO"): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      novaListeners.add(cb);
+      return () => novaListeners.delete(cb);
+    },
+    () => novaSnapshot(scope),
+    () => true,
+  );
+  const set = (next: boolean) => {
+    novaCurrent[scope] = next;
+    try {
+      window.localStorage.setItem(NOVA_KEYS[scope], next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    novaListeners.forEach((l) => l());
+  };
+  return [v, set];
+}
+
+const LEGACY_MASTER_KEYS: Record<SignalGroupScope, string> = {
+  PRO: "qe:legacy-master:on:v1",
+  PERSONAL: "qe:personal:legacy-master:on:v1",
+};
+const legacyListeners = new Set<() => void>();
+const legacyCurrent: Partial<Record<SignalGroupScope, boolean>> = {};
+
+function legacySnapshot(scope: SignalGroupScope): boolean {
+  if (legacyCurrent[scope] === undefined) {
+    try {
+      const raw = typeof window === "undefined" ? null : window.localStorage.getItem(LEGACY_MASTER_KEYS[scope]);
+      legacyCurrent[scope] = raw === null ? false : raw === "1";
+    } catch {
+      legacyCurrent[scope] = false;
+    }
+  }
+  return legacyCurrent[scope] as boolean;
+}
+
+/** Control 2: Single unified master switch for ALL legacy/other signals (OFF by default so charts stay clean). */
+export function useShowLegacyMaster(scope: SignalGroupScope = "PRO"): [boolean, (v: boolean) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      legacyListeners.add(cb);
+      return () => legacyListeners.delete(cb);
+    },
+    () => legacySnapshot(scope),
+    () => false,
+  );
+  const set = (next: boolean) => {
+    legacyCurrent[scope] = next;
+    try {
+      window.localStorage.setItem(LEGACY_MASTER_KEYS[scope], next ? "1" : "0");
+    } catch {
+      /* session only */
+    }
+    legacyListeners.forEach((l) => l());
+  };
+  return [v, set];
+}

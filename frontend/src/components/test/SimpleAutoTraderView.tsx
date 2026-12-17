@@ -10,6 +10,7 @@ import { HarmanShadowPanel } from "@/components/test/HarmanShadowPanel";
 import { ClaudeReviewPanel } from "@/components/test/ClaudeReviewPanel";
 import { AgentDeskPanel } from "@/components/test/AgentDeskPanel";
 import { ApexTruthPanel } from "@/components/test/ApexTruthPanel";
+import { NovaTruthPanel } from "@/components/test/NovaTruthPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
   testWorkspaceApi,
@@ -29,10 +30,11 @@ const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; l
   { id: "BALANCED", label: "Dengeli" },
   { id: "ACTIVE", label: "Aktif" },
 ];
-type SwitchKey = "harman" | "apex" | "st" | "nfi";
+type SwitchKey = "nova" | "harman" | "apex" | "st" | "nfi";
 const ENGINES: { key: SwitchKey; token: string; label: string }[] = [
+  { key: "nova", token: "NOVA", label: "✦ NOVA (15dk–4sa)" },
   { key: "harman", token: "HARMAN", label: "◆ HARMAN" },
-  { key: "apex", token: "APEX", label: "◈ APEX" },
+  { key: "apex", token: "APEX", label: "◈ Eski APEX" },
   { key: "st", token: "SUPERTREND_4H", label: "Supertrend 4s" },
   { key: "nfi", token: "NFI_V12", label: "NFI v12" },
 ];
@@ -350,15 +352,17 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
                 onClick={() =>
                   void patch(
                     // Ticking HARMAN or APEX also starts the autonomous trader
-                    (e.key === "harman" || e.key === "apex") && !on
+                    (e.key === "nova" || e.key === "harman" || e.key === "apex") && !on
                       ? { autonomous_engine: toggleEngine(engine, e.key), autonomous_enabled: true }
                       : { autonomous_engine: toggleEngine(engine, e.key) },
                   )
                 }
                 className={`rounded-lg px-2.5 py-1 ${
                   on
-                    ? isApexBtn
-                      ? "bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50 font-semibold"
+                    ? e.key === "nova"
+                      ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/60 font-extrabold"
+                      : isApexBtn
+                        ? "bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50 font-semibold"
                       : "bg-gold/20 text-gold"
                     : "bg-elevated text-muted hover:text-ink"
                 }`}
@@ -423,6 +427,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
       </section>
 
       {/* Isolated APEX_TRUTH_V1 control, Walk-Forward vs Forward scorecard & live Turkish Veto X-Ray */}
+      <NovaTruthPanel onConfigChanged={() => void load()} />
       <ApexTruthPanel onConfigChanged={() => void load()} />
 
       {/* In-app agent desk: always on, in the background, no API key */}

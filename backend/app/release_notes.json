@@ -1,5 +1,5 @@
 {
-  "title_tr": "◈ APEX V2 çift yönlü (AL+SAT) motor ve CHoCH dönüşü yayında",
-  "body_tr": "Tek yön kilidi kaldırıldı; 4S çapa, Spot Altın TR/gövde kapısı ve CHoCH arketipi eklendi. Çift yönlü stresli OOS kapısını geçen XAUUSD 4s (PF 1.98, 9 AL / 9 SAT) ve LINK/USDT 4s (PF 1.63, 12 AL / 21 SAT) aktif; Supertrend etiketi dürüstleştirildi.",
-  "deep_link": "/test"
+  "title_tr": "✦ NOVA Çoklu-Periyot (15dk–4sa) Sinyal Sistemi & Çift Kontrol",
+  "body_tr": "Her parite ve zaman dilimi (15dk, 30dk, 1sa, 4sa) için Megalodon, Lorentzian ML (K-NN), AlphaTrend, VuManChu ve 24 kantitatif motor arasından seçilmiş özel NOVA konseyleri eklendi. Eski sinyallerin tamamı 'Diğer Sinyaller' tek kontrolünde toplandı.",
+  "deep_link": "/ozel"
 }

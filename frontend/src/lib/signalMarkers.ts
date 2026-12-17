@@ -1,6 +1,7 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { SignalBadge } from "@/components/SignalBadgePrimitive";
 import type { ApexSignalRecord } from "@/lib/apexApi";
+import type { NovaSignalRecord } from "@/lib/novaApi";
 import type { BlendSignal, EliminatedSignal, EngineSignal, ImmutableSignalRecord, SignalEngineMeta, SupertrendSignal } from "@/lib/chartDeepApi";
 
 /**
@@ -377,4 +378,48 @@ export function explainSignalTr(s: ImmutableSignalRecord): { title: string; reas
     title: `${isBuy ? "Neden BUY" : "Neden SELL"}: ${head || (isBuy ? "yükseliş kurulumu" : "düşüş kurulumu")}`,
     reasons,
   };
+}
+
+
+export const NOVA_RIM_BUY = "#34D399";
+export const NOVA_RIM_SELL = "#FB7185";
+
+export function novaSignalItems(signals: NovaSignalRecord[]): SignalItem[] {
+  return signals.map((s) => {
+    const r = s.realized_r ?? 0;
+    const outcome =
+      s.outcome === "OPEN"
+        ? " ⏳"
+        : `${s.outcome === "TP_HIT" ? " ✅" : " ❌"} ${r >= 0 ? "+" : ""}${r.toFixed(1)}R`;
+    return {
+      time: s.bar_ts,
+      direction: s.direction,
+      outcomeText: outcome,
+      kind: "ENG" as const,
+      label: s.is_consensus ? "✦NOVA★" : "✦NOVA",
+      rim: s.direction === "BUY" ? NOVA_RIM_BUY : NOVA_RIM_SELL,
+    };
+  });
+}
+
+export function novaHoverRecords(signals: NovaSignalRecord[], symbol: string): ImmutableSignalRecord[] {
+  return signals.map((s) => ({
+    id: s.id,
+    symbol,
+    timeframe: s.timeframe,
+    mode: "PRO",
+    bar_ts: s.bar_ts,
+    direction: s.direction === "BUY" ? "BUY" : "SELL",
+    entry_price: s.entry_price,
+    sl_price: s.sl_price,
+    tp1_price: s.tp1_price,
+    tp2_price: s.tp2_price,
+    score: s.score,
+    combo_label_tr: s.reason_tr,
+    outcome: s.outcome === "OPEN" ? "OPEN" : s.outcome === "TP_HIT" ? "TP_HIT" : "SL_HIT",
+    outcome_label_tr: s.outcome_label_tr,
+    realized_r: s.realized_r,
+    resolved_ts: s.resolved_ts,
+    badge_tr: `✦ NOVA ${s.timeframe_label_tr} Uzman Konseyi · ${s.specialist_label_tr} · +${s.tp1_r}R / +${s.tp2_r}R`,
+  }));
 }

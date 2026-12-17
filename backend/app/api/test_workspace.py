@@ -37,7 +37,7 @@ class TestWorkspaceConfigUpdate(BaseModel):
     # "+"-joined engines (HARMAN, APEX, SUPERTREND_4H, NFI_V12), "BOTH", or "NONE"; normalised by the service
     autonomous_engine: Optional[str] = Field(
         default=None,
-        pattern=r"^(NONE|BOTH|(HARMAN|APEX|SUPERTREND_4H|NFI_V12)(\+(HARMAN|APEX|SUPERTREND_4H|NFI_V12)){0,3})$",
+        pattern=r"^(NONE|BOTH|(NOVA|HARMAN|APEX|SUPERTREND_4H|NFI_V12)(\+(NOVA|HARMAN|APEX|SUPERTREND_4H|NFI_V12)){0,4})$",
     )
     fable_mode: Optional[Literal["DECIDE", "SHADOW", "OFF"]] = None
     risk_max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.5, le=50.0)

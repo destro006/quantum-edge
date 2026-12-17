@@ -1,0 +1,557 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
+import type { NovaSignalsResponse } from "@/lib/novaApi";
+import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
+
+function pct(v: number | null | undefined): string {
+  return v === null || v === undefined ? "—" : `%${Math.round(v)}`;
+}
+
+function fmtShortTsTr(ts: number | null | undefined): string {
+  if (!ts || ts <= 0) return "";
+  try {
+    return new Date(ts * 1000).toLocaleString("tr-TR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+export interface NovaAndLegacyControlsProps {
+  size?: "sm" | "xs";
+  timeframe: string;
+  rangeKey: ChartHistoryRangeKey;
+  onSelectRange?: (r: ChartHistoryRangeKey) => void;
+  /** CONTROL 1: Dedicated NOVA multi-timeframe (15dk-4sa) signal control */
+  novaOn: boolean;
+  onToggleNova: () => void;
+  novaPack: NovaSignalsResponse | null;
+  /** CONTROL 2: Unified single control for all legacy/other signal layers */
+  legacyMasterOn: boolean;
+  onToggleLegacyMaster: () => void;
+  showNfi: boolean;
+  onToggleNfi: () => void;
+  showSupertrend: boolean;
+  onToggleSupertrend: () => void;
+  stPack: SupertrendSignalsResponse | null;
+  showEliminated: boolean;
+  onToggleEliminated: () => void;
+  elimPack: EliminatedSignalsResponse | null;
+  engineLayer: SignalEngineLayer;
+}
+
+const TF_TR_SHORT: Record<string, string> = {
+  "1m": "15dk*",
+  "5m": "15dk*",
+  "10m": "15dk*",
+  "15m": "15dk",
+  "30m": "30dk",
+  "1h": "1sa",
+  "2h": "4sa*",
+  "4h": "4sa",
+  "1d": "4sa*",
+};
+
+/**
+ * Two-Control Signal Architecture:
+ *  1) `✦ NOVA`: Standalone control for the new timeframe-specialized (`15dk · 30dk · 1sa · 4sa`) system.
+ *  2) `📦 Diğer Sinyaller`: Single unified master toggle + dropdown housing all legacy systems
+ *     (NFI, HARMAN, Legacy APEX, Supertrend, 19 Single Engines, Eliminated).
+ */
+export function NovaAndLegacyControls({
+  size = "sm",
+  timeframe,
+  rangeKey,
+  onSelectRange,
+  novaOn,
+  onToggleNova,
+  novaPack,
+  legacyMasterOn,
+  onToggleLegacyMaster,
+  showNfi,
+  onToggleNfi,
+  showSupertrend,
+  onToggleSupertrend,
+  stPack,
+  showEliminated,
+  onToggleEliminated,
+  elimPack,
+  engineLayer,
+}: NovaAndLegacyControlsProps) {
+  const [novaOpen, setNovaOpen] = useState(false);
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [novaPos, setNovaPos] = useState<{ top: number; left: number } | null>(null);
+  const [legacyPos, setLegacyPos] = useState<{ top: number; left: number } | null>(null);
+
+  const novaBtnRef = useRef<HTMLDivElement | null>(null);
+  const novaPanelRef = useRef<HTMLDivElement | null>(null);
+  const legacyBtnRef = useRef<HTMLDivElement | null>(null);
+  const legacyPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!novaOpen) return;
+    const place = () => {
+      const r = novaBtnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(360, window.innerWidth - 16);
+      setNovaPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
+    };
+    place();
+    const onDown = (ev: MouseEvent) => {
+      const t = ev.target as Node;
+      if (!novaPanelRef.current?.contains(t) && !novaBtnRef.current?.contains(t)) setNovaOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && setNovaOpen(false);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [novaOpen]);
+
+  useEffect(() => {
+    if (!legacyOpen) return;
+    const place = () => {
+      const r = legacyBtnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(370, window.innerWidth - 16);
+      setLegacyPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
+    };
+    place();
+    const onDown = (ev: MouseEvent) => {
+      const t = ev.target as Node;
+      if (!legacyPanelRef.current?.contains(t) && !legacyBtnRef.current?.contains(t)) setLegacyOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && setLegacyOpen(false);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [legacyOpen]);
+
+  const h = size === "xs" ? "h-6 text-[10.5px]" : "py-0.5 text-[10px] sm:text-[11px]";
+  const tfChip = novaPack?.timeframe_label_tr ?? TF_TR_SHORT[timeframe] ?? timeframe;
+  const oosEv = novaPack?.slot_evidence?.oos;
+  const st = novaPack?.stats;
+  const wrVal = st && st.count > 0 ? st.win_rate_pct : oosEv?.wr;
+  const pfVal = st && st.count > 0 ? st.profit_factor : oosEv?.pf;
+  const sigCountInRange = novaPack?.signals?.length ?? 0;
+
+  // Count how many legacy sub-switches are currently enabled when legacyMasterOn is active
+  const visibleEngines = engineLayer.engines.filter(
+    (e) => !engineLayer.packs[e.id] || engineLayer.packs[e.id].supported,
+  );
+  const legacySubCount =
+    (showNfi ? 1 : 0) +
+    (engineLayer.blendOn ? 1 : 0) +
+    (engineLayer.apexOn ? 1 : 0) +
+    (showSupertrend && stPack?.supported !== false ? 1 : 0) +
+    (showEliminated ? 1 : 0) +
+    visibleEngines.filter((e) => engineLayer.isOn(e.id)).length;
+
+  const stUnsupported = stPack !== null && !stPack.supported;
+
+  return (
+    <>
+      {/* =====================================================================
+          CONTROL 1: DEDICATED NOVA (15dk - 4sa) SIGNAL SYSTEM
+         ===================================================================== */}
+      <div ref={novaBtnRef} className="inline-flex items-center shrink-0">
+        <button
+          type="button"
+          data-testid="nova-master-toggle-btn"
+          aria-pressed={novaOn}
+          onClick={onToggleNova}
+          title={
+            novaPack?.status_tr ??
+            "✦ NOVA: Seçtiğiniz her zaman dilimi (15dk, 30dk, 1sa, 4sa) ve parite için Megalodon, Lorentzian ML, AlphaTrend, VuManChu ve 24 kantitatif motor arasından Walk-Forward ile seçilmiş özel uzman konseyi."
+          }
+          className={`${h} px-2.5 rounded-l-lg border font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
+            novaOn
+              ? "border-emerald-400/75 bg-emerald-500/15 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.18)]"
+              : "border-hairline bg-canvas text-muted hover:text-ink"
+          }`}
+        >
+          <span>✦ NOVA · {tfChip}: {novaOn ? "AÇIK" : "KAPALI"}</span>
+          {novaOn && wrVal !== undefined && (
+            <span className="text-emerald-300/95 font-mono">
+              · {pct(wrVal)}
+              {pfVal ? ` (PF ${Number(pfVal).toFixed(2)})` : ""}
+              {sigCountInRange > 0 ? ` [${sigCountInRange}]` : ""}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          data-testid="nova-details-popover-btn"
+          aria-expanded={novaOpen}
+          onClick={() => {
+            setLegacyOpen(false);
+            setNovaOpen((v) => !v);
+          }}
+          title="NOVA aktif zaman dilimi uzman konseyini ve canlı piyasa röntgenini göster"
+          className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
+            novaOn
+              ? "border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/25"
+              : "border-hairline bg-canvas text-muted hover:text-ink"
+          }`}
+        >
+          {novaOpen ? "▴" : "▾"}
+        </button>
+      </div>
+
+      {/* Compact inline helper if NOVA is ON and 0 signals fell inside a narrow 1G zoom */}
+      {novaOn && novaPack?.enabled && sigCountInRange === 0 && novaPack.total_signals_available > 0 && (
+        <span
+          data-testid="nova-range-hint"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-950/30 px-2 py-0.5 text-[10px] text-emerald-100 shrink-0"
+        >
+          <span>
+            {rangeKey} aralığında 0 sinyal
+            {novaPack.last_signal
+              ? ` · Son: ${fmtShortTsTr(novaPack.last_signal.bar_ts)} ${novaPack.last_signal.direction === "BUY" ? "AL" : "SAT"}`
+              : ""}
+          </span>
+          {onSelectRange && rangeKey === "1G" && (
+            <button
+              type="button"
+              onClick={() => onSelectRange("1H")}
+              className="rounded bg-emerald-500/25 px-1.5 py-0.2 font-bold text-emerald-200 hover:bg-emerald-500/40"
+            >
+              1H göster
+            </button>
+          )}
+          {onSelectRange && rangeKey === "1H" && (
+            <button
+              type="button"
+              onClick={() => onSelectRange("1A")}
+              className="rounded bg-emerald-500/25 px-1.5 py-0.2 font-bold text-emerald-200 hover:bg-emerald-500/40"
+            >
+              1A göster ({novaPack.total_signals_available})
+            </button>
+          )}
+        </span>
+      )}
+
+      {/* =====================================================================
+          CONTROL 2: UNIFIED SINGLE CONTROL FOR ALL OTHER / LEGACY SIGNALS
+         ===================================================================== */}
+      <div ref={legacyBtnRef} className="inline-flex items-center shrink-0">
+        <button
+          type="button"
+          data-testid="legacy-signals-master-toggle-btn"
+          aria-pressed={legacyMasterOn}
+          onClick={onToggleLegacyMaster}
+          title="Sistemin diğer tüm sinyal katmanlarını (NFI, HARMAN, Supertrend, Eski APEX, Tekil Motorlar ve Elenenler) tek tıkla topluca açar veya kapatır."
+          className={`${h} px-2.5 rounded-l-lg border font-bold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
+            legacyMasterOn
+              ? "border-amber-400/65 bg-amber-500/15 text-amber-200"
+              : "border-hairline bg-canvas text-muted hover:text-ink"
+          }`}
+        >
+          <span>Diğer Sinyaller: {legacyMasterOn ? `AÇIK (${legacySubCount})` : "KAPALI"}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="legacy-signals-dropdown-btn"
+          aria-expanded={legacyOpen}
+          onClick={() => {
+            setNovaOpen(false);
+            setLegacyOpen((v) => !v);
+          }}
+          title="Diğer (eski) sinyal motorlarını ayrı ayrı seçmek için menüyü aç"
+          className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
+            legacyMasterOn
+              ? "border-amber-400/65 bg-amber-500/10 text-amber-200 hover:bg-amber-500/25"
+              : "border-hairline bg-canvas text-muted hover:text-ink"
+          }`}
+        >
+          {legacyOpen ? "▴" : "▾"}
+        </button>
+      </div>
+
+      {/* NOVA Popover Card */}
+      {novaOpen && novaPos && (
+        <div
+          ref={novaPanelRef}
+          data-testid="nova-details-popover"
+          role="dialog"
+          aria-label="NOVA Çoklu Periyot Sinyal Konseyi"
+          className="fixed z-[70] rounded-xl border border-emerald-400/45 bg-panel p-3.5 shadow-2xl text-xs"
+          style={{ top: novaPos.top, left: novaPos.left, width: Math.min(360, window.innerWidth - 16) }}
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div>
+              <div className="font-extrabold text-emerald-300 text-[12px]">
+                ✦ {novaPack?.council_title_tr ?? `NOVA · ${tfChip} Uzman Konseyi`}
+              </div>
+              <div className="text-[10.5px] text-muted">
+                15dk · 30dk · 1sa · 4sa ayrı uzman motorlar · Kapanmış mum kilidi
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleNova}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border ${
+                novaOn
+                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                  : "border-hairline bg-elevated text-muted"
+              }`}
+            >
+              {novaOn ? "Açık" : "Kapalı"}
+            </button>
+          </div>
+
+          {novaPack?.is_projected && novaPack.projection_note_tr && (
+            <div className="mb-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">
+              {novaPack.projection_note_tr}
+            </div>
+          )}
+
+          {novaPack?.specialists && novaPack.specialists.length > 0 && (
+            <div className="mb-2 rounded-lg border border-hairline bg-elevated/50 p-2">
+              <div className="text-[10.5px] font-semibold text-ink mb-1">
+                Bu Parite &amp; Zaman Diliminin Aktif Uzmanları:
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {novaPack.specialists.map((sp) => (
+                  <span
+                    key={sp.family}
+                    className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-200"
+                  >
+                    {sp.name_tr}
+                    {sp.oos?.pf ? ` · PF ${sp.oos.pf}` : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {novaPack?.xray && (
+            <div className="mb-2 rounded-lg border border-hairline bg-canvas/80 p-2 text-[10.5px] space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-emerald-300">{novaPack.xray.badge_tr}</span>
+                <span className="text-muted font-mono">
+                  ADX {novaPack.xray.adx14} · RSI {novaPack.xray.rsi14}
+                </span>
+              </div>
+              <div className="text-ink/90 leading-snug">{novaPack.xray.summary_tr}</div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
+            <div className="rounded-lg bg-elevated/60 p-1.5">
+              <div className="text-muted">İsabet</div>
+              <div className="font-bold text-ink">{pct(wrVal)}</div>
+            </div>
+            <div className="rounded-lg bg-elevated/60 p-1.5">
+              <div className="text-muted">Kâr Faktörü</div>
+              <div className="font-bold text-emerald-300">{pfVal ? Number(pfVal).toFixed(2) : "—"}</div>
+            </div>
+            <div className="rounded-lg bg-elevated/60 p-1.5">
+              <div className="text-muted">Aralıktaki Sinyal</div>
+              <div className="font-bold text-ink">
+                {sigCountInRange} / {novaPack?.total_signals_available ?? 0}
+              </div>
+            </div>
+          </div>
+          <div className="mt-2 text-[10px] text-muted leading-snug">{novaPack?.exit_describe_tr}</div>
+        </div>
+      )}
+
+      {/* Unified Legacy Signals Popover Card */}
+      {legacyOpen && legacyPos && (
+        <div
+          ref={legacyPanelRef}
+          data-testid="legacy-signals-popover"
+          role="dialog"
+          aria-label="Diğer (Eski) Sinyal Sistemleri"
+          className="fixed z-[70] rounded-xl border border-hairline bg-panel p-3.5 shadow-2xl text-xs max-h-[80vh] overflow-y-auto"
+          style={{ top: legacyPos.top, left: legacyPos.left, width: Math.min(370, window.innerWidth - 16) }}
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-hairline">
+            <div>
+              <div className="font-bold text-ink text-[12px]">Diğer (Eski) Sinyal Katmanları</div>
+              <div className="text-[10.5px] text-muted">
+                Ana şalter kapalıyken hiçbir eski sinyal grafiği karıştırmaz.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleLegacyMaster}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border shrink-0 ${
+                legacyMasterOn
+                  ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                  : "border-hairline bg-elevated text-muted"
+              }`}
+            >
+              {legacyMasterOn ? "Tümü Açık" : "Tümü Kapalı"}
+            </button>
+          </div>
+
+          <div className={`space-y-2 ${!legacyMasterOn ? "opacity-60" : ""}`}>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                data-testid="toggle-immutable-signals-btn"
+                onClick={() => {
+                  if (!legacyMasterOn) onToggleLegacyMaster();
+                  onToggleNfi();
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  legacyMasterOn && showNfi
+                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
+                    : "border-hairline bg-canvas text-muted"
+                }`}
+              >
+                NFI v12: {legacyMasterOn && showNfi ? "AÇIK" : "GİZLİ"}
+              </button>
+
+              <button
+                type="button"
+                data-testid="engine-toggle-HARMAN"
+                onClick={() => {
+                  if (!legacyMasterOn) onToggleLegacyMaster();
+                  engineLayer.toggleBlend();
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  legacyMasterOn && engineLayer.blendOn
+                    ? "border-white/60 bg-white/10 text-white"
+                    : "border-hairline bg-canvas text-muted"
+                }`}
+              >
+                ◆ HARMAN: {legacyMasterOn && engineLayer.blendOn ? "AÇIK" : "GİZLİ"}
+              </button>
+
+              <button
+                type="button"
+                data-testid="engine-toggle-APEX"
+                onClick={() => {
+                  if (!legacyMasterOn) onToggleLegacyMaster();
+                  engineLayer.toggleApex();
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  legacyMasterOn && engineLayer.apexOn
+                    ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
+                    : "border-hairline bg-canvas text-muted"
+                }`}
+              >
+                ◈ Eski APEX: {legacyMasterOn && engineLayer.apexOn ? "AÇIK" : "GİZLİ"}
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-supertrend-signals-btn"
+                disabled={stUnsupported}
+                onClick={() => {
+                  if (stUnsupported) return;
+                  if (!legacyMasterOn) onToggleLegacyMaster();
+                  onToggleSupertrend();
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  stUnsupported
+                    ? "border-hairline bg-canvas text-muted opacity-50 cursor-not-allowed"
+                    : legacyMasterOn && showSupertrend
+                      ? "border-[#F5C542]/60 bg-[#1A160A] text-[#F5C542]"
+                      : "border-hairline bg-canvas text-muted"
+                }`}
+              >
+                {stUnsupported
+                  ? "Supertrend: Yalnız Kripto"
+                  : `Supertrend: ${legacyMasterOn && showSupertrend ? "AÇIK" : "GİZLİ"}`}
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-eliminated-signals-btn"
+                onClick={() => {
+                  if (!legacyMasterOn) onToggleLegacyMaster();
+                  onToggleEliminated();
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  legacyMasterOn && showEliminated
+                    ? "border-slate-400/50 bg-slate-500/15 text-slate-200"
+                    : "border-hairline bg-canvas text-muted"
+                }`}
+              >
+                Elenenler: {legacyMasterOn && showEliminated ? "AÇIK" : "GİZLİ"}
+                {legacyMasterOn && showEliminated && elimPack?.stats && elimPack.stats.resolved > 0
+                  ? ` (${elimPack.stats.would_have_won}/${elimPack.stats.resolved})`
+                  : ""}
+              </button>
+            </div>
+
+            {visibleEngines.length > 0 && (
+              <div className="pt-2 border-t border-hairline">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10.5px] font-semibold text-muted">
+                    Tekil HARMAN Alt Motorları ({visibleEngines.filter((e) => engineLayer.isOn(e.id)).length}/
+                    {visibleEngines.length})
+                  </span>
+                  <span className="flex gap-1">
+                    <button
+                      type="button"
+                      className="rounded bg-elevated px-2 py-0.5 text-[10px] text-muted hover:text-ink"
+                      onClick={() => {
+                        if (!legacyMasterOn) onToggleLegacyMaster();
+                        visibleEngines.forEach((e) => !engineLayer.isOn(e.id) && engineLayer.toggle(e.id));
+                      }}
+                    >
+                      Tümünü aç
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded bg-elevated px-2 py-0.5 text-[10px] text-muted hover:text-ink"
+                      onClick={() => visibleEngines.forEach((e) => engineLayer.isOn(e.id) && engineLayer.toggle(e.id))}
+                    >
+                      Tümünü kapat
+                    </button>
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {visibleEngines.map((e) => {
+                    const on = legacyMasterOn && engineLayer.isOn(e.id);
+                    return (
+                      <button
+                        key={e.id}
+                        type="button"
+                        onClick={() => {
+                          if (!legacyMasterOn) onToggleLegacyMaster();
+                          engineLayer.toggle(e.id);
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold inline-flex items-center gap-1 ${
+                          on ? "text-ink" : "border-hairline bg-canvas text-muted"
+                        }`}
+                        style={on ? { borderColor: `${e.color}99`, background: `${e.color}1f`, color: e.color } : undefined}
+                      >
+                        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: e.color }} />
+                        {e.label} {e.timeframe}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,30 @@
+name: Deploy Quantum Edge to Railway Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: railway-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  railway-deploy:
+    name: Railway Production Auto-Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Railway CLI and Deploy (if RAILWAY_TOKEN secret is configured)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "RAILWAY_TOKEN GitHub secret tanimli degil; Railway GitHub entegrasyonu uzerinden otomatik deploy calisacaktir."
+            exit 0
+          fi
+          npm install -g @railway/cli
+          railway up --ci --service quantum-edge-terminal --environment production

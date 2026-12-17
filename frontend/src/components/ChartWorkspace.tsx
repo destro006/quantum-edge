@@ -25,7 +25,9 @@ import { MT5LotQuickBar } from "@/components/MT5LotQuickBar";
 import { SignalHoverCard } from "@/components/SignalHoverCard";
 import { barExtremes, buildSignalLayers, eliminatedSignalItems, findSignalNear, immutableSignalItems, sortMarkers, supertrendHoverRecords, supertrendSignalItems, type SignalItem } from "@/lib/signalMarkers";
 import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
-import { useCandleStyle, useShowEliminated, useShowNfiSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useCandleStyle, useShowEliminated, useShowLegacyMaster, useShowNfiSignals, useShowNovaSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
+import { useNovaSignals } from "@/lib/useNovaSignals";
+import { NovaAndLegacyControls } from "@/components/NovaAndLegacyControls";
 import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
 import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
 import { EngineToggles } from "@/components/EngineToggles";
@@ -141,16 +143,20 @@ export function ChartWorkspace() {
   const [candleStyle, setCandleStyle] = useCandleStyle();
   const isHa = candleStyle === "HEIKIN_ASHI";
   const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
+  const [novaOn, setNovaOn] = useShowNovaSignals("PRO");
+  const [legacyMasterOn, setLegacyMasterOn] = useShowLegacyMaster("PRO");
+  const novaLayer = useNovaSignals(selectedSymbol, timeframe, rangeKey, novaOn);
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
-  const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
+  const stPack = useSupertrendSignals(selectedSymbol, legacyMasterOn && showSupertrend);
   const stUnsupported =
     stPack?.supported === false ||
     (!selectedSymbol.includes("/") && !selectedSymbol.toUpperCase().endsWith("USDT"));
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
   const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey, timeframe);
   stHoverRef.current = [
-    ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
-    ...engineLayer.hoverRecords,
+    ...novaLayer.hoverRecords,
+    ...(legacyMasterOn && showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
+    ...(legacyMasterOn ? engineLayer.hoverRecords : []),
   ];
   const haPrevRef = useRef<OhlcBar | null>(null);
   const haLastRef = useRef<OhlcBar | null>(null);
@@ -160,7 +166,7 @@ export function ChartWorkspace() {
   const tickRafRef = useRef<number | null>(null);
 
   const [showEliminated, setShowEliminated] = useShowEliminated("PRO");
-  const elimPack = useEliminatedSignals(selectedSymbol, timeframe, rangeKey, showEliminated);
+  const elimPack = useEliminatedSignals(selectedSymbol, timeframe, rangeKey, legacyMasterOn && showEliminated);
   // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
   const [showPastSignals, setShowPastSignals] = useShowNfiSignals();
   const [overlayViewMode, setOverlayViewMode] = useState<OverlaySignalViewMode>("ALL_SIGNALS");
@@ -425,16 +431,21 @@ export function ChartWorkspace() {
             text: m.text,
           }))
       : [];
-    let items: SignalItem[] = [];
-    if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
-      items = immutableSignalItems(immutableSignals.signals);
-    }
-    if (showSupertrend && stPack?.supported && stPack.symbol === analysis.symbol) {
-      items = [...items, ...supertrendSignalItems(stPack.signals)];
-    }
-    items = [...items, ...engineLayer.items(analysis.symbol)];
-    if (showEliminated && elimPack && elimPack.symbol === analysis.symbol) {
-      items = [...items, ...eliminatedSignalItems(elimPack.eliminated)];
+    const legacyLiveMarkers = legacyMasterOn ? markers : [];
+    markers.length = 0;
+    markers.push(...legacyLiveMarkers);
+    let items: SignalItem[] = [...novaLayer.items];
+    if (legacyMasterOn) {
+      if (showPastSignals && immutableSignals && immutableSignals.symbol === analysis.symbol) {
+        items = [...items, ...immutableSignalItems(immutableSignals.signals)];
+      }
+      if (showSupertrend && stPack?.supported && stPack.symbol === analysis.symbol) {
+        items = [...items, ...supertrendSignalItems(stPack.signals)];
+      }
+      items = [...items, ...engineLayer.items(analysis.symbol)];
+      if (showEliminated && elimPack && elimPack.symbol === analysis.symbol) {
+        items = [...items, ...eliminatedSignalItems(elimPack.eliminated)];
+      }
     }
     const layers = buildSignalLayers(items, barExtremes(shownCandles));
     markers.push(...layers.markers);
@@ -499,7 +510,7 @@ export function ChartWorkspace() {
       lastSymbolTfRef.current = key;
       chart.timeScale().fitContent();
     }
-  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack, engineLayer.version]);
+  }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack, engineLayer.version, novaOn, novaLayer.items, legacyMasterOn]);
 
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
@@ -841,41 +852,26 @@ export function ChartWorkspace() {
             ))}
           </div>
 
-          <EngineToggles layer={engineLayer} onSelectSymbol={setSelectedSymbol} onSelectRange={setRangeKey} />
-
-          <button
-            type="button"
-            data-testid="pro-eliminated-toggle"
-            aria-pressed={showEliminated}
-            onClick={() => setShowEliminated(!showEliminated)}
-            title="NFI korumalarının elediği sinyaller (gri): neden elendiği ve alınsaydı ne olacağı. İşlemleri değiştirmez."
-            className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-              showEliminated ? "border-slate-400/50 bg-slate-500/15 text-slate-200" : "border-hairline bg-canvas text-muted hover:text-ink"
-            }`}
-          >
-            {showEliminated ? "Elenenler ✓" : "Elenenler"}
-          </button>
-
-          <button
-            type="button"
-            data-testid="pro-supertrend-toggle"
-            aria-pressed={showSupertrend && !stUnsupported}
-            onClick={() => !stUnsupported && setShowSupertrend(!showSupertrend)}
-            title={
-              stUnsupported
-                ? stPack?.note_tr ?? "Supertrend 4s yalnızca kripto paritelerinde desteklenir (Altın/FX/Endeks için kapalıdır)."
-                : "Supertrend 4s sinyalleri (otonom test trader'ın stratejisi): altın kenarlı ST balonları"
-            }
-            className={`px-2 py-0.5 rounded-lg border text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-              stUnsupported
-                ? "border-hairline bg-canvas text-muted opacity-60 cursor-not-allowed"
-                : showSupertrend
-                  ? "border-[#F5C542]/60 bg-[#1A160A] text-[#F5C542]"
-                  : "border-hairline bg-canvas text-muted hover:text-ink"
-            }`}
-          >
-            {stUnsupported ? "Supertrend: Yalnız Kripto" : showSupertrend ? "Supertrend ✓" : "Supertrend"}
-          </button>
+          <NovaAndLegacyControls
+            size="sm"
+            timeframe={timeframe}
+            rangeKey={rangeKey}
+            onSelectRange={setRangeKey}
+            novaOn={novaOn}
+            onToggleNova={() => setNovaOn(!novaOn)}
+            novaPack={novaLayer.pack}
+            legacyMasterOn={legacyMasterOn}
+            onToggleLegacyMaster={() => setLegacyMasterOn(!legacyMasterOn)}
+            showNfi={showPastSignals}
+            onToggleNfi={() => setShowPastSignals(!showPastSignals)}
+            showSupertrend={showSupertrend}
+            onToggleSupertrend={() => setShowSupertrend(!showSupertrend)}
+            stPack={stPack}
+            showEliminated={showEliminated}
+            onToggleEliminated={() => setShowEliminated(!showEliminated)}
+            elimPack={elimPack}
+            engineLayer={engineLayer}
+          />
 
           <button
             type="button"

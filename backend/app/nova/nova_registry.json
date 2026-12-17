@@ -1,0 +1,8050 @@
+{
+  "engine_id": "NOVA",
+  "engine_version": "NOVA_OMEGA_V1",
+  "generated_at": "2026-12-17T12:54:40.854869+00:00",
+  "registered_forward_ts": 1797512072,
+  "summary": {
+    "group_slots_validated": 12,
+    "pair_slots_validated": 60,
+    "families_scanned": 28,
+    "premier_engines_integrated": [
+      "MEGALODON",
+      "LORENTZIAN_KNN",
+      "ALPHATREND",
+      "VUMANCHU_CIPHER"
+    ],
+    "timeframes": [
+      "15m",
+      "30m",
+      "1h",
+      "4h"
+    ],
+    "total_oos_trades": 2137,
+    "portfolio_oos_win_rate_pct": 58.1,
+    "portfolio_oos_net_r": 660.86,
+    "portfolio_oos_expectancy_r": 0.309
+  },
+  "slots": {
+    "GOLD_METALS|15m": {
+      "asset_group": "GOLD_METALS",
+      "timeframe": "15m",
+      "council_title_tr": "Altın & Değerli Metaller · 15dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 12,
+            "buys": 6,
+            "sells": 6,
+            "wr": 75.0,
+            "pf": 2.4,
+            "net_r": 7.13,
+            "exp_r": 0.594
+          },
+          "oos": {
+            "n": 21,
+            "buys": 9,
+            "sells": 12,
+            "wr": 66.7,
+            "pf": 1.97,
+            "net_r": 7.49,
+            "exp_r": 0.357
+          },
+          "score": 7.553
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 120,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 21,
+            "buys": 10,
+            "sells": 11,
+            "wr": 57.1,
+            "pf": 1.71,
+            "net_r": 6.99,
+            "exp_r": 0.333
+          },
+          "oos": {
+            "n": 22,
+            "buys": 13,
+            "sells": 9,
+            "wr": 59.1,
+            "pf": 1.56,
+            "net_r": 5.82,
+            "exp_r": 0.264
+          },
+          "score": 6.13
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Exit",
+          "params": {
+            "len": 14,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 7,
+            "sells": 10,
+            "wr": 52.9,
+            "pf": 1.24,
+            "net_r": 2.04,
+            "exp_r": 0.12
+          },
+          "oos": {
+            "n": 42,
+            "buys": 22,
+            "sells": 20,
+            "wr": 57.1,
+            "pf": 1.42,
+            "net_r": 9.36,
+            "exp_r": 0.223
+          },
+          "score": 5.519
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 28,
+          "buys": 15,
+          "sells": 13,
+          "wr": 78.6,
+          "pf": 6.04,
+          "net_r": 23.97,
+          "exp_r": 0.856
+        },
+        "oos": {
+          "n": 39,
+          "buys": 21,
+          "sells": 18,
+          "wr": 66.7,
+          "pf": 2.33,
+          "net_r": 18.95,
+          "exp_r": 0.486
+        }
+      }
+    },
+    "GOLD_METALS|30m": {
+      "asset_group": "GOLD_METALS",
+      "timeframe": "30m",
+      "council_title_tr": "Altın & Değerli Metaller · 30dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DMI",
+          "name_tr": "ADX/DMI kesişim",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 18,
+            "buys": 11,
+            "sells": 7,
+            "wr": 55.6,
+            "pf": 1.1,
+            "net_r": 0.85,
+            "exp_r": 0.047
+          },
+          "oos": {
+            "n": 27,
+            "buys": 14,
+            "sells": 13,
+            "wr": 63.0,
+            "pf": 2.28,
+            "net_r": 13.57,
+            "exp_r": 0.502
+          },
+          "score": 6.922
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 18,
+            "buys": 14,
+            "sells": 4,
+            "wr": 55.6,
+            "pf": 1.51,
+            "net_r": 4.41,
+            "exp_r": 0.245
+          },
+          "oos": {
+            "n": 16,
+            "buys": 8,
+            "sells": 8,
+            "wr": 56.2,
+            "pf": 2.07,
+            "net_r": 7.96,
+            "exp_r": 0.497
+          },
+          "score": 6.563
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.5,
+            "adx": 15
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 15,
+            "buys": 1,
+            "sells": 14,
+            "wr": 46.7,
+            "pf": 1.26,
+            "net_r": 2.21,
+            "exp_r": 0.147
+          },
+          "oos": {
+            "n": 23,
+            "buys": 5,
+            "sells": 18,
+            "wr": 65.2,
+            "pf": 2.0,
+            "net_r": 8.44,
+            "exp_r": 0.367
+          },
+          "score": 6.243
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 50,
+          "buys": 11,
+          "sells": 39,
+          "wr": 62.0,
+          "pf": 1.82,
+          "net_r": 16.92,
+          "exp_r": 0.338
+        },
+        "oos": {
+          "n": 58,
+          "buys": 28,
+          "sells": 30,
+          "wr": 62.1,
+          "pf": 2.14,
+          "net_r": 26.17,
+          "exp_r": 0.451
+        }
+      }
+    },
+    "GOLD_METALS|1h": {
+      "asset_group": "GOLD_METALS",
+      "timeframe": "1h",
+      "council_title_tr": "Altın & Değerli Metaller · 1sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 2.5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 12,
+            "buys": 3,
+            "sells": 9,
+            "wr": 41.7,
+            "pf": 1.1,
+            "net_r": 0.68,
+            "exp_r": 0.057
+          },
+          "oos": {
+            "n": 14,
+            "buys": 2,
+            "sells": 12,
+            "wr": 78.6,
+            "pf": 4.03,
+            "net_r": 9.64,
+            "exp_r": 0.689
+          },
+          "score": 8.965
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 50.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 15,
+            "buys": 8,
+            "sells": 7,
+            "wr": 46.7,
+            "pf": 1.1,
+            "net_r": 0.87,
+            "exp_r": 0.058
+          },
+          "oos": {
+            "n": 19,
+            "buys": 5,
+            "sells": 14,
+            "wr": 63.2,
+            "pf": 1.97,
+            "net_r": 7.23,
+            "exp_r": 0.38
+          },
+          "score": 6.113
+        },
+        {
+          "family": "PSAR",
+          "name_tr": "Parabolic SAR",
+          "params": {
+            "step": 0.01,
+            "max": 0.2,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 64,
+            "buys": 29,
+            "sells": 35,
+            "wr": 51.6,
+            "pf": 1.26,
+            "net_r": 7.98,
+            "exp_r": 0.125
+          },
+          "oos": {
+            "n": 71,
+            "buys": 33,
+            "sells": 38,
+            "wr": 47.9,
+            "pf": 1.21,
+            "net_r": 7.44,
+            "exp_r": 0.105
+          },
+          "score": 6.043
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 92,
+          "buys": 43,
+          "sells": 49,
+          "wr": 58.7,
+          "pf": 1.72,
+          "net_r": 28.18,
+          "exp_r": 0.306
+        },
+        "oos": {
+          "n": 106,
+          "buys": 37,
+          "sells": 69,
+          "wr": 50.9,
+          "pf": 1.2,
+          "net_r": 10.59,
+          "exp_r": 0.1
+        }
+      }
+    },
+    "GOLD_METALS|4h": {
+      "asset_group": "GOLD_METALS",
+      "timeframe": "4h",
+      "council_title_tr": "Altın & Değerli Metaller · 4sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 25,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 5,
+            "sells": 0,
+            "wr": 40.0,
+            "pf": 1.06,
+            "net_r": 0.18,
+            "exp_r": 0.035
+          },
+          "oos": {
+            "n": 12,
+            "buys": 0,
+            "sells": 12,
+            "wr": 75.0,
+            "pf": 3.8,
+            "net_r": 8.61,
+            "exp_r": 0.718
+          },
+          "score": 7.816
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.0,
+            "adx": 15
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 5,
+            "sells": 0,
+            "wr": 60.0,
+            "pf": 2.42,
+            "net_r": 1.77,
+            "exp_r": 0.354
+          },
+          "oos": {
+            "n": 16,
+            "buys": 0,
+            "sells": 16,
+            "wr": 62.5,
+            "pf": 2.1,
+            "net_r": 6.72,
+            "exp_r": 0.42
+          },
+          "score": 6.887
+        },
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.7,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 15,
+            "buys": 13,
+            "sells": 2,
+            "wr": 53.3,
+            "pf": 1.42,
+            "net_r": 2.54,
+            "exp_r": 0.169
+          },
+          "oos": {
+            "n": 34,
+            "buys": 0,
+            "sells": 34,
+            "wr": 58.8,
+            "pf": 1.87,
+            "net_r": 11.9,
+            "exp_r": 0.35
+          },
+          "score": 6.611
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 13,
+          "buys": 12,
+          "sells": 1,
+          "wr": 61.5,
+          "pf": 2.8,
+          "net_r": 6.39,
+          "exp_r": 0.491
+        },
+        "oos": {
+          "n": 27,
+          "buys": 3,
+          "sells": 24,
+          "wr": 63.0,
+          "pf": 2.54,
+          "net_r": 13.83,
+          "exp_r": 0.512
+        }
+      }
+    },
+    "FOREX_INDICES|15m": {
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "15m",
+      "council_title_tr": "Forex Majörler & Endeksler · 15dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 47.1,
+            "pf": 0.98,
+            "net_r": -0.27,
+            "exp_r": -0.016
+          },
+          "oos": {
+            "n": 42,
+            "buys": 17,
+            "sells": 25,
+            "wr": 47.6,
+            "pf": 1.2,
+            "net_r": 4.37,
+            "exp_r": 0.104
+          },
+          "score": 4.553
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 17,
+          "buys": 11,
+          "sells": 6,
+          "wr": 47.1,
+          "pf": 0.99,
+          "net_r": -0.09,
+          "exp_r": -0.005
+        },
+        "oos": {
+          "n": 42,
+          "buys": 17,
+          "sells": 25,
+          "wr": 47.6,
+          "pf": 1.22,
+          "net_r": 4.94,
+          "exp_r": 0.118
+        }
+      }
+    },
+    "FOREX_INDICES|30m": {
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "30m",
+      "council_title_tr": "Forex Majörler & Endeksler · 30dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 8,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 15,
+            "buys": 6,
+            "sells": 9,
+            "wr": 53.3,
+            "pf": 1.12,
+            "net_r": 0.89,
+            "exp_r": 0.06
+          },
+          "oos": {
+            "n": 29,
+            "buys": 6,
+            "sells": 23,
+            "wr": 65.5,
+            "pf": 2.39,
+            "net_r": 12.71,
+            "exp_r": 0.438
+          },
+          "score": 7.164
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 11,
+            "buys": 4,
+            "sells": 7,
+            "wr": 54.5,
+            "pf": 1.19,
+            "net_r": 1.04,
+            "exp_r": 0.094
+          },
+          "oos": {
+            "n": 14,
+            "buys": 2,
+            "sells": 12,
+            "wr": 64.3,
+            "pf": 2.29,
+            "net_r": 7.61,
+            "exp_r": 0.544
+          },
+          "score": 6.389
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 120,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 14,
+            "buys": 6,
+            "sells": 8,
+            "wr": 50.0,
+            "pf": 1.08,
+            "net_r": 0.62,
+            "exp_r": 0.044
+          },
+          "oos": {
+            "n": 22,
+            "buys": 5,
+            "sells": 17,
+            "wr": 63.6,
+            "pf": 2.06,
+            "net_r": 6.61,
+            "exp_r": 0.3
+          },
+          "score": 6.023
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 59,
+          "buys": 28,
+          "sells": 31,
+          "wr": 57.6,
+          "pf": 1.45,
+          "net_r": 12.18,
+          "exp_r": 0.206
+        },
+        "oos": {
+          "n": 70,
+          "buys": 24,
+          "sells": 46,
+          "wr": 68.6,
+          "pf": 2.31,
+          "net_r": 32.2,
+          "exp_r": 0.46
+        }
+      }
+    },
+    "FOREX_INDICES|1h": {
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "1h",
+      "council_title_tr": "Forex Majörler & Endeksler · 1sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 55,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 53,
+            "buys": 26,
+            "sells": 27,
+            "wr": 54.7,
+            "pf": 1.4,
+            "net_r": 10.42,
+            "exp_r": 0.197
+          },
+          "oos": {
+            "n": 131,
+            "buys": 74,
+            "sells": 57,
+            "wr": 52.7,
+            "pf": 1.23,
+            "net_r": 16.62,
+            "exp_r": 0.127
+          },
+          "score": 7.183
+        },
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 14,
+            "mult": 1.2,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 12,
+            "buys": 5,
+            "sells": 7,
+            "wr": 58.3,
+            "pf": 1.37,
+            "net_r": 1.7,
+            "exp_r": 0.142
+          },
+          "oos": {
+            "n": 29,
+            "buys": 5,
+            "sells": 24,
+            "wr": 58.6,
+            "pf": 1.7,
+            "net_r": 9.17,
+            "exp_r": 0.316
+          },
+          "score": 6.212
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 12,
+            "buys": 4,
+            "sells": 8,
+            "wr": 50.0,
+            "pf": 1.53,
+            "net_r": 3.15,
+            "exp_r": 0.262
+          },
+          "oos": {
+            "n": 28,
+            "buys": 22,
+            "sells": 6,
+            "wr": 46.4,
+            "pf": 1.23,
+            "net_r": 3.9,
+            "exp_r": 0.139
+          },
+          "score": 5.013
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 58,
+          "buys": 31,
+          "sells": 27,
+          "wr": 60.3,
+          "pf": 1.67,
+          "net_r": 16.38,
+          "exp_r": 0.282
+        },
+        "oos": {
+          "n": 139,
+          "buys": 77,
+          "sells": 62,
+          "wr": 54.7,
+          "pf": 1.38,
+          "net_r": 27.14,
+          "exp_r": 0.195
+        }
+      }
+    },
+    "FOREX_INDICES|4h": {
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "4h",
+      "council_title_tr": "Forex Majörler & Endeksler · 4sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 14,
+            "buys": 14,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.06,
+            "net_r": 0.48,
+            "exp_r": 0.034
+          },
+          "oos": {
+            "n": 25,
+            "buys": 2,
+            "sells": 23,
+            "wr": 76.0,
+            "pf": 3.74,
+            "net_r": 17.76,
+            "exp_r": 0.71
+          },
+          "score": 9.842
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 34,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 7,
+            "sells": 0,
+            "wr": 71.4,
+            "pf": 4.43,
+            "net_r": 4.96,
+            "exp_r": 0.709
+          },
+          "oos": {
+            "n": 23,
+            "buys": 1,
+            "sells": 22,
+            "wr": 56.5,
+            "pf": 2.23,
+            "net_r": 11.57,
+            "exp_r": 0.503
+          },
+          "score": 8.715
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 85.7,
+            "pf": 8.32,
+            "net_r": 7.89,
+            "exp_r": 1.128
+          },
+          "oos": {
+            "n": 14,
+            "buys": 1,
+            "sells": 13,
+            "wr": 64.3,
+            "pf": 2.68,
+            "net_r": 7.11,
+            "exp_r": 0.508
+          },
+          "score": 8.68
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 18,
+          "buys": 13,
+          "sells": 5,
+          "wr": 55.6,
+          "pf": 1.49,
+          "net_r": 3.94,
+          "exp_r": 0.219
+        },
+        "oos": {
+          "n": 43,
+          "buys": 9,
+          "sells": 34,
+          "wr": 72.1,
+          "pf": 3.07,
+          "net_r": 25.83,
+          "exp_r": 0.601
+        }
+      }
+    },
+    "CRYPTO|15m": {
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "Kripto Varlıklar · 15dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 80
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 134,
+            "buys": 54,
+            "sells": 80,
+            "wr": 45.5,
+            "pf": 0.95,
+            "net_r": -3.16,
+            "exp_r": -0.024
+          },
+          "oos": {
+            "n": 169,
+            "buys": 37,
+            "sells": 132,
+            "wr": 55.0,
+            "pf": 1.52,
+            "net_r": 42.96,
+            "exp_r": 0.254
+          },
+          "score": 7.386
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 200,
+            "buys": 102,
+            "sells": 98,
+            "wr": 53.5,
+            "pf": 1.23,
+            "net_r": 22.99,
+            "exp_r": 0.115
+          },
+          "oos": {
+            "n": 230,
+            "buys": 66,
+            "sells": 164,
+            "wr": 50.0,
+            "pf": 1.15,
+            "net_r": 17.15,
+            "exp_r": 0.075
+          },
+          "score": 7.17
+        },
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 65,
+            "buys": 17,
+            "sells": 48,
+            "wr": 53.8,
+            "pf": 1.3,
+            "net_r": 9.48,
+            "exp_r": 0.146
+          },
+          "oos": {
+            "n": 68,
+            "buys": 17,
+            "sells": 51,
+            "wr": 58.8,
+            "pf": 1.57,
+            "net_r": 17.72,
+            "exp_r": 0.261
+          },
+          "score": 7.161
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 328,
+          "buys": 152,
+          "sells": 176,
+          "wr": 60.4,
+          "pf": 1.8,
+          "net_r": 102.78,
+          "exp_r": 0.313
+        },
+        "oos": {
+          "n": 387,
+          "buys": 131,
+          "sells": 256,
+          "wr": 56.3,
+          "pf": 1.55,
+          "net_r": 95.73,
+          "exp_r": 0.247
+        }
+      }
+    },
+    "CRYPTO|30m": {
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "Kripto Varlıklar · 30dk Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "HEIKIN",
+          "name_tr": "Heikin-Ashi trend",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 515,
+            "buys": 185,
+            "sells": 330,
+            "wr": 45.0,
+            "pf": 0.88,
+            "net_r": -35.14,
+            "exp_r": -0.068
+          },
+          "oos": {
+            "n": 582,
+            "buys": 128,
+            "sells": 454,
+            "wr": 49.1,
+            "pf": 1.22,
+            "net_r": 59.9,
+            "exp_r": 0.103
+          },
+          "score": 7.589
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 466,
+            "buys": 237,
+            "sells": 229,
+            "wr": 42.3,
+            "pf": 0.86,
+            "net_r": -38.51,
+            "exp_r": -0.083
+          },
+          "oos": {
+            "n": 495,
+            "buys": 265,
+            "sells": 230,
+            "wr": 50.7,
+            "pf": 1.14,
+            "net_r": 35.42,
+            "exp_r": 0.072
+          },
+          "score": 7.061
+        },
+        {
+          "family": "SSL",
+          "name_tr": "SSL Channel",
+          "params": {
+            "len": 10,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 456,
+            "buys": 138,
+            "sells": 318,
+            "wr": 42.8,
+            "pf": 0.88,
+            "net_r": -30.44,
+            "exp_r": -0.067
+          },
+          "oos": {
+            "n": 504,
+            "buys": 111,
+            "sells": 393,
+            "wr": 47.4,
+            "pf": 1.11,
+            "net_r": 29.19,
+            "exp_r": 0.058
+          },
+          "score": 6.992
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 538,
+          "buys": 229,
+          "sells": 309,
+          "wr": 48.3,
+          "pf": 1.12,
+          "net_r": 33.48,
+          "exp_r": 0.062
+        },
+        "oos": {
+          "n": 586,
+          "buys": 199,
+          "sells": 387,
+          "wr": 54.6,
+          "pf": 1.48,
+          "net_r": 127.94,
+          "exp_r": 0.218
+        }
+      }
+    },
+    "CRYPTO|1h": {
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "Kripto Varlıklar · 1sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 13,
+            "buys": 8,
+            "sells": 5,
+            "wr": 53.8,
+            "pf": 1.17,
+            "net_r": 1.1,
+            "exp_r": 0.085
+          },
+          "oos": {
+            "n": 30,
+            "buys": 9,
+            "sells": 21,
+            "wr": 73.3,
+            "pf": 3.75,
+            "net_r": 21.51,
+            "exp_r": 0.717
+          },
+          "score": 10.285
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 151,
+            "buys": 95,
+            "sells": 56,
+            "wr": 47.7,
+            "pf": 1.17,
+            "net_r": 13.51,
+            "exp_r": 0.089
+          },
+          "oos": {
+            "n": 187,
+            "buys": 46,
+            "sells": 141,
+            "wr": 60.4,
+            "pf": 2.07,
+            "net_r": 79.91,
+            "exp_r": 0.427
+          },
+          "score": 9.962
+        },
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 2.0,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 88,
+            "buys": 45,
+            "sells": 43,
+            "wr": 48.9,
+            "pf": 1.26,
+            "net_r": 11.71,
+            "exp_r": 0.133
+          },
+          "oos": {
+            "n": 75,
+            "buys": 30,
+            "sells": 45,
+            "wr": 58.7,
+            "pf": 1.8,
+            "net_r": 25.89,
+            "exp_r": 0.345
+          },
+          "score": 8.563
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 430,
+          "buys": 238,
+          "sells": 192,
+          "wr": 55.6,
+          "pf": 1.61,
+          "net_r": 114.19,
+          "exp_r": 0.266
+        },
+        "oos": {
+          "n": 439,
+          "buys": 168,
+          "sells": 271,
+          "wr": 59.2,
+          "pf": 1.89,
+          "net_r": 157.99,
+          "exp_r": 0.36
+        }
+      }
+    },
+    "CRYPTO|4h": {
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "Kripto Varlıklar · 4sa Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 50,
+            "buys": 46,
+            "sells": 4,
+            "wr": 54.0,
+            "pf": 1.93,
+            "net_r": 18.59,
+            "exp_r": 0.372
+          },
+          "oos": {
+            "n": 73,
+            "buys": 20,
+            "sells": 53,
+            "wr": 75.3,
+            "pf": 4.01,
+            "net_r": 56.54,
+            "exp_r": 0.775
+          },
+          "score": 14.711
+        },
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 150
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 70,
+            "buys": 58,
+            "sells": 12,
+            "wr": 50.0,
+            "pf": 1.46,
+            "net_r": 15.31,
+            "exp_r": 0.219
+          },
+          "oos": {
+            "n": 99,
+            "buys": 32,
+            "sells": 67,
+            "wr": 74.7,
+            "pf": 4.03,
+            "net_r": 76.48,
+            "exp_r": 0.773
+          },
+          "score": 14.709
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 55,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 53,
+            "buys": 50,
+            "sells": 3,
+            "wr": 50.9,
+            "pf": 1.42,
+            "net_r": 10.98,
+            "exp_r": 0.207
+          },
+          "oos": {
+            "n": 46,
+            "buys": 10,
+            "sells": 36,
+            "wr": 69.6,
+            "pf": 3.7,
+            "net_r": 30.36,
+            "exp_r": 0.66
+          },
+          "score": 13.61
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 135,
+          "buys": 109,
+          "sells": 26,
+          "wr": 60.0,
+          "pf": 2.1,
+          "net_r": 55.88,
+          "exp_r": 0.414
+        },
+        "oos": {
+          "n": 201,
+          "buys": 48,
+          "sells": 153,
+          "wr": 67.7,
+          "pf": 3.29,
+          "net_r": 119.52,
+          "exp_r": 0.595
+        }
+      }
+    }
+  },
+  "pair_slots": {
+    "ADA/USDT|15m": {
+      "symbol": "ADA/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "ADA/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 1,
+            "sells": 6,
+            "wr": 57.1,
+            "pf": 1.62,
+            "net_r": 2.06,
+            "exp_r": 0.294
+          },
+          "oos": {
+            "n": 5,
+            "buys": 0,
+            "sells": 5,
+            "wr": 80.0,
+            "pf": 5.06,
+            "net_r": 4.67,
+            "exp_r": 0.934
+          },
+          "score": 7.818
+        },
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 6,
+            "sells": 7,
+            "wr": 69.2,
+            "pf": 2.5,
+            "net_r": 6.51,
+            "exp_r": 0.501
+          },
+          "oos": {
+            "n": 16,
+            "buys": 4,
+            "sells": 12,
+            "wr": 68.8,
+            "pf": 2.07,
+            "net_r": 5.95,
+            "exp_r": 0.372
+          },
+          "score": 7.625
+        },
+        {
+          "family": "QQE",
+          "name_tr": "QQE",
+          "params": {
+            "rsi": 14,
+            "sf": 5,
+            "factor": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 46,
+            "buys": 25,
+            "sells": 21,
+            "wr": 50.0,
+            "pf": 1.23,
+            "net_r": 5.2,
+            "exp_r": 0.113
+          },
+          "oos": {
+            "n": 57,
+            "buys": 33,
+            "sells": 24,
+            "wr": 52.6,
+            "pf": 1.27,
+            "net_r": 7.32,
+            "exp_r": 0.128
+          },
+          "score": 5.824
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 48,
+          "buys": 24,
+          "sells": 24,
+          "wr": 56.2,
+          "pf": 1.63,
+          "net_r": 13.4,
+          "exp_r": 0.279
+        },
+        "oos": {
+          "n": 62,
+          "buys": 28,
+          "sells": 34,
+          "wr": 51.6,
+          "pf": 1.14,
+          "net_r": 4.4,
+          "exp_r": 0.071
+        }
+      }
+    },
+    "ADA/USDT|1h": {
+      "symbol": "ADA/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "ADA/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 6,
+            "buys": 4,
+            "sells": 2,
+            "wr": 83.3,
+            "pf": 6.0,
+            "net_r": 5.26,
+            "exp_r": 0.876
+          },
+          "oos": {
+            "n": 6,
+            "buys": 2,
+            "sells": 4,
+            "wr": 66.7,
+            "pf": 3.47,
+            "net_r": 3.87,
+            "exp_r": 0.645
+          },
+          "score": 9.313
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 8,
+            "sells": 5,
+            "wr": 46.2,
+            "pf": 1.47,
+            "net_r": 3.09,
+            "exp_r": 0.238
+          },
+          "oos": {
+            "n": 19,
+            "buys": 4,
+            "sells": 15,
+            "wr": 57.9,
+            "pf": 2.32,
+            "net_r": 9.62,
+            "exp_r": 0.506
+          },
+          "score": 6.923
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 10,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 37,
+            "buys": 17,
+            "sells": 20,
+            "wr": 54.1,
+            "pf": 1.67,
+            "net_r": 9.77,
+            "exp_r": 0.264
+          },
+          "oos": {
+            "n": 39,
+            "buys": 13,
+            "sells": 26,
+            "wr": 51.3,
+            "pf": 1.49,
+            "net_r": 9.16,
+            "exp_r": 0.235
+          },
+          "score": 6.785
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 47,
+          "buys": 23,
+          "sells": 24,
+          "wr": 53.2,
+          "pf": 1.59,
+          "net_r": 11.74,
+          "exp_r": 0.25
+        },
+        "oos": {
+          "n": 48,
+          "buys": 15,
+          "sells": 33,
+          "wr": 52.1,
+          "pf": 1.55,
+          "net_r": 12.47,
+          "exp_r": 0.26
+        }
+      }
+    },
+    "ADA/USDT|30m": {
+      "symbol": "ADA/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "ADA/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "LORENTZIAN_KNN",
+          "name_tr": "Lorentzian ML (K-NN)",
+          "params": {
+            "k": 8,
+            "vote": 5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.8,
+          "disc": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 66.7,
+            "pf": 1.77,
+            "net_r": 2.42,
+            "exp_r": 0.269
+          },
+          "oos": {
+            "n": 6,
+            "buys": 1,
+            "sells": 5,
+            "wr": 83.3,
+            "pf": 6.49,
+            "net_r": 5.83,
+            "exp_r": 0.972
+          },
+          "score": 9.307
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "reclaim",
+            "scale": 0.75,
+            "lvl": 30.0,
+            "smooth": 3,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 15,
+            "buys": 1,
+            "sells": 14,
+            "wr": 60.0,
+            "pf": 1.9,
+            "net_r": 5.91,
+            "exp_r": 0.394
+          },
+          "oos": {
+            "n": 29,
+            "buys": 2,
+            "sells": 27,
+            "wr": 58.6,
+            "pf": 1.81,
+            "net_r": 9.62,
+            "exp_r": 0.332
+          },
+          "score": 7.589
+        },
+        {
+          "family": "UTBOT",
+          "name_tr": "UT Bot Alerts",
+          "params": {
+            "key": 1.0,
+            "atr": 10,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 66,
+            "buys": 19,
+            "sells": 47,
+            "wr": 53.0,
+            "pf": 1.29,
+            "net_r": 8.76,
+            "exp_r": 0.133
+          },
+          "oos": {
+            "n": 69,
+            "buys": 8,
+            "sells": 61,
+            "wr": 50.7,
+            "pf": 1.28,
+            "net_r": 9.02,
+            "exp_r": 0.131
+          },
+          "score": 6.308
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 68,
+          "buys": 19,
+          "sells": 49,
+          "wr": 52.9,
+          "pf": 1.34,
+          "net_r": 10.41,
+          "exp_r": 0.153
+        },
+        "oos": {
+          "n": 76,
+          "buys": 10,
+          "sells": 66,
+          "wr": 52.6,
+          "pf": 1.47,
+          "net_r": 16.29,
+          "exp_r": 0.214
+        }
+      }
+    },
+    "ADA/USDT|4h": {
+      "symbol": "ADA/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "ADA/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 21,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 6,
+            "sells": 1,
+            "wr": 57.1,
+            "pf": 1.29,
+            "net_r": 0.88,
+            "exp_r": 0.125
+          },
+          "oos": {
+            "n": 13,
+            "buys": 3,
+            "sells": 10,
+            "wr": 76.9,
+            "pf": 5.11,
+            "net_r": 9.43,
+            "exp_r": 0.725
+          },
+          "score": 8.878
+        },
+        {
+          "family": "UTBOT",
+          "name_tr": "UT Bot Alerts",
+          "params": {
+            "key": 1.0,
+            "atr": 10,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 10,
+            "buys": 10,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.41,
+            "net_r": 2.09,
+            "exp_r": 0.209
+          },
+          "oos": {
+            "n": 16,
+            "buys": 4,
+            "sells": 12,
+            "wr": 62.5,
+            "pf": 3.26,
+            "net_r": 9.39,
+            "exp_r": 0.587
+          },
+          "score": 8.306
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.35,
+            "lvl": 23.6,
+            "smooth": 5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 5,
+            "buys": 5,
+            "sells": 0,
+            "wr": 80.0,
+            "pf": 5.04,
+            "net_r": 4.13,
+            "exp_r": 0.827
+          },
+          "oos": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 60.0,
+            "pf": 2.97,
+            "net_r": 2.16,
+            "exp_r": 0.431
+          },
+          "score": 7.93
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 14,
+          "buys": 13,
+          "sells": 1,
+          "wr": 50.0,
+          "pf": 1.26,
+          "net_r": 1.82,
+          "exp_r": 0.13
+        },
+        "oos": {
+          "n": 18,
+          "buys": 5,
+          "sells": 13,
+          "wr": 61.1,
+          "pf": 2.44,
+          "net_r": 8.57,
+          "exp_r": 0.476
+        }
+      }
+    },
+    "AVAX/USDT|15m": {
+      "symbol": "AVAX/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "AVAX/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "SQUEEZE",
+          "name_tr": "Sıkışma çıkışı",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 21,
+            "buys": 9,
+            "sells": 12,
+            "wr": 57.1,
+            "pf": 1.34,
+            "net_r": 3.49,
+            "exp_r": 0.166
+          },
+          "oos": {
+            "n": 20,
+            "buys": 5,
+            "sells": 15,
+            "wr": 85.0,
+            "pf": 5.81,
+            "net_r": 15.72,
+            "exp_r": 0.786
+          },
+          "score": 10.974
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 10,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 15,
+            "buys": 4,
+            "sells": 11,
+            "wr": 60.0,
+            "pf": 2.23,
+            "net_r": 6.95,
+            "exp_r": 0.463
+          },
+          "oos": {
+            "n": 11,
+            "buys": 3,
+            "sells": 8,
+            "wr": 72.7,
+            "pf": 2.85,
+            "net_r": 6.1,
+            "exp_r": 0.555
+          },
+          "score": 8.576
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 50,
+            "mult": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 20,
+            "buys": 10,
+            "sells": 10,
+            "wr": 65.0,
+            "pf": 2.66,
+            "net_r": 11.72,
+            "exp_r": 0.586
+          },
+          "oos": {
+            "n": 33,
+            "buys": 17,
+            "sells": 16,
+            "wr": 63.6,
+            "pf": 1.56,
+            "net_r": 7.35,
+            "exp_r": 0.223
+          },
+          "score": 7.978
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 41,
+          "buys": 20,
+          "sells": 21,
+          "wr": 56.1,
+          "pf": 1.61,
+          "net_r": 11.26,
+          "exp_r": 0.275
+        },
+        "oos": {
+          "n": 45,
+          "buys": 22,
+          "sells": 23,
+          "wr": 73.3,
+          "pf": 2.88,
+          "net_r": 24.47,
+          "exp_r": 0.544
+        }
+      }
+    },
+    "AVAX/USDT|1h": {
+      "symbol": "AVAX/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "AVAX/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 100,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 38,
+            "buys": 19,
+            "sells": 19,
+            "wr": 63.2,
+            "pf": 2.05,
+            "net_r": 15.71,
+            "exp_r": 0.413
+          },
+          "oos": {
+            "n": 41,
+            "buys": 31,
+            "sells": 10,
+            "wr": 56.1,
+            "pf": 1.61,
+            "net_r": 10.9,
+            "exp_r": 0.266
+          },
+          "score": 7.826
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 50,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 57,
+            "buys": 24,
+            "sells": 33,
+            "wr": 57.9,
+            "pf": 1.62,
+            "net_r": 14.89,
+            "exp_r": 0.261
+          },
+          "oos": {
+            "n": 70,
+            "buys": 35,
+            "sells": 35,
+            "wr": 52.9,
+            "pf": 1.25,
+            "net_r": 8.21,
+            "exp_r": 0.117
+          },
+          "score": 6.783
+        },
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 25,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 56,
+            "buys": 28,
+            "sells": 28,
+            "wr": 51.8,
+            "pf": 1.32,
+            "net_r": 8.64,
+            "exp_r": 0.154
+          },
+          "oos": {
+            "n": 61,
+            "buys": 31,
+            "sells": 30,
+            "wr": 50.8,
+            "pf": 1.29,
+            "net_r": 8.83,
+            "exp_r": 0.145
+          },
+          "score": 6.211
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 79,
+          "buys": 39,
+          "sells": 40,
+          "wr": 57.0,
+          "pf": 1.65,
+          "net_r": 22.13,
+          "exp_r": 0.28
+        },
+        "oos": {
+          "n": 88,
+          "buys": 49,
+          "sells": 39,
+          "wr": 51.1,
+          "pf": 1.3,
+          "net_r": 13.06,
+          "exp_r": 0.148
+        }
+      }
+    },
+    "AVAX/USDT|30m": {
+      "symbol": "AVAX/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "AVAX/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ELLIOT",
+          "name_tr": "ElliotV5 (Freqtrade)",
+          "params": {
+            "base": 20,
+            "offset": 0.975,
+            "ewo": 1.0
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 4.17,
+            "net_r": 4.14,
+            "exp_r": 0.828
+          },
+          "oos": {
+            "n": 6,
+            "buys": 5,
+            "sells": 1,
+            "wr": 66.7,
+            "pf": 2.7,
+            "net_r": 3.53,
+            "exp_r": 0.588
+          },
+          "score": 7.206
+        },
+        {
+          "family": "UTBOT",
+          "name_tr": "UT Bot Alerts",
+          "params": {
+            "key": 2.0,
+            "atr": 14,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 54,
+            "buys": 28,
+            "sells": 26,
+            "wr": 53.7,
+            "pf": 1.38,
+            "net_r": 9.03,
+            "exp_r": 0.167
+          },
+          "oos": {
+            "n": 58,
+            "buys": 34,
+            "sells": 24,
+            "wr": 55.2,
+            "pf": 1.49,
+            "net_r": 12.51,
+            "exp_r": 0.216
+          },
+          "score": 6.836
+        },
+        {
+          "family": "SSL",
+          "name_tr": "SSL Channel",
+          "params": {
+            "len": 20,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 56,
+            "buys": 33,
+            "sells": 23,
+            "wr": 57.1,
+            "pf": 1.46,
+            "net_r": 11.17,
+            "exp_r": 0.199
+          },
+          "oos": {
+            "n": 59,
+            "buys": 35,
+            "sells": 24,
+            "wr": 54.2,
+            "pf": 1.37,
+            "net_r": 9.83,
+            "exp_r": 0.167
+          },
+          "score": 6.684
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 68,
+          "buys": 31,
+          "sells": 37,
+          "wr": 50.0,
+          "pf": 1.34,
+          "net_r": 10.91,
+          "exp_r": 0.16
+        },
+        "oos": {
+          "n": 76,
+          "buys": 46,
+          "sells": 30,
+          "wr": 47.4,
+          "pf": 1.16,
+          "net_r": 6.63,
+          "exp_r": 0.087
+        }
+      }
+    },
+    "AVAX/USDT|4h": {
+      "symbol": "AVAX/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "AVAX/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 150
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 5,
+            "sells": 0,
+            "wr": 60.0,
+            "pf": 2.84,
+            "net_r": 2.0,
+            "exp_r": 0.399
+          },
+          "oos": {
+            "n": 12,
+            "buys": 5,
+            "sells": 7,
+            "wr": 91.7,
+            "pf": 13.57,
+            "net_r": 12.9,
+            "exp_r": 1.075
+          },
+          "score": 10.22
+        },
+        {
+          "family": "CONNORS",
+          "name_tr": "Connors RSI2",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 10,
+            "buys": 8,
+            "sells": 2,
+            "wr": 60.0,
+            "pf": 2.68,
+            "net_r": 5.77,
+            "exp_r": 0.577
+          },
+          "oos": {
+            "n": 17,
+            "buys": 6,
+            "sells": 11,
+            "wr": 70.6,
+            "pf": 3.2,
+            "net_r": 9.08,
+            "exp_r": 0.534
+          },
+          "score": 9.97
+        },
+        {
+          "family": "BB_RANGE",
+          "name_tr": "Bollinger yatay",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 7,
+            "buys": 4,
+            "sells": 3,
+            "wr": 85.7,
+            "pf": 6.06,
+            "net_r": 5.28,
+            "exp_r": 0.755
+          },
+          "oos": {
+            "n": 4,
+            "buys": 2,
+            "sells": 2,
+            "wr": 75.0,
+            "pf": 5.03,
+            "net_r": 4.13,
+            "exp_r": 1.032
+          },
+          "score": 9.144
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 12,
+          "buys": 8,
+          "sells": 4,
+          "wr": 75.0,
+          "pf": 5.18,
+          "net_r": 10.09,
+          "exp_r": 0.841
+        },
+        "oos": {
+          "n": 20,
+          "buys": 7,
+          "sells": 13,
+          "wr": 75.0,
+          "pf": 4.07,
+          "net_r": 12.66,
+          "exp_r": 0.633
+        }
+      }
+    },
+    "BNB/USDT|15m": {
+      "symbol": "BNB/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "BNB/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.0,
+            "adx": 25
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 6,
+            "sells": 7,
+            "wr": 61.5,
+            "pf": 1.12,
+            "net_r": 0.67,
+            "exp_r": 0.051
+          },
+          "oos": {
+            "n": 13,
+            "buys": 2,
+            "sells": 11,
+            "wr": 69.2,
+            "pf": 3.01,
+            "net_r": 8.2,
+            "exp_r": 0.63
+          },
+          "score": 7.429
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.0,
+            "lvl": 30.0,
+            "smooth": 5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 13,
+            "buys": 4,
+            "sells": 9,
+            "wr": 46.2,
+            "pf": 1.4,
+            "net_r": 2.46,
+            "exp_r": 0.189
+          },
+          "oos": {
+            "n": 16,
+            "buys": 3,
+            "sells": 13,
+            "wr": 62.5,
+            "pf": 1.87,
+            "net_r": 5.7,
+            "exp_r": 0.356
+          },
+          "score": 6.178
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.0,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 16,
+            "buys": 10,
+            "sells": 6,
+            "wr": 62.5,
+            "pf": 1.92,
+            "net_r": 4.7,
+            "exp_r": 0.293
+          },
+          "oos": {
+            "n": 20,
+            "buys": 3,
+            "sells": 17,
+            "wr": 60.0,
+            "pf": 1.53,
+            "net_r": 4.71,
+            "exp_r": 0.235
+          },
+          "score": 6.088
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 27,
+          "buys": 13,
+          "sells": 14,
+          "wr": 55.6,
+          "pf": 1.43,
+          "net_r": 5.01,
+          "exp_r": 0.186
+        },
+        "oos": {
+          "n": 32,
+          "buys": 5,
+          "sells": 27,
+          "wr": 59.4,
+          "pf": 1.66,
+          "net_r": 9.14,
+          "exp_r": 0.286
+        }
+      }
+    },
+    "BNB/USDT|1h": {
+      "symbol": "BNB/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "BNB/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DMI",
+          "name_tr": "ADX/DMI kesişim",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 9,
+            "buys": 8,
+            "sells": 1,
+            "wr": 66.7,
+            "pf": 2.12,
+            "net_r": 3.77,
+            "exp_r": 0.419
+          },
+          "oos": {
+            "n": 6,
+            "buys": 3,
+            "sells": 3,
+            "wr": 83.3,
+            "pf": 26.65,
+            "net_r": 5.57,
+            "exp_r": 0.928
+          },
+          "score": 9.005
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 1.89,
+            "net_r": 1.97,
+            "exp_r": 0.395
+          },
+          "oos": {
+            "n": 9,
+            "buys": 2,
+            "sells": 7,
+            "wr": 77.8,
+            "pf": 3.74,
+            "net_r": 6.33,
+            "exp_r": 0.704
+          },
+          "score": 8.124
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 25,
+            "buys": 21,
+            "sells": 4,
+            "wr": 48.0,
+            "pf": 1.45,
+            "net_r": 5.54,
+            "exp_r": 0.222
+          },
+          "oos": {
+            "n": 27,
+            "buys": 6,
+            "sells": 21,
+            "wr": 59.3,
+            "pf": 2.21,
+            "net_r": 11.99,
+            "exp_r": 0.444
+          },
+          "score": 7.567
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 29,
+          "buys": 24,
+          "sells": 5,
+          "wr": 48.3,
+          "pf": 1.43,
+          "net_r": 6.27,
+          "exp_r": 0.216
+        },
+        "oos": {
+          "n": 32,
+          "buys": 8,
+          "sells": 24,
+          "wr": 68.8,
+          "pf": 3.63,
+          "net_r": 21.44,
+          "exp_r": 0.67
+        }
+      }
+    },
+    "BNB/USDT|30m": {
+      "symbol": "BNB/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "BNB/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 24,
+            "buys": 10,
+            "sells": 14,
+            "wr": 50.0,
+            "pf": 1.12,
+            "net_r": 1.51,
+            "exp_r": 0.063
+          },
+          "oos": {
+            "n": 28,
+            "buys": 5,
+            "sells": 23,
+            "wr": 67.9,
+            "pf": 2.36,
+            "net_r": 12.8,
+            "exp_r": 0.457
+          },
+          "score": 7.401
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 100,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 24,
+            "buys": 15,
+            "sells": 9,
+            "wr": 62.5,
+            "pf": 1.5,
+            "net_r": 5.13,
+            "exp_r": 0.214
+          },
+          "oos": {
+            "n": 43,
+            "buys": 31,
+            "sells": 12,
+            "wr": 60.5,
+            "pf": 1.66,
+            "net_r": 12.24,
+            "exp_r": 0.285
+          },
+          "score": 6.734
+        },
+        {
+          "family": "DONCHIAN",
+          "name_tr": "Donchian 20 kırılım",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 33,
+            "buys": 16,
+            "sells": 17,
+            "wr": 51.5,
+            "pf": 1.11,
+            "net_r": 1.93,
+            "exp_r": 0.058
+          },
+          "oos": {
+            "n": 42,
+            "buys": 5,
+            "sells": 37,
+            "wr": 52.4,
+            "pf": 1.32,
+            "net_r": 6.92,
+            "exp_r": 0.165
+          },
+          "score": 5.353
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 51,
+          "buys": 27,
+          "sells": 24,
+          "wr": 51.0,
+          "pf": 1.04,
+          "net_r": 1.18,
+          "exp_r": 0.023
+        },
+        "oos": {
+          "n": 67,
+          "buys": 18,
+          "sells": 49,
+          "wr": 56.7,
+          "pf": 1.53,
+          "net_r": 16.54,
+          "exp_r": 0.247
+        }
+      }
+    },
+    "BNB/USDT|4h": {
+      "symbol": "BNB/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "BNB/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.75,
+          "disc": {
+            "n": 10,
+            "buys": 9,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 2.01,
+            "net_r": 3.73,
+            "exp_r": 0.373
+          },
+          "oos": {
+            "n": 18,
+            "buys": 5,
+            "sells": 13,
+            "wr": 72.2,
+            "pf": 3.86,
+            "net_r": 12.18,
+            "exp_r": 0.677
+          },
+          "score": 10.506
+        },
+        {
+          "family": "WILLR",
+          "name_tr": "Williams %R geri çekilme",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 10,
+            "buys": 9,
+            "sells": 1,
+            "wr": 50.0,
+            "pf": 1.76,
+            "net_r": 3.66,
+            "exp_r": 0.366
+          },
+          "oos": {
+            "n": 16,
+            "buys": 4,
+            "sells": 12,
+            "wr": 81.2,
+            "pf": 4.32,
+            "net_r": 10.59,
+            "exp_r": 0.662
+          },
+          "score": 10.23
+        },
+        {
+          "family": "QQE",
+          "name_tr": "QQE",
+          "params": {
+            "rsi": 6,
+            "sf": 5,
+            "factor": 3.0,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 12,
+            "sells": 1,
+            "wr": 53.8,
+            "pf": 1.46,
+            "net_r": 2.91,
+            "exp_r": 0.224
+          },
+          "oos": {
+            "n": 16,
+            "buys": 3,
+            "sells": 13,
+            "wr": 62.5,
+            "pf": 3.8,
+            "net_r": 8.06,
+            "exp_r": 0.504
+          },
+          "score": 9.741
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 14,
+          "buys": 12,
+          "sells": 2,
+          "wr": 64.3,
+          "pf": 2.66,
+          "net_r": 7.89,
+          "exp_r": 0.564
+        },
+        "oos": {
+          "n": 24,
+          "buys": 6,
+          "sells": 18,
+          "wr": 75.0,
+          "pf": 3.63,
+          "net_r": 14.08,
+          "exp_r": 0.587
+        }
+      }
+    },
+    "BTC/USDT|15m": {
+      "symbol": "BTC/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "BTC/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 21,
+            "buys": 6,
+            "sells": 15,
+            "wr": 61.9,
+            "pf": 1.63,
+            "net_r": 4.96,
+            "exp_r": 0.236
+          },
+          "oos": {
+            "n": 30,
+            "buys": 8,
+            "sells": 22,
+            "wr": 56.7,
+            "pf": 1.96,
+            "net_r": 11.07,
+            "exp_r": 0.369
+          },
+          "score": 7.223
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 20,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 31,
+            "buys": 13,
+            "sells": 18,
+            "wr": 58.1,
+            "pf": 1.58,
+            "net_r": 7.39,
+            "exp_r": 0.238
+          },
+          "oos": {
+            "n": 36,
+            "buys": 14,
+            "sells": 22,
+            "wr": 58.3,
+            "pf": 1.6,
+            "net_r": 9.77,
+            "exp_r": 0.272
+          },
+          "score": 6.717
+        },
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.25
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 8,
+            "buys": 2,
+            "sells": 6,
+            "wr": 62.5,
+            "pf": 2.92,
+            "net_r": 6.42,
+            "exp_r": 0.802
+          },
+          "oos": {
+            "n": 10,
+            "buys": 5,
+            "sells": 5,
+            "wr": 60.0,
+            "pf": 1.85,
+            "net_r": 3.76,
+            "exp_r": 0.376
+          },
+          "score": 6.707
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 41,
+          "buys": 15,
+          "sells": 26,
+          "wr": 63.4,
+          "pf": 1.93,
+          "net_r": 13.41,
+          "exp_r": 0.327
+        },
+        "oos": {
+          "n": 48,
+          "buys": 16,
+          "sells": 32,
+          "wr": 54.2,
+          "pf": 1.55,
+          "net_r": 12.21,
+          "exp_r": 0.254
+        }
+      }
+    },
+    "BTC/USDT|1h": {
+      "symbol": "BTC/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "BTC/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 50,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 35,
+            "buys": 16,
+            "sells": 19,
+            "wr": 57.1,
+            "pf": 1.15,
+            "net_r": 2.4,
+            "exp_r": 0.069
+          },
+          "oos": {
+            "n": 32,
+            "buys": 17,
+            "sells": 15,
+            "wr": 68.8,
+            "pf": 2.71,
+            "net_r": 14.84,
+            "exp_r": 0.464
+          },
+          "score": 8.802
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "reclaim",
+            "scale": 1.0,
+            "lvl": 23.6,
+            "smooth": 3,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 1.9,
+            "net_r": 2.07,
+            "exp_r": 0.414
+          },
+          "oos": {
+            "n": 8,
+            "buys": 2,
+            "sells": 6,
+            "wr": 75.0,
+            "pf": 3.38,
+            "net_r": 5.19,
+            "exp_r": 0.649
+          },
+          "score": 7.946
+        },
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 8,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 12,
+            "sells": 5,
+            "wr": 64.7,
+            "pf": 2.22,
+            "net_r": 7.35,
+            "exp_r": 0.432
+          },
+          "oos": {
+            "n": 20,
+            "buys": 4,
+            "sells": 16,
+            "wr": 60.0,
+            "pf": 1.84,
+            "net_r": 6.63,
+            "exp_r": 0.332
+          },
+          "score": 7.246
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 41,
+          "buys": 19,
+          "sells": 22,
+          "wr": 53.7,
+          "pf": 1.2,
+          "net_r": 3.96,
+          "exp_r": 0.097
+        },
+        "oos": {
+          "n": 40,
+          "buys": 20,
+          "sells": 20,
+          "wr": 67.5,
+          "pf": 2.32,
+          "net_r": 16.4,
+          "exp_r": 0.41
+        }
+      }
+    },
+    "BTC/USDT|30m": {
+      "symbol": "BTC/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "BTC/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 8,
+            "buys": 3,
+            "sells": 5,
+            "wr": 62.5,
+            "pf": 1.55,
+            "net_r": 1.9,
+            "exp_r": 0.237
+          },
+          "oos": {
+            "n": 9,
+            "buys": 3,
+            "sells": 6,
+            "wr": 66.7,
+            "pf": 2.28,
+            "net_r": 4.31,
+            "exp_r": 0.479
+          },
+          "score": 6.206
+        },
+        {
+          "family": "TSMOM",
+          "name_tr": "Zaman serisi momentumu",
+          "params": {
+            "len": 200,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 25,
+            "buys": 12,
+            "sells": 13,
+            "wr": 56.0,
+            "pf": 1.48,
+            "net_r": 5.68,
+            "exp_r": 0.227
+          },
+          "oos": {
+            "n": 28,
+            "buys": 14,
+            "sells": 14,
+            "wr": 53.6,
+            "pf": 1.44,
+            "net_r": 5.83,
+            "exp_r": 0.208
+          },
+          "score": 5.808
+        },
+        {
+          "family": "HEIKIN",
+          "name_tr": "Heikin-Ashi trend",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 515,
+            "buys": 185,
+            "sells": 330,
+            "wr": 45.0,
+            "pf": 0.88,
+            "net_r": -35.14,
+            "exp_r": -0.068
+          },
+          "oos": {
+            "n": 582,
+            "buys": 128,
+            "sells": 454,
+            "wr": 49.1,
+            "pf": 1.22,
+            "net_r": 59.9,
+            "exp_r": 0.103
+          },
+          "score": 7.589
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 62,
+          "buys": 28,
+          "sells": 34,
+          "wr": 41.9,
+          "pf": 0.75,
+          "net_r": -9.33,
+          "exp_r": -0.15
+        },
+        "oos": {
+          "n": 74,
+          "buys": 18,
+          "sells": 56,
+          "wr": 59.5,
+          "pf": 1.87,
+          "net_r": 24.94,
+          "exp_r": 0.337
+        }
+      }
+    },
+    "BTC/USDT|4h": {
+      "symbol": "BTC/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "BTC/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.75,
+          "disc": {
+            "n": 11,
+            "buys": 11,
+            "sells": 0,
+            "wr": 45.5,
+            "pf": 1.4,
+            "net_r": 1.88,
+            "exp_r": 0.171
+          },
+          "oos": {
+            "n": 19,
+            "buys": 7,
+            "sells": 12,
+            "wr": 73.7,
+            "pf": 4.27,
+            "net_r": 13.84,
+            "exp_r": 0.728
+          },
+          "score": 10.165
+        },
+        {
+          "family": "RSI2_P",
+          "name_tr": "RSI2 (ayarlı)",
+          "params": {
+            "lvl": 10
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 12,
+            "buys": 12,
+            "sells": 0,
+            "wr": 58.3,
+            "pf": 1.82,
+            "net_r": 3.73,
+            "exp_r": 0.311
+          },
+          "oos": {
+            "n": 18,
+            "buys": 5,
+            "sells": 13,
+            "wr": 72.2,
+            "pf": 3.08,
+            "net_r": 10.87,
+            "exp_r": 0.604
+          },
+          "score": 8.846
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 55,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 6,
+            "buys": 6,
+            "sells": 0,
+            "wr": 66.7,
+            "pf": 2.6,
+            "net_r": 3.46,
+            "exp_r": 0.577
+          },
+          "oos": {
+            "n": 3,
+            "buys": 1,
+            "sells": 2,
+            "wr": 100.0,
+            "pf": 9.99,
+            "net_r": 2.54,
+            "exp_r": 0.848
+          },
+          "score": 8.555
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 14,
+          "buys": 14,
+          "sells": 0,
+          "wr": 50.0,
+          "pf": 1.42,
+          "net_r": 2.45,
+          "exp_r": 0.175
+        },
+        "oos": {
+          "n": 21,
+          "buys": 8,
+          "sells": 13,
+          "wr": 71.4,
+          "pf": 3.59,
+          "net_r": 13.73,
+          "exp_r": 0.654
+        }
+      }
+    },
+    "DOGE/USDT|15m": {
+      "symbol": "DOGE/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "DOGE/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "LORENTZIAN_KNN",
+          "name_tr": "Lorentzian ML (K-NN)",
+          "params": {
+            "k": 8,
+            "vote": 5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.8,
+          "disc": {
+            "n": 10,
+            "buys": 6,
+            "sells": 4,
+            "wr": 60.0,
+            "pf": 1.51,
+            "net_r": 2.25,
+            "exp_r": 0.225
+          },
+          "oos": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 87.5,
+            "pf": 7.51,
+            "net_r": 7.09,
+            "exp_r": 0.887
+          },
+          "score": 9.553
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 19,
+            "buys": 10,
+            "sells": 9,
+            "wr": 63.2,
+            "pf": 2.07,
+            "net_r": 6.97,
+            "exp_r": 0.367
+          },
+          "oos": {
+            "n": 18,
+            "buys": 8,
+            "sells": 10,
+            "wr": 61.1,
+            "pf": 1.68,
+            "net_r": 4.55,
+            "exp_r": 0.253
+          },
+          "score": 6.679
+        },
+        {
+          "family": "DMI",
+          "name_tr": "ADX/DMI kesişim",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 8,
+            "sells": 9,
+            "wr": 58.8,
+            "pf": 1.71,
+            "net_r": 5.06,
+            "exp_r": 0.298
+          },
+          "oos": {
+            "n": 10,
+            "buys": 7,
+            "sells": 3,
+            "wr": 70.0,
+            "pf": 2.15,
+            "net_r": 3.72,
+            "exp_r": 0.372
+          },
+          "score": 6.578
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 31,
+          "buys": 15,
+          "sells": 16,
+          "wr": 61.3,
+          "pf": 1.98,
+          "net_r": 11.24,
+          "exp_r": 0.362
+        },
+        "oos": {
+          "n": 27,
+          "buys": 13,
+          "sells": 14,
+          "wr": 63.0,
+          "pf": 1.82,
+          "net_r": 8.21,
+          "exp_r": 0.304
+        }
+      }
+    },
+    "DOGE/USDT|1h": {
+      "symbol": "DOGE/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "DOGE/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 50.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 16,
+            "buys": 6,
+            "sells": 10,
+            "wr": 43.8,
+            "pf": 1.11,
+            "net_r": 1.09,
+            "exp_r": 0.068
+          },
+          "oos": {
+            "n": 15,
+            "buys": 4,
+            "sells": 11,
+            "wr": 73.3,
+            "pf": 3.37,
+            "net_r": 10.09,
+            "exp_r": 0.673
+          },
+          "score": 9.23
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 16,
+            "buys": 10,
+            "sells": 6,
+            "wr": 43.8,
+            "pf": 1.43,
+            "net_r": 3.5,
+            "exp_r": 0.219
+          },
+          "oos": {
+            "n": 22,
+            "buys": 6,
+            "sells": 16,
+            "wr": 63.6,
+            "pf": 2.44,
+            "net_r": 12.15,
+            "exp_r": 0.552
+          },
+          "score": 7.459
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 25,
+            "buys": 12,
+            "sells": 13,
+            "wr": 64.0,
+            "pf": 1.96,
+            "net_r": 9.36,
+            "exp_r": 0.374
+          },
+          "oos": {
+            "n": 21,
+            "buys": 13,
+            "sells": 8,
+            "wr": 57.1,
+            "pf": 1.58,
+            "net_r": 5.49,
+            "exp_r": 0.261
+          },
+          "score": 6.668
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 45,
+          "buys": 18,
+          "sells": 27,
+          "wr": 57.8,
+          "pf": 1.91,
+          "net_r": 17.75,
+          "exp_r": 0.394
+        },
+        "oos": {
+          "n": 42,
+          "buys": 14,
+          "sells": 28,
+          "wr": 59.5,
+          "pf": 2.02,
+          "net_r": 18.39,
+          "exp_r": 0.438
+        }
+      }
+    },
+    "DOGE/USDT|30m": {
+      "symbol": "DOGE/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "DOGE/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 14,
+            "mult": 1.2,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 4,
+            "buys": 0,
+            "sells": 4,
+            "wr": 75.0,
+            "pf": 3.16,
+            "net_r": 2.5,
+            "exp_r": 0.626
+          },
+          "oos": {
+            "n": 11,
+            "buys": 3,
+            "sells": 8,
+            "wr": 54.5,
+            "pf": 1.74,
+            "net_r": 3.97,
+            "exp_r": 0.361
+          },
+          "score": 6.911
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 18,
+            "buys": 7,
+            "sells": 11,
+            "wr": 50.0,
+            "pf": 1.48,
+            "net_r": 4.34,
+            "exp_r": 0.241
+          },
+          "oos": {
+            "n": 15,
+            "buys": 2,
+            "sells": 13,
+            "wr": 66.7,
+            "pf": 2.25,
+            "net_r": 6.68,
+            "exp_r": 0.445
+          },
+          "score": 6.848
+        },
+        {
+          "family": "QQE",
+          "name_tr": "QQE",
+          "params": {
+            "rsi": 14,
+            "sf": 5,
+            "factor": 4.238,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 71,
+            "buys": 39,
+            "sells": 32,
+            "wr": 45.1,
+            "pf": 1.21,
+            "net_r": 7.74,
+            "exp_r": 0.109
+          },
+          "oos": {
+            "n": 70,
+            "buys": 41,
+            "sells": 29,
+            "wr": 57.1,
+            "pf": 1.42,
+            "net_r": 13.02,
+            "exp_r": 0.186
+          },
+          "score": 6.621
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 73,
+          "buys": 36,
+          "sells": 37,
+          "wr": 45.2,
+          "pf": 1.08,
+          "net_r": 3.25,
+          "exp_r": 0.045
+        },
+        "oos": {
+          "n": 69,
+          "buys": 38,
+          "sells": 31,
+          "wr": 56.5,
+          "pf": 1.37,
+          "net_r": 11.67,
+          "exp_r": 0.169
+        }
+      }
+    },
+    "DOGE/USDT|4h": {
+      "symbol": "DOGE/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "DOGE/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "RSI2_P",
+          "name_tr": "RSI2 (ayarlı)",
+          "params": {
+            "lvl": 10
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 11,
+            "buys": 5,
+            "sells": 6,
+            "wr": 45.5,
+            "pf": 1.12,
+            "net_r": 0.58,
+            "exp_r": 0.053
+          },
+          "oos": {
+            "n": 20,
+            "buys": 4,
+            "sells": 16,
+            "wr": 75.0,
+            "pf": 3.72,
+            "net_r": 14.08,
+            "exp_r": 0.704
+          },
+          "score": 9.288
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 7,
+            "buys": 4,
+            "sells": 3,
+            "wr": 57.1,
+            "pf": 1.84,
+            "net_r": 2.12,
+            "exp_r": 0.303
+          },
+          "oos": {
+            "n": 11,
+            "buys": 2,
+            "sells": 9,
+            "wr": 72.7,
+            "pf": 3.82,
+            "net_r": 8.78,
+            "exp_r": 0.798
+          },
+          "score": 8.916
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 2,
+            "sells": 3,
+            "wr": 60.0,
+            "pf": 3.71,
+            "net_r": 3.65,
+            "exp_r": 0.73
+          },
+          "oos": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 80.0,
+            "pf": 4.23,
+            "net_r": 3.33,
+            "exp_r": 0.667
+          },
+          "score": 8.824
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 16,
+          "buys": 8,
+          "sells": 8,
+          "wr": 50.0,
+          "pf": 1.5,
+          "net_r": 3.49,
+          "exp_r": 0.218
+        },
+        "oos": {
+          "n": 23,
+          "buys": 5,
+          "sells": 18,
+          "wr": 73.9,
+          "pf": 3.5,
+          "net_r": 15.54,
+          "exp_r": 0.676
+        }
+      }
+    },
+    "ETH/USDT|15m": {
+      "symbol": "ETH/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "ETH/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "TSMOM",
+          "name_tr": "Zaman serisi momentumu",
+          "params": {
+            "len": 100,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 11,
+            "buys": 4,
+            "sells": 7,
+            "wr": 63.6,
+            "pf": 2.15,
+            "net_r": 5.15,
+            "exp_r": 0.468
+          },
+          "oos": {
+            "n": 17,
+            "buys": 6,
+            "sells": 11,
+            "wr": 58.8,
+            "pf": 1.96,
+            "net_r": 7.29,
+            "exp_r": 0.429
+          },
+          "score": 6.856
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.35,
+            "lvl": 23.6,
+            "smooth": 5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 24,
+            "buys": 11,
+            "sells": 13,
+            "wr": 58.3,
+            "pf": 1.82,
+            "net_r": 6.89,
+            "exp_r": 0.287
+          },
+          "oos": {
+            "n": 16,
+            "buys": 5,
+            "sells": 11,
+            "wr": 50.0,
+            "pf": 1.47,
+            "net_r": 4.14,
+            "exp_r": 0.259
+          },
+          "score": 6.457
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Exit",
+          "params": {
+            "len": 22,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 21,
+            "buys": 6,
+            "sells": 15,
+            "wr": 61.9,
+            "pf": 1.66,
+            "net_r": 5.27,
+            "exp_r": 0.251
+          },
+          "oos": {
+            "n": 29,
+            "buys": 10,
+            "sells": 19,
+            "wr": 48.3,
+            "pf": 1.43,
+            "net_r": 6.91,
+            "exp_r": 0.238
+          },
+          "score": 5.984
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 35,
+          "buys": 15,
+          "sells": 20,
+          "wr": 68.6,
+          "pf": 2.49,
+          "net_r": 15.3,
+          "exp_r": 0.437
+        },
+        "oos": {
+          "n": 37,
+          "buys": 14,
+          "sells": 23,
+          "wr": 48.6,
+          "pf": 1.43,
+          "net_r": 8.63,
+          "exp_r": 0.233
+        }
+      }
+    },
+    "ETH/USDT|1h": {
+      "symbol": "ETH/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "ETH/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.0
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 5,
+            "sells": 0,
+            "wr": 80.0,
+            "pf": 3.18,
+            "net_r": 2.43,
+            "exp_r": 0.486
+          },
+          "oos": {
+            "n": 9,
+            "buys": 2,
+            "sells": 7,
+            "wr": 55.6,
+            "pf": 2.13,
+            "net_r": 4.89,
+            "exp_r": 0.544
+          },
+          "score": 6.906
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 35,
+            "buys": 18,
+            "sells": 17,
+            "wr": 60.0,
+            "pf": 1.65,
+            "net_r": 8.6,
+            "exp_r": 0.246
+          },
+          "oos": {
+            "n": 33,
+            "buys": 18,
+            "sells": 15,
+            "wr": 54.5,
+            "pf": 1.53,
+            "net_r": 7.64,
+            "exp_r": 0.232
+          },
+          "score": 6.681
+        },
+        {
+          "family": "RSI2_P",
+          "name_tr": "RSI2 (ayarlı)",
+          "params": {
+            "lvl": 5
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 34,
+            "buys": 25,
+            "sells": 9,
+            "wr": 58.8,
+            "pf": 1.68,
+            "net_r": 9.72,
+            "exp_r": 0.286
+          },
+          "oos": {
+            "n": 43,
+            "buys": 7,
+            "sells": 36,
+            "wr": 53.5,
+            "pf": 1.42,
+            "net_r": 8.79,
+            "exp_r": 0.204
+          },
+          "score": 6.64
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 62,
+          "buys": 40,
+          "sells": 22,
+          "wr": 61.3,
+          "pf": 1.76,
+          "net_r": 18.35,
+          "exp_r": 0.296
+        },
+        "oos": {
+          "n": 65,
+          "buys": 19,
+          "sells": 46,
+          "wr": 52.3,
+          "pf": 1.39,
+          "net_r": 12.68,
+          "exp_r": 0.195
+        }
+      }
+    },
+    "ETH/USDT|30m": {
+      "symbol": "ETH/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "ETH/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.35,
+            "lvl": 30.0,
+            "smooth": 5,
+            "flt": "ema50_200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 27,
+            "buys": 5,
+            "sells": 22,
+            "wr": 44.4,
+            "pf": 1.15,
+            "net_r": 2.29,
+            "exp_r": 0.085
+          },
+          "oos": {
+            "n": 25,
+            "buys": 3,
+            "sells": 22,
+            "wr": 72.0,
+            "pf": 3.07,
+            "net_r": 14.62,
+            "exp_r": 0.585
+          },
+          "score": 9.871
+        },
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 8,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 14,
+            "buys": 3,
+            "sells": 11,
+            "wr": 57.1,
+            "pf": 1.67,
+            "net_r": 4.3,
+            "exp_r": 0.307
+          },
+          "oos": {
+            "n": 12,
+            "buys": 1,
+            "sells": 11,
+            "wr": 75.0,
+            "pf": 3.45,
+            "net_r": 7.88,
+            "exp_r": 0.657
+          },
+          "score": 9.024
+        },
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.0
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 1,
+            "sells": 3,
+            "wr": 75.0,
+            "pf": 2.7,
+            "net_r": 1.87,
+            "exp_r": 0.467
+          },
+          "oos": {
+            "n": 8,
+            "buys": 0,
+            "sells": 8,
+            "wr": 75.0,
+            "pf": 4.45,
+            "net_r": 5.77,
+            "exp_r": 0.722
+          },
+          "score": 8.926
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 33,
+          "buys": 6,
+          "sells": 27,
+          "wr": 45.5,
+          "pf": 1.07,
+          "net_r": 1.32,
+          "exp_r": 0.04
+        },
+        "oos": {
+          "n": 34,
+          "buys": 3,
+          "sells": 31,
+          "wr": 67.6,
+          "pf": 2.48,
+          "net_r": 16.86,
+          "exp_r": 0.496
+        }
+      }
+    },
+    "ETH/USDT|4h": {
+      "symbol": "ETH/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "ETH/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 150
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 8,
+            "buys": 8,
+            "sells": 0,
+            "wr": 62.5,
+            "pf": 2.77,
+            "net_r": 5.61,
+            "exp_r": 0.701
+          },
+          "oos": {
+            "n": 13,
+            "buys": 2,
+            "sells": 11,
+            "wr": 76.9,
+            "pf": 4.15,
+            "net_r": 9.99,
+            "exp_r": 0.768
+          },
+          "score": 10.843
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 7,
+            "buys": 7,
+            "sells": 0,
+            "wr": 71.4,
+            "pf": 3.12,
+            "net_r": 4.49,
+            "exp_r": 0.641
+          },
+          "oos": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 80.0,
+            "pf": 4.45,
+            "net_r": 3.62,
+            "exp_r": 0.724
+          },
+          "score": 10.105
+        },
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 14,
+            "buys": 14,
+            "sells": 0,
+            "wr": 71.4,
+            "pf": 4.09,
+            "net_r": 9.81,
+            "exp_r": 0.701
+          },
+          "oos": {
+            "n": 24,
+            "buys": 4,
+            "sells": 20,
+            "wr": 58.3,
+            "pf": 2.13,
+            "net_r": 7.89,
+            "exp_r": 0.329
+          },
+          "score": 9.371
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 20,
+          "buys": 20,
+          "sells": 0,
+          "wr": 60.0,
+          "pf": 1.86,
+          "net_r": 7.17,
+          "exp_r": 0.358
+        },
+        "oos": {
+          "n": 26,
+          "buys": 4,
+          "sells": 22,
+          "wr": 57.7,
+          "pf": 2.6,
+          "net_r": 11.72,
+          "exp_r": 0.451
+        }
+      }
+    },
+    "EURUSD|15m": {
+      "symbol": "EURUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "15m",
+      "council_title_tr": "EURUSD · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 47.1,
+            "pf": 0.98,
+            "net_r": -0.27,
+            "exp_r": -0.016
+          },
+          "oos": {
+            "n": 42,
+            "buys": 17,
+            "sells": 25,
+            "wr": 47.6,
+            "pf": 1.2,
+            "net_r": 4.37,
+            "exp_r": 0.104
+          },
+          "score": 4.553
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 5,
+          "buys": 2,
+          "sells": 3,
+          "wr": 60.0,
+          "pf": 2.22,
+          "net_r": 2.07,
+          "exp_r": 0.414
+        },
+        "oos": {
+          "n": 7,
+          "buys": 5,
+          "sells": 2,
+          "wr": 0.0,
+          "pf": 0.0,
+          "net_r": -7.8,
+          "exp_r": -1.114
+        }
+      }
+    },
+    "EURUSD|1h": {
+      "symbol": "EURUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "1h",
+      "council_title_tr": "EURUSD · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 20,
+            "lvl": 200
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 4,
+            "buys": 4,
+            "sells": 0,
+            "wr": 75.0,
+            "pf": 2.2,
+            "net_r": 1.39,
+            "exp_r": 0.348
+          },
+          "oos": {
+            "n": 10,
+            "buys": 0,
+            "sells": 10,
+            "wr": 80.0,
+            "pf": 4.3,
+            "net_r": 7.54,
+            "exp_r": 0.754
+          },
+          "score": 8.882
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 9,
+            "buys": 3,
+            "sells": 6,
+            "wr": 77.8,
+            "pf": 3.57,
+            "net_r": 5.96,
+            "exp_r": 0.662
+          },
+          "oos": {
+            "n": 53,
+            "buys": 37,
+            "sells": 16,
+            "wr": 52.8,
+            "pf": 1.36,
+            "net_r": 10.13,
+            "exp_r": 0.191
+          },
+          "score": 8.684
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "reclaim",
+            "scale": 1.35,
+            "lvl": 23.6,
+            "smooth": 5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 8,
+            "buys": 3,
+            "sells": 5,
+            "wr": 87.5,
+            "pf": 5.05,
+            "net_r": 4.73,
+            "exp_r": 0.591
+          },
+          "oos": {
+            "n": 31,
+            "buys": 25,
+            "sells": 6,
+            "wr": 54.8,
+            "pf": 1.29,
+            "net_r": 4.76,
+            "exp_r": 0.153
+          },
+          "score": 8.183
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 12,
+          "buys": 5,
+          "sells": 7,
+          "wr": 83.3,
+          "pf": 5.09,
+          "net_r": 9.48,
+          "exp_r": 0.79
+        },
+        "oos": {
+          "n": 63,
+          "buys": 45,
+          "sells": 18,
+          "wr": 52.4,
+          "pf": 1.22,
+          "net_r": 7.62,
+          "exp_r": 0.121
+        }
+      }
+    },
+    "EURUSD|30m": {
+      "symbol": "EURUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "30m",
+      "council_title_tr": "EURUSD · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "WAVETREND",
+          "name_tr": "WaveTrend",
+          "params": {
+            "n1": 9,
+            "n2": 21,
+            "lvl": 45,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 87.5,
+            "pf": 6.62,
+            "net_r": 6.52,
+            "exp_r": 0.815
+          },
+          "oos": {
+            "n": 4,
+            "buys": 3,
+            "sells": 1,
+            "wr": 75.0,
+            "pf": 4.25,
+            "net_r": 3.67,
+            "exp_r": 0.917
+          },
+          "score": 9.439
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "reclaim",
+            "scale": 0.75,
+            "lvl": 30.0,
+            "smooth": 3,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 16,
+            "buys": 10,
+            "sells": 6,
+            "wr": 68.8,
+            "pf": 1.96,
+            "net_r": 5.63,
+            "exp_r": 0.352
+          },
+          "oos": {
+            "n": 6,
+            "buys": 5,
+            "sells": 1,
+            "wr": 66.7,
+            "pf": 2.79,
+            "net_r": 4.13,
+            "exp_r": 0.688
+          },
+          "score": 8.324
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Exit",
+          "params": {
+            "len": 30,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 21,
+            "buys": 12,
+            "sells": 9,
+            "wr": 57.1,
+            "pf": 1.26,
+            "net_r": 2.5,
+            "exp_r": 0.119
+          },
+          "oos": {
+            "n": 17,
+            "buys": 9,
+            "sells": 8,
+            "wr": 64.7,
+            "pf": 1.86,
+            "net_r": 5.98,
+            "exp_r": 0.352
+          },
+          "score": 5.935
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 28,
+          "buys": 12,
+          "sells": 16,
+          "wr": 60.7,
+          "pf": 1.31,
+          "net_r": 4.03,
+          "exp_r": 0.144
+        },
+        "oos": {
+          "n": 20,
+          "buys": 11,
+          "sells": 9,
+          "wr": 65.0,
+          "pf": 1.96,
+          "net_r": 7.74,
+          "exp_r": 0.387
+        }
+      }
+    },
+    "EURUSD|4h": {
+      "symbol": "EURUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "4h",
+      "council_title_tr": "EURUSD · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.7,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 10,
+            "buys": 9,
+            "sells": 1,
+            "wr": 50.0,
+            "pf": 1.22,
+            "net_r": 1.21,
+            "exp_r": 0.121
+          },
+          "oos": {
+            "n": 17,
+            "buys": 0,
+            "sells": 17,
+            "wr": 82.4,
+            "pf": 5.04,
+            "net_r": 12.89,
+            "exp_r": 0.758
+          },
+          "score": 9.623
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 3,
+            "buys": 2,
+            "sells": 1,
+            "wr": 100.0,
+            "pf": 9.99,
+            "net_r": 3.98,
+            "exp_r": 1.327
+          },
+          "oos": {
+            "n": 7,
+            "buys": 0,
+            "sells": 7,
+            "wr": 71.4,
+            "pf": 6.62,
+            "net_r": 5.91,
+            "exp_r": 0.845
+          },
+          "score": 8.824
+        },
+        {
+          "family": "PSAR",
+          "name_tr": "Parabolic SAR",
+          "params": {
+            "step": 0.02,
+            "max": 0.2,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 6,
+            "sells": 1,
+            "wr": 57.1,
+            "pf": 1.41,
+            "net_r": 1.34,
+            "exp_r": 0.191
+          },
+          "oos": {
+            "n": 12,
+            "buys": 0,
+            "sells": 12,
+            "wr": 66.7,
+            "pf": 3.43,
+            "net_r": 7.74,
+            "exp_r": 0.645
+          },
+          "score": 7.855
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 10,
+          "buys": 9,
+          "sells": 1,
+          "wr": 50.0,
+          "pf": 1.22,
+          "net_r": 1.21,
+          "exp_r": 0.121
+        },
+        "oos": {
+          "n": 19,
+          "buys": 0,
+          "sells": 19,
+          "wr": 73.7,
+          "pf": 2.96,
+          "net_r": 10.39,
+          "exp_r": 0.547
+        }
+      }
+    },
+    "GBPUSD|15m": {
+      "symbol": "GBPUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "15m",
+      "council_title_tr": "GBPUSD · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 47.1,
+            "pf": 0.98,
+            "net_r": -0.27,
+            "exp_r": -0.016
+          },
+          "oos": {
+            "n": 42,
+            "buys": 17,
+            "sells": 25,
+            "wr": 47.6,
+            "pf": 1.2,
+            "net_r": 4.37,
+            "exp_r": 0.104
+          },
+          "score": 4.553
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 4,
+          "buys": 2,
+          "sells": 2,
+          "wr": 75.0,
+          "pf": 11.49,
+          "net_r": 3.74,
+          "exp_r": 0.934
+        },
+        "oos": {
+          "n": 6,
+          "buys": 2,
+          "sells": 4,
+          "wr": 33.3,
+          "pf": 0.66,
+          "net_r": -0.99,
+          "exp_r": -0.166
+        }
+      }
+    },
+    "GBPUSD|1h": {
+      "symbol": "GBPUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "1h",
+      "council_title_tr": "GBPUSD · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.35,
+            "lvl": 30.0,
+            "smooth": 5,
+            "flt": "ema50_200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 12,
+            "buys": 8,
+            "sells": 4,
+            "wr": 66.7,
+            "pf": 1.73,
+            "net_r": 3.31,
+            "exp_r": 0.276
+          },
+          "oos": {
+            "n": 15,
+            "buys": 3,
+            "sells": 12,
+            "wr": 80.0,
+            "pf": 4.06,
+            "net_r": 10.45,
+            "exp_r": 0.696
+          },
+          "score": 11.127
+        },
+        {
+          "family": "ST_LIVE",
+          "name_tr": "Supertrend 4s",
+          "params": {
+            "mult": 2.5
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 20,
+            "buys": 10,
+            "sells": 10,
+            "wr": 55.0,
+            "pf": 1.17,
+            "net_r": 1.69,
+            "exp_r": 0.085
+          },
+          "oos": {
+            "n": 18,
+            "buys": 2,
+            "sells": 16,
+            "wr": 83.3,
+            "pf": 5.29,
+            "net_r": 14.77,
+            "exp_r": 0.821
+          },
+          "score": 10.507
+        },
+        {
+          "family": "SSL",
+          "name_tr": "SSL Channel",
+          "params": {
+            "len": 30,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 52.9,
+            "pf": 1.22,
+            "net_r": 1.84,
+            "exp_r": 0.108
+          },
+          "oos": {
+            "n": 19,
+            "buys": 2,
+            "sells": 17,
+            "wr": 78.9,
+            "pf": 3.94,
+            "net_r": 13.26,
+            "exp_r": 0.698
+          },
+          "score": 10.298
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 23,
+          "buys": 13,
+          "sells": 10,
+          "wr": 47.8,
+          "pf": 1.05,
+          "net_r": 0.58,
+          "exp_r": 0.025
+        },
+        "oos": {
+          "n": 25,
+          "buys": 4,
+          "sells": 21,
+          "wr": 80.0,
+          "pf": 4.17,
+          "net_r": 17.78,
+          "exp_r": 0.711
+        }
+      }
+    },
+    "GBPUSD|30m": {
+      "symbol": "GBPUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "30m",
+      "council_title_tr": "GBPUSD · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DMI",
+          "name_tr": "ADX/DMI kesişim",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 3,
+            "sells": 1,
+            "wr": 75.0,
+            "pf": 6.98,
+            "net_r": 3.73,
+            "exp_r": 0.932
+          },
+          "oos": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 80.0,
+            "pf": 3.82,
+            "net_r": 3.19,
+            "exp_r": 0.638
+          },
+          "score": 8.225
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 10,
+            "k": 30,
+            "s": 52
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 3,
+            "sells": 2,
+            "wr": 60.0,
+            "pf": 2.48,
+            "net_r": 3.44,
+            "exp_r": 0.688
+          },
+          "oos": {
+            "n": 10,
+            "buys": 1,
+            "sells": 9,
+            "wr": 80.0,
+            "pf": 3.21,
+            "net_r": 5.13,
+            "exp_r": 0.513
+          },
+          "score": 8.09
+        },
+        {
+          "family": "TURTLE55",
+          "name_tr": "Turtle 55 kırılım",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 12,
+            "buys": 8,
+            "sells": 4,
+            "wr": 58.3,
+            "pf": 1.6,
+            "net_r": 3.49,
+            "exp_r": 0.291
+          },
+          "oos": {
+            "n": 12,
+            "buys": 1,
+            "sells": 11,
+            "wr": 75.0,
+            "pf": 2.97,
+            "net_r": 6.85,
+            "exp_r": 0.571
+          },
+          "score": 7.796
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 15,
+          "buys": 10,
+          "sells": 5,
+          "wr": 53.3,
+          "pf": 1.36,
+          "net_r": 2.69,
+          "exp_r": 0.179
+        },
+        "oos": {
+          "n": 19,
+          "buys": 1,
+          "sells": 18,
+          "wr": 78.9,
+          "pf": 3.17,
+          "net_r": 10.1,
+          "exp_r": 0.531
+        }
+      }
+    },
+    "GBPUSD|4h": {
+      "symbol": "GBPUSD",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "4h",
+      "council_title_tr": "GBPUSD · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 3,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 3,
+            "sells": 1,
+            "wr": 75.0,
+            "pf": 3.39,
+            "net_r": 2.6,
+            "exp_r": 0.649
+          },
+          "oos": {
+            "n": 7,
+            "buys": 2,
+            "sells": 5,
+            "wr": 71.4,
+            "pf": 4.07,
+            "net_r": 6.5,
+            "exp_r": 0.928
+          },
+          "score": 9.144
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 34,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 6,
+            "buys": 3,
+            "sells": 3,
+            "wr": 66.7,
+            "pf": 3.18,
+            "net_r": 3.16,
+            "exp_r": 0.527
+          },
+          "oos": {
+            "n": 17,
+            "buys": 7,
+            "sells": 10,
+            "wr": 64.7,
+            "pf": 2.25,
+            "net_r": 7.62,
+            "exp_r": 0.448
+          },
+          "score": 8.333
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 20,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 6,
+            "buys": 3,
+            "sells": 3,
+            "wr": 66.7,
+            "pf": 3.81,
+            "net_r": 4.59,
+            "exp_r": 0.766
+          },
+          "oos": {
+            "n": 11,
+            "buys": 3,
+            "sells": 8,
+            "wr": 72.7,
+            "pf": 2.56,
+            "net_r": 5.0,
+            "exp_r": 0.454
+          },
+          "score": 8.139
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 8,
+          "buys": 4,
+          "sells": 4,
+          "wr": 62.5,
+          "pf": 2.08,
+          "net_r": 2.73,
+          "exp_r": 0.341
+        },
+        "oos": {
+          "n": 19,
+          "buys": 9,
+          "sells": 10,
+          "wr": 63.2,
+          "pf": 2.07,
+          "net_r": 7.63,
+          "exp_r": 0.401
+        }
+      }
+    },
+    "LINK/USDT|15m": {
+      "symbol": "LINK/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "LINK/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 44.4,
+            "pf": 1.14,
+            "net_r": 0.7,
+            "exp_r": 0.078
+          },
+          "oos": {
+            "n": 15,
+            "buys": 8,
+            "sells": 7,
+            "wr": 66.7,
+            "pf": 2.29,
+            "net_r": 6.95,
+            "exp_r": 0.464
+          },
+          "score": 5.891
+        },
+        {
+          "family": "THREE_BAR",
+          "name_tr": "Connors 3 mum",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 38,
+            "buys": 19,
+            "sells": 19,
+            "wr": 55.3,
+            "pf": 1.3,
+            "net_r": 5.82,
+            "exp_r": 0.153
+          },
+          "oos": {
+            "n": 35,
+            "buys": 6,
+            "sells": 29,
+            "wr": 51.4,
+            "pf": 1.38,
+            "net_r": 6.66,
+            "exp_r": 0.19
+          },
+          "score": 5.802
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 6,
+            "sells": 7,
+            "wr": 69.2,
+            "pf": 2.21,
+            "net_r": 5.21,
+            "exp_r": 0.401
+          },
+          "oos": {
+            "n": 18,
+            "buys": 3,
+            "sells": 15,
+            "wr": 50.0,
+            "pf": 1.27,
+            "net_r": 2.2,
+            "exp_r": 0.122
+          },
+          "score": 5.705
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 43,
+          "buys": 21,
+          "sells": 22,
+          "wr": 60.5,
+          "pf": 1.72,
+          "net_r": 13.16,
+          "exp_r": 0.306
+        },
+        "oos": {
+          "n": 50,
+          "buys": 10,
+          "sells": 40,
+          "wr": 56.0,
+          "pf": 1.64,
+          "net_r": 14.65,
+          "exp_r": 0.293
+        }
+      }
+    },
+    "LINK/USDT|1h": {
+      "symbol": "LINK/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "LINK/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "SQUEEZE",
+          "name_tr": "Sıkışma çıkışı",
+          "params": {},
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 25,
+            "buys": 16,
+            "sells": 9,
+            "wr": 60.0,
+            "pf": 1.58,
+            "net_r": 5.74,
+            "exp_r": 0.229
+          },
+          "oos": {
+            "n": 28,
+            "buys": 6,
+            "sells": 22,
+            "wr": 71.4,
+            "pf": 3.21,
+            "net_r": 16.68,
+            "exp_r": 0.596
+          },
+          "score": 10.204
+        },
+        {
+          "family": "LORENTZIAN_KNN",
+          "name_tr": "Lorentzian ML (K-NN)",
+          "params": {
+            "k": 8,
+            "vote": 5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.8,
+          "disc": {
+            "n": 8,
+            "buys": 5,
+            "sells": 3,
+            "wr": 62.5,
+            "pf": 1.72,
+            "net_r": 2.36,
+            "exp_r": 0.294
+          },
+          "oos": {
+            "n": 6,
+            "buys": 3,
+            "sells": 3,
+            "wr": 83.3,
+            "pf": 5.97,
+            "net_r": 5.22,
+            "exp_r": 0.87
+          },
+          "score": 9.031
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 27,
+            "buys": 17,
+            "sells": 10,
+            "wr": 48.1,
+            "pf": 1.19,
+            "net_r": 2.66,
+            "exp_r": 0.099
+          },
+          "oos": {
+            "n": 35,
+            "buys": 8,
+            "sells": 27,
+            "wr": 65.7,
+            "pf": 2.68,
+            "net_r": 19.79,
+            "exp_r": 0.566
+          },
+          "score": 8.634
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 42,
+          "buys": 25,
+          "sells": 17,
+          "wr": 54.8,
+          "pf": 1.46,
+          "net_r": 8.56,
+          "exp_r": 0.204
+        },
+        "oos": {
+          "n": 43,
+          "buys": 10,
+          "sells": 33,
+          "wr": 72.1,
+          "pf": 3.46,
+          "net_r": 28.92,
+          "exp_r": 0.673
+        }
+      }
+    },
+    "LINK/USDT|30m": {
+      "symbol": "LINK/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "LINK/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 27,
+            "buys": 7,
+            "sells": 20,
+            "wr": 44.4,
+            "pf": 1.06,
+            "net_r": 0.91,
+            "exp_r": 0.034
+          },
+          "oos": {
+            "n": 26,
+            "buys": 2,
+            "sells": 24,
+            "wr": 65.4,
+            "pf": 3.19,
+            "net_r": 15.38,
+            "exp_r": 0.591
+          },
+          "score": 9.326
+        },
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 14,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 67,
+            "buys": 31,
+            "sells": 36,
+            "wr": 55.2,
+            "pf": 1.64,
+            "net_r": 19.1,
+            "exp_r": 0.285
+          },
+          "oos": {
+            "n": 71,
+            "buys": 31,
+            "sells": 40,
+            "wr": 47.9,
+            "pf": 1.28,
+            "net_r": 9.95,
+            "exp_r": 0.14
+          },
+          "score": 7.027
+        },
+        {
+          "family": "WAVETREND",
+          "name_tr": "WaveTrend",
+          "params": {
+            "n1": 9,
+            "n2": 21,
+            "lvl": 53,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 39,
+            "buys": 27,
+            "sells": 12,
+            "wr": 46.2,
+            "pf": 1.23,
+            "net_r": 5.21,
+            "exp_r": 0.134
+          },
+          "oos": {
+            "n": 32,
+            "buys": 25,
+            "sells": 7,
+            "wr": 56.2,
+            "pf": 1.82,
+            "net_r": 11.58,
+            "exp_r": 0.362
+          },
+          "score": 6.774
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 85,
+          "buys": 43,
+          "sells": 42,
+          "wr": 48.2,
+          "pf": 1.22,
+          "net_r": 10.1,
+          "exp_r": 0.119
+        },
+        "oos": {
+          "n": 87,
+          "buys": 34,
+          "sells": 53,
+          "wr": 51.7,
+          "pf": 1.43,
+          "net_r": 17.0,
+          "exp_r": 0.195
+        }
+      }
+    },
+    "LINK/USDT|4h": {
+      "symbol": "LINK/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "LINK/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "WILLR",
+          "name_tr": "Williams %R geri çekilme",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 8,
+            "buys": 8,
+            "sells": 0,
+            "wr": 62.5,
+            "pf": 2.33,
+            "net_r": 4.12,
+            "exp_r": 0.515
+          },
+          "oos": {
+            "n": 14,
+            "buys": 4,
+            "sells": 10,
+            "wr": 78.6,
+            "pf": 5.52,
+            "net_r": 13.99,
+            "exp_r": 0.999
+          },
+          "score": 10.447
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 20,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 10,
+            "buys": 6,
+            "sells": 4,
+            "wr": 80.0,
+            "pf": 9.48,
+            "net_r": 10.4,
+            "exp_r": 1.04
+          },
+          "oos": {
+            "n": 16,
+            "buys": 4,
+            "sells": 12,
+            "wr": 62.5,
+            "pf": 3.0,
+            "net_r": 9.19,
+            "exp_r": 0.574
+          },
+          "score": 10.151
+        },
+        {
+          "family": "RSI2_P",
+          "name_tr": "RSI2 (ayarlı)",
+          "params": {
+            "lvl": 5
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 4,
+            "buys": 4,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.33,
+            "net_r": 0.69,
+            "exp_r": 0.172
+          },
+          "oos": {
+            "n": 10,
+            "buys": 4,
+            "sells": 6,
+            "wr": 70.0,
+            "pf": 4.1,
+            "net_r": 7.3,
+            "exp_r": 0.73
+          },
+          "score": 7.94
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 14,
+          "buys": 13,
+          "sells": 1,
+          "wr": 71.4,
+          "pf": 3.7,
+          "net_r": 11.14,
+          "exp_r": 0.796
+        },
+        "oos": {
+          "n": 23,
+          "buys": 4,
+          "sells": 19,
+          "wr": 65.2,
+          "pf": 3.66,
+          "net_r": 15.8,
+          "exp_r": 0.687
+        }
+      }
+    },
+    "NAS100|15m": {
+      "symbol": "NAS100",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "15m",
+      "council_title_tr": "NAS100 · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 47.1,
+            "pf": 0.98,
+            "net_r": -0.27,
+            "exp_r": -0.016
+          },
+          "oos": {
+            "n": 42,
+            "buys": 17,
+            "sells": 25,
+            "wr": 47.6,
+            "pf": 1.2,
+            "net_r": 4.37,
+            "exp_r": 0.104
+          },
+          "score": 4.553
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 5,
+          "buys": 4,
+          "sells": 1,
+          "wr": 20.0,
+          "pf": 0.29,
+          "net_r": -3.52,
+          "exp_r": -0.705
+        },
+        "oos": {
+          "n": 16,
+          "buys": 6,
+          "sells": 10,
+          "wr": 56.2,
+          "pf": 1.83,
+          "net_r": 5.7,
+          "exp_r": 0.356
+        }
+      }
+    },
+    "NAS100|1h": {
+      "symbol": "NAS100",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "1h",
+      "council_title_tr": "NAS100 · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "WAVETREND",
+          "name_tr": "WaveTrend",
+          "params": {
+            "n1": 12,
+            "n2": 21,
+            "lvl": 45,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 2,
+            "sells": 3,
+            "wr": 80.0,
+            "pf": 6.09,
+            "net_r": 5.41,
+            "exp_r": 1.082
+          },
+          "oos": {
+            "n": 12,
+            "buys": 10,
+            "sells": 2,
+            "wr": 66.7,
+            "pf": 2.2,
+            "net_r": 5.53,
+            "exp_r": 0.461
+          },
+          "score": 7.515
+        },
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 1.3,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 88.9,
+            "pf": 9.12,
+            "net_r": 8.45,
+            "exp_r": 0.939
+          },
+          "oos": {
+            "n": 20,
+            "buys": 7,
+            "sells": 13,
+            "wr": 50.0,
+            "pf": 1.35,
+            "net_r": 3.35,
+            "exp_r": 0.167
+          },
+          "score": 7.109
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 44.4,
+            "pf": 1.64,
+            "net_r": 2.79,
+            "exp_r": 0.31
+          },
+          "oos": {
+            "n": 22,
+            "buys": 13,
+            "sells": 9,
+            "wr": 59.1,
+            "pf": 1.36,
+            "net_r": 4.17,
+            "exp_r": 0.19
+          },
+          "score": 5.51
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 10,
+          "buys": 6,
+          "sells": 4,
+          "wr": 60.0,
+          "pf": 1.49,
+          "net_r": 2.18,
+          "exp_r": 0.218
+        },
+        "oos": {
+          "n": 26,
+          "buys": 16,
+          "sells": 10,
+          "wr": 38.5,
+          "pf": 0.83,
+          "net_r": -3.01,
+          "exp_r": -0.116
+        }
+      }
+    },
+    "NAS100|30m": {
+      "symbol": "NAS100",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "30m",
+      "council_title_tr": "NAS100 · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 50,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 50.0,
+            "pf": 1.17,
+            "net_r": 0.71,
+            "exp_r": 0.088
+          },
+          "oos": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 75.0,
+            "pf": 4.77,
+            "net_r": 7.69,
+            "exp_r": 0.961
+          },
+          "score": 8.126
+        },
+        {
+          "family": "QQE",
+          "name_tr": "QQE",
+          "params": {
+            "rsi": 6,
+            "sf": 5,
+            "factor": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 6,
+            "buys": 0,
+            "sells": 6,
+            "wr": 66.7,
+            "pf": 2.61,
+            "net_r": 3.38,
+            "exp_r": 0.563
+          },
+          "oos": {
+            "n": 9,
+            "buys": 1,
+            "sells": 8,
+            "wr": 77.8,
+            "pf": 3.04,
+            "net_r": 5.95,
+            "exp_r": 0.661
+          },
+          "score": 7.952
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon Çoklu-Aralık",
+          "params": {
+            "mode": "thrust",
+            "scale": 1.0,
+            "lvl": 30.0,
+            "smooth": 5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 4,
+            "buys": 1,
+            "sells": 3,
+            "wr": 100.0,
+            "pf": 9.99,
+            "net_r": 4.98,
+            "exp_r": 1.245
+          },
+          "oos": {
+            "n": 11,
+            "buys": 4,
+            "sells": 7,
+            "wr": 63.6,
+            "pf": 2.29,
+            "net_r": 5.31,
+            "exp_r": 0.483
+          },
+          "score": 7.947
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 9,
+          "buys": 4,
+          "sells": 5,
+          "wr": 55.6,
+          "pf": 1.71,
+          "net_r": 2.91,
+          "exp_r": 0.323
+        },
+        "oos": {
+          "n": 13,
+          "buys": 5,
+          "sells": 8,
+          "wr": 76.9,
+          "pf": 3.93,
+          "net_r": 10.66,
+          "exp_r": 0.82
+        }
+      }
+    },
+    "NAS100|4h": {
+      "symbol": "NAS100",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "4h",
+      "council_title_tr": "NAS100 · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 14,
+            "buys": 14,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.06,
+            "net_r": 0.48,
+            "exp_r": 0.034
+          },
+          "oos": {
+            "n": 25,
+            "buys": 2,
+            "sells": 23,
+            "wr": 76.0,
+            "pf": 3.74,
+            "net_r": 17.76,
+            "exp_r": 0.71
+          },
+          "score": 9.842
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 34,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 7,
+            "sells": 0,
+            "wr": 71.4,
+            "pf": 4.43,
+            "net_r": 4.96,
+            "exp_r": 0.709
+          },
+          "oos": {
+            "n": 23,
+            "buys": 1,
+            "sells": 22,
+            "wr": 56.5,
+            "pf": 2.23,
+            "net_r": 11.57,
+            "exp_r": 0.503
+          },
+          "score": 8.715
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 85.7,
+            "pf": 8.32,
+            "net_r": 7.89,
+            "exp_r": 1.128
+          },
+          "oos": {
+            "n": 14,
+            "buys": 1,
+            "sells": 13,
+            "wr": 64.3,
+            "pf": 2.68,
+            "net_r": 7.11,
+            "exp_r": 0.508
+          },
+          "score": 8.68
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 0,
+          "buys": 0,
+          "sells": 0,
+          "wr": 0.0,
+          "pf": 0.0,
+          "net_r": 0.0,
+          "exp_r": 0.0
+        },
+        "oos": {
+          "n": 3,
+          "buys": 0,
+          "sells": 3,
+          "wr": 100.0,
+          "pf": 9.99,
+          "net_r": 3.7,
+          "exp_r": 1.233
+        }
+      }
+    },
+    "SOL/USDT|15m": {
+      "symbol": "SOL/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "SOL/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Exit",
+          "params": {
+            "len": 22,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 27,
+            "buys": 16,
+            "sells": 11,
+            "wr": 55.6,
+            "pf": 1.54,
+            "net_r": 6.07,
+            "exp_r": 0.225
+          },
+          "oos": {
+            "n": 32,
+            "buys": 4,
+            "sells": 28,
+            "wr": 53.1,
+            "pf": 1.35,
+            "net_r": 5.27,
+            "exp_r": 0.165
+          },
+          "score": 5.839
+        },
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 80
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 19,
+            "buys": 9,
+            "sells": 10,
+            "wr": 47.4,
+            "pf": 1.15,
+            "net_r": 1.38,
+            "exp_r": 0.073
+          },
+          "oos": {
+            "n": 22,
+            "buys": 7,
+            "sells": 15,
+            "wr": 59.1,
+            "pf": 1.74,
+            "net_r": 7.24,
+            "exp_r": 0.329
+          },
+          "score": 5.621
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 21,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 32,
+            "buys": 17,
+            "sells": 15,
+            "wr": 46.9,
+            "pf": 1.22,
+            "net_r": 3.32,
+            "exp_r": 0.104
+          },
+          "oos": {
+            "n": 39,
+            "buys": 21,
+            "sells": 18,
+            "wr": 51.3,
+            "pf": 1.29,
+            "net_r": 5.81,
+            "exp_r": 0.149
+          },
+          "score": 5.397
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 45,
+          "buys": 23,
+          "sells": 22,
+          "wr": 62.2,
+          "pf": 2.06,
+          "net_r": 16.2,
+          "exp_r": 0.36
+        },
+        "oos": {
+          "n": 63,
+          "buys": 18,
+          "sells": 45,
+          "wr": 47.6,
+          "pf": 1.04,
+          "net_r": 1.53,
+          "exp_r": 0.024
+        }
+      }
+    },
+    "SOL/USDT|1h": {
+      "symbol": "SOL/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "SOL/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 50,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 19,
+            "buys": 12,
+            "sells": 7,
+            "wr": 68.4,
+            "pf": 3.65,
+            "net_r": 14.43,
+            "exp_r": 0.76
+          },
+          "oos": {
+            "n": 19,
+            "buys": 5,
+            "sells": 14,
+            "wr": 68.4,
+            "pf": 3.2,
+            "net_r": 12.99,
+            "exp_r": 0.684
+          },
+          "score": 11.723
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 10,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 10,
+            "sells": 7,
+            "wr": 58.8,
+            "pf": 1.81,
+            "net_r": 5.89,
+            "exp_r": 0.347
+          },
+          "oos": {
+            "n": 27,
+            "buys": 5,
+            "sells": 22,
+            "wr": 70.4,
+            "pf": 3.23,
+            "net_r": 17.29,
+            "exp_r": 0.64
+          },
+          "score": 10.133
+        },
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 1.6,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 10,
+            "buys": 4,
+            "sells": 6,
+            "wr": 60.0,
+            "pf": 1.57,
+            "net_r": 2.47,
+            "exp_r": 0.247
+          },
+          "oos": {
+            "n": 6,
+            "buys": 2,
+            "sells": 4,
+            "wr": 83.3,
+            "pf": 6.46,
+            "net_r": 5.64,
+            "exp_r": 0.941
+          },
+          "score": 9.265
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 32,
+          "buys": 19,
+          "sells": 13,
+          "wr": 59.4,
+          "pf": 2.14,
+          "net_r": 14.63,
+          "exp_r": 0.457
+        },
+        "oos": {
+          "n": 34,
+          "buys": 8,
+          "sells": 26,
+          "wr": 64.7,
+          "pf": 2.53,
+          "net_r": 17.65,
+          "exp_r": 0.519
+        }
+      }
+    },
+    "SOL/USDT|30m": {
+      "symbol": "SOL/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "SOL/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 1.6,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 8,
+            "buys": 3,
+            "sells": 5,
+            "wr": 50.0,
+            "pf": 1.53,
+            "net_r": 2.29,
+            "exp_r": 0.286
+          },
+          "oos": {
+            "n": 7,
+            "buys": 2,
+            "sells": 5,
+            "wr": 71.4,
+            "pf": 3.85,
+            "net_r": 6.15,
+            "exp_r": 0.879
+          },
+          "score": 8.75
+        },
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.0
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 60.0,
+            "pf": 2.18,
+            "net_r": 1.54,
+            "exp_r": 0.308
+          },
+          "oos": {
+            "n": 6,
+            "buys": 2,
+            "sells": 4,
+            "wr": 83.3,
+            "pf": 5.25,
+            "net_r": 4.59,
+            "exp_r": 0.765
+          },
+          "score": 8.131
+        },
+        {
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.75,
+          "disc": {
+            "n": 50,
+            "buys": 15,
+            "sells": 35,
+            "wr": 48.0,
+            "pf": 1.06,
+            "net_r": 1.66,
+            "exp_r": 0.033
+          },
+          "oos": {
+            "n": 54,
+            "buys": 13,
+            "sells": 41,
+            "wr": 51.9,
+            "pf": 1.35,
+            "net_r": 8.97,
+            "exp_r": 0.166
+          },
+          "score": 5.743
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 58,
+          "buys": 19,
+          "sells": 39,
+          "wr": 48.3,
+          "pf": 1.07,
+          "net_r": 2.11,
+          "exp_r": 0.036
+        },
+        "oos": {
+          "n": 58,
+          "buys": 13,
+          "sells": 45,
+          "wr": 53.4,
+          "pf": 1.43,
+          "net_r": 11.43,
+          "exp_r": 0.197
+        }
+      }
+    },
+    "SOL/USDT|4h": {
+      "symbol": "SOL/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "SOL/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "HEIKIN",
+          "name_tr": "Heikin-Ashi trend",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 11,
+            "buys": 9,
+            "sells": 2,
+            "wr": 63.6,
+            "pf": 1.79,
+            "net_r": 3.27,
+            "exp_r": 0.298
+          },
+          "oos": {
+            "n": 18,
+            "buys": 2,
+            "sells": 16,
+            "wr": 72.2,
+            "pf": 4.47,
+            "net_r": 11.62,
+            "exp_r": 0.646
+          },
+          "score": 10.598
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 71.4,
+            "pf": 3.22,
+            "net_r": 4.7,
+            "exp_r": 0.671
+          },
+          "oos": {
+            "n": 6,
+            "buys": 1,
+            "sells": 5,
+            "wr": 83.3,
+            "pf": 13.27,
+            "net_r": 7.24,
+            "exp_r": 1.207
+          },
+          "score": 10.489
+        },
+        {
+          "family": "UTBOT",
+          "name_tr": "UT Bot Alerts",
+          "params": {
+            "key": 1.0,
+            "atr": 14,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 9,
+            "sells": 4,
+            "wr": 53.8,
+            "pf": 1.47,
+            "net_r": 2.62,
+            "exp_r": 0.202
+          },
+          "oos": {
+            "n": 19,
+            "buys": 2,
+            "sells": 17,
+            "wr": 78.9,
+            "pf": 6.57,
+            "net_r": 15.42,
+            "exp_r": 0.812
+          },
+          "score": 10.448
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 16,
+          "buys": 12,
+          "sells": 4,
+          "wr": 50.0,
+          "pf": 1.22,
+          "net_r": 1.66,
+          "exp_r": 0.104
+        },
+        "oos": {
+          "n": 22,
+          "buys": 3,
+          "sells": 19,
+          "wr": 72.7,
+          "pf": 5.04,
+          "net_r": 15.92,
+          "exp_r": 0.724
+        }
+      }
+    },
+    "US30|15m": {
+      "symbol": "US30",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "15m",
+      "council_title_tr": "US30 · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 17,
+            "buys": 11,
+            "sells": 6,
+            "wr": 47.1,
+            "pf": 0.98,
+            "net_r": -0.27,
+            "exp_r": -0.016
+          },
+          "oos": {
+            "n": 42,
+            "buys": 17,
+            "sells": 25,
+            "wr": 47.6,
+            "pf": 1.2,
+            "net_r": 4.37,
+            "exp_r": 0.104
+          },
+          "score": 4.553
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 3,
+          "buys": 3,
+          "sells": 0,
+          "wr": 33.3,
+          "pf": 0.38,
+          "net_r": -2.37,
+          "exp_r": -0.791
+        },
+        "oos": {
+          "n": 13,
+          "buys": 4,
+          "sells": 9,
+          "wr": 69.2,
+          "pf": 2.77,
+          "net_r": 8.03,
+          "exp_r": 0.617
+        }
+      }
+    },
+    "US30|1h": {
+      "symbol": "US30",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "1h",
+      "council_title_tr": "US30 · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 55,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 10,
+            "buys": 6,
+            "sells": 4,
+            "wr": 70.0,
+            "pf": 3.01,
+            "net_r": 6.57,
+            "exp_r": 0.657
+          },
+          "oos": {
+            "n": 19,
+            "buys": 9,
+            "sells": 10,
+            "wr": 63.2,
+            "pf": 2.17,
+            "net_r": 8.66,
+            "exp_r": 0.456
+          },
+          "score": 9.205
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Exit",
+          "params": {
+            "len": 30,
+            "mult": 2.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 8,
+            "buys": 3,
+            "sells": 5,
+            "wr": 75.0,
+            "pf": 2.82,
+            "net_r": 3.87,
+            "exp_r": 0.484
+          },
+          "oos": {
+            "n": 14,
+            "buys": 7,
+            "sells": 7,
+            "wr": 64.3,
+            "pf": 2.42,
+            "net_r": 6.61,
+            "exp_r": 0.472
+          },
+          "score": 8.09
+        },
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 40
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 2,
+            "sells": 2,
+            "wr": 75.0,
+            "pf": 2.64,
+            "net_r": 1.75,
+            "exp_r": 0.438
+          },
+          "oos": {
+            "n": 9,
+            "buys": 2,
+            "sells": 7,
+            "wr": 66.7,
+            "pf": 2.43,
+            "net_r": 4.54,
+            "exp_r": 0.505
+          },
+          "score": 6.635
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 13,
+          "buys": 7,
+          "sells": 6,
+          "wr": 61.5,
+          "pf": 1.78,
+          "net_r": 4.13,
+          "exp_r": 0.318
+        },
+        "oos": {
+          "n": 25,
+          "buys": 12,
+          "sells": 13,
+          "wr": 52.0,
+          "pf": 1.38,
+          "net_r": 4.75,
+          "exp_r": 0.19
+        }
+      }
+    },
+    "US30|30m": {
+      "symbol": "US30",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "30m",
+      "council_title_tr": "US30 · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DONCHIAN",
+          "name_tr": "Donchian 20 kırılım",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 1.2,
+            "net_r": 0.42,
+            "exp_r": 0.085
+          },
+          "oos": {
+            "n": 14,
+            "buys": 5,
+            "sells": 9,
+            "wr": 71.4,
+            "pf": 2.78,
+            "net_r": 7.54,
+            "exp_r": 0.538
+          },
+          "score": 6.435
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 21,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 40.0,
+            "pf": 1.11,
+            "net_r": 0.26,
+            "exp_r": 0.051
+          },
+          "oos": {
+            "n": 11,
+            "buys": 7,
+            "sells": 4,
+            "wr": 63.6,
+            "pf": 2.25,
+            "net_r": 5.27,
+            "exp_r": 0.479
+          },
+          "score": 5.083
+        },
+        {
+          "family": "UTBOT",
+          "name_tr": "UT Bot Alerts",
+          "params": {
+            "key": 1.0,
+            "atr": 14,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 71.4,
+            "pf": 1.19,
+            "net_r": 0.6,
+            "exp_r": 0.086
+          },
+          "oos": {
+            "n": 10,
+            "buys": 3,
+            "sells": 7,
+            "wr": 60.0,
+            "pf": 1.92,
+            "net_r": 3.92,
+            "exp_r": 0.392
+          },
+          "score": 4.706
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 7,
+          "buys": 2,
+          "sells": 5,
+          "wr": 57.1,
+          "pf": 2.07,
+          "net_r": 2.54,
+          "exp_r": 0.364
+        },
+        "oos": {
+          "n": 18,
+          "buys": 7,
+          "sells": 11,
+          "wr": 55.6,
+          "pf": 1.45,
+          "net_r": 3.7,
+          "exp_r": 0.206
+        }
+      }
+    },
+    "US30|4h": {
+      "symbol": "US30",
+      "asset_group": "FOREX_INDICES",
+      "timeframe": "4h",
+      "council_title_tr": "US30 · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 14,
+            "buys": 14,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.06,
+            "net_r": 0.48,
+            "exp_r": 0.034
+          },
+          "oos": {
+            "n": 25,
+            "buys": 2,
+            "sells": 23,
+            "wr": 76.0,
+            "pf": 3.74,
+            "net_r": 17.76,
+            "exp_r": 0.71
+          },
+          "score": 9.842
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 34,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 7,
+            "sells": 0,
+            "wr": 71.4,
+            "pf": 4.43,
+            "net_r": 4.96,
+            "exp_r": 0.709
+          },
+          "oos": {
+            "n": 23,
+            "buys": 1,
+            "sells": 22,
+            "wr": 56.5,
+            "pf": 2.23,
+            "net_r": 11.57,
+            "exp_r": 0.503
+          },
+          "score": 8.715
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 85.7,
+            "pf": 8.32,
+            "net_r": 7.89,
+            "exp_r": 1.128
+          },
+          "oos": {
+            "n": 14,
+            "buys": 1,
+            "sells": 13,
+            "wr": 64.3,
+            "pf": 2.68,
+            "net_r": 7.11,
+            "exp_r": 0.508
+          },
+          "score": 8.68
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 0,
+          "buys": 0,
+          "sells": 0,
+          "wr": 0.0,
+          "pf": 0.0,
+          "net_r": 0.0,
+          "exp_r": 0.0
+        },
+        "oos": {
+          "n": 2,
+          "buys": 0,
+          "sells": 2,
+          "wr": 100.0,
+          "pf": 9.99,
+          "net_r": 4.11,
+          "exp_r": 2.057
+        }
+      }
+    },
+    "XAGUSD|15m": {
+      "symbol": "XAGUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "15m",
+      "council_title_tr": "XAGUSD · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 75.0,
+            "pf": 6.17,
+            "net_r": 6.64,
+            "exp_r": 0.83
+          },
+          "oos": {
+            "n": 12,
+            "buys": 7,
+            "sells": 5,
+            "wr": 75.0,
+            "pf": 3.69,
+            "net_r": 8.97,
+            "exp_r": 0.748
+          },
+          "score": 10.638
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 120,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 55.6,
+            "pf": 1.77,
+            "net_r": 3.25,
+            "exp_r": 0.361
+          },
+          "oos": {
+            "n": 9,
+            "buys": 5,
+            "sells": 4,
+            "wr": 77.8,
+            "pf": 3.85,
+            "net_r": 6.75,
+            "exp_r": 0.75
+          },
+          "score": 8.886
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 10,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 3,
+            "sells": 4,
+            "wr": 42.9,
+            "pf": 1.12,
+            "net_r": 0.41,
+            "exp_r": 0.058
+          },
+          "oos": {
+            "n": 6,
+            "buys": 1,
+            "sells": 5,
+            "wr": 83.3,
+            "pf": 5.37,
+            "net_r": 4.53,
+            "exp_r": 0.755
+          },
+          "score": 7.516
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 16,
+          "buys": 8,
+          "sells": 8,
+          "wr": 62.5,
+          "pf": 2.7,
+          "net_r": 8.06,
+          "exp_r": 0.504
+        },
+        "oos": {
+          "n": 21,
+          "buys": 10,
+          "sells": 11,
+          "wr": 76.2,
+          "pf": 3.61,
+          "net_r": 14.41,
+          "exp_r": 0.686
+        }
+      }
+    },
+    "XAGUSD|1h": {
+      "symbol": "XAGUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "1h",
+      "council_title_tr": "XAGUSD · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 40.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 11,
+            "buys": 3,
+            "sells": 8,
+            "wr": 45.5,
+            "pf": 1.14,
+            "net_r": 0.88,
+            "exp_r": 0.08
+          },
+          "oos": {
+            "n": 14,
+            "buys": 3,
+            "sells": 11,
+            "wr": 71.4,
+            "pf": 2.86,
+            "net_r": 7.8,
+            "exp_r": 0.557
+          },
+          "score": 7.643
+        },
+        {
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.7,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 55,
+            "buys": 29,
+            "sells": 26,
+            "wr": 56.4,
+            "pf": 1.73,
+            "net_r": 17.73,
+            "exp_r": 0.322
+          },
+          "oos": {
+            "n": 68,
+            "buys": 25,
+            "sells": 43,
+            "wr": 51.5,
+            "pf": 1.36,
+            "net_r": 11.83,
+            "exp_r": 0.174
+          },
+          "score": 7.269
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 34,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 34,
+            "buys": 16,
+            "sells": 18,
+            "wr": 55.9,
+            "pf": 1.58,
+            "net_r": 9.05,
+            "exp_r": 0.266
+          },
+          "oos": {
+            "n": 40,
+            "buys": 20,
+            "sells": 20,
+            "wr": 52.5,
+            "pf": 1.52,
+            "net_r": 9.19,
+            "exp_r": 0.23
+          },
+          "score": 6.666
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 59,
+          "buys": 29,
+          "sells": 30,
+          "wr": 55.9,
+          "pf": 1.64,
+          "net_r": 17.3,
+          "exp_r": 0.293
+        },
+        "oos": {
+          "n": 73,
+          "buys": 28,
+          "sells": 45,
+          "wr": 45.2,
+          "pf": 0.97,
+          "net_r": -1.38,
+          "exp_r": -0.019
+        }
+      }
+    },
+    "XAGUSD|30m": {
+      "symbol": "XAGUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "30m",
+      "council_title_tr": "XAGUSD · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DMI",
+          "name_tr": "ADX/DMI kesişim",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 9,
+            "buys": 6,
+            "sells": 3,
+            "wr": 77.8,
+            "pf": 3.58,
+            "net_r": 5.58,
+            "exp_r": 0.62
+          },
+          "oos": {
+            "n": 13,
+            "buys": 7,
+            "sells": 6,
+            "wr": 76.9,
+            "pf": 4.58,
+            "net_r": 11.24,
+            "exp_r": 0.865
+          },
+          "score": 11.539
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.5,
+            "adx": 15
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 0,
+            "sells": 7,
+            "wr": 71.4,
+            "pf": 3.85,
+            "net_r": 6.02,
+            "exp_r": 0.86
+          },
+          "oos": {
+            "n": 10,
+            "buys": 2,
+            "sells": 8,
+            "wr": 80.0,
+            "pf": 3.65,
+            "net_r": 5.57,
+            "exp_r": 0.557
+          },
+          "score": 10.03
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 15,
+            "buys": 1,
+            "sells": 14,
+            "wr": 53.3,
+            "pf": 1.07,
+            "net_r": 0.55,
+            "exp_r": 0.037
+          },
+          "oos": {
+            "n": 11,
+            "buys": 7,
+            "sells": 4,
+            "wr": 72.7,
+            "pf": 3.83,
+            "net_r": 8.11,
+            "exp_r": 0.737
+          },
+          "score": 8.984
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 26,
+          "buys": 5,
+          "sells": 21,
+          "wr": 65.4,
+          "pf": 2.04,
+          "net_r": 9.96,
+          "exp_r": 0.383
+        },
+        "oos": {
+          "n": 26,
+          "buys": 12,
+          "sells": 14,
+          "wr": 76.9,
+          "pf": 4.01,
+          "net_r": 18.87,
+          "exp_r": 0.726
+        }
+      }
+    },
+    "XAGUSD|4h": {
+      "symbol": "XAGUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "4h",
+      "council_title_tr": "XAGUSD · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 6,
+            "buys": 6,
+            "sells": 0,
+            "wr": 83.3,
+            "pf": 5.28,
+            "net_r": 4.38,
+            "exp_r": 0.73
+          },
+          "oos": {
+            "n": 8,
+            "buys": 0,
+            "sells": 8,
+            "wr": 75.0,
+            "pf": 6.34,
+            "net_r": 7.32,
+            "exp_r": 0.915
+          },
+          "score": 9.966
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Market Cipher",
+          "params": {
+            "lvl": 50.0,
+            "mfi_len": 35,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.6,
+          "disc": {
+            "n": 6,
+            "buys": 2,
+            "sells": 4,
+            "wr": 66.7,
+            "pf": 4.02,
+            "net_r": 4.77,
+            "exp_r": 0.795
+          },
+          "oos": {
+            "n": 7,
+            "buys": 5,
+            "sells": 2,
+            "wr": 71.4,
+            "pf": 2.88,
+            "net_r": 3.82,
+            "exp_r": 0.545
+          },
+          "score": 8.573
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.0,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 2,
+            "buys": 2,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 3.99,
+            "net_r": 0.68,
+            "exp_r": 0.338
+          },
+          "oos": {
+            "n": 6,
+            "buys": 0,
+            "sells": 6,
+            "wr": 66.7,
+            "pf": 2.73,
+            "net_r": 3.52,
+            "exp_r": 0.586
+          },
+          "score": 6.412
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 8,
+          "buys": 8,
+          "sells": 0,
+          "wr": 62.5,
+          "pf": 4.24,
+          "net_r": 4.83,
+          "exp_r": 0.604
+        },
+        "oos": {
+          "n": 16,
+          "buys": 3,
+          "sells": 13,
+          "wr": 62.5,
+          "pf": 2.42,
+          "net_r": 7.75,
+          "exp_r": 0.484
+        }
+      }
+    },
+    "XAUUSD|15m": {
+      "symbol": "XAUUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "15m",
+      "council_title_tr": "XAUUSD · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 80.0,
+            "pf": 6.78,
+            "net_r": 6.27,
+            "exp_r": 1.253
+          },
+          "oos": {
+            "n": 5,
+            "buys": 3,
+            "sells": 2,
+            "wr": 60.0,
+            "pf": 2.38,
+            "net_r": 3.02,
+            "exp_r": 0.605
+          },
+          "score": 6.494
+        },
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.5,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 3,
+            "sells": 4,
+            "wr": 100.0,
+            "pf": 9.99,
+            "net_r": 8.23,
+            "exp_r": 1.176
+          },
+          "oos": {
+            "n": 9,
+            "buys": 4,
+            "sells": 5,
+            "wr": 55.6,
+            "pf": 1.27,
+            "net_r": 1.18,
+            "exp_r": 0.131
+          },
+          "score": 5.785
+        },
+        {
+          "family": "TSMOM",
+          "name_tr": "Zaman serisi momentumu",
+          "params": {
+            "len": 200,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 3,
+            "sells": 1,
+            "wr": 75.0,
+            "pf": 2.92,
+            "net_r": 2.19,
+            "exp_r": 0.547
+          },
+          "oos": {
+            "n": 8,
+            "buys": 7,
+            "sells": 1,
+            "wr": 50.0,
+            "pf": 1.31,
+            "net_r": 1.32,
+            "exp_r": 0.165
+          },
+          "score": 5.012
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 12,
+          "buys": 7,
+          "sells": 5,
+          "wr": 100.0,
+          "pf": 9.99,
+          "net_r": 15.91,
+          "exp_r": 1.326
+        },
+        "oos": {
+          "n": 18,
+          "buys": 11,
+          "sells": 7,
+          "wr": 55.6,
+          "pf": 1.52,
+          "net_r": 4.55,
+          "exp_r": 0.253
+        }
+      }
+    },
+    "XAUUSD|1h": {
+      "symbol": "XAUUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "1h",
+      "council_title_tr": "XAUUSD · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALLIGATOR",
+          "name_tr": "Williams Alligator",
+          "params": {
+            "scale": 1.5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 6,
+            "sells": 7,
+            "wr": 53.8,
+            "pf": 1.21,
+            "net_r": 1.32,
+            "exp_r": 0.102
+          },
+          "oos": {
+            "n": 10,
+            "buys": 3,
+            "sells": 7,
+            "wr": 80.0,
+            "pf": 4.18,
+            "net_r": 6.8,
+            "exp_r": 0.68
+          },
+          "score": 9.166
+        },
+        {
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 27,
+            "buys": 13,
+            "sells": 14,
+            "wr": 77.8,
+            "pf": 3.99,
+            "net_r": 18.9,
+            "exp_r": 0.7
+          },
+          "oos": {
+            "n": 27,
+            "buys": 8,
+            "sells": 19,
+            "wr": 55.6,
+            "pf": 1.35,
+            "net_r": 4.03,
+            "exp_r": 0.149
+          },
+          "score": 8.375
+        },
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 20,
+            "k": 2.5,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 5,
+            "buys": 1,
+            "sells": 4,
+            "wr": 40.0,
+            "pf": 1.61,
+            "net_r": 1.53,
+            "exp_r": 0.306
+          },
+          "oos": {
+            "n": 8,
+            "buys": 1,
+            "sells": 7,
+            "wr": 87.5,
+            "pf": 7.96,
+            "net_r": 7.5,
+            "exp_r": 0.937
+          },
+          "score": 8.033
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 33,
+          "buys": 14,
+          "sells": 19,
+          "wr": 63.6,
+          "pf": 1.91,
+          "net_r": 10.87,
+          "exp_r": 0.329
+        },
+        "oos": {
+          "n": 33,
+          "buys": 9,
+          "sells": 24,
+          "wr": 63.6,
+          "pf": 2.03,
+          "net_r": 11.97,
+          "exp_r": 0.363
+        }
+      }
+    },
+    "XAUUSD|30m": {
+      "symbol": "XAUUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "30m",
+      "council_title_tr": "XAUUSD · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ZSCORE",
+          "name_tr": "Z-skoru ortalamaya dönüş",
+          "params": {
+            "n": 50,
+            "k": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 8,
+            "buys": 5,
+            "sells": 3,
+            "wr": 62.5,
+            "pf": 2.17,
+            "net_r": 3.85,
+            "exp_r": 0.481
+          },
+          "oos": {
+            "n": 7,
+            "buys": 4,
+            "sells": 3,
+            "wr": 57.1,
+            "pf": 1.88,
+            "net_r": 2.82,
+            "exp_r": 0.402
+          },
+          "score": 5.534
+        },
+        {
+          "family": "ICHIMOKU_P",
+          "name_tr": "Ichimoku (ayarlı)",
+          "params": {
+            "t": 20,
+            "k": 26,
+            "s": 52
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 2,
+            "sells": 11,
+            "wr": 53.8,
+            "pf": 1.14,
+            "net_r": 0.89,
+            "exp_r": 0.069
+          },
+          "oos": {
+            "n": 21,
+            "buys": 11,
+            "sells": 10,
+            "wr": 52.4,
+            "pf": 1.53,
+            "net_r": 5.45,
+            "exp_r": 0.259
+          },
+          "score": 4.885
+        },
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 200
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.5,
+          "disc": {
+            "n": 8,
+            "buys": 1,
+            "sells": 7,
+            "wr": 50.0,
+            "pf": 1.22,
+            "net_r": 0.99,
+            "exp_r": 0.124
+          },
+          "oos": {
+            "n": 9,
+            "buys": 5,
+            "sells": 4,
+            "wr": 55.6,
+            "pf": 1.52,
+            "net_r": 2.24,
+            "exp_r": 0.248
+          },
+          "score": 4.047
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 24,
+          "buys": 6,
+          "sells": 18,
+          "wr": 58.3,
+          "pf": 1.63,
+          "net_r": 6.96,
+          "exp_r": 0.29
+        },
+        "oos": {
+          "n": 32,
+          "buys": 16,
+          "sells": 16,
+          "wr": 50.0,
+          "pf": 1.44,
+          "net_r": 7.3,
+          "exp_r": 0.228
+        }
+      }
+    },
+    "XAUUSD|4h": {
+      "symbol": "XAUUSD",
+      "asset_group": "GOLD_METALS",
+      "timeframe": "4h",
+      "council_title_tr": "XAUUSD · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 25,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 2,
+            "buys": 2,
+            "sells": 0,
+            "wr": 50.0,
+            "pf": 1.99,
+            "net_r": 1.02,
+            "exp_r": 0.508
+          },
+          "oos": {
+            "n": 7,
+            "buys": 0,
+            "sells": 7,
+            "wr": 85.7,
+            "pf": 8.0,
+            "net_r": 7.24,
+            "exp_r": 1.034
+          },
+          "score": 7.359
+        },
+        {
+          "family": "PSAR",
+          "name_tr": "Parabolic SAR",
+          "params": {
+            "step": 0.01,
+            "max": 0.2,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 4,
+            "buys": 3,
+            "sells": 1,
+            "wr": 50.0,
+            "pf": 1.18,
+            "net_r": 0.36,
+            "exp_r": 0.091
+          },
+          "oos": {
+            "n": 10,
+            "buys": 0,
+            "sells": 10,
+            "wr": 70.0,
+            "pf": 3.73,
+            "net_r": 8.37,
+            "exp_r": 0.837
+          },
+          "score": 7.339
+        },
+        {
+          "family": "QQE",
+          "name_tr": "QQE",
+          "params": {
+            "rsi": 14,
+            "sf": 5,
+            "factor": 3.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 4,
+            "sells": 1,
+            "wr": 60.0,
+            "pf": 1.76,
+            "net_r": 1.55,
+            "exp_r": 0.31
+          },
+          "oos": {
+            "n": 11,
+            "buys": 0,
+            "sells": 11,
+            "wr": 63.6,
+            "pf": 2.72,
+            "net_r": 6.06,
+            "exp_r": 0.55
+          },
+          "score": 6.618
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 5,
+          "buys": 4,
+          "sells": 1,
+          "wr": 60.0,
+          "pf": 1.76,
+          "net_r": 1.55,
+          "exp_r": 0.311
+        },
+        "oos": {
+          "n": 11,
+          "buys": 0,
+          "sells": 11,
+          "wr": 63.6,
+          "pf": 2.73,
+          "net_r": 6.08,
+          "exp_r": 0.553
+        }
+      }
+    },
+    "XRP/USDT|15m": {
+      "symbol": "XRP/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "15m",
+      "council_title_tr": "XRP/USDT · 15dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 2.0,
+            "adx": 25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 11,
+            "buys": 5,
+            "sells": 6,
+            "wr": 54.5,
+            "pf": 1.06,
+            "net_r": 0.31,
+            "exp_r": 0.028
+          },
+          "oos": {
+            "n": 13,
+            "buys": 3,
+            "sells": 10,
+            "wr": 69.2,
+            "pf": 3.87,
+            "net_r": 10.0,
+            "exp_r": 0.769
+          },
+          "score": 8.839
+        },
+        {
+          "family": "SQUEEZE_P",
+          "name_tr": "Sıkışma (ayarlı)",
+          "params": {
+            "bb": 2.0,
+            "kc": 1.25
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 5,
+            "buys": 2,
+            "sells": 3,
+            "wr": 60.0,
+            "pf": 2.29,
+            "net_r": 2.89,
+            "exp_r": 0.579
+          },
+          "oos": {
+            "n": 5,
+            "buys": 2,
+            "sells": 3,
+            "wr": 80.0,
+            "pf": 4.22,
+            "net_r": 3.72,
+            "exp_r": 0.745
+          },
+          "score": 7.951
+        },
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 80
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 13,
+            "buys": 5,
+            "sells": 8,
+            "wr": 53.8,
+            "pf": 1.64,
+            "net_r": 3.27,
+            "exp_r": 0.251
+          },
+          "oos": {
+            "n": 20,
+            "buys": 4,
+            "sells": 16,
+            "wr": 60.0,
+            "pf": 1.92,
+            "net_r": 8.08,
+            "exp_r": 0.404
+          },
+          "score": 6.376
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 17,
+          "buys": 6,
+          "sells": 11,
+          "wr": 58.8,
+          "pf": 1.49,
+          "net_r": 3.8,
+          "exp_r": 0.223
+        },
+        "oos": {
+          "n": 23,
+          "buys": 5,
+          "sells": 18,
+          "wr": 65.2,
+          "pf": 2.39,
+          "net_r": 12.5,
+          "exp_r": 0.543
+        }
+      }
+    },
+    "XRP/USDT|1h": {
+      "symbol": "XRP/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "1h",
+      "council_title_tr": "XRP/USDT · 1sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 1.6,
+            "flt": "ema200"
+          },
+          "ema200_gate": false,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 8,
+            "buys": 4,
+            "sells": 4,
+            "wr": 62.5,
+            "pf": 3.37,
+            "net_r": 5.35,
+            "exp_r": 0.669
+          },
+          "oos": {
+            "n": 7,
+            "buys": 4,
+            "sells": 3,
+            "wr": 71.4,
+            "pf": 4.15,
+            "net_r": 6.84,
+            "exp_r": 0.978
+          },
+          "score": 11.019
+        },
+        {
+          "family": "RANGEF",
+          "name_tr": "Range Filter",
+          "params": {
+            "per": 100,
+            "mult": 4.0,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 18,
+            "buys": 9,
+            "sells": 9,
+            "wr": 44.4,
+            "pf": 1.4,
+            "net_r": 3.43,
+            "exp_r": 0.191
+          },
+          "oos": {
+            "n": 15,
+            "buys": 4,
+            "sells": 11,
+            "wr": 73.3,
+            "pf": 3.33,
+            "net_r": 9.83,
+            "exp_r": 0.655
+          },
+          "score": 9.02
+        },
+        {
+          "family": "TSMOM",
+          "name_tr": "Zaman serisi momentumu",
+          "params": {
+            "len": 50,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 45,
+            "buys": 27,
+            "sells": 18,
+            "wr": 53.3,
+            "pf": 1.33,
+            "net_r": 6.79,
+            "exp_r": 0.151
+          },
+          "oos": {
+            "n": 42,
+            "buys": 23,
+            "sells": 19,
+            "wr": 61.9,
+            "pf": 2.02,
+            "net_r": 16.6,
+            "exp_r": 0.395
+          },
+          "score": 7.808
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 53,
+          "buys": 31,
+          "sells": 22,
+          "wr": 50.9,
+          "pf": 1.45,
+          "net_r": 10.8,
+          "exp_r": 0.204
+        },
+        "oos": {
+          "n": 47,
+          "buys": 25,
+          "sells": 22,
+          "wr": 61.7,
+          "pf": 1.93,
+          "net_r": 16.98,
+          "exp_r": 0.361
+        }
+      }
+    },
+    "XRP/USDT|30m": {
+      "symbol": "XRP/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "30m",
+      "council_title_tr": "XRP/USDT · 30dk Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend (ATR-RSI)",
+          "params": {
+            "per": 10,
+            "mult": 1.2,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 1.9,
+          "disc": {
+            "n": 6,
+            "buys": 1,
+            "sells": 5,
+            "wr": 50.0,
+            "pf": 1.61,
+            "net_r": 1.97,
+            "exp_r": 0.329
+          },
+          "oos": {
+            "n": 6,
+            "buys": 3,
+            "sells": 3,
+            "wr": 66.7,
+            "pf": 3.5,
+            "net_r": 3.9,
+            "exp_r": 0.649
+          },
+          "score": 7.601
+        },
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 50,
+            "flt": "none"
+          },
+          "ema200_gate": true,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 11,
+            "buys": 3,
+            "sells": 8,
+            "wr": 54.5,
+            "pf": 1.9,
+            "net_r": 4.14,
+            "exp_r": 0.377
+          },
+          "oos": {
+            "n": 14,
+            "buys": 3,
+            "sells": 11,
+            "wr": 57.1,
+            "pf": 1.79,
+            "net_r": 5.06,
+            "exp_r": 0.362
+          },
+          "score": 5.975
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 120,
+            "flt": "none"
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 39,
+            "buys": 20,
+            "sells": 19,
+            "wr": 53.8,
+            "pf": 1.27,
+            "net_r": 4.57,
+            "exp_r": 0.117
+          },
+          "oos": {
+            "n": 40,
+            "buys": 19,
+            "sells": 21,
+            "wr": 55.0,
+            "pf": 1.34,
+            "net_r": 6.32,
+            "exp_r": 0.158
+          },
+          "score": 5.749
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 40,
+          "buys": 20,
+          "sells": 20,
+          "wr": 52.5,
+          "pf": 1.2,
+          "net_r": 3.52,
+          "exp_r": 0.088
+        },
+        "oos": {
+          "n": 45,
+          "buys": 19,
+          "sells": 26,
+          "wr": 53.3,
+          "pf": 1.3,
+          "net_r": 6.59,
+          "exp_r": 0.146
+        }
+      }
+    },
+    "XRP/USDT|4h": {
+      "symbol": "XRP/USDT",
+      "asset_group": "CRYPTO",
+      "timeframe": "4h",
+      "council_title_tr": "XRP/USDT · 4sa Özel Uzman Konseyi",
+      "specialists": [
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 80
+          },
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 7,
+            "buys": 3,
+            "sells": 4,
+            "wr": 71.4,
+            "pf": 3.23,
+            "net_r": 4.58,
+            "exp_r": 0.655
+          },
+          "oos": {
+            "n": 7,
+            "buys": 0,
+            "sells": 7,
+            "wr": 57.1,
+            "pf": 4.05,
+            "net_r": 4.74,
+            "exp_r": 0.677
+          },
+          "score": 9.966
+        },
+        {
+          "family": "CONNORS",
+          "name_tr": "Connors RSI2",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 2.0,
+          "disc": {
+            "n": 10,
+            "buys": 6,
+            "sells": 4,
+            "wr": 70.0,
+            "pf": 3.21,
+            "net_r": 5.34,
+            "exp_r": 0.534
+          },
+          "oos": {
+            "n": 16,
+            "buys": 4,
+            "sells": 12,
+            "wr": 62.5,
+            "pf": 2.73,
+            "net_r": 8.44,
+            "exp_r": 0.528
+          },
+          "score": 9.617
+        },
+        {
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "ema200_gate": false,
+          "sl_atr": 1.75,
+          "disc": {
+            "n": 10,
+            "buys": 6,
+            "sells": 4,
+            "wr": 70.0,
+            "pf": 3.22,
+            "net_r": 5.67,
+            "exp_r": 0.567
+          },
+          "oos": {
+            "n": 16,
+            "buys": 3,
+            "sells": 13,
+            "wr": 62.5,
+            "pf": 2.53,
+            "net_r": 9.44,
+            "exp_r": 0.59
+          },
+          "score": 9.222
+        }
+      ],
+      "evidence": {
+        "disc": {
+          "n": 15,
+          "buys": 9,
+          "sells": 6,
+          "wr": 73.3,
+          "pf": 3.93,
+          "net_r": 10.16,
+          "exp_r": 0.677
+        },
+        "oos": {
+          "n": 24,
+          "buys": 6,
+          "sells": 18,
+          "wr": 58.3,
+          "pf": 2.43,
+          "net_r": 11.5,
+          "exp_r": 0.479
+        }
+      }
+    }
+  }
+}
