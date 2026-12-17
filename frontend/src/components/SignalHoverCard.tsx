@@ -26,11 +26,25 @@ function parseApexPillarsTr(combo: string): {
     .map((p) => p.trim())
     .filter(Boolean);
   const regimePart = parts.find((p) => p.startsWith("Rejim:")) ?? "Rejim: Kapanmış Mum Onaylı";
-  const structParts = parts.filter((p) => p.startsWith("Yapı:") || p.startsWith("EMA20") || p.startsWith("4S/1G") || p.startsWith("Hacim & Sıkışma:") || p.startsWith("CLV") || p.startsWith("Hacim Z"));
-  const derivParts = parts.filter((p) => p.startsWith("Türev & Makro:") || p.startsWith("Maliyet/TP1") || p.startsWith("BTC") || p.startsWith("Londra"));
+  const structParts = parts.filter(
+    (p) =>
+      p.startsWith("Yapı") ||
+      p.startsWith("EMA20") ||
+      p.startsWith("4S/1G") ||
+      p.startsWith("Hacim") ||
+      p.startsWith("CLV"),
+  );
+  const derivParts = parts.filter(
+    (p) =>
+      p.startsWith("Türev & Makro:") ||
+      p.startsWith("Maliyet/TP1") ||
+      p.startsWith("BTC") ||
+      p.startsWith("Londra") ||
+      p.startsWith("Çapraz"),
+  );
   return {
     regimeTr: regimePart,
-    structVolTr: structParts.join(" · ") || "Yapı & Hacim: Kırılım + Sıkışma Çözülümü + CLV Onaylı",
+    structVolTr: structParts.join(" · ") || "Yapı & Hacim: Arketip Kırılımı / Denge Tepkisi + CLV Onaylı",
     derivMacroTr: derivParts.join(" · ") || "Türev & Makro: Çapraz Varlık ve Komisyon Kapısı Temiz",
   };
 }
@@ -38,7 +52,7 @@ function parseApexPillarsTr(combo: string): {
 /** Hover/click explanation for a BUY / SELL marker: why it fired, levels, and how it ended. */
 export function SignalHoverCard({ signal, decimals }: { signal: ImmutableSignalRecord; decimals: number }) {
   const isBuy = signal.direction === "BUY";
-  const isApex = signal.id.startsWith("apex-") || signal.signal_engine === "APEX_TRUTH_V1";
+  const isApex = signal.id.startsWith("apex-") || Boolean(signal.signal_engine?.startsWith("APEX_TRUTH"));
   const { title, reasons } = explainSignalTr(signal);
   const fx = (v: number) => (Number.isFinite(v) ? v.toFixed(decimals) : "—");
   const outcomeColor =
@@ -78,7 +92,7 @@ export function SignalHoverCard({ signal, decimals }: { signal: ImmutableSignalR
           <span className="text-ink">Giriş: {fx(signal.entry_price)}</span>
           <span className="text-short">SL (-1.0R): {fx(signal.sl_price)}</span>
           <span className="text-long">TP1 (+1.5R %50): {fx(signal.tp1_price)}</span>
-          <span className="text-[#38BDF8]">TP2 (+3.0R): {fx(signal.tp2_price)}</span>
+          <span className="text-[#38BDF8]">TP2 (Ana Hedef): {fx(signal.tp2_price)}</span>
         </div>
 
         <div className="mt-1.5 space-y-1 text-[11px] leading-snug text-ink/90">

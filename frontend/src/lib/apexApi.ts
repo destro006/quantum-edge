@@ -1,4 +1,4 @@
-/** Typed API client for APEX (`APEX_TRUTH_V1`) Zero-Hallucination Signal & Regime Engine. */
+/** Typed API client for APEX (`APEX_TRUTH_V1_2`) Zero-Hallucination Signal & Regime Engine. */
 
 import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 
@@ -28,6 +28,8 @@ export interface ApexScorecard {
   sharpe_per_trade?: number;
   deflated_sharpe_ratio?: number;
   positive_years?: number;
+  compression_breakout_trades?: number;
+  trend_value_sweep_trades?: number;
 }
 
 export interface ApexPairXray {
@@ -157,6 +159,7 @@ export interface ApexSignalsResponse {
   engine_version: string;
   symbol: string;
   supported: boolean;
+  supported_symbols?: string[];
   timeframe: string;
   range_key: string;
   window_start_ts: number;
@@ -165,6 +168,8 @@ export interface ApexSignalsResponse {
   exit_describe_tr: string;
   xray: ApexPairXray | null;
   stats: ApexScorecard;
+  total_signals_available?: number;
+  last_signal?: ApexSignalRecord | null;
   signals: ApexSignalRecord[];
 }
 

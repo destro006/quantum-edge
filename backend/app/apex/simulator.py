@@ -1,5 +1,5 @@
 """
-Pessimistic, Fee-Honest Execution Simulator & Asymmetric R:R Geometry for APEX (`APEX_TRUTH_V1`).
+Pessimistic, Fee-Honest Execution Simulator & Asymmetric R:R Geometry for APEX (`APEX_TRUTH_V1_2`).
 
 Core Mathematical Guarantees:
   1. Sub-1R (`TP0.5`, `HALF_BE`) win-rate inflation tricks are strictly banned (`ValueError`).

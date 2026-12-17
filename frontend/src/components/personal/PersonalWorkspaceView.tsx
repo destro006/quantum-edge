@@ -958,6 +958,7 @@ export function PersonalWorkspaceView() {
               void personalApi.updateConfig({ default_timeframe: nextTf }).catch(() => {});
             }}
             onLotChange={setActiveLot}
+            onSelectSymbol={setSelectedSymbol}
             onTradeAmountUsdChange={setActiveTradeUsd}
             onLevelsChange={(lv) => {
               setLevelSyncMode("locked");

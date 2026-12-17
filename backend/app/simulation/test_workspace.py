@@ -1696,10 +1696,6 @@ class TestSimulationWorkspaceService:
         if not apex_cfg.get("enabled", True):
             return used_margin
 
-        slot = (int(now_ts) // HARMAN_SLOT_SEC) * HARMAN_SLOT_SEC
-        if now_ts - slot > HARMAN_WINDOW_SEC:
-            return used_margin
-
         reg_doc = await asyncio.to_thread(load_apex_registry_sync)
         pairs_reg = reg_doc.get("pairs") or {}
         budget = 3
@@ -1709,6 +1705,10 @@ class TestSimulationWorkspaceService:
                 break
             pinfo = pairs_reg.get(sym)
             if not pinfo or not pinfo.get("supported") or sym in open_symbols:
+                continue
+            pair_tf_sec = timeframe_to_seconds(str(pinfo.get("timeframe") or "4h"))
+            slot = (int(now_ts) // pair_tf_sec) * pair_tf_sec
+            if now_ts - slot > min(HARMAN_WINDOW_SEC, max(1800, pair_tf_sec // 2)):
                 continue
             last = self._apex_checked_hour.get(sym, 0)
             if last >= slot and now_ts - last < HARMAN_RECHECK_SEC:
@@ -1805,7 +1805,7 @@ class TestSimulationWorkspaceService:
                 strategy_source="AI_TRADER",
                 entry_context_override={
                     "engine": APEX_ID,
-                    "engine_version": "APEX_TRUTH_V1",
+                    "engine_version": "APEX_TRUTH_V1_2",
                     "exit_profile": ENGINE_PLAN_PROFILE,
                     "exit_plan": apex_plan,
                     "timeframe": tf,

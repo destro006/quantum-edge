@@ -1,5 +1,5 @@
 """
-APEX (`APEX_TRUTH_V1`) Isolated, Toggleable Zero-Hallucination Signal & Market-Regime Engine.
+APEX (`APEX_TRUTH_V1_2`) Isolated, Toggleable Zero-Hallucination Signal & Market-Regime Engine.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 """
-Persistent runtime configuration & instant O(1) master ON/OFF state for APEX (`APEX_TRUTH_V1`).
+Persistent runtime configuration & instant O(1) master ON/OFF state for APEX (`APEX_TRUTH_V1_2`).
 
 Stored in dedicated SQLite database `qe_apex_signals.db` inside `settings.resolved_data_dir`
 with lean WAL pragmas and `/tmp` fallback only on genuine disk-full / read-only volume errors.

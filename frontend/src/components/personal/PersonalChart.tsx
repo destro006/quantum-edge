@@ -112,6 +112,7 @@ export const PersonalChart = memo(function PersonalChart({
   workspaceScope = "PERSONAL",
   liveBrokerConnected = false,
   activeTimeframe,
+  onSelectSymbol,
   onSelectTimeframe,
   onLotChange,
   onTradeAmountUsdChange,
@@ -137,6 +138,7 @@ export const PersonalChart = memo(function PersonalChart({
   workspaceScope?: "PERSONAL" | "TEST";
   liveBrokerConnected?: boolean;
   activeTimeframe?: string;
+  onSelectSymbol?: (sym: string) => void;
   onSelectTimeframe?: (tf: string) => void;
   onLotChange?: (nextLot: number) => void;
   onTradeAmountUsdChange?: (nextUsd: number) => void;
@@ -229,7 +231,11 @@ export const PersonalChart = memo(function PersonalChart({
   const sym = data?.symbol || config.default_symbol || "XAUUSD";
   const stPack = useSupertrendSignals(sym, showSupertrend);
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  const engineLayer = useSignalEngineLayer(sym, workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO");
+  const engineLayer = useSignalEngineLayer(
+    sym,
+    workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO",
+    rangeKey,
+  );
   stHoverRef.current = [
     ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
     ...engineLayer.hoverRecords,
@@ -1186,7 +1192,12 @@ export const PersonalChart = memo(function PersonalChart({
             <span>NFI Sinyalleri: {showImmutableSignals ? "AÇIK" : "GİZLİ"}</span>
           </button>
 
-          <EngineToggles layer={engineLayer} size="xs" />
+          <EngineToggles
+            layer={engineLayer}
+            size="xs"
+            onSelectSymbol={onSelectSymbol}
+            onSelectRange={setRangeKey}
+          />
 
           <button
             type="button"

@@ -78,7 +78,7 @@ export function engineSignalItems(meta: SignalEngineMeta, signals: EngineSignal[
 export const BLEND_RIM = "#F8FAFC";
 export const APEX_RIM = "#38BDF8";
 
-/** APEX (`APEX_TRUTH_V1`) zero-hallucination closed-bar signals: electric-cyan rim (`◈ APEX`). */
+/** APEX (`APEX_TRUTH_V1_2`) zero-hallucination closed-bar signals: electric-cyan rim (`◈ APEX`). */
 export function apexSignalItems(signals: ApexSignalRecord[]): SignalItem[] {
   return signals.map((s) => {
     const r = s.realized_r;
@@ -116,8 +116,8 @@ export function apexHoverRecords(signals: ApexSignalRecord[], symbol: string): I
     outcome_label_tr: s.outcome_label_tr,
     realized_r: s.realized_r,
     resolved_ts: s.resolved_ts,
-    signal_engine: "APEX_TRUTH_V1",
-    badge_tr: `◈ APEX (APEX_TRUTH_V1) · TP1 +${s.tp1_r.toFixed(1)}R (%50) · TP2 +${s.tp2_r.toFixed(1)}R · Kötümser SL-Öncelikli`,
+    signal_engine: "APEX_TRUTH_V1_2",
+    badge_tr: `◈ APEX (APEX_TRUTH_V1_2) · TP1 +${s.tp1_r.toFixed(1)}R (%50) · TP2 +${s.tp2_r.toFixed(1)}R · Kötümser SL-Öncelikli`,
   }));
 }
 

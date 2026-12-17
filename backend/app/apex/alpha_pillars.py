@@ -1,14 +1,26 @@
 """
-3 Orthogonal (Non-Collinear) Deterministic Alpha Pillars for APEX (`APEX_TRUTH_V1`).
+3 Orthogonal (Non-Collinear) Deterministic Alpha Pillars for APEX (`APEX_TRUTH_V1_2`).
 
-Zero LLM guessing, zero unclosed-bar evaluation:
-  - Pillar A: Structural Displacement & Value Location (`BOS` with body >= 1.1*ATR OR Causal Liquidity
-              Sweep + Immediate Structural Close Reclaim, PLUS Anti-Chase Equilibrium Filter `|close - EMA20|/ATR <= 1.85`)
-  - Pillar B: Volatility Compression-to-Expansion & Real Participation (Prior BB/KC or ATR coil resolving
-              with Volume Z-Score confirmation and Close Location Value `CLV >= 0.65` BUY / `<= 0.35` SELL)
-  - Pillar C: Cross-Asset, Derivatives & Macro Veto Gate (BTC 4H regime + fast impulse veto for altcoins,
-              Binance -> Bybit -> OKX funding/OI crowding veto, Gold/FX +-60m FOMC/CPI/NFP macro veto,
-              and Spot XAUUSD vs PAXG/USDT wick/basis sanity guard)
+Resolves the V1 Coil-vs-ER_20 mathematical bottleneck by splitting entry regimes into two
+causal, non-contradictory institutional archetypes on strictly closed bars (`0..idx` only):
+
+  - Archetype 1 — `COMPRESSION_BREAKOUT` (Sıkışma Kırılımı):
+      Triggered from `COMPRESSION_COIL` (`prior_min_bb_kc <= coil_bb_kc_max` or low prior ATR
+      percentile squeeze) WITHOUT requiring high backward `ER_20`; requires confirmed `BOS`
+      breakout with strong single-bar body displacement (`>= disp_body_atr * ATR`), `CLV`
+      confirmation (`>= 0.65` BUY / `<= 0.35` SELL), `Volume Z-Score` expansion, equilibrium
+      origin (anti-chase), and HTF (`4H`/`1D`) non-opposition.
+
+  - Archetype 2 — `TREND_VALUE_SWEEP` (Trend İçi Likidite Süpürmesi / Denge Geri Çekilmesi):
+      Triggered during established `TREND_EXPANSION` (`ER_20 >= er_min`, `CHOP_14 <= chop_max`,
+      aligned `4H + 1D` trend) WITHOUT requiring `require_coil=True`; fires when price pulls back
+      into equilibrium (`|close - EMA20| <= pullback_max_ext_atr * ATR`) and either sweeps a
+      short-term `N`-bar high/low or reclaims `EMA20 / KAMA` with a strong `CLV` rejection body.
+
+  - Pillar C — Cross-Asset, Derivatives & Macro Veto Gate:
+      BTC 4H regime + fast crash/spike impulse veto for altcoins, Binance -> Bybit -> OKX
+      derivatives crowding veto, Gold/FX +-60m FOMC/CPI/NFP macro veto, and Spot XAUUSD vs
+      PAXG/USDT wick/basis sanity guard.
 """
 
 from __future__ import annotations
@@ -42,30 +54,43 @@ logger = logging.getLogger("quantum_edge.apex.pillars")
 BYBIT_REST_URL = "https://api.bybit.com"
 OKX_REST_URL = "https://www.okx.com"
 
+ARCHETYPE_COMPRESSION_BREAKOUT = "COMPRESSION_BREAKOUT"
+ARCHETYPE_TREND_VALUE_SWEEP = "TREND_VALUE_SWEEP"
+
+ARCHETYPE_LABELS_TR: dict[str, str] = {
+    ARCHETYPE_COMPRESSION_BREAKOUT: "Sıkışma Kırılımı",
+    ARCHETYPE_TREND_VALUE_SWEEP: "Trend İçi Likidite Süpürmesi",
+}
+
 _DERIVATIVES_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _DERIVATIVES_TTL_SEC = 300.0
 
 
 @dataclass(frozen=True)
 class ApexPillarParams:
-    """Deterministic, textbook-bounded parameter set for APEX 3-pillar evaluation."""
+    """Deterministic, textbook-bounded parameter set for APEX_TRUTH_V1_2 dual-archetype evaluation."""
 
-    er_min: float = 0.28
+    er_min: float = 0.25
     chop_max: float = 61.8
     shock_vol_pct: float = 0.92
     bos_lookback: int = 10
-    sweep_lookback: int = 6
-    disp_body_atr: float = 1.10
-    max_ema20_ext_atr: float = 1.85
+    sweep_lookback: int = 5
+    disp_body_atr: float = 0.88
+    sweep_body_atr: float = 0.38
+    max_ema20_ext_atr: float = 2.05
+    pullback_max_ext_atr: float = 1.30
     rsi_buy_max: float = 73.0
     rsi_sell_min: float = 27.0
-    htf_min_bias: float = 0.15
-    require_coil: bool = True
-    coil_bb_kc_max: float = 1.14
-    vol_z_min: float = 0.05
+    htf_min_bias: float = 0.14
+    htf_non_oppose_min: float = -0.05
+    require_coil: bool = False
+    coil_bb_kc_max: float = 1.10
+    coil_vol_pct_max: float = 0.36
+    vol_z_min: float = 0.00
+    sweep_vol_z_min: float = -0.25
     clv_buy_min: float = 0.65
     clv_sell_max: float = 0.35
-    btc_oppose_bias: float = 0.20
+    btc_oppose_bias: float = 0.22
     btc_shock_atr: float = 2.20
     swing_sl_lookback: int = 8
     sl_pad_atr: float = 0.35
@@ -76,14 +101,18 @@ class ApexPillarParams:
 
 INSTITUTIONAL_DEFAULT_PARAMS = ApexPillarParams()
 BALANCED_DEFAULT_PARAMS = ApexPillarParams(
-    er_min=0.24,
+    er_min=0.23,
     chop_max=63.5,
     bos_lookback=8,
     sweep_lookback=5,
-    disp_body_atr=1.05,
-    htf_min_bias=0.05,
-    coil_bb_kc_max=1.20,
+    disp_body_atr=0.82,
+    sweep_body_atr=0.35,
+    pullback_max_ext_atr=1.35,
+    htf_min_bias=0.10,
+    htf_non_oppose_min=-0.08,
+    coil_bb_kc_max=1.14,
     vol_z_min=-0.05,
+    sweep_vol_z_min=-0.35,
 )
 
 
@@ -98,8 +127,9 @@ def params_from_dict(raw: Optional[dict[str, Any]], strictness_mode: str = "INST
         else:
             kw[field_name] = getattr(base, field_name)
     if str(strictness_mode).upper() == "BALANCED":
-        kw["er_min"] = min(float(kw["er_min"]), 0.25)
+        kw["er_min"] = min(float(kw["er_min"]), 0.24)
         kw["vol_z_min"] = min(float(kw["vol_z_min"]), 0.0)
+        kw["sweep_vol_z_min"] = min(float(kw["sweep_vol_z_min"]), -0.30)
     return ApexPillarParams(**kw)
 
 
@@ -171,7 +201,6 @@ def build_causal_btc_leader_arrays(
         closes_f = btf + fast_sec
         idxf = np.searchsorted(closes_f, base_closes, side="right") - 1
         okf = idxf >= 15
-        # Keep whichever impulse magnitude is sharper (4H vs fast 1H/2H crash/spike)
         fast_vals = imp_f[idxf[okf]]
         cur_vals = btc_impulse_atr[okf]
         btc_impulse_atr[okf] = np.where(np.abs(fast_vals) > np.abs(cur_vals), fast_vals, cur_vals)
@@ -329,12 +358,12 @@ def check_macro_event_veto(
     window_minutes: int = 60,
 ) -> Optional[str]:
     """
-    Enforce +-60m high-impact macro event veto (FOMC/CPI/NFP/Rate Decisions) for Gold (XAUUSD) & FX.
+    Enforce +-60m high-impact macro event veto (FOMC/CPI/NFP/Rate Decisions) for Gold (XAUUSD), FX & Indices.
     Works both with `minutes_until` (live calendar) and `timestamp` / `event_ts` (explicit timestamp).
     """
     ac_u = str(asset_class or "").upper()
     sym_u = str(symbol or "").upper()
-    is_gold_or_fx = sym_u in GOLD_SYMBOLS or ac_u in ("COMMODITIES", "FOREX", "GOLD", "FX")
+    is_gold_or_fx = sym_u in GOLD_SYMBOLS or ac_u in ("COMMODITIES", "FOREX", "INDICES", "GOLD", "FX")
     if not is_gold_or_fx or not macro_events:
         return None
 
@@ -413,7 +442,7 @@ def check_spot_vs_paxg_sanity(
 
 
 # ---------------------------------------------------------------------------
-# Core Single-Bar Causal 3-Pillar Evaluator
+# Core Single-Bar Causal Dual-Archetype 3-Pillar Evaluator
 # ---------------------------------------------------------------------------
 def evaluate_apex_bar_at(
     idx: int,
@@ -436,9 +465,9 @@ def evaluate_apex_bar_at(
     is_fallback: bool = False,
 ) -> dict[str, Any]:
     """
-    Evaluate closed bar `idx` across the Regime Gate + 3 Orthogonal Alpha Pillars + Fee-Erosion Gate.
+    Evaluate closed bar `idx` across the 4-State Regime Gate + Dual Orthogonal Entry Archetypes
+    (`COMPRESSION_BREAKOUT` vs `TREND_VALUE_SWEEP`) + Pillar C Cross-Asset/Macro Shield + Fee Gate.
     Strictly causal: depends ONLY on indices `0..idx`.
-    Returns either an approved signal setup (`signal=True`) or a detailed Turkish veto diagnostic (`signal=False`).
     """
     prm = params or params_from_dict(None, strictness_mode=strictness_mode)
     tf_sec = timeframe_to_seconds(timeframe)
@@ -456,6 +485,8 @@ def evaluate_apex_bar_at(
         er_min_override=prm.er_min,
         chop_max_override=prm.chop_max,
         shock_vol_pct=prm.shock_vol_pct,
+        coil_bb_kc_max=prm.coil_bb_kc_max,
+        coil_vol_pct_max=prm.coil_vol_pct_max,
     )
     if not reg["allowed"]:
         return {
@@ -474,12 +505,29 @@ def evaluate_apex_bar_at(
     c = float(arrays["c"][idx])
     atr = float(arrays["atr14"][idx])
     ema20 = float(arrays["ema20"][idx])
+    kama20 = (
+        float(arrays["kama20"][idx])
+        if ("kama20" in arrays and math.isfinite(arrays["kama20"][idx]))
+        else ema20
+    )
+    ema50 = float(arrays["ema50"][idx]) if math.isfinite(arrays["ema50"][idx]) else ema20
+    ema50_slope = float(arrays["ema50_slope"][idx]) if "ema50_slope" in arrays else 0.0
+    adx14 = float(arrays["adx14"][idx]) if math.isfinite(arrays["adx14"][idx]) else 0.0
     rsi14 = float(arrays["rsi14"][idx]) if math.isfinite(arrays["rsi14"][idx]) else 50.0
+    er_now = float(arrays["er20"][idx]) if math.isfinite(arrays["er20"][idx]) else 0.0
+    er_prev = float(arrays["er20"][idx - 1]) if (idx >= 1 and math.isfinite(arrays["er20"][idx - 1])) else 0.0
     htf_bias = float(arrays["htf_bias"][idx])
+    htf_4h_b = float(arrays["htf_4h_bias"][idx]) if "htf_4h_bias" in arrays else htf_bias
+    htf_1d_b = float(arrays["htf_1d_bias"][idx]) if "htf_1d_bias" in arrays else htf_bias
     clv = float(arrays["clv"][idx])
     vol_z = float(arrays["vol_z"][idx])
-    bb_kc_prev = float(arrays["bb_kc_ratio"][idx - 1]) if idx >= 1 else float(arrays["bb_kc_ratio"][idx])
-    coil_rec = bool(arrays["coil_recent"][idx] > 0.5) or (bb_kc_prev <= prm.coil_bb_kc_max)
+    prior_bb_kc = (
+        float(arrays["prior_min_bb_kc"][idx])
+        if "prior_min_bb_kc" in arrays
+        else (float(arrays["bb_kc_ratio"][idx - 1]) if idx >= 1 else float(arrays["bb_kc_ratio"][idx]))
+    )
+    has_prior_coil = bool(reg.get("has_prior_coil"))
+    is_trend_expansion = bool(reg.get("is_trend_expansion"))
     tr_now = float(arrays["tr"][idx])
     bar_ts = int(arrays["t"][idx])
     bar_close_ts = bar_ts + tf_sec
@@ -495,9 +543,6 @@ def evaluate_apex_bar_at(
             "veto_tr": "Veto: ATR veya EMA20 hesaplaması henüz dengelenmedi",
         }
 
-    # -----------------------------------------------------------------------
-    # PILLAR A: Structural Displacement (BOS or Liquidity Sweep Reclaim)
-    # -----------------------------------------------------------------------
     bos_lb = max(4, int(prm.bos_lookback))
     sw_lb = max(3, int(prm.sweep_lookback))
     prior_high_bos = float(np.max(arrays["h"][max(0, idx - bos_lb) : idx]))
@@ -505,63 +550,301 @@ def evaluate_apex_bar_at(
 
     body_signed = c - o
     body_atr = abs(body_signed) / atr
+    ext_atr = abs(c - ema20) / atr
+    open_ext_atr = abs(o - ema20) / atr
 
-    bos_buy = (c > prior_high_bos) and (body_signed >= prm.disp_body_atr * atr)
-    bos_sell = (c < prior_low_bos) and (-body_signed >= prm.disp_body_atr * atr)
+    # -----------------------------------------------------------------------
+    # ARCHETYPE 1: `COMPRESSION_BREAKOUT` (Sıkışma Kırılımı — No ER_20 Floor)
+    # -----------------------------------------------------------------------
+    cb_raw_dir = 0
+    if has_prior_coil:
+        if (c > prior_high_bos) and (body_signed >= prm.disp_body_atr * atr):
+            cb_raw_dir = 1
+        elif (c < prior_low_bos) and (-body_signed >= prm.disp_body_atr * atr):
+            cb_raw_dir = -1
 
-    # Causal Liquidity Sweep & Immediate Structural Close Reclaim (value pullback sweep in trend)
-    sweep_buy = False
-    sweep_sell = False
-    if idx >= sw_lb + 2:
-        ref_low = float(np.min(arrays["lo"][idx - sw_lb - 1 : idx - 1]))
-        ref_high = float(np.max(arrays["h"][idx - sw_lb - 1 : idx - 1]))
+    # -----------------------------------------------------------------------
+    # ARCHETYPE 2: `TREND_VALUE_SWEEP` (Trend İçi Likidite Süpürmesi / EMA20-KAMA)
+    # -----------------------------------------------------------------------
+    tvs_raw_dir = 0
+    tvs_detail_tr = ""
+    if is_trend_expansion and not prm.require_coil and idx >= sw_lb + 2:
+        prev_o = float(arrays["o"][idx - 1])
+        prev_c = float(arrays["c"][idx - 1])
         prev_high = float(arrays["h"][idx - 1])
         prev_low = float(arrays["lo"][idx - 1])
-        prev_body_top = max(float(arrays["o"][idx - 1]), float(arrays["c"][idx - 1]))
-        prev_body_bot = min(float(arrays["o"][idx - 1]), float(arrays["c"][idx - 1]))
+        prev_body_top = max(prev_o, prev_c)
+        prev_body_bot = min(prev_o, prev_c)
 
-        swept_low = (lo < ref_low) or (prev_low < ref_low)
-        reclaimed_bull = (
-            (c > ref_low)
+        ref_low_curr = float(np.min(arrays["lo"][idx - sw_lb : idx]))
+        ref_high_curr = float(np.max(arrays["h"][idx - sw_lb : idx]))
+        ref_low_prev = float(np.min(arrays["lo"][idx - sw_lb - 1 : idx - 1]))
+        ref_high_prev = float(np.max(arrays["h"][idx - sw_lb - 1 : idx - 1]))
+
+        eq_bull = max(ema20, kama20)
+        eq_bear = min(ema20, kama20)
+
+        one_bar_sweep_buy = (
+            (lo < ref_low_curr)
+            and (c > ref_low_curr)
             and (c > o)
-            and (c > prev_body_top or c > prev_high)
-            and ((c - lo) >= 0.60 * atr)
-            and (body_signed >= 0.40 * atr)
+            and ((c - lo) >= 0.55 * atr)
+            and (body_signed >= 0.30 * atr)
         )
-        sweep_buy = bool(swept_low and reclaimed_bull)
+        two_bar_sweep_buy = (
+            (prev_low < ref_low_prev)
+            and (c > ref_low_prev)
+            and (c > prev_body_top)
+            and (body_signed >= prm.sweep_body_atr * atr)
+        )
+        tested_eq_bull = (
+            ((lo <= eq_bull + 0.20 * atr) or (prev_low <= eq_bull + 0.12 * atr))
+            and ((o <= eq_bull + 0.30 * atr) or (prev_c <= eq_bull + 0.30 * atr) or (prev_c < prev_o))
+        )
+        reclaim_eq_buy = (
+            tested_eq_bull
+            and (c > eq_bull)
+            and (c > prev_body_top)
+            and (c > prev_high or body_signed >= 0.55 * atr)
+            and (body_signed >= prm.sweep_body_atr * atr)
+        )
 
-        swept_high = (h > ref_high) or (prev_high > ref_high)
-        reclaimed_bear = (
-            (c < ref_high)
+        one_bar_sweep_sell = (
+            (h > ref_high_curr)
+            and (c < ref_high_curr)
             and (c < o)
-            and (c < prev_body_bot or c < prev_low)
-            and ((h - c) >= 0.60 * atr)
-            and (-body_signed >= 0.40 * atr)
+            and ((h - c) >= 0.55 * atr)
+            and (-body_signed >= 0.30 * atr)
         )
-        sweep_sell = bool(swept_high and reclaimed_bear)
+        two_bar_sweep_sell = (
+            (prev_high > ref_high_prev)
+            and (c < ref_high_prev)
+            and (c < prev_body_bot)
+            and (-body_signed >= prm.sweep_body_atr * atr)
+        )
+        tested_eq_bear = (
+            ((h >= eq_bear - 0.20 * atr) or (prev_high >= eq_bear - 0.12 * atr))
+            and ((o >= eq_bear - 0.30 * atr) or (prev_c >= eq_bear - 0.30 * atr) or (prev_c > prev_o))
+        )
+        reclaim_eq_sell = (
+            tested_eq_bear
+            and (c < eq_bear)
+            and (c < prev_body_bot)
+            and (c < prev_low or (-body_signed) >= 0.55 * atr)
+            and (-body_signed >= prm.sweep_body_atr * atr)
+        )
 
-    # Evaluate Liquidity Sweep Reclaim first when near equilibrium, or BOS Displacement out of a coil
+        if one_bar_sweep_buy or two_bar_sweep_buy:
+            tvs_raw_dir = 1
+            tvs_detail_tr = f"Trend içi {sw_lb}-mum dip likidite süpürmesi + yapı üstü kapanış"
+        elif reclaim_eq_buy:
+            tvs_raw_dir = 1
+            tvs_detail_tr = "Trend içi EMA20/KAMA denge geri çekilmesi + güçlü tepki kapanışı"
+        elif one_bar_sweep_sell or two_bar_sweep_sell:
+            tvs_raw_dir = -1
+            tvs_detail_tr = f"Trend içi {sw_lb}-mum tepe likidite süpürmesi + yapı altı kapanış"
+        elif reclaim_eq_sell:
+            tvs_raw_dir = -1
+            tvs_detail_tr = "Trend içi EMA20/KAMA denge testi + güçlü ret kapanışı"
+
+    def _validate_archetype(arch: str, d: int, detail_tr: str) -> tuple[bool, str, str, str]:
+        if prm.allow_sides == "BUY" and d != 1:
+            return (
+                False,
+                "PILLAR_A",
+                "SIDE_DISABLED",
+                "Veto: Yalnızca AL yönü keşif penceresi kapısını geçti (SAT yönü kilitli)",
+            )
+        if prm.allow_sides == "SELL" and d != -1:
+            return (
+                False,
+                "PILLAR_A",
+                "SIDE_DISABLED",
+                "Veto: Yalnızca SAT yönü keşif penceresi kapısını geçti (AL yönü kilitli)",
+            )
+
+        if arch == ARCHETYPE_COMPRESSION_BREAKOUT:
+            # HTF (`4H`/`1D`) non-opposition
+            if d == 1 and (
+                htf_1d_b < prm.htf_non_oppose_min
+                or htf_4h_b < prm.htf_non_oppose_min
+                or htf_bias < -0.02
+            ):
+                return (
+                    False,
+                    "PILLAR_A",
+                    "HTF_MISALIGNED",
+                    f"Veto: 4S/1G üst zaman dilimi sıkışma AL kırılımına karşı yönde (4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f})",
+                )
+            if d == -1 and (
+                htf_1d_b > -prm.htf_non_oppose_min
+                or htf_4h_b > -prm.htf_non_oppose_min
+                or htf_bias > 0.02
+            ):
+                return (
+                    False,
+                    "PILLAR_A",
+                    "HTF_MISALIGNED",
+                    f"Veto: 4S/1G üst zaman dilimi sıkışma SAT kırılımına karşı yönde (4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f})",
+                )
+            if open_ext_atr > 1.25 or ext_atr > prm.max_ema20_ext_atr:
+                return (
+                    False,
+                    "PILLAR_A",
+                    "ANTI_CHASE_OVEREXTENDED",
+                    f"Veto: Kırılım mumu EMA20 dengesinden fazla uzamış ({ext_atr:.2f} ATR > {prm.max_ema20_ext_atr:.2f} ATR — geç giriş engellendi)",
+                )
+            if (d == 1 and rsi14 > prm.rsi_buy_max) or (d == -1 and rsi14 < prm.rsi_sell_min):
+                return (
+                    False,
+                    "PILLAR_A",
+                    "RSI_EXHAUSTED",
+                    f"Veto: Momentum tükenmişliği (RSI {rsi14:.1f} aşırı bölgede — tepe/dip kovalanmaz)",
+                )
+            if tr_now < 0.85 * atr:
+                return (
+                    False,
+                    "PILLAR_B",
+                    "WEAK_EXPANSION_RANGE",
+                    f"Veto: Sıkışma çıkış mumu yeterince genişlemedi (TR {tr_now / atr:.2f}x ATR < 0.85x)",
+                )
+            if d == 1 and clv < prm.clv_buy_min:
+                return (
+                    False,
+                    "PILLAR_B",
+                    "WEAK_CLV_WICK",
+                    f"Veto: Kırılım mum kapanış konumu zayıf (CLV {clv:.2f} < {prm.clv_buy_min:.2f} — üst fitil reddi)",
+                )
+            if d == -1 and clv > prm.clv_sell_max:
+                return (
+                    False,
+                    "PILLAR_B",
+                    "WEAK_CLV_WICK",
+                    f"Veto: Kırılım mum kapanış konumu zayıf (CLV {clv:.2f} > {prm.clv_sell_max:.2f} — alt fitil tepkisi)",
+                )
+            if vol_z < prm.vol_z_min:
+                return (
+                    False,
+                    "PILLAR_B",
+                    "LOW_VOLUME_ZSCORE",
+                    f"Veto: Sıkışma kırılımında hacim genişlemesi yetersiz (Hacim Z {vol_z:+.2f} < {prm.vol_z_min:+.2f})",
+                )
+            return True, "", "", detail_tr
+
+        # ARCHETYPE_TREND_VALUE_SWEEP
+        if d == 1 and (htf_bias < prm.htf_min_bias or htf_4h_b < 0.04 or htf_1d_b < 0.04 or c < ema50 * 0.990):
+            return (
+                False,
+                "PILLAR_A",
+                "HTF_MISALIGNED",
+                f"Veto: Trend geri çekilmesi için 4S+1G yükseliş hizalanması yetersiz (4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f})",
+            )
+        if d == -1 and (htf_bias > -prm.htf_min_bias or htf_4h_b > -0.04 or htf_1d_b > -0.04 or c > ema50 * 1.010):
+            return (
+                False,
+                "PILLAR_A",
+                "HTF_MISALIGNED",
+                f"Veto: Trend geri çekilmesi için 4S+1G düşüş hizalanması yetersiz (4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f})",
+            )
+        if ext_atr > prm.pullback_max_ext_atr:
+            return (
+                False,
+                "PILLAR_A",
+                "ANTI_CHASE_OVEREXTENDED",
+                f"Veto: Fiyat EMA20 denge bölgesinden {ext_atr:.2f} ATR uzakta (> {prm.pullback_max_ext_atr:.2f} ATR — geri çekilme bekleniyor)",
+            )
+        if (d == 1 and rsi14 > prm.rsi_buy_max) or (d == -1 and rsi14 < prm.rsi_sell_min):
+            return (
+                False,
+                "PILLAR_A",
+                "RSI_EXHAUSTED",
+                f"Veto: Momentum tükenmişliği (RSI {rsi14:.1f} aşırı bölgede)",
+            )
+        if tr_now < 0.65 * atr:
+            return (
+                False,
+                "PILLAR_B",
+                "WEAK_EXPANSION_RANGE",
+                f"Veto: Denge tepki mumu çok dar (TR {tr_now / atr:.2f}x ATR < 0.65x)",
+            )
+        if d == 1 and clv < prm.clv_buy_min:
+            return (
+                False,
+                "PILLAR_B",
+                "WEAK_CLV_WICK",
+                f"Veto: Geri çekilme kapanış konumu zayıf (CLV {clv:.2f} < {prm.clv_buy_min:.2f})",
+            )
+        if d == -1 and clv > prm.clv_sell_max:
+            return (
+                False,
+                "PILLAR_B",
+                "WEAK_CLV_WICK",
+                f"Veto: Geri çekilme kapanış konumu zayıf (CLV {clv:.2f} > {prm.clv_sell_max:.2f})",
+            )
+        if vol_z < prm.sweep_vol_z_min:
+            return (
+                False,
+                "PILLAR_B",
+                "LOW_VOLUME_ZSCORE",
+                f"Veto: Tepki mumunda hacim katılımı çok düşük (Hacim Z {vol_z:+.2f} < {prm.sweep_vol_z_min:+.2f})",
+            )
+        return True, "", "", detail_tr
+
     dir_int = 0
     trigger_type = ""
     trigger_tr = ""
-    if sweep_buy and abs(c - ema20) <= prm.max_ema20_ext_atr * atr:
-        dir_int = 1
-        trigger_type = "LIQUIDITY_SWEEP_RECLAIM"
-        trigger_tr = "Önceki dip likidite süpürmesi + anında yapı üstü güçlü kapanış"
-    elif sweep_sell and abs(c - ema20) <= prm.max_ema20_ext_atr * atr:
-        dir_int = -1
-        trigger_type = "LIQUIDITY_SWEEP_RECLAIM"
-        trigger_tr = "Önceki tepe likidite süpürmesi + anında yapı altı güçlü kapanış"
-    elif bos_buy:
-        dir_int = 1
-        trigger_type = "BOS_DISPLACEMENT"
-        trigger_tr = f"Yapı kırılımı (BOS) + güçlü gövde deplasmanı ({body_atr:.2f}x ATR)"
-    elif bos_sell:
-        dir_int = -1
-        trigger_type = "BOS_DISPLACEMENT"
-        trigger_tr = f"Aşağı yapı kırılımı (BOS) + güçlü gövde deplasmanı ({body_atr:.2f}x ATR)"
+    last_failure: Optional[tuple[str, str, str]] = None
+
+    if cb_raw_dir != 0:
+        cb_lbl = (
+            f"Sıkışma kırılımı (BOS) + güçlü gövde deplasmanı ({body_atr:.2f}x ATR, BB/KC {prior_bb_kc:.2f})"
+        )
+        ok_cb, stg_cb, code_cb, msg_cb = _validate_archetype(
+            ARCHETYPE_COMPRESSION_BREAKOUT,
+            cb_raw_dir,
+            cb_lbl,
+        )
+        if ok_cb:
+            dir_int = cb_raw_dir
+            trigger_type = ARCHETYPE_COMPRESSION_BREAKOUT
+            trigger_tr = msg_cb
+        else:
+            last_failure = (stg_cb, code_cb, msg_cb)
+
+    if dir_int == 0 and tvs_raw_dir != 0:
+        ok_tvs, stg_tvs, code_tvs, msg_tvs = _validate_archetype(
+            ARCHETYPE_TREND_VALUE_SWEEP,
+            tvs_raw_dir,
+            tvs_detail_tr,
+        )
+        if ok_tvs:
+            dir_int = tvs_raw_dir
+            trigger_type = ARCHETYPE_TREND_VALUE_SWEEP
+            trigger_tr = msg_tvs
+        elif last_failure is None:
+            last_failure = (stg_tvs, code_tvs, msg_tvs)
 
     if dir_int == 0:
+        if last_failure is not None:
+            return {
+                "signal": False,
+                "bar_idx": idx,
+                "bar_ts": bar_ts,
+                "regime": reg,
+                "veto_stage": last_failure[0],
+                "veto_code": last_failure[1],
+                "veto_tr": last_failure[2],
+            }
+        if has_prior_coil and not is_trend_expansion:
+            veto_msg = (
+                f"Veto: Sıkışma yay kurulumunda (BB/KC {prior_bb_kc:.2f}) kırılım bekleniyor "
+                f"(BOS ≥ {prm.disp_body_atr:.2f} ATR oluşmadı, gövde {body_atr:.2f} ATR)"
+            )
+        else:
+            veto_msg = (
+                f"Veto: Trend genişlemesinde (ER {reg['er20']:.2f}) EMA20/KAMA denge geri çekilmesi "
+                f"veya {sw_lb}-mum likidite süpürme teyidi bekleniyor"
+            )
         return {
             "signal": False,
             "bar_idx": idx,
@@ -569,145 +852,7 @@ def evaluate_apex_bar_at(
             "regime": reg,
             "veto_stage": "PILLAR_A",
             "veto_code": "NO_STRUCTURAL_TRIGGER",
-            "veto_tr": (
-                f"Veto: Yapısal kırılım (BOS ≥ {prm.disp_body_atr:.1f} ATR) veya likidite süpürme teyidi oluşmadı "
-                f"(Gövde {body_atr:.2f} ATR)"
-            ),
-        }
-
-    if prm.allow_sides == "BUY" and dir_int != 1:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "SIDE_DISABLED",
-            "veto_tr": "Veto: Yalnızca AL yönü araştırma kapısını geçti (SAT yönü kapalı)",
-        }
-    if prm.allow_sides == "SELL" and dir_int != -1:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "SIDE_DISABLED",
-            "veto_tr": "Veto: Yalnızca SAT yönü araştırma kapısını geçti (AL yönü kapalı)",
-        }
-
-    # HTF structural alignment gate: BOTH 4H and 1D must support (never short a Daily bull trend or buy a Daily bear trend!)
-    htf_4h_b = float(arrays["htf_4h_bias"][idx]) if "htf_4h_bias" in arrays else htf_bias
-    htf_1d_b = float(arrays["htf_1d_bias"][idx]) if "htf_1d_bias" in arrays else htf_bias
-    if dir_int == 1 and (htf_bias < prm.htf_min_bias or htf_1d_b < 0.05 or htf_4h_b < 0.0):
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "HTF_MISALIGNED",
-            "veto_tr": (
-                f"Veto: 4S/1G üst zaman dilimi yapısı AL yönünü desteklemiyor "
-                f"(4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f})"
-            ),
-        }
-    if dir_int == -1 and (htf_bias > -prm.htf_min_bias or htf_1d_b > -0.15 or htf_4h_b > 0.0):
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "HTF_MISALIGNED",
-            "veto_tr": (
-                f"Veto: 4S/1G üst zaman dilimi yapısı SAT yönünü desteklemiyor "
-                f"(4S {htf_4h_b:+.2f}, 1G {htf_1d_b:+.2f} — günlük yükseliş trendine karşı satış açılmaz)"
-            ),
-        }
-
-    # Anti-Chase Equilibrium Filter (`|close - EMA20| / ATR <= 1.85` & unexhausted RSI)
-    ext_atr = abs(c - ema20) / atr
-    if ext_atr > prm.max_ema20_ext_atr:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "ANTI_CHASE_OVEREXTENDED",
-            "veto_tr": (
-                f"Veto: Fiyat EMA20'den {ext_atr:.2f} ATR uzamış "
-                f"(> {prm.max_ema20_ext_atr:.2f} ATR — geç giriş engellendi)"
-            ),
-        }
-
-    if (dir_int == 1 and rsi14 > prm.rsi_buy_max) or (dir_int == -1 and rsi14 < prm.rsi_sell_min):
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_A",
-            "veto_code": "RSI_EXHAUSTED",
-            "veto_tr": f"Veto: Momentum tükenmişliği (RSI {rsi14:.1f} aşırı bölgede — tepe/dip kovalanmaz)",
-        }
-
-    # -----------------------------------------------------------------------
-    # PILLAR B: Volatility Compression-to-Expansion & Real Participation
-    # -----------------------------------------------------------------------
-    if prm.require_coil and not coil_rec:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_B",
-            "veto_code": "NO_PRIOR_COMPRESSION",
-            "veto_tr": f"Veto: Öncesinde oynaklık sıkışması (yay kurulumu) yok (BB/KC {bb_kc_prev:.2f})",
-        }
-
-    if tr_now < 0.85 * atr:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_B",
-            "veto_code": "WEAK_EXPANSION_RANGE",
-            "veto_tr": f"Veto: Sıkışma çıkış mumu yeterince genişlemedi (TR {tr_now / atr:.2f}x ATR < 0.85x)",
-        }
-
-    if dir_int == 1 and clv < prm.clv_buy_min:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_B",
-            "veto_code": "WEAK_CLV_WICK",
-            "veto_tr": f"Veto: Mum kapanış konumu zayıf (CLV {clv:.2f} < {prm.clv_buy_min:.2f} — üst fitil reddi riski)",
-        }
-    if dir_int == -1 and clv > prm.clv_sell_max:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_B",
-            "veto_code": "WEAK_CLV_WICK",
-            "veto_tr": f"Veto: Mum kapanış konumu zayıf (CLV {clv:.2f} > {prm.clv_sell_max:.2f} — alt fitil tepkisi riski)",
-        }
-
-    if vol_z < prm.vol_z_min:
-        return {
-            "signal": False,
-            "bar_idx": idx,
-            "bar_ts": bar_ts,
-            "regime": reg,
-            "veto_stage": "PILLAR_B",
-            "veto_code": "LOW_VOLUME_ZSCORE",
-            "veto_tr": f"Veto: Hacim katılımı yetersiz (Hacim Z-Skoru {vol_z:+.2f} < {prm.vol_z_min:+.2f} — sığ hacimli sahte hareket)",
+            "veto_tr": veto_msg,
         }
 
     # -----------------------------------------------------------------------
@@ -795,7 +940,7 @@ def evaluate_apex_bar_at(
                 }
             pillar_c_notes.append(f"{src} fonlama dengeli (%{fp:+.3f})")
 
-    # Macro event +-60m veto & Spot-vs-PAXG sanity check for Gold / FX
+    # Macro event +-60m veto & Spot-vs-PAXG sanity check for Gold / FX / Indices
     macro_veto = check_macro_event_veto(sym_u, ac_u, bar_close_ts, macro_events=macro_events, window_minutes=60)
     if macro_veto:
         return {
@@ -853,24 +998,34 @@ def evaluate_apex_bar_at(
             "veto_tr": geom["veto_tr"],
         }
 
-    # Deterministic institutional quality score in [65, 98]
-    er_score = min(1.0, max(0.0, (reg["er20"] - prm.er_min) / 0.42))
+    # Deterministic institutional quality score in [68, 98]
+    if trigger_type == ARCHETYPE_COMPRESSION_BREAKOUT:
+        arch_strength = min(1.0, max(0.0, (body_atr - prm.disp_body_atr + 0.35) / 1.15))
+    else:
+        arch_strength = min(1.0, max(0.0, (reg["er20"] - prm.er_min + 0.12) / 0.44))
     htf_score = min(1.0, abs(htf_bias))
     clv_strength = clv if dir_int == 1 else (1.0 - clv)
-    vol_score = min(1.0, max(0.0, (vol_z + 0.25) / 2.25))
-    eq_score = min(1.0, max(0.0, 1.0 - (ext_atr / max(prm.max_ema20_ext_atr, 0.5))))
+    vol_score = min(1.0, max(0.0, (vol_z + 0.35) / 2.35))
+    max_ext_ref = prm.max_ema20_ext_atr if trigger_type == ARCHETYPE_COMPRESSION_BREAKOUT else prm.pullback_max_ext_atr
+    eq_score = min(1.0, max(0.0, 1.0 - (ext_atr / max(max_ext_ref, 0.5))))
     quality_score = round(
-        68.0 + 30.0 * (0.28 * er_score + 0.24 * htf_score + 0.20 * clv_strength + 0.14 * vol_score + 0.14 * eq_score),
+        68.0
+        + 30.0
+        * (0.28 * arch_strength + 0.24 * htf_score + 0.20 * clv_strength + 0.14 * vol_score + 0.14 * eq_score),
         1,
     )
 
     direction_str = "BUY" if dir_int == 1 else "SELL"
     dir_tr = "AL" if dir_int == 1 else "SAT"
-    pillar_a_tr = f"Yapı: {trigger_tr} · EMA20 mesafe {ext_atr:.2f} ATR · 4S/1G uyum {htf_bias:+.2f}"
-    pillar_b_tr = f"Hacim & Sıkışma: Yay çözülümü · CLV {clv:.2f} · Hacim Z {vol_z:+.2f}"
+    arch_label_tr = ARCHETYPE_LABELS_TR.get(trigger_type, trigger_type)
+    pillar_a_tr = f"Yapı ({arch_label_tr}): {trigger_tr} · EMA20 mesafe {ext_atr:.2f} ATR · 4S/1G {htf_bias:+.2f}"
+    if trigger_type == ARCHETYPE_COMPRESSION_BREAKOUT:
+        pillar_b_tr = f"Hacim & Sıkışma: Yay kırılımı (BB/KC {prior_bb_kc:.2f}) · CLV {clv:.2f} · Hacim Z {vol_z:+.2f}"
+    else:
+        pillar_b_tr = f"Hacim & Tepki: Denge geri kazanımı · CLV {clv:.2f} · Hacim Z {vol_z:+.2f}"
     pillar_c_tr = f"Türev & Makro: {' · '.join(pillar_c_notes)} · Maliyet/TP1 %{geom['fee_to_tp1_pct']:.1f}"
     regime_summary_tr = f"Rejim: {reg['regime_label_tr']} (ER {reg['er20']:.2f}, CHOP {reg['chop14']:.1f})"
-    reason_tr = f"◈ APEX {dir_tr} · {regime_summary_tr} · {pillar_a_tr} · {pillar_b_tr} · {pillar_c_tr}"
+    reason_tr = f"◈ APEX {dir_tr} [{arch_label_tr}] · {regime_summary_tr} · {pillar_a_tr} · {pillar_b_tr} · {pillar_c_tr}"
 
     return {
         "signal": True,
@@ -880,6 +1035,8 @@ def evaluate_apex_bar_at(
         "direction": direction_str,
         "dir_int": dir_int,
         "trigger_type": trigger_type,
+        "archetype": trigger_type,
+        "archetype_label_tr": arch_label_tr,
         "score": quality_score,
         "regime": reg,
         "geometry": geom,

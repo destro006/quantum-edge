@@ -1,6 +1,6 @@
 """
 Isolated FastAPI Router (`/api/apex/*`), Live Closed-Bar Evaluator & Supervised Background Loop
-for APEX (`APEX_TRUTH_V1`).
+for APEX (`APEX_TRUTH_V1_2`).
 
 Isolation & Zero-Overhead OFF Guarantee:
   - When `config["enabled"] == False`, `background_apex_loop` idles via `is_apex_enabled_fast()`
@@ -16,7 +16,7 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
@@ -66,18 +66,24 @@ from app.market.instruments import INSTRUMENTS, get_instrument
 logger = logging.getLogger("quantum_edge.apex.router")
 
 APEX_ENGINE_ID = "APEX"
-APEX_ENGINE_VERSION = "APEX_TRUTH_V1"
+APEX_ENGINE_VERSION = "APEX_TRUTH_V1_2"
 REGISTRY_PATH = Path(__file__).with_name("apex_registry.json")
 
 RANGE_SECONDS: dict[str, int] = {
     "1G": 86400 * 2,
-    "1H": 86400 * 14,
-    "1A": 86400 * 45,
-    "3A": 86400 * 120,
-    "6A": 86400 * 240,
+    "1D": 86400 * 2,
+    "24H": 86400 * 2,
+    "1H": 86400 * 10,
+    "1W": 86400 * 10,
+    "1A": 86400 * 35,
+    "1M": 86400 * 35,
+    "3A": 86400 * 105,
+    "3M": 86400 * 105,
+    "6A": 86400 * 210,
+    "6M": 86400 * 210,
 }
 
-router = APIRouter(prefix="/api/apex", tags=["apex-truth-v1"])
+router = APIRouter(prefix="/api/apex", tags=["apex-truth-v1-2"])
 
 _REGISTRY_CACHE: tuple[float, dict[str, Any]] = (0.0, {})
 _EVAL_CACHE: dict[tuple[str, str], tuple[float, int, dict[str, Any]]] = {}
@@ -124,6 +130,15 @@ def clear_apex_runtime_caches() -> None:
     _LAST_LOOP_SLOT.clear()
 
 
+def _supported_symbols_from_registry(reg_doc: dict[str, Any]) -> list[str]:
+    summary = reg_doc.get("summary") or {}
+    from_sum = summary.get("supported_symbols")
+    if isinstance(from_sum, list) and from_sum:
+        return [str(s) for s in from_sum]
+    pairs_map = reg_doc.get("pairs") or {}
+    return [str(sym) for sym, info in pairs_map.items() if isinstance(info, dict) and info.get("supported")]
+
+
 def _exit_config_from_entry(pair_entry: dict[str, Any]) -> ApexExitConfig:
     raw = pair_entry.get("exit_config")
     if not isinstance(raw, dict):
@@ -168,13 +183,14 @@ def _current_macro_events() -> list[dict[str, Any]]:
         return []
 
 
-async def _load_closed_tf_bars(symbol: str, tf: str, now_ts: float, warmup_bars: int = 320) -> list[dict[str, Any]]:
+async def _load_closed_tf_bars(symbol: str, tf: str, now_ts: float, warmup_bars: int = 360) -> list[dict[str, Any]]:
     """Load strictly closed real historical bars for `(symbol, tf)` without mutating legacy stores."""
     from app.market.history import load_deep_chart_history
     from app.quant import signal_engines as se
 
     loader_tf = "1h" if tf == "2h" else tf
-    range_key = "3A" if loader_tf in ("1h", "2h") else "6A"
+    # `6A` keeps `1h` native (4,320 bars <= 6,000 cap) and supplies full 500-bar volatility percentile warmup
+    range_key = "6A"
     try:
         hist = await load_deep_chart_history(
             symbol,
@@ -194,10 +210,10 @@ async def _load_closed_tf_bars(symbol: str, tf: str, now_ts: float, warmup_bars:
     else:
         bars = filter_strictly_closed_bars(raw, tf, now_ts=now_ts)
 
-    # For XAUUSD when deep 4h/1d history is shorter than warmup, supplement strictly with closed PAXG proxy
-    if symbol in GOLD_SYMBOLS and len(bars) < APEX_WARMUP_BARS + 30:
+    # For XAUUSD when deep history is shorter than warmup, supplement strictly with closed PAXG proxy
+    if symbol in GOLD_SYMBOLS and len(bars) < APEX_WARMUP_BARS + 40:
         try:
-            proxy = await se.gold_proxy_bars(tf, APEX_WARMUP_BARS + 300, now_ts)
+            proxy = await se.gold_proxy_bars(tf, APEX_WARMUP_BARS + 340, now_ts)
             proxy_closed = filter_strictly_closed_bars(proxy, tf, now_ts=now_ts)
             if len(proxy_closed) > len(bars):
                 if bars and proxy_closed and float(proxy_closed[-1]["close"]) > 0:
@@ -307,6 +323,8 @@ def evaluate_causal_apex_series_sync(
                     er_min_override=params.er_min,
                     chop_max_override=params.chop_max,
                     shock_vol_pct=params.shock_vol_pct,
+                    coil_bb_kc_max=params.coil_bb_kc_max,
+                    coil_vol_pct_max=params.coil_vol_pct_max,
                 )
                 latest_eval = {
                     "signal": False,
@@ -464,6 +482,7 @@ async def evaluate_apex_for_symbol(
     cfg = await get_apex_config()
     reg_doc = await asyncio.to_thread(load_apex_registry_sync)
     now = float(now_ts) if now_ts is not None else time.time()
+    supported_syms = _supported_symbols_from_registry(reg_doc)
 
     try:
         spec = get_instrument(symbol)
@@ -493,6 +512,7 @@ async def evaluate_apex_for_symbol(
             "engine_version": APEX_ENGINE_VERSION,
             "symbol": canon_sym,
             "supported": supported,
+            "supported_symbols": supported_syms,
             "timeframe": tf,
             "range_key": rk,
             "window_start_ts": window_start_ts,
@@ -501,6 +521,8 @@ async def evaluate_apex_for_symbol(
             "exit_describe_tr": exit_cfg.describe_tr(),
             "xray": None,
             "stats": summarize_apex_trades([]),
+            "total_signals_available": 0,
+            "last_signal": None,
             "signals": [],
         }
 
@@ -510,7 +532,6 @@ async def evaluate_apex_for_symbol(
             (pair_entry or {}).get("unsupported_reason_tr")
             or "Örneklem dışı testte kanıtlanmış üstünlük sağlanamadı — rastgele sinyal üretmemek için kapalı"
         )
-        # Still record transparent X-Ray status if closed 4h bars exist locally without emitting signals
         xray_payload = {
             "symbol": canon_sym,
             "timeframe": tf,
@@ -545,6 +566,7 @@ async def evaluate_apex_for_symbol(
             "engine_version": APEX_ENGINE_VERSION,
             "symbol": canon_sym,
             "supported": False,
+            "supported_symbols": supported_syms,
             "timeframe": tf,
             "range_key": rk,
             "window_start_ts": window_start_ts,
@@ -553,6 +575,8 @@ async def evaluate_apex_for_symbol(
             "exit_describe_tr": exit_cfg.describe_tr(),
             "xray": xray_payload,
             "stats": summarize_apex_trades([]),
+            "total_signals_available": 0,
+            "last_signal": None,
             "signals": [],
         }
 
@@ -565,7 +589,7 @@ async def evaluate_apex_for_symbol(
         xray_out = cached[2]["xray"]
     else:
         base_bars, bars_4h, bars_1d = await asyncio.gather(
-            _load_closed_tf_bars(canon_sym, tf, now, warmup_bars=340),
+            _load_closed_tf_bars(canon_sym, tf, now, warmup_bars=360),
             _load_closed_tf_bars(canon_sym, "4h", now, warmup_bars=280),
             _load_closed_tf_bars(canon_sym, "1d", now, warmup_bars=260),
         )
@@ -574,10 +598,11 @@ async def evaluate_apex_for_symbol(
         is_btc = canon_sym == "BTC/USDT"
         btc_4h: Optional[list[dict[str, Any]]] = None
         btc_fast: Optional[list[dict[str, Any]]] = None
+        fast_btc_tf = "1h" if tf == "1h" else "2h"
         if is_crypto and not is_btc:
             btc_4h, btc_fast = await asyncio.gather(
                 _load_closed_tf_bars("BTC/USDT", "4h", now, warmup_bars=280),
-                _load_closed_tf_bars("BTC/USDT", "2h", now, warmup_bars=260),
+                _load_closed_tf_bars("BTC/USDT", fast_btc_tf, now, warmup_bars=260),
             )
 
         deriv_snap: Optional[dict[str, Any]] = None
@@ -591,7 +616,12 @@ async def evaluate_apex_for_symbol(
             from app.quant import signal_engines as se
 
             try:
-                spot_hist = await load_deep_chart_history("XAUUSD", timeframe="1h" if tf == "2h" else tf, range_key="1A", include_warmup_bars=40)
+                spot_hist = await load_deep_chart_history(
+                    "XAUUSD",
+                    timeframe="1h" if tf == "2h" else tf,
+                    range_key="1A",
+                    include_warmup_bars=60,
+                )
                 raw_spot = spot_hist.get("_all_with_warmup") or spot_hist.get("candles") or []
                 if tf == "2h":
                     from app.apex.regime import resample_closed_bars_utc
@@ -603,7 +633,7 @@ async def evaluate_apex_for_symbol(
             except Exception:
                 spot_gold_map = None
             try:
-                paxg_bars = await se.gold_proxy_bars(tf, 120, now)
+                paxg_bars = await se.gold_proxy_bars(tf, 180, now)
                 paxg_closed = filter_strictly_closed_bars(paxg_bars, tf, now_ts=now)
                 paxg_gold_map = {int(b["time"]): b for b in paxg_closed}
             except Exception:
@@ -612,7 +642,10 @@ async def evaluate_apex_for_symbol(
         feed_st, is_fb = _live_feed_health(canon_sym)
         macro_evs = _current_macro_events()
         prm = params_from_dict((pair_entry or {}).get("params"), strictness_mode=cfg["strictness_mode"])
-        cost_rate = float((pair_entry or {}).get("normal_cost_rate") or base_cost_for_asset(canon_sym, asset_class, stressed=False))
+        cost_rate = float(
+            (pair_entry or {}).get("normal_cost_rate")
+            or base_cost_for_asset(canon_sym, asset_class, stressed=False)
+        )
 
         eval_res = await asyncio.to_thread(
             evaluate_causal_apex_series_sync,
@@ -629,7 +662,7 @@ async def evaluate_apex_for_symbol(
             htf_1d_bars=bars_1d,
             btc_4h_bars=btc_4h,
             btc_fast_bars=btc_fast,
-            btc_fast_tf="2h",
+            btc_fast_tf=fast_btc_tf,
             live_derivatives=deriv_snap,
             live_macro_events=macro_evs,
             spot_gold_by_ts=spot_gold_map,
@@ -706,7 +739,12 @@ async def evaluate_apex_for_symbol(
         if allow_alerts and all_merged:
             await _maybe_dispatch_apex_alert(all_merged[-1], cfg, now)
 
-    in_window = [s for s in all_merged if int(s["bar_ts"]) >= window_start_ts]
+    in_window = [
+        s
+        for s in all_merged
+        if int(s["entry_ts"]) >= window_start_ts or int(s["bar_ts"]) >= window_start_ts
+    ]
+    last_sig = all_merged[-1] if all_merged else None
     stats_input = [
         {
             "resolved": s["outcome"] != "OPEN",
@@ -714,7 +752,7 @@ async def evaluate_apex_for_symbol(
             "net_r": float(s["realized_r"]),
             "tp1_hit": bool(s["tp1_hit"]),
         }
-        for s in in_window
+        for s in (in_window if in_window else all_merged)
     ]
     return {
         "enabled": True,
@@ -722,6 +760,7 @@ async def evaluate_apex_for_symbol(
         "engine_version": APEX_ENGINE_VERSION,
         "symbol": canon_sym,
         "supported": True,
+        "supported_symbols": supported_syms,
         "timeframe": tf,
         "range_key": rk,
         "window_start_ts": window_start_ts,
@@ -730,6 +769,8 @@ async def evaluate_apex_for_symbol(
         "exit_describe_tr": exit_cfg.describe_tr(),
         "xray": xray_out,
         "stats": summarize_apex_trades(stats_input),
+        "total_signals_available": len(all_merged),
+        "last_signal": last_sig,
         "signals": in_window,
     }
 
@@ -929,7 +970,6 @@ async def background_apex_loop() -> None:
                 if not is_apex_enabled_fast():
                     break
                 if not pinfo.get("supported"):
-                    # Ensure unsupported reason is populated once in X-Ray table without fetching candles
                     if sym not in _LAST_LOOP_SLOT:
                         await evaluate_apex_for_symbol(sym, range_key="1A", now_ts=now, mark_live_forward=False)
                         _LAST_LOOP_SLOT[sym] = 1
@@ -938,7 +978,6 @@ async def background_apex_loop() -> None:
                 tf = str(pinfo.get("timeframe") or "4h")
                 tf_sec = timeframe_to_seconds(tf)
                 slot = (int(now) // tf_sec) * tf_sec
-                # Evaluate once per closed-bar slot (and refresh X-Ray at most once every 10 minutes)
                 last_checked = _LAST_LOOP_SLOT.get(sym, 0)
                 if now - last_checked < 600 and last_checked >= slot:
                     continue

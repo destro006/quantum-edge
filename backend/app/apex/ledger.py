@@ -1,5 +1,5 @@
 """
-Dedicated SQLite Immutable Signal Ledger & Turkish Veto Telemetry for APEX (`APEX_TRUTH_V1`).
+Dedicated SQLite Immutable Signal Ledger & Turkish Veto Telemetry for APEX (`APEX_TRUTH_V1_2`).
 
 Database Hygiene Guarantees (`qe_apex_signals.db`):
   - Dedicated SQLite file in `settings.resolved_data_dir` using `apply_lean_wal_pragmas_sync`.

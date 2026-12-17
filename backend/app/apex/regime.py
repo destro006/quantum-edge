@@ -1,23 +1,23 @@
 """
-4-State Mathematical Market Regime Gate for APEX (`APEX_TRUTH_V1`).
+4-State Mathematical Market Regime Gate for APEX (`APEX_TRUTH_V1_2`).
 
 Strictly causal on closed bars only (`bar_ts + tf_sec <= now_ts`).
 Computes vectorized, zero-lookahead:
-  - Kaufman Efficiency Ratio (`ER_20`)
+  - Kaufman Efficiency Ratio (`ER_20`) & Kaufman Adaptive Moving Average (`KAMA_20`)
   - Choppiness Index (`CHOP_14`)
   - Rolling 500-bar ATR/Close Volatility Percentile (`vol_pct`)
   - Wilder ATR(14), ADX(14), +DI/-DI & DI/ADX slopes
-  - Bollinger / Keltner Compression Ratio & Volume Z-Score
+  - Bollinger / Keltner Compression Ratio, Trailing Prior-Bar Squeeze Arrays & Volume Z-Score
   - Higher-Timeframe (4H + 1D) Swing Structure & EMA50/EMA200 slope
 
 Classifies every closed bar into:
-  - `TREND_EXPANSION`
-  - `COMPRESSION_COIL`
-  - `CHOP_NOISE`
-  - `EXTREME_SHOCK`
+  - `TREND_EXPANSION`   (established directional efficiency: `ER_20 >= er_min` and `CHOP_14 <= chop_max`)
+  - `COMPRESSION_COIL`  (genuine prior volatility squeeze resolving without requiring backward `ER_20`)
+  - `CHOP_NOISE`        (uncompressed low-efficiency sideways whipsaw — hard veto)
+  - `EXTREME_SHOCK`     (`vol_pct >= 0.92` or `TR >= 4.0 * ATR` liquidation/news whipsaw — hard veto)
 
 Hard Anti-Hallucination Vetoes immediately block signals during `CHOP_NOISE`, `EXTREME_SHOCK`,
-synthetic/fallback feeds, or illiquid `XAUUSD` rollover/Asian dead hours (`22:00-05:00 UTC`).
+synthetic/fallback feeds, weekend market closure, or illiquid `XAUUSD` rollover hours (`22:00-04:00 UTC`).
 """
 
 from __future__ import annotations
@@ -49,8 +49,12 @@ REGIME_LABELS_TR: dict[str, str] = {
     REGIME_EXTREME_SHOCK: "Aşırı Oynaklık Şoku",
 }
 
-GOLD_DEAD_HOURS_UTC: frozenset[int] = frozenset({22, 23, 0, 1, 2, 3, 4})
+# XAUUSD daily CME/FX rollover & illiquid dead window: 22:00-04:00 UTC (hours 22, 23, 00, 01, 02, 03)
+GOLD_DEAD_HOURS_UTC: frozenset[int] = frozenset({22, 23, 0, 1, 2, 3})
 GOLD_SYMBOLS: frozenset[str] = frozenset({"XAUUSD"})
+TRADFI_WEEKEND_SYMBOLS: frozenset[str] = frozenset(
+    {"XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "NAS100", "US30"}
+)
 APEX_WARMUP_BARS: int = 210
 
 
@@ -332,6 +336,39 @@ def causal_kaufman_er(close: np.ndarray, period: int = 20) -> np.ndarray:
     return out
 
 
+def causal_kama(
+    close: np.ndarray,
+    er: np.ndarray,
+    fast_period: int = 2,
+    slow_period: int = 30,
+) -> np.ndarray:
+    """
+    Kaufman Adaptive Moving Average (`KAMA`) driven by causal Efficiency Ratio `er`.
+    At bar `i`, depends exclusively on `close[0..i]` and `er[0..i]`.
+    """
+    n = len(close)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if n == 0:
+        return out
+    fast_sc = 2.0 / (max(1, int(fast_period)) + 1.0)
+    slow_sc = 2.0 / (max(2, int(slow_period)) + 1.0)
+    prev = np.nan
+    for i in range(n):
+        val = float(close[i])
+        if not math.isfinite(val):
+            out[i] = prev
+            continue
+        if not math.isfinite(prev):
+            prev = val
+            out[i] = prev
+            continue
+        er_val = float(er[i]) if (i < len(er) and math.isfinite(er[i])) else 0.0
+        sc = (er_val * (fast_sc - slow_sc) + slow_sc) ** 2
+        prev = prev + sc * (val - prev)
+        out[i] = prev
+    return out
+
+
 def causal_choppiness_index(
     high: np.ndarray,
     low: np.ndarray,
@@ -480,7 +517,7 @@ def compute_causal_feature_arrays(
     htf_1d_bars: Optional[Sequence[dict[str, Any]]] = None,
 ) -> dict[str, np.ndarray]:
     """
-    Compute all causal technical, regime, volatility compression, and HTF arrays on closed bars.
+    Compute all causal technical, regime, KAMA, volatility compression, and HTF arrays on closed bars.
     Every element at index `i` is strictly invariant to mutations at indices `> i`.
     """
     tf_sec = timeframe_to_seconds(timeframe)
@@ -505,6 +542,7 @@ def compute_causal_feature_arrays(
             "atr14": empty,
             "atr5": empty,
             "atr20": empty,
+            "atr_ratio": empty,
             "adx14": empty,
             "pdi14": empty,
             "mdi14": empty,
@@ -512,6 +550,7 @@ def compute_causal_feature_arrays(
             "di_spread": empty,
             "di_slope": empty,
             "ema20": empty,
+            "kama20": empty,
             "ema50": empty,
             "ema200": empty,
             "ema50_slope": empty,
@@ -521,6 +560,9 @@ def compute_causal_feature_arrays(
             "chop14": empty,
             "vol_pct": empty,
             "bb_kc_ratio": empty,
+            "prior_min_bb_kc": empty,
+            "prior_min_vol_pct": empty,
+            "prior_min_atr_ratio": empty,
             "coil_recent": empty,
             "vol_z": empty,
             "clv": empty,
@@ -538,6 +580,7 @@ def compute_causal_feature_arrays(
     ema200 = causal_ema(c, 200)
     rsi14 = causal_rsi(c, 14)
     er20 = causal_kaufman_er(c, 20)
+    kama20 = causal_kama(c, er20, fast_period=2, slow_period=30)
     chop14 = causal_choppiness_index(h, lo, tr, 14)
     vol_pct = causal_vol_percentile(atr14, c, 500)
 
@@ -570,14 +613,26 @@ def compute_causal_feature_arrays(
     bb_width = 4.0 * std20
     kc_width = 3.0 * atr14
     with np.errstate(divide="ignore", invalid="ignore"):
-        bb_kc_ratio = np.where(kc_width > 1e-12, bb_width / kc_width, 1.5)
-        atr_ratio = np.where(atr20 > 1e-12, atr5 / atr20, 1.0)
+        raw_bb_kc = np.where(kc_width > 1e-12, bb_width / kc_width, 1.5)
+        bb_kc_ratio = np.where(np.isfinite(raw_bb_kc), raw_bb_kc, 1.5)
+        raw_atr_r = np.where(atr20 > 1e-12, atr5 / atr20, 1.0)
+        atr_ratio = np.where(np.isfinite(raw_atr_r), raw_atr_r, 1.0)
 
-    # `coil_recent[i]`: was volatility compressed in any of the prior 8 bars `[i-8 .. i-1]`?
-    coil_bar = ((bb_kc_ratio <= 1.08) | (atr_ratio <= 0.90) | (vol_pct <= 0.42)).astype(np.float64)
+    # Causal trailing 6-bar prior squeeze metrics `[i-6 .. i-1]` (strictly BEFORE bar `i`!)
+    prior_min_bb_kc = np.full(n, 1.5, dtype=np.float64)
+    prior_min_vol_pct = np.full(n, 0.5, dtype=np.float64)
+    prior_min_atr_ratio = np.full(n, 1.0, dtype=np.float64)
+    for i in range(1, n):
+        s_idx = max(0, i - 6)
+        prior_min_bb_kc[i] = float(np.min(bb_kc_ratio[s_idx:i]))
+        prior_min_vol_pct[i] = float(np.min(vol_pct[s_idx:i]))
+        prior_min_atr_ratio[i] = float(np.min(atr_ratio[s_idx:i]))
+
+    # `coil_recent[i]`: was volatility compressed in any of the prior 6 bars `[i-6 .. i-1]`?
+    coil_bar = ((bb_kc_ratio <= 1.08) | ((atr_ratio <= 0.88) & (vol_pct <= 0.38))).astype(np.float64)
     coil_recent = np.zeros(n, dtype=np.float64)
-    for i in range(8, n):
-        coil_recent[i] = 1.0 if np.any(coil_bar[max(0, i - 8) : i] > 0.5) else 0.0
+    for i in range(1, n):
+        coil_recent[i] = 1.0 if np.any(coil_bar[max(0, i - 6) : i] > 0.5) else 0.0
 
     # Causal 30-bar Volume Z-Score against strictly preceding 30 bars `[i-30 .. i-1]`
     vol_z = np.zeros(n, dtype=np.float64)
@@ -620,6 +675,7 @@ def compute_causal_feature_arrays(
         "atr14": atr14,
         "atr5": atr5,
         "atr20": atr20,
+        "atr_ratio": atr_ratio,
         "adx14": adx14,
         "pdi14": pdi14,
         "mdi14": mdi14,
@@ -627,6 +683,7 @@ def compute_causal_feature_arrays(
         "di_spread": di_spread,
         "di_slope": di_slope,
         "ema20": ema20,
+        "kama20": kama20,
         "ema50": ema50,
         "ema200": ema200,
         "ema50_slope": ema50_slope,
@@ -636,6 +693,9 @@ def compute_causal_feature_arrays(
         "chop14": chop14,
         "vol_pct": vol_pct,
         "bb_kc_ratio": bb_kc_ratio,
+        "prior_min_bb_kc": prior_min_bb_kc,
+        "prior_min_vol_pct": prior_min_vol_pct,
+        "prior_min_atr_ratio": prior_min_atr_ratio,
         "coil_recent": coil_recent,
         "vol_z": vol_z,
         "clv": clv,
@@ -647,7 +707,7 @@ def compute_causal_feature_arrays(
 
 def is_gold_dead_or_closed_utc(bar_close_ts: int) -> tuple[bool, str]:
     """
-    Block illiquid XAUUSD rollover/Asian dead hours (`22:00-05:00 UTC`) and FX/Gold weekend closure.
+    Block illiquid XAUUSD rollover/Asian dead hours (`22:00-04:00 UTC`) and FX/Gold weekend closure.
     `bar_close_ts` is the exact UTC Unix timestamp when the evaluated bar closed.
     """
     dt = datetime.fromtimestamp(int(bar_close_ts), tz=timezone.utc)
@@ -656,7 +716,20 @@ def is_gold_dead_or_closed_utc(bar_close_ts: int) -> tuple[bool, str]:
     if wd == 5 or (wd == 4 and hr >= 22) or (wd == 6 and hr < 22):
         return True, "Veto: Altın (XAUUSD) hafta sonu piyasa kapalı"
     if hr in GOLD_DEAD_HOURS_UTC:
-        return True, f"Veto: Altın (XAUUSD) düşük likiditeli Asya/takas saati ({hr:02d}:00 UTC, 22:00–05:00 UTC kapalı)"
+        return True, f"Veto: Altın (XAUUSD) düşük likiditeli takas/Asya saati ({hr:02d}:00 UTC, 22:00–04:00 UTC kapalı)"
+    return False, ""
+
+
+def is_tradfi_weekend_closed_utc(symbol: str, bar_close_ts: int) -> tuple[bool, str]:
+    """Block weekend phantom bars on non-crypto FX, Metal, and Index instruments."""
+    sym_u = str(symbol or "").strip().upper()
+    if sym_u not in TRADFI_WEEKEND_SYMBOLS:
+        return False, ""
+    dt = datetime.fromtimestamp(int(bar_close_ts), tz=timezone.utc)
+    wd = dt.weekday()
+    hr = dt.hour
+    if wd == 5 or (wd == 4 and hr >= 22) or (wd == 6 and hr < 22):
+        return True, f"Veto: {sym_u} hafta sonu küresel piyasa kapalı"
     return False, ""
 
 
@@ -671,16 +744,26 @@ def evaluate_regime_at(
     er_min_override: Optional[float] = None,
     chop_max_override: Optional[float] = None,
     shock_vol_pct: float = 0.92,
+    coil_bb_kc_max: float = 1.10,
+    coil_vol_pct_max: float = 0.36,
 ) -> dict[str, Any]:
     """
     Classify market regime at closed bar `idx` into one of 4 deterministic states and apply
-    Hard Anti-Hallucination Vetoes.
+    Hard Anti-Hallucination Vetoes while resolving the Coil-vs-ER_20 paradox:
+      - `TREND_EXPANSION`  : `ER_20 >= er_min` and `CHOP_14 <= chop_max` -> eligible for `TREND_VALUE_SWEEP`
+                             (and `COMPRESSION_BREAKOUT` when `has_prior_coil` is also True).
+      - `COMPRESSION_COIL` : Prior bars `[idx-6 .. idx-1]` compressed (`bb_kc_ratio <= coil_bb_kc_max` or
+                             low ATR percentile squeeze) WITHOUT requiring backward `ER_20 >= er_min` ->
+                             eligible strictly for `COMPRESSION_BREAKOUT`.
+      - `CHOP_NOISE`       : Low efficiency (`ER_20 < er_min` or `CHOP_14 > chop_max`) WITHOUT prior volatility
+                             coil -> hard veto.
+      - `EXTREME_SHOCK`    : `vol_pct >= shock_vol_pct` or `TR >= 4.0 * ATR` -> hard veto.
     """
     tf_sec = timeframe_to_seconds(timeframe)
     sym_u = str(symbol or "").strip().upper()
     is_inst = str(strictness_mode or "INSTITUTIONAL").upper() != "BALANCED"
 
-    er_min = float(er_min_override) if er_min_override is not None else (0.28 if is_inst else 0.24)
+    er_min = float(er_min_override) if er_min_override is not None else (0.26 if is_inst else 0.22)
     chop_max = float(chop_max_override) if chop_max_override is not None else (61.8 if is_inst else 63.5)
 
     n = len(arrays["c"])
@@ -689,6 +772,8 @@ def evaluate_regime_at(
             "regime": REGIME_CHOP_NOISE,
             "regime_label_tr": REGIME_LABELS_TR[REGIME_CHOP_NOISE],
             "allowed": False,
+            "has_prior_coil": False,
+            "is_trend_expansion": False,
             "veto_code": "WARMUP",
             "veto_tr": f"Veto: İndikatör ısınma serisi tamamlanmadı ({max(0, idx)}/{APEX_WARMUP_BARS} kapalı mum)",
             "er20": 0.0,
@@ -706,6 +791,8 @@ def evaluate_regime_at(
             "regime": REGIME_EXTREME_SHOCK,
             "regime_label_tr": REGIME_LABELS_TR[REGIME_EXTREME_SHOCK],
             "allowed": False,
+            "has_prior_coil": False,
+            "is_trend_expansion": False,
             "veto_code": "FALLBACK_FEED",
             "veto_tr": "Veto: Canlı veri akışı doğrulanamadı (sentetik veya yedek akışta sinyal üretilmez)",
             "er20": 0.0,
@@ -726,8 +813,11 @@ def evaluate_regime_at(
     di_sp = float(arrays["di_spread"][idx])
     htf = float(arrays["htf_bias"][idx])
     bb_kc = float(arrays["bb_kc_ratio"][idx])
-    coil_rec = bool(arrays["coil_recent"][idx] > 0.5)
-    prev_atr = float(arrays["atr14"][idx - 1]) if idx > 0 and math.isfinite(arrays["atr14"][idx - 1]) else float(arrays["atr14"][idx])
+    prev_atr = (
+        float(arrays["atr14"][idx - 1])
+        if idx > 0 and math.isfinite(arrays["atr14"][idx - 1])
+        else float(arrays["atr14"][idx])
+    )
     tr_mult = float(arrays["tr"][idx]) / max(prev_atr, 1e-12)
     bar_close_ts = int(arrays["t"][idx]) + tf_sec
 
@@ -738,7 +828,7 @@ def evaluate_regime_at(
     else:
         htf_label_tr = "Üst Zaman Dilimi Nötr / Geçiş"
 
-    # 1. Gold dead-hour / weekend hard veto
+    # 1. Gold dead-hour (22:00-04:00 UTC) / TradFi weekend hard veto
     if sym_u in GOLD_SYMBOLS:
         dead, dead_reason = is_gold_dead_or_closed_utc(bar_close_ts)
         if dead:
@@ -747,6 +837,8 @@ def evaluate_regime_at(
                 "regime": regime_now,
                 "regime_label_tr": REGIME_LABELS_TR[regime_now],
                 "allowed": False,
+                "has_prior_coil": False,
+                "is_trend_expansion": False,
                 "veto_code": "GOLD_DEAD_HOURS",
                 "veto_tr": dead_reason,
                 "er20": round(er, 4),
@@ -758,13 +850,35 @@ def evaluate_regime_at(
                 "htf_bias": round(htf, 3),
                 "htf_label_tr": htf_label_tr,
             }
+    elif sym_u in TRADFI_WEEKEND_SYMBOLS:
+        wk_closed, wk_reason = is_tradfi_weekend_closed_utc(sym_u, bar_close_ts)
+        if wk_closed:
+            return {
+                "regime": REGIME_CHOP_NOISE,
+                "regime_label_tr": REGIME_LABELS_TR[REGIME_CHOP_NOISE],
+                "allowed": False,
+                "has_prior_coil": False,
+                "is_trend_expansion": False,
+                "veto_code": "WEEKEND_CLOSED",
+                "veto_tr": wk_reason,
+                "er20": round(er, 4),
+                "chop14": round(chop, 2),
+                "vol_pct": round(vp, 4),
+                "adx14": round(adx, 2),
+                "adx_slope": round(adx_sl, 2),
+                "di_spread": round(di_sp, 2),
+                "htf_bias": round(htf, 3),
+                "htf_label_tr": htf_label_tr,
+            }
 
-    # 2. Extreme shock hard veto
+    # 2. Extreme shock hard veto (`vol_pct >= 0.92` or `TR >= 4.0 * ATR`)
     if vp >= shock_vol_pct or tr_mult >= 4.0:
         return {
             "regime": REGIME_EXTREME_SHOCK,
             "regime_label_tr": REGIME_LABELS_TR[REGIME_EXTREME_SHOCK],
             "allowed": False,
+            "has_prior_coil": False,
+            "is_trend_expansion": False,
             "veto_code": "EXTREME_SHOCK",
             "veto_tr": (
                 f"Veto: Aşırı oynaklık şoku (Oynaklık yüzdeliği %{vp * 100:.0f} ≥ %{shock_vol_pct * 100:.0f}"
@@ -780,25 +894,31 @@ def evaluate_regime_at(
             "htf_label_tr": htf_label_tr,
         }
 
-    # Check whether bar `idx` is a genuine low-volatility tight squeeze (`COMPRESSION_COIL`) resolving
-    prev_bb_kc = float(arrays["bb_kc_ratio"][idx - 1]) if idx >= 1 else bb_kc
-    atr5_now = float(arrays["atr5"][idx]) if math.isfinite(arrays["atr5"][idx]) else prev_atr
-    atr20_now = float(arrays["atr20"][idx]) if math.isfinite(arrays["atr20"][idx]) else prev_atr
-    atr_squeeze = (atr5_now / max(atr20_now, 1e-12)) <= 0.92
-    er_prev = float(arrays["er20"][idx - 1]) if idx >= 1 and math.isfinite(arrays["er20"][idx - 1]) else 0.0
-    is_tight_coil_release = (
-        (prev_bb_kc <= 1.04 or (coil_rec and atr_squeeze))
-        and vp <= 0.58
-        and tr_mult >= 0.95
-        and er >= max(0.16, er_prev)
-        and abs(htf) >= (0.12 if is_inst else 0.05)
+    # Causal trailing 6-bar prior-coil & directional trend flags
+    prior_bb_kc = (
+        float(arrays["prior_min_bb_kc"][idx])
+        if "prior_min_bb_kc" in arrays
+        else (float(arrays["bb_kc_ratio"][idx - 1]) if idx >= 1 else bb_kc)
     )
+    prior_vp = float(arrays["prior_min_vol_pct"][idx]) if "prior_min_vol_pct" in arrays else vp
+    prior_atr_r = float(arrays["prior_min_atr_ratio"][idx]) if "prior_min_atr_ratio" in arrays else 1.0
+    prev_vp = float(arrays["vol_pct"][idx - 1]) if idx >= 1 else vp
 
-    if is_tight_coil_release and (er < er_min or chop > chop_max):
+    eff_coil_max = float(coil_bb_kc_max) + (0.04 if not is_inst else 0.0)
+    has_prior_coil = bool(
+        (prior_bb_kc <= eff_coil_max or (prior_vp <= coil_vol_pct_max and prior_atr_r <= 0.90))
+        and prev_vp <= 0.72
+    )
+    is_trend_expansion = bool(er >= er_min and chop <= chop_max)
+
+    # 3. Established directional regime (`TREND_EXPANSION`)
+    if is_trend_expansion:
         return {
-            "regime": REGIME_COMPRESSION_COIL,
-            "regime_label_tr": REGIME_LABELS_TR[REGIME_COMPRESSION_COIL],
+            "regime": REGIME_TREND_EXPANSION,
+            "regime_label_tr": REGIME_LABELS_TR[REGIME_TREND_EXPANSION],
             "allowed": True,
+            "has_prior_coil": has_prior_coil,
+            "is_trend_expansion": True,
             "veto_code": None,
             "veto_tr": None,
             "er20": round(er, 4),
@@ -811,19 +931,17 @@ def evaluate_regime_at(
             "htf_label_tr": htf_label_tr,
         }
 
-    # 3. Chop / Noise hard veto (uncompressed low-efficiency sideways whipsaw)
-    if er < er_min or chop > chop_max:
-        why_bits: list[str] = []
-        if er < er_min:
-            why_bits.append(f"ER {er:.2f} < {er_min:.2f}")
-        if chop > chop_max:
-            why_bits.append(f"CHOP {chop:.1f} > {chop_max:.1f}")
+    # 4. Prior Volatility Squeeze Regime (`COMPRESSION_COIL`) — allowed WITHOUT backward ER_20 floor
+    #    (strictly gated downstream by `COMPRESSION_BREAKOUT` BOS displacement + CLV + Volume Z-score)
+    if has_prior_coil:
         return {
-            "regime": REGIME_CHOP_NOISE,
-            "regime_label_tr": REGIME_LABELS_TR[REGIME_CHOP_NOISE],
-            "allowed": False,
-            "veto_code": "CHOP_NOISE",
-            "veto_tr": f"Veto: Yatay testere rejimi ({', '.join(why_bits)})",
+            "regime": REGIME_COMPRESSION_COIL,
+            "regime_label_tr": REGIME_LABELS_TR[REGIME_COMPRESSION_COIL],
+            "allowed": True,
+            "has_prior_coil": True,
+            "is_trend_expansion": False,
+            "veto_code": None,
+            "veto_tr": None,
             "er20": round(er, 4),
             "chop14": round(chop, 2),
             "vol_pct": round(vp, 4),
@@ -834,15 +952,20 @@ def evaluate_regime_at(
             "htf_label_tr": htf_label_tr,
         }
 
-    # 4. Valid directional regimes: COMPRESSION_COIL vs TREND_EXPANSION
-    is_coil = (bb_kc <= 1.06 or prev_bb_kc <= 1.06 or (coil_rec and adx < 23.0))
-    regime_state = REGIME_COMPRESSION_COIL if is_coil else REGIME_TREND_EXPANSION
+    # 5. Uncompressed Chop / Noise hard veto
+    why_bits: list[str] = []
+    if er < er_min:
+        why_bits.append(f"ER {er:.2f} < {er_min:.2f}")
+    if chop > chop_max:
+        why_bits.append(f"CHOP {chop:.1f} > {chop_max:.1f}")
     return {
-        "regime": regime_state,
-        "regime_label_tr": REGIME_LABELS_TR[regime_state],
-        "allowed": True,
-        "veto_code": None,
-        "veto_tr": None,
+        "regime": REGIME_CHOP_NOISE,
+        "regime_label_tr": REGIME_LABELS_TR[REGIME_CHOP_NOISE],
+        "allowed": False,
+        "has_prior_coil": False,
+        "is_trend_expansion": False,
+        "veto_code": "CHOP_NOISE",
+        "veto_tr": f"Veto: Yatay testere rejimi ({', '.join(why_bits)} · sıkışma yayı yok)",
         "er20": round(er, 4),
         "chop14": round(chop, 2),
         "vol_pct": round(vp, 4),

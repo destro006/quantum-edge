@@ -70,7 +70,7 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
         className="rounded-2xl border border-[#38BDF8]/35 bg-panel p-4 text-xs"
       >
         <div className="flex items-center justify-between">
-          <span className="font-semibold text-[#38BDF8]">◈ APEX (APEX_TRUTH_V1) Sıfır-Halüsinasyon Motoru</span>
+          <span className="font-semibold text-[#38BDF8]">◈ APEX (APEX_TRUTH_V1_2) Sıfır-Halüsinasyon Motoru</span>
           <span className="text-muted">{statusMsg ?? "APEX motor verisi hazırlanıyor…"}</span>
         </div>
       </section>
@@ -92,7 +92,7 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-extrabold text-[#38BDF8]">
-              ◈ APEX (APEX_TRUTH_V1) — İzole Sıfır-Halüsinasyon Sinyal &amp; Rejim Motoru
+              ◈ APEX ({state.engine_version || "APEX_TRUTH_V1_2"}) — İzole Sıfır-Halüsinasyon Sinyal &amp; Rejim Motoru
             </h2>
             <span
               className={`rounded-full px-2.5 py-0.5 font-semibold ${
@@ -105,8 +105,8 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-muted">
-            Yalnızca kapanmış mumlarda 4 durumlu piyasa rejimi + 3 dikgen alfa sütunu + komisyon korumalı (+1.5R %50 / +3.0R)
-            kötümser SL-öncelikli yürütme. Diğer motorlardan (%100) bağımsız çalışır.
+            Yalnızca kapanmış mumlarda iki dikgen arketip (Sıkışma Kırılımı + Trend İçi Likidite Süpürmesi) + komisyon korumalı
+            (+1.5R %50 / +3.0R) kötümser SL-öncelikli yürütme. Diğer motorlardan (%100) bağımsız çalışır.
           </p>
         </div>
 
@@ -203,8 +203,8 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
             </span>
           </div>
           <p className="text-[10.5px] text-muted leading-snug">
-            2021–2023 keşif penceresinde seçilip 31 gün embargo sonrası dokunulmamış 2024, 2025 ve 2026 verisinde
-            PF ≥ 1.30 kapısını geçen pariteler aktifleşir; geçemeyenler zorlama sinyal üretmemek için kapatılır.
+            2021–2023 keşif penceresinde (1s/2s/4s + yön rejimi) seçilip 31 gün embargo sonrası dokunulmamış 2024–2026 verisinde
+            ≥18 işlem, PF ≥ 1.30 ve E[R] &gt; +0.15R kapısını geçen pariteler aktifleşir; geçemeyenler dürüstlük kilidinde kalır.
           </p>
           <div className="grid grid-cols-4 gap-1.5 pt-1 font-mono">
             <div className="rounded-lg bg-canvas/80 px-2 py-1.5">
@@ -359,7 +359,7 @@ export function ApexTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
           </div>
           {state.recent_signals.length === 0 ? (
             <p className="text-[11px] text-muted">
-              Henüz kayıtlı sinyal yok; aktif paritelerde (SOL/USDT, LINK/USDT) 3 sütun onayı bekleniyor.
+              Henüz kayıtlı sinyal yok; aktif paritelerde ({state.supported_symbols.join(", ") || "doğrulanmış pariteler"}) kapanmış mum 3 sütun onayı bekleniyor.
             </p>
           ) : (
             <ul className="max-h-36 space-y-1 overflow-y-auto divide-y divide-hairline/60">

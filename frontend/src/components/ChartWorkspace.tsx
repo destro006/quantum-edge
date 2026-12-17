@@ -82,6 +82,7 @@ export function ChartWorkspace() {
     analysis,
     analysisError,
     selectedSymbol,
+    setSelectedSymbol,
     instruments,
     activeAnalysisStyle,
     timeframe,
@@ -103,6 +104,7 @@ export function ChartWorkspace() {
       analysis: s.analysis,
       analysisError: s.analysisError,
       selectedSymbol: s.selectedSymbol,
+      setSelectedSymbol: s.setSelectedSymbol,
       instruments: s.instruments,
       activeAnalysisStyle: s.activeAnalysisStyle,
       timeframe: s.timeframe,
@@ -138,10 +140,11 @@ export function ChartWorkspace() {
   // Heikin Ashi display (shared preference with the Personal chart)
   const [candleStyle, setCandleStyle] = useCandleStyle();
   const isHa = candleStyle === "HEIKIN_ASHI";
+  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
   const stPack = useSupertrendSignals(selectedSymbol, showSupertrend);
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO");
+  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey);
   stHoverRef.current = [
     ...(showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
     ...engineLayer.hoverRecords,
@@ -153,7 +156,6 @@ export function ChartWorkspace() {
   const lastCandleRef = useRef<{ time: number; open: number; high: number; low: number; close: number } | null>(null);
   const tickRafRef = useRef<number | null>(null);
 
-  const [rangeKey, setRangeKey] = useState<ChartHistoryRangeKey>("1H");
   const [showEliminated, setShowEliminated] = useShowEliminated("PRO");
   const elimPack = useEliminatedSignals(selectedSymbol, timeframe, rangeKey, showEliminated);
   // NFI past signals: off by default (see useShowNfiSignals); Supertrend 4h signals are the default view
@@ -836,7 +838,7 @@ export function ChartWorkspace() {
             ))}
           </div>
 
-          <EngineToggles layer={engineLayer} />
+          <EngineToggles layer={engineLayer} onSelectSymbol={setSelectedSymbol} onSelectRange={setRangeKey} />
 
           <button
             type="button"
