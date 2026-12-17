@@ -1,4 +1,4 @@
-"""Append-only immutable SQLite signal ledger for NOVA V2 (`qe_nova_signals.db`)."""
+"""Append-only version-scoped immutable SQLite signal ledger for NOVA (`qe_nova_signals.db`)."""
 
 from __future__ import annotations
 
@@ -8,13 +8,15 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Optional, Sequence
 
+from app.nova import NOVA_ENGINE_VERSION
 from app.nova.config_state import nova_db_path
 
-MAX_NOVA_LEDGER_ROWS = 4000
+MAX_NOVA_LEDGER_ROWS = 5000
 
 DDL_LEDGER = """
 CREATE TABLE IF NOT EXISTS nova_signal_ledger (
     id TEXT PRIMARY KEY,
+    engine_version TEXT NOT NULL DEFAULT 'NOVA_CORTEX_V4',
     symbol TEXT NOT NULL,
     timeframe TEXT NOT NULL,
     bar_ts INTEGER NOT NULL,
@@ -24,8 +26,8 @@ CREATE TABLE IF NOT EXISTS nova_signal_ledger (
     sl_price REAL NOT NULL,
     tp1_price REAL NOT NULL,
     tp2_price REAL NOT NULL,
-    tp1_r REAL NOT NULL DEFAULT 1.35,
-    tp2_r REAL NOT NULL DEFAULT 2.80,
+    tp1_r REAL NOT NULL DEFAULT 0.95,
+    tp2_r REAL NOT NULL DEFAULT 2.45,
     score REAL NOT NULL,
     quality_grade TEXT NOT NULL DEFAULT 'A',
     exit_profile TEXT NOT NULL DEFAULT 'TREND',
@@ -36,6 +38,10 @@ CREATE TABLE IF NOT EXISTS nova_signal_ledger (
     flow_aligned INTEGER NOT NULL DEFAULT 0,
     adaptive_weight REAL NOT NULL DEFAULT 1.0,
     tp1_hit INTEGER NOT NULL DEFAULT 0,
+    mfe_r REAL NOT NULL DEFAULT 0.0,
+    mae_r REAL NOT NULL DEFAULT 0.0,
+    pathology TEXT NOT NULL DEFAULT '',
+    pathology_tr TEXT NOT NULL DEFAULT '',
     outcome TEXT NOT NULL DEFAULT 'OPEN',
     outcome_label_tr TEXT NOT NULL DEFAULT '',
     realized_r REAL NOT NULL DEFAULT 0.0,
@@ -49,22 +55,30 @@ CREATE TABLE IF NOT EXISTS nova_signal_ledger (
 CREATE INDEX IF NOT EXISTS idx_nova_ledger_sym_tf_ts ON nova_signal_ledger(symbol, timeframe, bar_ts);
 """
 
-_V2_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("tp1_r", "REAL NOT NULL DEFAULT 1.35"),
-    ("tp2_r", "REAL NOT NULL DEFAULT 2.80"),
+_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("engine_version", "TEXT NOT NULL DEFAULT 'NOVA_OMEGA_V2'"),
+    ("tp1_r", "REAL NOT NULL DEFAULT 0.95"),
+    ("tp2_r", "REAL NOT NULL DEFAULT 2.45"),
     ("quality_grade", "TEXT NOT NULL DEFAULT 'A'"),
     ("exit_profile", "TEXT NOT NULL DEFAULT 'TREND'"),
     ("htf_aligned", "INTEGER NOT NULL DEFAULT 0"),
     ("flow_aligned", "INTEGER NOT NULL DEFAULT 0"),
     ("adaptive_weight", "REAL NOT NULL DEFAULT 1.0"),
+    ("mfe_r", "REAL NOT NULL DEFAULT 0.0"),
+    ("mae_r", "REAL NOT NULL DEFAULT 0.0"),
+    ("pathology", "TEXT NOT NULL DEFAULT ''"),
+    ("pathology_tr", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
-def _ensure_v2_columns(conn: sqlite3.Connection) -> None:
+def _ensure_schema_and_version_isolation(conn: sqlite3.Connection) -> None:
     existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()}
-    for col_name, col_def in _V2_MIGRATION_COLUMNS:
+    for col_name, col_def in _MIGRATION_COLUMNS:
         if col_name not in existing:
             conn.execute(f"ALTER TABLE nova_signal_ledger ADD COLUMN {col_name} {col_def}")
+    # Purge stale rows from older engine versions so V1/V2/V3 rows never mix on the chart
+    conn.execute("DELETE FROM nova_signal_ledger WHERE engine_version != ?", (NOVA_ENGINE_VERSION,))
+    conn.commit()
 
 
 def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -78,7 +92,7 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
         conn.executescript(DDL_LEDGER)
-        _ensure_v2_columns(conn)
+        _ensure_schema_and_version_isolation(conn)
         return conn
     except Exception as exc:
         if is_sqlite_disk_full_error(exc):
@@ -86,7 +100,7 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
             conn = sqlite3.connect(str(tmp_p), timeout=12.0)
             conn.row_factory = sqlite3.Row
             conn.executescript(DDL_LEDGER)
-            _ensure_v2_columns(conn)
+            _ensure_schema_and_version_isolation(conn)
             return conn
         raise
 
@@ -102,8 +116,8 @@ def sync_and_read_nova_ledger_sync(
     db_path: Optional[Path] = None,
 ) -> list[dict[str, Any]]:
     """
-    Append-only `INSERT OR IGNORE` persistence: once anchored at `(symbol, timeframe, bar_ts)`,
-    entry/SL/TP/direction never mutate; only `OPEN -> TP_HIT | SL_HIT` outcomes resolve forward.
+    Version-scoped append-only `INSERT OR IGNORE` persistence: once anchored at `(symbol, timeframe, bar_ts)`
+    under `NOVA_CORTEX_V4`, entry/SL/TP/direction never mutate; only `OPEN -> TP_HIT | SL_HIT` outcomes resolve forward.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _connect_ledger_sync(db_path)
@@ -112,18 +126,20 @@ def sync_and_read_nova_ledger_sync(
             conn.executemany(
                 """
                 INSERT OR IGNORE INTO nova_signal_ledger (
-                    id, symbol, timeframe, bar_ts, entry_ts, direction,
+                    id, engine_version, symbol, timeframe, bar_ts, entry_ts, direction,
                     entry_price, sl_price, tp1_price, tp2_price, tp1_r, tp2_r,
                     score, quality_grade, exit_profile,
                     specialist, specialist_label_tr, is_consensus,
                     htf_aligned, flow_aligned, adaptive_weight, tp1_hit,
+                    mfe_r, mae_r, pathology, pathology_tr,
                     outcome, outcome_label_tr, realized_r, exit_reason, resolved_ts,
                     reason_tr, is_live_forward, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         str(s["id"]),
+                        NOVA_ENGINE_VERSION,
                         str(s["symbol"]),
                         str(s["timeframe"]),
                         int(s["bar_ts"]),
@@ -133,8 +149,8 @@ def sync_and_read_nova_ledger_sync(
                         float(s["sl_price"]),
                         float(s["tp1_price"]),
                         float(s["tp2_price"]),
-                        float(s.get("tp1_r", 1.35)),
-                        float(s.get("tp2_r", 2.80)),
+                        float(s.get("tp1_r", 0.95)),
+                        float(s.get("tp2_r", 2.45)),
                         float(s["score"]),
                         str(s.get("quality_grade") or "A"),
                         str(s.get("exit_profile") or "TREND"),
@@ -145,6 +161,10 @@ def sync_and_read_nova_ledger_sync(
                         1 if s.get("flow_aligned") else 0,
                         float(s.get("adaptive_weight", 1.0)),
                         1 if s.get("tp1_hit") else 0,
+                        float(s.get("mfe_r", 0.0)),
+                        float(s.get("mae_r", 0.0)),
+                        str(s.get("pathology") or ""),
+                        str(s.get("pathology_tr") or ""),
                         str(s["outcome"]),
                         str(s["outcome_label_tr"]),
                         float(s["realized_r"]),
@@ -160,6 +180,10 @@ def sync_and_read_nova_ledger_sync(
             updates = [
                 (
                     1 if s.get("tp1_hit") else 0,
+                    float(s.get("mfe_r", 0.0)),
+                    float(s.get("mae_r", 0.0)),
+                    str(s.get("pathology") or ""),
+                    str(s.get("pathology_tr") or ""),
                     str(s["outcome"]),
                     str(s["outcome_label_tr"]),
                     float(s["realized_r"]),
@@ -176,7 +200,8 @@ def sync_and_read_nova_ledger_sync(
                 conn.executemany(
                     """
                     UPDATE nova_signal_ledger
-                    SET tp1_hit=?, outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
+                    SET tp1_hit=?, mfe_r=?, mae_r=?, pathology=?, pathology_tr=?,
+                        outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
                     WHERE symbol=? AND timeframe=? AND bar_ts=? AND outcome='OPEN'
                     """,
                     updates,
@@ -246,8 +271,8 @@ def _row_to_signal_dict(r: sqlite3.Row) -> dict[str, Any]:
         "sl_price": float(r["sl_price"]),
         "tp1_price": float(r["tp1_price"]),
         "tp2_price": float(r["tp2_price"]),
-        "tp1_r": float(r["tp1_r"]) if "tp1_r" in keys and r["tp1_r"] is not None else 1.35,
-        "tp2_r": float(r["tp2_r"]) if "tp2_r" in keys and r["tp2_r"] is not None else 2.80,
+        "tp1_r": float(r["tp1_r"]) if "tp1_r" in keys and r["tp1_r"] is not None else 0.95,
+        "tp2_r": float(r["tp2_r"]) if "tp2_r" in keys and r["tp2_r"] is not None else 2.45,
         "score": float(r["score"]),
         "quality_grade": grade,
         "exit_profile": str(r["exit_profile"]) if "exit_profile" in keys and r["exit_profile"] else "TREND",
@@ -259,6 +284,10 @@ def _row_to_signal_dict(r: sqlite3.Row) -> dict[str, Any]:
         "flow_aligned": bool(r["flow_aligned"]) if "flow_aligned" in keys else False,
         "adaptive_weight": float(r["adaptive_weight"]) if "adaptive_weight" in keys and r["adaptive_weight"] is not None else 1.0,
         "tp1_hit": bool(r["tp1_hit"]),
+        "mfe_r": float(r["mfe_r"]) if "mfe_r" in keys and r["mfe_r"] is not None else 0.0,
+        "mae_r": float(r["mae_r"]) if "mae_r" in keys and r["mae_r"] is not None else 0.0,
+        "pathology": str(r["pathology"]) if "pathology" in keys and r["pathology"] else "",
+        "pathology_tr": str(r["pathology_tr"]) if "pathology_tr" in keys and r["pathology_tr"] else "",
         "outcome": str(r["outcome"]),
         "outcome_label_tr": str(r["outcome_label_tr"]),
         "realized_r": float(r["realized_r"]),

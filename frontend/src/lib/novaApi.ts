@@ -1,4 +1,4 @@
-/** Typed API client for NOVA V2 (`NOVA_OMEGA_V2`) Per-Pair & Per-Timeframe (`15m · 30m · 1h · 4h`) Signal System. */
+/** Typed API client for NOVA V4 (`NOVA_CORTEX_V4`) Non-Blocking & AI Failure-Diagnosing Signal System. */
 
 import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type { ChartHistoryRangeKey } from "@/lib/chartDeepApi";
@@ -64,6 +64,10 @@ export interface NovaSignalRecord {
   flow_aligned?: boolean;
   adaptive_weight?: number;
   tp1_hit: boolean;
+  mfe_r?: number;
+  mae_r?: number;
+  pathology?: string;
+  pathology_tr?: string;
   outcome: "OPEN" | "TP_HIT" | "SL_HIT" | string;
   outcome_label_tr: string;
   realized_r: number;
@@ -71,6 +75,25 @@ export interface NovaSignalRecord {
   resolved_ts: number | null;
   reason_tr: string;
   is_live_forward?: boolean;
+}
+
+export interface NovaAiCortex {
+  active: boolean;
+  non_blocking_mode: boolean;
+  provider: string;
+  loss_fingerprint?: string;
+  losses_analyzed: number;
+  dominant_pathology: string;
+  dominant_pathology_tr: string;
+  dynamic_solution_tr: string;
+  active_archetype_boost_tr?: string;
+  fast_harvest_active?: boolean;
+  sl_buffer_mult?: number;
+  benched_engines?: string[];
+  promoted_engines?: string[];
+  pathology_counts?: Record<string, number>;
+  ai_diagnosis_tr: string;
+  updated_at?: string;
 }
 
 export interface NovaXray {
@@ -93,8 +116,8 @@ export interface NovaSpecialistMeta {
   ema200_gate?: boolean;
   adaptive_weight?: number;
   adaptive_status_tr?: string;
-  oos?: { n: number; buys: number; sells: number; wr: number; pf: number; net_r: number; exp_r: number };
-  disc?: { n: number; buys: number; sells: number; wr: number; pf: number; net_r: number; exp_r: number };
+  oos?: { n?: number; buys?: number; sells?: number; wr: number; pf: number; net_r?: number; exp_r?: number };
+  disc?: { n?: number; buys?: number; sells?: number; wr: number; pf: number; net_r?: number; exp_r?: number };
 }
 
 export interface NovaSignalsResponse {
@@ -119,6 +142,7 @@ export interface NovaSignalsResponse {
   };
   exit_describe_tr: string;
   status_tr: string;
+  ai_cortex?: NovaAiCortex | null;
   xray: NovaXray;
   stats: NovaScorecard;
   stats_range?: NovaScorecard;
@@ -139,6 +163,7 @@ export interface NovaStateResponse {
     group_slots_validated?: number;
     pair_slots_validated?: number;
     families_scanned?: number;
+    dual_book_per_pair?: string;
     premier_engines_integrated?: string[];
     v2_pillars?: string[];
     timeframes?: string[];
@@ -165,6 +190,17 @@ export interface NovaStateResponse {
       }
     >;
   };
+  ai_postmortems?: Array<{
+    slot_key: string;
+    symbol: string;
+    timeframe: string;
+    losses_analyzed: number;
+    dominant_pathology_tr: string;
+    dynamic_solution_tr: string;
+    provider: string;
+    ai_diagnosis_tr: string;
+    updated_at: string;
+  }>;
   slots: Array<{
     slot_key: string;
     asset_group: string;
@@ -217,5 +253,26 @@ export const novaApi = {
     });
     if (!res.ok) throw new Error(`NOVA signals HTTP ${res.status}`);
     return (await res.json()) as NovaSignalsResponse;
+  },
+
+  async diagnoseFailures(
+    symbol: string,
+    timeframe: string,
+    rangeKey: ChartHistoryRangeKey = "1H",
+  ): Promise<{ ok: boolean; ai_cortex: NovaAiCortex }> {
+    const qs = new URLSearchParams({
+      symbol,
+      timeframe,
+      range: rangeKey,
+    });
+    const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/ai-diagnose?${qs.toString()}`, {
+      method: "POST",
+    });
+    if (!res.ok) throw new Error(`NOVA AI diagnose HTTP ${res.status}`);
+    const data = (await res.json()) as { ok: boolean; ai_cortex: NovaAiCortex };
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NOVA_CONFIG_UPDATED_EVENT));
+    }
+    return data;
   },
 };
