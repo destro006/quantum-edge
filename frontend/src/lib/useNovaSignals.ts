@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ChartHistoryRangeKey, ImmutableSignalRecord } from "@/lib/chartDeepApi";
-import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
+import { NOVA_CONFIG_UPDATED_EVENT, novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
 import { novaHoverRecords, novaSignalItems, type SignalItem } from "@/lib/signalMarkers";
 
 /**
- * Isolated hook for NOVA (`NOVA_OMEGA_V1`): fetches the dedicated specialist council for the
- * exact `(symbol, timeframe, rangeKey)` selected on the chart when `enabled` is true.
+ * Isolated hook for NOVA V2 (`NOVA_OMEGA_V2`): fetches the dedicated specialist council for the
+ * exact `(symbol, timeframe, rangeKey)` selected on the chart when `enabled` is true, and refreshes
+ * immediately whenever any V2 filter (`aplus_only`, HTF, CVD, Killzone) is toggled.
  */
 export function useNovaSignals(
   symbol: string | undefined,
@@ -22,6 +23,13 @@ export function useNovaSignals(
 } {
   const [pack, setPack] = useState<NovaSignalsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [rev, setRev] = useState<number>(0);
+
+  useEffect(() => {
+    const onCfg = () => setRev((v) => v + 1);
+    window.addEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
+    return () => window.removeEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
+  }, []);
 
   useEffect(() => {
     if (!symbol || !enabled) {
@@ -47,7 +55,7 @@ export function useNovaSignals(
       alive = false;
       window.clearInterval(timer);
     };
-  }, [symbol, timeframe, rangeKey, enabled]);
+  }, [symbol, timeframe, rangeKey, enabled, rev]);
 
   const items = useMemo(() => {
     if (!enabled || !pack?.enabled || !pack.signals?.length || pack.symbol !== symbol) return [];

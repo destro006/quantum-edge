@@ -1,5 +1,12 @@
 """
-NOVA (`NOVA_DUAL_WAVE_V3`) — Bidirectional (`5 AL + 5 SAT`) Responsive Wave-Aligned & Self-Adapting Signal System.
+NOVA (`NOVA_OMEGA_V2`) — Isolated Multi-Timeframe (15m · 30m · 1h · 4h) Quantitative Signal System.
+
+V2 Upgrades:
+  1. Causal Higher-Timeframe (HTF) Trend & Impulse Alignment (`15m -> 1h`, `30m -> 4h`, `1h -> 4h`).
+  2. Crypto Taker CVD Orderflow & Live Funding/OI Crowd-Trap Veto (`crypto_orderflow.py`).
+  3. Gold/FX Killzone Liquidity Filter & Live Macro News/Shockwave Shield (`news_risk.py`).
+  4. `A+` / `A` Confluence Quality Grading & Regime-Adaptive TP1/TP2/Trail Exit Engine.
+  5. Bayesian Self-Adaptive Specialist Weighting from Resolved Live Outcomes (`qe_nova_signals.db`).
 """
 
 from __future__ import annotations
@@ -7,7 +14,7 @@ from __future__ import annotations
 import asyncio
 
 NOVA_ENGINE_ID: str = "NOVA"
-NOVA_ENGINE_VERSION: str = "NOVA_DUAL_WAVE_V3"
+NOVA_ENGINE_VERSION: str = "NOVA_OMEGA_V2"
 
 
 async def init_nova_db() -> None:

@@ -1,18 +1,16 @@
 """
-Premier & Institutional High-Accuracy Quantitative Signal Engines (`backend/app/nova/premier_engines.py`).
+Premier High-Accuracy Open-Source Crypto & Gold Quantitative Signal Engines (`backend/app/nova/premier_engines.py`).
 
 Strictly causal (`0..i` closed candles only, zero lookahead, zero live-candle repainting) vectorized NumPy
-implementations of 10 premier quantitative, ML, kernel, and orderflow indicator systems:
-  1. `MEGALODON`       — Multi-Horizon High-Low Range Spectrum Composite Oscillator (Fibonacci 38.2%/61.8% thrust & reclaim).
-  2. `LORENTZIAN_KNN`  — Causal Lorentzian-Distance K-Nearest-Neighbors ML Classifier + Rational Quadratic Kernel filter.
-  3. `ALPHATREND`      — Kıvanç Özbilgiç AlphaTrend (RSI-ratcheted ATR dynamic support/resistance) + dead-zone margin.
-  4. `VUMANCHU_CIPHER` — Market Cipher B / VuManChu WaveTrend + Candle Money-Flow Ribbon (`MFI`) confluence.
-  5. `NADARAYA_ENV`    — Causal Rational Quadratic Nadaraya-Watson Kernel Envelope Reversion + Candle Reclaim.
-  6. `SMC_LIQ_SWEEP`   — Smart Money Liquidity Sweep (Stop-Hunt of N-bar Swing High/Low + Strong CLV Rejection).
-  7. `ZLSMA_IMPULSE`   — Zero-Lag EMA/LSMA Projection Trend Flip + Momentum Body Confirmation.
-  8. `FISHER_EXTREME`  — Ehlers Fisher Transform Extreme Gaussianized Turning-Point Reversal.
-  9. `KAMA_BREAKOUT`   — Perry Kaufman Adaptive Moving Average (`KAMA`) Efficiency-Ratio Volatility Breakout.
- 10. `MFI_PIVOT_REV`   — Money-Flow & Bollinger/RSI Multi-Factor Oversold/Overbought Reclaim.
+implementations of four renowned quantitative indicator/ML systems:
+  1. `MEGALODON`       — Multi-Horizon High-Low Range Spectrum Composite Oscillator (MegalodonTrading multi-scale
+                         Fibonacci 38.2% / 61.8% regime reclaim & trend-thrust core, upgraded with ATR risk geometry).
+  2. `LORENTZIAN_KNN`  — Causal Lorentzian-Distance K-Nearest-Neighbors ML Classifier (`sum(ln(1 + |x - y|))`) over
+                         5D normalized feature space (RSI14, RSI9, CCI20, ADX14, WT1) + Rational Quadratic Kernel filter.
+  3. `ALPHATREND`      — Kıvanç Özbilgiç AlphaTrend (RSI/Volume-MFI ratcheted ATR dynamic support/resistance trail) +
+                         QuantitativeAlpha `0.3 * ATR` dead-zone margin filter.
+  4. `VUMANCHU_CIPHER` — Market Cipher B / VuManChu WaveTrend + Candle Money-Flow Ribbon (`MFI`) institutional reversal
+                         & trend-continuation confluence.
 """
 
 from __future__ import annotations
@@ -64,39 +62,33 @@ def _apply_flt(x: dict[str, np.ndarray], buy: np.ndarray, sell: np.ndarray, flt:
     return b.astype(np.int64) - s.astype(np.int64)
 
 
-def _causal_rq_kernel(src: np.ndarray, lookback: int = 16, weight: float = 8.0) -> np.ndarray:
-    """Strictly causal Rational Quadratic Nadaraya-Watson Kernel Regression estimate."""
-    n = len(src)
-    out = np.copy(src)
-    if n <= lookback:
-        return out
-    idx = np.arange(lookback, dtype=np.float64)[::-1]
-    w = np.power(1.0 + (idx * idx) / (2.0 * weight * lookback * lookback), -weight)
-    w /= np.sum(w)
-    wins = sliding_window_view(src, window_shape=lookback)
-    out[lookback - 1 :] = wins @ w
-    return out
-
-
 # ---------------------------------------------------------------------------
 # 1. MEGALODON — Multi-Scale Range Spectrum Composite & Fibonacci Thrust
 # ---------------------------------------------------------------------------
 def f_megalodon(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """
+    Computes where `Close` sits across a Fibonacci spectrum of High-Low ranges
+    (fast 8, 13, 21, 34, 55, 89, 144, 200 bars), smoothed by EMA, and triggers on:
+      - Mode 'reclaim': Deep institutional oversold (< low_lvl, e.g. 23.6) reclaiming upward,
+        or institutional overbought (> 100 - low_lvl, e.g. 76.4) rejecting downward.
+      - Mode 'thrust' : Crossing the 61.8% golden bullish expansion line / 38.2% bearish breakdown line
+        with rising momentum & ATR range confirmation.
+    """
     h, lo, c = x["h"], x["lo"], x["c"]
     n = len(c)
     if n < 205:
         return np.zeros(n, dtype=np.int64), 1.8
 
     scale = float(p.get("scale", 1.0))
-    fib_windows = [max(5, int(round(w * scale))) for w in (8, 13, 21, 34, 55, 89, 144)]
+    fib_Windows = [max(5, int(round(w * scale))) for w in (8, 13, 21, 34, 55, 89, 144)]
     acc = np.zeros(n, dtype=np.float64)
-    for w in fib_windows:
+    for w in fib_Windows:
         hi_w = _rolling_max(h, w)
         lo_w = _rolling_min(lo, w)
         span = np.maximum(hi_w - lo_w, 1e-12)
         pos = np.clip((c - lo_w) / span * 100.0, 0.0, 100.0)
         acc += pos
-    comp_raw = acc / float(len(fib_windows))
+    comp_raw = acc / float(len(fib_Windows))
     comp = _ema(comp_raw, int(p.get("smooth", 3)))
     comp_sig = _ema(comp, 5)
 
@@ -108,6 +100,7 @@ def f_megalodon(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray
         sell = _cross_dn(comp, comp_sig) & (_prev(comp) >= (100.0 - lvl)) & (c < x["o"])
         return _apply_flt(x, buy, sell, flt), 1.6
 
+    # Golden 61.8 / 38.2 regime thrust (Megalodon signature golden-ratio shift)
     buy = _cross_up(comp, 61.8) & (comp > comp_sig) & (x["adx"] >= 18.0)
     sell = _cross_dn(comp, 38.2) & (comp < comp_sig) & (x["adx"] >= 18.0)
     return _apply_flt(x, buy, sell, flt), 1.9
@@ -116,7 +109,30 @@ def f_megalodon(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray
 # ---------------------------------------------------------------------------
 # 2. LORENTZIAN_KNN — Vectorized Causal Lorentzian Distance ML Classifier
 # ---------------------------------------------------------------------------
+def _causal_rq_kernel(src: np.ndarray, lookback: int = 16, weight: float = 8.0) -> np.ndarray:
+    """Strictly causal Rational Quadratic Nadaraya-Watson Kernel Regression estimate."""
+    n = len(src)
+    out = np.copy(src)
+    if n <= lookback:
+        return out
+    idx = np.arange(lookback, dtype=np.float64)[::-1]  # [L-1 .. 0] distance to current bar
+    w = np.power(1.0 + (idx * idx) / (2.0 * weight * lookback * lookback), -weight)
+    w /= np.sum(w)
+    wins = sliding_window_view(src, window_shape=lookback)  # shape (n - L + 1, L)
+    out[lookback - 1 :] = wins @ w
+    return out
+
+
 def f_lorentzian_knn(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """
+    Vectorized Causal Lorentzian K-NN Classifier (`jdehorty` architecture):
+      - 5 normalized causal features: RSI(14), RSI(9), CCI(20), ADX(14), WaveTrend(10, 11).
+      - Historical training bank at bar `i`: `M` reference bars ending at `i - horizon - 1`
+        (strictly purged by `horizon = 4` bars so zero future return leaks into bar `i`!),
+        sampled every `stride = 4` bars.
+      - Lorentzian distance `sum(log(1 + |f_i - f_ref|))` resists crypto/gold flash-wick outliers.
+      - Fires when K-NN vote crosses `>= min_votes` AND Rational Quadratic Kernel slope agrees.
+    """
     c, h, lo = x["c"], x["h"], x["lo"]
     n = len(c)
     if n < 215:
@@ -136,28 +152,30 @@ def f_lorentzian_knn(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.nd
     wt1 = _ema((tp - esa) / (0.015 * dev), 11)
     wt_norm = np.clip((wt1 + 100.0) / 200.0, 0.0, 1.0)
 
-    feats = np.column_stack([rsi14, rsi9, cci_norm, adx14, wt_norm])
+    feats = np.column_stack([rsi14, rsi9, cci_norm, adx14, wt_norm])  # (n, 5)
 
     horizon = 4
     k_neighbors = int(p.get("k", 8))
     min_vote = int(p.get("vote", 4))
     stride = 3
-    n_refs = 44
+    n_refs = 44  # covers ~132 bars of causal history
     span_needed = horizon + n_refs * stride + 2
 
+    # Label `y_hist[j]` = sign(c[j + horizon] - c[j]); ONLY accessed for `j <= i - horizon`!
     y_forward = np.zeros(n, dtype=np.int8)
     diff_h = c[horizon:] - c[:-horizon]
     y_forward[:-horizon] = np.where(diff_h > 0, 1, np.where(diff_h < 0, -1, 0)).astype(np.int8)
 
     pred = np.zeros(n, dtype=np.int64)
     if n > span_needed:
+        # Build vectorized reference index matrix for bars `i = span_needed .. n - 1`
         eval_idx = np.arange(span_needed, n, dtype=np.int64)
-        offsets = horizon + np.arange(n_refs, dtype=np.int64) * stride
-        ref_idx = eval_idx[:, None] - offsets[None, :]
+        offsets = horizon + np.arange(n_refs, dtype=np.int64) * stride  # all >= horizon!
+        ref_idx = eval_idx[:, None] - offsets[None, :]  # shape (M_eval, n_refs), max ref is i - horizon!
 
-        f_cur = feats[eval_idx][:, None, :]
-        f_ref = feats[ref_idx]
-        dist = np.sum(np.log1p(np.abs(f_cur - f_ref)), axis=2)
+        f_cur = feats[eval_idx][:, None, :]  # (M_eval, 1, 5)
+        f_ref = feats[ref_idx]               # (M_eval, n_refs, 5)
+        dist = np.sum(np.log1p(np.abs(f_cur - f_ref)), axis=2)  # (M_eval, n_refs)
 
         knn_pos = np.argpartition(dist, kth=min(k_neighbors, n_refs - 1), axis=1)[:, :k_neighbors]
         chosen_refs = np.take_along_axis(ref_idx, knn_pos, axis=1)
@@ -187,6 +205,13 @@ def f_lorentzian_knn(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.nd
 # 3. ALPHATREND — Kıvanç Özbilgiç ATR-RSI Ratchet + QuantitativeAlpha Margin
 # ---------------------------------------------------------------------------
 def f_alphatrend(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """
+    Kıvanç Özbilgiç AlphaTrend:
+      - Ratchets `low - coeff * ATR` upward when momentum/money-flow (`RSI(per) >= 50`),
+        and ratchets `high + coeff * ATR` downward when `RSI(per) < 50`.
+      - Signals on `AlphaTrend` crossing its 2-bar lagged line (`AT[i] > AT[i-2]`),
+        requiring QuantitativeAlpha `0.25 * ATR` EMA separation to filter flat chop.
+    """
     h, lo, c = x["h"], x["lo"], x["c"]
     n = len(c)
     if n < 60:
@@ -234,6 +259,12 @@ def f_alphatrend(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarra
 # 4. VUMANCHU_CIPHER — Market Cipher B (WaveTrend + Candle Money Flow Ribbon)
 # ---------------------------------------------------------------------------
 def f_vumanchu_cipher(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """
+    VuManChu Cipher B / Market Cipher B core:
+      - WaveTrend (`WT1`, `WT2` 9/12) + Heikin-Ashi Candle Money Flow Ribbon (`MFI = SMA(((C - O)/(H - L)) * mult, 60)`).
+      - Fires BUY when `WT1` crosses above `WT2` from oversold (`<= -lvl`) with positive or rising Money Flow,
+        and SELL when `WT1` crosses below `WT2` from overbought (`>= +lvl`) with negative or falling Money Flow.
+    """
     o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
     n = len(c)
     if n < 80:
@@ -246,150 +277,19 @@ def f_vumanchu_cipher(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.n
     wt1 = _ema(ci, 12)
     wt2 = _rolling_mean(wt1, 3)
 
+    # VuManChu Candle Money Flow oscillator
     raw_mf = ((c - o) / np.maximum(h - lo, 1e-9)) * 150.0
     mfi = _rolling_mean(raw_mf, int(p.get("mfi_len", 45)))
     mfi_rising = mfi > _prev(mfi, 2)
     mfi_falling = mfi < _prev(mfi, 2)
 
-    lvl = float(p.get("lvl", 44.0))
+    lvl = float(p.get("lvl", 45.0))
     buy = _cross_up(wt1, wt2) & (wt2 <= -lvl) & ((mfi > -5.0) | mfi_rising)
     sell = _cross_dn(wt1, wt2) & (wt2 >= lvl) & ((mfi < 5.0) | mfi_falling)
     return _apply_flt(x, buy, sell, str(p.get("flt", "ema200"))), 1.6
 
 
-# ---------------------------------------------------------------------------
-# 5. NADARAYA_ENV — Causal Rational Quadratic Kernel Envelope Reversion
-# ---------------------------------------------------------------------------
-def f_nadaraya_envelope(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, h, lo, c, atr = x["o"], x["h"], x["lo"], x["c"], x["atr"]
-    n = len(c)
-    if n < 80:
-        return np.zeros(n, dtype=np.int64), 1.65
-    kern = _causal_rq_kernel(c, lookback=24, weight=8.0)
-    mae = _rolling_mean(np.abs(c - kern), 40)
-    mult = float(p.get("mult", 1.80))
-    atr_f = np.nan_to_num(atr, nan=0.0)
-    upper = kern + mult * np.maximum(mae, 0.40 * atr_f)
-    lower = kern - mult * np.maximum(mae, 0.40 * atr_f)
-    rng = np.maximum(h - lo, 1e-9)
-    clv = (c - lo) / rng
-    with np.errstate(invalid="ignore"):
-        pierce_lo = (lo <= lower) | (_prev(lo, 1) <= _prev(lower, 1))
-        pierce_hi = (h >= upper) | (_prev(h, 1) >= _prev(upper, 1))
-        buy = pierce_lo & (c > o) & (clv >= 0.52) & (c > _prev(c, 1)) & (_prev(c, 1) <= _prev(lower, 1) * 1.003)
-        sell = pierce_hi & (c < o) & (clv <= 0.48) & (c < _prev(c, 1)) & (_prev(c, 1) >= _prev(upper, 1) * 0.997)
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.65
-
-
-# ---------------------------------------------------------------------------
-# 6. SMC_LIQ_SWEEP — Smart Money Stop-Hunt Liquidity Sweep + CLV Reclaim
-# ---------------------------------------------------------------------------
-def f_smc_liq_sweep(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
-    atr_f = np.nan_to_num(x["atr"], nan=0.0)
-    n = len(c)
-    if n < 60:
-        return np.zeros(n, dtype=np.int64), 1.60
-    lb = int(p.get("lb", 14))
-    prev_swing_lo = _prev(_rolling_min(lo, lb), 1)
-    prev_swing_hi = _prev(_rolling_max(h, lb), 1)
-    rng = np.maximum(h - lo, 1e-9)
-    clv = (c - lo) / rng
-    with np.errstate(invalid="ignore"):
-        buy = (lo < prev_swing_lo) & (c > prev_swing_lo) & (c > o) & (clv >= 0.58) & (rng >= 0.75 * atr_f)
-        sell = (h > prev_swing_hi) & (c < prev_swing_hi) & (c < o) & (clv <= 0.42) & (rng >= 0.75 * atr_f)
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
-
-
-# ---------------------------------------------------------------------------
-# 7. ZLSMA_IMPULSE — Zero-Lag Projection Trend Flip + Momentum Confirmation
-# ---------------------------------------------------------------------------
-def f_zlsma_impulse(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
-    atr_f = np.nan_to_num(x["atr"], nan=0.0)
-    n = len(c)
-    if n < 80:
-        return np.zeros(n, dtype=np.int64), 1.80
-    e1 = _ema(c, 21)
-    e2 = _ema(e1, 21)
-    zlema = 2.0 * e1 - e2
-    sig = _ema(zlema, 9)
-    rng = np.maximum(h - lo, 1e-9)
-    clv = (c - lo) / rng
-    buy = _cross_up(zlema, sig) & (c > zlema) & (clv >= 0.55) & ((c - o) >= 0.20 * atr_f)
-    sell = _cross_dn(zlema, sig) & (c < zlema) & (clv <= 0.45) & ((o - c) >= 0.20 * atr_f)
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.80
-
-
-# ---------------------------------------------------------------------------
-# 8. FISHER_EXTREME — Ehlers Fisher Transform Extreme Turning-Point Reversal
-# ---------------------------------------------------------------------------
-def f_fisher_extreme(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
-    n = len(c)
-    if n < 60:
-        return np.zeros(n, dtype=np.int64), 1.65
-    hl2 = 0.5 * (h + lo)
-    mn = _rolling_min(hl2, 10)
-    mx = _rolling_max(hl2, 10)
-    raw = np.clip(2.0 * ((hl2 - mn) / np.maximum(mx - mn, 1e-9) - 0.5), -0.99, 0.99)
-    val = np.clip(_ema(raw, 3), -0.99, 0.99)
-    fish = _ema(0.5 * np.log((1.0 + val) / (1.0 - val)), 3)
-    f_prev = _prev(fish, 1)
-    with np.errstate(invalid="ignore"):
-        buy = _cross_up(fish, f_prev) & (f_prev <= -1.45) & (c > o)
-        sell = _cross_dn(fish, f_prev) & (f_prev >= 1.45) & (c < o)
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.65
-
-
-# ---------------------------------------------------------------------------
-# 9. KAMA_BREAKOUT — Kaufman Adaptive Moving Average Efficiency Breakout
-# ---------------------------------------------------------------------------
-def f_kama_breakout(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, c = x["o"], x["c"]
-    atr_f = np.nan_to_num(x["atr"], nan=0.0)
-    n = len(c)
-    if n < 60:
-        return np.zeros(n, dtype=np.int64), 1.85
-    er_len = 14
-    change = np.abs(c - np.nan_to_num(_prev(c, er_len), nan=c[0]))
-    vol = _rolling_mean(np.abs(c - np.nan_to_num(_prev(c, 1), nan=c[0])), er_len) * er_len
-    er = np.clip(change / np.maximum(vol, 1e-9), 0.0, 1.0)
-    fast_sc, slow_sc = 2.0 / 3.0, 2.0 / 31.0
-    sc = np.square(er * (fast_sc - slow_sc) + slow_sc)
-    kama = np.zeros(n, dtype=np.float64)
-    kama[0] = c[0]
-    for i in range(1, n):
-        kama[i] = kama[i - 1] + sc[i] * (c[i] - kama[i - 1])
-    buy = _cross_up(c, kama + 0.30 * atr_f) & (er >= 0.28) & (c > o)
-    sell = _cross_dn(c, kama - 0.30 * atr_f) & (er >= 0.28) & (c < o)
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.85
-
-
-# ---------------------------------------------------------------------------
-# 10. MFI_PIVOT_REV — Money-Flow & Bollinger/RSI Multi-Factor Reclaim
-# ---------------------------------------------------------------------------
-def f_mfi_pivot_reclaim(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
-    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
-    n = len(c)
-    if n < 60:
-        return np.zeros(n, dtype=np.int64), 1.60
-    rsi7 = np.nan_to_num(_rsi(c, 7), nan=50.0)
-    ma20 = _rolling_mean(c, 20)
-    sd20 = np.maximum(_rolling_std(c, 20), 1e-9)
-    z = (c - ma20) / sd20
-    rng = np.maximum(h - lo, 1e-9)
-    clv = (c - lo) / rng
-    with np.errstate(invalid="ignore"):
-        buy = (_prev(rsi7, 1) <= 28.0) & (_prev(z, 1) <= -1.65) & (c > o) & (clv >= 0.55) & (c > _prev(c, 1))
-        sell = (_prev(rsi7, 1) >= 72.0) & (_prev(z, 1) >= 1.65) & (c < o) & (clv <= 0.45) & (c < _prev(c, 1))
-    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
-
-
-PREMIER_PROJECTS: dict[
-    str,
-    tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]],
-] = {
+PREMIER_PROJECTS: dict[str, tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]]] = {
     "MEGALODON": (
         "Megalodon Çoklu-Aralık",
         f_megalodon,
@@ -405,50 +305,14 @@ PREMIER_PROJECTS: dict[
     "ALPHATREND": (
         "AlphaTrend (ATR-RSI)",
         f_alphatrend,
-        {"per": [10, 14], "mult": [1.2, 1.5, 1.9], "flt": ["none", "ema200"]},
-        {"per": 14, "mult": 1.5, "flt": "ema200"},
+        {"per": [10, 14], "mult": [1.2, 1.6, 2.0], "flt": ["none", "ema200"]},
+        {"per": 14, "mult": 1.6, "flt": "ema200"},
     ),
     "VUMANCHU_CIPHER": (
         "VuManChu Market Cipher",
         f_vumanchu_cipher,
-        {"lvl": [40.0, 44.0, 52.0], "mfi_len": [35, 45], "flt": ["none", "ema200", "ema50_200"]},
-        {"lvl": 44.0, "mfi_len": 45, "flt": "ema200"},
-    ),
-    "NADARAYA_ENV": (
-        "Nadaraya-Watson Çekirdek Zarfı",
-        f_nadaraya_envelope,
-        {"mult": [1.70, 1.80, 2.05], "flt": ["none", "ema200"]},
-        {"mult": 1.80, "flt": "none"},
-    ),
-    "SMC_LIQ_SWEEP": (
-        "SMC Likidite Süpürmesi",
-        f_smc_liq_sweep,
-        {"lb": [10, 14, 20], "flt": ["none", "ema200"]},
-        {"lb": 14, "flt": "none"},
-    ),
-    "ZLSMA_IMPULSE": (
-        "Zero-Lag LSMA İvme",
-        f_zlsma_impulse,
-        {"flt": ["none", "ema200"]},
-        {"flt": "none"},
-    ),
-    "FISHER_EXTREME": (
-        "Ehlers Fisher Dönüşü",
-        f_fisher_extreme,
-        {"flt": ["none", "ema200"]},
-        {"flt": "none"},
-    ),
-    "KAMA_BREAKOUT": (
-        "Kaufman KAMA Kırılımı",
-        f_kama_breakout,
-        {"flt": ["none", "ema200"]},
-        {"flt": "none"},
-    ),
-    "MFI_PIVOT_REV": (
-        "Para Akışı & Bollinger Dönüşü",
-        f_mfi_pivot_reclaim,
-        {"flt": ["none", "ema200"]},
-        {"flt": "none"},
+        {"lvl": [40.0, 50.0, 58.0], "mfi_len": [35, 55], "flt": ["none", "ema200", "ema50_200"]},
+        {"lvl": 50.0, "mfi_len": 45, "flt": "ema200"},
     ),
 }
 
@@ -459,7 +323,7 @@ def evaluate_premier_or_lab_family(
     sides: tuple[int, ...] = (-1, 1),
     params: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Unified dispatcher evaluating all 10 `PREMIER_PROJECTS` and all 24 `engine_lab`/`engine_projects` families."""
+    """Unified dispatcher evaluating both `PREMIER_PROJECTS` and all 24 `engine_lab`/`engine_projects` families."""
     if family in PREMIER_PROJECTS:
         _, fn, _, default_p = PREMIER_PROJECTS[family]
         merged = {**default_p, **(params or {})}

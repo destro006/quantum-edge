@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
-import type { NovaSignalsResponse } from "@/lib/novaApi";
+import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
 
 function pct(v: number | null | undefined): string {
@@ -28,7 +28,7 @@ export interface NovaAndLegacyControlsProps {
   timeframe: string;
   rangeKey: ChartHistoryRangeKey;
   onSelectRange?: (r: ChartHistoryRangeKey) => void;
-  /** CONTROL 1: Dedicated NOVA multi-timeframe (15dk-4sa) signal control */
+  /** CONTROL 1: Dedicated NOVA V2 multi-timeframe (15dk-4sa) signal control */
   novaOn: boolean;
   onToggleNova: () => void;
   novaPack: NovaSignalsResponse | null;
@@ -59,9 +59,10 @@ const TF_TR_SHORT: Record<string, string> = {
 };
 
 /**
- * Two-Control Signal Architecture:
- *  1) `✦ NOVA`: Standalone control for the new timeframe-specialized (`15dk · 30dk · 1sa · 4sa`) system.
- *  2) `📦 Diğer Sinyaller`: Single unified master toggle + dropdown housing all legacy systems
+ * Two-Control Signal Architecture (V2):
+ *  1) `✦ NOVA`: Standalone control for the V2 timeframe-specialized (`15dk · 30dk · 1sa · 4sa`) system
+ *     with HTF alignment, Taker CVD / Killzone liquidity, A+ grade filter, dynamic exits, and adaptive weights.
+ *  2) `Diğer Sinyaller`: Single unified master toggle + dropdown housing all legacy systems
  *     (NFI, HARMAN, Legacy APEX, Supertrend, 19 Single Engines, Eliminated).
  */
 export function NovaAndLegacyControls({
@@ -86,6 +87,7 @@ export function NovaAndLegacyControls({
 }: NovaAndLegacyControlsProps) {
   const [novaOpen, setNovaOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
+  const [aplusBusy, setAplusBusy] = useState(false);
   const [novaPos, setNovaPos] = useState<{ top: number; left: number } | null>(null);
   const [legacyPos, setLegacyPos] = useState<{ top: number; left: number } | null>(null);
 
@@ -99,7 +101,7 @@ export function NovaAndLegacyControls({
     const place = () => {
       const r = novaBtnRef.current?.getBoundingClientRect();
       if (!r) return;
-      const w = Math.min(360, window.innerWidth - 16);
+      const w = Math.min(380, window.innerWidth - 16);
       setNovaPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
     };
     place();
@@ -146,6 +148,18 @@ export function NovaAndLegacyControls({
     };
   }, [legacyOpen]);
 
+  const handleToggleAplusOnly = async () => {
+    if (aplusBusy) return;
+    setAplusBusy(true);
+    try {
+      await novaApi.updateConfig({ aplus_only: !Boolean(novaPack?.aplus_only) });
+    } catch {
+      /* ignore transient network error */
+    } finally {
+      setAplusBusy(false);
+    }
+  };
+
   const h = size === "xs" ? "h-6 text-[10.5px]" : "py-0.5 text-[10px] sm:text-[11px]";
   const tfChip = novaPack?.timeframe_label_tr ?? TF_TR_SHORT[timeframe] ?? timeframe;
   const oosEv = novaPack?.slot_evidence?.oos;
@@ -153,8 +167,8 @@ export function NovaAndLegacyControls({
   const wrVal = st && st.count > 0 ? st.win_rate_pct : oosEv?.wr;
   const pfVal = st && st.count > 0 ? st.profit_factor : oosEv?.pf;
   const sigCountInRange = novaPack?.signals?.length ?? 0;
+  const aplusOnly = Boolean(novaPack?.aplus_only);
 
-  // Count how many legacy sub-switches are currently enabled when legacyMasterOn is active
   const visibleEngines = engineLayer.engines.filter(
     (e) => !engineLayer.packs[e.id] || engineLayer.packs[e.id].supported,
   );
@@ -171,7 +185,7 @@ export function NovaAndLegacyControls({
   return (
     <>
       {/* =====================================================================
-          CONTROL 1: DEDICATED NOVA (15dk - 4sa) SIGNAL SYSTEM
+          CONTROL 1: DEDICATED NOVA V2 (15dk - 4sa) SIGNAL SYSTEM
          ===================================================================== */}
       <div ref={novaBtnRef} className="inline-flex items-center shrink-0">
         <button
@@ -181,7 +195,7 @@ export function NovaAndLegacyControls({
           onClick={onToggleNova}
           title={
             novaPack?.status_tr ??
-            "✦ NOVA: Seçtiğiniz her zaman dilimi (15dk, 30dk, 1sa, 4sa) ve parite için Megalodon, Lorentzian ML, AlphaTrend, VuManChu ve 24 kantitatif motor arasından Walk-Forward ile seçilmiş özel uzman konseyi."
+            "✦ NOVA V2: Seçtiğiniz her zaman dilimi (15dk, 30dk, 1sa, 4sa) ve parite için üst periyot onaylı, Taker CVD / Killzone filtreli ve rejime özel dinamik çıkışlı uzman konseyi."
           }
           className={`${h} px-2.5 rounded-l-lg border font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
             novaOn
@@ -189,7 +203,9 @@ export function NovaAndLegacyControls({
               : "border-hairline bg-canvas text-muted hover:text-ink"
           }`}
         >
-          <span>✦ NOVA · {tfChip}: {novaOn ? "AÇIK" : "KAPALI"}</span>
+          <span>
+            ✦ NOVA{aplusOnly ? " A+" : ""} · {tfChip}: {novaOn ? "AÇIK" : "KAPALI"}
+          </span>
           {novaOn && wrVal !== undefined && (
             <span className="text-emerald-300/95 font-mono">
               · {pct(wrVal)}
@@ -206,7 +222,7 @@ export function NovaAndLegacyControls({
             setLegacyOpen(false);
             setNovaOpen((v) => !v);
           }}
-          title="NOVA aktif zaman dilimi uzman konseyini ve canlı piyasa röntgenini göster"
+          title="NOVA V2 aktif uzman konseyini, A+ filtresini ve canlı röntgeni göster"
           className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
             novaOn
               ? "border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/25"
@@ -226,7 +242,7 @@ export function NovaAndLegacyControls({
           <span>
             {rangeKey} aralığında 0 sinyal
             {novaPack.last_signal
-              ? ` · Son: ${fmtShortTsTr(novaPack.last_signal.bar_ts)} ${novaPack.last_signal.direction === "BUY" ? "AL" : "SAT"}`
+              ? ` · Son: ${fmtShortTsTr(novaPack.last_signal.bar_ts)} ${novaPack.last_signal.direction === "BUY" ? "AL" : "SAT"} (${novaPack.last_signal.quality_grade ?? "A"})`
               : ""}
           </span>
           {onSelectRange && rangeKey === "1G" && (
@@ -287,35 +303,52 @@ export function NovaAndLegacyControls({
         </button>
       </div>
 
-      {/* NOVA Popover Card */}
+      {/* NOVA V2 Popover Card */}
       {novaOpen && novaPos && (
         <div
           ref={novaPanelRef}
           data-testid="nova-details-popover"
           role="dialog"
-          aria-label="NOVA Çoklu Periyot Sinyal Konseyi"
+          aria-label="NOVA V2 Çoklu Periyot Sinyal Konseyi"
           className="fixed z-[70] rounded-xl border border-emerald-400/45 bg-panel p-3.5 shadow-2xl text-xs"
-          style={{ top: novaPos.top, left: novaPos.left, width: Math.min(360, window.innerWidth - 16) }}
+          style={{ top: novaPos.top, left: novaPos.left, width: Math.min(380, window.innerWidth - 16) }}
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <div>
               <div className="font-extrabold text-emerald-300 text-[12px]">
-                ✦ {novaPack?.council_title_tr ?? `NOVA · ${tfChip} Uzman Konseyi`}
+                ✦ {novaPack?.council_title_tr ?? `NOVA V2 · ${tfChip} Uzman Konseyi`}
               </div>
               <div className="text-[10.5px] text-muted">
-                50 motor canlı öz-adaptif üst beyin · Zayıf motorlar otomatik karantinada
+                Üst periyot onayı · Taker CVD / Killzone · Rejime özel dinamik çıkış
               </div>
             </div>
             <button
               type="button"
               onClick={onToggleNova}
-              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border ${
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border shrink-0 ${
                 novaOn
                   ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
                   : "border-hairline bg-elevated text-muted"
               }`}
             >
               {novaOn ? "Açık" : "Kapalı"}
+            </button>
+          </div>
+
+          <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-hairline bg-elevated/45 px-2.5 py-1.5">
+            <span className="text-[10.5px] text-ink/90 font-semibold">Kalite Seviyesi Filtresi:</span>
+            <button
+              type="button"
+              data-testid="nova-aplus-filter-btn"
+              disabled={aplusBusy}
+              onClick={() => void handleToggleAplusOnly()}
+              className={`rounded-md border px-2 py-0.5 text-[10.5px] font-bold transition-colors ${
+                aplusOnly
+                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                  : "border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+              }`}
+            >
+              {aplusOnly ? "★ Yalnız A+ Konfluans" : "Tümü (A+ ve A)"}
             </button>
           </div>
 
@@ -328,7 +361,7 @@ export function NovaAndLegacyControls({
           {novaPack?.specialists && novaPack.specialists.length > 0 && (
             <div className="mb-2 rounded-lg border border-hairline bg-elevated/50 p-2">
               <div className="text-[10.5px] font-semibold text-ink mb-1">
-                Şu An Formda Olan Lider Motorlar (En Az 2 Bağımsız Motor Uzlaşısı Zorunlu):
+                Aktif Uzmanlar &amp; Öz-Adaptif Ağırlık:
               </div>
               <div className="flex flex-wrap gap-1">
                 {novaPack.specialists.map((sp) => (
@@ -338,6 +371,7 @@ export function NovaAndLegacyControls({
                   >
                     {sp.name_tr}
                     {sp.oos?.pf ? ` · PF ${sp.oos.pf}` : ""}
+                    {sp.adaptive_weight && sp.adaptive_weight !== 1.0 ? ` · ${sp.adaptive_weight.toFixed(2)}x` : ""}
                   </span>
                 ))}
               </div>
@@ -353,6 +387,25 @@ export function NovaAndLegacyControls({
                 </span>
               </div>
               <div className="text-ink/90 leading-snug">{novaPack.xray.summary_tr}</div>
+              {(novaPack.xray.htf_trend_tr || novaPack.xray.flow_summary_tr) && (
+                <div className="pt-1 border-t border-hairline/70 text-[10px] text-muted space-y-0.5">
+                  {novaPack.xray.htf_trend_tr && (
+                    <div>
+                      <span className="font-semibold text-ink/85">Üst Periyot:</span> {novaPack.xray.htf_trend_tr}
+                    </div>
+                  )}
+                  {novaPack.xray.flow_summary_tr && (
+                    <div>
+                      <span className="font-semibold text-ink/85">Akış / Seans:</span> {novaPack.xray.flow_summary_tr}
+                    </div>
+                  )}
+                  {novaPack.xray.news_shield_tr && (
+                    <div>
+                      <span className="font-semibold text-ink/85">Haber Kalkanı:</span> {novaPack.xray.news_shield_tr}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

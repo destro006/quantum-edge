@@ -1,4 +1,4 @@
-"""Persistent runtime configuration state for the isolated NOVA multi-timeframe signal system."""
+"""Persistent runtime configuration state for the isolated NOVA V2 multi-timeframe signal system."""
 
 from __future__ import annotations
 
@@ -17,7 +17,21 @@ CREATE TABLE IF NOT EXISTS nova_runtime_config (
 );
 """
 
-_DEFAULT_ENABLED = (os.getenv("NOVA_ENGINE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"))
+_DEFAULT_ENABLED = os.getenv("NOVA_ENGINE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+ALLOWED_NOVA_CONFIG_KEYS: tuple[str, ...] = (
+    "enabled",
+    "chart_overlay_default",
+    "test_trader_enabled",
+    "alerts_enabled",
+    "consensus_only",
+    "aplus_only",
+    "htf_filter_enabled",
+    "orderflow_filter_enabled",
+    "session_news_shield_enabled",
+    "dynamic_exit_enabled",
+    "adaptive_weights_enabled",
+)
 
 
 def nova_db_path() -> Path:
@@ -61,7 +75,10 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
     conn = _connect_sync(db_path)
     try:
-        rows = {str(r["key"]): (str(r["val"]), str(r["updated_at"])) for r in conn.execute("SELECT key, val, updated_at FROM nova_runtime_config")}
+        rows = {
+            str(r["key"]): (str(r["val"]), str(r["updated_at"]))
+            for r in conn.execute("SELECT key, val, updated_at FROM nova_runtime_config")
+        }
     finally:
         conn.close()
 
@@ -75,16 +92,21 @@ def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
         "test_trader_enabled": _b("test_trader_enabled", False),
         "alerts_enabled": _b("alerts_enabled", False),
         "consensus_only": _b("consensus_only", False),
+        "aplus_only": _b("aplus_only", False),
+        "htf_filter_enabled": _b("htf_filter_enabled", True),
+        "orderflow_filter_enabled": _b("orderflow_filter_enabled", True),
+        "session_news_shield_enabled": _b("session_news_shield_enabled", True),
+        "dynamic_exit_enabled": _b("dynamic_exit_enabled", True),
+        "adaptive_weights_enabled": _b("adaptive_weights_enabled", True),
         "updated_at": updated or datetime.now(timezone.utc).isoformat(),
     }
 
 
 def update_nova_config_sync(patch: dict[str, Any], db_path: Optional[Path] = None) -> dict[str, Any]:
-    allowed = ("enabled", "chart_overlay_default", "test_trader_enabled", "alerts_enabled", "consensus_only")
     now = datetime.now(timezone.utc).isoformat()
     conn = _connect_sync(db_path)
     try:
-        for k in allowed:
+        for k in ALLOWED_NOVA_CONFIG_KEYS:
             if k in patch and patch[k] is not None:
                 val_str = "true" if _parse_bool(patch[k], False) else "false"
                 conn.execute(

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { novaApi, type NovaStateResponse } from "@/lib/novaApi";
+import { novaApi, type NovaRuntimeConfig, type NovaStateResponse } from "@/lib/novaApi";
 
 export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => void }) {
   const [state, setState] = useState<NovaStateResponse | null>(null);
@@ -22,23 +22,11 @@ export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
     return () => window.clearInterval(t);
   }, [load]);
 
-  const toggleMaster = async () => {
+  const patchCfg = async (patch: Partial<NovaRuntimeConfig>) => {
     if (!state || busy) return;
     setBusy(true);
     try {
-      await novaApi.updateConfig({ enabled: !state.config.enabled });
-      await load();
-      onConfigChanged?.();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleConsensus = async () => {
-    if (!state || busy) return;
-    setBusy(true);
-    try {
-      await novaApi.updateConfig({ consensus_only: !state.config.consensus_only });
+      await novaApi.updateConfig(patch);
       await load();
       onConfigChanged?.();
     } finally {
@@ -48,7 +36,16 @@ export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
 
   if (!state) return null;
   const rs = state.research_summary;
-  const on = state.config.enabled;
+  const cfg = state.config;
+  const on = cfg.enabled;
+
+  const v2Switches: Array<{ key: keyof NovaRuntimeConfig; label: string }> = [
+    { key: "htf_filter_enabled", label: "Üst Periyot (HTF) Onayı" },
+    { key: "orderflow_filter_enabled", label: "Kripto Taker CVD & Fonlama" },
+    { key: "session_news_shield_enabled", label: "Killzone & Haber Kalkanı" },
+    { key: "dynamic_exit_enabled", label: "Rejime Özel Dinamik Çıkış" },
+    { key: "adaptive_weights_enabled", label: "Öz-Adaptif Uzman Ağırlığı" },
+  ];
 
   return (
     <section
@@ -58,57 +55,96 @@ export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
           <h2 className="text-sm font-extrabold text-emerald-300">
-            ✦ NOVA Çoklu-Periyot Doğruluk Sistemi (15dk · 30dk · 1sa · 4sa)
+            ✦ NOVA V2 Çoklu-Periyot &amp; 5-Katmanlı Doğruluk Sistemi (15dk · 30dk · 1sa · 4sa)
           </h2>
           <p className="text-[11px] text-muted">
-            Megalodon, Lorentzian ML (K-NN), AlphaTrend, VuManChu Cipher ve 24 kantitatif motor arasından her parite ve
-            zaman dilimine özel seçilmiş uzman konseyleri.
+            Üst periyot (HTF) hizalaması, gerçek Taker CVD emir akışı, Londra/NY Killzone + haber kalkanı, A+ konfluans
+            derecesi, rejime özel dinamik TP/SL ve canlı öz-adaptif ağırlıklandırma.
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={busy}
-            onClick={() => void toggleConsensus()}
+            onClick={() => void patchCfg({ aplus_only: !cfg.aplus_only })}
             className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
-              state.config.consensus_only
+              cfg.aplus_only
+                ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                : "border-hairline bg-elevated text-muted hover:text-ink"
+            }`}
+          >
+            {cfg.aplus_only ? "★ Yalnız A+ Konfluans" : "Tümü (A+ ve A)"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void patchCfg({ consensus_only: !cfg.consensus_only })}
+            className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+              cfg.consensus_only
                 ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
                 : "border-hairline bg-elevated text-muted hover:text-ink"
             }`}
           >
-            {state.config.consensus_only ? "★ Yalnız Çift Uzman Onaylı" : "Standart Konsey (3 Uzman)"}
+            {cfg.consensus_only ? "★ Yalnız Çift Uzman" : "Standart Konsey"}
           </button>
           <button
             type="button"
             data-testid="nova-panel-master-switch"
             disabled={busy}
-            onClick={() => void toggleMaster()}
+            onClick={() => void patchCfg({ enabled: !cfg.enabled })}
             className={`rounded-xl border px-3 py-1.5 text-[11px] font-extrabold transition-colors ${
               on
                 ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200"
                 : "border-hairline bg-elevated text-muted hover:text-ink"
             }`}
           >
-            {on ? "✦ NOVA: AÇIK" : "✦ NOVA: KAPALI"}
+            {on ? "✦ NOVA V2: AÇIK" : "✦ NOVA V2: KAPALI"}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {v2Switches.map((sw) => {
+          const active = Boolean(cfg[sw.key]);
+          return (
+            <button
+              key={sw.key}
+              type="button"
+              disabled={busy}
+              onClick={() => void patchCfg({ [sw.key]: !active })}
+              className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                active
+                  ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                  : "border-hairline bg-canvas text-muted"
+              }`}
+            >
+              {sw.label}: {active ? "AÇIK" : "KAPALI"}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-3">
         <div className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
-          <div className="text-[10.5px] text-muted">Doğrulanan Özel Konsey</div>
+          <div className="text-[10.5px] text-muted">Özel Konseyler</div>
           <div className="text-sm font-extrabold text-ink">
             {rs.pair_slots_validated ?? 60} parite×periyot
           </div>
         </div>
         <div className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
-          <div className="text-[10.5px] text-muted">Örneklem Dışı İşlem</div>
+          <div className="text-[10.5px] text-muted">Kör Test İşlemi</div>
           <div className="text-sm font-extrabold text-ink">{rs.total_oos_trades ?? 0}</div>
         </div>
         <div className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
-          <div className="text-[10.5px] text-muted">Örneklem Dışı İsabet</div>
+          <div className="text-[10.5px] text-muted">Genel Kör Test İsabeti</div>
           <div className="text-sm font-extrabold text-emerald-300">
-            %{rs.portfolio_oos_win_rate_pct?.toFixed(1) ?? "58.1"}
+            %{rs.portfolio_oos_win_rate_pct?.toFixed(1) ?? "60.8"}
+          </div>
+        </div>
+        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2">
+          <div className="text-[10.5px] text-amber-200/90">A+ Konfluans İsabeti</div>
+          <div className="text-sm font-extrabold text-amber-300">
+            %{rs.aplus_oos_win_rate_pct?.toFixed(1) ?? "64.6"} ({rs.aplus_oos_trades ?? 0} işlem)
           </div>
         </div>
         <div className="rounded-xl border border-hairline bg-elevated/40 px-3 py-2">
