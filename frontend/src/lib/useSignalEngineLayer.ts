@@ -68,13 +68,13 @@ export interface SignalEngineLayer {
   version: string;
 }
 
-/** The validated extra engines on a chart: their list, per-engine switches, each engine's signals and which
- *  signals another engine confirmed (one request per pair, refreshed every 5 minutes), plus isolated APEX. */
+/** The validated extra engines on a chart: only fetches network resources when `masterEnabled` is true. */
 export function useSignalEngineLayer(
   symbol: string | undefined,
   scope: "PRO" | "PERSONAL",
   rangeKey: ChartHistoryRangeKey = "3A",
   chartTf?: string,
+  masterEnabled: boolean = true,
 ): SignalEngineLayer {
   const [engines, setEngines] = useState<SignalEngineMeta[]>((symbol && enginesCache.get(symbol)) || []);
   const { isOn, set, raw } = useEngineToggles(scope);
@@ -87,15 +87,15 @@ export function useSignalEngineLayer(
   const apexOn = isOn(APEX_ID);
 
   useEffect(() => {
-    if (!symbol) return;
+    if (!symbol || !masterEnabled) return;
     let alive = true;
     void loadEngines(symbol).then((e) => alive && setEngines(e));
     return () => {
       alive = false;
     };
-  }, [symbol]);
+  }, [symbol, masterEnabled]);
 
-  const anyLegacyOn = blendOn || engines.some((e) => isOn(e.id));
+  const anyLegacyOn = masterEnabled && (blendOn || engines.some((e) => isOn(e.id)));
 
   useEffect(() => {
     if (!symbol || !anyLegacyOn) {
@@ -126,7 +126,7 @@ export function useSignalEngineLayer(
   }, [symbol, anyLegacyOn]);
 
   useEffect(() => {
-    if (!symbol || !apexOn) {
+    if (!symbol || !masterEnabled || !apexOn) {
       setApex(null);
       return;
     }
@@ -146,16 +146,17 @@ export function useSignalEngineLayer(
       alive = false;
       window.clearInterval(t);
     };
-  }, [symbol, apexOn, rangeKey, chartTf]);
+  }, [symbol, masterEnabled, apexOn, rangeKey, chartTf]);
 
   const keep = (sigs: EngineSignalsResponse["signals"]) =>
     confirmedOnly && windowH !== null ? sigs.filter((s) => (s.confirmed_by?.length ?? 0) > 0) : sigs;
 
-  const version = `${raw}|${rangeKey}|${chartTf ?? ""}|${confirmedOnly ? 1 : 0}|a${apex?.enabled ? 1 : 0}:${apex?.supported ? 1 : 0}:${apex?.signals?.length ?? -1}:${apex?.last_signal?.entry_ts ?? 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
+  const version = `${masterEnabled ? 1 : 0}|${raw}|${rangeKey}|${chartTf ?? ""}|${confirmedOnly ? 1 : 0}|a${apex?.enabled ? 1 : 0}:${apex?.supported ? 1 : 0}:${apex?.signals?.length ?? -1}:${apex?.last_signal?.entry_ts ?? 0}|b${blend?.signals?.length ?? -1}:${blend?.stats?.count ?? 0}|${Object.values(packs)
     .map((p) => `${p.engine}:${p.symbol}:${p.signals.length}:${p.stats?.count ?? 0}`)
     .join(",")}`;
 
   const hoverRecords = useMemo(() => {
+    if (!masterEnabled) return [];
     const out: ImmutableSignalRecord[] = [];
     if (apexOn && apex?.enabled && apex.supported && apex.signals?.length && symbol) {
       out.push(...apexHoverRecords(apex.signals, symbol));
@@ -171,7 +172,7 @@ export function useSignalEngineLayer(
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engines, version]);
+  }, [engines, version, masterEnabled]);
 
   return {
     engines,
@@ -189,6 +190,7 @@ export function useSignalEngineLayer(
     apexOn,
     toggleApex: () => set(APEX_ID, !apexOn),
     items: (sym) => {
+      if (!masterEnabled) return [];
       const out: SignalItem[] = [];
       if (apexOn && apex?.enabled && apex.supported && apex.signals && symbol === sym) {
         out.push(...apexSignalItems(apex.signals));

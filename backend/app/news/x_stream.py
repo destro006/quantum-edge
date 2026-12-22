@@ -73,7 +73,7 @@ COIN_TO_SYMBOL_MAP: dict[str, str] = {
 
 
 def parse_treeofalpha_item(raw: dict[str, Any]) -> dict[str, Any] | None:
-    """Normalize a TreeOfAlpha WebSocket or REST JSON payload into a clean raw event dict."""
+    """Normalize a TreeOfAlpha WebSocket or REST JSON payload into a clean raw event dict without fabricating timestamps."""
     if not isinstance(raw, dict):
         return None
     title = str(raw.get("title") or "").strip()
@@ -83,7 +83,6 @@ def parse_treeofalpha_item(raw: dict[str, Any]) -> dict[str, Any] | None:
     if len(full_text) < 8:
         return None
 
-    # Extract Twitter handle if this came from X/Twitter
     source_raw = str(raw.get("source") or "TreeOfAlpha").strip()
     handle = ""
     info = raw.get("info")
@@ -104,15 +103,17 @@ def parse_treeofalpha_item(raw: dict[str, Any]) -> dict[str, Any] | None:
             else:
                 source_raw = "𝕏 Canlı Akış"
 
-    # Parse timestamp (ms or s)
     ts_raw = raw.get("time") or raw.get("timestamp")
-    now_ts = time.time()
+    ingested_now = time.time()
     if isinstance(ts_raw, (int, float)) and ts_raw > 0:
-        pub_ts = float(ts_raw) / 1000.0 if ts_raw > 1e11 else float(ts_raw)
-        pub_ts = min(pub_ts, now_ts + 5.0)
+        pub_ts: float | None = float(ts_raw) / 1000.0 if ts_raw > 1e11 else float(ts_raw)
+        pub_ts = min(pub_ts, ingested_now + 5.0)
+        pub_iso = datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
+        has_published_ts = True
     else:
-        pub_ts = now_ts
-    pub_iso = datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
+        pub_ts = None
+        pub_iso = ""
+        has_published_ts = False
 
     hinted: list[str] = []
     coin = str(raw.get("coin") or "").upper().strip()
@@ -131,6 +132,8 @@ def parse_treeofalpha_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         "source_handle": handle,
         "published_at": pub_iso,
         "published_ts": pub_ts,
+        "has_published_ts": has_published_ts,
+        "available_ts": ingested_now,
         "hinted_symbols": hinted,
         "url": str(raw.get("url") or raw.get("link") or ""),
         "origin": "TREEOFALPHA",
@@ -169,22 +172,30 @@ async def _fetch_single_rss(
         raise RuntimeError(f"{source}: HTTP {resp.status_code}")
     parsed = feedparser.parse(resp.text)
     out: list[dict[str, Any]] = []
-    now_ts = time.time()
+    ingested_now = time.time()
     for entry in parsed.entries[:6]:
         title = str(entry.get("title") or "").strip()
         if not title:
             continue
         published = entry.get("published_parsed") or entry.get("updated_parsed")
-        pub_ts = float(timegm(published)) if published else now_ts
-        pub_ts = min(pub_ts, now_ts)
+        if published:
+            pub_ts: float | None = min(float(timegm(published)), ingested_now + 5.0)
+            pub_iso = datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
+            has_published_ts = True
+        else:
+            pub_ts = None
+            pub_iso = ""
+            has_published_ts = False
         out.append(
             {
                 "id": "",
                 "title": title[:320],
                 "source": source,
                 "source_handle": "",
-                "published_at": datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat(),
+                "published_at": pub_iso,
                 "published_ts": pub_ts,
+                "has_published_ts": has_published_ts,
+                "available_ts": ingested_now,
                 "hinted_symbols": list(default_assets[:3]),
                 "url": str(entry.get("link") or ""),
                 "origin": "RSS",
@@ -209,7 +220,7 @@ async def fetch_expanded_macro_rss(limit: int = 36) -> tuple[list[dict[str, Any]
             continue
         ok_count += 1
         collected.extend(res)
-    collected.sort(key=lambda x: float(x["published_ts"]), reverse=True)
+    collected.sort(key=lambda x: float(x.get("published_ts") or x.get("available_ts") or 0.0), reverse=True)
     return collected[:limit], ok_count, "; ".join(errors[:3])
 
 
@@ -244,8 +255,7 @@ async def fetch_optional_xai_grok_posts() -> list[dict[str, Any]]:
             if not m:
                 return []
             rows = json.loads(m.group(0))
-            now_ts = time.time()
-            now_iso = datetime.now(timezone.utc).isoformat()
+            ingested_now = time.time()
             out: list[dict[str, Any]] = []
             for row in rows[:4]:
                 txt = str(row.get("text") or "").strip()
@@ -260,8 +270,10 @@ async def fetch_optional_xai_grok_posts() -> list[dict[str, Any]]:
                         "title": txt[:320],
                         "source": f"𝕏 {h}",
                         "source_handle": h,
-                        "published_at": now_iso,
-                        "published_ts": now_ts,
+                        "published_at": "",
+                        "published_ts": None,
+                        "has_published_ts": False,
+                        "available_ts": ingested_now,
                         "hinted_symbols": [str(s) for s in (row.get("symbols") or [])][:3],
                         "url": "",
                         "origin": "XAI_GROK",

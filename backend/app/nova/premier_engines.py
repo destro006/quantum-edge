@@ -2,18 +2,23 @@
 Premier & Institutional High-Accuracy Quantitative Signal Engines (`backend/app/nova/premier_engines.py`).
 
 Strictly causal (`0..i` closed candles only, zero lookahead, zero live-candle repainting) vectorized NumPy
-implementations of 11 premier quantitative, ML, kernel, liquidity-sweep, and wave-pullback indicator systems:
-  1. `MEGALODON`       — Multi-Horizon High-Low Range Spectrum Composite Oscillator (Fibonacci 38.2%/61.8% thrust & reclaim).
-  2. `LORENTZIAN_KNN`  — Causal Lorentzian-Distance K-Nearest-Neighbors ML Classifier + Rational Quadratic Kernel filter.
-  3. `ALPHATREND`      — Kıvanç Özbilgiç AlphaTrend (RSI-ratcheted ATR dynamic support/resistance) + dead-zone margin.
-  4. `VUMANCHU_CIPHER` — Market Cipher B / VuManChu WaveTrend + Candle Money-Flow Ribbon (`MFI`) confluence.
-  5. `NADARAYA_ENV`    — Causal Rational Quadratic Nadaraya-Watson Kernel Envelope Reversion + Candle Reclaim.
-  6. `SMC_LIQ_SWEEP`   — Smart Money Liquidity Sweep (Stop-Hunt of N-bar Swing High/Low + Strong CLV Rejection).
-  7. `ZLSMA_IMPULSE`   — Zero-Lag EMA/LSMA Projection Trend Flip + Momentum Body Confirmation.
-  8. `FISHER_EXTREME`  — Ehlers Fisher Transform Extreme Gaussianized Turning-Point Reversal.
-  9. `KAMA_BREAKOUT`   — Perry Kaufman Adaptive Moving Average (`KAMA`) Efficiency-Ratio Volatility Breakout.
- 10. `MFI_PIVOT_REV`   — Money-Flow & Bollinger/RSI Multi-Factor Oversold/Overbought Reclaim.
- 11. `WAVE_PULLBACK`   — Trend-Wave Dynamic EMA20 Pullback & Continuation Reclaim (captures mid-rally/mid-selloff legs).
+implementations of 16 premier quantitative, ML, kernel, liquidity-sweep, and microstructure indicator systems:
+  1. `MEGALODON`                — Multi-Horizon High-Low Range Spectrum Composite Oscillator.
+  2. `LORENTZIAN_KNN`           — Causal Lorentzian-Distance K-Nearest-Neighbors ML Classifier + RQ Kernel filter.
+  3. `ALPHATREND`               — Kıvanç Özbilgiç AlphaTrend (RSI-ratcheted ATR dynamic support/resistance).
+  4. `VUMANCHU_CIPHER`          — Market Cipher B / VuManChu WaveTrend + Candle Money-Flow Ribbon (`MFI`).
+  5. `NADARAYA_ENV`             — Causal Rational Quadratic Nadaraya-Watson Kernel Envelope Reversion.
+  6. `SMC_LIQ_SWEEP`            — Smart Money Liquidity Sweep (Stop-Hunt of N-bar Swing High/Low + CLV Reclaim).
+  7. `ZLSMA_IMPULSE`            — Zero-Lag EMA/LSMA Projection Trend Flip + Momentum Body Confirmation.
+  8. `FISHER_EXTREME`           — Ehlers Fisher Transform Extreme Gaussianized Turning-Point Reversal.
+  9. `KAMA_BREAKOUT`            — Perry Kaufman Adaptive Moving Average (`KAMA`) Efficiency-Ratio Breakout.
+ 10. `MFI_PIVOT_REV`            — Money-Flow & Bollinger/RSI Multi-Factor Oversold/Overbought Reclaim.
+ 11. `WAVE_PULLBACK`            — Trend-Wave Dynamic EMA Pullback & Continuation Reclaim.
+ 12. `GOLD_STOP_HUNT_WICK`      — Liquidity Stop-Hunt Wick Rejection & Strong CLV Close Reclaim.
+ 13. `MICRO_VWAP_PULLBACK`      — Rolling Intraday VWAP Band Pullback & Continuation.
+ 14. `SESSION_MACRO_BREAKOUT`   — Structural N-Bar High/Low Liquidity Breakout Aligned with Macro Ribbon & CLV.
+ 15. `MACRO_RSI_PULLBACK`       — Multi-Horizon Macro Trend Discounted Fast-RSI Pullback Reclaim.
+ 16. `ORDERFLOW_DIVERGENCE_REV` — Bollinger Z-Score Exhaustion + Volume/Candle-Delta Absorption Reversal.
 """
 
 from __future__ import annotations
@@ -420,6 +425,140 @@ def f_wave_pullback(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.nda
     return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.65
 
 
+# ---------------------------------------------------------------------------
+# 12. GOLD_STOP_HUNT_WICK — Liquidity Stop-Hunt Wick Rejection & Reclaim
+# ---------------------------------------------------------------------------
+def f_gold_stop_hunt_wick(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-6), 1e-9)
+    n = len(c)
+    if n < 50:
+        return np.zeros(n, dtype=np.int64), 1.55
+
+    lb = int(p.get("lb", 12))
+    w_min = float(p.get("wick", 0.40))
+    sw_lo = _prev(_rolling_min(lo, lb), 1)
+    sw_hi = _prev(_rolling_max(h, lb), 1)
+    rng = np.maximum(h - lo, 1e-9)
+    clv = (c - lo) / rng
+    lw_frac = (np.minimum(o, c) - lo) / rng
+    uw_frac = (h - np.maximum(o, c)) / rng
+
+    with np.errstate(invalid="ignore"):
+        buy = (lo <= sw_lo + 0.06 * atr_f) & (c > sw_lo) & (lw_frac >= w_min) & (clv >= 0.58) & (rng >= 0.60 * atr_f)
+        sell = (h >= sw_hi - 0.06 * atr_f) & (c < sw_hi) & (uw_frac >= w_min) & (clv <= 0.42) & (rng >= 0.60 * atr_f)
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.55
+
+
+# ---------------------------------------------------------------------------
+# 13. MICRO_VWAP_PULLBACK — Rolling Intraday VWAP Band Pullback & Continuation
+# ---------------------------------------------------------------------------
+def f_micro_vwap_pullback(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c, v = x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1.0)
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-6), 1e-9)
+    n = len(c)
+    if n < 60:
+        return np.zeros(n, dtype=np.int64), 1.60
+
+    win = int(p.get("win", 28))
+    tp = (h + lo + c) / 3.0
+    pv_ma = _rolling_mean(tp * v, win)
+    v_ma = np.maximum(_rolling_mean(v, win), 1e-9)
+    rvwap = pv_ma / v_ma
+    e_slow = _ema(c, win * 2)
+    rng = np.maximum(h - lo, 1e-9)
+    clv = (c - lo) / rng
+
+    with np.errstate(invalid="ignore"):
+        bull_trend = (rvwap > e_slow) & (rvwap > _prev(rvwap, 2))
+        bear_trend = (rvwap < e_slow) & (rvwap < _prev(rvwap, 2))
+        dip = (lo <= rvwap + 0.25 * atr_f) & (_prev(c, 1) <= _prev(rvwap, 1) + 0.35 * atr_f)
+        rally = (h >= rvwap - 0.25 * atr_f) & (_prev(c, 1) >= _prev(rvwap, 1) - 0.35 * atr_f)
+        buy = bull_trend & dip & (c > o) & (c > rvwap) & (clv >= 0.58)
+        sell = bear_trend & rally & (c < o) & (c < rvwap) & (clv <= 0.42)
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
+
+
+# ---------------------------------------------------------------------------
+# 14. SESSION_MACRO_BREAKOUT — Structural Liquidity Breakout Aligned with Macro Ribbon
+# ---------------------------------------------------------------------------
+def f_session_macro_breakout(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
+    n = len(c)
+    if n < 130:
+        return np.zeros(n, dtype=np.int64), 1.80
+
+    lb = int(p.get("lb", 20))
+    macro_slow = int(p.get("macro", 144))
+    macro_fast = max(16, macro_slow // 3)
+    ef = _ema(c, macro_fast)
+    es = _ema(c, macro_slow)
+    prev_hi = _prev(_rolling_max(h, lb), 1)
+    prev_lo = _prev(_rolling_min(lo, lb), 1)
+    rng = np.maximum(h - lo, 1e-9)
+    clv = (c - lo) / rng
+
+    with np.errstate(invalid="ignore"):
+        buy = (c > es) & (ef > es) & (c > prev_hi) & (c > o) & (clv >= 0.58)
+        sell = (c < es) & (ef < es) & (c < prev_lo) & (c < o) & (clv <= 0.42)
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.80
+
+
+# ---------------------------------------------------------------------------
+# 15. MACRO_RSI_PULLBACK — Multi-Horizon Macro Trend Discounted Fast-RSI Reclaim
+# ---------------------------------------------------------------------------
+def f_macro_rsi_pullback(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c = x["o"], x["h"], x["lo"], x["c"]
+    n = len(c)
+    if n < 130:
+        return np.zeros(n, dtype=np.int64), 1.75
+
+    rsi_len = int(p.get("rlen", 5))
+    lvl = float(p.get("lvl", 32.0))
+    macro_slow = int(p.get("macro", 160))
+    macro_fast = max(20, macro_slow // 3)
+    ef = _ema(c, macro_fast)
+    es = _ema(c, macro_slow)
+    rf = np.nan_to_num(_rsi(c, rsi_len), nan=50.0)
+    rng = np.maximum(h - lo, 1e-9)
+    clv = (c - lo) / rng
+
+    with np.errstate(invalid="ignore"):
+        dip_os = (rf <= lvl) | (_prev(rf, 1) <= lvl)
+        ral_ob = (rf >= (100.0 - lvl)) | (_prev(rf, 1) >= (100.0 - lvl))
+        buy = (c > es) & (ef >= es * 0.999) & dip_os & (c > o) & (clv >= 0.52) & (c > _prev(c, 1))
+        sell = (c < es) & (ef <= es * 1.001) & ral_ob & (c < o) & (clv <= 0.48) & (c < _prev(c, 1))
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.75
+
+
+# ---------------------------------------------------------------------------
+# 16. ORDERFLOW_DIVERGENCE_REV — Z-Score Exhaustion + Volume/Delta Absorption Reversal
+# ---------------------------------------------------------------------------
+def f_orderflow_divergence_rev(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c, v = x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1.0)
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.65
+
+    z_thr = float(p.get("z", 1.65))
+    ma20 = _rolling_mean(c, 20)
+    sd20 = np.maximum(_rolling_std(c, 20), 1e-9)
+    z20 = (c - ma20) / sd20
+    rng = np.maximum(h - lo, 1e-9)
+    clv = (c - lo) / rng
+    v_ma = np.maximum(_rolling_mean(v, 24), 1e-9)
+    rvol = v / v_ma
+    delta_proxy = (2.0 * clv - 1.0) * rvol
+    d_sum3 = delta_proxy + np.nan_to_num(_prev(delta_proxy, 1), nan=0.0) + np.nan_to_num(_prev(delta_proxy, 2), nan=0.0)
+
+    with np.errstate(invalid="ignore"):
+        ext_lo = (z20 <= -z_thr) | (_prev(z20, 1) <= -z_thr)
+        ext_hi = (z20 >= z_thr) | (_prev(z20, 1) >= z_thr)
+        buy = ext_lo & (c > o) & (clv >= 0.56) & (d_sum3 >= -0.35) & (c > _prev(c, 1))
+        sell = ext_hi & (c < o) & (clv <= 0.44) & (d_sum3 <= 0.35) & (c < _prev(c, 1))
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.65
+
+
 PREMIER_PROJECTS: dict[
     str,
     tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]],
@@ -490,6 +629,36 @@ PREMIER_PROJECTS: dict[
         {"ema": [14, 20], "tol": [0.30, 0.40], "adx": [17.0, 20.0], "flt": ["none", "ema200"]},
         {"ema": 20, "tol": 0.35, "adx": 18.0, "flt": "none"},
     ),
+    "GOLD_STOP_HUNT_WICK": (
+        "Likidite İğnesi & Stop-Avı Dönüşü",
+        f_gold_stop_hunt_wick,
+        {"lb": [10, 14, 20], "wick": [0.38, 0.44], "flt": ["none", "ema200"]},
+        {"lb": 12, "wick": 0.40, "flt": "none"},
+    ),
+    "MICRO_VWAP_PULLBACK": (
+        "Mikro VWAP Dalga Geri Çekilmesi",
+        f_micro_vwap_pullback,
+        {"win": [20, 28, 40], "flt": ["none", "ema200"]},
+        {"win": 28, "flt": "none"},
+    ),
+    "SESSION_MACRO_BREAKOUT": (
+        "Kurumsal Seans Yapısal Kırılımı",
+        f_session_macro_breakout,
+        {"lb": [16, 20, 28], "macro": [96, 160, 288], "flt": ["none"]},
+        {"lb": 20, "macro": 144, "flt": "none"},
+    ),
+    "MACRO_RSI_PULLBACK": (
+        "Makro Dalga İçi İndirimli Dönüş",
+        f_macro_rsi_pullback,
+        {"rlen": [4, 6], "lvl": [28.0, 34.0], "macro": [96, 160, 288], "flt": ["none"]},
+        {"rlen": 5, "lvl": 32.0, "macro": 160, "flt": "none"},
+    ),
+    "ORDERFLOW_DIVERGENCE_REV": (
+        "Hacim/CVD Emilim Dönüşü",
+        f_orderflow_divergence_rev,
+        {"z": [1.55, 1.75], "flt": ["none", "ema200"]},
+        {"z": 1.65, "flt": "none"},
+    ),
 }
 
 
@@ -499,7 +668,7 @@ def evaluate_premier_or_lab_family(
     sides: tuple[int, ...] = (-1, 1),
     params: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Unified dispatcher evaluating all 11 `PREMIER_PROJECTS` and all 25 `engine_lab`/`engine_projects` families."""
+    """Unified dispatcher evaluating all 16 `PREMIER_PROJECTS` and all `engine_lab`/`engine_projects` families."""
     if family in PREMIER_PROJECTS:
         _, fn, _, default_p = PREMIER_PROJECTS[family]
         merged = {**default_p, **(params or {})}

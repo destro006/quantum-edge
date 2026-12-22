@@ -44,6 +44,7 @@ import { ZonePrimitive } from "@/components/ZonePrimitive";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
+  peekCachedMarketHistory,
   type ChartHistoryRangeKey,
   type ClickedChartAiLevelsResponse,
   type DeepMarketHistoryResponse,
@@ -244,6 +245,7 @@ export const PersonalChart = memo(function PersonalChart({
     workspaceScope === "PERSONAL" ? "PERSONAL" : "PRO",
     rangeKey,
     tf,
+    legacyMasterOn,
   );
   stHoverRef.current = [
     ...novaLayer.hoverRecords,
@@ -279,14 +281,19 @@ export const PersonalChart = memo(function PersonalChart({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Fetch Deep OHLCV + Immutable Non-Repainting Signal Ledger
+  const needPersonalLegacyNfi = legacyMasterOn && showImmutableSignals;
+
+  // Fetch Deep OHLCV (LRU-cached for 0ms timeframe switching) + optional Legacy NFI Ledger
   useEffect(() => {
     let alive = true;
     let fetching = false;
-    setHistoryLoading(true);
-    setDeepHistory(null);
-    setImmutablePack(null);
-    setSignalHistoryError(false);
+    const cachedHist = peekCachedMarketHistory(sym, tf, rangeKey);
+    setDeepHistory(cachedHist);
+    setHistoryLoading(!cachedHist && rangeKey !== "1G");
+    if (!needPersonalLegacyNfi) {
+      setImmutablePack(null);
+      setSignalHistoryError(false);
+    }
     const sigMode = workspaceScope === "TEST" ? "PRO" : "PERSONAL";
     const refresh = async () => {
       if (!alive || fetching || document.visibilityState === "hidden") return;
@@ -294,15 +301,17 @@ export const PersonalChart = memo(function PersonalChart({
       try {
         const [historyResult, signalsResult] = await Promise.allSettled([
           rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(sym, tf, rangeKey),
-          chartDeepApi.getSignalsHistory(sym, tf, rangeKey, sigMode),
+          needPersonalLegacyNfi ? chartDeepApi.getSignalsHistory(sym, tf, rangeKey, sigMode) : Promise.resolve(null),
         ]);
         if (!alive) return;
         if (historyResult.status === "fulfilled") setDeepHistory(historyResult.value);
-        if (signalsResult.status === "fulfilled") {
-          setImmutablePack(signalsResult.value);
-          setSignalHistoryError(Boolean(signalsResult.value.warning));
-        } else {
-          setSignalHistoryError(true);
+        if (needPersonalLegacyNfi) {
+          if (signalsResult.status === "fulfilled" && signalsResult.value) {
+            setImmutablePack(signalsResult.value);
+            setSignalHistoryError(Boolean(signalsResult.value.warning));
+          } else if (signalsResult.status === "rejected") {
+            setSignalHistoryError(true);
+          }
         }
       } finally {
         fetching = false;
@@ -313,15 +322,15 @@ export const PersonalChart = memo(function PersonalChart({
     void refresh();
     const timer = window.setInterval(() => void refresh(), 30_000);
     window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("visibilitychange", onVisible);
 
     return () => {
       alive = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("visibilitychange", onVisible);
     };
-  }, [sym, tf, rangeKey, workspaceScope]);
+  }, [sym, tf, rangeKey, workspaceScope, needPersonalLegacyNfi]);
 
   const immutableByTime = useMemo(() => {
     const m = new Map<number, ImmutableSignalRecord>();

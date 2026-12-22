@@ -111,9 +111,12 @@ def classify_credibility_tier(source_name: str, source_handle: str = "") -> tupl
 
 
 def compute_decayed_weight(published_ts: float, now_ts: float | None = None, style: str = "INTRADAY") -> float:
-    """Apply exponential half-life decay (25m Scalp, 120m Intraday, 720m Swing)."""
+    """Apply exponential half-life decay (25m Scalp, 120m Intraday, 720m Swing); reject undated or future timestamps."""
     now = now_ts if now_ts is not None else time.time()
-    age_min = max(0.0, (now - float(published_ts)) / 60.0)
+    pub = float(published_ts or 0.0)
+    if pub <= 0.0 or pub > now + 60.0:
+        return 0.0
+    age_min = max(0.0, (now - pub) / 60.0)
     half_life = HALF_LIFE_MINUTES_BY_STYLE.get(str(style or "INTRADAY").upper(), 120.0)
     return round(math.pow(0.5, age_min / max(half_life, 1.0)), 4)
 
@@ -655,6 +658,8 @@ def evaluate_priced_in_and_shockwave(
     atr_val: float | None = None,
     rsi_val: float | None = None,
     title_tr: str = "",
+    has_published_ts: bool = True,
+    available_ts: float | None = None,
 ) -> dict[str, Any]:
     """
     1. Priced-In Detector:
@@ -665,7 +670,14 @@ def evaluate_priced_in_and_shockwave(
        -> shockwave_active = True.
     """
     now = now_ts if now_ts is not None else time.time()
-    age_sec = max(0.0, now - float(published_ts))
+    pub = float(published_ts or 0.0)
+    valid_ts = bool(
+        has_published_ts
+        and pub > 0.0
+        and pub <= now + 60.0
+        and (available_ts is None or float(available_ts) <= 0.0 or float(available_ts) <= now + 1.0)
+    )
+    age_sec = max(0.0, now - pub) if valid_ts else 1e9
 
     priced_in = False
     priced_in_note_tr = ""
@@ -704,7 +716,7 @@ def evaluate_priced_in_and_shockwave(
         credibility_tier != "TIER_3_SOCIAL_UNVERIFIED" or int(corroboration_count) >= 2
     )
     shockwave_active = bool(
-        int(urgency_score) >= 85 and age_sec <= 300.0 and corroborated_ok
+        valid_ts and int(urgency_score) >= 85 and age_sec <= 300.0 and corroborated_ok
     )
     shockwave_dir = (
         "BUY" if sentiment_for_symbol >= 0.15 else ("SELL" if sentiment_for_symbol <= -0.15 else "NEUTRAL")
@@ -749,6 +761,8 @@ class NewsEventCluster:
     provider: str = "Quant-Macro-NLP"
     url: str = ""
     llm_enriched: bool = False
+    available_ts: float = 0.0
+    has_published_ts: bool = True
 
 
 def merge_or_insert_cluster(
@@ -772,8 +786,10 @@ def merge_or_insert_cluster(
         "TIER_3_SOCIAL_UNVERIFIED": 1,
     }
 
+    cand_ref_ts = candidate.published_ts if candidate.published_ts > 0.0 else candidate.available_ts
     for existing in clusters:
-        if abs(candidate.published_ts - existing.published_ts) > dedup_window_sec:
+        ex_ref_ts = existing.published_ts if existing.published_ts > 0.0 else existing.available_ts
+        if cand_ref_ts > 0.0 and ex_ref_ts > 0.0 and abs(cand_ref_ts - ex_ref_ts) > dedup_window_sec:
             continue
         if existing.id == candidate.id:
             return existing, False

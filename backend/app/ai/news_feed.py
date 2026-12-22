@@ -1,7 +1,8 @@
 """Live RSS financial news aggregator and real economic calendar (ForexFactory weekly feed).
 
 No fallback or placeholder headlines/events are ever produced: if a source is unreachable it is simply
-absent and its status is reported.
+absent and its status is reported. Tracks both `published_ts` (when known) and `available_ts` (ingestion time)
+without fabricating `now` timestamps for undated feed entries, and enforces calendar staleness bounds.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 CALENDAR_REFRESH_SEC = 1800.0
+CALENDAR_MAX_STALE_SEC = 12 * 3600.0  # Do not trust a frozen calendar cache older than 12 hours
 
 feed_status: dict[str, Any] = {"news_sources_ok": 0, "news_sources_total": len(RSS_FEEDS), "news_last_error": ""}
 _calendar_cache: list[dict[str, Any]] = []
@@ -86,6 +88,7 @@ async def _fetch_feed(client: httpx.AsyncClient, source: str, url: str, default_
     resp = await client.get(url, headers=HEADERS)
     if resp.status_code != 200:
         raise RuntimeError(f"{source}: HTTP {resp.status_code}")
+    ingested_now = time.time()
     parsed = feedparser.parse(resp.text)
     items: list[dict[str, Any]] = []
     for entry in parsed.entries[:6]:
@@ -93,11 +96,14 @@ async def _fetch_feed(client: httpx.AsyncClient, source: str, url: str, default_
         if not title:
             continue
         published = entry.get("published_parsed") or entry.get("updated_parsed")
-        published_iso = (
-            datetime.fromtimestamp(timegm(published), tz=timezone.utc).isoformat()
-            if published
-            else datetime.now(timezone.utc).isoformat()
-        )
+        if published:
+            pub_ts: float | None = float(timegm(published))
+            published_iso = datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
+            has_published_ts = True
+        else:
+            pub_ts = None
+            published_iso = ""
+            has_published_ts = False
         low = title.lower()
         impact = "HIGH" if any(
             w in low for w in ("cpi", "fomc", "fed", "nfp", "rate", "etf", "gold", "bitcoin", "dxy", "inflation", "payrolls")
@@ -108,6 +114,9 @@ async def _fetch_feed(client: httpx.AsyncClient, source: str, url: str, default_
                 "title": title,
                 "source": source,
                 "published_at": published_iso,
+                "published_ts": pub_ts,
+                "has_published_ts": has_published_ts,
+                "available_ts": ingested_now,
                 "assets": _classify_assets(title, default_assets),
                 "impact": impact,
             }
@@ -134,7 +143,7 @@ async def fetch_raw_headlines(limit: int = 24) -> list[dict[str, Any]]:
 
     seen: set[str] = set()
     unique: list[dict[str, Any]] = []
-    for item in sorted(collected, key=lambda x: x["published_at"], reverse=True):
+    for item in sorted(collected, key=lambda x: float(x.get("published_ts") or x.get("available_ts") or 0.0), reverse=True):
         if item["id"] not in seen:
             seen.add(item["id"])
             unique.append(item)
@@ -158,19 +167,37 @@ async def refresh_calendar(force: bool = False) -> None:
         _calendar_state["error"] = f"ForexFactory calendar unreachable ({type(exc).__name__})"
 
 
-def calendar_status() -> dict[str, Any]:
-    fetched = _calendar_state["fetched_ts"]
+def is_calendar_fresh(now_ts: float | None = None) -> bool:
+    if not _calendar_cache:
+        return False
+    fetched = float(_calendar_state.get("fetched_ts") or 0.0)
+    if fetched <= 0.0:
+        # Backward-compat for deterministic tests that populate `_calendar_cache` directly without `fetched_ts`
+        return True
+    now = float(now_ts) if now_ts is not None else time.time()
+    age = now - fetched
+    return -5.0 <= age <= CALENDAR_MAX_STALE_SEC
+
+
+def calendar_status(now_ts: float | None = None) -> dict[str, Any]:
+    now = float(now_ts) if now_ts is not None else time.time()
+    fetched = float(_calendar_state.get("fetched_ts") or 0.0)
+    age_sec = round(now - fetched, 1) if fetched > 0 else None
+    fresh = is_calendar_fresh(now)
     return {
-        "ok": bool(_calendar_cache),
+        "ok": fresh,
+        "stale": bool(_calendar_cache) and not fresh,
         "source": "ForexFactory weekly calendar",
-        "fetched_age_sec": round(time.time() - fetched, 1) if fetched else None,
+        "fetched_age_sec": age_sec,
         "error": _calendar_state["error"],
     }
 
 
-def get_economic_calendar() -> list[EconomicEvent]:
-    """Real scheduled macro events (previous 60 min to next 24h). Empty when the calendar feed is unavailable."""
-    now = datetime.now(timezone.utc)
+def get_economic_calendar(now_ts: float | None = None) -> list[EconomicEvent]:
+    """Real scheduled macro events (previous 60 min to next 24h) relative to `now_ts`. Empty when unavailable or stale."""
+    if not is_calendar_fresh(now_ts):
+        return []
+    now = datetime.fromtimestamp(float(now_ts), tz=timezone.utc) if now_ts is not None else datetime.now(timezone.utc)
     out: list[EconomicEvent] = []
     for idx, raw in enumerate(_calendar_cache):
         impact = str(raw.get("impact", "")).upper()

@@ -138,12 +138,15 @@ def aggregate_bars(bars: list[dict[str, Any]], step_sec: int) -> list[dict[str, 
         b = dedup[ts]
         bucket = (ts // step_sec) * step_sec
         is_synth = bool(b.get("synthetic"))
+        tb_val = b.get("taker_buy_vol")
         if out and out[-1]["time"] == bucket:
             cur = out[-1]
             cur["high"] = max(float(cur["high"]), float(b["high"]))
             cur["low"] = min(float(cur["low"]), float(b["low"]))
             cur["close"] = float(b["close"])
             cur["volume"] = float(cur["volume"]) + float(b.get("volume", 0.0) or 0.0)
+            if tb_val is not None and cur.get("taker_buy_vol") is not None:
+                cur["taker_buy_vol"] = float(cur["taker_buy_vol"]) + float(tb_val)
             if is_synth:
                 cur["synthetic"] = True
         else:
@@ -155,6 +158,8 @@ def aggregate_bars(bars: list[dict[str, Any]], step_sec: int) -> list[dict[str, 
                 "close": float(b["close"]),
                 "volume": float(b.get("volume", 0.0) or 0.0),
             }
+            if tb_val is not None:
+                item["taker_buy_vol"] = float(tb_val)
             if is_synth:
                 item["synthetic"] = True
             out.append(item)

@@ -24,6 +24,7 @@ import { useFoldableCockpit } from "@/hooks/useFoldableCockpit";
 import { computeReconnectDelayMs, getWsBase } from "@/lib/api";
 import { dispatchAutopilotDelta } from "@/lib/autopilotApi";
 import { dispatchPoolDelta } from "@/lib/poolApi";
+import { dispatchTestWorkspaceDelta } from "@/lib/testWorkspaceApi";
 import { attachWsWakeAndHeartbeat } from "@/lib/wsHeartbeat";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -222,6 +223,8 @@ export default function HomePage() {
             dispatchAutopilotDelta(msg.data);
           } else if (msg.type === "pool_delta" && msg.data) {
             dispatchPoolDelta(msg.data);
+          } else if (msg.type === "test_positions_delta" || msg.type === "test_workspace_update") {
+            dispatchTestWorkspaceDelta(msg.data);
           } else if (msg.type === "kill_switch_update" && msg.data) {
             const curExec = useTerminalStore.getState().execution;
             if (curExec) {

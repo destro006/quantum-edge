@@ -1,19 +1,21 @@
 """
-Pessimistic SL-first asymmetric simulator & AI-adaptive exit router for NOVA (`NOVA_CORTEX_V4`).
+Pessimistic SL-first asymmetric simulator & AI-adaptive exit router for NOVA (`NOVA_CORTEX_V5`).
 
 Guarantees:
-1. Signal on closed bar `i` enters at bar `i + 1` open (zero intrabar lookahead).
-2. Stop-Loss is checked FIRST on every bar `k >= i + 1` (pessimistic intrabar tie-breaker).
+1. Signal on closed bar `i` enters at bar `i + 1 + entry_delay_bars` open (zero intrabar lookahead).
+2. Stop-Loss is checked FIRST on every bar `k >= entry_bar_idx` (pessimistic intrabar tie-breaker).
 3. Breakeven/fee-lock after `TP1` activates strictly at the END of bar `k`
    (protecting bars `k + 1 .. end`, never assuming optimistic same-bar bounce survival).
-4. Hard Fee-Erosion Veto: skips setups where round-trip transaction cost exceeds `max_fee_to_tp1_ratio` of `TP1`.
-5. Tracks strictly pessimistic `mfe_before_sl_r` (max favorable excursion achieved strictly BEFORE an SL bar),
-   `mfe_r`, `mae_r`, and `bars_held` so the AI Failure-Pathology Cortex diagnoses exact root causes of losses.
+4. Timeframe-calibrated structural volatility scaling (`1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`)
+   matched to round-trip venue transaction costs (`cost_rate_for_asset`), adverse slippage (`slippage_bps`),
+   and fee-erosion protection.
+5. Tracks strictly positive `mae_r` (`>= 0.0` adverse R magnitude), `mfe_r`, `mfe_before_sl_r`,
+   and `bars_held` for the Self-Learning `MAE_R / MFE_R` Contextual Bandit Brain.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Sequence
 
@@ -25,9 +27,9 @@ class NovaExitPlan:
     tp1_r: float = 0.92
     tp1_part: float = 0.64
     lock_r_after_tp1: float = 0.18
-    tp2_r: float = 2.45
+    tp2_r: float = 2.48
     trail_atr_mult: float = 1.90
-    max_fee_to_tp1_ratio: float = 0.18
+    max_fee_to_tp1_ratio: float = 0.19
     profile_code: str = "TREND"
     profile_label_tr: str = "Standart Dalga Çıkışı"
 
@@ -45,9 +47,9 @@ DEFAULT_NOVA_EXIT = NovaExitPlan(
     tp1_r=0.92,
     tp1_part=0.64,
     lock_r_after_tp1=0.18,
-    tp2_r=2.45,
+    tp2_r=2.48,
     trail_atr_mult=1.90,
-    max_fee_to_tp1_ratio=0.18,
+    max_fee_to_tp1_ratio=0.19,
     profile_code="TREND",
     profile_label_tr="Trend Dalga Çıkışı (A)",
 )
@@ -56,33 +58,55 @@ APLUS_TREND_NOVA_EXIT = NovaExitPlan(
     tp1_r=0.98,
     tp1_part=0.60,
     lock_r_after_tp1=0.20,
-    tp2_r=2.75,
+    tp2_r=2.80,
     trail_atr_mult=2.05,
-    max_fee_to_tp1_ratio=0.18,
+    max_fee_to_tp1_ratio=0.19,
     profile_code="TREND_APLUS",
     profile_label_tr="A+ Konfluans Trend Çıkışı",
 )
 
 MEAN_REV_NOVA_EXIT = NovaExitPlan(
-    tp1_r=0.85,
+    tp1_r=0.86,
     tp1_part=0.66,
     lock_r_after_tp1=0.18,
-    tp2_r=2.10,
+    tp2_r=2.15,
     trail_atr_mult=1.75,
-    max_fee_to_tp1_ratio=0.18,
+    max_fee_to_tp1_ratio=0.19,
     profile_code="MEAN_REV",
     profile_label_tr="Ortalamaya Dönüş Hızlı Kilit Çıkışı",
 )
 
 FAST_HARVEST_NOVA_EXIT = NovaExitPlan(
-    tp1_r=0.78,
-    tp1_part=0.70,
+    tp1_r=0.83,
+    tp1_part=0.66,
     lock_r_after_tp1=0.18,
-    tp2_r=2.00,
-    trail_atr_mult=1.65,
-    max_fee_to_tp1_ratio=0.19,
+    tp2_r=2.10,
+    trail_atr_mult=1.75,
+    max_fee_to_tp1_ratio=0.195,
     profile_code="AI_FAST_HARVEST",
     profile_label_tr="AI Hızlı Kâr Kilidi (Kârdan Dönüş Koruması)",
+)
+
+MICRO_1M_TREND_NOVA_EXIT = NovaExitPlan(
+    tp1_r=0.78,
+    tp1_part=0.68,
+    lock_r_after_tp1=0.22,
+    tp2_r=2.20,
+    trail_atr_mult=1.80,
+    max_fee_to_tp1_ratio=0.21,
+    profile_code="MICRO_1M_TREND",
+    profile_label_tr="1dk Mikro Dalga Kâr Kilidi Çıkışı",
+)
+
+MICRO_1M_MR_NOVA_EXIT = NovaExitPlan(
+    tp1_r=0.76,
+    tp1_part=0.70,
+    lock_r_after_tp1=0.20,
+    tp2_r=2.05,
+    trail_atr_mult=1.70,
+    max_fee_to_tp1_ratio=0.215,
+    profile_code="MICRO_1M_MR",
+    profile_label_tr="1dk Mikro İndirim Dönüşü Hızlı Kilit",
 )
 
 MEAN_REV_FAMILIES: frozenset[str] = frozenset(
@@ -99,6 +123,8 @@ MEAN_REV_FAMILIES: frozenset[str] = frozenset(
         "ELLIOT",
         "NADARAYA_ENV",
         "SMC_LIQ_SWEEP",
+        "GOLD_STOP_HUNT_WICK",
+        "ORDERFLOW_DIVERGENCE_REV",
         "FISHER_EXTREME",
         "MFI_PIVOT_REV",
         "STOCHRSI",
@@ -112,34 +138,66 @@ def select_nova_exit_plan(
     quality_grade: str = "A",
     dynamic_enabled: bool = True,
     ai_fast_harvest: bool = False,
+    brain_runner_boost: float = 0.0,
     fallback_plan: NovaExitPlan = DEFAULT_NOVA_EXIT,
+    timeframe: str = "1h",
 ) -> NovaExitPlan:
     if not dynamic_enabled:
         return fallback_plan
+    fam_u = str(family or "").strip().upper()
+    if timeframe == "1m":
+        base = MICRO_1M_MR_NOVA_EXIT if (ai_fast_harvest or fam_u in MEAN_REV_FAMILIES) else MICRO_1M_TREND_NOVA_EXIT
+        if brain_runner_boost > 0.02:
+            boosted_tp2 = round(min(2.75, base.tp2_r + brain_runner_boost), 2)
+            return replace(base, tp2_r=boosted_tp2)
+        return base
     if ai_fast_harvest:
         return FAST_HARVEST_NOVA_EXIT
-    fam_u = str(family or "").strip().upper()
     if fam_u in MEAN_REV_FAMILIES:
-        return MEAN_REV_NOVA_EXIT
-    if quality_grade == "A+":
-        return APLUS_TREND_NOVA_EXIT
-    return DEFAULT_NOVA_EXIT
+        base = MEAN_REV_NOVA_EXIT
+    elif quality_grade == "A+":
+        base = APLUS_TREND_NOVA_EXIT
+    else:
+        base = DEFAULT_NOVA_EXIT
+
+    if brain_runner_boost > 0.02:
+        boosted_tp2 = round(min(3.15, base.tp2_r + brain_runner_boost), 2)
+        return replace(base, tp2_r=boosted_tp2)
+    return base
 
 
 def describe_v2_exit_matrix_tr() -> str:
     return (
-        "AI Dinamik Çıkış Matrisi: Ortalamaya dönüşte +0.85R (%66 kilit) / +2.10R; "
-        "Dalga Trend (A) +0.92R (%64 kilit) / +2.45R; A+ Konfluans +0.98R / +2.75R; "
-        "AI Kârdan Dönüş Korumasında +0.78R (%70 hızlı kilit)"
+        "AI Dinamik Çıkış Matrisi (1dk–4sa): 1dk Mikro Dalga +0.78R (%68 kilit) / +2.20R; "
+        "Ortalamaya dönüşte +0.86R (%66 kilit) / +2.15R; "
+        "Dalga Trend (A) +0.92R (%64 kilit) / +2.48R; A+ Konfluans +0.98R / +2.80R; "
+        "AI MAE/MFE Öğrenmeli Kârdan Dönüş Korumasında +0.83R (%66 hızlı kilit)"
     )
 
 
 TIMEFRAME_MAX_HOLD: dict[str, int] = {
-    "15m": 28,
-    "30m": 28,
-    "1h": 26,
-    "2h": 24,
-    "4h": 22,
+    "1m": 320,
+    "3m": 150,
+    "5m": 120,
+    "10m": 84,
+    "15m": 62,
+    "30m": 44,
+    "1h": 30,
+    "2h": 26,
+    "4h": 24,
+}
+
+# Timeframe-calibrated structural swing scale so 1m/5m/10m achieve viable fee-to-target ratios (`cost_r ~ 0.07–0.14R`)
+TF_STRUCTURAL_ATR_SCALE: dict[str, float] = {
+    "1m": 7.20,
+    "3m": 5.00,
+    "5m": 4.20,
+    "10m": 2.90,
+    "15m": 2.25,
+    "30m": 1.35,
+    "1h": 1.15,
+    "2h": 1.05,
+    "4h": 1.00,
 }
 
 
@@ -168,10 +226,12 @@ def simulate_nova_candidate_at(
     decimals: int = 4,
     exit_plan: NovaExitPlan = DEFAULT_NOVA_EXIT,
     warmup_bars: int = 210,
+    slippage_bps: float = 0.0,
+    entry_delay_bars: int = 0,
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
-    If `idx == n - 1` (the latest just-closed bar with no `idx + 1` bar yet), emits an `OPEN` live signal
+    If `idx + 1 + entry_delay_bars >= n` (the latest just-closed bar with no fill bar yet), emits an `OPEN` live signal
     anchored to `close[idx]` with causal `ATR[idx]` geometry.
     """
     t_arr, o, h, lo, c, atr = x["t"], x["o"], x["h"], x["lo"], x["c"], x["atr"]
@@ -183,22 +243,37 @@ def simulate_nova_candidate_at(
         return None
 
     d = int(direction_int)
-    entry_raw = float(o[idx + 1]) if (idx + 1 < n) else float(c[idx])
-    if not (math.isfinite(entry_raw) and entry_raw > 0):
+    delay = max(0, int(entry_delay_bars))
+    fill_idx = idx + 1 + delay
+    slip_rate = max(0.0, float(slippage_bps)) * 1e-4
+
+    base_entry = float(o[fill_idx]) if (fill_idx < n) else float(c[idx])
+    if not (math.isfinite(base_entry) and base_entry > 0):
+        return None
+    entry_raw = base_entry * (1.0 + d * slip_rate)
+
+    tf_scale = TF_STRUCTURAL_ATR_SCALE.get(timeframe, 1.0)
+    struct_atr_px = atr_val * tf_scale
+    raw_struct_risk = float(sl_atr_mult) * struct_atr_px
+    eff_cost_rate = max(0.0, float(cost_rate)) + slip_rate
+    cost_px = eff_cost_rate * entry_raw
+    min_viable_risk = cost_px / max(exit_plan.tp1_r * (exit_plan.max_fee_to_tp1_ratio - 0.005), 1e-9)
+    # Skip dead flatline micro-bars where volatility is < 50% of viable fee-clearing swing
+    if raw_struct_risk < 0.50 * min_viable_risk:
         return None
 
-    risk = max(float(sl_atr_mult) * atr_val, entry_raw * cost_rate * 4.5)
-    fee_ratio = (cost_rate * entry_raw) / max(exit_plan.tp1_r * risk, 1e-12)
+    risk = max(raw_struct_risk, min_viable_risk)
+    fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
     if fee_ratio > exit_plan.max_fee_to_tp1_ratio:
         return None
 
     sl_initial = entry_raw - d * risk
     tp1_price = entry_raw + d * exit_plan.tp1_r * risk
     tp2_price = entry_raw + d * exit_plan.tp2_r * risk
-    cost_r = (cost_rate * entry_raw) / risk
+    cost_r = cost_px / risk
     max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 28)
 
-    if idx + 1 >= n:
+    if fill_idx >= n:
         return {
             "bar_idx": idx,
             "bar_ts": int(t_arr[idx]),
@@ -212,6 +287,10 @@ def simulate_nova_candidate_at(
             "sl_price": round(sl_initial, decimals),
             "tp1_price": round(tp1_price, decimals),
             "tp2_price": round(tp2_price, decimals),
+            "tp1_part": exit_plan.tp1_part,
+            "lock_r_after_tp1": exit_plan.lock_r_after_tp1,
+            "trail_atr_mult": exit_plan.trail_atr_mult,
+            "structural_atr_px": round(struct_atr_px, decimals + 2),
             "sl_dist": risk,
             "cost_r": round(cost_r, 4),
             "fee_tp1_pct": round(fee_ratio * 100.0, 2),
@@ -233,14 +312,14 @@ def simulate_nova_candidate_at(
     best = entry_raw
     exit_r: float | None = None
     exit_reason = "OPEN"
-    k_limit = idx + 1 + max_hold
+    k_limit = fill_idx + max_hold
     k_end = min(n - 1, k_limit)
     k_exit = k_end
     max_mfe_r = 0.0
     mfe_before_sl_r = 0.0
     max_mae_r = 0.0
 
-    for k in range(idx + 1, k_end + 1):
+    for k in range(fill_idx, k_end + 1):
         ok, hk, lk = float(o[k]), float(h[k]), float(lo[k])
         adv = lk if d == 1 else hk
         cur_mae = max(0.0, (entry_raw - adv) * d / risk)
@@ -249,8 +328,9 @@ def simulate_nova_candidate_at(
 
         # 1. Pessimistic SL check FIRST (before counting bar k's favorable wick!)
         if (d == 1 and lk <= sl) or (d == -1 and hk >= sl):
-            fill = (min(ok, sl) if d == 1 else max(ok, sl)) if k > idx + 1 else sl
-            exit_r = (fill - entry_raw) * d / risk
+            fill = (min(ok, sl) if d == 1 else max(ok, sl)) if k > fill_idx else sl
+            fill_slipped = fill - d * (base_entry * slip_rate * 0.5)
+            exit_r = (fill_slipped - entry_raw) * d / risk
             exit_reason = "TRAIL_LOCK_HIT" if part_done else "SL_HIT"
             k_exit = k
             mfe_before_sl_r = max_mfe_r
@@ -286,7 +366,7 @@ def simulate_nova_candidate_at(
         if part_done and exit_plan.trail_atr_mult > 0:
             atr_k = float(atr[k]) if (math.isfinite(atr[k]) and atr[k] > 0) else atr_val
             best = max(best, fav) if d == 1 else min(best, fav)
-            tr_sl = best - d * exit_plan.trail_atr_mult * atr_k
+            tr_sl = best - d * exit_plan.trail_atr_mult * atr_k * tf_scale
             sl = max(sl, tr_sl) if d == 1 else min(sl, tr_sl)
 
     resolved = True
@@ -307,7 +387,7 @@ def simulate_nova_candidate_at(
     return {
         "bar_idx": idx,
         "bar_ts": int(t_arr[idx]),
-        "entry_bar_idx": idx + 1,
+        "entry_bar_idx": fill_idx,
         "exit_bar_idx": k_exit if resolved else None,
         "exit_ts": int(t_arr[k_exit]) if resolved else None,
         "bars_held": int(k_exit - idx),
@@ -317,13 +397,17 @@ def simulate_nova_candidate_at(
         "sl_price": round(sl_initial, decimals),
         "tp1_price": round(tp1_price, decimals),
         "tp2_price": round(tp2_price, decimals),
+        "tp1_part": exit_plan.tp1_part,
+        "lock_r_after_tp1": exit_plan.lock_r_after_tp1,
+        "trail_atr_mult": exit_plan.trail_atr_mult,
+        "structural_atr_px": round(struct_atr_px, decimals + 2),
         "sl_dist": risk,
         "cost_r": round(cost_r, 4),
         "fee_tp1_pct": round(fee_ratio * 100.0, 2),
         "tp1_hit": part_done,
         "mfe_r": round(max_mfe_r, 3),
         "mfe_before_sl_r": round(mfe_before_sl_r, 3),
-        "mae_r": round(max_mae_r, 3),
+        "mae_r": round(abs(max_mae_r), 3),
         "resolved": resolved,
         "outcome": outcome,
         "exit_reason": exit_reason,

@@ -1,25 +1,22 @@
 """
-NOVA V4 (`NOVA_CORTEX_V4`) — Non-Blocking, High-Density, AI Failure-Diagnosing & Self-Adapting Multi-Engine System.
+NOVA V5 (`NOVA_CORTEX_V5`) — Independent Multi-Timeframe (`1m · 5m · 10m · 15m · 30m · 1h · 4h`)
+Dynamic Self-Learning Signal Engine with XAUUSD Priority Microstructure & Top 10 Crypto Sector Regime Layer.
 
-Key Capabilities (100% Closed-Bar Causal, Zero Lookahead):
-  1. **Non-Blocking Independent Signal Emission**:
-     Active `OPEN` trades never mute subsequent closed candles. Every closed candle is evaluated independently
-     with clean geometric dedup spacing (`2-3` bars same-side, `1` bar instant opposite-side reversal).
-  2. **Deep Bidirectional Multi-Archetype Bench (`6 AL + 6 SAT = 12` Specialists per Pair & Timeframe)**:
-     Combines Responsive Wave/Continuation (`WAVE_PULLBACK`, `ST_WAVE_FLIP`, `ALPHATREND`, `MEGALODON`, `LORENTZIAN_KNN`),
-     Liquidity-Sweep/Kernel Reversion (`SMC_LIQ_SWEEP`, `NADARAYA_ENV`, `VUMANCHU_CIPHER`, `FISHER_EXTREME`, `MFI_PIVOT_REV`),
-     and Breakout/Momentum specialists across 37 distinct families with orthogonal clustering (`STRICT_CLUSTER`).
-  3. **Closed-Loop Causal AI Failure-Pathology Cortex (`ai_postmortem.py`)**:
-     Analyzes every resolved `SL_HIT` (`TP1_GIVEBACK`, `WICK_STOP_SWEEP`, `CHOP_WHIPSAW`, `COUNTER_WAVE_CRUSH`,
-     `ENGINE_DRIFT`) strictly at `exit_bar_idx <= i` and applies **density-preserving dynamic adaptations**:
-       - `TP1_GIVEBACK`       -> Switches to `AI_FAST_HARVEST` (`+0.80R` 68% quick profit bank + `+0.18R` lock).
-       - `WICK_STOP_SWEEP`    -> Widens causal `SL` ATR buffer (`1.16x`) to survive stop-hunt wicks.
-       - `CHOP_WHIPSAW`       -> Boosts Liquidity-Sweep & Kernel Mean-Reversion (`1.32x`) over raw breakouts.
-       - `COUNTER_WAVE_CRUSH` -> Boosts Wave-Pullback & Continuation (`1.32x`) aligned with `Supertrend(2.4)`.
-       - `ENGINE_DRIFT`       -> Benches 2-loss cold specialist and promotes top healthy reserve specialist.
-  4. **5-Pillar Microstructure Context**:
-     Causal Parent-HTF Structure (`15m->1h`, `30m->4h`, `1h->4h`), Crypto Taker CVD + Funding/OI,
-     Gold/FX London-NY Killzone + Live Macro News Shield (`news_risk.py`), and Bayesian Ledger Weights.
+Core Architecture (100% Closed-Bar Causal, `synthetic: false`, `lookahead = 0`):
+  1. **True Independent Native Engines for `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`**:
+     - Zero `10m` gatekeeping on `1m` or `5m`: every timeframe runs its own calibrated structural wave horizon,
+       fast EMA/VWAP pullback geometry, fee-aware swing volatility scale, and dedicated `6 AL + 6 SAT` council.
+  2. **XAUUSD (Gold) Priority Microstructure Layer (`gold_microstructure.py`)**:
+     - London/NY Overlap (`12:00–16:30 UTC`) peak liquidity acceleration, Asian range rotation to stop-hunt wick &
+       envelope reversion, `GOLD_STOP_HUNT_WICK` sweep rejection scoring, and macro shock (`tr/atr_slow`) cushion.
+  3. **Top 10 Crypto Sector Dynamic Regime Layer (`crypto_sector.py`)**:
+     - Tracks aggregate cross-sectional market volume (`sector_rvol`), ATR expansion (`sector_atr_exp`),
+       volatility clustering (`sector_vol_cluster`), and sector directional breadth (`sector_breadth`), paired
+       with lightweight per-pair online contextual bandit weights.
+  4. **Self-Learning `MAE_R / MFE_R` Contextual Bandit & Online SGD Meta-Brain (`dynamic_brain.py`)**:
+     - Updates strictly at `exit_bar_idx <= i` using positive `mae_r` (`>= 0.0` adverse excursion) and `mfe_r`
+       to adapt SL/TP geometry, keep high-excursion specialists active instead of blind `2-loss` pruning, and
+       dynamically promote reserve & continuation setups where high-probability edge exists.
 """
 
 from __future__ import annotations
@@ -33,6 +30,7 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 
+from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import resolve_specialist_weight
 from app.nova.ai_postmortem import (
     PATHOLOGY_LABELS_TR,
@@ -40,6 +38,9 @@ from app.nova.ai_postmortem import (
     family_archetype,
     summarize_signals_pathology,
 )
+from app.nova.crypto_sector import SECTOR_REGIME_LABELS_TR, align_crypto_sector_to_bars
+from app.nova.dynamic_brain import CausalDynamicBrain
+from app.nova.gold_microstructure import compute_gold_microstructure_arrays, gold_session_label_tr
 from app.nova.premier_engines import _prev, evaluate_premier_or_lab_family
 from app.nova.simulator import (
     DEFAULT_NOVA_EXIT,
@@ -59,12 +60,12 @@ from app.quant.crypto_orderflow import (
     evaluate_crypto_derivatives_veto,
     extract_taker_buy_array,
 )
-from app.quant.nfi_freqcore_v12 import _ema
+from app.quant.nfi_freqcore_v12 import _ema, _rolling_mean
 
 REGISTRY_PATH = Path(__file__).with_name("nova_registry.json")
 NOVA_WARMUP_BARS = 210
 
-NOVA_SUPPORTED_TFS: tuple[str, ...] = ("15m", "30m", "1h", "4h")
+NOVA_SUPPORTED_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
 TF_SEC_MAP: dict[str, int] = {
     "1m": 60,
     "3m": 180,
@@ -78,7 +79,12 @@ TF_SEC_MAP: dict[str, int] = {
     "1d": 86400,
 }
 
+# Soft contextual HTF reference map: NEVER maps 1m or 5m to 10m!
+# 1m, 5m, and 10m evaluate ONLY their own native internal trend ribbon (`self`) — ZERO 10m gatekeeping!
 PARENT_HTF_MAP: dict[str, str] = {
+    "1m": "1m",
+    "5m": "5m",
+    "10m": "10m",
     "15m": "1h",
     "30m": "4h",
     "1h": "4h",
@@ -86,6 +92,10 @@ PARENT_HTF_MAP: dict[str, str] = {
 }
 
 TF_LABELS_TR: dict[str, str] = {
+    "1m": "1dk",
+    "3m": "3dk",
+    "5m": "5dk",
+    "10m": "10dk",
     "15m": "15dk",
     "30m": "30dk",
     "1h": "1sa",
@@ -93,7 +103,37 @@ TF_LABELS_TR: dict[str, str] = {
     "4h": "4sa",
 }
 
-# Orthogonal Dimension Clusters so collinear MAs or ATR trails never double-count as fake 2-engine consensus
+# Timeframe-calibrated internal Supertrend wave multiplier, ATR smoothing span, & fast EMA pullback horizon
+TF_WAVE_MULT: dict[str, float] = {
+    "1m": 3.30,
+    "5m": 2.75,
+    "10m": 2.45,
+    "15m": 2.30,
+    "30m": 2.30,
+    "1h": 2.30,
+    "4h": 2.30,
+}
+
+TF_WAVE_ATR_SMOOTH: dict[str, int] = {
+    "1m": 32,
+    "5m": 18,
+    "10m": 14,
+    "15m": 1,
+    "30m": 1,
+    "1h": 1,
+    "4h": 1,
+}
+
+TF_FAST_EMA_LEN: dict[str, int] = {
+    "1m": 45,
+    "5m": 28,
+    "10m": 22,
+    "15m": 20,
+    "30m": 20,
+    "1h": 20,
+    "4h": 20,
+}
+
 STRICT_CLUSTER: dict[str, str] = {
     "HULL": "FAST_MA",
     "SSL": "FAST_MA",
@@ -109,10 +149,12 @@ STRICT_CLUSTER: dict[str, str] = {
     "PSAR": "ATR_TRAIL",
     "ST_WAVE_FLIP": "ST_WAVE",
     "WAVE_PULLBACK": "WAVE_PB",
+    "MICRO_VWAP_PULLBACK": "MICRO_VWAP",
     "ALPHATREND": "ALPHATREND",
     "MEGALODON": "MEGALODON",
     "LORENTZIAN_KNN": "LORENTZIAN",
     "SMC_LIQ_SWEEP": "SMC_SWEEP",
+    "GOLD_STOP_HUNT_WICK": "GOLD_WICK",
     "NADARAYA_ENV": "NADARAYA",
     "FISHER_EXTREME": "FISHER",
     "KAMA_BREAKOUT": "KAMA",
@@ -131,23 +173,46 @@ STRICT_CLUSTER: dict[str, str] = {
     "CONNORS": "RSI2",
     "WAVETREND": "WAVETREND",
     "VUMANCHU_CIPHER": "VUMANCHU",
+    "SESSION_MACRO_BREAKOUT": "SESSION_ORB",
+    "MACRO_RSI_PULLBACK": "MACRO_PB",
+    "ORDERFLOW_DIVERGENCE_REV": "FLOW_DIV",
 }
 
 DEFAULT_RESPONSIVE_BENCH: list[dict[str, Any]] = [
-    {"family": "ST_WAVE_FLIP", "name_tr": "Supertrend Dalga Dönüşü", "params": {"mult": 2.0}, "gate": "st_wave", "sl_atr": 1.75},
-    {"family": "WAVE_PULLBACK", "name_tr": "Dalga İçi Geri Çekilme (EMA)", "params": {"ema": 20, "tol": 0.38, "adx": 17.5, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.65},
+    {"family": "WAVE_PULLBACK", "name_tr": "Dalga İçi Geri Çekilme (EMA)", "params": {"ema": 20, "tol": 0.35, "adx": 18.0, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.65},
     {"family": "ALPHATREND", "name_tr": "AlphaTrend (ATR-RSI)", "params": {"per": 14, "mult": 1.5, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.80},
+    {"family": "ST_WAVE_FLIP", "name_tr": "Supertrend Dalga Dönüşü", "params": {"mult": 2.3}, "gate": "st_wave", "sl_atr": 1.75},
     {"family": "MEGALODON", "name_tr": "Megalodon Çoklu-Aralık", "params": {"mode": "thrust", "scale": 1.0, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.80},
-    {"family": "SMC_LIQ_SWEEP", "name_tr": "SMC Likidite Süpürmesi", "params": {"lb": 14, "flt": "none"}, "gate": "raw", "sl_atr": 1.65},
-    {"family": "NADARAYA_ENV", "name_tr": "Nadaraya-Watson Çekirdek Zarfı", "params": {"mult": 1.80, "flt": "none"}, "gate": "raw", "sl_atr": 1.65},
+    {"family": "NADARAYA_ENV", "name_tr": "Nadaraya-Watson Çekirdek Zarfı", "params": {"mult": 1.80, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.65},
     {"family": "LORENTZIAN_KNN", "name_tr": "Lorentzian ML (K-NN)", "params": {"k": 8, "vote": 3, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.75},
-    {"family": "RANGEF", "name_tr": "Range Filter", "params": {"per": 50, "mult": 2.0, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.80},
+    {"family": "SMC_LIQ_SWEEP", "name_tr": "SMC Likidite Süpürmesi", "params": {"lb": 14, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.60},
+    {"family": "GOLD_STOP_HUNT_WICK", "name_tr": "Likidite İğnesi & Stop-Avı Dönüşü", "params": {"lb": 12, "wick": 0.40, "flt": "none"}, "gate": "st_wave", "sl_atr": 1.60},
 ]
 
 FAMILY_REASON_TR: dict[str, tuple[str, str]] = {
+    "SESSION_MACRO_BREAKOUT": (
+        "Kurumsal seans makro trend uyumlu yapısal zirve kırılımı (AL)",
+        "Kurumsal seans makro trend uyumlu yapısal dip kırılımı (SAT)",
+    ),
+    "MACRO_RSI_PULLBACK": (
+        "Ana yükseliş dalgasında hızlı RSI indirimli geri çekilme dönüşü (AL)",
+        "Ana düşüş dalgasında hızlı RSI tepki satışı dönüşü (SAT)",
+    ),
+    "ORDERFLOW_DIVERGENCE_REV": (
+        "Bollinger Z-Skoru aşırı satım + hacim/CVD alıcı emilim dönüşü (AL)",
+        "Bollinger Z-Skoru aşırı alım + hacim/CVD satıcı emilim dönüşü (SAT)",
+    ),
+    "GOLD_STOP_HUNT_WICK": (
+        "Likidite stop-avı alt iğne reddi ve güçlü kapanış geri kazanımı (AL)",
+        "Likidite stop-avı üst iğne reddi ve güçlü kapanış geri çekilmesi (SAT)",
+    ),
+    "MICRO_VWAP_PULLBACK": (
+        "Mikro VWAP dinamik değer bandı geri çekilmesi ve hacimli dönüş (AL)",
+        "Mikro VWAP dinamik değer bandı tepki reddi ve hacimli dönüş (SAT)",
+    ),
     "WAVE_PULLBACK": (
-        "Trend dalgası içinde EMA20 desteğine geri çekilme ve güçlü alıcı dönüşü",
-        "Düşüş dalgası içinde EMA20 direncine tepki ve güçlü satıcı reddi",
+        "Trend dalgası içinde EMA desteğine geri çekilme ve güçlü alıcı dönüşü",
+        "Düşüş dalgası içinde EMA direncine tepki ve güçlü satıcı reddi",
     ),
     "ST_WAVE_FLIP": (
         "Supertrend yapısal dalga rejimi yukarı dönüş kırılımı",
@@ -232,6 +297,24 @@ FAMILY_REASON_TR: dict[str, tuple[str, str]] = {
 }
 
 
+def compute_timeframe_wave_state(
+    h: np.ndarray,
+    lo: np.ndarray,
+    c: np.ndarray,
+    atr_s: np.ndarray,
+    nova_tf: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Computes timeframe-calibrated structural Supertrend wave direction (`+1` / `-1`) and fast pullback EMA (`e_fast`)
+    strictly from the timeframe's OWN closed bars (`0..i`, `lookahead = 0`, ZERO `10m` dependency).
+    """
+    sm_len = TF_WAVE_ATR_SMOOTH.get(nova_tf, 1)
+    atr_wave = _rolling_mean(atr_s, sm_len) if sm_len > 1 else atr_s
+    st_dir = causal_supertrend_wave(h, lo, c, atr_wave, mult=TF_WAVE_MULT.get(nova_tf, 2.30))
+    e_fast = _ema(c, TF_FAST_EMA_LEN.get(nova_tf, 20))
+    return st_dir, e_fast
+
+
 def causal_supertrend_wave(
     h: np.ndarray, lo: np.ndarray, c: np.ndarray, atr: np.ndarray, mult: float = 2.3
 ) -> np.ndarray:
@@ -266,44 +349,65 @@ def evaluate_wave_specialist(
     family: str,
     params: dict[str, Any] | None,
     gate_mode: str,
+    nova_tf: str = "1h",
 ) -> tuple[np.ndarray, float]:
     """Evaluates one specialist causally (`0..i`) with responsive wave alignment & anti-exhaustion protection."""
     prm = params or {}
     if family == "ST_WAVE_FLIP":
         prev_st = _prev(st_dir.astype(np.float64), 1)
         s_a = ((st_dir == 1) & (prev_st == -1)).astype(np.int64) - ((st_dir == -1) & (prev_st == 1)).astype(np.int64)
-        sl_d = 1.80
+        sl_d = 1.75
     else:
         s_a, sl_d = evaluate_premier_or_lab_family(x, family, (-1, 1), prm)
 
-    c, e50, e200 = x["c"], x["ema50"], x["ema200"]
+    c, e200 = x["c"], x["ema200"]
     atr_safe = np.maximum(np.nan_to_num(x["atr"], nan=1e-6), 1e-9)
     ext20 = (c - e20) / atr_safe
     is_mr = family in MEAN_REV_FAMILIES
+    fast_tf = nova_tf in ("1m", "3m", "5m", "10m", "15m")
 
-    if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200"):
-        # Trend/breakout/pullback engines MUST ride with the active Supertrend(2.0) wave (zero counter-wave suicide!)
-        s_a = np.where((s_a == 1) & (st_dir != 1), 0, s_a)
-        s_a = np.where((s_a == -1) & (st_dir != -1), 0, s_a)
-    elif gate_mode == "ema200":
-        s_a = np.where((s_a == 1) & ~(c > e200), 0, s_a)
-        s_a = np.where((s_a == -1) & ~(c < e200), 0, s_a)
-    else:
-        # Mean-rev/sweep in raw mode: either wave-aligned dip/rally OR genuine climax stretch
-        climax_hi = (ext20 >= 1.40) | (ext50 >= 1.95) | (rsi_s >= 67.5)
-        climax_lo = (ext20 <= -1.40) | (ext50 <= -1.95) | (rsi_s <= 32.5)
-        s_a = np.where((s_a == 1) & (st_dir != 1) & ~climax_lo, 0, s_a)
-        s_a = np.where((s_a == -1) & (st_dir != -1) & ~climax_hi, 0, s_a)
+    if fast_tf:
+        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in ("SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK")):
+            s_a = np.where((s_a == 1) & (st_dir != 1), 0, s_a)
+            s_a = np.where((s_a == -1) & (st_dir != -1), 0, s_a)
+        elif gate_mode == "ema200":
+            s_a = np.where((s_a == 1) & ~(c > e200), 0, s_a)
+            s_a = np.where((s_a == -1) & ~(c < e200), 0, s_a)
+        else:
+            climax_hi = ((ext20 >= 1.90) & (ext50 >= 2.30)) | (rsi_s >= 74.0)
+            climax_lo = ((ext20 <= -1.90) & (ext50 <= -2.30)) | (rsi_s <= 26.0)
+            s_a = np.where((s_a == 1) & (st_dir != 1) & ~(climax_lo & (clv >= 0.54)), 0, s_a)
+            s_a = np.where((s_a == -1) & (st_dir != -1) & ~(climax_hi & (clv <= 0.46)), 0, s_a)
 
-    if is_mr:
-        s_a = np.where((s_a == 1) & (clv < 0.38), 0, s_a)
-        s_a = np.where((s_a == -1) & (clv > 0.62), 0, s_a)
+        if is_mr:
+            s_a = np.where((s_a == 1) & (clv < 0.40), 0, s_a)
+            s_a = np.where((s_a == -1) & (clv > 0.60), 0, s_a)
+        else:
+            exhausted_top = ((ext20 > 1.85) & (ext50 > 2.35)) | (rsi_s > 73.5) | (clv < 0.33)
+            exhausted_bot = ((ext20 < -1.85) & (ext50 < -2.35)) | (rsi_s < 26.5) | (clv > 0.67)
+            s_a = np.where((s_a == 1) & exhausted_top, 0, s_a)
+            s_a = np.where((s_a == -1) & exhausted_bot, 0, s_a)
     else:
-        # Measure trend exhaustion vs fast EMA20 so legitimate EMA20 pullbacks inside big trends fire cleanly!
-        exhausted_top = ((ext20 > 1.95) & (ext50 > 2.40)) | (rsi_s > 72.5) | (clv < 0.32)
-        exhausted_bot = ((ext20 < -1.95) & (ext50 < -2.40)) | (rsi_s < 27.5) | (clv > 0.68)
-        s_a = np.where((s_a == 1) & exhausted_top, 0, s_a)
-        s_a = np.where((s_a == -1) & exhausted_bot, 0, s_a)
+        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in ("SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK")):
+            s_a = np.where((s_a == 1) & (st_dir != 1), 0, s_a)
+            s_a = np.where((s_a == -1) & (st_dir != -1), 0, s_a)
+        elif gate_mode == "ema200":
+            s_a = np.where((s_a == 1) & ~(c > e200), 0, s_a)
+            s_a = np.where((s_a == -1) & ~(c < e200), 0, s_a)
+        else:
+            climax_hi = (ext20 >= 1.35) | (ext50 >= 1.85) | (rsi_s >= 66.5)
+            climax_lo = (ext20 <= -1.35) | (ext50 <= -1.85) | (rsi_s <= 33.5)
+            s_a = np.where((s_a == 1) & (st_dir != 1) & ~climax_lo, 0, s_a)
+            s_a = np.where((s_a == -1) & (st_dir != -1) & ~climax_hi, 0, s_a)
+
+        if is_mr:
+            s_a = np.where((s_a == 1) & (clv < 0.38), 0, s_a)
+            s_a = np.where((s_a == -1) & (clv > 0.62), 0, s_a)
+        else:
+            exhausted_top = ((ext20 > 2.05) & (ext50 > 2.50)) | (rsi_s > 73.5) | (clv < 0.32)
+            exhausted_bot = ((ext20 < -2.05) & (ext50 < -2.50)) | (rsi_s < 26.5) | (clv > 0.68)
+            s_a = np.where((s_a == 1) & exhausted_top, 0, s_a)
+            s_a = np.where((s_a == -1) & exhausted_bot, 0, s_a)
 
     return s_a.astype(np.int8), float(sl_d or 1.75)
 
@@ -317,20 +421,20 @@ def is_friday_preclose_noncrypto(bar_ts: int, asset_group: str, nova_tf: str) ->
 
 
 def resolve_nova_timeframe(requested_tf: str) -> tuple[str, bool, Optional[str]]:
-    tf = str(requested_tf or "1h").strip().lower()
+    """
+    Routes `1m`, `5m`, `10m`, `15m`, `30m`, `1h`, and `4h` directly to their OWN independent native engines!
+    ZERO `15m` projection onto `1m/5m/10m`, ZERO `10m` master gatekeeping!
+    """
+    tf = str(requested_tf or "15m").strip().lower()
     if tf in NOVA_SUPPORTED_TFS:
         return tf, False, None
-    if tf in ("1m", "3m", "5m", "10m"):
-        return (
-            "15m",
-            True,
-            f"{tf} grafiğinde komisyon/spread gürültüsünü önlemek için doğrulanmış 15dk NOVA V4 motoru yansıtılıyor",
-        )
+    if tf == "3m":
+        return "5m", True, "3dk grafiğinde bağımsız 5dk NOVA V5 mikro-yapı motoru aktif"
     if tf == "2h":
-        return "4h", True, "2sa grafiğinde doğrulanmış 4sa NOVA V4 makro swing motoru aktif"
+        return "4h", True, "2sa grafiğinde doğrulanmış 4sa NOVA V5 makro swing motoru aktif"
     if tf in ("1d", "1w"):
-        return "4h", True, "Günlük grafikte doğrulanmış 4sa NOVA V4 makro swing motoru aktif"
-    return "1h", False, None
+        return "4h", True, "Günlük grafikte doğrulanmış 4sa NOVA V5 makro swing motoru aktif"
+    return "15m", False, None
 
 
 def resolve_asset_group(symbol: str, asset_class: str) -> str:
@@ -358,7 +462,7 @@ def load_nova_registry() -> dict[str, Any]:
             return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         except Exception:
             pass
-    return {"engine_id": "NOVA", "engine_version": "NOVA_CORTEX_V4", "slots": {}, "pair_slots": {}}
+    return {"engine_id": "NOVA", "engine_version": "NOVA_CORTEX_V5", "slots": {}, "pair_slots": {}}
 
 
 def reload_nova_registry() -> dict[str, Any]:
@@ -369,7 +473,7 @@ def reload_nova_registry() -> dict[str, Any]:
 def filter_strictly_closed_bars(
     raw_bars: Sequence[dict[str, Any]], tf: str, now_ts: Optional[float] = None
 ) -> list[dict[str, Any]]:
-    sec = TF_SEC_MAP.get(tf, 3600)
+    sec = TF_SEC_MAP.get(tf, 900)
     cutoff = float(now_ts if now_ts is not None else time.time())
     by_ts: dict[int, dict[str, Any]] = {}
     for b in raw_bars:
@@ -400,23 +504,32 @@ def filter_strictly_closed_bars(
 
 def get_slot_config(symbol: str, asset_group: str, nova_tf: str) -> dict[str, Any]:
     reg = load_nova_registry()
-    pair_slots = reg.get("pair_slots") or {}
-    pair_key = f"{symbol}|{nova_tf}"
-    if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
-        return pair_slots[pair_key]
-
     slots = reg.get("slots") or {}
+    pair_slots = reg.get("pair_slots") or {}
+
+    pair_key = f"{symbol}|{nova_tf}"
     group_key = f"{asset_group}|{nova_tf}"
-    if group_key in slots and (slots[group_key].get("long_book") or slots[group_key].get("specialists")):
-        return slots[group_key]
+
+    if asset_group == "CRYPTO":
+        if pair_key in pair_slots and pair_slots[pair_key].get("use_pair_override"):
+            return pair_slots[pair_key]
+        if group_key in slots and (slots[group_key].get("long_book") or slots[group_key].get("specialists")):
+            return slots[group_key]
+        if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
+            return pair_slots[pair_key]
+    else:
+        if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
+            return pair_slots[pair_key]
+        if group_key in slots and (slots[group_key].get("long_book") or slots[group_key].get("specialists")):
+            return slots[group_key]
 
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
-    lb = [{**d, "side": 1} for d in DEFAULT_RESPONSIVE_BENCH[:6]]
-    sb = [{**d, "side": -1} for d in DEFAULT_RESPONSIVE_BENCH[:6]]
+    lb = [{**d, "side": 1, "role": "starter" if k < 4 else "reserve"} for k, d in enumerate(DEFAULT_RESPONSIVE_BENCH[:6])]
+    sb = [{**d, "side": -1, "role": "starter" if k < 4 else "reserve"} for k, d in enumerate(DEFAULT_RESPONSIVE_BENCH[:6])]
     return {
         "asset_group": asset_group,
         "timeframe": nova_tf,
-        "council_title_tr": f"{symbol} · {tf_tr} Çift Yönlü (6 AL + 6 SAT) AI Konseyi",
+        "council_title_tr": f"{symbol} · {tf_tr} Bağımsız Dinamik AI Konseyi",
         "long_book": lb,
         "short_book": sb,
         "specialists": lb[:3] + sb[:3],
@@ -463,29 +576,45 @@ def build_causal_htf_bias_array(
     nova_tf: str,
     htf_closed_bars: Optional[Sequence[dict[str, Any]]] = None,
 ) -> tuple[np.ndarray, np.ndarray, str]:
+    """
+    Computes strictly causal macro/internal bias array (`lookahead = 0`).
+    MANDATE GUARANTEE: For `1m`, `5m`, and `10m`, evaluates ONLY the timeframe's OWN internal macro ribbon
+    on its own native bars — NEVER uses `10m` to gate `1m` or `5m`!
+    """
     n = len(closed_bars)
     bias_arr = np.zeros(n, dtype=np.int8)
     hadx_arr = np.zeros(n, dtype=np.float64)
     if n == 0:
-        return bias_arr, hadx_arr, "4sa"
+        return bias_arr, hadx_arr, TF_LABELS_TR.get(nova_tf, nova_tf)
 
-    ltf_sec = TF_SEC_MAP.get(nova_tf, 3600)
-    if nova_tf == "4h":
-        x4 = E.indicators(closed_bars)
-        c4, e50_4, e200_4, adx4 = x4["c"], x4["ema50"], x4["ema200"], x4["adx"]
+    if nova_tf in ("1m", "5m", "10m", "4h"):
+        x_own = E.indicators(closed_bars)
+        c_o = x_own["c"]
+        if nova_tf == "1m":
+            l_m, l_s = (360, 1080) if n >= 1150 else (180, 540)
+        elif nova_tf == "5m":
+            l_m, l_s = (96, 288)
+        elif nova_tf == "10m":
+            l_m, l_s = (180, 540) if n >= 600 else (72, 216)
+        else:
+            l_m, l_s = (50, 200)
+        e_mid = _ema(c_o, l_m)
+        e_slow = _ema(c_o, l_s)
+        adx_o = x_own["adx"]
         for i in range(55, n):
-            adx_v = float(adx4[i]) if math.isfinite(adx4[i]) else 0.0
+            adx_v = float(adx_o[i]) if math.isfinite(adx_o[i]) else 0.0
             hadx_arr[i] = adx_v
-            if c4[i] > e50_4[i] > e200_4[i] and adx_v >= 23.0:
+            if c_o[i] > e_mid[i] > e_slow[i] and adx_v >= 24.0:
                 bias_arr[i] = 2
-            elif c4[i] >= e200_4[i]:
+            elif c_o[i] >= e_slow[i]:
                 bias_arr[i] = 1
-            elif c4[i] < e50_4[i] < e200_4[i] and adx_v >= 23.0:
+            elif c_o[i] < e_mid[i] < e_slow[i] and adx_v >= 24.0:
                 bias_arr[i] = -2
             else:
                 bias_arr[i] = -1
-        return bias_arr, hadx_arr, "4sa"
+        return bias_arr, hadx_arr, TF_LABELS_TR.get(nova_tf, nova_tf)
 
+    ltf_sec = TF_SEC_MAP.get(nova_tf, 900)
     parent_tf = PARENT_HTF_MAP.get(nova_tf, "4h")
     htf_sec = TF_SEC_MAP[parent_tf]
     if htf_closed_bars and len(htf_closed_bars) >= 60:
@@ -531,28 +660,68 @@ def evaluate_live_nova_news_shield(symbol: str, direction: str, now_ts: float) -
     from app.quant.news_risk import evaluate_news_risk
 
     calendar = None
+    cal_stale = False
+    cal_age_sec: Optional[float] = None
     intel = btc_intel = None
     try:
         from app.ai import news_feed
 
-        calendar = news_feed.get_economic_calendar() if getattr(news_feed, "_calendar_cache", None) else None
+        if getattr(news_feed, "_calendar_cache", None):
+            cal_st = news_feed.calendar_status(now_ts=now_ts)
+            cal_stale = bool(cal_st.get("stale"))
+            cal_age_sec = cal_st.get("fetched_age_sec")
+            calendar = news_feed.get_economic_calendar(now_ts=now_ts) if not cal_stale else None
     except Exception:
         calendar = None
     try:
         from app.news.service import news_intel_service
 
-        intel = news_intel_service.get_cached_pair_intel_sync(symbol)
-        btc_intel = news_intel_service.get_cached_pair_intel_sync("BTC/USDT") if symbol != "BTC/USDT" else None
+        intel = news_intel_service.get_cached_pair_intel_sync(symbol, now_ts=now_ts)
+        btc_intel = (
+            news_intel_service.get_cached_pair_intel_sync("BTC/USDT", now_ts=now_ts)
+            if symbol != "BTC/USDT"
+            else None
+        )
     except Exception:
         intel = btc_intel = None
-    return evaluate_news_risk(symbol, direction, calendar=calendar, intel=intel, btc_intel=btc_intel, now_ts=now_ts)
+    return evaluate_news_risk(
+        symbol,
+        direction,
+        calendar=calendar,
+        intel=intel,
+        btc_intel=btc_intel,
+        now_ts=now_ts,
+        calendar_stale=cal_stale,
+        calendar_age_sec=cal_age_sec,
+    )
 
 
-def _resolve_dual_books(slot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+_ALLOWED_RAW_GATE_FAMILIES = frozenset(
+    set(MEAN_REV_FAMILIES) | {"SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK"}
+)
+
+
+def _normalize_book_entries(book: Sequence[dict[str, Any]], side: int, starter_cap: int = 3) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for rank, sp in enumerate(book):
+        fam = str(sp.get("family") or "").upper()
+        raw_gate = str(sp.get("gate") or ("ema200" if sp.get("ema200_gate") else "st_wave"))
+        if raw_gate == "raw" and fam not in _ALLOWED_RAW_GATE_FAMILIES:
+            eff_gate = "st_wave"
+        else:
+            eff_gate = raw_gate
+        orig_role = str(sp.get("role") or ("starter" if rank < starter_cap else "reserve"))
+        eff_role = "reserve" if rank >= starter_cap else orig_role
+        out.append({**sp, "side": side, "gate": eff_gate, "role": eff_role})
+    return out
+
+
+def _resolve_dual_books(slot: dict[str, Any], nova_tf: str = "1h") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     lb = slot.get("long_book")
     sb = slot.get("short_book")
+    cap = 4 if nova_tf == "5m" else (6 if nova_tf in ("1m", "3m", "10m", "15m") else 3)
     if lb and sb:
-        return [{**sp, "side": 1} for sp in lb], [{**sp, "side": -1} for sp in sb]
+        return _normalize_book_entries(lb, 1, starter_cap=cap), _normalize_book_entries(sb, -1, starter_cap=cap)
     raw_specs = slot.get("specialists") or DEFAULT_RESPONSIVE_BENCH[:6]
     long_b = [
         {**sp, "side": 1, "gate": sp.get("gate") or ("ema200" if sp.get("ema200_gate") else "st_wave")}
@@ -575,6 +744,7 @@ def evaluate_nova_series_sync(
     consensus_only: bool = False,
     aplus_only: bool = False,
     htf_closed_bars: Optional[Sequence[dict[str, Any]]] = None,
+    crypto_sector_timeline: Optional[dict[str, np.ndarray]] = None,
     htf_filter_enabled: bool = True,
     orderflow_filter_enabled: bool = True,
     session_news_shield_enabled: bool = True,
@@ -584,21 +754,31 @@ def evaluate_nova_series_sync(
     live_news_check: bool = False,
     now_ts: Optional[float] = None,
     exit_plan: NovaExitPlan = DEFAULT_NOVA_EXIT,
+    paper_outcomes: Optional[Sequence[dict[str, Any]]] = None,
+    cost_mult: float = 1.0,
+    slippage_bps: float = 0.0,
+    entry_delay_bars: int = 0,
 ) -> dict[str, Any]:
     """
-    Non-blocking causal evaluation of the `(symbol, nova_tf)` `6 AL + 6 SAT` specialist pool across `closed_bars`
-    with online AI failure-pathology diagnosis & density-preserving dynamic adaptation.
-    Every decision at index `i` uses ONLY `closed_bars[0..i]` and `htf_closed_bars` closed at `<= bar_close_ts`.
+    Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
+    (`synthetic: false`, `lookahead = 0`) with:
+      - Dedicated XAUUSD Microstructure (`gold_microstructure.py`)
+      - Top 10 Crypto Sector Dynamic Regime Layer (`crypto_sector.py`)
+      - Self-Learning `MAE_R / MFE_R` Contextual Bandit & Online SGD Reserve/Continuation Promoter (`dynamic_brain.py`)
     """
     asset_group = resolve_asset_group(symbol, asset_class)
+    is_gold = str(symbol or "").upper() in ("XAUUSD", "XAGUSD") or asset_group == "GOLD_METALS"
     slot = get_slot_config(symbol, asset_group, nova_tf)
-    long_book, short_book = _resolve_dual_books(slot)
+    long_book, short_book = _resolve_dual_books(slot, nova_tf)
     specs_dual = long_book + short_book
-    tf_sec = TF_SEC_MAP.get(nova_tf, 3600)
+    tf_sec = TF_SEC_MAP.get(nova_tf, 900)
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
-    cost_rate = cost_rate_for_asset(symbol, asset_class)
+    cost_rate = cost_rate_for_asset(symbol, asset_class) * max(0.0, float(cost_mult))
+    is_micro_tf = nova_tf in ("1m", "5m", "10m")
+    raw_input_count = len(closed_bars)
+    synthetic_dropped = sum(1 for b in closed_bars if isinstance(b, dict) and b.get("synthetic"))
 
-    n = len(closed_bars)
+    n = raw_input_count
     if n < NOVA_WARMUP_BARS + 2 or not specs_dual:
         empty_cortex = summarize_signals_pathology(
             symbol,
@@ -631,11 +811,16 @@ def evaluate_nova_series_sync(
                 "adx14": 0.0,
                 "rsi14": 50.0,
                 "specialists_tr": "",
-                "summary_tr": f"{tf_tr} motoru için en az {NOVA_WARMUP_BARS + 2} kapanmış mum gerekiyor ({n} mevcut).",
+                "summary_tr": f"{tf_tr} bağımsız motoru için en az {NOVA_WARMUP_BARS + 2} kapanmış mum gerekiyor ({n} mevcut).",
             },
         }
 
-    bars_list = list(closed_bars)
+    # Hard guard: ensure zero synthetic candles ever enter the engine or self-learning AI brain!
+    bars_list = [b for b in closed_bars if not b.get("synthetic")]
+    n = len(bars_list)
+    if n < NOVA_WARMUP_BARS + 2:
+        return evaluate_nova_series_sync([], symbol=symbol, asset_class=asset_class, nova_tf=nova_tf, decimals=decimals)
+
     x = E.indicators(bars_list)
     t_arr, o, h, lo, c, vol, atr, adx, rsi14, e50, e200 = (
         x["t"],
@@ -652,16 +837,16 @@ def evaluate_nova_series_sync(
     )
 
     atr_s = np.maximum(np.nan_to_num(atr, nan=1e-6), 1e-9)
-    st_dir = causal_supertrend_wave(h, lo, c, atr_s, mult=2.3)
-    e20 = _ema(c, 20)
+    st_dir, e20 = compute_timeframe_wave_state(h, lo, c, atr_s, nova_tf)
     ext50 = (c - e50) / atr_s
+    ext20_arr = (c - e20) / atr_s
     rsi_s = np.nan_to_num(rsi14, nan=50.0)
     clv = (c - lo) / np.maximum(h - lo, 1e-9)
 
-    # 1. Causal Higher-Timeframe (HTF) Bias & Structure Array
-    htf_bias_arr, htf_adx_arr, parent_tf_tr = build_causal_htf_bias_array(bars_list, nova_tf, htf_closed_bars)
+    # 1. Causal Context Ribbon (self-contained on own bars for 1m/5m/10m — ZERO 10m gatekeeping!)
+    htf_bias_arr, _htf_adx_arr, parent_tf_tr = build_causal_htf_bias_array(bars_list, nova_tf, htf_closed_bars)
 
-    # 2. Causal Crypto Orderflow OR Gold/FX Killzone Liquidity
+    # 2. Asset & Sector Specialization Layers
     cvd_z_arr = np.zeros(n, dtype=np.float64)
     cvd_div_arr = np.zeros(n, dtype=np.float64)
     fund_pct_arr = np.full(n, np.nan, dtype=np.float64)
@@ -670,11 +855,15 @@ def evaluate_nova_series_sync(
     judas_bull_arr = np.zeros(n, dtype=np.float64)
     judas_bear_arr = np.zeros(n, dtype=np.float64)
 
+    gold_pack: dict[str, np.ndarray] | None = None
+    sector_pack: dict[str, np.ndarray] | None = None
+
     if asset_group == "CRYPTO":
         tb_arr = extract_taker_buy_array(bars_list)
         cvd_pack = compute_kline_taker_cvd_arrays(o, h, lo, c, vol, tb_arr)
         cvd_z_arr = cvd_pack["taker_cvd_zscore"]
         cvd_div_arr = cvd_pack["cvd_price_divergence"]
+        sector_pack = align_crypto_sector_to_bars(bars_list, tf_sec, crypto_sector_timeline)
         if use_stored_derivatives:
             try:
                 oi_arr, fz_arr = derivatives_store.load_series_for_timestamps_sync(symbol, t_arr)
@@ -691,34 +880,75 @@ def evaluate_nova_series_sync(
         killzone_arr = kz_pack["killzone_code"]
         judas_bull_arr = kz_pack["judas_bull"]
         judas_bear_arr = kz_pack["judas_bear"]
+        if is_gold:
+            gold_pack = compute_gold_microstructure_arrays(t_arr, o, h, lo, c, vol, atr_s, timeframe=nova_tf)
 
     # 3. Evaluate all 12 Dual-Book Specialists + Precompute Strictly Causal Paper-Trade Outcomes (`exit_bar_idx <= i`)
     m_cnt = len(specs_dual)
-    sl_mult_tf = 1.12 if (asset_group != "CRYPTO" and nova_tf in ("15m", "30m")) else 1.04
+    sl_mult_tf = 1.13 if (asset_group != "CRYPTO" and nova_tf in ("1m", "5m", "10m", "15m", "30m")) else 1.04
     sig_m = np.zeros((m_cnt, n), dtype=np.int8)
     sl_v = np.zeros(m_cnt, dtype=np.float64)
     ledger_w = np.ones(m_cnt, dtype=np.float64)
     ledger_st: list[str] = []
     archetypes: list[str] = []
+    prior_wrs = np.full(m_cnt, 0.64, dtype=np.float64)
+    prior_edge_mults = np.ones(m_cnt, dtype=np.float64)
+    is_fast_intraday = nova_tf in ("1m", "3m", "5m", "10m", "15m")
 
     for idx_s, sp in enumerate(specs_dual):
         sd = int(sp["side"])
         fam = str(sp["family"])
         gmode = str(sp.get("gate") or ("ema200" if sp.get("ema200_gate") else ("raw" if fam in MEAN_REV_FAMILIES else "st_wave")))
-        sa, sld = evaluate_wave_specialist(x, st_dir, e20, ext50, rsi_s, clv, fam, sp.get("params"), gmode)
+        sa, sld = evaluate_wave_specialist(x, st_dir, e20, ext50, rsi_s, clv, fam, sp.get("params"), gmode, nova_tf=nova_tf)
         sig_m[idx_s] = np.where(sa == sd, sd, 0).astype(np.int8)
         sl_v[idx_s] = float(sp.get("sl_atr") or sld or 1.75) * sl_mult_tf
         ad_w, ad_st = resolve_specialist_weight(adaptive_weights_pack, symbol, nova_tf, fam)
         ledger_w[idx_s] = ad_w
         ledger_st.append(ad_st)
         archetypes.append(family_archetype(fam))
+        prior_wrs[idx_s] = float(sp.get("wr") or (sp.get("disc") or {}).get("wr") or 64.0) / 100.0
+        p_pf = float(sp.get("pf") or (sp.get("disc") or {}).get("pf") or 1.45)
+        if is_fast_intraday:
+            prior_edge_mults[idx_s] = min(1.24, max(0.84, 0.86 + 0.14 * (p_pf - 1.0)))
 
-    spec_events_at: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+    # Initialize Self-Learning Contextual Bandit + MAE_R/MFE_R Online SGD Brain
+    brain = CausalDynamicBrain(num_specialists=m_cnt, prior_wrs=prior_wrs)
+    spec_indices_by_family_side: dict[tuple[str, int], list[int]] = {}
+    for idx_s, sp in enumerate(specs_dual):
+        fk = (str(sp["family"]).strip().upper(), int(sp["side"]))
+        spec_indices_by_family_side.setdefault(fk, []).append(idx_s)
+
+    # Causally schedule persisted `/test` paper-trade outcomes strictly at `bar_close_ts >= outcome.closed_ts`
+    bar_close_ts_arr = t_arr.astype(np.int64) + int(tf_sec)
+    warmup_close_ts = int(bar_close_ts_arr[NOVA_WARMUP_BARS - 1])
+    last_series_close_ts = int(bar_close_ts_arr[n - 1])
+    eval_cutoff_ts = int(now_ts) if now_ts is not None else last_series_close_ts
+    paper_events_at: list[list[dict[str, Any]]] = [[] for _ in range(n)]
+    for po in paper_outcomes or ():
+        if not isinstance(po, dict):
+            continue
+        if str(po.get("engine_version") or NOVA_ENGINE_VERSION) != NOVA_ENGINE_VERSION:
+            continue
+        c_ts = int(po.get("closed_ts") or 0)
+        if c_ts <= 0 or c_ts > eval_cutoff_ts or c_ts > last_series_close_ts:
+            continue
+        if c_ts <= warmup_close_ts:
+            brain.ingest_verified_paper_outcome(
+                po,
+                spec_indices_by_family_side=spec_indices_by_family_side,
+                bar_idx=NOVA_WARMUP_BARS - 1,
+            )
+        else:
+            due_i = int(np.searchsorted(bar_close_ts_arr, c_ts, side="left"))
+            if NOVA_WARMUP_BARS <= due_i < n:
+                paper_events_at[due_i].append(po)
+
+    spec_events_at: list[list[tuple[int, int, float, float, float]]] = [[] for _ in range(n)]
     for idx_s in range(m_cnt):
         nz = np.flatnonzero(sig_m[idx_s, NOVA_WARMUP_BARS : n - 1]) + NOVA_WARMUP_BARS
         b_m = -1
         fam_s = str(specs_dual[idx_s]["family"])
-        plan_s = select_nova_exit_plan(fam_s, quality_grade="A", dynamic_enabled=dynamic_exit_enabled, fallback_plan=exit_plan)
+        plan_s = select_nova_exit_plan(fam_s, quality_grade="A", dynamic_enabled=dynamic_exit_enabled, fallback_plan=exit_plan, timeframe=nova_tf)
         for j_np in nz:
             j = int(j_np)
             if j <= b_m:
@@ -733,22 +963,27 @@ def evaluate_nova_series_sync(
                 decimals=decimals,
                 exit_plan=plan_s,
                 warmup_bars=NOVA_WARMUP_BARS,
+                slippage_bps=slippage_bps,
+                entry_delay_bars=entry_delay_bars,
             )
             if sim_p is None or not sim_p["resolved"] or sim_p["exit_bar_idx"] is None:
                 continue
             ex_i = int(sim_p["exit_bar_idx"])
-            b_m = j + 2  # Independent paper spacing
+            b_m = j + 2
             if ex_i < n:
-                spec_events_at[ex_i].append((idx_s, float(sim_p["net_r"])))
+                adx_j = float(adx[j]) if math.isfinite(adx[j]) else 20.0
+                ae_j = float(sector_pack["sector_atr_exp"][j]) if sector_pack is not None else 1.0
+                sw_j = (int(sector_pack["regime_code"][j]) == 3) if sector_pack is not None else (
+                    int(gold_pack["session_code"][j]) == 0 if gold_pack is not None else False
+                )
+                ctx_j = brain.context_id(adx_j, ae_j, sw_j)
+                spec_events_at[ex_i].append(
+                    (idx_s, ctx_j, float(sim_p["net_r"]), float(sim_p["mae_r"]), float(sim_p["mfe_r"]))
+                )
 
-    ew_w = np.full(m_cnt, 2.5, dtype=np.float64)
-    ew_l = np.full(m_cnt, 1.3, dtype=np.float64)
-    streak_l = np.zeros(m_cnt, dtype=np.int32)
-
-    # Online Causal AI Failure-Pathology Heat Registers (`0..i` strictly closed resolutions only!)
-    # Tuple in council_resolutions_at[ex_i]: (net_r, mfe_before_sl_r, bars_held, adx_entry, wave_aligned, fam_key)
-    council_resolutions_at: list[list[tuple[float, float, int, float, bool, str]]] = [[] for _ in range(n)]
-    # Tuple in council_rebounds_at[ex_i + 4]: (ex_i, dir_int, entry_price, sl_dist)
+    council_resolutions_at: list[list[tuple[float, float, float, float, int, float, bool, str, np.ndarray]]] = [
+        [] for _ in range(n)
+    ]
     council_rebounds_at: list[list[tuple[int, int, float, float]]] = [[] for _ in range(n)]
 
     giveback_heat = 0.0
@@ -756,24 +991,39 @@ def evaluate_nova_series_sync(
     chop_whipsaw_heat = 0.0
     counter_wave_heat = 0.0
 
-    same_dir_gap = 3 if nova_tf in ("15m", "30m") else 2
+    base_same_dir_gap = 5 if nova_tf == "1m" else (2 if nova_tf in ("5m", "10m", "15m") else 2)
     last_emit_idx = -999
     last_emit_dir = 0
     last_emit_price = 0.0
     last_veto_tr = ""
+    last_veto_code = "NO_SPECIALIST_TRIGGER"
+    last_bar_contributions: list[dict[str, Any]] = []
     news_shield_tr = "Temiz (Aktif Makro Şok Yok)"
     signals: list[dict[str, Any]] = []
 
     for i in range(NOVA_WARMUP_BARS, n):
-        # A) Strictly causal specialist paper-trade updates closing ON bar `i`
-        for idx_s, nr_p in spec_events_at[i]:
-            is_w = nr_p > 0.0
-            streak_l[idx_s] = 0 if is_w else (streak_l[idx_s] + 1)
-            ew_w[idx_s] = ew_w[idx_s] * 0.86 + (1.0 if is_w else 0.0)
-            ew_l[idx_s] = ew_l[idx_s] * 0.86 + (0.0 if is_w else 1.0)
+        # A0) Time-decay cooling recovery for underused specialists + causal `/test` paper outcomes closing <= bar `i`
+        brain.maybe_recover_cooled_arms(i, recovery_bars=36)
+        for po_due in paper_events_at[i]:
+            brain.ingest_verified_paper_outcome(
+                po_due,
+                spec_indices_by_family_side=spec_indices_by_family_side,
+                bar_idx=i,
+            )
 
-        # B) Strictly causal AI Failure-Pathology Cortex updates from council signals closing ON bar `i`
-        for nr_c, mfe_bsl, b_held, adx_e, w_al, f_k in council_resolutions_at[i]:
+        # A) Strictly causal specialist paper-trade updates closing ON bar `i` (positive mae_r & mfe_r!)
+        for idx_s, ctx_j, nr_p, mae_p, mfe_p in spec_events_at[i]:
+            brain.update_specialist_paper_close(idx_s, ctx_j, nr_p, mae_p, mfe_p, bar_idx=i)
+
+        # B) Strictly causal AI Brain & Failure-Pathology updates from council signals closing ON bar `i`
+        for nr_c, mae_c, mfe_c, mfe_bsl, b_held, adx_e, w_al, f_k, f_vec in council_resolutions_at[i]:
+            brain.update_council_trade_close(
+                net_r=nr_c,
+                mae_r=mae_c,
+                mfe_r=mfe_c,
+                mfe_before_sl_r=mfe_bsl,
+                feat_at_entry=f_vec,
+            )
             giveback_heat *= 0.88
             wick_sweep_heat *= 0.88
             chop_whipsaw_heat *= 0.88
@@ -811,102 +1061,263 @@ def evaluate_nova_series_sync(
         rsi_val = float(rsi14[i]) if math.isfinite(rsi14[i]) else 50.0
         st_i = int(st_dir[i])
         ext_i = float(ext50[i])
+        ext20_i = float(ext20_arr[i])
+        clv_i = float(clv[i])
+        h_bias = int(htf_bias_arr[i])
 
-        # Active AI dynamic multipliers derived purely from causal `0..i` failure heat
-        ai_fast_harvest = dynamic_exit_enabled and (giveback_heat >= 0.80)
-        ai_sl_buffer = 1.16 if wick_sweep_heat >= 0.85 else (1.08 if wick_sweep_heat >= 0.45 else 1.00)
+        b_state = brain.dynamic_geometry_and_discovery_state()
+        ae_i = float(sector_pack["sector_atr_exp"][i]) if sector_pack is not None else 1.0
+        is_sweep_ctx = (
+            (int(sector_pack["regime_code"][i]) == 3)
+            if sector_pack is not None
+            else (int(gold_pack["session_code"][i]) == 0 if gold_pack is not None else (adx_val < 19.0))
+        )
+        ctx_i = brain.context_id(adx_val, ae_i, is_sweep_ctx)
+
+        ai_fast_harvest = dynamic_exit_enabled and (b_state["fast_harvest"] or giveback_heat >= 1.10)
+        ai_sl_buffer = max(
+            float(b_state["sl_mult"]),
+            1.15 if wick_sweep_heat >= 0.85 else (1.07 if wick_sweep_heat >= 0.45 else 0.96),
+        )
+        if gold_pack is not None:
+            ai_sl_buffer = max(ai_sl_buffer, float(gold_pack["sl_shock_buf"][i]))
+        if sector_pack is not None:
+            ai_sl_buffer = max(ai_sl_buffer, float(sector_pack["sl_cluster_buf"][i]))
+
         mr_boost = 1.32 if (chop_whipsaw_heat >= 0.80 and chop_whipsaw_heat >= counter_wave_heat) else 1.00
         wave_boost = 1.32 if (counter_wave_heat >= 0.80 and counter_wave_heat > chop_whipsaw_heat) else 1.00
-        brk_damp = 0.78 if mr_boost > 1.0 else 1.00
+        brk_damp = 0.80 if mr_boost > 1.0 else 1.00
 
-        # Check if any starter on side +1 or -1 is currently benched by AI Cortex (triggers reserve promotion!)
-        benched_starters_by_side = {
-            1: sum(1 for k_s, s_p in enumerate(specs_dual) if int(s_p["side"]) == 1 and s_p.get("role", "starter") == "starter" and streak_l[k_s] >= 2),
-            -1: sum(1 for k_s, s_p in enumerate(specs_dual) if int(s_p["side"]) == -1 and s_p.get("role", "starter") == "starter" and streak_l[k_s] >= 2),
+        if gold_pack is not None:
+            mr_boost *= float(gold_pack["mr_mult"][i])
+            wave_boost *= float(gold_pack["trend_mult"][i])
+            brk_damp *= float(gold_pack["trend_mult"][i])
+
+        # Precompute bar directional flow/macro confluence for excursion-aware Brain promotion
+        pb_qual = 1.0 - min(1.0, abs(ext20_i) / 1.2)
+        side_flow_pre: dict[int, bool] = {}
+        side_macro_pre: dict[int, bool] = {}
+        side_prob_pre: dict[int, float] = {}
+        for sd_c in (1, -1):
+            if asset_group == "CRYPTO":
+                cz = float(cvd_z_arr[i])
+                cdiv = float(cvd_div_arr[i])
+                sreg = int(sector_pack["regime_code"][i]) if sector_pack is not None else 0
+                fl_ok = (cz >= 0.16 or cdiv >= 0.25 or sreg == 2) if sd_c == 1 else (cz <= -0.16 or cdiv <= -0.25 or sreg == -2)
+            else:
+                hr_c = (bar_ts // 3600) % 24
+                if gold_pack is not None:
+                    gs = int(gold_pack["session_code"][i])
+                    wk = float(gold_pack["wick_bull_score"][i] if sd_c == 1 else gold_pack["wick_bear_score"][i])
+                    fl_ok = (gs in (1, 2, 3)) or (wk >= 1.0)
+                else:
+                    fl_ok = (int(killzone_arr[i]) in (1, 2)) or (6 <= hr_c < 21)
+            mc_ok = (sd_c == 1 and h_bias >= 1) or (sd_c == -1 and h_bias <= -1)
+            side_flow_pre[sd_c] = fl_ok
+            side_macro_pre[sd_c] = mc_ok
+            fv_c = brain.build_feature_vector(
+                wave_aligned=(sd_c == st_i),
+                clv_signed=(2.0 * clv_i - 1.0) * sd_c,
+                pullback_quality=pb_qual,
+                flow_aligned=fl_ok,
+                macro_aligned=mc_ok,
+                adx_val=adx_val,
+            )
+            side_prob_pre[sd_c] = brain.predict_edge_prob(fv_c)
+
+        cooled_starters_by_side = {
+            1: sum(
+                1
+                for k_s, s_p in enumerate(specs_dual)
+                if int(s_p["side"]) == 1
+                and s_p.get("role", "starter") == "starter"
+                and not brain.is_specialist_eligible(k_s, wave_aligned=(st_i == 1), has_confluence=(side_flow_pre[1] or side_macro_pre[1]))
+            ),
+            -1: sum(
+                1
+                for k_s, s_p in enumerate(specs_dual)
+                if int(s_p["side"]) == -1
+                and s_p.get("role", "starter") == "starter"
+                and not brain.is_specialist_eligible(k_s, wave_aligned=(st_i == -1), has_confluence=(side_flow_pre[-1] or side_macro_pre[-1]))
+            ),
         }
 
-        # Collect active (non-benched) firing specialists on bar `i`
         cand_by_side: dict[int, list[tuple[float, int, str, bool]]] = {1: [], -1: []}
         for idx_s, sp in enumerate(specs_dual):
             v_now = int(sig_m[idx_s, i])
             if v_now == 0:
                 continue
             sd = int(sp["side"])
-            if streak_l[idx_s] >= 2:
+            w_al_s = sd == st_i
+            has_conf_s = side_flow_pre[sd] or side_macro_pre[sd]
+            if not brain.is_specialist_eligible(idx_s, wave_aligned=w_al_s, has_confluence=has_conf_s):
                 continue
+
             fam = str(sp["family"])
             arch = archetypes[idx_s]
             arch_mult = mr_boost if arch == "MEAN_REV_SWEEP" else (wave_boost if arch == "WAVE_CONTINUATION" else brk_damp)
-            is_reserve = sp.get("role", "starter") == "reserve"
-            # Reserve engine is promoted to solo-eligible whenever a starter is benched OR AI Cortex boosted its archetype!
-            can_solo = (not is_reserve) or (benched_starters_by_side[sd] > 0) or (arch_mult > 1.15)
-            online_wr = float(ew_w[idx_s] / max(ew_w[idx_s] + ew_l[idx_s], 1e-6))
-            prior_wr = float(sp.get("wr") or (sp.get("oos") or {}).get("wr") or 62.0) / 100.0
-            dyn_power = (0.58 * online_wr + 0.42 * prior_wr) * float(ledger_w[idx_s]) * arch_mult
-            if sd == st_i:
-                dyn_power *= 1.10
-            cand_by_side[sd].append((dyn_power, idx_s, STRICT_CLUSTER.get(fam, fam), can_solo))
+            if sector_pack is not None:
+                if arch == "MEAN_REV_SWEEP":
+                    arch_mult *= float(sector_pack["mr_mult"][i])
+                else:
+                    arch_mult *= float(sector_pack["wave_mult_buy"][i] if sd == 1 else sector_pack["wave_mult_sell"][i])
 
-        if not cand_by_side[1] and not cand_by_side[-1]:
-            for idx_s, sp in enumerate(specs_dual):
-                v_now = int(sig_m[idx_s, i])
-                sd = int(sp["side"])
-                if v_now != 0 and sd == st_i and streak_l[idx_s] == 2:
-                    fam = str(sp["family"])
-                    cand_by_side[sd].append((0.62 * float(ledger_w[idx_s]), idx_s, STRICT_CLUSTER.get(fam, fam), True))
+            bandit_w = brain.specialist_bandit_multiplier(idx_s, ctx_i)
+            unc_s = brain.specialist_uncertainty(idx_s, ctx_i)
+            unc_shrink = max(0.88, 1.0 - 0.35 * max(0.0, unc_s - 0.14))
+            dyn_power = bandit_w * float(ledger_w[idx_s]) * arch_mult * unc_shrink * float(prior_edge_mults[idx_s])
+            if w_al_s:
+                dyn_power *= 1.10
+            if gold_pack is not None:
+                if sd == 1 and float(gold_pack["wick_bull_score"][i]) >= 1.0:
+                    dyn_power *= 1.16
+                elif sd == -1 and float(gold_pack["wick_bear_score"][i]) >= 1.0:
+                    dyn_power *= 1.16
+
+            is_reserve = sp.get("role", "starter") == "reserve"
+            # Self-Learning AI Brain dynamically promotes Discovery-proven reserves when probability & excursion edge are high!
+            ai_reserve_promoted = (
+                w_al_s
+                and has_conf_s
+                and (
+                    side_prob_pre[sd] >= float(b_state["reserve_promo_prob"])
+                    or (nova_tf in ("1m", "10m", "15m") and side_macro_pre[sd])
+                )
+            )
+            can_solo = (
+                (not is_reserve)
+                or (cooled_starters_by_side[sd] > 0)
+                or (arch_mult >= 1.15)
+                or ai_reserve_promoted
+            )
+            cand_by_side[sd].append((dyn_power, idx_s, STRICT_CLUSTER.get(fam, fam), can_solo))
 
         if not cand_by_side[1] and not cand_by_side[-1]:
             continue
 
-        # Deduplicate per orthogonal cluster on each side; unpromoted reserves require >=2 clusters (consensus)
         side_clusters: dict[int, list[tuple[float, int, str]]] = {1: [], -1: []}
+        side_all_members: dict[int, list[tuple[float, int, str, bool]]] = {1: [], -1: []}
         for sd in (1, -1):
-            seen_cl: set[str] = set()
+            by_cl: dict[str, list[tuple[float, int]]] = {}
             has_solo_eligible = False
+            sorted_cands = sorted(cand_by_side[sd], key=lambda z: -z[0])
+            for pwr, idx_s, cl, can_solo in sorted_cands:
+                is_sec = cl in by_cl
+                by_cl.setdefault(cl, []).append((pwr, idx_s))
+                side_all_members[sd].append((pwr, idx_s, cl, is_sec))
+                if can_solo and not is_sec:
+                    has_solo_eligible = True
             tmp_cl: list[tuple[float, int, str]] = []
-            for pwr, idx_s, cl, can_solo in sorted(cand_by_side[sd], key=lambda z: -z[0]):
-                if cl not in seen_cl:
-                    seen_cl.add(cl)
-                    tmp_cl.append((pwr, idx_s, cl))
-                    if can_solo:
-                        has_solo_eligible = True
+            for cl_key, cl_items in by_cl.items():
+                lead_p, lead_i_cl = cl_items[0]
+                sec_sum = sum(x_c[0] for x_c in cl_items[1:])
+                # Sub-additive discounting for correlated same-cluster votes (max + 0.22 * secondary, capped at 1.25x)
+                eff_cl_pwr = min(1.25 * lead_p, lead_p + 0.22 * sec_sum)
+                tmp_cl.append((eff_cl_pwr, lead_i_cl, cl_key))
+            tmp_cl.sort(key=lambda z: -z[0])
+            seen_cl = set(by_cl.keys())
             if tmp_cl and i > NOVA_WARMUP_BARS:
                 for idx_s, sp in enumerate(specs_dual):
-                    if int(sp["side"]) == sd and streak_l[idx_s] < 2 and int(sig_m[idx_s, i - 1]) == sd:
+                    if int(sp["side"]) == sd and int(sig_m[idx_s, i - 1]) == sd and int(brain.streak_losses[idx_s]) <= 2:
                         fam = str(sp["family"])
                         cl = STRICT_CLUSTER.get(fam, fam)
                         if cl not in seen_cl:
                             seen_cl.add(cl)
-                            tmp_cl.append((0.55 * float(ledger_w[idx_s]), idx_s, cl))
+                            lag_p = 0.55 * float(ledger_w[idx_s])
+                            tmp_cl.append((lag_p, idx_s, cl))
+                            side_all_members[sd].append((lag_p, idx_s, cl, False))
             if has_solo_eligible or len(tmp_cl) >= 2:
                 side_clusters[sd] = tmp_cl
 
+        if i == n - 1:
+            last_bar_contributions = [
+                {
+                    "family": str(specs_dual[idx_s]["family"]),
+                    "name_tr": str(specs_dual[idx_s].get("name_tr") or specs_dual[idx_s]["family"]),
+                    "side": "BUY" if sd_k == 1 else "SELL",
+                    "cluster": cl_k,
+                    "role": str(specs_dual[idx_s].get("role", "starter")),
+                    "effective_power": round(float(pwr_k), 4),
+                    "discounted_in_cluster": bool(is_sec_k),
+                    "adaptive_weight": round(float(ledger_w[idx_s]), 3),
+                    "bandit_multiplier": round(brain.specialist_bandit_multiplier(idx_s, ctx_i), 3),
+                    "uncertainty": brain.specialist_uncertainty(idx_s, ctx_i),
+                }
+                for sd_k in (1, -1)
+                for pwr_k, idx_s, cl_k, is_sec_k in side_all_members[sd_k]
+            ]
+
         if not side_clusters[1] and not side_clusters[-1]:
+            if i == n - 1 and (cand_by_side[1] or cand_by_side[-1]):
+                last_veto_code = "RESERVE_SOLO_NOT_PROMOTED"
+                last_veto_tr = "Yalnız yedek uzman tetiklendi — AI olasılık veya ikinci uzman teyidi bekleniyor"
             continue
 
         buy_pwr = sum(x_p[0] for x_p in side_clusters[1])
         sell_pwr = sum(x_p[0] for x_p in side_clusters[-1])
 
-        if buy_pwr > 0 and sell_pwr > 0 and abs(buy_pwr - sell_pwr) < 0.32:
+        if buy_pwr > 0 and sell_pwr > 0 and abs(buy_pwr - sell_pwr) < 0.30:
             if i == n - 1:
+                last_veto_code = "TIE_CONFLICT"
                 last_veto_tr = "Uzman konseyinde yön gücü eşit — net kırılım teyidi bekleniyor"
             continue
 
         dir_int = 1 if buy_pwr >= sell_pwr else -1
         winning_team = side_clusters[dir_int]
         is_consensus = len(winning_team) >= 2
+        if is_fast_intraday:
+            cur_bar_clusters = {
+                STRICT_CLUSTER.get(str(specs_dual[idx_c]["family"]), str(specs_dual[idx_c]["family"]))
+                for _p_c, idx_c, _cl_c, _can_c in cand_by_side[dir_int]
+            }
+            cur_bar_archs = {archetypes[idx_c] for _p_c, idx_c, _cl_c, _can_c in cand_by_side[dir_int]}
+            all_mr_only = cur_bar_archs == {"MEAN_REV_SWEEP"}
+            shield_consensus = (len(cur_bar_clusters) >= 2) and ((not all_mr_only) or (dir_int == st_i))
+        else:
+            shield_consensus = is_consensus
+        p_edge = side_prob_pre[dir_int]
 
-        # NON-BLOCKING GEOMETRIC SPACING: never waits for OPEN trades to close!
-        if dir_int == last_emit_dir:
-            req_gap = 2 if is_consensus else same_dir_gap
-            if (i - last_emit_idx) < req_gap:
+        # Dynamic continuation spacing: accelerates during peak liquidity / sector expansion / high AI brain edge
+        high_edge_flow = (
+            (p_edge >= 0.64 and dir_int == st_i and (side_flow_pre[dir_int] or side_macro_pre[dir_int]))
+            or (is_fast_intraday and dir_int == st_i and side_macro_pre[dir_int] and side_flow_pre[dir_int])
+            or (gold_pack is not None and int(gold_pack["session_code"][i]) == 2 and dir_int == st_i)
+            or (sector_pack is not None and bool(sector_pack["freq_boost"][i]) and dir_int == st_i)
+        )
+        gap_step = 2 if nova_tf == "1m" else 1
+        min_gap_floor = (
+            3 if nova_tf == "1m"
+            else (1 if (is_fast_intraday and (shield_consensus or high_edge_flow)) else (2 if nova_tf in ("5m", "10m") else (2 if (nova_tf == "30m" and asset_group != "CRYPTO") else 1)))
+        )
+        req_gap = max(min_gap_floor, base_same_dir_gap - (gap_step if (is_consensus or high_edge_flow) else 0))
+
+        if is_fast_intraday and last_emit_dir != 0 and dir_int != last_emit_dir:
+            opp_gap = 3 if nova_tf == "1m" else 2
+            if (i - last_emit_idx) < opp_gap and not shield_consensus and dir_int != st_i:
+                if i == n - 1:
+                    last_veto_code = "OPPOSITE_WHIPSAW_COOLDOWN"
+                    last_veto_tr = "Ters yönde ani testere (whipsaw) koruması — dalga teyidi bekleniyor"
                 continue
-            # Require meaningful price progression or pullback distance (`>= 0.28 ATR`) so identical price bars don't stack
-            if abs(float(c[i]) - last_emit_price) < 0.28 * atr_i and not is_consensus:
+
+        if dir_int == last_emit_dir:
+            if (i - last_emit_idx) < req_gap:
+                if i == n - 1:
+                    last_veto_code = "CONTINUATION_COOLDOWN"
+                    last_veto_tr = f"Aynı yönde ardışık sinyal aralığı koruması ({i - last_emit_idx}/{req_gap} mum)"
+                continue
+            min_prog = (
+                0.26 if nova_tf == "1m"
+                else (0.16 if nova_tf == "5m" else (0.15 if nova_tf == "10m" else (0.10 if (nova_tf == "15m" and high_edge_flow) else (0.14 if nova_tf == "15m" else (0.16 if high_edge_flow else 0.22)))))
+            )
+            if abs(float(c[i]) - last_emit_price) < min_prog * atr_i and not shield_consensus:
+                if i == n - 1:
+                    last_veto_code = "INSUFFICIENT_ATR_PROGRESSION"
+                    last_veto_tr = "Son sinyalden bu yana fiyat ilerlemesi yetersiz — yatay tekrar engellendi"
                 continue
 
         if consensus_only and not is_consensus:
             if i == n - 1:
+                last_veto_code = "CONSENSUS_ONLY_GATE"
                 last_veto_tr = "Çift uzman onayı modu açık — ikinci ortogonal uzman teyidi bekleniyor"
             continue
 
@@ -915,22 +1326,41 @@ def evaluate_nova_series_sync(
         fam_key = str(lead_sp["family"])
         is_mean_rev = fam_key in MEAN_REV_FAMILIES
         lead_weight = float(ledger_w[lead_idx])
-        lead_w_status = ledger_st[lead_idx]
-        confirmed_fams = [str(specs_dual[idx_s].get("name_tr") or specs_dual[idx_s]["family"]) for _, idx_s, _ in winning_team]
+        # Keep every firing specialist on the winning side recorded (lead cluster heads first, then correlated co-voters)
+        ordered_win_indices: list[int] = [idx_s for _, idx_s, _ in winning_team]
+        for _p_m, idx_m, _cl_m, _sec_m in side_all_members[dir_int]:
+            if idx_m not in ordered_win_indices:
+                ordered_win_indices.append(idx_m)
+        confirmed_fams = [str(specs_dual[idx_s].get("name_tr") or specs_dual[idx_s]["family"]) for idx_s in ordered_win_indices]
+        confirmed_family_codes = list(dict.fromkeys(str(specs_dual[idx_s]["family"]).upper() for idx_s in ordered_win_indices))
 
-        # Wave Non-Opposition Guard: trend/breakout never fights active wave; mean-rev requires stretched climax
+        # Wave Non-Opposition Guard
         climax_req = 2.05 if counter_wave_heat >= 0.80 else 1.70
-        ext20_i = float((c[i] - e20[i]) / max(atr_i, 1e-9))
-        if dir_int != st_i:
-            climax_ok = is_mean_rev and (
+        if dir_int != st_i and fam_key not in ("SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK"):
+            gold_wick_ok = gold_pack is not None and (
+                (dir_int == 1 and float(gold_pack["wick_bull_score"][i]) >= 1.25)
+                or (dir_int == -1 and float(gold_pack["wick_bear_score"][i]) >= 1.25)
+            )
+            climax_ok = (is_mean_rev or gold_wick_ok) and (
                 abs(ext_i) >= climax_req
                 or abs(ext20_i) >= 1.35
+                or (gold_wick_ok and abs(ext20_i) >= 0.95)
                 or (dir_int == 1 and rsi_val <= 33.0)
                 or (dir_int == -1 and rsi_val >= 67.0)
             )
             if not climax_ok:
                 if i == n - 1:
-                    last_veto_tr = "Aktif Supertrend dalgasına ters kırılım engellendi — dalga uyumu veya aşırı uzama bekleniyor"
+                    last_veto_tr = "Aktif Supertrend dalgasına ters kırılım engellendi — dalga uyumu veya likidite iğnesi bekleniyor"
+                continue
+
+        # High-Volatility Expansion Risk Guard (ATR >= 1.38x 40-bar baseline requires consensus or wave+flow alignment)
+        local_atr_mean = float(np.mean(atr_s[max(0, i - 39) : i + 1]))
+        local_atr_exp = atr_i / max(local_atr_mean, 1e-9)
+        if local_atr_exp >= 1.38 and not shield_consensus:
+            if not (dir_int == st_i and side_flow_pre[dir_int] and side_macro_pre[dir_int]):
+                if i == n - 1:
+                    last_veto_code = "HIGH_VOL_EXPANSION_GUARD"
+                    last_veto_tr = f"Yüksek volatilite genişlemesi ({local_atr_exp:.2f}x ATR) — çift uzman veya tam akış uyumu bekleniyor"
                 continue
 
         # Anti-knife / vertical-blowoff candle guard
@@ -944,7 +1374,7 @@ def evaluate_nova_series_sync(
                 last_veto_tr = "Dikey sıkıştırma mumu içinde erken satış engellendi"
             continue
 
-        # PILLAR 3: Gold / Metals / Forex CME Maintenance Rollover & Friday Pre-Close Guard
+        # Asset-Specific Microstructure Context (Gold/FX vs Top 10 Crypto Sector)
         flow_aligned = False
         flow_tag_tr = ""
         if asset_group != "CRYPTO":
@@ -955,40 +1385,61 @@ def evaluate_nova_series_sync(
             atr_base = float(np.mean(atr_s[max(0, i - 39) : i + 1]))
             atr_ratio = atr_i / max(atr_base, 1e-9)
 
-            if session_news_shield_enabled and nova_tf in ("15m", "30m", "1h"):
+            if session_news_shield_enabled and nova_tf != "4h":
                 if is_friday_preclose_noncrypto(bar_ts, asset_group, nova_tf):
                     if i == n - 1:
                         last_veto_tr = "Cuma kapanış öncesi hafta sonu boşluk (gap) koruması aktif"
                     continue
-                # Block only the CME daily maintenance rollover spread spike (22:00-23:59 UTC) or dead micro-bars
-                if hr in (22, 23):
+                if (hr == 22) if is_fast_intraday else (hr in (22, 23)):
                     if i == n - 1:
-                        last_veto_tr = "Günlük seans devir / yüksek spread penceresi (22:00–00:00 UTC koruması)"
+                        last_veto_tr = "CME günlük seans devir / yüksek spread penceresi (22:00–23:00 UTC koruması)"
                     continue
-                if hr in (0, 1) and atr_ratio < 0.62 and not is_consensus:
+                if hr in (0, 1) and atr_ratio < 0.60 and not is_consensus:
                     if i == n - 1:
-                        last_veto_tr = "Erken Asya düşük volatilite yatayı — hacim artışı bekleniyor"
+                        last_veto_tr = "Erken Asya sığ mum yatayı — volatilite artışı bekleniyor"
                     continue
 
-            if kz == 1:
-                flow_aligned = True
-                flow_tag_tr = "Londra Killzone Likiditesi"
-            elif kz == 2:
-                flow_aligned = True
-                flow_tag_tr = "New York Killzone Likiditesi"
-            elif 6 <= hr < 21:
-                flow_aligned = True
-                flow_tag_tr = "Aktif Küresel Seans"
+            if gold_pack is not None:
+                if dir_int == 1 and not bool(gold_pack["shock_stabilized_bull"][i]):
+                    if i == n - 1:
+                        last_veto_tr = "Altın makro şok mumunda kapanış dengelenmesi bekleniyor"
+                    continue
+                if dir_int == -1 and not bool(gold_pack["shock_stabilized_bear"][i]):
+                    if i == n - 1:
+                        last_veto_tr = "Altın makro şok mumunda kapanış dengelenmesi bekleniyor"
+                    continue
+
+                g_sess = int(gold_pack["session_code"][i])
+                if g_sess == 2:
+                    flow_aligned = True
+                    flow_tag_tr = "Londra/NY Kesişimi Zirve Likidite"
+                elif g_sess in (1, 3):
+                    flow_aligned = True
+                    flow_tag_tr = gold_session_label_tr(g_sess)
+                if (dir_int == 1 and float(gold_pack["wick_bull_score"][i]) >= 1.0) or (
+                    dir_int == -1 and float(gold_pack["wick_bear_score"][i]) >= 1.0
+                ):
+                    flow_aligned = True
+                    flow_tag_tr = "Altın Stop-Avı İğne Reddi Onayı"
+            else:
+                if kz == 1:
+                    flow_aligned = True
+                    flow_tag_tr = "Londra Killzone Likiditesi"
+                elif kz == 2:
+                    flow_aligned = True
+                    flow_tag_tr = "New York Killzone Likiditesi"
+                elif 6 <= hr < 21:
+                    flow_aligned = True
+                    flow_tag_tr = "Aktif Küresel Seans"
 
             if (dir_int == 1 and j_bull >= 0.8) or (dir_int == -1 and j_bear >= 0.8):
                 flow_aligned = True
                 flow_tag_tr = "Asya Likidite Süpürmesi (Judas Onayı)"
 
-        # PILLAR 2: Crypto Taker CVD Orderflow & Stored Derivatives Veto
         else:
             cvd_z = float(cvd_z_arr[i])
             cvd_div = float(cvd_div_arr[i])
-            if orderflow_filter_enabled and not is_consensus and nova_tf in ("15m", "30m", "1h"):
+            if orderflow_filter_enabled and not shield_consensus and nova_tf != "4h":
                 if not is_mean_rev:
                     if dir_int == 1 and (cvd_z < -1.15 or cvd_div <= -0.80):
                         if i == n - 1:
@@ -1026,37 +1477,43 @@ def evaluate_nova_series_sync(
                         last_veto_tr = str(d_veto["reason_tr"])
                     continue
 
-            if dir_int == 1 and (cvd_z >= 0.20 or cvd_div >= 0.30):
+            sec_reg = int(sector_pack["regime_code"][i]) if sector_pack is not None else 0
+            if dir_int == 1 and (cvd_z >= 0.18 or cvd_div >= 0.28 or sec_reg == 2):
                 flow_aligned = True
-                flow_tag_tr = f"Taker CVD Alıcı Onayı (z={cvd_z:+.1f})"
-            elif dir_int == -1 and (cvd_z <= -0.20 or cvd_div <= -0.30):
+                flow_tag_tr = (
+                    f"Sektör Boğa Genişlemesi + CVD (z={cvd_z:+.1f})"
+                    if sec_reg == 2
+                    else f"Taker CVD Alıcı Onayı (z={cvd_z:+.1f})"
+                )
+            elif dir_int == -1 and (cvd_z <= -0.18 or cvd_div <= -0.28 or sec_reg == -2):
                 flow_aligned = True
-                flow_tag_tr = f"Taker CVD Satıcı Onayı (z={cvd_z:+.1f})"
+                flow_tag_tr = (
+                    f"Sektör Ayı Genişlemesi + CVD (z={cvd_z:+.1f})"
+                    if sec_reg == -2
+                    else f"Taker CVD Satıcı Onayı (z={cvd_z:+.1f})"
+                )
 
-        # PILLAR 1: Causal Higher-Timeframe (HTF) Counter-Impulse Veto
-        h_bias = int(htf_bias_arr[i])
+        # Causal Internal/HTF Counter-Impulse Guard (on 1m/5m/10m uses ONLY own-timeframe internal ribbon — ZERO 10m gate!)
         htf_aligned = (dir_int == 1 and h_bias >= 1) or (dir_int == -1 and h_bias <= -1)
         wave_aligned = dir_int == st_i
-        if htf_filter_enabled and nova_tf in ("15m", "30m", "1h") and not is_consensus and not wave_aligned:
+        if htf_filter_enabled and nova_tf != "4h" and (not shield_consensus or is_fast_intraday) and not wave_aligned:
             if h_bias == 2 and dir_int == -1 and not (is_mean_rev and rsi_val >= 67.0):
                 if i == n - 1:
-                    last_veto_tr = f"Üst periyot ({parent_tf_tr}) güçlü boğa trendinde — dalga onaysız SAT elendi"
+                    last_veto_tr = f"İç/Üst trend ({parent_tf_tr}) güçlü boğa ivmesinde — dalga onaysız SAT elendi"
                 continue
             if h_bias == -2 and dir_int == 1 and not (is_mean_rev and rsi_val <= 33.0):
                 if i == n - 1:
-                    last_veto_tr = f"Üst periyot ({parent_tf_tr}) güçlü ayı trendinde — dalga onaysız AL elendi"
+                    last_veto_tr = f"İç/Üst trend ({parent_tf_tr}) güçlü ayı ivmesinde — dalga onaysız AL elendi"
                 continue
 
-        # PILLAR 5: Cold-Specialist Ledger Demotion Guard
         if lead_weight <= 0.80 and not is_consensus and not (wave_aligned and (htf_aligned or flow_aligned)):
             if i == n - 1:
                 last_veto_tr = (
                     f"{lead_sp.get('name_tr') or fam_key} soğuma korumasında ({lead_weight:.2f}x) — "
-                    f"ikinci uzman veya dalga + üst periyot uyumu bekleniyor"
+                    f"ikinci uzman veya dalga + akış uyumu bekleniyor"
                 )
             continue
 
-        # Live Macro News & Shockwave Shield on Just-Closed Live Signal (`i == n - 1`)
         if i == n - 1 and live_news_check and session_news_shield_enabled:
             nr_check = evaluate_live_nova_news_shield(
                 symbol,
@@ -1069,10 +1526,42 @@ def evaluate_nova_series_sync(
                 last_veto_tr = f"Makro Haber Kalkanı: {reasons_joined}"
                 continue
 
-        # PILLAR 4: Confluence Quality Tier (`A+` vs `A`) & AI-Adaptive Exit Plan
-        extreme_mr_ok = is_mean_rev and ((dir_int == 1 and rsi_val <= 34.0) or (dir_int == -1 and rsi_val >= 66.0))
+        entry_feat = brain.build_feature_vector(
+            wave_aligned=wave_aligned,
+            clv_signed=(2.0 * clv_i - 1.0) * dir_int,
+            pullback_quality=pb_qual,
+            flow_aligned=flow_aligned,
+            macro_aligned=htf_aligned,
+            adx_val=adx_val,
+        )
+        p_edge, p_unc = brain.predict_edge_with_uncertainty(entry_feat)
+        if not shield_consensus and nova_tf != "4h":
+            clim_solo_ok = is_mean_rev and flow_aligned and (
+                ((dir_int == 1 and rsi_val <= (26.5 if is_fast_intraday else 31.0)) or (dir_int == -1 and rsi_val >= (73.5 if is_fast_intraday else 69.0)))
+            )
+            micro_1m_ok = (
+                (nova_tf == "1m")
+                and wave_aligned
+                and flow_aligned
+                and (h_bias * dir_int >= -1)
+                and ((not is_mean_rev) or p_edge >= 0.65)
+            )
+            if not (htf_aligned or clim_solo_ok or micro_1m_ok):
+                if i == n - 1:
+                    last_veto_tr = f"AI Makro Yapı Kalkanı ({tf_tr}): Tekil sinyal ana trende ters — çift uzman onayı bekleniyor"
+                continue
+            if sector_pack is not None:
+                s_br_i = float(sector_pack["sector_breadth"][i])
+                br_floor = 0.08 if nova_tf in ("5m", "10m") else -0.12
+                if (dir_int == 1 and s_br_i < br_floor) or (dir_int == -1 and s_br_i > -br_floor):
+                    if i == n - 1:
+                        last_veto_tr = f"Top 10 Kripto Sektör Genişliği Ters ({s_br_i:+.2f}) — sektör senkronu bekleniyor"
+                    continue
+
+        extreme_mr_ok = is_mean_rev and ((dir_int == 1 and rsi_val <= 33.5) or (dir_int == -1 and rsi_val >= 66.5))
         is_aplus = bool(
             is_consensus
+            or (p_edge >= 0.72 and wave_aligned and flow_aligned)
             or (wave_aligned and htf_aligned and flow_aligned and lead_weight >= 0.96)
             or (extreme_mr_ok and flow_aligned and (h_bias * dir_int >= 0))
         )
@@ -1080,7 +1569,7 @@ def evaluate_nova_series_sync(
 
         if aplus_only and quality_grade != "A+":
             if i == n - 1:
-                last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya Dalga + HTF + Akış tam uyumu bekleniyor"
+                last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya yüksek AI olasılık uyumu bekleniyor"
             continue
 
         chosen_exit = select_nova_exit_plan(
@@ -1088,7 +1577,9 @@ def evaluate_nova_series_sync(
             quality_grade=quality_grade,
             dynamic_enabled=dynamic_exit_enabled,
             ai_fast_harvest=ai_fast_harvest,
+            brain_runner_boost=float(b_state["runner_boost"]) if dynamic_exit_enabled else 0.0,
             fallback_plan=exit_plan,
+            timeframe=nova_tf,
         )
 
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
@@ -1104,25 +1595,36 @@ def evaluate_nova_series_sync(
             decimals=decimals,
             exit_plan=chosen_exit,
             warmup_bars=NOVA_WARMUP_BARS,
+            slippage_bps=slippage_bps,
+            entry_delay_bars=entry_delay_bars,
         )
         if sim is None:
             if i == n - 1:
-                last_veto_tr = "Komisyon/spread maliyeti TP1 hedefinin izin verilen sınırını aştığı için kurulum elendi"
+                last_veto_code = "FEE_TO_TARGET_GUARD"
+                last_veto_tr = "Ölü volatilite / spread maliyeti filtresi — aktif dalga genliği bekleniyor"
             continue
 
-        # Update non-blocking geometric anchor (NEVER sets busy_until_idx = exit_bar_idx!)
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
 
-        # Register strictly causal resolution callback at `ex_i` (`> i`) for online AI Cortex learning
         sig_pathology = ""
         sig_pathology_tr = ""
         if sim["resolved"] and sim["exit_bar_idx"] is not None:
             ex_i = int(sim["exit_bar_idx"])
             if ex_i < n:
                 council_resolutions_at[ex_i].append(
-                    (float(sim["net_r"]), float(sim["mfe_before_sl_r"]), int(sim["bars_held"]), adx_val, wave_aligned, fam_key)
+                    (
+                        float(sim["net_r"]),
+                        float(sim["mae_r"]),
+                        float(sim["mfe_r"]),
+                        float(sim["mfe_before_sl_r"]),
+                        int(sim["bars_held"]),
+                        adx_val,
+                        wave_aligned,
+                        fam_key,
+                        entry_feat,
+                    )
                 )
             if sim["outcome"] == "SL_HIT":
                 reb_ok = False
@@ -1143,7 +1645,7 @@ def evaluate_nova_series_sync(
                     wave_aligned=wave_aligned,
                     family=fam_key,
                     rebounded_after_sl=reb_ok,
-                    streak_losses=int(streak_l[lead_idx]) + 1,
+                    streak_losses=int(brain.streak_losses[lead_idx]) + 1,
                 )
                 sig_pathology_tr = PATHOLOGY_LABELS_TR.get(sig_pathology, sig_pathology)
 
@@ -1152,13 +1654,12 @@ def evaluate_nova_series_sync(
 
         raw_score = (
             (92.0 if is_consensus else (88.0 if is_aplus else 82.0))
-            + (2.0 if wave_aligned else 0.0)
-            + (1.8 if htf_aligned else 0.0)
-            + (1.8 if flow_aligned else 0.0)
-            + min(3.5, max(0.0, (adx_val - 18.0) * 0.18))
-            + (lead_weight - 1.0) * 6.0
+            + (p_edge - 0.55) * 14.0
+            + (1.8 if wave_aligned else 0.0)
+            + (1.5 if flow_aligned else 0.0)
+            + (lead_weight - 1.0) * 5.0
         )
-        score = round(min(99.0, max(74.0, raw_score)), 1)
+        score = round(min(99.0, max(75.0, raw_score)), 1)
 
         dir_tr = "AL" if dir_int == 1 else "SAT"
         conf_badge = (
@@ -1167,15 +1668,13 @@ def evaluate_nova_series_sync(
             else f"Uzman: {confirmed_fams[0]}"
         )
         wave_note = "Supertrend Boğa Dalgası" if st_i == 1 else "Supertrend Ayı Dalgası"
-        extra_tags = [wave_note]
-        if htf_aligned:
+        extra_tags = [wave_note, f"AI Olasılık %{round(p_edge * 100)}"]
+        if not is_micro_tf and htf_aligned:
             extra_tags.append(f"{parent_tf_tr} Trend Uyumlu")
         if flow_tag_tr:
             extra_tags.append(flow_tag_tr)
         if ai_fast_harvest:
             extra_tags.append("AI Hızlı Kâr Kilidi")
-        if ai_sl_buffer > 1.03:
-            extra_tags.append(f"AI İğne Tamponu ({ai_sl_buffer:.2f}x)")
 
         nr = float(sim["net_r"])
         oc = str(sim["outcome"])
@@ -1186,9 +1685,52 @@ def evaluate_nova_series_sync(
         else:
             oc_tr = "⏳ Canlı Açık Kurulum"
 
+        spec_label_tr = str(lead_sp.get("name_tr") or fam_key)
+        sig_contributions = [
+            {
+                "family": str(specs_dual[idx_m]["family"]),
+                "name_tr": str(specs_dual[idx_m].get("name_tr") or specs_dual[idx_m]["family"]),
+                "cluster": cl_m,
+                "role": str(specs_dual[idx_m].get("role", "starter")),
+                "effective_power": round(float(p_m), 4),
+                "discounted_in_cluster": bool(sec_m),
+                "adaptive_weight": round(float(ledger_w[idx_m]), 3),
+                "bandit_multiplier": round(brain.specialist_bandit_multiplier(idx_m, ctx_i), 3),
+                "uncertainty": brain.specialist_uncertainty(idx_m, ctx_i),
+            }
+            for p_m, idx_m, cl_m, sec_m in side_all_members[dir_int]
+        ]
+        feat_list = [round(float(v), 6) for v in entry_feat.tolist()]
+        sig_trace = {
+            "engine_id": NOVA_ENGINE_ID,
+            "engine_version": NOVA_ENGINE_VERSION,
+            "decision": "SIGNAL",
+            "symbol": symbol,
+            "asset_group": asset_group,
+            "timeframe": nova_tf,
+            "bar_ts": bar_ts,
+            "bar_close_ts": bar_ts + tf_sec,
+            "evaluated_now_ts": round(float(now_ts), 3) if now_ts is not None else None,
+            "closed_bars_used": n,
+            "synthetic_bars_dropped": synthetic_dropped,
+            "orthogonal_cluster_count": len(winning_team),
+            "total_firing_specialists": len(ordered_win_indices),
+            "buy_cluster_power": round(buy_pwr, 4),
+            "sell_cluster_power": round(sell_pwr, 4),
+            "context_id": int(ctx_i),
+            "p_edge": round(p_edge, 4),
+            "p_uncertainty": p_unc,
+            "paper_trades_ingested": int(brain.paper_trades_ingested),
+            "closed_series_trades": int(brain.closed_trades),
+            "sl_buffer_mult": round(ai_sl_buffer, 3),
+            "fast_harvest": bool(ai_fast_harvest),
+            "contributions": sig_contributions,
+        }
         signals.append(
             {
-                "id": f"nova4-{symbol}-{nova_tf}-{bar_ts}",
+                "id": f"nova5-{symbol}-{nova_tf}-{bar_ts}",
+                "engine_id": NOVA_ENGINE_ID,
+                "engine_version": NOVA_ENGINE_VERSION,
                 "symbol": symbol,
                 "timeframe": nova_tf,
                 "timeframe_label_tr": tf_tr,
@@ -1201,21 +1743,31 @@ def evaluate_nova_series_sync(
                 "tp2_price": sim["tp2_price"],
                 "tp1_r": chosen_exit.tp1_r,
                 "tp2_r": chosen_exit.tp2_r,
+                "tp1_part": chosen_exit.tp1_part,
+                "lock_r_after_tp1": chosen_exit.lock_r_after_tp1,
+                "trail_atr_mult": chosen_exit.trail_atr_mult,
+                "structural_atr_px": sim["structural_atr_px"],
                 "cost_r": sim["cost_r"],
                 "score": score,
                 "quality_grade": quality_grade,
                 "exit_profile": chosen_exit.profile_code,
                 "exit_profile_label_tr": chosen_exit.profile_label_tr,
                 "specialist": fam_key,
-                "specialist_label_tr": str(lead_sp.get("name_tr") or fam_key),
+                "specialist_label_tr": spec_label_tr,
                 "confirmed_specialists": confirmed_fams,
+                "confirmed_family_codes": confirmed_family_codes,
                 "is_consensus": is_consensus,
                 "htf_aligned": htf_aligned,
                 "flow_aligned": flow_aligned,
                 "adaptive_weight": round(lead_weight, 3),
+                "context_id": int(ctx_i),
+                "decision_features": feat_list,
+                "p_edge": round(p_edge, 4),
+                "p_uncertainty": p_unc,
+                "decision_trace": sig_trace,
                 "tp1_hit": bool(sim["tp1_hit"]),
                 "mfe_r": float(sim["mfe_r"]),
-                "mae_r": float(sim["mae_r"]),
+                "mae_r": abs(float(sim["mae_r"])),
                 "pathology": sig_pathology,
                 "pathology_tr": sig_pathology_tr,
                 "outcome": oc,
@@ -1231,7 +1783,12 @@ def evaluate_nova_series_sync(
             }
         )
 
-    # Summarize end-of-series specialist weights, benched cold engines, & promoted active leaders
+    last_i = n - 1
+    adx_last = float(adx[last_i]) if math.isfinite(adx[last_i]) else 0.0
+    rsi_last = float(rsi14[last_i]) if math.isfinite(rsi14[last_i]) else 50.0
+    ae_last = float(sector_pack["sector_atr_exp"][last_i]) if sector_pack is not None else 1.0
+    ctx_last = brain.context_id(adx_last, ae_last, adx_last < 19.0)
+
     benched_names: list[str] = []
     healthy_ranked: list[tuple[float, dict[str, Any]]] = []
     seen_meta_fams: set[str] = set()
@@ -1241,12 +1798,11 @@ def evaluate_nova_series_sync(
         fam = str(sp["family"])
         sd_tr = "AL" if int(sp["side"]) == 1 else "SAT"
         nm_tr = f"{sp.get('name_tr') or fam} ({sd_tr})"
-        online_wr = float(ew_w[idx_s] / max(ew_w[idx_s] + ew_l[idx_s], 1e-6))
-        eff_w = round(max(0.65, min(1.35, float(ledger_w[idx_s]) * (0.75 + 0.45 * online_wr))), 3)
-        is_benched = int(streak_l[idx_s]) >= 2
-        if is_benched:
+        eff_w = round(max(0.62, min(1.42, float(ledger_w[idx_s]) * brain.specialist_bandit_multiplier(idx_s, ctx_last))), 3)
+        is_cooled = int(brain.streak_losses[idx_s]) >= 3
+        if is_cooled:
             benched_names.append(nm_tr)
-            st_label = "❄️ AI Yedekte (2 Kayıp)"
+            st_label = f"⚖️ Düşük Ağırlık ({eff_w:.2f}x)"
         else:
             st_label = "🔥 Formda" if eff_w >= 1.08 else ledger_st[idx_s]
             healthy_ranked.append((eff_w, {**sp, "adaptive_weight": eff_w, "adaptive_status_tr": st_label}))
@@ -1269,14 +1825,20 @@ def evaluate_nova_series_sync(
         for item in healthy_ranked[:3]
     ]
 
-    final_fast_harvest = dynamic_exit_enabled and (giveback_heat >= 0.80)
-    final_sl_buf = 1.16 if wick_sweep_heat >= 0.85 else (1.08 if wick_sweep_heat >= 0.45 else 1.00)
-    if chop_whipsaw_heat >= 0.80 and chop_whipsaw_heat >= counter_wave_heat:
+    final_b_state = brain.dynamic_geometry_and_discovery_state()
+    final_fast_harvest = dynamic_exit_enabled and (final_b_state["fast_harvest"] or giveback_heat >= 1.10)
+    final_sl_buf = max(float(final_b_state["sl_mult"]), 1.15 if wick_sweep_heat >= 0.85 else 1.0)
+    if sector_pack is not None:
+        sec_code_last = int(sector_pack["regime_code"][last_i])
+        arch_boost_tr = SECTOR_REGIME_LABELS_TR.get(sec_code_last, "Kripto Sektör Dengeli Akış")
+    elif gold_pack is not None:
+        arch_boost_tr = gold_session_label_tr(int(gold_pack["session_code"][last_i]))
+    elif chop_whipsaw_heat >= 0.80 and chop_whipsaw_heat >= counter_wave_heat:
         arch_boost_tr = "Likidite Süpürmesi & Çekirdek Dönüşü (1.32x)"
     elif counter_wave_heat >= 0.80:
         arch_boost_tr = "Dalga İçi Geri Çekilme & Devam (1.32x)"
     else:
-        arch_boost_tr = "Çift Yönlü Dengeli Konsey (6 AL + 6 SAT)"
+        arch_boost_tr = f"Bağımsız {tf_tr} Dinamik MAE/MFE AI Konseyi"
 
     ai_cortex = summarize_signals_pathology(
         symbol,
@@ -1289,12 +1851,9 @@ def evaluate_nova_series_sync(
         active_archetype_boost_tr=arch_boost_tr,
     )
 
-    last_i = n - 1
     c_last = float(c[last_i])
     e50_last = float(e50[last_i])
     e200_last = float(e200[last_i])
-    adx_last = float(adx[last_i]) if math.isfinite(adx[last_i]) else 0.0
-    rsi_last = float(rsi14[last_i]) if math.isfinite(rsi14[last_i]) else 50.0
     st_last = int(st_dir[last_i])
 
     if st_last == 1 and c_last >= e50_last:
@@ -1307,39 +1866,32 @@ def evaluate_nova_series_sync(
         trend_tr = "Dengelenme / Ayı Eğilimli"
 
     hb_last = int(htf_bias_arr[last_i])
+    ctx_prefix = f"{tf_tr} İç Yapı" if is_micro_tf else parent_tf_tr
     if hb_last == 2:
-        htf_trend_tr = f"{parent_tf_tr} Güçlü Boğa İvmesi"
+        htf_trend_tr = f"{ctx_prefix} Güçlü Boğa İvmesi"
     elif hb_last == 1:
-        htf_trend_tr = f"{parent_tf_tr} Boğa Eğilimli"
+        htf_trend_tr = f"{ctx_prefix} Boğa Eğilimli"
     elif hb_last == -2:
-        htf_trend_tr = f"{parent_tf_tr} Güçlü Ayı İvmesi"
+        htf_trend_tr = f"{ctx_prefix} Güçlü Ayı İvmesi"
     elif hb_last == -1:
-        htf_trend_tr = f"{parent_tf_tr} Ayı Eğilimli"
+        htf_trend_tr = f"{ctx_prefix} Ayı Eğilimli"
     else:
-        htf_trend_tr = f"{parent_tf_tr} Nötr / Geçiş"
+        htf_trend_tr = f"{ctx_prefix} Nötr / Geçiş"
 
     if asset_group == "CRYPTO":
         cz_last = float(cvd_z_arr[last_i])
-        if cz_last >= 0.55:
-            flow_summary_tr = f"Taker Alıcı Baskın (CVD z={cz_last:+.2f})"
-        elif cz_last <= -0.55:
-            flow_summary_tr = f"Taker Satıcı Baskın (CVD z={cz_last:+.2f})"
-        else:
-            flow_summary_tr = f"Taker Akışı Dengeli (CVD z={cz_last:+.2f})"
+        sec_lbl = SECTOR_REGIME_LABELS_TR.get(int(sector_pack["regime_code"][last_i]), "Sektör Dengeli") if sector_pack else "CVD"
+        flow_summary_tr = f"{sec_lbl} · Taker CVD z={cz_last:+.2f}"
+    elif gold_pack is not None:
+        flow_summary_tr = gold_session_label_tr(int(gold_pack["session_code"][last_i]))
     else:
         kz_l = int(killzone_arr[last_i])
-        hr_l = (int(t_arr[last_i]) // 3600) % 24
-        if kz_l == 1:
-            flow_summary_tr = "Londra Killzone Kurumsal Hacim"
-        elif kz_l == 2:
-            flow_summary_tr = "New York Killzone Kurumsal Hacim"
-        elif hr_l in (22, 23):
-            flow_summary_tr = "Günlük Seans Devir / Spread Koruması"
-        else:
-            flow_summary_tr = "Aktif Küresel Seans Akışı"
+        flow_summary_tr = (
+            "Londra Killzone Kurumsal Hacim"
+            if kz_l == 1
+            else ("New York Killzone Kurumsal Hacim" if kz_l == 2 else "Aktif Küresel Seans Akışı")
+        )
 
-    active_al_cnt = sum(1 for idx_s, sp in enumerate(specs_dual) if int(sp["side"]) == 1 and streak_l[idx_s] < 2)
-    active_sat_cnt = sum(1 for idx_s, sp in enumerate(specs_dual) if int(sp["side"]) == -1 and streak_l[idx_s] < 2)
     long_total = sum(1 for sp in specs_dual if int(sp["side"]) == 1)
     short_total = sum(1 for sp in specs_dual if int(sp["side"]) == -1)
     spec_names_tr = ", ".join(s["name_tr"] for s in enriched_specialists_meta[:6])
@@ -1351,22 +1903,63 @@ def evaluate_nova_series_sync(
         status_code = "ACTIVE_SIGNAL"
         badge_tr = f"🟢 Yeni {ls['quality_grade']} {tf_tr} ({d_tr})"
         summary_tr = ls["reason_tr"]
+        last_decision_trace = ls.get("decision_trace")
     elif last_veto_tr:
         status_code = "FILTERED"
         badge_tr = f"🛡️ AI Filtre ({tf_tr})"
         summary_tr = last_veto_tr
+        last_decision_trace = {
+            "engine_id": NOVA_ENGINE_ID,
+            "engine_version": NOVA_ENGINE_VERSION,
+            "decision": "ABSTAIN",
+            "veto_code": last_veto_code if last_veto_code != "NO_SPECIALIST_TRIGGER" else "RISK_OR_CONTEXT_VETO",
+            "veto_reason_tr": last_veto_tr,
+            "symbol": symbol,
+            "asset_group": asset_group,
+            "timeframe": nova_tf,
+            "bar_ts": last_bar_ts,
+            "bar_close_ts": last_bar_ts + tf_sec,
+            "evaluated_now_ts": round(float(now_ts), 3) if now_ts is not None else None,
+            "closed_bars_used": n,
+            "synthetic_bars_dropped": synthetic_dropped,
+            "context_id": int(ctx_last),
+            "paper_trades_ingested": int(brain.paper_trades_ingested),
+            "closed_series_trades": int(brain.closed_trades),
+            "contributions": last_bar_contributions,
+        }
     else:
         status_code = "SCANNING"
-        badge_tr = f"⚡ Kesintisiz Çift Yön (AL {active_al_cnt}/{long_total} · SAT {active_sat_cnt}/{short_total})"
+        badge_tr = f"⚡ Bağımsız {tf_tr} AI (AL {long_total} · SAT {short_total})"
         summary_tr = (
-            f"{symbol} {tf_tr} açık işlem kilidi olmadan her kapanan mumu tarıyor · "
-            f"AI Modu: {arch_boost_tr} · Üst Trend: {htf_trend_tr}"
+            f"{symbol} {tf_tr} bağımsız mikro-yapı beyni tarıyor · "
+            f"Rejim: {arch_boost_tr} · MAE/MFE Beklenti: {final_b_state['ewma_net_r']:+.2f}R"
         )
+        last_decision_trace = {
+            "engine_id": NOVA_ENGINE_ID,
+            "engine_version": NOVA_ENGINE_VERSION,
+            "decision": "ABSTAIN",
+            "veto_code": "NO_SPECIALIST_TRIGGER",
+            "veto_reason_tr": summary_tr,
+            "symbol": symbol,
+            "asset_group": asset_group,
+            "timeframe": nova_tf,
+            "bar_ts": last_bar_ts,
+            "bar_close_ts": last_bar_ts + tf_sec,
+            "evaluated_now_ts": round(float(now_ts), 3) if now_ts is not None else None,
+            "closed_bars_used": n,
+            "synthetic_bars_dropped": synthetic_dropped,
+            "context_id": int(ctx_last),
+            "paper_trades_ingested": int(brain.paper_trades_ingested),
+            "closed_series_trades": int(brain.closed_trades),
+            "contributions": last_bar_contributions,
+        }
 
     return {
+        "engine_id": NOVA_ENGINE_ID,
+        "engine_version": NOVA_ENGINE_VERSION,
         "asset_group": asset_group,
         "timeframe": nova_tf,
-        "council_title_tr": slot.get("council_title_tr", f"{symbol} · {tf_tr} Çift Yönlü AI Konseyi"),
+        "council_title_tr": slot.get("council_title_tr", f"{symbol} · {tf_tr} Bağımsız AI Konseyi"),
         "specialists_meta": enriched_specialists_meta,
         "slot_evidence": slot.get("evidence") or {},
         "exit_describe_tr": describe_v2_exit_matrix_tr(),
@@ -1385,5 +1978,6 @@ def evaluate_nova_series_sync(
             "rsi14": round(rsi_last, 1),
             "specialists_tr": spec_names_tr,
             "summary_tr": summary_tr,
+            "last_decision_trace": last_decision_trace,
         },
     }

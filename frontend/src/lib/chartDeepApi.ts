@@ -466,11 +466,48 @@ async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+const _marketHistoryLru = new Map<string, { ts: number; data: DeepMarketHistoryResponse }>();
+const _marketHistoryInflight = new Map<string, Promise<DeepMarketHistoryResponse>>();
+const MAX_MARKET_HISTORY_LRU = 32;
+
+export function peekCachedMarketHistory(
+  symbol: string | undefined,
+  timeframe: string,
+  range: ChartHistoryRangeKey,
+): DeepMarketHistoryResponse | null {
+  if (!symbol || range === "1G") return null;
+  return _marketHistoryLru.get(`${symbol}|${timeframe}|${range}`)?.data ?? null;
+}
+
 export const chartDeepApi = {
-  getMarketHistory: (symbol: string, timeframe: string, range: ChartHistoryRangeKey) =>
-    reqJson<DeepMarketHistoryResponse>(
-      `/api/market/history?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
-    ),
+  getMarketHistory: (symbol: string, timeframe: string, range: ChartHistoryRangeKey): Promise<DeepMarketHistoryResponse> => {
+    const key = `${symbol}|${timeframe}|${range}`;
+    const hit = _marketHistoryLru.get(key);
+    if (hit && Date.now() - hit.ts <= 25_000) {
+      return Promise.resolve(hit.data);
+    }
+    let p = _marketHistoryInflight.get(key);
+    if (!p) {
+      p = reqJson<DeepMarketHistoryResponse>(
+        `/api/market/history?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`
+      )
+        .then((res) => {
+          if (_marketHistoryLru.has(key)) {
+            _marketHistoryLru.delete(key);
+          } else if (_marketHistoryLru.size >= MAX_MARKET_HISTORY_LRU) {
+            const oldest = _marketHistoryLru.keys().next().value;
+            if (oldest !== undefined) _marketHistoryLru.delete(oldest);
+          }
+          _marketHistoryLru.set(key, { ts: Date.now(), data: res });
+          return res;
+        })
+        .finally(() => {
+          _marketHistoryInflight.delete(key);
+        });
+      _marketHistoryInflight.set(key, p);
+    }
+    return p;
+  },
 
   getSignalsHistory: (
     symbol: string,

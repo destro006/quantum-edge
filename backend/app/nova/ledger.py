@@ -13,6 +13,10 @@ from app.nova.config_state import nova_db_path
 
 MAX_NOVA_LEDGER_ROWS = 5000
 
+# In-memory sync fingerprint cache: avoids redundant SQLite INSERT/UPDATE/DELETE locks on fast timeframe clicks
+_LAST_LEDGER_SYNC_SIG: dict[tuple[str, str, str], tuple[int, int, int, int]] = {}
+_SCHEMA_VERIFIED_PATHS: set[str] = set()
+
 DDL_LEDGER = """
 CREATE TABLE IF NOT EXISTS nova_signal_ledger (
     id TEXT PRIMARY KEY,
@@ -71,14 +75,18 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _ensure_schema_and_version_isolation(conn: sqlite3.Connection) -> None:
+def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) -> None:
+    if db_key in _SCHEMA_VERIFIED_PATHS:
+        return
     existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()}
     for col_name, col_def in _MIGRATION_COLUMNS:
         if col_name not in existing:
             conn.execute(f"ALTER TABLE nova_signal_ledger ADD COLUMN {col_name} {col_def}")
-    # Purge stale rows from older engine versions so V1/V2/V3 rows never mix on the chart
     conn.execute("DELETE FROM nova_signal_ledger WHERE engine_version != ?", (NOVA_ENGINE_VERSION,))
+    # Purge pre-calibration historical backtest rows (`is_live_forward = 0`) once on startup so recalibrated councils reflect immediately
+    conn.execute("DELETE FROM nova_signal_ledger WHERE is_live_forward = 0")
     conn.commit()
+    _SCHEMA_VERIFIED_PATHS.add(db_key)
 
 
 def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -91,8 +99,9 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
-        conn.executescript(DDL_LEDGER)
-        _ensure_schema_and_version_isolation(conn)
+        if str(target) not in _SCHEMA_VERIFIED_PATHS:
+            conn.executescript(DDL_LEDGER)
+            _ensure_schema_and_version_isolation(conn, str(target))
         return conn
     except Exception as exc:
         if is_sqlite_disk_full_error(exc):
@@ -100,9 +109,133 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
             conn = sqlite3.connect(str(tmp_p), timeout=12.0)
             conn.row_factory = sqlite3.Row
             conn.executescript(DDL_LEDGER)
-            _ensure_schema_and_version_isolation(conn)
+            _ensure_schema_and_version_isolation(conn, str(tmp_p))
             return conn
         raise
+
+
+def _resolve_orphaned_open_rows_against_bars(
+    conn: sqlite3.Connection,
+    symbol: str,
+    timeframe: str,
+    closed_bars: Sequence[dict[str, Any]],
+    computed_bar_ts_set: set[int],
+) -> None:
+    """
+    Resolves historical `outcome='OPEN'` rows that are no longer in `computed_signals` (e.g. after online weight
+    shifts by 1 bar) causally against subsequent closed bars (pessimistic SL-first), preventing stuck `⏳` badges.
+    """
+    if len(closed_bars) < 3:
+        return
+    from app.market.instruments import get_instrument
+    from app.nova.simulator import TIMEFRAME_MAX_HOLD, cost_rate_for_asset
+
+    open_rows = conn.execute(
+        "SELECT id, bar_ts, direction, entry_price, sl_price, tp1_price, tp2_price, tp1_r, tp2_r FROM nova_signal_ledger WHERE symbol=? AND timeframe=? AND outcome='OPEN'",
+        (symbol, timeframe),
+    ).fetchall()
+    if not open_rows:
+        return
+
+    spec = get_instrument(symbol)
+    cost_rate = cost_rate_for_asset(spec.symbol, spec.asset_class)
+    max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 44)
+    last_closed_ts = int(closed_bars[-1]["time"])
+    bars_after_map = sorted((int(b["time"]), b) for b in closed_bars if not b.get("synthetic"))
+    ts_list = [t for t, _ in bars_after_map]
+    import bisect
+
+    orphan_updates: list[tuple[Any, ...]] = []
+    for r in open_rows:
+        b_ts = int(r["bar_ts"])
+        if b_ts in computed_bar_ts_set or b_ts >= last_closed_ts:
+            continue
+        pos = bisect.bisect_right(ts_list, b_ts)
+        if pos >= len(bars_after_map):
+            continue
+        d = 1 if str(r["direction"]) == "BUY" else -1
+        entry_px = float(r["entry_price"])
+        sl_px = float(r["sl_price"])
+        risk = abs(entry_px - sl_px)
+        if risk <= 1e-12:
+            continue
+        tp1_r = float(r["tp1_r"] or 0.92)
+        tp2_r = float(r["tp2_r"] or 2.48)
+        cost_r = (cost_rate * entry_px) / risk
+        sl_cur = sl_px
+        part_done = False
+        banked = 0.0
+        rem = 1.0
+        exit_r: Optional[float] = None
+        exit_reason = "OPEN"
+        res_ts: Optional[int] = None
+        max_mfe = 0.0
+        max_mae = 0.0
+        k_end = min(len(bars_after_map) - 1, pos + max_hold)
+
+        for k in range(pos, k_end + 1):
+            tk, bk = bars_after_map[k]
+            ok, hk, lk = float(bk["open"]), float(bk["high"]), float(bk["low"])
+            adv = lk if d == 1 else hk
+            max_mae = max(max_mae, max(0.0, (entry_px - adv) * d / risk))
+            if (d == 1 and lk <= sl_cur) or (d == -1 and hk >= sl_cur):
+                fill = (min(ok, sl_cur) if d == 1 else max(ok, sl_cur)) if k > pos else sl_cur
+                exit_r = (fill - entry_px) * d / risk
+                exit_reason = "TRAIL_LOCK_HIT" if part_done else "SL_HIT"
+                res_ts = tk
+                break
+            fav = hk if d == 1 else lk
+            mfe = max(0.0, (fav - entry_px) * d / risk)
+            max_mfe = max(max_mfe, mfe)
+            if mfe >= tp2_r:
+                if not part_done:
+                    banked = 0.64 * tp1_r
+                    rem = 0.36
+                    part_done = True
+                exit_r = tp2_r
+                exit_reason = "TP2_HIT"
+                res_ts = tk
+                break
+            if not part_done and mfe >= tp1_r:
+                part_done = True
+                banked = 0.64 * tp1_r
+                rem = 0.36
+                lock_sl = entry_px + d * 0.18 * risk
+                sl_cur = max(sl_cur, lock_sl) if d == 1 else min(sl_cur, lock_sl)
+
+        if exit_r is None and (pos + max_hold) <= (len(bars_after_map) - 1):
+            tk_e, bk_e = bars_after_map[k_end]
+            exit_r = (float(bk_e["close"]) - entry_px) * d / risk
+            exit_reason = "TIME_EXIT"
+            res_ts = tk_e
+
+        if exit_r is not None:
+            net_r = round((banked + rem * exit_r) - cost_r, 4)
+            outcome = "TP_HIT" if net_r > 0 else "SL_HIT"
+            oc_tr = f"✅ Kazandı ({net_r:+.2f}R net)" if outcome == "TP_HIT" else f"❌ Stop ({net_r:+.2f}R net)"
+            orphan_updates.append(
+                (
+                    1 if part_done else 0,
+                    round(max_mfe, 3),
+                    round(max_mae, 3),
+                    outcome,
+                    oc_tr,
+                    net_r,
+                    exit_reason,
+                    res_ts,
+                    str(r["id"]),
+                )
+            )
+
+    if orphan_updates:
+        conn.executemany(
+            """
+            UPDATE nova_signal_ledger
+            SET tp1_hit=?, mfe_r=?, mae_r=?, outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
+            WHERE id=? AND outcome='OPEN'
+            """,
+            orphan_updates,
+        )
 
 
 def sync_and_read_nova_ledger_sync(
@@ -114,52 +247,81 @@ def sync_and_read_nova_ledger_sync(
     window_start_ts: int = 0,
     aplus_only: bool = False,
     db_path: Optional[Path] = None,
+    closed_bars: Optional[Sequence[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     """
     Version-scoped append-only `INSERT OR IGNORE` persistence: once anchored at `(symbol, timeframe, bar_ts)`
-    under `NOVA_CORTEX_V4`, entry/SL/TP/direction never mutate; only `OPEN -> TP_HIT | SL_HIT` outcomes resolve forward.
+    under `NOVA_CORTEX_V5`, entry/SL/TP/direction never mutate; only `OPEN -> TP_HIT | SL_HIT` outcomes resolve forward.
     """
+    db_key = str(db_path or nova_db_path())
+    last_bar_ts = int(computed_signals[-1]["bar_ts"]) if computed_signals else 0
+    resolved_cnt = sum(1 for s in computed_signals if s.get("outcome") in ("TP_HIT", "SL_HIT"))
+    last_closed_bar_ts = int(closed_bars[-1]["time"]) if closed_bars else 0
+    cur_sig = (len(computed_signals), last_bar_ts, resolved_cnt, last_closed_bar_ts)
+    sig_key = (db_key, symbol, timeframe)
+    needs_write = _LAST_LEDGER_SYNC_SIG.get(sig_key) != cur_sig
+
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _connect_ledger_sync(db_path)
     try:
-        if computed_signals:
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO nova_signal_ledger (
-                    id, engine_version, symbol, timeframe, bar_ts, entry_ts, direction,
-                    entry_price, sl_price, tp1_price, tp2_price, tp1_r, tp2_r,
-                    score, quality_grade, exit_profile,
-                    specialist, specialist_label_tr, is_consensus,
-                    htf_aligned, flow_aligned, adaptive_weight, tp1_hit,
-                    mfe_r, mae_r, pathology, pathology_tr,
-                    outcome, outcome_label_tr, realized_r, exit_reason, resolved_ts,
-                    reason_tr, is_live_forward, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
+        if needs_write and (computed_signals or closed_bars):
+            if computed_signals:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO nova_signal_ledger (
+                        id, engine_version, symbol, timeframe, bar_ts, entry_ts, direction,
+                        entry_price, sl_price, tp1_price, tp2_price, tp1_r, tp2_r,
+                        score, quality_grade, exit_profile,
+                        specialist, specialist_label_tr, is_consensus,
+                        htf_aligned, flow_aligned, adaptive_weight, tp1_hit,
+                        mfe_r, mae_r, pathology, pathology_tr,
+                        outcome, outcome_label_tr, realized_r, exit_reason, resolved_ts,
+                        reason_tr, is_live_forward, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            str(s["id"]),
+                            NOVA_ENGINE_VERSION,
+                            str(s["symbol"]),
+                            str(s["timeframe"]),
+                            int(s["bar_ts"]),
+                            int(s["entry_ts"]),
+                            str(s["direction"]),
+                            float(s["entry_price"]),
+                            float(s["sl_price"]),
+                            float(s["tp1_price"]),
+                            float(s["tp2_price"]),
+                            float(s.get("tp1_r", 0.95)),
+                            float(s.get("tp2_r", 2.45)),
+                            float(s["score"]),
+                            str(s.get("quality_grade") or "A"),
+                            str(s.get("exit_profile") or "TREND"),
+                            str(s["specialist"]),
+                            str(s["specialist_label_tr"]),
+                            1 if s.get("is_consensus") else 0,
+                            1 if s.get("htf_aligned") else 0,
+                            1 if s.get("flow_aligned") else 0,
+                            float(s.get("adaptive_weight", 1.0)),
+                            1 if s.get("tp1_hit") else 0,
+                            float(s.get("mfe_r", 0.0)),
+                            float(s.get("mae_r", 0.0)),
+                            str(s.get("pathology") or ""),
+                            str(s.get("pathology_tr") or ""),
+                            str(s["outcome"]),
+                            str(s["outcome_label_tr"]),
+                            float(s["realized_r"]),
+                            str(s.get("exit_reason") or "OPEN"),
+                            int(s["resolved_ts"]) if s.get("resolved_ts") is not None else None,
+                            str(s["reason_tr"])[:950],
+                            1 if (registered_forward_ts > 0 and int(s["bar_ts"]) >= registered_forward_ts) else 0,
+                            now_iso,
+                        )
+                        for s in computed_signals
+                    ],
+                )
+                updates = [
                     (
-                        str(s["id"]),
-                        NOVA_ENGINE_VERSION,
-                        str(s["symbol"]),
-                        str(s["timeframe"]),
-                        int(s["bar_ts"]),
-                        int(s["entry_ts"]),
-                        str(s["direction"]),
-                        float(s["entry_price"]),
-                        float(s["sl_price"]),
-                        float(s["tp1_price"]),
-                        float(s["tp2_price"]),
-                        float(s.get("tp1_r", 0.95)),
-                        float(s.get("tp2_r", 2.45)),
-                        float(s["score"]),
-                        str(s.get("quality_grade") or "A"),
-                        str(s.get("exit_profile") or "TREND"),
-                        str(s["specialist"]),
-                        str(s["specialist_label_tr"]),
-                        1 if s.get("is_consensus") else 0,
-                        1 if s.get("htf_aligned") else 0,
-                        1 if s.get("flow_aligned") else 0,
-                        float(s.get("adaptive_weight", 1.0)),
                         1 if s.get("tp1_hit") else 0,
                         float(s.get("mfe_r", 0.0)),
                         float(s.get("mae_r", 0.0)),
@@ -168,56 +330,50 @@ def sync_and_read_nova_ledger_sync(
                         str(s["outcome"]),
                         str(s["outcome_label_tr"]),
                         float(s["realized_r"]),
-                        str(s.get("exit_reason") or "OPEN"),
+                        str(s.get("exit_reason") or s["outcome"]),
                         int(s["resolved_ts"]) if s.get("resolved_ts") is not None else None,
-                        str(s["reason_tr"])[:950],
-                        1 if (registered_forward_ts > 0 and int(s["bar_ts"]) >= registered_forward_ts) else 0,
-                        now_iso,
+                        str(s["symbol"]),
+                        str(s["timeframe"]),
+                        int(s["bar_ts"]),
                     )
                     for s in computed_signals
-                ],
-            )
-            updates = [
-                (
-                    1 if s.get("tp1_hit") else 0,
-                    float(s.get("mfe_r", 0.0)),
-                    float(s.get("mae_r", 0.0)),
-                    str(s.get("pathology") or ""),
-                    str(s.get("pathology_tr") or ""),
-                    str(s["outcome"]),
-                    str(s["outcome_label_tr"]),
-                    float(s["realized_r"]),
-                    str(s.get("exit_reason") or s["outcome"]),
-                    int(s["resolved_ts"]) if s.get("resolved_ts") is not None else None,
-                    str(s["symbol"]),
-                    str(s["timeframe"]),
-                    int(s["bar_ts"]),
+                    if s.get("outcome") in ("TP_HIT", "SL_HIT")
+                ]
+                if updates:
+                    conn.executemany(
+                        """
+                        UPDATE nova_signal_ledger
+                        SET tp1_hit=?, mfe_r=?, mae_r=?, pathology=?, pathology_tr=?,
+                            outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
+                        WHERE symbol=? AND timeframe=? AND bar_ts=? AND outcome='OPEN'
+                        """,
+                        updates,
+                    )
+
+            if closed_bars:
+                _resolve_orphaned_open_rows_against_bars(
+                    conn,
+                    symbol,
+                    timeframe,
+                    closed_bars,
+                    {int(s["bar_ts"]) for s in computed_signals},
                 )
-                for s in computed_signals
-                if s.get("outcome") in ("TP_HIT", "SL_HIT")
-            ]
-            if updates:
-                conn.executemany(
+
+            total_cnt_row = conn.execute("SELECT COUNT(*) FROM nova_signal_ledger").fetchone()
+            if total_cnt_row and int(total_cnt_row[0]) > MAX_NOVA_LEDGER_ROWS + 250:
+                conn.execute(
                     """
-                    UPDATE nova_signal_ledger
-                    SET tp1_hit=?, mfe_r=?, mae_r=?, pathology=?, pathology_tr=?,
-                        outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
-                    WHERE symbol=? AND timeframe=? AND bar_ts=? AND outcome='OPEN'
+                    DELETE FROM nova_signal_ledger
+                    WHERE id NOT IN (
+                        SELECT id FROM nova_signal_ledger
+                        ORDER BY bar_ts DESC
+                        LIMIT ?
+                    )
                     """,
-                    updates,
+                    (int(MAX_NOVA_LEDGER_ROWS),),
                 )
-            conn.execute(
-                """
-                DELETE FROM nova_signal_ledger
-                WHERE id NOT IN (
-                    SELECT id FROM nova_signal_ledger
-                    ORDER BY bar_ts DESC
-                    LIMIT ?
-                )
-                """,
-                (int(MAX_NOVA_LEDGER_ROWS),),
-            )
             conn.commit()
+            _LAST_LEDGER_SYNC_SIG[sig_key] = cur_sig
 
         rows = conn.execute(
             """
@@ -307,6 +463,7 @@ async def sync_and_read_nova_ledger(
     window_start_ts: int = 0,
     aplus_only: bool = False,
     db_path: Optional[Path] = None,
+    closed_bars: Optional[Sequence[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     return await asyncio.to_thread(
         sync_and_read_nova_ledger_sync,
@@ -317,4 +474,5 @@ async def sync_and_read_nova_ledger(
         window_start_ts=window_start_ts,
         aplus_only=aplus_only,
         db_path=db_path,
+        closed_bars=closed_bars,
     )

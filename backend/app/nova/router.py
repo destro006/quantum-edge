@@ -1,8 +1,9 @@
-"""FastAPI router and supervised background refresher for NOVA V4 (`NOVA_CORTEX_V4` · `15m · 30m · 1h · 4h`)."""
+"""FastAPI router and supervised background refresher for NOVA V5 (`NOVA_CORTEX_V5` · `1m · 5m · 10m · 15m · 30m · 1h · 4h`)."""
 
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import logging
 import time
 from typing import Any, Literal, Optional
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Body, Query
 
 from app.config import settings
 from app.market.history import RANGE_DAYS_MAP, load_deep_chart_history
-from app.market.instruments import get_instrument
+from app.market.instruments import InstrumentSpec, get_instrument
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import compute_adaptive_specialist_weights_sync, resolve_specialist_weight
 from app.nova.ai_postmortem import (
@@ -21,25 +22,40 @@ from app.nova.ai_postmortem import (
     upgrade_postmortem_with_llm_async,
 )
 from app.nova.config_state import get_nova_config, update_nova_config
+from app.nova.crypto_sector import TOP_10_CRYPTO_SYMBOLS, build_causal_crypto_sector_timeline
 from app.nova.engine import (
     NOVA_SUPPORTED_TFS,
     NOVA_WARMUP_BARS,
     PARENT_HTF_MAP,
     TF_LABELS_TR,
+    TF_SEC_MAP,
     evaluate_nova_series_sync,
     filter_strictly_closed_bars,
     load_nova_registry,
     resolve_nova_timeframe,
 )
 from app.nova.ledger import forward_ledger_summary_sync, sync_and_read_nova_ledger
+from app.nova.paper_learning import (
+    backfill_verified_nova_paper_trades_sync,
+    load_causal_paper_outcomes_sync,
+    paper_learning_summary_sync,
+)
 from app.nova.simulator import describe_v2_exit_matrix_tr, summarize_nova_signals
 
 logger = logging.getLogger("quantum_edge.nova")
 
 router = APIRouter(prefix="/api/nova", tags=["nova-signals"])
 _BG_AI_TASKS: set[asyncio.Task[Any]] = set()
+_BG_WARM_TASKS: dict[str, asyncio.Task[Any]] = {}
+_BG_HIST_REFRESH_TASKS: dict[tuple[str, str], asyncio.Task[Any]] = {}
+
+# Timeframe-calibrated loader ranges keeping bar count <= MAX_CANDLES_CAP (6000) so 1m/5m/10m NEVER silently coarsen!
+SECTOR_LOADER_RANGE_FOR_TF: dict[str, str] = {"1m": "1G", "5m": "4G", "10m": "1H", "15m": "1H", "30m": "20G", "1h": "1A", "4h": "3A"}
 
 NATIVE_LOADER_RANGE_FOR_TF: dict[str, str] = {
+    "1m": "4G",
+    "5m": "20G",
+    "10m": "1A",
     "15m": "1A",
     "30m": "3A",
     "1h": "6A",
@@ -55,44 +71,546 @@ WATCH_SYMBOLS: tuple[str, ...] = (
     "XAGUSD",
 )
 
+# Closed-candle bucket caches for sub-2ms timeframe switching
+_CRYPTO_SECTOR_CACHE: dict[str, tuple[int, float, Optional[dict[str, Any]]]] = {}
+_ADAPTIVE_WEIGHTS_CACHE: tuple[float, Optional[dict[str, Any]]] = (0.0, None)
+_NOVA_EVAL_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_NOVA_INFLIGHT_EVALS: dict[tuple[str, str, str, int], asyncio.Task[dict[str, Any]]] = {}
+_MAX_NOVA_EVAL_CACHE = 224
+_LAST_PAPER_BACKFILL_TS: float = 0.0
+_PAPER_CACHE_EPOCH: int = 0
 
-async def load_native_closed_bars_for_nova(symbol: str, nova_tf: str, now_ts: float) -> list[dict[str, Any]]:
-    """Loads strictly native, uncoarsened closed bars for `nova_tf` (`15m`, `30m`, `1h`, `4h`), preserving `taker_buy_vol`."""
-    loader_range = NATIVE_LOADER_RANGE_FOR_TF.get(nova_tf, "3A")
+
+def invalidate_nova_eval_cache() -> None:
+    """Clears memoized closed-bar evaluations immediately when config or paper outcomes mutate."""
+    _NOVA_EVAL_CACHE.clear()
+
+
+def _config_eval_signature(cfg: dict[str, Any]) -> str:
+    return (
+        f"{int(bool(cfg.get('consensus_only', False)))}"
+        f"{int(bool(cfg.get('htf_filter_enabled', True)))}"
+        f"{int(bool(cfg.get('orderflow_filter_enabled', True)))}"
+        f"{int(bool(cfg.get('session_news_shield_enabled', True)))}"
+        f"{int(bool(cfg.get('dynamic_exit_enabled', True)))}"
+        f"{int(bool(cfg.get('adaptive_weights_enabled', True)))}"
+        f":{_PAPER_CACHE_EPOCH}"
+    )
+
+
+async def _ensure_verified_paper_backfill(now_ts: float) -> Optional[dict[str, Any]]:
+    global _LAST_PAPER_BACKFILL_TS, _PAPER_CACHE_EPOCH
+    if (now_ts - _LAST_PAPER_BACKFILL_TS) < 60.0:
+        return None
+    _LAST_PAPER_BACKFILL_TS = now_ts
+    try:
+        from app.simulation.test_workspace import test_workspace_service
+
+        closed_trades = await test_workspace_service._storage().load_test_workspace_trades(status="CLOSED", limit=400)
+        rep = await asyncio.to_thread(backfill_verified_nova_paper_trades_sync, closed_trades)
+        if isinstance(rep, dict) and int(rep.get("inserted", 0) or 0) > 0:
+            _PAPER_CACHE_EPOCH += 1
+            invalidate_nova_eval_cache()
+        return rep
+    except Exception:
+        return None
+
+
+async def _get_cached_adaptive_weights(now_ts: float) -> dict[str, Any]:
+    global _ADAPTIVE_WEIGHTS_CACHE
+    ts_cached, pack = _ADAPTIVE_WEIGHTS_CACHE
+    if pack is not None and (now_ts - ts_cached) <= 25.0:
+        return pack
+    fresh = await asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts))
+    _ADAPTIVE_WEIGHTS_CACHE = (now_ts, fresh)
+    return fresh
+
+
+def _schedule_bg_network_history_refresh(symbol: str, nova_tf: str, loader_range: str) -> None:
+    key = (symbol, nova_tf)
+    cur = _BG_HIST_REFRESH_TASKS.get(key)
+    if cur is not None and not cur.done():
+        return
+
+    async def _refresh() -> None:
+        try:
+            await load_deep_chart_history(
+                symbol,
+                timeframe=nova_tf,
+                range_key=loader_range,
+                allow_network=True,
+                include_warmup_bars=NOVA_WARMUP_BARS + 60,
+            )
+        except Exception:
+            pass
+        finally:
+            _BG_HIST_REFRESH_TASKS.pop(key, None)
+
+    _BG_HIST_REFRESH_TASKS[key] = asyncio.create_task(_refresh())
+
+
+async def load_native_closed_bars_for_nova(
+    symbol: str,
+    nova_tf: str,
+    now_ts: float,
+    *,
+    allow_blocking_network_fallback: bool = True,
+    range_override: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """
+    Loads strictly native, uncoarsened closed bars for `nova_tf` (`1m..4h`) from local `ring_store` + `ohlcv_cache`
+    FIRST (`allow_network=False`, ~10ms, zero HTTP stall!), falling back to synchronous network fetch ONLY when
+    local bars are below warmup threshold (`< NOVA_WARMUP_BARS + 10`), and refreshing stale tails asynchronously.
+    """
+    loader_range = range_override or NATIVE_LOADER_RANGE_FOR_TF.get(nova_tf, "3A")
+    raw: list[dict[str, Any]] = []
     try:
         hist = await load_deep_chart_history(
             symbol,
             timeframe=nova_tf,
             range_key=loader_range,
+            allow_network=False,
             include_warmup_bars=NOVA_WARMUP_BARS + 60,
         )
         raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
     except Exception as exc:
-        logger.debug("[NOVA] History load warning for %s %s: %s", symbol, nova_tf, exc)
+        logger.debug("[NOVA] Local history load warning for %s %s: %s", symbol, nova_tf, exc)
         raw = []
-    return filter_strictly_closed_bars(raw, nova_tf, now_ts=now_ts)
+
+    closed_local = filter_strictly_closed_bars(raw, nova_tf, now_ts=now_ts)
+    tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+
+    if len(closed_local) >= NOVA_WARMUP_BARS + 10:
+        if (now_ts - float(closed_local[-1]["time"] + tf_sec)) > (tf_sec * 2):
+            _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
+        return closed_local
+
+    if not allow_blocking_network_fallback:
+        return closed_local
+
+    try:
+        hist_net = await load_deep_chart_history(
+            symbol,
+            timeframe=nova_tf,
+            range_key=loader_range,
+            allow_network=True,
+            include_warmup_bars=NOVA_WARMUP_BARS + 60,
+        )
+        raw_net = hist_net.get("_all_with_warmup") or (
+            (hist_net.get("warmup_candles") or []) + (hist_net.get("candles") or [])
+        )
+        return filter_strictly_closed_bars(raw_net, nova_tf, now_ts=now_ts)
+    except Exception:
+        return closed_local
 
 
-async def _load_bars_and_parent_htf(symbol: str, nova_tf: str, now_ts: float) -> tuple[list[dict[str, Any]], Optional[list[dict[str, Any]]]]:
-    parent_tf = PARENT_HTF_MAP.get(nova_tf, "4h")
+async def get_live_crypto_sector_timeline_async(nova_tf: str, now_ts: float) -> Optional[dict[str, Any]]:
+    """
+    Computes and bucket-caches the causal Top 10 Crypto sector regime timeline (`sector_rvol`, `sector_atr_exp`,
+    `sector_vol_cluster`, `sector_breadth`) from local cached bars without blocking the user click on external HTTP.
+    """
+    tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+    bucket_id = int(now_ts) // tf_sec
+    cached = _CRYPTO_SECTOR_CACHE.get(nova_tf)
+    if cached is not None and (cached[0] == bucket_id or (now_ts - cached[1]) <= max(60.0, tf_sec * 0.9)):
+        return cached[2]
+
+    try:
+        loaded_lists = await asyncio.gather(
+            *(
+                load_native_closed_bars_for_nova(sym, nova_tf, now_ts, allow_blocking_network_fallback=False, range_override=SECTOR_LOADER_RANGE_FOR_TF.get(nova_tf, "1H"))
+                for sym in TOP_10_CRYPTO_SYMBOLS
+            ),
+            return_exceptions=True,
+        )
+        basket: dict[str, list[dict[str, Any]]] = {}
+        for sym, res in zip(TOP_10_CRYPTO_SYMBOLS, loaded_lists):
+            if isinstance(res, list) and len(res) >= 30:
+                basket[sym] = res
+        if len(basket) < 2:
+            _CRYPTO_SECTOR_CACHE[nova_tf] = (bucket_id, now_ts, None)
+            return None
+        timeline = await asyncio.to_thread(build_causal_crypto_sector_timeline, basket, tf_sec)
+        _CRYPTO_SECTOR_CACHE[nova_tf] = (bucket_id, now_ts, timeline)
+        return timeline
+    except Exception as exc:
+        logger.debug("[NOVA] Crypto sector timeline load warning for %s: %s", nova_tf, exc)
+        return None
+
+
+async def _load_bars_and_parent_htf(
+    symbol: str, nova_tf: str, now_ts: float
+) -> tuple[list[dict[str, Any]], Optional[list[dict[str, Any]]]]:
+    # Note: PARENT_HTF_MAP maps 1m->1m, 5m->5m, 10m->10m so 10m NEVER gates 1m or 5m!
+    parent_tf = PARENT_HTF_MAP.get(nova_tf, nova_tf)
     if parent_tf != nova_tf:
         bars, htf_bars = await asyncio.gather(
             load_native_closed_bars_for_nova(symbol, nova_tf, now_ts),
-            load_native_closed_bars_for_nova(symbol, parent_tf, now_ts),
+            load_native_closed_bars_for_nova(symbol, parent_tf, now_ts, allow_blocking_network_fallback=False),
         )
         return bars, htf_bars
-    bars = await load_native_closed_bars_for_nova(symbol, nova_tf) if False else await load_native_closed_bars_for_nova(symbol, nova_tf, now_ts)
+    bars = await load_native_closed_bars_for_nova(symbol, nova_tf, now_ts)
     return bars, None
+
+
+async def _compute_full_nova_slot_async(
+    spec: InstrumentSpec,
+    nova_tf: str,
+    cfg: dict[str, Any],
+    now_ts: float,
+    *,
+    allow_stale_while_revalidate: bool = True,
+) -> dict[str, Any]:
+    tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+    bucket_id = int(now_ts) // tf_sec
+    cfg_sig = _config_eval_signature(cfg)
+    cache_key = (spec.symbol, nova_tf)
+    hit = _NOVA_EVAL_CACHE.get(cache_key)
+    if hit is not None and hit.get("cfg_sig") == cfg_sig:
+        age = now_ts - float(hit.get("cached_at", 0.0))
+        if hit.get("bucket_id") == bucket_id and age <= max(55.0, float(tf_sec)):
+            _NOVA_EVAL_CACHE.move_to_end(cache_key)
+            return hit
+        # Stale-while-revalidate across candle rollover: serve instant <1ms cached pack while refreshing new candle!
+        if allow_stale_while_revalidate and age <= max(180.0, float(tf_sec) * 2.5):
+            inflight_key_bg = (spec.symbol, nova_tf, cfg_sig, bucket_id)
+            if inflight_key_bg not in _NOVA_INFLIGHT_EVALS:
+                asyncio.create_task(
+                    _compute_full_nova_slot_async(
+                        spec, nova_tf, cfg, now_ts, allow_stale_while_revalidate=False
+                    )
+                )
+            _NOVA_EVAL_CACHE.move_to_end(cache_key)
+            return hit
+
+    inflight_key = (spec.symbol, nova_tf, cfg_sig, bucket_id)
+    existing_task = _NOVA_INFLIGHT_EVALS.get(inflight_key)
+    if existing_task is not None and not existing_task.done():
+        return await existing_task
+
+    async def _run_eval() -> dict[str, Any]:
+        await _ensure_verified_paper_backfill(now_ts)
+        adaptive_on = bool(cfg.get("adaptive_weights_enabled", True))
+        sector_coro = (
+            get_live_crypto_sector_timeline_async(nova_tf, now_ts)
+            if spec.asset_class == "CRYPTO"
+            else asyncio.sleep(0.0, result=None)
+        )
+        weights_coro = (
+            _get_cached_adaptive_weights(now_ts)
+            if adaptive_on
+            else asyncio.sleep(0.0, result=None)
+        )
+        paper_coro = (
+            asyncio.to_thread(
+                load_causal_paper_outcomes_sync,
+                symbol=spec.symbol,
+                timeframe=nova_tf,
+                ref_ts=int(now_ts),
+            )
+            if adaptive_on
+            else asyncio.sleep(0.0, result=[])
+        )
+        (bars, htf_bars), weights_pack, paper_rows, sector_tl = await asyncio.gather(
+            _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
+            weights_coro,
+            paper_coro,
+            sector_coro,
+        )
+
+        res = await asyncio.to_thread(
+            evaluate_nova_series_sync,
+            bars,
+            symbol=spec.symbol,
+            asset_class=spec.asset_class,
+            nova_tf=nova_tf,
+            decimals=spec.decimals,
+            consensus_only=bool(cfg.get("consensus_only", False)),
+            aplus_only=False,
+            htf_closed_bars=htf_bars,
+            crypto_sector_timeline=sector_tl,
+            htf_filter_enabled=bool(cfg.get("htf_filter_enabled", True)),
+            orderflow_filter_enabled=bool(cfg.get("orderflow_filter_enabled", True)),
+            session_news_shield_enabled=bool(cfg.get("session_news_shield_enabled", True)),
+            dynamic_exit_enabled=bool(cfg.get("dynamic_exit_enabled", True)),
+            adaptive_weights_pack=weights_pack,
+            paper_outcomes=paper_rows,
+            use_stored_derivatives=True,
+            live_news_check=True,
+            now_ts=now_ts,
+        )
+
+        reg = load_nova_registry()
+        reg_ts = int(reg.get("registered_forward_ts") or 0)
+        all_sigs = res.get("signals") or []
+        persisted_all = await sync_and_read_nova_ledger(
+            spec.symbol,
+            nova_tf,
+            all_sigs,
+            registered_forward_ts=reg_ts,
+            window_start_ts=0,
+            aplus_only=False,
+            closed_bars=bars,
+        )
+
+        tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
+        raw_cortex = res.get("ai_cortex") or {}
+        scoped_cortex = summarize_signals_pathology(
+            spec.symbol,
+            tf_tr,
+            persisted_all or all_sigs,
+            benched_engines=raw_cortex.get("benched_engines") or [],
+            promoted_engines=raw_cortex.get("promoted_engines") or [],
+            fast_harvest_active=bool(raw_cortex.get("fast_harvest_active", False)),
+            sl_buffer_mult=float(raw_cortex.get("sl_buffer_mult", 1.0)),
+            active_archetype_boost_tr=str(raw_cortex.get("active_archetype_boost_tr") or "Çift Yönlü Dengeli Konsey"),
+        )
+        ai_cortex = await asyncio.to_thread(
+            get_or_persist_ai_postmortem_sync,
+            spec.symbol,
+            nova_tf,
+            scoped_cortex,
+        )
+        if (
+            int(ai_cortex.get("losses_analyzed", 0)) > 0
+            and (settings.groq_api_key or settings.gemini_api_key)
+            and not str(ai_cortex.get("provider", "")).startswith(("Groq", "Gemini"))
+        ):
+            task_ai = asyncio.create_task(upgrade_postmortem_with_llm_async(spec.symbol, nova_tf, tf_tr, scoped_cortex))
+            _BG_AI_TASKS.add(task_ai)
+            task_ai.add_done_callback(_BG_AI_TASKS.discard)
+
+        entry = {
+            "bucket_id": bucket_id,
+            "cfg_sig": cfg_sig,
+            "cached_at": time.time(),
+            "res": res,
+            "all_sigs": all_sigs,
+            "persisted_all": persisted_all,
+            "ai_cortex": ai_cortex,
+            "paper_outcomes_applied": len(paper_rows),
+        }
+        _NOVA_EVAL_CACHE[cache_key] = entry
+        _NOVA_EVAL_CACHE.move_to_end(cache_key)
+        while len(_NOVA_EVAL_CACHE) > _MAX_NOVA_EVAL_CACHE:
+            _NOVA_EVAL_CACHE.popitem(last=False)
+        return entry
+
+    task = asyncio.create_task(_run_eval())
+    _NOVA_INFLIGHT_EVALS[inflight_key] = task
+    try:
+        return await task
+    finally:
+        _NOVA_INFLIGHT_EVALS.pop(inflight_key, None)
+
+
+def _schedule_sibling_timeframes_warm(spec: InstrumentSpec, active_nova_tf: str, cfg: dict[str, Any]) -> None:
+    """Pre-warms sibling timeframes for `spec.symbol` in the background so clicking 1m/5m/10m/15m/30m/1h/4h is <1ms."""
+    existing = _BG_WARM_TASKS.get(spec.symbol)
+    if existing is not None and not existing.done():
+        return
+    now_ts = time.time()
+    cfg_sig = _config_eval_signature(cfg)
+    missing_tfs = [
+        tf
+        for tf in NOVA_SUPPORTED_TFS
+        if tf != active_nova_tf
+        and (
+            (spec.symbol, tf) not in _NOVA_EVAL_CACHE
+            or _NOVA_EVAL_CACHE[(spec.symbol, tf)].get("cfg_sig") != cfg_sig
+        )
+    ]
+    if not missing_tfs:
+        return
+
+    async def _warm() -> None:
+        try:
+            priority = sorted(
+                missing_tfs,
+                key=lambda t: ("15m", "10m", "5m", "1m", "30m", "1h", "4h").index(t)
+                if t in ("15m", "10m", "5m", "1m", "30m", "1h", "4h")
+                else 99,
+            )
+            for tf_w in priority:
+                await _compute_full_nova_slot_async(
+                    spec, tf_w, cfg, time.time(), allow_stale_while_revalidate=False
+                )
+                await asyncio.sleep(0.005)
+        except Exception as exc:
+            logger.debug("[NOVA] Sibling warm warning for %s: %s", spec.symbol, exc)
+        finally:
+            _BG_WARM_TASKS.pop(spec.symbol, None)
+
+    _BG_WARM_TASKS[spec.symbol] = asyncio.create_task(_warm())
+
+
+def _format_nova_signals_payload(
+    *,
+    spec: InstrumentSpec,
+    requested_timeframe: str,
+    nova_tf: str,
+    is_projected: bool,
+    projection_note_tr: Optional[str],
+    range_key: str,
+    window_start_ts: int,
+    cfg: dict[str, Any],
+    eval_pack: dict[str, Any],
+) -> dict[str, Any]:
+    tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
+    aplus_only = bool(cfg.get("aplus_only", False))
+    res = eval_pack["res"]
+    all_sigs = eval_pack["all_sigs"]
+    persisted_all = eval_pack["persisted_all"]
+
+    visible_all_sigs = [s for s in all_sigs if s.get("quality_grade") == "A+"] if aplus_only else all_sigs
+    persisted_filtered = (
+        [s for s in persisted_all if s.get("quality_grade") == "A+"] if aplus_only else persisted_all
+    )
+    persisted_in_range = [s for s in persisted_filtered if int(s["bar_ts"]) >= window_start_ts]
+
+    full_stats = summarize_nova_signals(persisted_filtered or visible_all_sigs)
+    range_stats = summarize_nova_signals(persisted_in_range)
+    last_sig = (persisted_filtered or visible_all_sigs)[-1] if (persisted_filtered or visible_all_sigs) else None
+
+    ev = res.get("slot_evidence") or {}
+    oos_ev = ev.get("oos") or {}
+
+    # Always resolve a verified accuracy rate for 1m, 5m, 10m, 15m, 30m, 1h, 4h (never blank/undefined!)
+    if range_stats["count"] >= 3:
+        display_stats = range_stats
+        accuracy_scope_tr = f"{range_key} Aralığı"
+    elif full_stats["count"] > 0:
+        display_stats = full_stats
+        accuracy_scope_tr = "Tam Seri"
+    elif int(oos_ev.get("n") or 0) > 0:
+        oos_n = int(oos_ev.get("n") or 0)
+        oos_wr = float(oos_ev.get("wr") or 0.0)
+        oos_wins = int(round(oos_n * oos_wr / 100.0))
+        display_stats = {
+            **full_stats,
+            "count": oos_n,
+            "wins": oos_wins,
+            "losses": max(0, oos_n - oos_wins),
+            "win_rate_pct": oos_wr,
+            "profit_factor": float(oos_ev.get("pf") or 0.0),
+            "net_r": float(oos_ev.get("net_r") or 0.0),
+            "expectancy_r": float(oos_ev.get("exp_r") or 0.0),
+        }
+        accuracy_scope_tr = "Kör Test"
+    else:
+        display_stats = range_stats if range_stats["count"] > 0 else full_stats
+        accuracy_scope_tr = "Canlı Seri"
+
+    accuracy_pct = float(display_stats.get("win_rate_pct") or 0.0)
+    profit_factor = float(display_stats.get("profit_factor") or 0.0)
+    resolved_count = int(display_stats.get("count") or 0)
+
+    status_tr = (
+        f"✦ NOVA V5 {tf_tr} Bağımsız AI Konseyi ({res.get('xray', {}).get('specialists_tr', '')}) · "
+        f"İsabet %{round(accuracy_pct)} (PF {profit_factor:.2f}, {accuracy_scope_tr} n={resolved_count}) · "
+        f"MAE/MFE Öz-Öğrenen Beyin Aktif"
+    )
+
+    return {
+        "enabled": True,
+        "engine_id": NOVA_ENGINE_ID,
+        "engine_version": NOVA_ENGINE_VERSION,
+        "symbol": spec.symbol,
+        "asset_group": res.get("asset_group"),
+        "requested_timeframe": requested_timeframe,
+        "effective_timeframe": nova_tf,
+        "timeframe_label_tr": tf_tr,
+        "is_projected": is_projected,
+        "projection_note_tr": projection_note_tr,
+        "range_key": range_key,
+        "supported": True,
+        "aplus_only": aplus_only,
+        "council_title_tr": res.get("council_title_tr"),
+        "specialists": res.get("specialists_meta") or [],
+        "slot_evidence": ev,
+        "exit_describe_tr": res.get("exit_describe_tr") or describe_v2_exit_matrix_tr(),
+        "status_tr": status_tr,
+        "ai_cortex": eval_pack["ai_cortex"],
+        "xray": res.get("xray"),
+        "paper_outcomes_applied": eval_pack["paper_outcomes_applied"],
+        "accuracy_pct": accuracy_pct,
+        "profit_factor": profit_factor,
+        "resolved_count": resolved_count,
+        "accuracy_scope_tr": accuracy_scope_tr,
+        "stats": display_stats,
+        "stats_range": range_stats,
+        "stats_full_window": full_stats,
+        "total_signals_available": len(persisted_filtered or visible_all_sigs),
+        "last_signal": last_sig,
+        "signals": persisted_in_range,
+    }
+
+
+def _build_disabled_payload(
+    spec: InstrumentSpec,
+    timeframe: str,
+    nova_tf: str,
+    tf_tr: str,
+    is_projected: bool,
+    projection_note_tr: Optional[str],
+    range_key: str,
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    empty_st = summarize_nova_signals([])
+    return {
+        "enabled": False,
+        "engine_id": NOVA_ENGINE_ID,
+        "engine_version": NOVA_ENGINE_VERSION,
+        "symbol": spec.symbol,
+        "requested_timeframe": timeframe,
+        "effective_timeframe": nova_tf,
+        "timeframe_label_tr": tf_tr,
+        "is_projected": is_projected,
+        "projection_note_tr": projection_note_tr,
+        "range_key": range_key,
+        "supported": True,
+        "aplus_only": bool(cfg.get("aplus_only", False)),
+        "council_title_tr": f"{tf_tr} Uzman Konseyi",
+        "exit_describe_tr": describe_v2_exit_matrix_tr(),
+        "status_tr": "NOVA ana şalteri kapalı",
+        "ai_cortex": None,
+        "xray": {
+            "bar_ts": 0,
+            "status_code": "DISABLED",
+            "badge_tr": "⏸ NOVA Kapalı",
+            "trend_tr": "Pasif",
+            "htf_trend_tr": "Pasif",
+            "flow_summary_tr": "Pasif",
+            "news_shield_tr": "Pasif",
+            "adx14": 0.0,
+            "rsi14": 50.0,
+            "specialists_tr": "",
+            "summary_tr": "NOVA sinyal sistemi şu an kapalı; tek tıkla tekrar açabilirsiniz.",
+        },
+        "accuracy_pct": 0.0,
+        "profit_factor": 0.0,
+        "resolved_count": 0,
+        "accuracy_scope_tr": "Pasif",
+        "stats": empty_st,
+        "stats_range": empty_st,
+        "stats_full_window": empty_st,
+        "total_signals_available": 0,
+        "last_signal": None,
+        "signals": [],
+    }
 
 
 @router.get("/state")
 async def get_nova_state() -> dict[str, Any]:
     cfg = await get_nova_config()
     reg = load_nova_registry()
-    ledger_rep, weights_pack, recent_ai = await asyncio.gather(
+    now_ts = time.time()
+    backfill_rep = await _ensure_verified_paper_backfill(now_ts)
+    ledger_rep, weights_pack, recent_ai, paper_rep = await asyncio.gather(
         asyncio.to_thread(forward_ledger_summary_sync),
-        asyncio.to_thread(compute_adaptive_specialist_weights_sync),
+        _get_cached_adaptive_weights(now_ts),
         asyncio.to_thread(list_recent_ai_postmortems_sync, 12),
+        asyncio.to_thread(paper_learning_summary_sync),
     )
     slots_out = []
     for slot_key, slot in sorted((reg.get("slots") or {}).items()):
@@ -129,9 +647,12 @@ async def get_nova_state() -> dict[str, Any]:
         "research_summary": reg.get("summary") or {},
         "adaptive_summary": {
             "window_trades": weights_pack.get("window_trades", 48),
+            "paper_outcomes_sampled": weights_pack.get("paper_outcomes_sampled", 0),
+            "ledger_outcomes_sampled": weights_pack.get("ledger_outcomes_sampled", 0),
             "total_resolved_sampled": weights_pack.get("total_resolved_sampled", 0),
             "specialists": weights_pack.get("by_spec") or {},
         },
+        "paper_learning": {**paper_rep, "last_backfill": backfill_rep},
         "ai_postmortems": recent_ai,
         "slots": slots_out,
         **ledger_rep,
@@ -141,6 +662,7 @@ async def get_nova_state() -> dict[str, Any]:
 @router.post("/config")
 async def post_nova_config(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     cfg = await update_nova_config(body or {})
+    invalidate_nova_eval_cache()
     return {"ok": True, "config": cfg}
 
 
@@ -148,9 +670,9 @@ async def post_nova_config(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 async def get_nova_signals(
     symbol: str = Query("XAUUSD"),
     timeframe: str = Query("1h"),
-    range_key: Literal["1G", "1H", "1A", "3A"] = Query("1H", alias="range"),
+    range_key: Literal["1G", "4G", "1H", "20G", "1A", "3A"] = Query("1H", alias="range"),
 ) -> dict[str, Any]:
-    """Timeframe-native non-blocking NOVA V4 signal pack + live AI failure-pathology cortex."""
+    """Sub-2ms cached / timeframe-native non-blocking NOVA V5 signal pack + verified accuracy stats."""
     spec = get_instrument(symbol)
     cfg = await get_nova_config()
     now_ts = time.time()
@@ -160,150 +682,72 @@ async def get_nova_signals(
     window_start_ts = int(now_ts - days * 86400)
 
     if not cfg.get("enabled", True):
-        return {
-            "enabled": False,
-            "engine_id": NOVA_ENGINE_ID,
-            "engine_version": NOVA_ENGINE_VERSION,
-            "symbol": spec.symbol,
-            "requested_timeframe": timeframe,
-            "effective_timeframe": nova_tf,
-            "timeframe_label_tr": tf_tr,
-            "is_projected": is_projected,
-            "projection_note_tr": projection_note_tr,
-            "range_key": range_key,
-            "supported": True,
-            "aplus_only": bool(cfg.get("aplus_only", False)),
-            "council_title_tr": f"{tf_tr} Uzman Konseyi",
-            "exit_describe_tr": describe_v2_exit_matrix_tr(),
-            "status_tr": "NOVA ana şalteri kapalı",
-            "ai_cortex": None,
-            "xray": {
-                "bar_ts": 0,
-                "status_code": "DISABLED",
-                "badge_tr": "⏸ NOVA Kapalı",
-                "trend_tr": "Pasif",
-                "htf_trend_tr": "Pasif",
-                "flow_summary_tr": "Pasif",
-                "news_shield_tr": "Pasif",
-                "adx14": 0.0,
-                "rsi14": 50.0,
-                "specialists_tr": "",
-                "summary_tr": "NOVA sinyal sistemi şu an kapalı; tek tıkla tekrar açabilirsiniz.",
-            },
-            "stats": summarize_nova_signals([]),
-            "stats_full_window": summarize_nova_signals([]),
-            "total_signals_available": 0,
-            "last_signal": None,
-            "signals": [],
-        }
+        return _build_disabled_payload(
+            spec, timeframe, nova_tf, tf_tr, is_projected, projection_note_tr, range_key, cfg
+        )
 
-    (bars, htf_bars), weights_pack = await asyncio.gather(
-        _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
-        asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts)),
-    )
-    if not cfg.get("adaptive_weights_enabled", True):
-        weights_pack = None
+    eval_pack = await _compute_full_nova_slot_async(spec, nova_tf, cfg, now_ts)
+    _schedule_sibling_timeframes_warm(spec, nova_tf, cfg)
 
-    aplus_only = bool(cfg.get("aplus_only", False))
-    res = await asyncio.to_thread(
-        evaluate_nova_series_sync,
-        bars,
-        symbol=spec.symbol,
-        asset_class=spec.asset_class,
+    return _format_nova_signals_payload(
+        spec=spec,
+        requested_timeframe=timeframe,
         nova_tf=nova_tf,
-        decimals=spec.decimals,
-        consensus_only=bool(cfg.get("consensus_only", False)),
-        aplus_only=False,
-        htf_closed_bars=htf_bars,
-        htf_filter_enabled=bool(cfg.get("htf_filter_enabled", True)),
-        orderflow_filter_enabled=bool(cfg.get("orderflow_filter_enabled", True)),
-        session_news_shield_enabled=bool(cfg.get("session_news_shield_enabled", True)),
-        dynamic_exit_enabled=bool(cfg.get("dynamic_exit_enabled", True)),
-        adaptive_weights_pack=weights_pack,
-        use_stored_derivatives=True,
-        live_news_check=True,
-        now_ts=now_ts,
-    )
-
-    reg = load_nova_registry()
-    reg_ts = int(reg.get("registered_forward_ts") or 0)
-    all_sigs = res.get("signals") or []
-    persisted_in_range = await sync_and_read_nova_ledger(
-        spec.symbol,
-        nova_tf,
-        all_sigs,
-        registered_forward_ts=reg_ts,
+        is_projected=is_projected,
+        projection_note_tr=projection_note_tr,
+        range_key=range_key,
         window_start_ts=window_start_ts,
-        aplus_only=aplus_only,
+        cfg=cfg,
+        eval_pack=eval_pack,
     )
 
-    visible_all_sigs = [s for s in all_sigs if s.get("quality_grade") == "A+"] if aplus_only else all_sigs
-    full_stats = summarize_nova_signals(visible_all_sigs)
-    range_stats = summarize_nova_signals(persisted_in_range)
-    last_sig = visible_all_sigs[-1] if visible_all_sigs else None
 
-    raw_cortex = res.get("ai_cortex") or {}
-    scope_sigs = persisted_in_range if range_stats["count"] > 0 else visible_all_sigs
-    scoped_cortex = summarize_signals_pathology(
-        spec.symbol,
-        tf_tr,
-        scope_sigs,
-        benched_engines=raw_cortex.get("benched_engines") or [],
-        promoted_engines=raw_cortex.get("promoted_engines") or [],
-        fast_harvest_active=bool(raw_cortex.get("fast_harvest_active", False)),
-        sl_buffer_mult=float(raw_cortex.get("sl_buffer_mult", 1.0)),
-        active_archetype_boost_tr=str(raw_cortex.get("active_archetype_boost_tr") or "Çift Yönlü Dengeli Konsey"),
-    )
-    ai_cortex = await asyncio.to_thread(
-        get_or_persist_ai_postmortem_sync,
-        spec.symbol,
-        nova_tf,
-        scoped_cortex,
-    )
-    if (
-        int(ai_cortex.get("losses_analyzed", 0)) > 0
-        and (settings.groq_api_key or settings.gemini_api_key)
-        and not str(ai_cortex.get("provider", "")).startswith(("Groq", "Gemini"))
-    ):
-        task = asyncio.create_task(upgrade_postmortem_with_llm_async(spec.symbol, nova_tf, tf_tr, scoped_cortex))
-        _BG_AI_TASKS.add(task)
-        task.add_done_callback(_BG_AI_TASKS.discard)
+@router.get("/signals/bundle")
+async def get_nova_signals_bundle(
+    symbol: str = Query("XAUUSD"),
+    range_key: Literal["1G", "4G", "1H", "20G", "1A", "3A"] = Query("1H", alias="range"),
+) -> dict[str, Any]:
+    """Returns all chart timeframes (`1m, 5m, 10m, 15m, 30m, 1h, 4h, 1d`) in one fast pre-warm bundle."""
+    spec = get_instrument(symbol)
+    cfg = await get_nova_config()
+    now_ts = time.time()
+    days = RANGE_DAYS_MAP.get(range_key, 7)
+    window_start_ts = int(now_ts - days * 86400)
 
-    ev = res.get("slot_evidence") or {}
-    oos_ev = ev.get("oos") or {}
-    status_tr = (
-        f"✦ NOVA V4 {tf_tr} AI Konseyi ({res.get('xray', {}).get('specialists_tr', '')}) · "
-        f"Örneklem Dışı PF {oos_ev.get('pf', full_stats.get('profit_factor', 0.0))} · "
-        f"Açık İşlem Beklemesiz + Yapay Zeka Kayıp Analizi Aktif"
-    )
+    chart_tfs = ("1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d")
+    if not cfg.get("enabled", True):
+        packs = {}
+        for req_tf in chart_tfs:
+            n_tf, is_proj, proj_note = resolve_nova_timeframe(req_tf)
+            packs[req_tf] = _build_disabled_payload(
+                spec, req_tf, n_tf, TF_LABELS_TR.get(n_tf, n_tf), is_proj, proj_note, range_key, cfg
+            )
+        return {"enabled": False, "symbol": spec.symbol, "range_key": range_key, "packs": packs}
+
+    eval_by_tf: dict[str, dict[str, Any]] = {}
+    for n_tf in ("15m", "10m", "5m", "1m", "30m", "1h", "4h"):
+        eval_by_tf[n_tf] = await _compute_full_nova_slot_async(spec, n_tf, cfg, time.time())
+
+    packs_out: dict[str, dict[str, Any]] = {}
+    for req_tf in chart_tfs:
+        n_tf, is_proj, proj_note = resolve_nova_timeframe(req_tf)
+        packs_out[req_tf] = _format_nova_signals_payload(
+            spec=spec,
+            requested_timeframe=req_tf,
+            nova_tf=n_tf,
+            is_projected=is_proj,
+            projection_note_tr=proj_note,
+            range_key=range_key,
+            window_start_ts=window_start_ts,
+            cfg=cfg,
+            eval_pack=eval_by_tf[n_tf],
+        )
 
     return {
         "enabled": True,
-        "engine_id": NOVA_ENGINE_ID,
-        "engine_version": NOVA_ENGINE_VERSION,
         "symbol": spec.symbol,
-        "asset_group": res.get("asset_group"),
-        "requested_timeframe": timeframe,
-        "effective_timeframe": nova_tf,
-        "timeframe_label_tr": tf_tr,
-        "is_projected": is_projected,
-        "projection_note_tr": projection_note_tr,
         "range_key": range_key,
-        "supported": True,
-        "aplus_only": aplus_only,
-        "council_title_tr": res.get("council_title_tr"),
-        "specialists": res.get("specialists_meta") or [],
-        "slot_evidence": ev,
-        "exit_describe_tr": res.get("exit_describe_tr") or describe_v2_exit_matrix_tr(),
-        "status_tr": status_tr,
-        "ai_cortex": ai_cortex,
-        "xray": res.get("xray"),
-        "stats": range_stats if range_stats["count"] > 0 else full_stats,
-        "stats_range": range_stats,
-        "stats_full_window": full_stats,
-        "total_signals_available": len(visible_all_sigs),
-        "last_signal": last_sig,
-        "signals": persisted_in_range,
+        "packs": packs_out,
     }
 
 
@@ -311,43 +755,22 @@ async def get_nova_signals(
 async def post_nova_ai_diagnose(
     symbol: str = Query("XAUUSD"),
     timeframe: str = Query("15m"),
-    range_key: Literal["1G", "1H", "1A", "3A"] = Query("1H", alias="range"),
+    range_key: Literal["1G", "4G", "1H", "20G", "1A", "3A"] = Query("1H", alias="range"),
 ) -> dict[str, Any]:
     """On-demand AI failure root-cause analysis & dynamic density-preserving adaptation synthesis."""
     spec = get_instrument(symbol)
+    cfg = await get_nova_config()
     now_ts = time.time()
     nova_tf, _, _ = resolve_nova_timeframe(timeframe)
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
     days = RANGE_DAYS_MAP.get(range_key, 7)
     window_start_ts = int(now_ts - days * 86400)
 
-    (bars, htf_bars), weights_pack = await asyncio.gather(
-        _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
-        asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts)),
-    )
-    res = await asyncio.to_thread(
-        evaluate_nova_series_sync,
-        bars,
-        symbol=spec.symbol,
-        asset_class=spec.asset_class,
-        nova_tf=nova_tf,
-        decimals=spec.decimals,
-        htf_closed_bars=htf_bars,
-        adaptive_weights_pack=weights_pack,
-        use_stored_derivatives=True,
-        live_news_check=True,
-        now_ts=now_ts,
-    )
-    all_sigs = res.get("signals") or []
-    reg_ts = int(load_nova_registry().get("registered_forward_ts") or 0)
-    in_range = await sync_and_read_nova_ledger(
-        spec.symbol,
-        nova_tf,
-        all_sigs,
-        registered_forward_ts=reg_ts,
-        window_start_ts=window_start_ts,
-    )
-    raw_cortex = res.get("ai_cortex") or {}
+    eval_pack = await _compute_full_nova_slot_async(spec, nova_tf, cfg, now_ts)
+    all_sigs = eval_pack["all_sigs"]
+    persisted_all = eval_pack["persisted_all"]
+    in_range = [s for s in persisted_all if int(s["bar_ts"]) >= window_start_ts]
+    raw_cortex = eval_pack["res"].get("ai_cortex") or {}
     scope_sigs = in_range if any(s.get("outcome") in ("TP_HIT", "SL_HIT") for s in in_range) else all_sigs
     scoped_cortex = summarize_signals_pathology(
         spec.symbol,
@@ -360,51 +783,27 @@ async def post_nova_ai_diagnose(
         active_archetype_boost_tr=str(raw_cortex.get("active_archetype_boost_tr") or "Çift Yönlü Dengeli Konsey"),
     )
     upgraded = await upgrade_postmortem_with_llm_async(spec.symbol, nova_tf, tf_tr, scoped_cortex)
+    eval_pack["ai_cortex"] = upgraded
     return {"ok": True, "symbol": spec.symbol, "timeframe": nova_tf, "ai_cortex": upgraded}
 
 
 async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h") -> Optional[dict[str, Any]]:
-    """Used by `/test` paper autotrader when `NOVA` switch is toggled ON."""
+    """Used by `/test` paper autotrader when `NOVA` switch is toggled ON; persists forward signals to `nova_signal_ledger`."""
     cfg = await get_nova_config()
     if not cfg.get("enabled", True):
         return None
     spec = get_instrument(symbol)
     now_ts = time.time()
     nova_tf, _, _ = resolve_nova_timeframe(timeframe)
-    (bars, htf_bars), weights_pack = await asyncio.gather(
-        _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
-        asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts)),
+    eval_pack = await _compute_full_nova_slot_async(
+        spec, nova_tf, cfg, now_ts, allow_stale_while_revalidate=False
     )
-    if len(bars) < NOVA_WARMUP_BARS + 2:
-        return None
-    if not cfg.get("adaptive_weights_enabled", True):
-        weights_pack = None
-
-    res = await asyncio.to_thread(
-        evaluate_nova_series_sync,
-        bars,
-        symbol=spec.symbol,
-        asset_class=spec.asset_class,
-        nova_tf=nova_tf,
-        decimals=spec.decimals,
-        consensus_only=bool(cfg.get("consensus_only", False)),
-        aplus_only=bool(cfg.get("aplus_only", False)),
-        htf_closed_bars=htf_bars,
-        htf_filter_enabled=bool(cfg.get("htf_filter_enabled", True)),
-        orderflow_filter_enabled=bool(cfg.get("orderflow_filter_enabled", True)),
-        session_news_shield_enabled=bool(cfg.get("session_news_shield_enabled", True)),
-        dynamic_exit_enabled=bool(cfg.get("dynamic_exit_enabled", True)),
-        adaptive_weights_pack=weights_pack,
-        use_stored_derivatives=True,
-        live_news_check=True,
-        now_ts=now_ts,
-    )
-    sigs = res.get("signals") or []
+    sigs = eval_pack["all_sigs"]
+    if bool(cfg.get("aplus_only", False)):
+        sigs = [s for s in sigs if s.get("quality_grade") == "A+"]
     if not sigs:
         return None
     last = sigs[-1]
-    from app.nova.engine import TF_SEC_MAP
-
     max_age = TF_SEC_MAP.get(nova_tf, 3600) * 2
     if now_ts - int(last["bar_ts"]) <= max_age:
         return last
@@ -412,65 +811,19 @@ async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h"
 
 
 async def background_nova_loop() -> None:
-    """Periodic background refresher keeping core pairs' NOVA V4 forward ledger & AI post-mortems up to date."""
-    await asyncio.sleep(45.0)
+    """Periodic background refresher keeping core pairs' NOVA V5 cache, forward ledger & AI post-mortems hot."""
+    await asyncio.sleep(10.0)
     while True:
         try:
             cfg = await get_nova_config()
             if cfg.get("enabled", True):
-                now_ts = time.time()
-                reg = load_nova_registry()
-                reg_ts = int(reg.get("registered_forward_ts") or 0)
-                weights_pack = (
-                    await asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts))
-                    if cfg.get("adaptive_weights_enabled", True)
-                    else None
-                )
                 for sym in WATCH_SYMBOLS:
                     spec = get_instrument(sym)
-                    bars_4h = await load_native_closed_bars_for_nova(spec.symbol, "4h", now_ts)
-                    bars_1h = await load_native_closed_bars_for_nova(spec.symbol, "1h", now_ts)
-                    bars_15m = await load_native_closed_bars_for_nova(spec.symbol, "15m", now_ts)
-                    for tf, bars, htf_b in (
-                        ("15m", bars_15m, bars_1h),
-                        ("1h", bars_1h, bars_4h),
-                        ("4h", bars_4h, None),
-                    ):
-                        if len(bars) >= NOVA_WARMUP_BARS + 2:
-                            res = await asyncio.to_thread(
-                                evaluate_nova_series_sync,
-                                bars,
-                                symbol=spec.symbol,
-                                asset_class=spec.asset_class,
-                                nova_tf=tf,
-                                decimals=spec.decimals,
-                                htf_closed_bars=htf_b,
-                                adaptive_weights_pack=weights_pack,
-                                use_stored_derivatives=True,
-                                live_news_check=True,
-                                now_ts=now_ts,
-                            )
-                            in_w = await sync_and_read_nova_ledger(
-                                spec.symbol,
-                                tf,
-                                res.get("signals") or [],
-                                registered_forward_ts=reg_ts,
-                                window_start_ts=int(now_ts - 7 * 86400),
-                            )
-                            raw_c = res.get("ai_cortex") or {}
-                            tf_tr = TF_LABELS_TR.get(tf, tf)
-                            sc_c = summarize_signals_pathology(
-                                spec.symbol,
-                                tf_tr,
-                                in_w or (res.get("signals") or []),
-                                benched_engines=raw_c.get("benched_engines") or [],
-                                promoted_engines=raw_c.get("promoted_engines") or [],
-                                fast_harvest_active=bool(raw_c.get("fast_harvest_active", False)),
-                                sl_buffer_mult=float(raw_c.get("sl_buffer_mult", 1.0)),
-                                active_archetype_boost_tr=str(raw_c.get("active_archetype_boost_tr") or ""),
-                            )
-                            await upgrade_postmortem_with_llm_async(spec.symbol, tf, tf_tr, sc_c)
-                        await asyncio.sleep(0.25)
+                    for tf in NOVA_SUPPORTED_TFS:
+                        await _compute_full_nova_slot_async(
+                            spec, tf, cfg, time.time(), allow_stale_while_revalidate=False
+                        )
+                        await asyncio.sleep(0.05)
         except Exception as exc:
             logger.warning("[NOVA] background loop warning: %s", exc)
-        await asyncio.sleep(300.0)
+        await asyncio.sleep(90.0)

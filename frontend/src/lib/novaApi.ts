@@ -1,4 +1,4 @@
-/** Typed API client for NOVA V4 (`NOVA_CORTEX_V4`) Non-Blocking & AI Failure-Diagnosing Signal System. */
+/** Typed API client for NOVA V5 (`NOVA_CORTEX_V5`) Causal Multi-Timeframe & Paper-Learning Signal System. */
 
 import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type { ChartHistoryRangeKey } from "@/lib/chartDeepApi";
@@ -37,8 +37,51 @@ export interface NovaScorecard {
   aplus_win_rate_pct?: number;
 }
 
+export interface NovaDecisionContribution {
+  family: string;
+  name_tr: string;
+  side?: string;
+  cluster: string;
+  role: string;
+  effective_power: number;
+  discounted_in_cluster: boolean;
+  adaptive_weight: number;
+  bandit_multiplier: number;
+  uncertainty: number;
+}
+
+export interface NovaDecisionTrace {
+  engine_id: string;
+  engine_version: string;
+  decision: "SIGNAL" | "ABSTAIN" | string;
+  veto_code?: string;
+  veto_reason_tr?: string;
+  symbol: string;
+  asset_group: string;
+  timeframe: string;
+  bar_ts: number;
+  bar_close_ts: number;
+  evaluated_now_ts?: number | null;
+  closed_bars_used: number;
+  synthetic_bars_dropped: number;
+  orthogonal_cluster_count?: number;
+  total_firing_specialists?: number;
+  buy_cluster_power?: number;
+  sell_cluster_power?: number;
+  context_id: number;
+  p_edge?: number;
+  p_uncertainty?: number;
+  paper_trades_ingested: number;
+  closed_series_trades: number;
+  sl_buffer_mult?: number;
+  fast_harvest?: boolean;
+  contributions: NovaDecisionContribution[];
+}
+
 export interface NovaSignalRecord {
   id: string;
+  engine_id?: string;
+  engine_version?: string;
   symbol: string;
   timeframe: string;
   timeframe_label_tr: string;
@@ -51,6 +94,10 @@ export interface NovaSignalRecord {
   tp2_price: number;
   tp1_r: number;
   tp2_r: number;
+  tp1_part?: number;
+  lock_r_after_tp1?: number;
+  trail_atr_mult?: number;
+  structural_atr_px?: number;
   cost_r?: number;
   score: number;
   quality_grade?: "A+" | "A" | string;
@@ -59,10 +106,16 @@ export interface NovaSignalRecord {
   specialist: string;
   specialist_label_tr: string;
   confirmed_specialists?: string[];
+  confirmed_family_codes?: string[];
   is_consensus: boolean;
   htf_aligned?: boolean;
   flow_aligned?: boolean;
   adaptive_weight?: number;
+  context_id?: number;
+  decision_features?: number[];
+  p_edge?: number;
+  p_uncertainty?: number;
+  decision_trace?: NovaDecisionTrace;
   tp1_hit: boolean;
   mfe_r?: number;
   mae_r?: number;
@@ -108,6 +161,7 @@ export interface NovaXray {
   rsi14: number;
   specialists_tr: string;
   summary_tr: string;
+  last_decision_trace?: NovaDecisionTrace;
 }
 
 export interface NovaSpecialistMeta {
@@ -118,6 +172,28 @@ export interface NovaSpecialistMeta {
   adaptive_status_tr?: string;
   oos?: { n?: number; buys?: number; sells?: number; wr: number; pf: number; net_r?: number; exp_r?: number };
   disc?: { n?: number; buys?: number; sells?: number; wr: number; pf: number; net_r?: number; exp_r?: number };
+}
+
+export interface NovaPaperLearningSummary {
+  engine_version: string;
+  total_paper_outcomes: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  net_r: number;
+  expectancy_r: number | null;
+  last_closed_ts: number | null;
+  recent_outcomes?: Array<{
+    trade_id: string;
+    symbol: string;
+    timeframe: string;
+    direction: string;
+    specialist: string;
+    realized_r: number;
+    realized_pnl_usd: number;
+    close_reason: string;
+    closed_ts: number;
+  }>;
 }
 
 export interface NovaSignalsResponse {
@@ -144,12 +220,24 @@ export interface NovaSignalsResponse {
   status_tr: string;
   ai_cortex?: NovaAiCortex | null;
   xray: NovaXray;
+  paper_outcomes_applied?: number;
+  accuracy_pct?: number;
+  profit_factor?: number;
+  resolved_count?: number;
+  accuracy_scope_tr?: string;
   stats: NovaScorecard;
   stats_range?: NovaScorecard;
   stats_full_window?: NovaScorecard;
   total_signals_available: number;
   last_signal: NovaSignalRecord | null;
   signals: NovaSignalRecord[];
+}
+
+export interface NovaSignalsBundleResponse {
+  enabled: boolean;
+  symbol: string;
+  range_key: ChartHistoryRangeKey;
+  packs: Record<string, NovaSignalsResponse>;
 }
 
 export interface NovaStateResponse {
@@ -178,11 +266,14 @@ export interface NovaStateResponse {
   };
   adaptive_summary?: {
     window_trades: number;
+    paper_outcomes_sampled?: number;
+    ledger_outcomes_sampled?: number;
     total_resolved_sampled: number;
     specialists: Record<
       string,
       {
         trades: number;
+        paper_trades?: number;
         win_rate_pct: number;
         expectancy_r: number;
         weight: number;
@@ -190,6 +281,7 @@ export interface NovaStateResponse {
       }
     >;
   };
+  paper_learning?: NovaPaperLearningSummary;
   ai_postmortems?: Array<{
     slot_key: string;
     symbol: string;
@@ -220,7 +312,7 @@ export interface NovaStateResponse {
 export const novaApi = {
   async getState(): Promise<NovaStateResponse> {
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/state`, { cache: "no-store" });
-    if (!res.ok) throw new Error(`NOVA state HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`NOVA durum HTTP ${res.status}`);
     return (await res.json()) as NovaStateResponse;
   },
 
@@ -230,7 +322,7 @@ export const novaApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new Error(`NOVA config HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`NOVA ayar HTTP ${res.status}`);
     const data = (await res.json()) as { ok: boolean; config: NovaRuntimeConfig };
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event(NOVA_CONFIG_UPDATED_EVENT));
@@ -251,15 +343,30 @@ export const novaApi = {
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/signals?${qs.toString()}`, {
       cache: "no-store",
     });
-    if (!res.ok) throw new Error(`NOVA signals HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`NOVA sinyal HTTP ${res.status}`);
     return (await res.json()) as NovaSignalsResponse;
+  },
+
+  async getSignalsBundle(
+    symbol: string,
+    rangeKey: ChartHistoryRangeKey = "1H",
+  ): Promise<NovaSignalsBundleResponse> {
+    const qs = new URLSearchParams({
+      symbol,
+      range: rangeKey,
+    });
+    const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/signals/bundle?${qs.toString()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`NOVA paket HTTP ${res.status}`);
+    return (await res.json()) as NovaSignalsBundleResponse;
   },
 
   async diagnoseFailures(
     symbol: string,
     timeframe: string,
     rangeKey: ChartHistoryRangeKey = "1H",
-  ): Promise<{ ok: boolean; ai_cortex: NovaAiCortex }> {
+  ): Promise<{ ok: boolean; symbol: string; timeframe: string; ai_cortex: NovaAiCortex }> {
     const qs = new URLSearchParams({
       symbol,
       timeframe,
@@ -268,11 +375,7 @@ export const novaApi = {
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/ai-diagnose?${qs.toString()}`, {
       method: "POST",
     });
-    if (!res.ok) throw new Error(`NOVA AI diagnose HTTP ${res.status}`);
-    const data = (await res.json()) as { ok: boolean; ai_cortex: NovaAiCortex };
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event(NOVA_CONFIG_UPDATED_EVENT));
-    }
-    return data;
+    if (!res.ok) throw new Error(`NOVA AI analiz HTTP ${res.status}`);
+    return (await res.json()) as { ok: boolean; symbol: string; timeframe: string; ai_cortex: NovaAiCortex };
   },
 };

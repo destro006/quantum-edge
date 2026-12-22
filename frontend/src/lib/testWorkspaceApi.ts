@@ -8,6 +8,14 @@ import type {
 } from "@/lib/personalApi";
 import type { SignalRecord } from "@/lib/types";
 
+export const TEST_WORKSPACE_DELTA_EVENT = "test-workspace-delta";
+
+export function dispatchTestWorkspaceDelta(detail?: unknown): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(TEST_WORKSPACE_DELTA_EVENT, { detail }));
+  }
+}
+
 export interface TestWorkspaceConfig {
   starting_balance_usd: number;
   order_budget_usd: number;
@@ -242,14 +250,17 @@ async function reqTestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const testWorkspaceApi = {
   getState: () => reqTestJson<TestWorkspaceStateResponse>("/api/test-workspace/state"),
-  updateConfig: (patch: Partial<TestWorkspaceConfig>) =>
-    reqTestJson<{ config: TestWorkspaceConfig; state: TestWorkspaceStateResponse }>(
+  updateConfig: async (patch: Partial<TestWorkspaceConfig>) => {
+    const out = await reqTestJson<{ config: TestWorkspaceConfig; state: TestWorkspaceStateResponse }>(
       "/api/test-workspace/config",
       {
         method: "PUT",
         body: JSON.stringify(patch),
       }
-    ),
+    );
+    dispatchTestWorkspaceDelta(out.state);
+    return out;
+  },
   getSignals: (symbol: string, timeframe: string) => {
     const q = new URLSearchParams({ symbol, timeframe });
     return reqTestJson<TestWorkspaceSignalsResponse>(`/api/test-workspace/signals?${q.toString()}`);
@@ -272,10 +283,14 @@ export const testWorkspaceApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  closePosition: (tradeId: string) =>
-    reqTestJson<TestWorkspaceTrade>(`/api/test-workspace/positions/${encodeURIComponent(tradeId)}/close`, {
-      method: "POST",
-    }),
+  closePosition: async (tradeId: string) => {
+    const out = await reqTestJson<TestWorkspaceTrade>(
+      `/api/test-workspace/positions/${encodeURIComponent(tradeId)}/close`,
+      { method: "POST" }
+    );
+    dispatchTestWorkspaceDelta(out);
+    return out;
+  },
   breakevenPosition: (tradeId: string) =>
     reqTestJson<TestWorkspaceTrade>(
       `/api/test-workspace/positions/${encodeURIComponent(tradeId)}/breakeven`,

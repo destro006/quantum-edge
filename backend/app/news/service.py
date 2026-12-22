@@ -185,11 +185,20 @@ class InstitutionalNewsIntelligenceService:
         title_en = str(raw.get("title") or "").strip()
         source_name = str(raw.get("source") or "Makro Akış").strip()
         source_handle = str(raw.get("source_handle") or "").strip()
-        pub_ts = float(raw.get("published_ts") or time.time())
-        pub_at = str(
-            raw.get("published_at")
-            or datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
-        )
+        raw_pub = raw.get("published_ts")
+        has_pub = bool(raw.get("has_published_ts", raw_pub is not None and float(raw_pub or 0.0) > 0.0))
+        if has_pub and raw_pub is not None and float(raw_pub) > 0.0:
+            pub_ts = float(raw_pub)
+            pub_at = str(
+                raw.get("published_at")
+                or datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
+            )
+            avail_ts = float(raw["available_ts"]) if raw.get("available_ts") is not None else pub_ts
+        else:
+            has_pub = False
+            pub_ts = 0.0
+            pub_at = str(raw.get("published_at") or "")
+            avail_ts = float(raw["available_ts"]) if raw.get("available_ts") is not None else time.time()
         hinted = list(raw.get("hinted_symbols") or [])
 
         tier, _ = classify_credibility_tier(source_name, source_handle)
@@ -242,6 +251,8 @@ class InstitutionalNewsIntelligenceService:
             provider="Quant-X-Macro-NLP",
             url=str(raw.get("url") or ""),
             llm_enriched=False,
+            available_ts=avail_ts,
+            has_published_ts=has_pub,
         )
 
     async def ingest_raw_event(
@@ -259,7 +270,7 @@ class InstitutionalNewsIntelligenceService:
 
         async with self._lock:
             merged, is_new = merge_or_insert_cluster(self._clusters, candidate)
-            self._clusters.sort(key=lambda c: c.published_ts, reverse=True)
+            self._clusters.sort(key=lambda c: c.published_ts if c.published_ts > 0.0 else c.available_ts, reverse=True)
             del self._clusters[90:]
             self._invalidate_intel_cache()
 
@@ -334,7 +345,7 @@ class InstitutionalNewsIntelligenceService:
                 merged, is_new = merge_or_insert_cluster(self._clusters, cand)
                 if is_new:
                     newly_added.append(merged)
-            self._clusters.sort(key=lambda c: c.published_ts, reverse=True)
+            self._clusters.sort(key=lambda c: c.published_ts if c.published_ts > 0.0 else c.available_ts, reverse=True)
             del self._clusters[90:]
 
         # Enrich top un-enriched clusters via Groq -> Gemini if keys are set
@@ -406,6 +417,8 @@ class InstitutionalNewsIntelligenceService:
             price_at_event=ev_px,
             atr_val=atr_val,
             title_tr=c.title_tr,
+            has_published_ts=c.has_published_ts,
+            available_ts=c.available_ts,
         )
 
         impact_lvl = (
@@ -473,12 +486,16 @@ class InstitutionalNewsIntelligenceService:
             if cached is not None and (now - cached[0]) < 8.0:
                 return cached[1]
 
-        calendar = get_economic_calendar()
+        calendar = get_economic_calendar(now_ts=now)
         news_guard_active = any(ev.guard_active for ev in calendar)
 
         relevant: list[tuple[NewsEventCluster, float, float]] = []
         for c in self._clusters:
             if symbol not in c.affected_symbols and symbol not in c.symbol_impacts:
+                continue
+            if not c.has_published_ts or c.published_ts <= 0.0:
+                continue
+            if c.published_ts > now + 60.0 or (c.available_ts > 0.0 and c.available_ts > now + 1.0):
                 continue
             tier_mult = CREDIBILITY_MULTIPLIERS.get(c.credibility_tier, 0.8)
             if c.credibility_tier == "TIER_3_SOCIAL_UNVERIFIED" and c.corroboration_count < 2:
@@ -552,6 +569,8 @@ class InstitutionalNewsIntelligenceService:
             atr_val=eff_atr,
             rsi_val=rsi_val,
             title_tr=top_c.title_tr,
+            has_published_ts=top_c.has_published_ts,
+            available_ts=top_c.available_ts,
         )
 
         tone_tr = "Yükseliş" if weighted_sent >= 0.12 else ("Düşüş" if weighted_sent <= -0.12 else "Nötr")
@@ -579,6 +598,12 @@ class InstitutionalNewsIntelligenceService:
                 "corroboration_count": top_c.corroboration_count,
                 "reliability_pct": rel_pct,
                 "published_at": top_c.published_at,
+                "published_ts": top_c.published_ts if top_c.has_published_ts else None,
+                "available_ts": top_c.available_ts if top_c.available_ts > 0.0 else None,
+                "has_published_ts": top_c.has_published_ts,
+                "freshness_age_sec": round(max(0.0, now - top_c.published_ts), 1)
+                if (top_c.has_published_ts and top_c.published_ts > 0.0 and now >= top_c.published_ts)
+                else None,
             },
             "causal_chain_tr": top_c.causal_chain_tr,
             "urgency_score": top_c.urgency_score,
@@ -632,6 +657,10 @@ class InstitutionalNewsIntelligenceService:
         out: list[NewsEventCluster] = []
         for c in self._clusters:
             if c.urgency_score < min_urgency:
+                continue
+            if not c.has_published_ts or c.published_ts <= 0.0:
+                continue
+            if c.available_ts > 0.0 and c.available_ts > now + 1.0:
                 continue
             age_sec = now - c.published_ts
             if age_sec < -5.0 or age_sec > max_age_sec:

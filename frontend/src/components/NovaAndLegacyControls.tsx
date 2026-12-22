@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
 import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
+import { resolveClientEffectiveNovaTf } from "@/lib/useNovaSignals";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
 
 function pct(v: number | null | undefined): string {
-  return v === null || v === undefined ? "—" : `%${Math.round(v)}`;
+  return v === null || v === undefined || !Number.isFinite(v) ? "—" : `%${Math.round(v)}`;
 }
 
 function fmtShortTsTr(ts: number | null | undefined): string {
@@ -28,7 +29,7 @@ export interface NovaAndLegacyControlsProps {
   timeframe: string;
   rangeKey: ChartHistoryRangeKey;
   onSelectRange?: (r: ChartHistoryRangeKey) => void;
-  /** CONTROL 1: Dedicated NOVA V4 multi-timeframe (15dk-4sa) signal control */
+  /** CONTROL 1: Dedicated NOVA V5 independent multi-timeframe (1dk-4sa) signal control */
   novaOn: boolean;
   onToggleNova: () => void;
   novaPack: NovaSignalsResponse | null;
@@ -47,9 +48,10 @@ export interface NovaAndLegacyControlsProps {
 }
 
 const TF_TR_SHORT: Record<string, string> = {
-  "1m": "15dk*",
-  "5m": "15dk*",
-  "10m": "15dk*",
+  "1m": "1dk",
+  "3m": "5dk*",
+  "5m": "5dk",
+  "10m": "10dk",
   "15m": "15dk",
   "30m": "30dk",
   "1h": "1sa",
@@ -142,11 +144,19 @@ export function NovaAndLegacyControls({
     };
   }, [legacyOpen]);
 
+  // Strict timeframe match guard: never display stale 15dk stats when user clicks 10dk, 5dk, or 1dk!
+  const expectedEffTf = resolveClientEffectiveNovaTf(timeframe);
+  const matchedPack =
+    novaPack &&
+    (novaPack.requested_timeframe === timeframe || novaPack.effective_timeframe === expectedEffTf)
+      ? novaPack
+      : null;
+
   const handleToggleAplusOnly = async () => {
     if (aplusBusy) return;
     setAplusBusy(true);
     try {
-      await novaApi.updateConfig({ aplus_only: !Boolean(novaPack?.aplus_only) });
+      await novaApi.updateConfig({ aplus_only: !Boolean(matchedPack?.aplus_only) });
     } catch {
       /* ignore transient network error */
     } finally {
@@ -155,10 +165,10 @@ export function NovaAndLegacyControls({
   };
 
   const handleRunAiDiagnose = async () => {
-    if (aiBusy || !novaPack?.symbol) return;
+    if (aiBusy || !matchedPack?.symbol) return;
     setAiBusy(true);
     try {
-      await novaApi.diagnoseFailures(novaPack.symbol, timeframe, rangeKey);
+      await novaApi.diagnoseFailures(matchedPack.symbol, timeframe, rangeKey);
     } catch {
       /* ignore transient network error */
     } finally {
@@ -167,14 +177,44 @@ export function NovaAndLegacyControls({
   };
 
   const h = size === "xs" ? "h-6 text-[10.5px]" : "py-0.5 text-[10px] sm:text-[11px]";
-  const tfChip = novaPack?.timeframe_label_tr ?? TF_TR_SHORT[timeframe] ?? timeframe;
-  const oosEv = novaPack?.slot_evidence?.oos;
-  const st = novaPack?.stats;
-  const wrVal = st && st.count > 0 ? st.win_rate_pct : oosEv?.wr;
-  const pfVal = st && st.count > 0 ? st.profit_factor : oosEv?.pf;
-  const sigCountInRange = novaPack?.signals?.length ?? 0;
-  const aplusOnly = Boolean(novaPack?.aplus_only);
-  const aiCortex = novaPack?.ai_cortex;
+  const tfChip = TF_TR_SHORT[timeframe] ?? matchedPack?.timeframe_label_tr ?? timeframe;
+  const oosEv = matchedPack?.slot_evidence?.oos;
+  const st = matchedPack?.stats;
+  const fullSt = matchedPack?.stats_full_window;
+
+  const hasExplicitAcc =
+    matchedPack?.accuracy_pct !== undefined &&
+    matchedPack.accuracy_pct !== null &&
+    (Number(matchedPack.resolved_count ?? 0) > 0 || Number(matchedPack.accuracy_pct) > 0);
+
+  const wrVal: number | undefined = hasExplicitAcc
+    ? Number(matchedPack!.accuracy_pct)
+    : st && st.count > 0
+      ? st.win_rate_pct
+      : fullSt && fullSt.count > 0
+        ? fullSt.win_rate_pct
+        : oosEv && oosEv.n > 0
+          ? oosEv.wr
+          : undefined;
+
+  const pfVal: number | undefined =
+    hasExplicitAcc && matchedPack?.profit_factor !== undefined && matchedPack.profit_factor !== null
+      ? Number(matchedPack.profit_factor)
+      : st && st.count > 0
+        ? st.profit_factor
+        : fullSt && fullSt.count > 0
+          ? fullSt.profit_factor
+          : oosEv && oosEv.n > 0
+            ? oosEv.pf
+            : undefined;
+
+  const sigCountInRange = matchedPack?.signals?.length ?? 0;
+  const resolvedCount =
+    Number(matchedPack?.resolved_count ?? 0) ||
+    (st && st.count > 0 ? st.count : fullSt && fullSt.count > 0 ? fullSt.count : oosEv?.n ?? 0);
+  const badgeSampleCount = sigCountInRange > 0 ? sigCountInRange : resolvedCount;
+  const aplusOnly = Boolean(matchedPack?.aplus_only);
+  const aiCortex = matchedPack?.ai_cortex;
 
   const visibleEngines = engineLayer.engines.filter(
     (e) => !engineLayer.packs[e.id] || engineLayer.packs[e.id].supported,
@@ -192,7 +232,7 @@ export function NovaAndLegacyControls({
   return (
     <>
       {/* =====================================================================
-          CONTROL 1: DEDICATED NOVA V4 (15dk - 4sa) SIGNAL SYSTEM
+          CONTROL 1: DEDICATED NOVA V5 (1dk - 4sa BAĞIMSIZ MOTOR) SIGNAL SYSTEM
          ===================================================================== */}
       <div ref={novaBtnRef} className="inline-flex items-center shrink-0">
         <button
@@ -201,8 +241,8 @@ export function NovaAndLegacyControls({
           aria-pressed={novaOn}
           onClick={onToggleNova}
           title={
-            novaPack?.status_tr ??
-            "✦ NOVA V4: Açık işlemin kapanmasını beklemeden her kapanan mumu değerlendiren, yapay zeka kayıp analizli çift yönlü (6 AL + 6 SAT) konsey."
+            matchedPack?.status_tr ??
+            "✦ NOVA V5: 1dk, 5dk, 10dk, 15dk, 30dk, 1sa ve 4sa bağımsız dinamik motorlar; MAE/MFE öz-öğrenen yapay zeka beyni ve çift yönlü konsey."
           }
           className={`${h} px-2.5 rounded-l-lg border font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
             novaOn
@@ -214,10 +254,10 @@ export function NovaAndLegacyControls({
             ✦ NOVA{aplusOnly ? " A+" : ""} · {tfChip}: {novaOn ? "AÇIK" : "KAPALI"}
           </span>
           {novaOn && wrVal !== undefined && (
-            <span className="text-emerald-300/95 font-mono">
+            <span data-testid="nova-accuracy-pill-metrics" className="text-emerald-300/95 font-mono">
               · {pct(wrVal)}
-              {pfVal ? ` (PF ${Number(pfVal).toFixed(2)})` : ""}
-              {sigCountInRange > 0 ? ` [${sigCountInRange}]` : ""}
+              {pfVal !== undefined && Number.isFinite(pfVal) && pfVal > 0 ? ` (PF ${Number(pfVal).toFixed(2)})` : ""}
+              {badgeSampleCount > 0 ? ` [${badgeSampleCount}]` : ""}
             </span>
           )}
         </button>
@@ -229,7 +269,7 @@ export function NovaAndLegacyControls({
             setLegacyOpen(false);
             setNovaOpen((v) => !v);
           }}
-          title="NOVA V4 yapay zeka kayıp analizini, aktif uzman konseyini ve canlı röntgeni göster"
+          title="NOVA V5 yapay zeka kayıp analizini, bağımsız uzman konseyini ve canlı röntgeni göster"
           className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
             novaOn
               ? "border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/25"
@@ -241,15 +281,15 @@ export function NovaAndLegacyControls({
       </div>
 
       {/* Compact inline helper if NOVA is ON and 0 signals fell inside a narrow 1G zoom */}
-      {novaOn && novaPack?.enabled && sigCountInRange === 0 && novaPack.total_signals_available > 0 && (
+      {novaOn && matchedPack?.enabled && sigCountInRange === 0 && matchedPack.total_signals_available > 0 && (
         <span
           data-testid="nova-range-hint"
           className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-950/30 px-2 py-0.5 text-[10px] text-emerald-100 shrink-0"
         >
           <span>
             {rangeKey} aralığında 0 sinyal
-            {novaPack.last_signal
-              ? ` · Son: ${fmtShortTsTr(novaPack.last_signal.bar_ts)} ${novaPack.last_signal.direction === "BUY" ? "AL" : "SAT"} (${novaPack.last_signal.quality_grade ?? "A"})`
+            {matchedPack.last_signal
+              ? ` · Son: ${fmtShortTsTr(matchedPack.last_signal.bar_ts)} ${matchedPack.last_signal.direction === "BUY" ? "AL" : "SAT"} (${matchedPack.last_signal.quality_grade ?? "A"})`
               : ""}
           </span>
           {onSelectRange && rangeKey === "1G" && (
@@ -267,7 +307,7 @@ export function NovaAndLegacyControls({
               onClick={() => onSelectRange("1A")}
               className="rounded bg-emerald-500/25 px-1.5 py-0.2 font-bold text-emerald-200 hover:bg-emerald-500/40"
             >
-              1A göster ({novaPack.total_signals_available})
+              1A göster ({matchedPack.total_signals_available})
             </button>
           )}
         </span>
@@ -310,23 +350,23 @@ export function NovaAndLegacyControls({
         </button>
       </div>
 
-      {/* NOVA V4 Popover Card */}
+      {/* NOVA V5 Popover Card */}
       {novaOpen && novaPos && (
         <div
           ref={novaPanelRef}
           data-testid="nova-details-popover"
           role="dialog"
-          aria-label="NOVA V4 Çoklu Periyot Yapay Zeka Sinyal Konseyi"
+          aria-label="NOVA V5 Bağımsız Çoklu Periyot Yapay Zeka Sinyal Konseyi"
           className="fixed z-[70] rounded-xl border border-emerald-400/45 bg-panel p-3.5 shadow-2xl text-xs max-h-[84vh] overflow-y-auto"
           style={{ top: novaPos.top, left: novaPos.left, width: Math.min(400, window.innerWidth - 16) }}
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <div>
               <div className="font-extrabold text-emerald-300 text-[12px]">
-                ✦ {novaPack?.council_title_tr ?? `NOVA V4 · ${tfChip} AI Konseyi`}
+                ✦ {matchedPack?.council_title_tr ?? `NOVA V5 · ${tfChip} Bağımsız AI Konseyi`}
               </div>
               <div className="text-[10.5px] text-muted">
-                Açık işlem beklemesiz · 12 Motor (6 AL + 6 SAT) · AI kayıp analizi
+                10dk kapılamasız bağımsız motor · Çift Yönlü Uzman Konseyi · MAE/MFE AI Beyin
               </div>
             </div>
             <button
@@ -395,19 +435,19 @@ export function NovaAndLegacyControls({
             </div>
           )}
 
-          {novaPack?.is_projected && novaPack.projection_note_tr && (
+          {matchedPack?.is_projected && matchedPack.projection_note_tr && (
             <div className="mb-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">
-              {novaPack.projection_note_tr}
+              {matchedPack.projection_note_tr}
             </div>
           )}
 
-          {novaPack?.specialists && novaPack.specialists.length > 0 && (
+          {matchedPack?.specialists && matchedPack.specialists.length > 0 && (
             <div className="mb-2 rounded-lg border border-hairline bg-elevated/50 p-2">
               <div className="text-[10.5px] font-semibold text-ink mb-1">
-                Aktif Çift Yönlü Uzman Havuzu (6 AL + 6 SAT):
+                Aktif Çift Yönlü Uzman Havuzu ({tfChip}):
               </div>
               <div className="flex flex-wrap gap-1">
-                {novaPack.specialists.slice(0, 8).map((sp, idx) => (
+                {matchedPack.specialists.slice(0, 8).map((sp, idx) => (
                   <span
                     key={`${sp.family}-${idx}`}
                     className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200"
@@ -420,30 +460,30 @@ export function NovaAndLegacyControls({
             </div>
           )}
 
-          {novaPack?.xray && (
+          {matchedPack?.xray && (
             <div className="mb-2 rounded-lg border border-hairline bg-canvas/80 p-2 text-[10.5px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-emerald-300">{novaPack.xray.badge_tr}</span>
+                <span className="font-semibold text-emerald-300">{matchedPack.xray.badge_tr}</span>
                 <span className="text-muted font-mono">
-                  ADX {novaPack.xray.adx14} · RSI {novaPack.xray.rsi14}
+                  ADX {matchedPack.xray.adx14} · RSI {matchedPack.xray.rsi14}
                 </span>
               </div>
-              <div className="text-ink/90 leading-snug">{novaPack.xray.summary_tr}</div>
-              {(novaPack.xray.htf_trend_tr || novaPack.xray.flow_summary_tr) && (
+              <div className="text-ink/90 leading-snug">{matchedPack.xray.summary_tr}</div>
+              {(matchedPack.xray.htf_trend_tr || matchedPack.xray.flow_summary_tr) && (
                 <div className="pt-1 border-t border-hairline/70 text-[10px] text-muted space-y-0.5">
-                  {novaPack.xray.htf_trend_tr && (
+                  {matchedPack.xray.htf_trend_tr && (
                     <div>
-                      <span className="font-semibold text-ink/85">Üst Periyot:</span> {novaPack.xray.htf_trend_tr}
+                      <span className="font-semibold text-ink/85">Yapısal Rejim:</span> {matchedPack.xray.htf_trend_tr}
                     </div>
                   )}
-                  {novaPack.xray.flow_summary_tr && (
+                  {matchedPack.xray.flow_summary_tr && (
                     <div>
-                      <span className="font-semibold text-ink/85">Akış / Seans:</span> {novaPack.xray.flow_summary_tr}
+                      <span className="font-semibold text-ink/85">Akış / Seans:</span> {matchedPack.xray.flow_summary_tr}
                     </div>
                   )}
-                  {novaPack.xray.news_shield_tr && (
+                  {matchedPack.xray.news_shield_tr && (
                     <div>
-                      <span className="font-semibold text-ink/85">Haber Kalkanı:</span> {novaPack.xray.news_shield_tr}
+                      <span className="font-semibold text-ink/85">Haber Kalkanı:</span> {matchedPack.xray.news_shield_tr}
                     </div>
                   )}
                 </div>
@@ -453,21 +493,26 @@ export function NovaAndLegacyControls({
 
           <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
             <div className="rounded-lg bg-elevated/60 p-1.5">
-              <div className="text-muted">İsabet</div>
+              <div className="text-muted">{tfChip} İsabet</div>
               <div className="font-bold text-ink">{pct(wrVal)}</div>
+              {matchedPack?.accuracy_scope_tr && (
+                <div className="text-[9.5px] text-muted">{matchedPack.accuracy_scope_tr}</div>
+              )}
             </div>
             <div className="rounded-lg bg-elevated/60 p-1.5">
               <div className="text-muted">Kâr Faktörü</div>
-              <div className="font-bold text-emerald-300">{pfVal ? Number(pfVal).toFixed(2) : "—"}</div>
+              <div className="font-bold text-emerald-300">
+                {pfVal !== undefined && Number.isFinite(pfVal) && pfVal > 0 ? Number(pfVal).toFixed(2) : "—"}
+              </div>
             </div>
             <div className="rounded-lg bg-elevated/60 p-1.5">
               <div className="text-muted">Aralıktaki Sinyal</div>
               <div className="font-bold text-ink">
-                {sigCountInRange} / {novaPack?.total_signals_available ?? 0}
+                {sigCountInRange} / {matchedPack?.total_signals_available ?? resolvedCount}
               </div>
             </div>
           </div>
-          <div className="mt-2 text-[10px] text-muted leading-snug">{novaPack?.exit_describe_tr}</div>
+          <div className="mt-2 text-[10px] text-muted leading-snug">{matchedPack?.exit_describe_tr}</div>
         </div>
       )}
 

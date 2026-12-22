@@ -46,6 +46,10 @@ RANGE_DAYS_MAP: dict[str, int] = {
     "1G": 1,
     "1D": 1,
     "24H": 1,
+    "4G": 4,
+    "4D": 4,
+    "20G": 20,
+    "20D": 20,
     "1H": 7,
     "1W": 7,
     "7D": 7,
@@ -491,7 +495,7 @@ async def load_deep_chart_history(
         latest_5m = max(merged_5m.keys()) if merged_5m else 0
         need_more_5m = (
             earliest_5m > (window_start_ts + max(600 * 8, int(days * 86400 * 0.15)))
-            or latest_5m < (end_ts - 600 * 8)
+            or latest_5m < (end_ts - 600 * 2)
         )
         if need_more_5m and allow_network:
             fetched_5m: list[dict[str, Any]] = []
@@ -547,7 +551,7 @@ async def load_deep_chart_history(
     latest_have = max(merged.keys()) if merged else 0
     need_more = eff_tf != "10m" and (
         earliest_have > (window_start_ts + max(step * 8, int(days * 86400 * 0.15)))
-        or latest_have < (end_ts - step * 8)
+        or latest_have < (end_ts - step * 2)
     )
 
     # 2. Fetch deep multi-week / multi-month bars from live providers if needed

@@ -28,6 +28,7 @@ import { SignalBadgePrimitive } from "@/components/SignalBadgePrimitive";
 import { useCandleStyle, useShowEliminated, useShowLegacyMaster, useShowNfiSignals, useShowNovaSignals, useShowSupertrend } from "@/lib/chartStylePrefs";
 import { useNovaSignals } from "@/lib/useNovaSignals";
 import { NovaAndLegacyControls } from "@/components/NovaAndLegacyControls";
+import { ProChartSimulationStrip } from "@/components/ProChartSimulationStrip";
 import { useEliminatedSignals } from "@/lib/useEliminatedSignals";
 import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
 import { EngineToggles } from "@/components/EngineToggles";
@@ -36,6 +37,7 @@ import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
+  peekCachedMarketHistory,
   type ChartHistoryRangeKey,
   type ClickedChartAiLevelsResponse,
   type DeepMarketHistoryResponse,
@@ -152,7 +154,7 @@ export function ChartWorkspace() {
     stPack?.supported === false ||
     (!selectedSymbol.includes("/") && !selectedSymbol.toUpperCase().endsWith("USDT"));
   const stHoverRef = useRef<ImmutableSignalRecord[]>([]);
-  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey, timeframe);
+  const engineLayer = useSignalEngineLayer(selectedSymbol, "PRO", rangeKey, timeframe, legacyMasterOn);
   stHoverRef.current = [
     ...novaLayer.hoverRecords,
     ...(legacyMasterOn && showSupertrend && stPack?.supported ? supertrendHoverRecords(stPack.signals, stPack.symbol) : []),
@@ -179,13 +181,17 @@ export function ChartWorkspace() {
   const timeframeRef = useRef<string>(timeframe);
   timeframeRef.current = timeframe;
 
+  const needLegacyNfi = legacyMasterOn && showPastSignals;
+
   useEffect(() => {
     let alive = true;
     let fetching = false;
-    setDeepHistory(null);
-    setImmutableSignals(null);
-    setSignalHistoryError(false);
-    immutableMapRef.current = new Map();
+    setDeepHistory(peekCachedMarketHistory(selectedSymbol, timeframe, rangeKey));
+    if (!needLegacyNfi) {
+      setImmutableSignals(null);
+      setSignalHistoryError(false);
+      immutableMapRef.current = new Map();
+    }
 
     const refresh = async () => {
       if (!alive || fetching || document.visibilityState === "hidden") return;
@@ -193,18 +199,20 @@ export function ChartWorkspace() {
       try {
         const [historyResult, signalsResult] = await Promise.allSettled([
           rangeKey === "1G" ? Promise.resolve(null) : chartDeepApi.getMarketHistory(selectedSymbol, timeframe, rangeKey),
-          chartDeepApi.getSignalsHistory(selectedSymbol, timeframe, rangeKey, "PRO"),
+          needLegacyNfi ? chartDeepApi.getSignalsHistory(selectedSymbol, timeframe, rangeKey, "PRO") : Promise.resolve(null),
         ]);
         if (!alive) return;
         if (historyResult.status === "fulfilled") setDeepHistory(historyResult.value);
-        if (signalsResult.status === "fulfilled") {
-          setImmutableSignals(signalsResult.value);
-          setSignalHistoryError(Boolean(signalsResult.value.warning));
-          const nextMap = new Map<number, ImmutableSignalRecord>();
-          for (const item of signalsResult.value.signals) nextMap.set(item.bar_ts, item);
-          immutableMapRef.current = nextMap;
-        } else {
-          setSignalHistoryError(true);
+        if (needLegacyNfi) {
+          if (signalsResult.status === "fulfilled" && signalsResult.value) {
+            setImmutableSignals(signalsResult.value);
+            setSignalHistoryError(Boolean(signalsResult.value.warning));
+            const nextMap = new Map<number, ImmutableSignalRecord>();
+            for (const item of signalsResult.value.signals) nextMap.set(item.bar_ts, item);
+            immutableMapRef.current = nextMap;
+          } else if (signalsResult.status === "rejected") {
+            setSignalHistoryError(true);
+          }
         }
       } finally {
         fetching = false;
@@ -214,14 +222,14 @@ export function ChartWorkspace() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 30_000);
     window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("visibilitychange", onVisible);
     };
-  }, [selectedSymbol, timeframe, rangeKey]);
+  }, [selectedSymbol, timeframe, rangeKey, needLegacyNfi]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -347,6 +355,9 @@ export function ChartWorkspace() {
         haPrevRef.current = isHa && cachedShown.length > 1 ? cachedShown[cachedShown.length - 2] : null;
         haLastRef.current = isHa ? cachedShown[cachedShown.length - 1] : null;
         lastCandleRef.current = { ...cachedBars[cachedBars.length - 1] };
+        const cachedLayers = buildSignalLayers([...novaLayer.items], barExtremes(cachedShown));
+        badgePrimitiveRef.current?.setBadges(cachedLayers.badges);
+        cs.setMarkers(sortMarkers(cachedLayers.markers));
         const cacheKey = `cached:${selectedSymbol}:${timeframe}`;
         if (lastSymbolTfRef.current !== cacheKey) {
           lastSymbolTfRef.current = cacheKey;
@@ -364,8 +375,17 @@ export function ChartWorkspace() {
       writeCachedCandles(analysis.symbol, analysis.timeframe, analysis.candles);
     }
 
-    const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === analysis.symbol && deepHistory.candles.length > 0;
-    const srcCandles = useDeep ? deepHistory.candles : analysis.candles;
+    const matchedDeep =
+      rangeKey !== "1G" &&
+      deepHistory &&
+      deepHistory.symbol === selectedSymbol &&
+      deepHistory.requested_timeframe === timeframe &&
+      deepHistory.candles.length > 0
+        ? deepHistory
+        : peekCachedMarketHistory(selectedSymbol, timeframe, rangeKey);
+    const analysisMatchesTf = analysis.symbol === selectedSymbol && analysis.timeframe === timeframe;
+    const fallbackCached = !analysisMatchesTf ? readCachedCandles(selectedSymbol, timeframe) : [];
+    const srcCandles = matchedDeep ? matchedDeep.candles : analysisMatchesTf ? analysis.candles : fallbackCached;
     const shownCandles: OhlcBar[] = isHa ? toHeikinAshi(srcCandles) : srcCandles;
     haPrevRef.current = isHa && shownCandles.length > 1 ? shownCandles[shownCandles.length - 2] : null;
     haLastRef.current = isHa ? shownCandles[shownCandles.length - 1] : null;
@@ -1010,6 +1030,14 @@ export function ChartWorkspace() {
           </button>
         </div>
       </div>
+
+      <ProChartSimulationStrip
+        selectedSymbol={selectedSymbol}
+        chartTimeframe={timeframe}
+        liveBrokerOpenCount={execution?.open_positions?.length ?? 0}
+        onSelectSymbol={(sym) => setSelectedSymbol(sym)}
+        onSelectChartTimeframe={(tf) => setTimeframe(tf)}
+      />
 
       {(signalHistoryError || immutableSignals?.scorecard.total === 0) && (
         <div data-testid="pro-signal-history-status" className="px-2.5 py-1 text-[10.5px] text-amber-200 bg-amber-500/10 border-b border-amber-400/25">

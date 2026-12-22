@@ -13,6 +13,7 @@ import { ApexTruthPanel } from "@/components/test/ApexTruthPanel";
 import { NovaTruthPanel } from "@/components/test/NovaTruthPanel";
 import { EvolutionCenter } from "@/components/test/EvolutionCenter";
 import {
+  TEST_WORKSPACE_DELTA_EVENT,
   testWorkspaceApi,
   type TestWorkspaceConfig,
   type TestWorkspaceStateResponse,
@@ -32,11 +33,20 @@ const MODES: { id: NonNullable<TestWorkspaceConfig["autonomous_mode_preset"]>; l
 ];
 type SwitchKey = "nova" | "harman" | "apex" | "st" | "nfi";
 const ENGINES: { key: SwitchKey; token: string; label: string }[] = [
-  { key: "nova", token: "NOVA", label: "✦ NOVA (15dk–4sa)" },
+  { key: "nova", token: "NOVA", label: "✦ NOVA (1dk–4sa)" },
   { key: "harman", token: "HARMAN", label: "◆ HARMAN" },
   { key: "apex", token: "APEX", label: "◈ Eski APEX" },
   { key: "st", token: "SUPERTREND_4H", label: "Supertrend 4s" },
   { key: "nfi", token: "NFI_V12", label: "NFI v12" },
+];
+const TEST_TIMEFRAMES: { id: string; label: string }[] = [
+  { id: "1m", label: "1dk" },
+  { id: "5m", label: "5dk" },
+  { id: "10m", label: "10dk" },
+  { id: "15m", label: "15dk" },
+  { id: "30m", label: "30dk" },
+  { id: "1h", label: "1sa" },
+  { id: "4h", label: "4sa" },
 ];
 
 /** Engines in the setting ("HARMAN+APEX", "APEX", "NONE", "BOTH" = Supertrend + NFI). */
@@ -66,13 +76,19 @@ const SCOPES: { id: TestWorkspaceConfig["autonomous_scope"]; label: string }[] =
   { id: "ACTIVE_PAIR", label: "Sadece seçili parite" },
 ];
 const CLOSE_REASON_TR: Record<string, string> = {
-  STOP_LOSS: "Zarar kes",
+  STOP_LOSS: "Zarar kes (SL)",
   TAKE_PROFIT: "Kâr al",
-  TP2: "Kâr al (TP2)",
-  TRAILING_STOP: "İz süren stop",
+  TAKE_PROFIT_2: "Ana hedef (TP2)",
+  TP2: "Ana hedef (TP2)",
+  TRAILING_STOP: "İz süren / kâr kilidi stop",
   BREAKEVEN: "Başa baş",
   MANUAL: "Elle kapatıldı",
+  MANUAL_CLOSE: "Elle kapatıldı",
+  MANUAL_CLOSE_ALL: "Toplu elle kapatıldı",
   TIME_STOP: "Süre doldu",
+  VERTICAL_STAGNATION: "Yatay sıkışma çıkışı",
+  AI_REVERSAL_EXIT: "Ters yapı erken çıkış",
+  MA5_EXIT: "5-SMA dönüş çıkışı",
 };
 
 function usd(v: number): string {
@@ -118,8 +134,9 @@ function tradeReasonTr(t: TestWorkspaceTrade): string {
   return bits.length ? bits.join(" · ") : "Motor sinyali";
 }
 
-type EngineKey = "HARMAN" | "APEX" | "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
+type EngineKey = "NOVA" | "HARMAN" | "APEX" | "SUPERTREND_4H" | "NFI_V12" | "MANUAL";
 const ENGINE_LABEL: Record<EngineKey, string> = {
+  NOVA: "✦ NOVA",
   HARMAN: "◆ HARMAN",
   APEX: "◈ APEX",
   SUPERTREND_4H: "Supertrend 4s",
@@ -127,14 +144,32 @@ const ENGINE_LABEL: Record<EngineKey, string> = {
   MANUAL: "Elle açılan",
 };
 
-/** Which strategy opened a trade (Supertrend / HARMAN / APEX trades carry their engine id in the entry context). */
+/** Which strategy opened a trade (NOVA / HARMAN / APEX / Supertrend trades carry their engine id in entry_context). */
 function tradeEngine(t: TestWorkspaceTrade): EngineKey {
   const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  if (c.engine === "NOVA") return "NOVA";
   if (c.engine === "APEX") return "APEX";
   if (c.engine === "HARMAN") return "HARMAN";
   if (c.engine === "SUPERTREND_4H") return "SUPERTREND_4H";
   if (t.strategy_source === "MANUAL") return "MANUAL";
   return "NFI_V12";
+}
+
+function tradeEngineMetaTr(t: TestWorkspaceTrade): string {
+  const c = (t.entry_context ?? {}) as Record<string, unknown>;
+  const eng = ENGINE_LABEL[tradeEngine(t)];
+  const ver = typeof c.engine_version === "string" && c.engine_version.trim() ? c.engine_version.trim() : "Sürüm: Bilinmiyor";
+  const rec = (c.recorded_profile ?? null) as Record<string, unknown> | null;
+  const prof =
+    (rec && typeof rec.exit_profile_code === "string" && rec.exit_profile_code) ||
+    (typeof c.exit_profile_code === "string" && c.exit_profile_code) ||
+    (typeof c.exit_profile === "string" && c.exit_profile) ||
+    "Profil: Bilinmiyor";
+  const tf =
+    (rec && typeof rec.effective_timeframe === "string" && rec.effective_timeframe) ||
+    (typeof c.timeframe === "string" && c.timeframe) ||
+    "Periyot: Bilinmiyor";
+  return `${eng} · ${ver} · ${tf} · ${prof}`;
 }
 
 function fmtTime(iso: string | null | undefined): string {
@@ -227,7 +262,12 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   useEffect(() => {
     void load();
     const id = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(id);
+    const onDelta = () => void load();
+    window.addEventListener(TEST_WORKSPACE_DELTA_EVENT, onDelta);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(TEST_WORKSPACE_DELTA_EVENT, onDelta);
+    };
   }, [load]);
 
   const patch = async (p: Partial<TestWorkspaceConfig>) => {
@@ -245,7 +285,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const closed = useMemo(() => state?.closed_trades ?? [], [state]);
   const byEngine = useMemo(() => {
     const out: { key: EngineKey; n: number; wins: number; net: number }[] = [];
-    for (const key of ["HARMAN", "APEX", "SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
+    for (const key of ["NOVA", "HARMAN", "APEX", "SUPERTREND_4H", "NFI_V12", "MANUAL"] as EngineKey[]) {
       const ts = closed.filter((t) => tradeEngine(t) === key);
       if (key === "MANUAL" && ts.length === 0) continue;
       const pnls = ts.map((t) => Number(t.realized_pnl ?? 0));
@@ -300,6 +340,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
   const running = cfg.autonomous_enabled;
   const engine = cfg.autonomous_engine;
   const engSet = engineSet(engine);
+  const novaOn = engSet.has("NOVA");
   const harmanOn = engSet.has("HARMAN");
   const apexOn = engSet.has("APEX");
   const stOn = engSet.has("SUPERTREND_4H");
@@ -400,7 +441,36 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
               {s.label}
             </button>
           ))}
+          {(novaOn || nfiOn) && (
+            <>
+              <span className="ml-2 text-muted">Periyot:</span>
+              {TEST_TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf.id}
+                  type="button"
+                  data-testid={`test-tf-${tf.id}`}
+                  disabled={busy}
+                  onClick={() => void patch({ default_timeframe: tf.id })}
+                  className={`rounded-lg px-2 py-1 font-mono ${
+                    cfg.default_timeframe === tf.id
+                      ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 font-bold"
+                      : "bg-elevated text-muted hover:text-ink"
+                  }`}
+                >
+                  {tf.label}
+                </button>
+              ))}
+            </>
+          )}
         </div>
+        {novaOn && (
+          <p data-testid="nova-autotrader-note" className="mt-2 text-[11px] leading-relaxed text-emerald-200/90">
+            ✦ NOVA (NOVA_CORTEX_V5): Seçili periyotta ({cfg.default_timeframe || "1h"}) kapanmış gerçek mumlarla bağımsız
+            12 uzman konseyini çalıştırır; sinyal kendi dinamik çıkış planıyla (TP1 kısmi kâr + sonraki mum kâr kilidi + ATR
+            iz süren stop) açılır ve işlem kapandığında sonuç kimliğiyle tekrarlanmaz biçimde NOVA adaptif ağırlıklarına geri
+            beslenir.
+          </p>
+        )}
         {harmanOn && (
           <p data-testid="harman-note" className="mt-2 text-[11px] leading-relaxed text-muted">
             ◆ HARMAN: 14 motor + Supertrend tek sistem. Kripto paritelerde saatte bir oylar okunur; son 48 saatteki ağırlıklı oy
@@ -535,7 +605,12 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
                   {t.direction}
                 </span>
                 <span className="font-semibold text-ink">{t.symbol}</span>
-                <span className="font-mono text-muted">Giriş {t.entry_price} · SL {t.stop_loss} · TP {t.tp2}</span>
+                <span className="rounded border border-hairline bg-elevated/60 px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
+                  {tradeEngineMetaTr(t)}
+                </span>
+                <span className="font-mono text-muted">
+                  Giriş {t.entry_price} · SL {t.stop_loss} · TP1 {t.tp1 ?? "Bilinmiyor"} · TP2 {t.tp2}
+                </span>
                 <span className={`ml-auto font-mono font-semibold ${t.unrealized_pnl >= 0 ? "text-long" : "text-short"}`}>
                   {usd(t.unrealized_pnl)}
                 </span>
@@ -570,6 +645,12 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
                       {t.direction}
                     </span>
                     <span className="font-semibold text-ink">{t.symbol}</span>
+                    <span className="rounded border border-hairline bg-elevated/60 px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
+                      {tradeEngineMetaTr(t)}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {t.entry_price} → {t.exit_price ?? t.current_price ?? "Bilinmiyor"}
+                    </span>
                     <span className="text-muted">
                       {fmtTime(t.opened_at)} → {fmtTime(t.closed_at)}
                     </span>
