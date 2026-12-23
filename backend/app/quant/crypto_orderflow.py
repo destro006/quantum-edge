@@ -828,7 +828,8 @@ class DerivativesHistoryStore:
                         for k in range(1, len(arr_o)):
                             prev_oi = float(arr_o[k - 1].get("sumOpenInterest", 0.0) or 0.0)
                             cur_oi = float(arr_o[k].get("sumOpenInterest", 0.0) or 0.0)
-                            if prev_oi > 0:
+                            # A missing value is unknown, not zero: 0.0 would record a fake -100% OI collapse.
+                            if prev_oi > 0 and cur_oi > 0:
                                 oi_d = round((cur_oi - prev_oi) / prev_oi * 100.0, 4)
                                 ts_b = (int(arr_o[k]["timestamp"]) // 1000 // 900) * 900
                                 batch_rows.append((sym, ts_b, None, oi_d, "BINANCE_OI_30D"))

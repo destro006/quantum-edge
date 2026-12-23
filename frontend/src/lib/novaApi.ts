@@ -128,6 +128,11 @@ export interface NovaSignalRecord {
   resolved_ts: number | null;
   reason_tr: string;
   is_live_forward?: boolean;
+  /** true when the bar is after the registry's calibration cutoff (or recorded live): out-of-sample */
+  is_oos?: boolean;
+  mfe_before_sl_r?: number;
+  bars_held?: number;
+  dna_cell?: string;
 }
 
 export interface NovaAiCortex {
@@ -222,13 +227,20 @@ export interface NovaSignalsResponse {
   ai_cortex?: NovaAiCortex | null;
   xray: NovaXray;
   paper_outcomes_applied?: number;
-  accuracy_pct?: number;
-  profit_factor?: number;
+  /** out-of-sample win rate; null while fewer than 3 OOS signals have resolved (never the in-sample replay) */
+  accuracy_pct?: number | null;
+  profit_factor?: number | null;
   resolved_count?: number;
   accuracy_scope_tr?: string;
   stats: NovaScorecard;
   stats_range?: NovaScorecard;
   stats_full_window?: NovaScorecard;
+  stats_live_forward?: NovaScorecard;
+  stats_oos_replay?: NovaScorecard;
+  stats_in_sample?: NovaScorecard;
+  in_sample_note_tr?: string;
+  forward_start_ts?: number;
+  calibration_cutoff_ts?: number;
   total_signals_available: number;
   last_signal: NovaSignalRecord | null;
   signals: NovaSignalRecord[];

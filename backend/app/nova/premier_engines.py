@@ -21,6 +21,10 @@ implementations of 16 premier quantitative, ML, kernel, liquidity-sweep, and mic
  16. `ORDERFLOW_DIVERGENCE_REV` — Bollinger Z-Score Exhaustion + Volume/Candle-Delta Absorption Reversal.
  17. `CRYPTO_SQUEEZE_EXPANSION` — Bollinger-inside-Keltner Squeeze Release / First EMA20 Retest with RVOL + CLV.
  18. `SESSION_ORB_VWAP_IMPULSE` — Tokyo / London / NYSE Opening-Range Breakout + Session-VWAP Pullback Impulse.
+ 19. `NFI_DIP_ABSORPTION`       — NFI-style sharp dip below the 40-bar lower band, absorbed by a high-CLV volume bar.
+ 20. `MACD_BB_INFLECTION`       — MACD histogram trough/peak turning while price re-enters the Bollinger band.
+ 21. `SMT_RS_MOMENTUM`          — Relative-strength momentum: the asset holds above its prior swing while momentum
+                                   re-accelerates (self-referenced SMT; the BTC-versus-alt SMT boost stays in the engine).
 """
 
 from __future__ import annotations
@@ -684,6 +688,79 @@ def f_session_orb_vwap_impulse(x: dict[str, np.ndarray], p: dict[str, Any]) -> t
     return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
 
 
+# ---------------------------------------------------------------------------
+# 19. NFI_DIP_ABSORPTION — sharp dip below the 40-bar lower band absorbed by a strong-close volume bar
+# ---------------------------------------------------------------------------
+def f_nfi_dip_absorption(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c, v = x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1e-9)
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.55
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    drop = float(p.get("drop", 1.8))
+    rvol_min = float(p.get("rvol", 1.15))
+    rng = np.maximum(h - lo, 1e-12)
+    clv = (c - lo) / rng
+    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    dip = (_prev(_rolling_max(h, 6), 1) - lo) / atr_f
+    pop = (h - _prev(_rolling_min(lo, 6), 1)) / atr_f
+    rsi = np.nan_to_num(x["rsi14"], nan=50.0)
+    with np.errstate(invalid="ignore"):
+        buy = (lo < x["bb40_lo"]) & (dip >= drop) & (clv >= 0.60) & (c > o) & (rvol >= rvol_min) & (rsi <= 38.0)
+        sell = (h > x["bb40_up"]) & (pop >= drop) & (clv <= 0.40) & (c < o) & (rvol >= rvol_min) & (rsi >= 62.0)
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.55
+
+
+# ---------------------------------------------------------------------------
+# 20. MACD_BB_INFLECTION — MACD histogram inflection while price re-enters the 20-bar Bollinger band
+# ---------------------------------------------------------------------------
+def f_macd_bb_inflection(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    c = x["c"]
+    n = len(c)
+    if n < 60:
+        return np.zeros(n, dtype=np.int64), 1.60
+    win = int(p.get("win", 3))
+    hist = np.nan_to_num(x["macd"] - x["macd_sig"], nan=0.0)
+    h1, h2 = _prev(hist, 1), _prev(hist, 2)
+    below = np.zeros(n, dtype=bool)
+    above = np.zeros(n, dtype=bool)
+    with np.errstate(invalid="ignore"):
+        lo_out = np.nan_to_num(x["lo"] < x["bb_lo"], nan=0.0).astype(bool)
+        hi_out = np.nan_to_num(x["h"] > x["bb_up"], nan=0.0).astype(bool)
+    for k in range(1, win + 1):
+        below |= np.nan_to_num(_prev(lo_out.astype(np.float64), k), nan=0.0).astype(bool)
+        above |= np.nan_to_num(_prev(hi_out.astype(np.float64), k), nan=0.0).astype(bool)
+    with np.errstate(invalid="ignore"):
+        trough = (hist < 0) & (h1 < 0) & (hist > h1) & (h1 <= h2)
+        peak = (hist > 0) & (h1 > 0) & (hist < h1) & (h1 >= h2)
+        buy = trough & (below | lo_out) & (c > x["bb_lo"]) & (c > x["o"])
+        sell = peak & (above | hi_out) & (c < x["bb_up"]) & (c < x["o"])
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
+
+
+# ---------------------------------------------------------------------------
+# 21. SMT_RS_MOMENTUM — higher low held + momentum re-acceleration above the 50 EMA (mirrored for sells)
+# ---------------------------------------------------------------------------
+def f_smt_rs_momentum(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    h, lo, c = x["h"], x["lo"], x["c"]
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.70
+    lb = int(p.get("lb", 12))
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    swing_lo_now = _rolling_min(lo, lb)
+    swing_lo_prev = _prev(_rolling_min(lo, lb), lb)
+    swing_hi_now = _rolling_max(h, lb)
+    swing_hi_prev = _prev(_rolling_max(h, lb), lb)
+    roc = (c - _prev(c, lb)) / atr_f
+    roc_prev = _prev(roc, 3)
+    adx = np.nan_to_num(x["adx"], nan=0.0)
+    with np.errstate(invalid="ignore"):
+        buy = (swing_lo_now > swing_lo_prev) & (roc > 0.8) & (roc > roc_prev) & (c > x["ema50"]) & (c > _prev(swing_hi_now, 1)) & (adx >= 18.0)
+        sell = (swing_hi_now < swing_hi_prev) & (roc < -0.8) & (roc < roc_prev) & (c < x["ema50"]) & (c < _prev(swing_lo_now, 1)) & (adx >= 18.0)
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.70
+
+
 PREMIER_PROJECTS: dict[
     str,
     tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]],
@@ -795,6 +872,24 @@ PREMIER_PROJECTS: dict[
         f_session_orb_vwap_impulse,
         {"or_min": [30, 60], "win_min": [180, 240], "flt": ["none"]},
         {"or_min": 30, "win_min": 240, "flt": "none"},
+    ),
+    "NFI_DIP_ABSORPTION": (
+        "NFI Dip Emilimi (Hacimli Dönüş)",
+        f_nfi_dip_absorption,
+        {"drop": [1.5, 1.8, 2.2], "rvol": [1.0, 1.15, 1.35], "flt": ["none", "ema200"]},
+        {"drop": 1.8, "rvol": 1.15, "flt": "none"},
+    ),
+    "MACD_BB_INFLECTION": (
+        "MACD + Bollinger Dönüş Noktası",
+        f_macd_bb_inflection,
+        {"win": [2, 3, 5], "flt": ["none", "ema200"]},
+        {"win": 3, "flt": "none"},
+    ),
+    "SMT_RS_MOMENTUM": (
+        "SMT Göreli Güç İvmesi",
+        f_smt_rs_momentum,
+        {"lb": [8, 12, 20], "flt": ["none", "ema200"]},
+        {"lb": 12, "flt": "none"},
     ),
 }
 

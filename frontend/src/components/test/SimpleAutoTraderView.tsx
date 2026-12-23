@@ -465,7 +465,7 @@ export function SimpleAutoTraderView({ onOpenAdvanced }: { onOpenAdvanced: () =>
         </div>
         {novaOn && (
           <p data-testid="nova-autotrader-note" className="mt-2 text-[11px] leading-relaxed text-emerald-200/90">
-            ✦ NOVA (NOVA_CORTEX_V5): Seçili periyotta ({cfg.default_timeframe || "1h"}) kapanmış gerçek mumlarla bağımsız
+            ✦ NOVA (NOVA_PAIR_TF_DNA_V7): Seçili periyotta ({cfg.default_timeframe || "1h"}) kapanmış gerçek mumlarla bağımsız
             12 uzman konseyini çalıştırır; sinyal kendi dinamik çıkış planıyla (TP1 kısmi kâr + sonraki mum kâr kilidi + ATR
             iz süren stop) açılır ve işlem kapandığında sonuç kimliğiyle tekrarlanmaz biçimde NOVA adaptif ağırlıklarına geri
             beslenir.

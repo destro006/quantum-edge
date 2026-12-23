@@ -4,14 +4,31 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import time
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Optional, Sequence
 
 from app.nova import NOVA_ENGINE_VERSION
 from app.nova.config_state import nova_db_path
 
 MAX_NOVA_LEDGER_ROWS = 5000
+
+# A signal counts as live forward evidence only when it was recorded while still OPEN, soon after its bar closed,
+# and after both the registry was fixed and this engine version went live. A chart opened hours later replays
+# signals whose outcomes are already known: those are history (in-sample), never forward evidence.
+FORWARD_MAX_RECORD_LAG_SEC = 600
+_VERSION_ACTIVATED_TS: dict[str, int] = {}
+# Parallel evaluations (bundle) may open a fresh database at the same time: schema setup runs once, under a lock.
+_SCHEMA_LOCK = threading.Lock()
+
+DDL_META = """
+CREATE TABLE IF NOT EXISTS nova_engine_versions (
+    engine_version TEXT PRIMARY KEY,
+    activated_ts INTEGER NOT NULL
+);
+"""
 
 # In-memory sync fingerprint cache: avoids redundant SQLite INSERT/UPDATE/DELETE locks on fast timeframe clicks
 _LAST_LEDGER_SYNC_SIG: dict[tuple[str, str, str], tuple[int, int, int, int]] = {}
@@ -72,6 +89,10 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("mae_r", "REAL NOT NULL DEFAULT 0.0"),
     ("pathology", "TEXT NOT NULL DEFAULT ''"),
     ("pathology_tr", "TEXT NOT NULL DEFAULT ''"),
+    ("cost_r", "REAL NOT NULL DEFAULT 0.0"),
+    ("mfe_before_sl_r", "REAL NOT NULL DEFAULT 0.0"),
+    ("bars_held", "INTEGER NOT NULL DEFAULT 0"),
+    ("dna_cell", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -82,6 +103,30 @@ def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) 
     for col_name, col_def in _MIGRATION_COLUMNS:
         if col_name not in existing:
             conn.execute(f"ALTER TABLE nova_signal_ledger ADD COLUMN {col_name} {col_def}")
+    conn.executescript(DDL_META)
+    conn.execute(
+        "INSERT OR IGNORE INTO nova_engine_versions (engine_version, activated_ts) VALUES (?, ?)",
+        (NOVA_ENGINE_VERSION, int(time.time())),
+    )
+    row = conn.execute(
+        "SELECT activated_ts FROM nova_engine_versions WHERE engine_version = ?", (NOVA_ENGINE_VERSION,)
+    ).fetchone()
+    _VERSION_ACTIVATED_TS[db_key] = int(row[0]) if row else int(time.time())
+    # Older versions' live-forward rows are evidence: archive them (never silently delete), then clear the table.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS nova_signal_ledger_archive AS SELECT * FROM nova_signal_ledger WHERE 0"
+    )
+    cols_live = [str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()]
+    cols_arch = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger_archive)").fetchall()}
+    for c in cols_live:
+        if c not in cols_arch:
+            conn.execute(f"ALTER TABLE nova_signal_ledger_archive ADD COLUMN {c}")
+    col_list = ", ".join(cols_live)
+    conn.execute(
+        f"INSERT INTO nova_signal_ledger_archive ({col_list}) SELECT {col_list} FROM nova_signal_ledger"
+        " WHERE engine_version != ? AND is_live_forward = 1",
+        (NOVA_ENGINE_VERSION,),
+    )
     conn.execute("DELETE FROM nova_signal_ledger WHERE engine_version != ?", (NOVA_ENGINE_VERSION,))
     # Purge pre-calibration historical backtest rows (`is_live_forward = 0`) once on startup so recalibrated councils reflect immediately
     conn.execute("DELETE FROM nova_signal_ledger WHERE is_live_forward = 0")
@@ -100,16 +145,19 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
         if str(target) not in _SCHEMA_VERIFIED_PATHS:
-            conn.executescript(DDL_LEDGER)
-            _ensure_schema_and_version_isolation(conn, str(target))
+            with _SCHEMA_LOCK:
+                if str(target) not in _SCHEMA_VERIFIED_PATHS:
+                    conn.executescript(DDL_LEDGER)
+                    _ensure_schema_and_version_isolation(conn, str(target))
         return conn
     except Exception as exc:
         if is_sqlite_disk_full_error(exc):
             tmp_p = resolve_tmp_fallback_db_path("qe_nova_signals_fallback.db")
             conn = sqlite3.connect(str(tmp_p), timeout=12.0)
             conn.row_factory = sqlite3.Row
-            conn.executescript(DDL_LEDGER)
-            _ensure_schema_and_version_isolation(conn, str(tmp_p))
+            with _SCHEMA_LOCK:
+                conn.executescript(DDL_LEDGER)
+                _ensure_schema_and_version_isolation(conn, str(tmp_p))
             return conn
         raise
 
@@ -238,6 +286,30 @@ def _resolve_orphaned_open_rows_against_bars(
         )
 
 
+def forward_start_ts_sync(registered_forward_ts: int = 0, db_path: Optional[Path] = None) -> int:
+    """First bar time that can count as live forward evidence for the running engine version."""
+    key = str(db_path or nova_db_path())
+    if key not in _VERSION_ACTIVATED_TS:
+        _connect_ledger_sync(db_path).close()
+    return max(int(registered_forward_ts or 0), int(_VERSION_ACTIVATED_TS.get(key, 0)))
+
+
+def is_forward_record(
+    signal: dict[str, Any], timeframe: str, forward_start_ts: int, now_ts: Optional[float] = None
+) -> bool:
+    """Recorded while still OPEN, within FORWARD_MAX_RECORD_LAG_SEC (or 2 bars) of its bar close, after the start."""
+    from app.nova.engine import TF_SEC_MAP
+
+    if forward_start_ts <= 0:
+        return False
+    bar_ts = int(signal["bar_ts"])
+    if bar_ts < forward_start_ts or str(signal.get("outcome") or "OPEN") != "OPEN":
+        return False
+    tf_sec = int(TF_SEC_MAP.get(timeframe, 900))
+    now = float(time.time() if now_ts is None else now_ts)
+    return (now - (bar_ts + tf_sec)) <= max(FORWARD_MAX_RECORD_LAG_SEC, 2 * tf_sec)
+
+
 def sync_and_read_nova_ledger_sync(
     symbol: str,
     timeframe: str,
@@ -263,6 +335,8 @@ def sync_and_read_nova_ledger_sync(
 
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _connect_ledger_sync(db_path)
+    fwd_start = forward_start_ts_sync(registered_forward_ts, db_path)
+    now_rec = time.time()
     try:
         if needs_write and (computed_signals or closed_bars):
             if computed_signals:
@@ -276,8 +350,9 @@ def sync_and_read_nova_ledger_sync(
                         htf_aligned, flow_aligned, adaptive_weight, tp1_hit,
                         mfe_r, mae_r, pathology, pathology_tr,
                         outcome, outcome_label_tr, realized_r, exit_reason, resolved_ts,
-                        reason_tr, is_live_forward, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        reason_tr, is_live_forward, created_at,
+                        cost_r, mfe_before_sl_r, bars_held, dna_cell
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -314,8 +389,12 @@ def sync_and_read_nova_ledger_sync(
                             str(s.get("exit_reason") or "OPEN"),
                             int(s["resolved_ts"]) if s.get("resolved_ts") is not None else None,
                             str(s["reason_tr"])[:950],
-                            1 if (registered_forward_ts > 0 and int(s["bar_ts"]) >= registered_forward_ts) else 0,
+                            1 if is_forward_record(s, timeframe, fwd_start, now_rec) else 0,
                             now_iso,
+                            float(s.get("cost_r", 0.0) or 0.0),
+                            float(s.get("mfe_before_sl_r", 0.0) or 0.0),
+                            int(s.get("bars_held", 0) or 0),
+                            str(s.get("dna_cell") or ""),
                         )
                         for s in computed_signals
                     ],
@@ -332,6 +411,8 @@ def sync_and_read_nova_ledger_sync(
                         float(s["realized_r"]),
                         str(s.get("exit_reason") or s["outcome"]),
                         int(s["resolved_ts"]) if s.get("resolved_ts") is not None else None,
+                        float(s.get("mfe_before_sl_r", 0.0) or 0.0),
+                        int(s.get("bars_held", 0) or 0),
                         str(s["symbol"]),
                         str(s["timeframe"]),
                         int(s["bar_ts"]),
@@ -344,7 +425,8 @@ def sync_and_read_nova_ledger_sync(
                         """
                         UPDATE nova_signal_ledger
                         SET tp1_hit=?, mfe_r=?, mae_r=?, pathology=?, pathology_tr=?,
-                            outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?
+                            outcome=?, outcome_label_tr=?, realized_r=?, exit_reason=?, resolved_ts=?,
+                            mfe_before_sl_r=?, bars_held=?
                         WHERE symbol=? AND timeframe=? AND bar_ts=? AND outcome='OPEN'
                         """,
                         updates,
@@ -364,9 +446,9 @@ def sync_and_read_nova_ledger_sync(
                 conn.execute(
                     """
                     DELETE FROM nova_signal_ledger
-                    WHERE id NOT IN (
+                    WHERE is_live_forward = 0 AND id NOT IN (
                         SELECT id FROM nova_signal_ledger
-                        ORDER BY bar_ts DESC
+                        ORDER BY is_live_forward DESC, bar_ts DESC
                         LIMIT ?
                     )
                     """,
@@ -451,6 +533,10 @@ def _row_to_signal_dict(r: sqlite3.Row) -> dict[str, Any]:
         "resolved_ts": int(r["resolved_ts"]) if r["resolved_ts"] is not None else None,
         "reason_tr": str(r["reason_tr"]),
         "is_live_forward": bool(r["is_live_forward"]),
+        "cost_r": float(r["cost_r"]) if "cost_r" in keys and r["cost_r"] is not None else 0.0,
+        "mfe_before_sl_r": float(r["mfe_before_sl_r"]) if "mfe_before_sl_r" in keys and r["mfe_before_sl_r"] is not None else 0.0,
+        "bars_held": int(r["bars_held"]) if "bars_held" in keys and r["bars_held"] is not None else 0,
+        "dna_cell": str(r["dna_cell"]) if "dna_cell" in keys and r["dna_cell"] else "",
     }
 
 

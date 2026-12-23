@@ -35,7 +35,7 @@ from app.nova.engine import (
     load_nova_registry,
     resolve_nova_timeframe,
 )
-from app.nova.ledger import forward_ledger_summary_sync, sync_and_read_nova_ledger
+from app.nova.ledger import forward_ledger_summary_sync, forward_start_ts_sync, sync_and_read_nova_ledger
 from app.nova.paper_learning import (
     backfill_verified_nova_paper_trades_sync,
     load_causal_paper_outcomes_sync,
@@ -118,6 +118,29 @@ async def _ensure_verified_paper_backfill(now_ts: float) -> Optional[dict[str, A
         return rep
     except Exception:
         return None
+
+
+_BACKFILL_TASK: Optional[asyncio.Task[Optional[dict[str, Any]]]] = None
+_LAST_BACKFILL_REPORT: Optional[dict[str, Any]] = None
+MIN_FORWARD_RESOLVED = 3  # the badge shows a win rate only from this many resolved live-forward signals
+
+
+def _schedule_paper_backfill(now_ts: float) -> Optional[dict[str, Any]]:
+    """Runs the paper-trade backfill in the background (never blocks a request); returns the last finished report."""
+    global _BACKFILL_TASK
+
+    if _BACKFILL_TASK is None or _BACKFILL_TASK.done():
+        async def _run() -> Optional[dict[str, Any]]:
+            global _LAST_BACKFILL_REPORT
+            rep = await _ensure_verified_paper_backfill(now_ts)
+            if rep is not None:
+                _LAST_BACKFILL_REPORT = rep
+            return rep
+
+        _BACKFILL_TASK = asyncio.create_task(_run())
+        _BG_AI_TASKS.add(_BACKFILL_TASK)
+        _BACKFILL_TASK.add_done_callback(_BG_AI_TASKS.discard)
+    return _LAST_BACKFILL_REPORT
 
 
 async def _get_cached_adaptive_weights(now_ts: float) -> dict[str, Any]:
@@ -331,7 +354,7 @@ async def _compute_full_nova_slot_async(
         return await existing_task
 
     async def _run_eval() -> dict[str, Any]:
-        await _ensure_verified_paper_backfill(now_ts)
+        _schedule_paper_backfill(now_ts)
         adaptive_on = bool(cfg.get("adaptive_weights_enabled", True))
         sector_coro = (
             get_live_crypto_sector_timeline_async(nova_tf, now_ts)
@@ -386,6 +409,8 @@ async def _compute_full_nova_slot_async(
 
         reg = load_nova_registry()
         reg_ts = int(reg.get("registered_forward_ts") or 0)
+        forward_start_ts = await asyncio.to_thread(forward_start_ts_sync, reg_ts)
+        calibration_cutoff_ts = int(reg.get("calibration_cutoff_ts") or reg_ts or 0)
         all_sigs = res.get("signals") or []
         persisted_all = await sync_and_read_nova_ledger(
             spec.symbol,
@@ -433,6 +458,8 @@ async def _compute_full_nova_slot_async(
             "persisted_all": persisted_all,
             "ai_cortex": ai_cortex,
             "paper_outcomes_applied": len(paper_rows),
+            "forward_start_ts": forward_start_ts,
+            "calibration_cutoff_ts": calibration_cutoff_ts,
         }
         _NOVA_EVAL_CACHE[cache_key] = entry
         _NOVA_EVAL_CACHE.move_to_end(cache_key)
@@ -512,47 +539,50 @@ def _format_nova_signals_payload(
     )
     persisted_in_range = [s for s in persisted_filtered if int(s["bar_ts"]) >= window_start_ts]
 
-    full_stats = summarize_nova_signals(persisted_filtered or visible_all_sigs)
-    range_stats = summarize_nova_signals(persisted_in_range)
+    # Honest accuracy: only signals recorded live (OPEN, right after their bar closed, after the engine version went
+    # live) count. Replayed history overlaps the calibration period: shown apart, labelled in-sample, never as the
+    # badge. The registry's own blind-test evidence is never presented as this chart's accuracy.
+    cutoff_ts = int(eval_pack.get("calibration_cutoff_ts") or 0)
+    for sg in persisted_filtered:
+        sg["is_oos"] = bool(sg.get("is_live_forward")) or (cutoff_ts > 0 and int(sg["bar_ts"]) >= cutoff_ts)
+    forward_all = [s for s in persisted_filtered if s.get("is_live_forward")]
+    forward_in_range = [s for s in forward_all if int(s["bar_ts"]) >= window_start_ts]
+    oos_replay = [s for s in persisted_filtered if s["is_oos"] and not s.get("is_live_forward")]
+    in_sample = [s for s in persisted_filtered if not s["is_oos"]]
+    fwd_stats = summarize_nova_signals(forward_all)
+    range_stats = summarize_nova_signals(forward_in_range)
+    oos_replay_stats = summarize_nova_signals(oos_replay)
+    oos_all_stats = summarize_nova_signals(forward_all + oos_replay)
+    in_sample_stats = summarize_nova_signals(in_sample)
     last_sig = (persisted_filtered or visible_all_sigs)[-1] if (persisted_filtered or visible_all_sigs) else None
 
     ev = res.get("slot_evidence") or {}
-    oos_ev = ev.get("oos") or {}
-
-    # Always resolve a verified accuracy rate for 1m, 5m, 10m, 15m, 30m, 1h, 4h (never blank/undefined!)
-    if range_stats["count"] >= 3:
+    display_stats: Optional[dict[str, Any]]
+    if range_stats["count"] >= MIN_FORWARD_RESOLVED:
         display_stats = range_stats
-        accuracy_scope_tr = f"{range_key} Aralığı"
-    elif full_stats["count"] > 0:
-        display_stats = full_stats
-        accuracy_scope_tr = "Tam Seri"
-    elif int(oos_ev.get("n") or 0) > 0:
-        oos_n = int(oos_ev.get("n") or 0)
-        oos_wr = float(oos_ev.get("wr") or 0.0)
-        oos_wins = int(round(oos_n * oos_wr / 100.0))
-        display_stats = {
-            **full_stats,
-            "count": oos_n,
-            "wins": oos_wins,
-            "losses": max(0, oos_n - oos_wins),
-            "win_rate_pct": oos_wr,
-            "profit_factor": float(oos_ev.get("pf") or 0.0),
-            "net_r": float(oos_ev.get("net_r") or 0.0),
-            "expectancy_r": float(oos_ev.get("exp_r") or 0.0),
-        }
-        accuracy_scope_tr = "Kör Test"
+        accuracy_scope_tr = f"Canlı İleri Test · {range_key}"
+    elif fwd_stats["count"] >= MIN_FORWARD_RESOLVED:
+        display_stats = fwd_stats
+        accuracy_scope_tr = "Canlı İleri Test · Tümü"
+    elif oos_all_stats["count"] >= MIN_FORWARD_RESOLVED:
+        display_stats = oos_all_stats
+        accuracy_scope_tr = "Kalibrasyon Sonrası (OOS)"
     else:
-        display_stats = range_stats if range_stats["count"] > 0 else full_stats
-        accuracy_scope_tr = "Canlı Seri"
+        display_stats = None
+        accuracy_scope_tr = f"OOS Ölçülüyor ({oos_all_stats['count']}/{MIN_FORWARD_RESOLVED} sonuç)"
 
-    accuracy_pct = float(display_stats.get("win_rate_pct") or 0.0)
-    profit_factor = float(display_stats.get("profit_factor") or 0.0)
-    resolved_count = int(display_stats.get("count") or 0)
+    accuracy_pct: Optional[float] = float(display_stats["win_rate_pct"]) if display_stats else None
+    profit_factor: Optional[float] = float(display_stats["profit_factor"]) if display_stats else None
+    resolved_count = int(display_stats["count"]) if display_stats else int(oos_all_stats.get("count") or 0)
+    acc_txt = (
+        f"İsabet %{round(accuracy_pct)} (PF {profit_factor:.2f}, {accuracy_scope_tr} n={display_stats['count']})"
+        if display_stats is not None and accuracy_pct is not None and profit_factor is not None
+        else accuracy_scope_tr
+    )
 
     status_tr = (
-        f"✦ NOVA V5 {tf_tr} Bağımsız AI Konseyi ({res.get('xray', {}).get('specialists_tr', '')}) · "
-        f"İsabet %{round(accuracy_pct)} (PF {profit_factor:.2f}, {accuracy_scope_tr} n={resolved_count}) · "
-        f"MAE/MFE Öz-Öğrenen Beyin Aktif"
+        f"✦ NOVA V7 · {res.get('council_title_tr') or (tf_tr + ' Bağımsız AI Konseyi')} ({res.get('xray', {}).get('specialists_tr', '')}) · {acc_txt} · "
+        f"Geçmiş tekrar (örneklem-içi) n={in_sample_stats['count']}"
     )
 
     return {
@@ -582,9 +612,15 @@ def _format_nova_signals_payload(
         "profit_factor": profit_factor,
         "resolved_count": resolved_count,
         "accuracy_scope_tr": accuracy_scope_tr,
-        "stats": display_stats,
+        "stats": display_stats if display_stats is not None else oos_all_stats,
         "stats_range": range_stats,
-        "stats_full_window": full_stats,
+        "stats_full_window": oos_all_stats,
+        "stats_live_forward": fwd_stats,
+        "stats_oos_replay": oos_replay_stats,
+        "stats_in_sample": in_sample_stats,
+        "in_sample_note_tr": "Kalibrasyon dönemindeki geçmiş tekrar örneklem-içidir: isabet olarak sayılmaz.",
+        "forward_start_ts": int(eval_pack.get("forward_start_ts") or 0),
+        "calibration_cutoff_ts": cutoff_ts,
         "total_signals_available": len(persisted_filtered or visible_all_sigs),
         "last_signal": last_sig,
         "signals": persisted_in_range,
@@ -650,7 +686,7 @@ async def get_nova_state() -> dict[str, Any]:
     cfg = await get_nova_config()
     reg = load_nova_registry()
     now_ts = time.time()
-    backfill_rep = await _ensure_verified_paper_backfill(now_ts)
+    backfill_rep = _schedule_paper_backfill(now_ts)
     ledger_rep, weights_pack, recent_ai, paper_rep = await asyncio.gather(
         asyncio.to_thread(forward_ledger_summary_sync),
         _get_cached_adaptive_weights(now_ts),
@@ -769,9 +805,17 @@ async def get_nova_signals_bundle(
             )
         return {"enabled": False, "symbol": spec.symbol, "range_key": range_key, "packs": packs}
 
-    eval_by_tf: dict[str, dict[str, Any]] = {}
-    for n_tf in ("15m", "10m", "5m", "1m", "30m", "1h", "4h"):
-        eval_by_tf[n_tf] = await _compute_full_nova_slot_async(spec, n_tf, cfg, time.time())
+    # In parallel (at most 3 evaluations at once, each runs in a worker thread): a cold bundle used to cost the sum
+    # of all 7 timeframes.
+    sem = asyncio.Semaphore(3)
+
+    async def _one(n_tf: str) -> tuple[str, dict[str, Any]]:
+        async with sem:
+            return n_tf, await _compute_full_nova_slot_async(spec, n_tf, cfg, time.time())
+
+    eval_by_tf: dict[str, dict[str, Any]] = dict(
+        await asyncio.gather(*(_one(t) for t in ("15m", "10m", "5m", "1m", "30m", "1h", "4h")))
+    )
 
     packs_out: dict[str, dict[str, Any]] = {}
     for req_tf in chart_tfs:

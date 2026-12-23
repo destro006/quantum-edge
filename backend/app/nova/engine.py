@@ -21,6 +21,7 @@ Core Architecture (100% Closed-Bar Causal, `synthetic: false`, `lookahead = 0`):
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import lru_cache
 import json
 import math
@@ -447,11 +448,11 @@ def resolve_nova_timeframe(requested_tf: str) -> tuple[str, bool, Optional[str]]
     if tf in NOVA_SUPPORTED_TFS:
         return tf, False, None
     if tf == "3m":
-        return "5m", True, "3dk grafiğinde bağımsız 5dk NOVA V5 mikro-yapı motoru aktif"
+        return "5m", True, "3dk grafiğinde bağımsız 5dk NOVA V7 mikro-yapı motoru aktif"
     if tf == "2h":
-        return "4h", True, "2sa grafiğinde doğrulanmış 4sa NOVA V5 makro swing motoru aktif"
+        return "4h", True, "2sa grafiğinde doğrulanmış 4sa NOVA V7 makro swing motoru aktif"
     if tf in ("1d", "1w"):
-        return "4h", True, "Günlük grafikte doğrulanmış 4sa NOVA V5 makro swing motoru aktif"
+        return "4h", True, "Günlük grafikte doğrulanmış 4sa NOVA V7 makro swing motoru aktif"
     return "15m", False, None
 
 
@@ -515,9 +516,11 @@ def resolve_microstructure_profile(symbol: str, asset_class: str) -> str:
 # Every switch below was ablated one-by-one on the Train (45%) and Validation (25%) slices of real cached OHLCV
 # (17 deep symbols x 6 timeframes + 25-symbol 15m vault pool). A switch is ON only when it improved Net R without
 # degrading Profit Factor on both slices (or clearly on Validation with neutral Train). Switches that lost on
-# Train/Validation stay implemented but OFF (`crypto_gate_traps`, `crypto_gate_session`, `crypto_sl_tier`,
-# `crypto_reserve_lock`, `crypto_book_policy`, `btc_leader`, `alt_breadth_floor`, `tokyo_books`, `orb_specialist`,
-# `gbp_wick_buffer`), and can be enabled per call through `omni_overrides` for research.
+# Train/Validation stay implemented but OFF (`crypto_gate_traps`, `crypto_book_policy`, `alt_breadth_floor`,
+# `tokyo_books`), and can be enabled per call through `omni_overrides` for research.
+# NOTE (2026-12-23 audit): this comment used to list `crypto_gate_session`, `crypto_sl_tier`, `crypto_reserve_lock`,
+# `btc_leader`, `orb_specialist` and `gbp_wick_buffer` as OFF, but the table below has them ON. The table is what
+# runs; their Train/Validation evidence is re-checked in the V7 walk-forward before any change.
 OMNI_PROFILE_FEATURES: dict[str, dict[str, bool]] = {
     "GOLD_SPOT": {"pullback_reset": True},
     "SILVER_HIGH_BETA": {"silver_sl_only": True},
@@ -568,6 +571,11 @@ _ALL_OMNI_FLAGS: tuple[str, ...] = (
     "crypto_book_policy",
     "crypto_book_cleanup",
     "profile_exits",
+    # V7 pair x timeframe DNA switches (OFF unless a registry slot's `dna_features` turns them on after winning
+    # Train + Validation in `tools/nova_dna_v7_tournament.py`)
+    "dna_regime_router",
+    "dna_early_be",
+    "dna_stale_derisk",
 )
 
 
@@ -796,6 +804,65 @@ def filter_strictly_closed_bars(
                 pass
         by_ts[ts] = item
     return [by_ts[k] for k in sorted(by_ts)]
+
+
+DNA_EARLY_BE_TRIGGER_R = 0.60
+DNA_EARLY_BE_BUFFER_R = 0.06
+DNA_STALE_FRAC = 0.42
+DNA_STALE_MIN_R = 0.38
+DNA_VETO_LABELS_TR: dict[str, str] = {
+    "DNA_TREND_REGIME_MISSING": "Rejim yönlendirici: trend sinyali için ADX ≥ 21 ve verimlilik oranı ≥ 0.26 gerekli",
+    "DNA_RANGE_EDGE_MISSING": "Rejim yönlendirici: ortalamaya dönüş sinyali aralığın kenarında değil (alt %30 / üst %30)",
+    "DNA_MID_RANGE_CHOP": "Rejim yönlendirici: düşük ADX'li orta bant kararsızlığı (%42–%58) — sıkışma yok",
+    "DNA_DI_OUTLIER": "Rejim yönlendirici: karşı yön DI aşırı güçlü — ters akışa girilmez",
+}
+
+
+def compute_dna_regime_arrays(c: np.ndarray, h: np.ndarray, lo: np.ndarray, win: int = 20, rng_win: int = 48) -> dict[str, np.ndarray]:
+    """Causal regime features at each closed bar: efficiency ratio, lag-1 return autocorrelation, range position."""
+    n = len(c)
+    er = np.zeros(n, dtype=np.float64)
+    acf1 = np.zeros(n, dtype=np.float64)
+    rng_pct = np.full(n, 0.5, dtype=np.float64)
+    if n <= win + 2:
+        return {"er": er, "acf1": acf1, "rng_pct": rng_pct}
+    absdiff = np.abs(np.diff(c, prepend=c[0]))
+    csum = np.cumsum(absdiff)
+    path = csum[win:] - csum[:-win]
+    er[win:] = np.abs(c[win:] - c[:-win]) / np.maximum(path, 1e-12)
+    r = np.diff(np.log(np.maximum(c, 1e-12)), prepend=np.log(max(c[0], 1e-12)))
+    for i in range(win + 1, n):
+        a = r[i - win + 1 : i + 1]
+        b = r[i - win : i]
+        sa, sb = float(np.std(a)), float(np.std(b))
+        if sa > 1e-12 and sb > 1e-12:
+            acf1[i] = float(np.mean((a - a.mean()) * (b - b.mean())) / (sa * sb))
+    for i in range(rng_win - 1, n):
+        hi = float(np.max(h[i - rng_win + 1 : i + 1]))
+        low = float(np.min(lo[i - rng_win + 1 : i + 1]))
+        if hi - low > 1e-12:
+            rng_pct[i] = (float(c[i]) - low) / (hi - low)
+    return {"er": er, "acf1": acf1, "rng_pct": rng_pct}
+
+
+def dna_regime_veto_code(
+    reg: dict[str, np.ndarray], i: int, d: int, *, is_mean_rev: bool, adx_val: float, pdi: float, mdi: float, is_squeeze: bool
+) -> str:
+    """V7 dual-regime router: trend books need a trending tape, mean-reversion books need a range edge."""
+    er, acf, rp = float(reg["er"][i]), float(reg["acf1"][i]), float(reg["rng_pct"][i])
+    if (d == 1 and mdi >= 40.0 and mdi - pdi >= 20.0) or (d == -1 and pdi >= 40.0 and pdi - mdi >= 20.0):
+        return "DNA_DI_OUTLIER"
+    if adx_val < 21.0 and 0.42 <= rp <= 0.58 and not is_squeeze:
+        return "DNA_MID_RANGE_CHOP"
+    if is_mean_rev:
+        if not (adx_val < 21.0 or acf < 0.0):
+            return "DNA_RANGE_EDGE_MISSING"
+        if (d == 1 and rp > 0.30) or (d == -1 and rp < 0.70):
+            return "DNA_RANGE_EDGE_MISSING"
+        return ""
+    if not is_squeeze and not (adx_val >= 21.0 and er >= 0.26):
+        return "DNA_TREND_REGIME_MISSING"
+    return ""
 
 
 def get_slot_config(symbol: str, asset_group: str, nova_tf: str) -> dict[str, Any]:
@@ -1077,9 +1144,10 @@ def evaluate_nova_series_sync(
     asset_group = resolve_asset_group(symbol, asset_class)
     is_gold = str(symbol or "").upper() in ("XAUUSD", "XAGUSD") or asset_group == "GOLD_METALS"
     micro_profile = resolve_microstructure_profile(symbol, asset_class)
-    feats = resolve_omni_features(micro_profile, omni_overrides)
-    is_crypto_alt = micro_profile == "CRYPTO_ALT"
     slot = get_slot_config(symbol, asset_group, nova_tf)
+    slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
+    feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
+    is_crypto_alt = micro_profile == "CRYPTO_ALT"
     raw_lb = slot.get("long_book")
     raw_sb = slot.get("short_book")
     cap_override = 0
@@ -1163,6 +1231,7 @@ def evaluate_nova_series_sync(
     ext20_arr = (c - e20) / atr_s
     rsi_s = np.nan_to_num(rsi14, nan=50.0)
     clv = (c - lo) / np.maximum(h - lo, 1e-9)
+    dna_regime = compute_dna_regime_arrays(c, h, lo) if feats["dna_regime_router"] else None
 
     # 1. Causal Context Ribbon (self-contained on own bars for 1m/5m/10m — ZERO 10m gatekeeping!)
     htf_bias_arr, _htf_adx_arr, parent_tf_tr = build_causal_htf_bias_array(bars_list, nova_tf, htf_closed_bars)
@@ -2044,6 +2113,18 @@ def evaluate_nova_series_sync(
                 last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya yüksek AI olasılık uyumu bekleniyor"
             continue
 
+        if dna_regime is not None and not shield_consensus:
+            dna_veto = dna_regime_veto_code(
+                dna_regime, i, dir_int, is_mean_rev=is_mean_rev, adx_val=adx_val,
+                pdi=float(np.nan_to_num(x["pdi"][i], nan=0.0)), mdi=float(np.nan_to_num(x["mdi"][i], nan=0.0)),
+                is_squeeze=fam_key in ("CRYPTO_SQUEEZE_EXPANSION", "SQUEEZE", "SQUEEZE_P"),
+            )
+            if dna_veto:
+                if i == n - 1:
+                    last_veto_code = dna_veto
+                    last_veto_tr = DNA_VETO_LABELS_TR.get(dna_veto, dna_veto)
+                continue
+
         chosen_exit = select_nova_exit_plan(
             fam_key,
             quality_grade=quality_grade,
@@ -2055,6 +2136,11 @@ def evaluate_nova_series_sync(
             micro_profile=micro_profile,
             profile_exits_enabled=feats["profile_exits"],
         )
+
+        if feats["dna_early_be"]:
+            chosen_exit = replace(chosen_exit, be_trigger_r=DNA_EARLY_BE_TRIGGER_R, be_buffer_r=DNA_EARLY_BE_BUFFER_R)
+        if feats["dna_stale_derisk"]:
+            chosen_exit = replace(chosen_exit, stale_frac=DNA_STALE_FRAC, stale_min_r=DNA_STALE_MIN_R)
 
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
         eff_sl_mult = raw_sl_mult * ai_sl_buffer
@@ -2072,6 +2158,8 @@ def evaluate_nova_series_sync(
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
         )
+        if sim is not None and dna_regime is not None and float(sim["cost_r"]) * 5.0 > float(chosen_exit.tp1_r):
+            sim = None  # V7 fee trap: the first target is under 5x the round-trip cost
         if sim is None:
             if i == n - 1:
                 last_veto_code = "FEE_TO_TARGET_GUARD"
@@ -2223,6 +2311,9 @@ def evaluate_nova_series_sync(
                 "trail_atr_mult": chosen_exit.trail_atr_mult,
                 "structural_atr_px": sim["structural_atr_px"],
                 "cost_r": sim["cost_r"],
+                "mfe_before_sl_r": round(float(sim.get("mfe_before_sl_r", 0.0) or 0.0), 4),
+                "bars_held": int(sim.get("bars_held", 0) or 0),
+                "dna_cell": f"{symbol}|{nova_tf}|{micro_profile}",
                 "score": score,
                 "quality_grade": quality_grade,
                 "exit_profile": chosen_exit.profile_code,

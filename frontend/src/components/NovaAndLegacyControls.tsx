@@ -29,7 +29,7 @@ export interface NovaAndLegacyControlsProps {
   timeframe: string;
   rangeKey: ChartHistoryRangeKey;
   onSelectRange?: (r: ChartHistoryRangeKey) => void;
-  /** CONTROL 1: Dedicated NOVA V5 independent multi-timeframe (1dk-4sa) signal control */
+  /** CONTROL 1: Dedicated NOVA V7 independent multi-timeframe (1dk-4sa) signal control */
   novaOn: boolean;
   onToggleNova: () => void;
   novaPack: NovaSignalsResponse | null;
@@ -178,41 +178,20 @@ export function NovaAndLegacyControls({
 
   const h = size === "xs" ? "h-6 text-[10.5px]" : "py-0.5 text-[10px] sm:text-[11px]";
   const tfChip = TF_TR_SHORT[timeframe] ?? matchedPack?.timeframe_label_tr ?? timeframe;
-  const oosEv = matchedPack?.slot_evidence?.oos;
-  const st = matchedPack?.stats;
-  const fullSt = matchedPack?.stats_full_window;
-
-  const hasExplicitAcc =
-    matchedPack?.accuracy_pct !== undefined &&
-    matchedPack.accuracy_pct !== null &&
-    (Number(matchedPack.resolved_count ?? 0) > 0 || Number(matchedPack.accuracy_pct) > 0);
-
-  const wrVal: number | undefined = hasExplicitAcc
-    ? Number(matchedPack!.accuracy_pct)
-    : st && st.count > 0
-      ? st.win_rate_pct
-      : fullSt && fullSt.count > 0
-        ? fullSt.win_rate_pct
-        : oosEv && oosEv.n > 0
-          ? oosEv.wr
-          : undefined;
-
+  // Out-of-sample only: the server sends accuracy_pct = null until 3 OOS signals have resolved. No fallback to the
+  // in-sample replay or to the registry's calibration evidence (those flatter the chart on its training bars).
+  const wrVal: number | undefined =
+    matchedPack?.accuracy_pct !== undefined && matchedPack.accuracy_pct !== null
+      ? Number(matchedPack.accuracy_pct)
+      : undefined;
   const pfVal: number | undefined =
-    hasExplicitAcc && matchedPack?.profit_factor !== undefined && matchedPack.profit_factor !== null
+    wrVal !== undefined && matchedPack?.profit_factor !== undefined && matchedPack.profit_factor !== null
       ? Number(matchedPack.profit_factor)
-      : st && st.count > 0
-        ? st.profit_factor
-        : fullSt && fullSt.count > 0
-          ? fullSt.profit_factor
-          : oosEv && oosEv.n > 0
-            ? oosEv.pf
-            : undefined;
-
+      : undefined;
+  const badgeSampleCount = Number(matchedPack?.resolved_count ?? 0);
   const sigCountInRange = matchedPack?.signals?.length ?? 0;
-  const resolvedCount =
-    Number(matchedPack?.resolved_count ?? 0) ||
-    (st && st.count > 0 ? st.count : fullSt && fullSt.count > 0 ? fullSt.count : oosEv?.n ?? 0);
-  const badgeSampleCount = sigCountInRange > 0 ? sigCountInRange : resolvedCount;
+  const resolvedCount = badgeSampleCount;
+  const oosMeasuring = Boolean(matchedPack) && wrVal === undefined;
   const aplusOnly = Boolean(matchedPack?.aplus_only);
   const aiCortex = matchedPack?.ai_cortex;
 
@@ -232,7 +211,7 @@ export function NovaAndLegacyControls({
   return (
     <>
       {/* =====================================================================
-          CONTROL 1: DEDICATED NOVA V5 (1dk - 4sa BAĞIMSIZ MOTOR) SIGNAL SYSTEM
+          CONTROL 1: DEDICATED NOVA V7 (1dk - 4sa BAĞIMSIZ MOTOR) SIGNAL SYSTEM
          ===================================================================== */}
       <div ref={novaBtnRef} className="inline-flex items-center shrink-0">
         <button
@@ -242,7 +221,7 @@ export function NovaAndLegacyControls({
           onClick={onToggleNova}
           title={
             matchedPack?.status_tr ??
-            "✦ NOVA V5: 1dk, 5dk, 10dk, 15dk, 30dk, 1sa ve 4sa bağımsız dinamik motorlar; MAE/MFE öz-öğrenen yapay zeka beyni ve çift yönlü konsey."
+            "✦ NOVA V7: 1dk, 5dk, 10dk, 15dk, 30dk, 1sa ve 4sa bağımsız dinamik motorlar; MAE/MFE öz-öğrenen yapay zeka beyni ve parite × periyot özel DNA konseyleri."
           }
           className={`${h} px-2.5 rounded-l-lg border font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
             novaOn
@@ -260,6 +239,11 @@ export function NovaAndLegacyControls({
               {badgeSampleCount > 0 ? ` [${badgeSampleCount}]` : ""}
             </span>
           )}
+          {novaOn && oosMeasuring && (
+            <span data-testid="nova-accuracy-pill-measuring" className="text-emerald-300/70 font-mono">
+              · OOS ölçülüyor{badgeSampleCount > 0 ? ` [${badgeSampleCount}/3]` : ""}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -269,7 +253,7 @@ export function NovaAndLegacyControls({
             setLegacyOpen(false);
             setNovaOpen((v) => !v);
           }}
-          title="NOVA V5 yapay zeka kayıp analizini, bağımsız uzman konseyini ve canlı röntgeni göster"
+          title="NOVA V7 yapay zeka kayıp analizini, bağımsız uzman konseyini ve canlı röntgeni göster"
           className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
             novaOn
               ? "border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/25"
@@ -350,7 +334,7 @@ export function NovaAndLegacyControls({
         </button>
       </div>
 
-      {/* NOVA V5 Popover Card */}
+      {/* NOVA V7 Popover Card */}
       {novaOpen && novaPos && (
         <div
           ref={novaPanelRef}

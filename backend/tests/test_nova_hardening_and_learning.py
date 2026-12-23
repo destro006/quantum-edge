@@ -603,9 +603,13 @@ def test_bundle_instant_switch_and_1m_5m_10m_accuracy_metrics(monkeypatch) -> No
             assert pack["effective_timeframe"] == tf
             assert pack["timeframe_label_tr"] == expected_label
             assert pack["is_projected"] is False
-            assert pack["accuracy_pct"] is not None and pack["accuracy_pct"] > 0.0
-            assert pack["profit_factor"] is not None and pack["profit_factor"] > 0.0
-            assert pack["resolved_count"] > 0
+            # Phase 2A honesty: these synthetic bars all predate the registry's calibration cutoff, so they are
+            # in-sample replay. The badge must not present them as accuracy (no fallback to replay / registry evidence).
+            resolved_here = sum(1 for s in pack["signals"] if s["outcome"] in ("TP_HIT", "SL_HIT"))
+            assert pack["stats_in_sample"]["count"] >= resolved_here  # full series vs. the visible range
+            assert pack["accuracy_pct"] is None and pack["profit_factor"] is None
+            assert "Ölçülüyor" in pack["accuracy_scope_tr"]
+            assert all(not s["is_oos"] for s in pack["signals"])
 
             # Warm click latency must be sub-20ms from in-memory closed-bar cache
             t0 = time.perf_counter()

@@ -32,6 +32,15 @@ class NovaExitPlan:
     max_fee_to_tp1_ratio: float = 0.19
     profile_code: str = "TREND"
     profile_label_tr: str = "Standart Dalga Çıkışı"
+    # V7 (all OFF by default; enabled per DNA cell only when they win on Train + Validation):
+    # - early fee-covered breakeven: once MFE reaches `be_trigger_r` before TP1, the stop moves (from bar k+1) to
+    #   entry + d * (cost_r + be_buffer_r) * risk, so a stopped trade still nets about +be_buffer_r.
+    # - stale de-risk: after `stale_frac` of max hold with MFE still below `stale_min_r` and momentum turned
+    #   adverse at the bar close, the trade is closed at that close (`STALE_DERISK_EXIT`).
+    be_trigger_r: float = 0.0
+    be_buffer_r: float = 0.06
+    stale_frac: float = 0.0
+    stale_min_r: float = 0.38
 
     def describe_tr(self) -> str:
         p_pct = int(round(self.tp1_part * 100))
@@ -162,6 +171,8 @@ MEAN_REV_FAMILIES: frozenset[str] = frozenset(
         "FISHER_EXTREME",
         "MFI_PIVOT_REV",
         "STOCHRSI",
+        "NFI_DIP_ABSORPTION",
+        "MACD_BB_INFLECTION",
     }
 )
 
@@ -363,6 +374,8 @@ def simulate_nova_candidate_at(
     max_mfe_r = 0.0
     mfe_before_sl_r = 0.0
     max_mae_r = 0.0
+    be_armed = False
+    stale_after = int(math.ceil(exit_plan.stale_frac * max_hold)) if exit_plan.stale_frac > 0 else 0
 
     for k in range(fill_idx, k_end + 1):
         ok, hk, lk = float(o[k]), float(h[k]), float(lo[k])
@@ -376,7 +389,7 @@ def simulate_nova_candidate_at(
             fill = (min(ok, sl) if d == 1 else max(ok, sl)) if k > fill_idx else sl
             fill_slipped = fill - d * (base_entry * slip_rate * 0.5)
             exit_r = (fill_slipped - entry_raw) * d / risk
-            exit_reason = "TRAIL_LOCK_HIT" if part_done else "SL_HIT"
+            exit_reason = "TRAIL_LOCK_HIT" if part_done else ("BE_FEE_LOCK_HIT" if be_armed else "SL_HIT")
             k_exit = k
             mfe_before_sl_r = max_mfe_r
             break
@@ -413,6 +426,28 @@ def simulate_nova_candidate_at(
             best = max(best, fav) if d == 1 else min(best, fav)
             tr_sl = best - d * exit_plan.trail_atr_mult * atr_k * tf_scale
             sl = max(sl, tr_sl) if d == 1 else min(sl, tr_sl)
+
+        # 5. V7 early fee-covered breakeven (known at the close of bar k, protects bars k+1 onward)
+        if not part_done and not be_armed and exit_plan.be_trigger_r > 0 and max_mfe_r >= exit_plan.be_trigger_r:
+            be_armed = True
+            be_sl = entry_raw + d * (cost_r + exit_plan.be_buffer_r) * risk
+            sl = max(sl, be_sl) if d == 1 else min(sl, be_sl)
+
+        # 6. V7 stale de-risk: a trade going nowhere with momentum turning against it is closed at bar k's close
+        if (
+            stale_after > 0
+            and not part_done
+            and (k - fill_idx + 1) >= stale_after
+            and max_mfe_r < exit_plan.stale_min_r
+            and k >= 3
+        ):
+            ck = float(c[k])
+            if (ck - float(c[k - 3])) * d < 0 and (ck - entry_raw) * d < 0:
+                exit_r = (ck - entry_raw) * d / risk
+                exit_reason = "STALE_DERISK_EXIT"
+                k_exit = k
+                mfe_before_sl_r = max_mfe_r
+                break
 
     resolved = True
     if exit_r is None:
