@@ -32,7 +32,9 @@ from app.nova.engine import (
     TF_SEC_MAP,
     evaluate_nova_series_sync,
     filter_strictly_closed_bars,
+    get_slot_config,
     load_nova_registry,
+    resolve_asset_group,
     resolve_nova_timeframe,
 )
 from app.nova.ledger import forward_ledger_summary_sync, forward_start_ts_sync, sync_and_read_nova_ledger
@@ -410,7 +412,12 @@ async def _compute_full_nova_slot_async(
         reg = load_nova_registry()
         reg_ts = int(reg.get("registered_forward_ts") or 0)
         forward_start_ts = await asyncio.to_thread(forward_start_ts_sync, reg_ts)
-        calibration_cutoff_ts = int(reg.get("calibration_cutoff_ts") or reg_ts or 0)
+        # The slot that actually ran decides what is out-of-sample: a V7 DNA slot's holdout gated its deploy,
+        # so its own cutoff (last bar it saw) is later than the registry-wide one.
+        run_slot = get_slot_config(spec.symbol, resolve_asset_group(spec.symbol, spec.asset_class), nova_tf)
+        calibration_cutoff_ts = max(
+            int(reg.get("calibration_cutoff_ts") or reg_ts or 0), int(run_slot.get("calibration_cutoff_ts") or 0)
+        )
         all_sigs = res.get("signals") or []
         persisted_all = await sync_and_read_nova_ledger(
             spec.symbol,

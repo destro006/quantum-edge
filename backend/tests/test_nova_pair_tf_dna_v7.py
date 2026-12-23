@@ -166,3 +166,28 @@ def test_deployed_dna_slots_carry_walk_forward_evidence() -> None:
         h, hi = ev["holdout"], ev["incumbent_holdout"]
         assert h["count"] >= 8 and h["net_r"] > 0 and h["profit_factor"] >= 1.05 and h["net_r"] >= hi["net_r"]
         assert ev["val_ts"] < ev["hold_ts"] <= int(slot["calibration_cutoff_ts"])
+
+
+def test_dna_slot_cutoff_drives_the_oos_split(monkeypatch: Any) -> None:
+    """Bars a V7 slot's holdout gate already saw are never shown as out-of-sample for that slot."""
+    import asyncio
+
+    from app.nova import router as R
+
+    bars = _build_deterministic_wave_bars(n=420, tf_sec=900, base_ts=1_797_600_000)  # straddles the global cutoff
+    reg = json.loads(EN.REGISTRY_PATH.read_text(encoding="utf-8"))
+    base = EN.get_slot_config("XAUUSD", "GOLD_METALS", "15m")
+    reg["pair_slots"]["XAUUSD|15m"] = {**base, "use_pair_override": True, "calibration_cutoff_ts": 2_000_000_000}
+
+    async def _loader(symbol: str, nova_tf: str, now_ts: float, **_kw: Any) -> list[dict[str, Any]]:
+        return bars
+
+    monkeypatch.setattr(EN, "load_nova_registry", lambda: reg)
+    monkeypatch.setattr(R, "load_nova_registry", lambda: reg)
+    monkeypatch.setattr(R, "load_native_closed_bars_for_nova", _loader)
+    R.invalidate_nova_eval_cache()
+    pack = asyncio.run(R.get_nova_signals(symbol="XAUUSD", timeframe="15m", range_key="1A"))
+    R.invalidate_nova_eval_cache()
+    assert pack["calibration_cutoff_ts"] == 2_000_000_000
+    assert all(not s["is_oos"] for s in pack["signals"])
+    assert pack["accuracy_pct"] is None

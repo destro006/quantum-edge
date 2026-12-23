@@ -307,7 +307,8 @@ def is_forward_record(
         return False
     tf_sec = int(TF_SEC_MAP.get(timeframe, 900))
     now = float(time.time() if now_ts is None else now_ts)
-    return (now - (bar_ts + tf_sec)) <= max(FORWARD_MAX_RECORD_LAG_SEC, 2 * tf_sec)
+    lag = now - (bar_ts + tf_sec)
+    return -5.0 <= lag <= max(FORWARD_MAX_RECORD_LAG_SEC, 2 * tf_sec)  # bar must have closed (small clock skew)
 
 
 def sync_and_read_nova_ledger_sync(

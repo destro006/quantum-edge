@@ -44,6 +44,7 @@ def test_forward_record_requires_open_prompt_and_after_start() -> None:
     assert not L.is_forward_record(_sig(int(now) - 300 - 7200), "5m", start, now)  # replayed 2 h late
     assert not L.is_forward_record(_sig(start - 300), "5m", start, now)  # before the forward start
     assert not L.is_forward_record(_sig(fresh), "5m", 0, now)  # no start, no forward evidence
+    assert not L.is_forward_record(_sig(int(now) + 600), "5m", start, now)  # bar not closed yet / future stamp
 
 
 def test_new_ledger_fields_persist_and_late_replay_is_in_sample(tmp_path: Path) -> None:
