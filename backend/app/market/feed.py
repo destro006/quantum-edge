@@ -178,12 +178,16 @@ class MarketDataFeed:
                     "close": q.price,
                 }
             elif bucket > int(last["time"]):
+                # After a gap (missed bars: market break, reconnect) the forming bar opens at the first real
+                # tick, not at a stale close, so it never draws one giant bar bridging the gap.
+                gap = bucket > int(last["time"]) + step
+                op = q.price if gap else prev_close
                 buf.append(
                     {
                         "time": bucket,
-                        "open": prev_close,
-                        "high": max(prev_close, q.price),
-                        "low": min(prev_close, q.price),
+                        "open": op,
+                        "high": max(op, q.price),
+                        "low": min(op, q.price),
                         "close": q.price,
                         "volume": 0.0,
                     }

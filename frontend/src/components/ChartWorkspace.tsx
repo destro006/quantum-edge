@@ -13,7 +13,7 @@ import {
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
-import { Check, Eye, EyeOff, Layers, Lock, RefreshCw, WifiOff } from "lucide-react";
+import { Check, Eye, EyeOff, Layers, Lock, Maximize2, Minimize2, RefreshCw, WifiOff } from "lucide-react";
 import {
   ChartSignalOverlay,
   ExpertMarketCommentaryStrip,
@@ -133,6 +133,21 @@ export function ChartWorkspace() {
 
   const isTr = locale === "tr";
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Full-screen chart (mobile Pro view is crowded): the canvas box becomes a fixed full-viewport layer.
+  const [chartFullscreen, setChartFullscreen] = useState(false);
+  useEffect(() => {
+    if (!chartFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChartFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [chartFullscreen]);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const ema20Ref = useRef<ISeriesApi<"Line"> | null>(null);
@@ -542,13 +557,16 @@ export function ChartWorkspace() {
     const tickTs = Math.floor((liveTick.timestamp || Math.floor(Date.now() / 1000)) / step) * step;
     if (tickTs < baseCandle.time) return;
 
+    // After a gap (market break, stale history, reconnect) the new bar opens at the first real tick instead of
+    // bridging from an old close, which drew one giant bar at the right edge of the chart.
+    const rollOpen = tickTs > baseCandle.time + step ? liveTick.price : baseCandle.close;
     const updated =
       tickTs > baseCandle.time
         ? {
             time: tickTs as unknown as Time,
-            open: baseCandle.close,
-            high: Math.max(baseCandle.close, liveTick.price),
-            low: Math.min(baseCandle.close, liveTick.price),
+            open: rollOpen,
+            high: Math.max(rollOpen, liveTick.price),
+            low: Math.min(rollOpen, liveTick.price),
             close: liveTick.price,
           }
         : {
@@ -1063,9 +1081,35 @@ export function ChartWorkspace() {
         ref={proCanvasBoxRef}
         onPointerDown={handleProPointerDown}
         onPointerUp={handleProPointerUp}
-        className="relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden touch-none"
+        className={
+          chartFullscreen
+            ? "fixed inset-0 z-[200] bg-canvas overflow-hidden touch-none"
+            : "relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden touch-none"
+        }
       >
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+        <button
+          type="button"
+          data-testid="chart-fullscreen-btn"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setChartFullscreen((v) => !v);
+          }}
+          title={chartFullscreen ? (isTr ? "Tam ekrandan çık" : "Exit full screen") : isTr ? "Grafiği tam ekran yap" : "Full screen chart"}
+          aria-label={chartFullscreen ? (isTr ? "Tam ekrandan çık" : "Exit full screen") : isTr ? "Grafiği tam ekran yap" : "Full screen chart"}
+          className="absolute top-2 left-2 z-[210] flex items-center gap-1 px-2 py-1.5 rounded-lg border border-hairline bg-panel/90 text-ink text-[11px] font-bold shadow-lg backdrop-blur hover:bg-elevated"
+        >
+          {chartFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          <span>{chartFullscreen ? (isTr ? "Küçült" : "Exit") : isTr ? "Tam Ekran" : "Full"}</span>
+        </button>
+        {chartFullscreen && (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[210] px-2 py-1 rounded-md bg-panel/85 border border-hairline font-mono text-[11px] text-ink pointer-events-none">
+            {selectedSymbol} · {timeframe} · {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
+          </div>
+        )}
 
         <ChartSignalOverlay
           chartRef={chartRef}

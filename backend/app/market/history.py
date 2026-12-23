@@ -608,26 +608,9 @@ async def load_deep_chart_history(
             for pb in prefix:
                 merged.setdefault(int(pb["time"]), {**pb, "synthetic": True})
 
-    latest_after = max(merged.keys()) if merged else 0
-    if merged and latest_after < end_ts - step * 4:
-        tail_anchor = float(merged[latest_after]["close"])
-        suffix_raw = _synthesize_Anchored_prefix(spec, eff_tf, latest_after + step, end_ts + step, tail_anchor)
-        if suffix_raw:
-            # Anchor start of suffix to `tail_anchor` so transition is seamless
-            s_first = max(float(suffix_raw[0]["open"]), 1e-9)
-            s_scale = tail_anchor / s_first
-            suffix = [
-                {
-                    **sb,
-                    "open": round(float(sb["open"]) * s_scale, spec.decimals),
-                    "high": round(float(sb["high"]) * s_scale, spec.decimals),
-                    "low": round(float(sb["low"]) * s_scale, spec.decimals),
-                    "close": round(float(sb["close"]) * s_scale, spec.decimals),
-                }
-                for sb in suffix_raw
-            ]
-            for sb in suffix:
-                merged.setdefault(int(sb["time"]), {**sb, "synthetic": True})
+    # No synthetic TAIL: when the provider has no bars after the last real one (market break, weekend,
+    # feed outage) the chart ends at the last real bar and the live forming candle starts from real ticks.
+    # Random-walk bars here used to move the right edge of the chart with prices that never traded.
 
     ordered_all = [merged[t] for t in sorted(merged) if t <= end_ts + step]
     visible = [b for b in ordered_all if int(b["time"]) >= window_start_ts]

@@ -191,3 +191,16 @@ def test_dna_slot_cutoff_drives_the_oos_split(monkeypatch: Any) -> None:
     assert pack["calibration_cutoff_ts"] == 2_000_000_000
     assert all(not s["is_oos"] for s in pack["signals"])
     assert pack["accuracy_pct"] is None
+
+
+def test_xauusd_stays_on_v6_councils() -> None:
+    """User policy: XAUUSD is not touched by DNA V7 (no regime router / early BE / stale features)."""
+    import json
+    from pathlib import Path
+
+    reg = json.loads((Path(__file__).resolve().parents[1] / "app" / "nova" / "nova_registry.json").read_text())
+    assert not any(k.startswith("XAUUSD") for k in reg["summary"]["dna_v7"]["deployed"])
+    for k, slot in reg["pair_slots"].items():
+        if k.startswith("XAUUSD|"):
+            assert not slot.get("dna_features"), k
+            assert "DNA" not in str(slot.get("council_title_tr") or ""), k

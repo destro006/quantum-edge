@@ -208,3 +208,45 @@ def test_state_serves_snapshot_when_aggregates_are_slow(monkeypatch: Any) -> Non
     dt, cold, warm = asyncio.run(_go())
     assert dt < 1.0 and cold["state_parts_pending"] is True and cold["forward_stats"]["count"] == 0
     assert warm["state_parts_pending"] is False and warm["forward_stats"]["count"] == 7
+
+
+def test_history_never_invents_a_synthetic_tail(monkeypatch: Any, tmp_path: Path) -> None:
+    from app.config import settings
+    from app.market import history
+
+    now = time.time()
+    real = [{"time": int(now // 900) * 900 - 900 * (40 - k) - 900 * 12, "open": 100.0, "high": 101.0, "low": 99.0,
+             "close": 100.5, "volume": 10.0} for k in range(40)]  # real bars stop 3 hours ago
+
+    async def _yahoo(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
+        return real
+
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    monkeypatch.setattr(history, "_cache_table_ready_path", None)
+    monkeypatch.setattr(history, "_fetch_yahoo_deep", _yahoo)
+    pack = asyncio.run(history.load_deep_chart_history("XAUUSD", "15m", "1G", allow_network=True))
+    # Other tests may have left real bars in the shared ring/cache; what matters is that nothing synthetic
+    # is ever appended after the newest real bar.
+    last_real = max(int(b["time"]) for b in pack["_all_with_warmup"] if not b.get("synthetic"))
+    assert last_real >= max(b["time"] for b in real)
+    assert not any(b.get("synthetic") and int(b["time"]) > last_real for b in pack["_all_with_warmup"])
+
+
+def test_forming_bar_after_a_gap_opens_at_the_first_real_tick() -> None:
+    from app.database import ring_store
+    from app.market.feed import market_feed
+    from app.market.providers.base import Quote
+
+    sym = "XAUUSD"
+    saved = list(ring_store.get_candles(sym, "15m") or [])
+    t0 = 1_797_000_000 // 900 * 900
+    ring_store.set_candles(sym, "15m", [{"time": t0, "open": 3590.0, "high": 3591.0, "low": 3589.0, "close": 3590.5, "volume": 1.0}])
+    try:
+        q = Quote(symbol=sym, price=3624.0, bid=None, ask=None, change_pct=None, volume_24h=None,
+                  quote_ts=float(t0 + 900 * 3 + 5), received_ts=float(t0 + 900 * 3 + 5), provider="spot",
+                  provider_label="TEST", provider_symbol=sym)  # 3 bars later
+        market_feed._apply_price_to_candles(q)
+        bar = ring_store.get_candles(sym, "15m")[-1]
+        assert bar["time"] == t0 + 900 * 3 and bar["open"] == 3624.0 and bar["low"] == 3624.0
+    finally:
+        ring_store.set_candles(sym, "15m", saved)
