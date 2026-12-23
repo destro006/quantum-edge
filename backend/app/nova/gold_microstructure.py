@@ -37,10 +37,15 @@ def compute_gold_microstructure_arrays(
     volumes: np.ndarray,
     atr14: np.ndarray,
     timeframe: str = "15m",
+    metal_beta_scale: float = 1.0,
 ) -> dict[str, np.ndarray]:
     """
     Computes strictly causal (`0..i`) XAUUSD microstructure vectors across `n` closed candles.
     Zero future data (`> i`) is ever accessed.
+
+    `metal_beta_scale > 1.0` (e.g. `1.22` for `XAGUSD`) raises the shock threshold proportionally and tightens the
+    wick-rejection close requirement (`CLV >= 0.60` / `<= 0.40`) for higher-beta metals. With the default `1.0`
+    every output is bit-identical to the original XAUUSD profile.
     """
     n = len(closes)
     session_code = np.zeros(n, dtype=np.int8)  # 0=Asia, 1=London, 2=Lon/NY Overlap, 3=NY Aft, -1=Rollover
@@ -83,6 +88,10 @@ def compute_gold_microstructure_arrays(
     swing_hi = _rolling_max(highs, lb_swing)
 
     # Causal UTC-day anchored session VWAP
+    beta = max(1.0, float(metal_beta_scale))
+    clv_bull_req = 0.56 if beta <= 1.0 else 0.60
+    clv_bear_req = 0.44 if beta <= 1.0 else 0.40
+    shock_thr = 1.85 * beta
     cur_day = -1
     cum_pv = 0.0
     cum_v = 0.0
@@ -147,15 +156,15 @@ def compute_gold_microstructure_arrays(
         swept_lo = (l_i <= prev_sw_lo + 0.08 * a_i) or (vwap_dist_atr[i] <= -1.15)
         swept_hi = (h_i >= prev_sw_hi - 0.08 * a_i) or (vwap_dist_atr[i] >= 1.15)
 
-        if lower_wick_frac >= 0.38 and clv >= 0.56 and rng >= 0.55 * a_i:
+        if lower_wick_frac >= 0.38 and clv >= clv_bull_req and rng >= 0.55 * a_i:
             wick_bull_score[i] = min(2.0, 0.75 + lower_wick_frac + (0.45 if swept_lo and c_i > prev_sw_lo else 0.0))
-        if upper_wick_frac >= 0.38 and clv <= 0.44 and rng >= 0.55 * a_i:
+        if upper_wick_frac >= 0.38 and clv <= clv_bear_req and rng >= 0.55 * a_i:
             wick_bear_score[i] = min(2.0, 0.75 + upper_wick_frac + (0.45 if swept_hi and c_i < prev_sw_hi else 0.0))
 
         # 3. Macro Shock Resilience (`shock_ratio`)
         sr = float(shock_ratio[i]) if math.isfinite(float(shock_ratio[i])) else 1.0
-        if sr >= 1.85:
-            sl_shock_buf[i] = min(1.26, 1.0 + 0.12 * (sr - 1.55))
+        if sr >= shock_thr:
+            sl_shock_buf[i] = min(1.26 * beta, 1.0 + 0.12 * (sr / beta - 1.55) * beta)
             # During violent shock expansion, require candle close stabilization (avoid catching mid-collapse knife)
             cur_tr_ratio = float(tr[i]) / max(float(atr_slow[i]), 1e-9)
             if cur_tr_ratio >= 2.30:

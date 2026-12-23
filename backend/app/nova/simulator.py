@@ -109,6 +109,40 @@ MICRO_1M_MR_NOVA_EXIT = NovaExitPlan(
     profile_label_tr="1dk Mikro İndirim Dönüşü Hızlı Kilit",
 )
 
+# ---- NOVA_OMNI_APEX_V6 asset-profile exits (never used for GOLD_SPOT / FX profiles) ----
+CRYPTO_ASYMMETRIC_TREND_EXIT = NovaExitPlan(
+    tp1_r=1.10,
+    tp1_part=0.50,
+    lock_r_after_tp1=0.25,
+    tp2_r=2.65,
+    trail_atr_mult=2.10,
+    max_fee_to_tp1_ratio=0.18,
+    profile_code="CRYPTO_APEX_TREND",
+    profile_label_tr="Kripto Asimetrik Dalga Çıkışı",
+)
+
+CRYPTO_SWEEP_MR_EXIT = NovaExitPlan(
+    tp1_r=1.02,
+    tp1_part=0.55,
+    lock_r_after_tp1=0.24,
+    tp2_r=2.25,
+    trail_atr_mult=1.88,
+    max_fee_to_tp1_ratio=0.185,
+    profile_code="CRYPTO_APEX_SWEEP",
+    profile_label_tr="Kripto Likidite Süpürme Çıkışı",
+)
+
+INDEX_MOMENTUM_EXIT = NovaExitPlan(
+    tp1_r=1.00,
+    tp1_part=0.55,
+    lock_r_after_tp1=0.22,
+    tp2_r=2.75,
+    trail_atr_mult=2.05,
+    max_fee_to_tp1_ratio=0.19,
+    profile_code="INDEX_MOMENTUM",
+    profile_label_tr="Endeks/Yüksek Beta Momentum Çıkışı",
+)
+
 MEAN_REV_FAMILIES: frozenset[str] = frozenset(
     {
         "ZSCORE",
@@ -141,10 +175,21 @@ def select_nova_exit_plan(
     brain_runner_boost: float = 0.0,
     fallback_plan: NovaExitPlan = DEFAULT_NOVA_EXIT,
     timeframe: str = "1h",
+    micro_profile: str = "OTHER",
+    profile_exits_enabled: bool = True,
 ) -> NovaExitPlan:
     if not dynamic_enabled:
         return fallback_plan
     fam_u = str(family or "").strip().upper()
+    prof = str(micro_profile or "OTHER").upper()
+    if profile_exits_enabled and prof in ("CRYPTO_MAJOR", "CRYPTO_ALT") and timeframe in ("1m", "3m", "5m", "10m", "15m"):
+        # Commission-positive asymmetric crypto exits: TP1 >= 1.02R so the 10 bps round trip is cleared comfortably.
+        if ai_fast_harvest or fam_u in MEAN_REV_FAMILIES:
+            return CRYPTO_SWEEP_MR_EXIT
+        return CRYPTO_ASYMMETRIC_TREND_EXIT
+    if profile_exits_enabled and prof in ("SILVER_HIGH_BETA", "US_EQUITY_INDEX") and timeframe != "1m":
+        if not ai_fast_harvest and fam_u not in MEAN_REV_FAMILIES:
+            return INDEX_MOMENTUM_EXIT
     if timeframe == "1m":
         base = MICRO_1M_MR_NOVA_EXIT if (ai_fast_harvest or fam_u in MEAN_REV_FAMILIES) else MICRO_1M_TREND_NOVA_EXIT
         if brain_runner_boost > 0.02:

@@ -2309,7 +2309,8 @@ class QuantumMetaLearner:
                 if isinstance(ex_ts, (int, float)) and int(ex_ts) > 0:
                     self.max_trained_exit_ts = max(int(self.max_trained_exit_ts), int(ex_ts))
 
-            self.brain_version = int(self.brain_version) + 1
+            prev_brain_version = int(self.brain_version)
+            self.brain_version = prev_brain_version + 1
             if saved_lessons > 0 or calibration_rules:
                 self.brain_generation = max(1, int(self.brain_generation)) + 1
             self.active_champion_id = f"champion-v{self.brain_version}"
@@ -2354,6 +2355,7 @@ class QuantumMetaLearner:
             "rules_saved": len(calibration_rules),
             "total_lessons": self.total_lessons,
             "ml_samples": int(getattr(self, "ml_training_samples_count", 0)),
+            "brain_version_before": prev_brain_version,
             "brain_version": self.brain_version,
             "brain_generation": self.brain_generation,
             "brain_generation_label": format_engine_cycle_label_tr(self.brain_generation),

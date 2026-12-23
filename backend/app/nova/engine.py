@@ -39,6 +39,13 @@ from app.nova.ai_postmortem import (
     summarize_signals_pathology,
 )
 from app.nova.crypto_sector import SECTOR_REGIME_LABELS_TR, align_crypto_sector_to_bars
+from app.nova.crypto_microstructure import (
+    align_btc_leader_to_altcoin,
+    compute_crypto_microstructure_arrays,
+    crypto_base_sl_scale,
+    crypto_tier,
+    crypto_veto_label_tr,
+)
 from app.nova.dynamic_brain import CausalDynamicBrain
 from app.nova.gold_microstructure import compute_gold_microstructure_arrays, gold_session_label_tr
 from app.nova.premier_engines import _prev, evaluate_premier_or_lab_family
@@ -176,6 +183,9 @@ STRICT_CLUSTER: dict[str, str] = {
     "SESSION_MACRO_BREAKOUT": "SESSION_ORB",
     "MACRO_RSI_PULLBACK": "MACRO_PB",
     "ORDERFLOW_DIVERGENCE_REV": "FLOW_DIV",
+    "CRYPTO_SQUEEZE_EXPANSION": "VOL_SQUEEZE",
+    "SESSION_ORB_VWAP_IMPULSE": "SESSION_ORB_VWAP",
+    "VORTEX": "VORTEX",
 }
 
 DEFAULT_RESPONSIVE_BENCH: list[dict[str, Any]] = [
@@ -190,6 +200,14 @@ DEFAULT_RESPONSIVE_BENCH: list[dict[str, Any]] = [
 ]
 
 FAMILY_REASON_TR: dict[str, tuple[str, str]] = {
+    "CRYPTO_SQUEEZE_EXPANSION": (
+        "Bollinger-Keltner sıkışması sonrası hacimli yukarı patlama / ilk EMA20 retest (AL)",
+        "Bollinger-Keltner sıkışması sonrası hacimli aşağı patlama / ilk EMA20 retest (SAT)",
+    ),
+    "SESSION_ORB_VWAP_IMPULSE": (
+        "Seans açılış aralığı yukarı kırılımı / seans VWAP geri çekilme onayı (AL)",
+        "Seans açılış aralığı aşağı kırılımı / seans VWAP tepki reddi (SAT)",
+    ),
     "SESSION_MACRO_BREAKOUT": (
         "Kurumsal seans makro trend uyumlu yapısal zirve kırılımı (AL)",
         "Kurumsal seans makro trend uyumlu yapısal dip kırılımı (SAT)",
@@ -455,6 +473,284 @@ def resolve_asset_group(symbol: str, asset_class: str) -> str:
     return "FOREX_INDICES"
 
 
+# ---------------------------------------------------------------------------
+# NOVA_OMNI_APEX_V6 — 7 microstructure profiles (finer than `resolve_asset_group`, which stays backward compatible)
+# ---------------------------------------------------------------------------
+MICRO_PROFILES: tuple[str, ...] = (
+    "GOLD_SPOT",
+    "SILVER_HIGH_BETA",
+    "FX_EURO_NY",
+    "FX_TOKYO_COMMODITY",
+    "US_EQUITY_INDEX",
+    "CRYPTO_MAJOR",
+    "CRYPTO_ALT",
+)
+
+_FX_TOKYO_SYMBOLS = frozenset({"USDJPY", "GBPJPY", "EURJPY", "AUDUSD", "AUDJPY", "NZDUSD", "CADJPY", "CHFJPY"})
+_US_INDEX_SYMBOLS = frozenset({"NAS100", "US30", "SPX500", "US500", "US100", "NDX", "SPX", "DJI", "US2000"})
+
+
+def resolve_microstructure_profile(symbol: str, asset_class: str) -> str:
+    """Maps every tradable symbol onto one of the 7 `MICRO_PROFILES` by its real market mechanics."""
+    sym_u = str(symbol or "").strip().upper()
+    ac_u = str(asset_class or "").strip().upper()
+    if sym_u in ("XAUUSD", "XAU/USD", "GOLD"):
+        return "GOLD_SPOT"
+    if sym_u in ("XAGUSD", "XAG/USD", "SILVER", "XPTUSD", "XPDUSD"):
+        return "SILVER_HIGH_BETA"
+    group = resolve_asset_group(symbol, asset_class)
+    if group == "CRYPTO":
+        return crypto_tier(sym_u)
+    if group == "GOLD_METALS":
+        return "SILVER_HIGH_BETA"
+    if sym_u in _US_INDEX_SYMBOLS or ac_u in ("INDICES", "STOCKS", "EQUITIES"):
+        return "US_EQUITY_INDEX"
+    if sym_u.replace("/", "") in _FX_TOKYO_SYMBOLS or sym_u.endswith("JPY"):
+        return "FX_TOKYO_COMMODITY"
+    return "FX_EURO_NY"
+
+
+# Per-profile feature switches (all calibrated on 45% Train + 25% Validation only; holdout untouched).
+#
+# Every switch below was ablated one-by-one on the Train (45%) and Validation (25%) slices of real cached OHLCV
+# (17 deep symbols x 6 timeframes + 25-symbol 15m vault pool). A switch is ON only when it improved Net R without
+# degrading Profit Factor on both slices (or clearly on Validation with neutral Train). Switches that lost on
+# Train/Validation stay implemented but OFF (`crypto_gate_traps`, `crypto_gate_session`, `crypto_sl_tier`,
+# `crypto_reserve_lock`, `crypto_book_policy`, `btc_leader`, `alt_breadth_floor`, `tokyo_books`, `orb_specialist`,
+# `gbp_wick_buffer`), and can be enabled per call through `omni_overrides` for research.
+OMNI_PROFILE_FEATURES: dict[str, dict[str, bool]] = {
+    "GOLD_SPOT": {"pullback_reset": True},
+    "SILVER_HIGH_BETA": {"silver_sl_only": True},
+    "FX_EURO_NY": {"gbp_wick_buffer": True, "orb_specialist": True},
+    "FX_TOKYO_COMMODITY": {"tokyo_unlock": True, "pullback_reset": True},
+    "US_EQUITY_INDEX": {"nyse_unlock": True, "pullback_reset": True},
+    "CRYPTO_MAJOR": {
+        "profile_exits": True,
+        "pullback_reset": True,
+        "crypto_sweep_flow": True,
+        "crypto_gate_chop": True,
+        "crypto_gate_session": True,
+        "crypto_sl_tier": True,
+        "crypto_reserve_lock": True,
+        "crypto_book_cleanup": True,
+    },
+    "CRYPTO_ALT": {
+        "profile_exits": True,
+        "pullback_reset": True,
+        "crypto_sweep_flow": True,
+        "crypto_gate_chop": True,
+        "crypto_gate_session": True,
+        "btc_leader": True,
+        "crypto_sl_tier": True,
+        "crypto_reserve_lock": True,
+        "crypto_book_cleanup": True,
+    },
+}
+
+_ALL_OMNI_FLAGS: tuple[str, ...] = (
+    "silver_guard",
+    "silver_sl_only",
+    "gbp_wick_buffer",
+    "tokyo_unlock",
+    "tokyo_books",
+    "nyse_unlock",
+    "orb_specialist",
+    "pullback_reset",
+    "crypto_gate",
+    "crypto_sweep_flow",
+    "crypto_gate_chop",
+    "crypto_gate_traps",
+    "crypto_gate_session",
+    "alt_breadth_floor",
+    "btc_leader",
+    "crypto_sl_tier",
+    "crypto_reserve_lock",
+    "crypto_book_policy",
+    "crypto_book_cleanup",
+    "profile_exits",
+)
+
+
+def resolve_omni_features(micro_profile: str, overrides: Optional[dict[str, bool]] = None) -> dict[str, bool]:
+    base = {k: False for k in _ALL_OMNI_FLAGS}
+    base.update(OMNI_PROFILE_FEATURES.get(micro_profile, {}))
+    if overrides:
+        for k, v in overrides.items():
+            if k in base:
+                base[k] = bool(v)
+    return base
+
+
+def is_nyse_cash_impulse(
+    micro_profile: str, bar_ts: int, rvol: float, clv: float, direction: int, enabled: bool = True
+) -> bool:
+    """NYSE cash open (13:30-16:00 UTC) / power hour (18:30-20:30 UTC) directional, volume-confirmed close."""
+    if not enabled or micro_profile != "US_EQUITY_INDEX":
+        return False
+    m = (int(bar_ts) // 60) % 1440
+    in_win = (810 <= m < 960) or (1110 <= m < 1230)
+    return bool(in_win and float(rvol) >= 1.20 and ((direction == 1 and clv >= 0.58) or (direction == -1 and clv <= 0.42)))
+
+
+def is_shallow_asia_veto_exempt(micro_profile: str, enabled: bool = True) -> bool:
+    """Tokyo/Sydney-driven pairs trade their primary session at 00:00-08:30 UTC: never apply the shallow-Asia veto."""
+    return bool(enabled and micro_profile == "FX_TOKYO_COMMODITY")
+
+
+def pullback_reset_allows(ext20_since_last: np.ndarray, clv_now: float, direction: int, st_dir_now: int, flow_ok: bool) -> bool:
+    """True when price genuinely pulled back to EMA20 (|ext20| <= 0.45) since the last signal and re-closed with the wave."""
+    if direction != st_dir_now or not flow_ok or ext20_since_last.size == 0:
+        return False
+    touched = float(np.min(np.abs(ext20_since_last))) <= 0.45
+    dir_close = (clv_now >= 0.55) if direction == 1 else (clv_now <= 0.45)
+    return bool(touched and dir_close)
+
+
+_PROFILE_FAMILY_NAMES_TR: dict[str, str] = {
+    "MICRO_VWAP_PULLBACK": "Mikro VWAP Dalga Geri Çekilmesi",
+    "WAVE_PULLBACK": "Dalga İçi Geri Çekilme (EMA)",
+    "MEGALODON": "Megalodon Çoklu-Aralık",
+    "SMC_LIQ_SWEEP": "SMC Likidite Süpürmesi",
+    "CRYPTO_SQUEEZE_EXPANSION": "Kripto Sıkışma-Patlama (BB/KC)",
+    "VORTEX": "Vortex Pozitif/Negatif Akış",
+    "ICHIMOKU": "Ichimoku Bulut Kırılımı",
+    "SESSION_ORB_VWAP_IMPULSE": "Seans Açılış Aralığı + VWAP İvmesi",
+}
+
+_CRYPTO_FAST_PREFERRED: tuple[str, ...] = (
+    "MICRO_VWAP_PULLBACK",
+    "WAVE_PULLBACK",
+    "MEGALODON",
+    "SMC_LIQ_SWEEP",
+    "CRYPTO_SQUEEZE_EXPANSION",
+    "VORTEX",
+)
+_CRYPTO_FAST_DEMOTED = frozenset({"MFI_PIVOT_REV", "NADARAYA_ENV", "DONCHIAN_N", "SESSION_MACRO_BREAKOUT"})
+_TOKYO_PREFERRED: tuple[str, ...] = ("WAVE_PULLBACK", "MICRO_VWAP_PULLBACK", "VORTEX", "ICHIMOKU")
+
+
+def _family_template(fam: str) -> dict[str, Any]:
+    for d in DEFAULT_RESPONSIVE_BENCH:
+        if d["family"] == fam:
+            return {k: v for k, v in d.items() if k != "side"}
+    return {"family": fam, "name_tr": _PROFILE_FAMILY_NAMES_TR.get(fam, fam), "params": {}, "gate": "st_wave"}
+
+
+def _apply_profile_book_policy(
+    book: Sequence[dict[str, Any]],
+    *,
+    preferred: Sequence[str] = (),
+    demoted: frozenset[str] = frozenset(),
+    appended_starters: Sequence[str] = (),
+    starters: int = 3,
+    max_specs: int = 8,
+) -> list[dict[str, Any]]:
+    """Re-ranks one side's book: preferred families first (starters), demoted families last (reserve only)."""
+    by_fam: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for sp in book:
+        fam = str(sp.get("family") or "").upper()
+        if fam and fam not in by_fam:
+            by_fam[fam] = {k: v for k, v in sp.items() if k != "side"}
+            order.append(fam)
+    head = list(dict.fromkeys(list(preferred) + list(appended_starters)))
+    for fam in head:
+        if fam not in by_fam:
+            by_fam[fam] = _family_template(fam)
+    middle = [f for f in order if f not in head and f not in demoted]
+    tail = [f for f in order if f not in head and f in demoted]
+    ranked = (head + middle + tail)[:max_specs]
+    out: list[dict[str, Any]] = []
+    for rank, fam in enumerate(ranked):
+        role = "starter" if (rank < starters and fam not in demoted) else "reserve"
+        out.append({**by_fam[fam], "role": role})
+    return out
+
+
+def _cleanup_crypto_book_preserve_calibration(
+    book: Sequence[dict[str, Any]],
+    *,
+    nova_tf: str,
+    starters: int = 4,
+    max_specs: int = 8,
+) -> list[dict[str, Any]]:
+    """
+    Preserves each slot's Discovery-calibrated specialist parameters & empirical priors while:
+      - On `30m`: demoting `GOLD_STOP_HUNT_WICK` from #1 starter to reserve so crypto-native engines lead.
+      - On `1m..15m`: demoting raw breakout / weak MR (`SESSION_MACRO_BREAKOUT`, `DONCHIAN_N`, `MFI_PIVOT_REV`,
+        `NADARAYA_ENV`) to reserve, keeping calibrated pullback/sweep/trend starters in front, and ensuring
+        `CRYPTO_SQUEEZE_EXPANSION` + `MICRO_VWAP_PULLBACK` / `WAVE_PULLBACK` are available in the council.
+    """
+    entries = [{k: v for k, v in sp.items() if k != "side"} for sp in book if sp.get("family")]
+    if nova_tf == "30m":
+        kept = [e for e in entries if str(e["family"]).upper() != "GOLD_STOP_HUNT_WICK"]
+        dem = [e for e in entries if str(e["family"]).upper() == "GOLD_STOP_HUNT_WICK"]
+        merged = (kept + dem)[:max_specs]
+        return [{**e, "role": "starter" if r < 3 else "reserve"} for r, e in enumerate(merged)]
+
+    kept = [e for e in entries if str(e["family"]).upper() not in _CRYPTO_FAST_DEMOTED]
+    dem = [e for e in entries if str(e["family"]).upper() in _CRYPTO_FAST_DEMOTED]
+    existing_fams = {str(e["family"]).upper() for e in entries}
+    ensured: list[dict[str, Any]] = []
+    for req_fam in ("MICRO_VWAP_PULLBACK", "WAVE_PULLBACK", "CRYPTO_SQUEEZE_EXPANSION"):
+        if req_fam not in existing_fams:
+            ensured.append(_family_template(req_fam))
+            existing_fams.add(req_fam)
+    # Place calibrated kept engines first, then ensured crypto pullback/squeeze specialists, then demoted reserves
+    merged = (kept + ensured + dem)[:max_specs]
+    out: list[dict[str, Any]] = []
+    for r, e in enumerate(merged):
+        fam_u = str(e["family"]).upper()
+        role = "starter" if (r < starters and fam_u not in _CRYPTO_FAST_DEMOTED) else "reserve"
+        out.append({**e, "role": role})
+    return out
+
+
+def apply_omni_book_policy(
+    long_book: list[dict[str, Any]],
+    short_book: list[dict[str, Any]],
+    *,
+    micro_profile: str,
+    nova_tf: str,
+    features: dict[str, bool],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Returns `(long_book, short_book, starter_cap_override)`; `0` means keep the timeframe default."""
+    fast = nova_tf in ("1m", "3m", "5m", "10m", "15m")
+    if micro_profile in ("CRYPTO_MAJOR", "CRYPTO_ALT"):
+        if fast and features.get("crypto_book_policy"):
+            kw = dict(preferred=_CRYPTO_FAST_PREFERRED, demoted=_CRYPTO_FAST_DEMOTED, starters=3, max_specs=8)
+            return _apply_profile_book_policy(long_book, **kw), _apply_profile_book_policy(short_book, **kw), 3
+        if features.get("crypto_book_cleanup"):
+            if fast:
+                cap_c = 4
+                return (
+                    _cleanup_crypto_book_preserve_calibration(long_book, nova_tf=nova_tf, starters=cap_c),
+                    _cleanup_crypto_book_preserve_calibration(short_book, nova_tf=nova_tf, starters=cap_c),
+                    cap_c,
+                )
+            # Preserve BTC/USDT & ETH/USDT (`CRYPTO_MAJOR`) 30m/1h/4h calibrated pair books 100% untouched;
+            # on `CRYPTO_ALT` 30m (group book), demote `GOLD_STOP_HUNT_WICK` to reserve without overriding starter_cap.
+            if nova_tf == "30m" and micro_profile == "CRYPTO_ALT":
+                has_gold_wick = any(str(s.get("family", "")).upper() == "GOLD_STOP_HUNT_WICK" for s in (long_book + short_book))
+                if has_gold_wick:
+                    return (
+                        _cleanup_crypto_book_preserve_calibration(long_book, nova_tf="30m", starters=3),
+                        _cleanup_crypto_book_preserve_calibration(short_book, nova_tf="30m", starters=3),
+                        0,
+                    )
+    extra: list[str] = []
+    if features.get("orb_specialist") and nova_tf in ("5m", "10m", "15m", "30m"):
+        extra.append("SESSION_ORB_VWAP_IMPULSE")
+    if micro_profile == "FX_TOKYO_COMMODITY" and features.get("tokyo_books"):
+        kw2 = dict(preferred=_TOKYO_PREFERRED, appended_starters=extra, starters=4, max_specs=8)
+        return _apply_profile_book_policy(long_book, **kw2), _apply_profile_book_policy(short_book, **kw2), 4
+    if extra:
+        lb = [dict(s) for s in long_book] + [{**_family_template(f), "role": "reserve"} for f in extra]
+        sb = [dict(s) for s in short_book] + [{**_family_template(f), "role": "reserve"} for f in extra]
+        return lb, sb, 0
+    return long_book, short_book, 0
+
+
 @lru_cache(maxsize=1)
 def load_nova_registry() -> dict[str, Any]:
     if REGISTRY_PATH.exists():
@@ -518,10 +814,16 @@ def get_slot_config(symbol: str, asset_group: str, nova_tf: str) -> dict[str, An
         if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
             return pair_slots[pair_key]
     else:
-        if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
+        if (
+            pair_key in pair_slots
+            and pair_slots[pair_key].get("use_pair_override", True)
+            and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists"))
+        ):
             return pair_slots[pair_key]
         if group_key in slots and (slots[group_key].get("long_book") or slots[group_key].get("specialists")):
             return slots[group_key]
+        if pair_key in pair_slots and (pair_slots[pair_key].get("long_book") or pair_slots[pair_key].get("specialists")):
+            return pair_slots[pair_key]
 
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
     lb = [{**d, "side": 1, "role": "starter" if k < 4 else "reserve"} for k, d in enumerate(DEFAULT_RESPONSIVE_BENCH[:6])]
@@ -716,10 +1018,14 @@ def _normalize_book_entries(book: Sequence[dict[str, Any]], side: int, starter_c
     return out
 
 
-def _resolve_dual_books(slot: dict[str, Any], nova_tf: str = "1h") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _resolve_dual_books(
+    slot: dict[str, Any], nova_tf: str = "1h", starter_cap_override: int = 0
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     lb = slot.get("long_book")
     sb = slot.get("short_book")
     cap = 4 if nova_tf == "5m" else (6 if nova_tf in ("1m", "3m", "10m", "15m") else 3)
+    if starter_cap_override > 0:
+        cap = int(starter_cap_override)
     if lb and sb:
         return _normalize_book_entries(lb, 1, starter_cap=cap), _normalize_book_entries(sb, -1, starter_cap=cap)
     raw_specs = slot.get("specialists") or DEFAULT_RESPONSIVE_BENCH[:6]
@@ -758,6 +1064,8 @@ def evaluate_nova_series_sync(
     cost_mult: float = 1.0,
     slippage_bps: float = 0.0,
     entry_delay_bars: int = 0,
+    btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
+    omni_overrides: Optional[dict[str, bool]] = None,
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -768,8 +1076,21 @@ def evaluate_nova_series_sync(
     """
     asset_group = resolve_asset_group(symbol, asset_class)
     is_gold = str(symbol or "").upper() in ("XAUUSD", "XAGUSD") or asset_group == "GOLD_METALS"
+    micro_profile = resolve_microstructure_profile(symbol, asset_class)
+    feats = resolve_omni_features(micro_profile, omni_overrides)
+    is_crypto_alt = micro_profile == "CRYPTO_ALT"
     slot = get_slot_config(symbol, asset_group, nova_tf)
-    long_book, short_book = _resolve_dual_books(slot, nova_tf)
+    raw_lb = slot.get("long_book")
+    raw_sb = slot.get("short_book")
+    cap_override = 0
+    if raw_lb and raw_sb:
+        pol_lb, pol_sb, cap_override = apply_omni_book_policy(
+            list(raw_lb), list(raw_sb), micro_profile=micro_profile, nova_tf=nova_tf, features=feats
+        )
+        slot_eff = {**slot, "long_book": pol_lb, "short_book": pol_sb}
+    else:
+        slot_eff = slot
+    long_book, short_book = _resolve_dual_books(slot_eff, nova_tf, starter_cap_override=cap_override)
     specs_dual = long_book + short_book
     tf_sec = TF_SEC_MAP.get(nova_tf, 900)
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
@@ -857,6 +1178,9 @@ def evaluate_nova_series_sync(
 
     gold_pack: dict[str, np.ndarray] | None = None
     sector_pack: dict[str, np.ndarray] | None = None
+    crypto_pack: dict[str, np.ndarray] | None = None
+    btc_align: dict[str, np.ndarray] | None = None
+    rvol20 = np.ones(n, dtype=np.float64)
 
     if asset_group == "CRYPTO":
         tb_arr = extract_taker_buy_array(bars_list)
@@ -864,6 +1188,31 @@ def evaluate_nova_series_sync(
         cvd_z_arr = cvd_pack["taker_cvd_zscore"]
         cvd_div_arr = cvd_pack["cvd_price_divergence"]
         sector_pack = align_crypto_sector_to_bars(bars_list, tf_sec, crypto_sector_timeline)
+        if any(feats[k] for k in ("crypto_sweep_flow", "crypto_gate_chop", "crypto_gate_traps", "crypto_gate_session", "crypto_sl_tier")):
+            crypto_pack = compute_crypto_microstructure_arrays(
+                times=t_arr,
+                opens=o,
+                highs=h,
+                lows=lo,
+                closes=c,
+                volumes=vol,
+                atr14=atr_s,
+                adx=adx,
+                cvd_z=cvd_z_arr,
+                tf_sec=tf_sec,
+                nova_tf=nova_tf,
+                symbol=symbol,
+            )
+        if feats["btc_leader"] and is_crypto_alt and btc_leader_timeline is not None:
+            btc_align = align_btc_leader_to_altcoin(
+                symbol=symbol,
+                alt_times=t_arr,
+                alt_highs=h,
+                alt_lows=lo,
+                alt_cvd_z=cvd_z_arr,
+                tf_sec=tf_sec,
+                btc_timeline=btc_leader_timeline,
+            )
         if use_stored_derivatives:
             try:
                 oi_arr, fz_arr = derivatives_store.load_series_for_timestamps_sync(symbol, t_arr)
@@ -872,7 +1221,6 @@ def evaluate_nova_series_sync(
             except Exception:
                 pass
     else:
-        rvol20 = np.ones(n, dtype=np.float64)
         for idx_v in range(20, n):
             mv = float(np.mean(vol[idx_v - 19 : idx_v + 1]))
             rvol20[idx_v] = float(vol[idx_v]) / mv if mv > 1e-9 else 1.0
@@ -881,11 +1229,23 @@ def evaluate_nova_series_sync(
         judas_bull_arr = kz_pack["judas_bull"]
         judas_bear_arr = kz_pack["judas_bear"]
         if is_gold:
-            gold_pack = compute_gold_microstructure_arrays(t_arr, o, h, lo, c, vol, atr_s, timeframe=nova_tf)
+            beta = 1.22 if (micro_profile == "SILVER_HIGH_BETA" and (feats["silver_guard"] or feats["silver_sl_only"])) else 1.0
+            gold_pack = compute_gold_microstructure_arrays(
+                t_arr, o, h, lo, c, vol, atr_s, timeframe=nova_tf, metal_beta_scale=beta
+            )
 
     # 3. Evaluate all 12 Dual-Book Specialists + Precompute Strictly Causal Paper-Trade Outcomes (`exit_bar_idx <= i`)
     m_cnt = len(specs_dual)
+    is_fast_intraday = nova_tf in ("1m", "3m", "5m", "10m", "15m")
+    # Preserve BTC/USDT & ETH/USDT (`CRYPTO_MAJOR`) 30m/1h/4h winning engine profile untouched
+    is_major_crypto_htf = micro_profile == "CRYPTO_MAJOR" and not is_fast_intraday
     sl_mult_tf = 1.13 if (asset_group != "CRYPTO" and nova_tf in ("1m", "5m", "10m", "15m", "30m")) else 1.04
+    if asset_group == "CRYPTO" and feats["crypto_sl_tier"] and not is_major_crypto_htf:
+        sl_mult_tf = crypto_base_sl_scale(symbol, nova_tf)
+    elif micro_profile == "SILVER_HIGH_BETA" and (feats["silver_guard"] or feats["silver_sl_only"]):
+        sl_mult_tf = 1.24 if nova_tf in ("1m", "5m", "10m", "15m", "30m") else 1.13
+    elif str(symbol).upper() == "GBPUSD" and feats["gbp_wick_buffer"] and nova_tf in ("1m", "5m", "10m", "15m", "30m"):
+        sl_mult_tf = 1.18
     sig_m = np.zeros((m_cnt, n), dtype=np.int8)
     sl_v = np.zeros(m_cnt, dtype=np.float64)
     ledger_w = np.ones(m_cnt, dtype=np.float64)
@@ -893,7 +1253,6 @@ def evaluate_nova_series_sync(
     archetypes: list[str] = []
     prior_wrs = np.full(m_cnt, 0.64, dtype=np.float64)
     prior_edge_mults = np.ones(m_cnt, dtype=np.float64)
-    is_fast_intraday = nova_tf in ("1m", "3m", "5m", "10m", "15m")
 
     for idx_s, sp in enumerate(specs_dual):
         sd = int(sp["side"])
@@ -948,7 +1307,15 @@ def evaluate_nova_series_sync(
         nz = np.flatnonzero(sig_m[idx_s, NOVA_WARMUP_BARS : n - 1]) + NOVA_WARMUP_BARS
         b_m = -1
         fam_s = str(specs_dual[idx_s]["family"])
-        plan_s = select_nova_exit_plan(fam_s, quality_grade="A", dynamic_enabled=dynamic_exit_enabled, fallback_plan=exit_plan, timeframe=nova_tf)
+        plan_s = select_nova_exit_plan(
+            fam_s,
+            quality_grade="A",
+            dynamic_enabled=dynamic_exit_enabled,
+            fallback_plan=exit_plan,
+            timeframe=nova_tf,
+            micro_profile=micro_profile,
+            profile_exits_enabled=feats["profile_exits"],
+        )
         for j_np in nz:
             j = int(j_np)
             if j <= b_m:
@@ -1083,6 +1450,9 @@ def evaluate_nova_series_sync(
             ai_sl_buffer = max(ai_sl_buffer, float(gold_pack["sl_shock_buf"][i]))
         if sector_pack is not None:
             ai_sl_buffer = max(ai_sl_buffer, float(sector_pack["sl_cluster_buf"][i]))
+        if crypto_pack is not None and feats["crypto_sl_tier"] and not is_major_crypto_htf:
+            wick_ext_i = float(crypto_pack["wick_sl_mult"][i]) / max(sl_mult_tf, 1e-9)
+            ai_sl_buffer = max(ai_sl_buffer, wick_ext_i)
 
         mr_boost = 1.32 if (chop_whipsaw_heat >= 0.80 and chop_whipsaw_heat >= counter_wave_heat) else 1.00
         wave_boost = 1.32 if (counter_wave_heat >= 0.80 and counter_wave_heat > chop_whipsaw_heat) else 1.00
@@ -1173,8 +1543,22 @@ def evaluate_nova_series_sync(
                     dyn_power *= 1.16
                 elif sd == -1 and float(gold_pack["wick_bear_score"][i]) >= 1.0:
                     dyn_power *= 1.16
+            if btc_align is not None:
+                if (sd == 1 and bool(btc_align["smt_bull_boost"][i])) or (sd == -1 and bool(btc_align["smt_bear_boost"][i])):
+                    dyn_power *= 1.15
 
             is_reserve = sp.get("role", "starter") == "reserve"
+            if asset_group == "CRYPTO" and feats["crypto_reserve_lock"] and is_fast_intraday:
+                # Crypto 1m..15m: close unconfirmed reserve solo leaks (removes 1m/10m/15m macro bypass & arch_mult >= 1.15 bypass)
+                ai_reserve_promoted = bool(
+                    w_al_s
+                    and side_flow_pre[sd]
+                    and side_macro_pre[sd]
+                    and side_prob_pre[sd] >= max(0.70, float(b_state["reserve_promo_prob"]))
+                )
+                can_solo = (not is_reserve) or (cooled_starters_by_side[sd] >= 2) or ai_reserve_promoted
+                cand_by_side[sd].append((dyn_power, idx_s, STRICT_CLUSTER.get(fam, fam), can_solo))
+                continue
             # Self-Learning AI Brain dynamically promotes Discovery-proven reserves when probability & excursion edge are high!
             ai_reserve_promoted = (
                 w_al_s
@@ -1291,6 +1675,18 @@ def evaluate_nova_series_sync(
         )
         req_gap = max(min_gap_floor, base_same_dir_gap - (gap_step if (is_consensus or high_edge_flow) else 0))
 
+        # Smart trend stepping ("Pullback Reset"): after a genuine EMA20/VWAP pullback since the last same-direction
+        # signal and a fresh wave + flow aligned close, allow clean continuation steps instead of cooldown choking.
+        min_prog_override: Optional[float] = None
+        if (
+            feats["pullback_reset"]
+            and dir_int == last_emit_dir
+            and i > last_emit_idx + 1
+            and pullback_reset_allows(ext20_arr[last_emit_idx + 1 : i + 1], clv_i, dir_int, st_i, side_flow_pre[dir_int])
+        ):
+            req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
+            min_prog_override = 0.08
+
         if is_fast_intraday and last_emit_dir != 0 and dir_int != last_emit_dir:
             opp_gap = 3 if nova_tf == "1m" else 2
             if (i - last_emit_idx) < opp_gap and not shield_consensus and dir_int != st_i:
@@ -1309,6 +1705,8 @@ def evaluate_nova_series_sync(
                 0.26 if nova_tf == "1m"
                 else (0.16 if nova_tf == "5m" else (0.15 if nova_tf == "10m" else (0.10 if (nova_tf == "15m" and high_edge_flow) else (0.14 if nova_tf == "15m" else (0.16 if high_edge_flow else 0.22)))))
             )
+            if min_prog_override is not None:
+                min_prog = min(min_prog, min_prog_override)
             if abs(float(c[i]) - last_emit_price) < min_prog * atr_i and not shield_consensus:
                 if i == n - 1:
                     last_veto_code = "INSUFFICIENT_ATR_PROGRESSION"
@@ -1341,6 +1739,11 @@ def evaluate_nova_series_sync(
                 (dir_int == 1 and float(gold_pack["wick_bull_score"][i]) >= 1.25)
                 or (dir_int == -1 and float(gold_pack["wick_bear_score"][i]) >= 1.25)
             )
+            if crypto_pack is not None and feats["crypto_sweep_flow"]:
+                gold_wick_ok = gold_wick_ok or (
+                    (dir_int == 1 and float(crypto_pack["sweep_bull_score"][i]) >= 1.0)
+                    or (dir_int == -1 and float(crypto_pack["sweep_bear_score"][i]) >= 1.0)
+                )
             climax_ok = (is_mean_rev or gold_wick_ok) and (
                 abs(ext_i) >= climax_req
                 or abs(ext20_i) >= 1.35
@@ -1356,7 +1759,8 @@ def evaluate_nova_series_sync(
         # High-Volatility Expansion Risk Guard (ATR >= 1.38x 40-bar baseline requires consensus or wave+flow alignment)
         local_atr_mean = float(np.mean(atr_s[max(0, i - 39) : i + 1]))
         local_atr_exp = atr_i / max(local_atr_mean, 1e-9)
-        if local_atr_exp >= 1.38 and not shield_consensus:
+        nyse_impulse = is_nyse_cash_impulse(micro_profile, bar_ts, float(rvol20[i]), clv_i, dir_int, feats["nyse_unlock"])
+        if local_atr_exp >= 1.38 and not shield_consensus and not nyse_impulse:
             if not (dir_int == st_i and side_flow_pre[dir_int] and side_macro_pre[dir_int]):
                 if i == n - 1:
                     last_veto_code = "HIGH_VOL_EXPANSION_GUARD"
@@ -1394,7 +1798,9 @@ def evaluate_nova_series_sync(
                     if i == n - 1:
                         last_veto_tr = "CME günlük seans devir / yüksek spread penceresi (22:00–23:00 UTC koruması)"
                     continue
-                if hr in (0, 1) and atr_ratio < 0.60 and not is_consensus:
+                if hr in (0, 1) and atr_ratio < 0.60 and not is_consensus and not is_shallow_asia_veto_exempt(
+                    micro_profile, feats["tokyo_unlock"]
+                ):
                     if i == n - 1:
                         last_veto_tr = "Erken Asya sığ mum yatayı — volatilite artışı bekleniyor"
                     continue
@@ -1422,7 +1828,11 @@ def evaluate_nova_series_sync(
                     flow_aligned = True
                     flow_tag_tr = "Altın Stop-Avı İğne Reddi Onayı"
             else:
-                if kz == 1:
+                hr_frac_f = ((bar_ts % 86400) / 3600.0)
+                if micro_profile == "FX_TOKYO_COMMODITY" and feats["tokyo_unlock"] and (hr_frac_f < 8.5 or 7.0 <= hr_frac_f < 16.0):
+                    flow_aligned = True
+                    flow_tag_tr = "Tokyo/Sidney Açılış Likiditesi" if hr_frac_f < 7.0 else "Londra/NY Kesişim Likiditesi"
+                elif kz == 1:
                     flow_aligned = True
                     flow_tag_tr = "Londra Killzone Likiditesi"
                 elif kz == 2:
@@ -1435,6 +1845,15 @@ def evaluate_nova_series_sync(
             if (dir_int == 1 and j_bull >= 0.8) or (dir_int == -1 and j_bear >= 0.8):
                 flow_aligned = True
                 flow_tag_tr = "Asya Likidite Süpürmesi (Judas Onayı)"
+            if nyse_impulse:
+                flow_aligned = True
+                flow_tag_tr = "NYSE Nakit Açılış Likiditesi"
+            if micro_profile == "SILVER_HIGH_BETA" and feats["silver_guard"] and not shield_consensus:
+                if (dir_int == 1 and clv_i < 0.60) or (dir_int == -1 and clv_i > 0.40):
+                    if i == n - 1:
+                        last_veto_code = "SILVER_WEAK_CLOSE_GUARD"
+                        last_veto_tr = "Gümüş yüksek beta: güçlü kapanış (CLV ≥ 0.60 / ≤ 0.40) teyidi bekleniyor"
+                    continue
 
         else:
             cvd_z = float(cvd_z_arr[i])
@@ -1492,6 +1911,47 @@ def evaluate_nova_series_sync(
                     if sec_reg == -2
                     else f"Taker CVD Satıcı Onayı (z={cvd_z:+.1f})"
                 )
+
+            # NOVA_CRYPTO_APEX 5-layer microstructure gate (crypto only)
+            if btc_align is not None:
+                if dir_int == 1 and bool(btc_align["alt_btc_veto_buy"][i]):
+                    if i == n - 1:
+                        last_veto_code = "BTC_LEADER_DUMP_VETO"
+                        last_veto_tr = crypto_veto_label_tr(last_veto_code, symbol)
+                    continue
+                if dir_int == -1 and bool(btc_align["alt_btc_veto_sell"][i]):
+                    if i == n - 1:
+                        last_veto_code = "BTC_LEADER_PUMP_VETO"
+                        last_veto_tr = crypto_veto_label_tr(last_veto_code, symbol)
+                    continue
+                if (dir_int == 1 and bool(btc_align["smt_bull_boost"][i])) or (
+                    dir_int == -1 and bool(btc_align["smt_bear_boost"][i])
+                ):
+                    flow_aligned = True
+                    flow_tag_tr = "Altcoin SMT Göreli Güç (BTC likidite süpürmesine karşı yapı korundu)"
+            if crypto_pack is not None and not is_major_crypto_htf and (feats["crypto_sweep_flow"] or feats["crypto_gate_chop"] or feats["crypto_gate_traps"] or feats["crypto_gate_session"]):
+                sweep_dir = float(crypto_pack["sweep_bull_score"][i] if dir_int == 1 else crypto_pack["sweep_bear_score"][i])
+                if sweep_dir >= 0.75 and feats["crypto_sweep_flow"]:
+                    flow_aligned = True
+                    flow_tag_tr = "PDH/PDL Likidite Süpürmesi (SFP) Onayı"
+                crypto_veto_code = ""
+                is_squeeze_release = fam_key in ("CRYPTO_SQUEEZE_EXPANSION", "SQUEEZE", "SQUEEZE_P")
+                if not shield_consensus:
+                    if feats["crypto_gate_chop"] and bool(crypto_pack["mid_range_chop"][i]) and sweep_dir < 0.75 and not is_squeeze_release:
+                        crypto_veto_code = "CRYPTO_MID_RANGE_CHOP_VETO"
+                    elif feats["crypto_gate_traps"] and not is_mean_rev and dir_int == 1 and bool(crypto_pack["premium_trap_buy"][i]):
+                        crypto_veto_code = "CRYPTO_PREMIUM_TRAP_VETO"
+                    elif feats["crypto_gate_traps"] and not is_mean_rev and dir_int == -1 and bool(crypto_pack["discount_trap_sell"][i]):
+                        crypto_veto_code = "CRYPTO_DISCOUNT_TRAP_VETO"
+                    elif feats["crypto_gate_session"] and bool(crypto_pack["funding_window"][i]) and float(crypto_pack["atr_exp"][i]) >= 1.32:
+                        crypto_veto_code = "CRYPTO_FUNDING_WINDOW_VETO"
+                    elif feats["crypto_gate_session"] and bool(crypto_pack["dead_liquidity"][i]):
+                        crypto_veto_code = "CRYPTO_DEAD_LIQUIDITY_VETO"
+                if crypto_veto_code:
+                    if i == n - 1:
+                        last_veto_code = crypto_veto_code
+                        last_veto_tr = crypto_veto_label_tr(crypto_veto_code, symbol)
+                    continue
 
         # Causal Internal/HTF Counter-Impulse Guard (on 1m/5m/10m uses ONLY own-timeframe internal ribbon — ZERO 10m gate!)
         htf_aligned = (dir_int == 1 and h_bias >= 1) or (dir_int == -1 and h_bias <= -1)
@@ -1553,6 +2013,13 @@ def evaluate_nova_series_sync(
             if sector_pack is not None:
                 s_br_i = float(sector_pack["sector_breadth"][i])
                 br_floor = 0.08 if nova_tf in ("5m", "10m") else -0.12
+                if is_crypto_alt and feats["alt_breadth_floor"]:
+                    smt_ok = btc_align is not None and (
+                        (dir_int == 1 and bool(btc_align["smt_bull_boost"][i]))
+                        or (dir_int == -1 and bool(btc_align["smt_bear_boost"][i]))
+                    )
+                    if not smt_ok:
+                        br_floor = 0.12 if is_fast_intraday else 0.0
                 if (dir_int == 1 and s_br_i < br_floor) or (dir_int == -1 and s_br_i > -br_floor):
                     if i == n - 1:
                         last_veto_tr = f"Top 10 Kripto Sektör Genişliği Ters ({s_br_i:+.2f}) — sektör senkronu bekleniyor"
@@ -1564,6 +2031,11 @@ def evaluate_nova_series_sync(
             or (p_edge >= 0.72 and wave_aligned and flow_aligned)
             or (wave_aligned and htf_aligned and flow_aligned and lead_weight >= 0.96)
             or (extreme_mr_ok and flow_aligned and (h_bias * dir_int >= 0))
+            or (
+                btc_align is not None
+                and wave_aligned
+                and ((dir_int == 1 and bool(btc_align["smt_bull_boost"][i])) or (dir_int == -1 and bool(btc_align["smt_bear_boost"][i])))
+            )
         )
         quality_grade = "A+" if is_aplus else "A"
 
@@ -1580,6 +2052,8 @@ def evaluate_nova_series_sync(
             brain_runner_boost=float(b_state["runner_boost"]) if dynamic_exit_enabled else 0.0,
             fallback_plan=exit_plan,
             timeframe=nova_tf,
+            micro_profile=micro_profile,
+            profile_exits_enabled=feats["profile_exits"],
         )
 
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
@@ -1707,6 +2181,7 @@ def evaluate_nova_series_sync(
             "decision": "SIGNAL",
             "symbol": symbol,
             "asset_group": asset_group,
+            "micro_profile": micro_profile,
             "timeframe": nova_tf,
             "bar_ts": bar_ts,
             "bar_close_ts": bar_ts + tf_sec,
@@ -1958,6 +2433,7 @@ def evaluate_nova_series_sync(
         "engine_id": NOVA_ENGINE_ID,
         "engine_version": NOVA_ENGINE_VERSION,
         "asset_group": asset_group,
+        "micro_profile": micro_profile,
         "timeframe": nova_tf,
         "council_title_tr": slot.get("council_title_tr", f"{symbol} · {tf_tr} Bağımsız AI Konseyi"),
         "specialists_meta": enriched_specialists_meta,

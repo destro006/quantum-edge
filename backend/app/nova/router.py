@@ -23,6 +23,7 @@ from app.nova.ai_postmortem import (
 )
 from app.nova.config_state import get_nova_config, update_nova_config
 from app.nova.crypto_sector import TOP_10_CRYPTO_SYMBOLS, build_causal_crypto_sector_timeline
+from app.nova.crypto_microstructure import build_causal_btc_leader_timeline
 from app.nova.engine import (
     NOVA_SUPPORTED_TFS,
     NOVA_WARMUP_BARS,
@@ -73,6 +74,9 @@ WATCH_SYMBOLS: tuple[str, ...] = (
 
 # Closed-candle bucket caches for sub-2ms timeframe switching
 _CRYPTO_SECTOR_CACHE: dict[str, tuple[int, float, Optional[dict[str, Any]]]] = {}
+_BTC_LEADER_CACHE: dict[str, tuple[int, float, Optional[dict[str, Any]]]] = {}
+_LAST_DERIV_WARM_TS: float = 0.0
+DERIV_WARM_SYMBOLS: tuple[str, ...] = ("BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT", "DOGE/USDT")
 _ADAPTIVE_WEIGHTS_CACHE: tuple[float, Optional[dict[str, Any]]] = (0.0, None)
 _NOVA_EVAL_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
 _NOVA_INFLIGHT_EVALS: dict[tuple[str, str, str, int], asyncio.Task[dict[str, Any]]] = {}
@@ -227,6 +231,13 @@ async def get_live_crypto_sector_timeline_async(nova_tf: str, now_ts: float) -> 
         for sym, res in zip(TOP_10_CRYPTO_SYMBOLS, loaded_lists):
             if isinstance(res, list) and len(res) >= 30:
                 basket[sym] = res
+        btc_bars = basket.get("BTC/USDT")
+        if btc_bars:
+            try:
+                btc_tl = await asyncio.to_thread(build_causal_btc_leader_timeline, btc_bars, tf_sec)
+                _BTC_LEADER_CACHE[nova_tf] = (bucket_id, now_ts, btc_tl)
+            except Exception:
+                _BTC_LEADER_CACHE[nova_tf] = (bucket_id, now_ts, None)
         if len(basket) < 2:
             _CRYPTO_SECTOR_CACHE[nova_tf] = (bucket_id, now_ts, None)
             return None
@@ -236,6 +247,37 @@ async def get_live_crypto_sector_timeline_async(nova_tf: str, now_ts: float) -> 
     except Exception as exc:
         logger.debug("[NOVA] Crypto sector timeline load warning for %s: %s", nova_tf, exc)
         return None
+
+
+async def get_live_btc_leader_timeline_async(nova_tf: str, now_ts: float) -> Optional[dict[str, Any]]:
+    """Causal BTC/USDT leader timeline built from the same already-loaded sector basket (zero extra network I/O)."""
+    tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+    bucket_id = int(now_ts) // tf_sec
+    cached = _BTC_LEADER_CACHE.get(nova_tf)
+    if cached is not None and (cached[0] == bucket_id or (now_ts - cached[1]) <= max(60.0, tf_sec * 0.9)):
+        return cached[2]
+    await get_live_crypto_sector_timeline_async(nova_tf, now_ts)
+    cached = _BTC_LEADER_CACHE.get(nova_tf)
+    return cached[2] if cached is not None else None
+
+
+async def warm_crypto_derivatives_store(now_ts: float, *, min_interval_sec: float = 900.0, timeout_sec: float = 20.0) -> int:
+    """Non-blocking OI + Funding backfill for core crypto pairs (bounded timeout; failures leave NaN, never 0.0)."""
+    global _LAST_DERIV_WARM_TS
+    if (now_ts - _LAST_DERIV_WARM_TS) < min_interval_sec:
+        return 0
+    _LAST_DERIV_WARM_TS = now_ts
+    try:
+        from app.quant.crypto_orderflow import derivatives_store
+
+        return int(
+            await asyncio.wait_for(
+                derivatives_store.backfill_crypto_derivatives(list(DERIV_WARM_SYMBOLS), days=30), timeout=timeout_sec
+            )
+        )
+    except Exception as exc:
+        logger.debug("[NOVA] derivatives warm skipped: %s", exc)
+        return 0
 
 
 async def _load_bars_and_parent_htf(
@@ -317,6 +359,7 @@ async def _compute_full_nova_slot_async(
             paper_coro,
             sector_coro,
         )
+        btc_tl = await get_live_btc_leader_timeline_async(nova_tf, now_ts) if spec.asset_class == "CRYPTO" else None
 
         res = await asyncio.to_thread(
             evaluate_nova_series_sync,
@@ -338,6 +381,7 @@ async def _compute_full_nova_slot_async(
             use_stored_derivatives=True,
             live_news_check=True,
             now_ts=now_ts,
+            btc_leader_timeline=btc_tl,
         )
 
         reg = load_nova_registry()
@@ -517,6 +561,7 @@ def _format_nova_signals_payload(
         "engine_version": NOVA_ENGINE_VERSION,
         "symbol": spec.symbol,
         "asset_group": res.get("asset_group"),
+        "micro_profile": res.get("micro_profile"),
         "requested_timeframe": requested_timeframe,
         "effective_timeframe": nova_tf,
         "timeframe_label_tr": tf_tr,
@@ -814,6 +859,12 @@ async def background_nova_loop() -> None:
     """Periodic background refresher keeping core pairs' NOVA V5 cache, forward ledger & AI post-mortems hot."""
     await asyncio.sleep(10.0)
     while True:
+        try:
+            deriv_task = asyncio.create_task(warm_crypto_derivatives_store(time.time()))
+            _BG_AI_TASKS.add(deriv_task)
+            deriv_task.add_done_callback(_BG_AI_TASKS.discard)
+        except Exception:
+            pass
         try:
             cfg = await get_nova_config()
             if cfg.get("enabled", True):

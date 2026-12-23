@@ -406,6 +406,7 @@ async def test_test_workspace_nova_entries_dynamic_plan_version_and_close_hook(
 
     monkeypatch.setattr("app.nova.router.evaluate_latest_nova_for_autotrader", _fake_eval)
     monkeypatch.setattr("app.simulation.test_workspace.live_quote", _fake_quote)
+    monkeypatch.setattr(ws, "_news_risk_for", lambda sym, d, ts: {"block": False, "reasons_tr": [], "record": {}})
 
     cfg = await ws.get_config()
     ai_open: list[dict[str, Any]] = []

@@ -462,13 +462,28 @@ export function NovaAndLegacyControls({
 
           {matchedPack?.xray && (
             <div className="mb-2 rounded-lg border border-hairline bg-canvas/80 p-2 text-[10.5px] space-y-1">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1.5">
                 <span className="font-semibold text-emerald-300">{matchedPack.xray.badge_tr}</span>
                 <span className="text-muted font-mono">
-                  ADX {matchedPack.xray.adx14} · RSI {matchedPack.xray.rsi14}
+                  {matchedPack.micro_profile ? `${matchedPack.micro_profile} · ` : ""}ADX {matchedPack.xray.adx14} · RSI{" "}
+                  {matchedPack.xray.rsi14}
                 </span>
               </div>
-              <div className="text-ink/90 leading-snug">{matchedPack.xray.summary_tr}</div>
+              {matchedPack.xray.last_decision_trace?.decision === "ABSTAIN" &&
+                matchedPack.xray.last_decision_trace.veto_code && (
+                  <div
+                    data-testid="nova-last-bar-veto"
+                    className="rounded border border-amber-400/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100 leading-snug"
+                  >
+                    <span className="font-mono font-bold text-amber-300">
+                      [{matchedPack.xray.last_decision_trace.veto_code}]
+                    </span>{" "}
+                    {matchedPack.xray.last_decision_trace.veto_reason_tr || matchedPack.xray.summary_tr}
+                  </div>
+                )}
+              {matchedPack.xray.last_decision_trace?.decision !== "ABSTAIN" && (
+                <div className="text-ink/90 leading-snug">{matchedPack.xray.summary_tr}</div>
+              )}
               {(matchedPack.xray.htf_trend_tr || matchedPack.xray.flow_summary_tr) && (
                 <div className="pt-1 border-t border-hairline/70 text-[10px] text-muted space-y-0.5">
                   {matchedPack.xray.htf_trend_tr && (

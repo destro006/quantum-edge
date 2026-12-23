@@ -55,10 +55,14 @@ from app.nova.simulator import (  # noqa: E402
 from app.quant import engine_lab as E  # noqa: E402
 from app.quant.engine_projects import EXTRA as LAB_EXTRA, PROJECTS as LAB_PROJECTS  # noqa: E402
 
-CANDLES_DB = Path("/tmp/qe_candles.db")
-OUT_JSON = Path(
-    "/working_dir/c_8f90451bc79f3b17/artifacts/file_generation/ttl=63d/intermediate/nova_independent_eval.json"
-)
+import os  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from app.nova.crypto_microstructure import build_causal_btc_leader_timeline  # noqa: E402
+
+# Portable paths: the local ephemeral candle cache (`/tmp/qe_candles.db` on Linux, `%TEMP%\\qe_candles.db` on Windows).
+CANDLES_DB = Path(os.environ.get("QE_EVAL_CANDLES_DB") or settings.ephemeral_candles_db_path)
+OUT_JSON = Path(os.environ.get("QE_EVAL_OUT_JSON") or (ROOT / "tools" / "nova_independent_eval.json"))
 
 
 def wilson_ci_95(wins: int, n: int) -> tuple[float, float]:
@@ -441,6 +445,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
 
     # Prebuild causal crypto sector timelines for timeframes with >= 2 cached crypto pairs
     crypto_timelines: dict[str, dict[str, np.ndarray] | None] = {}
+    btc_leader_tls: dict[str, dict[str, np.ndarray] | None] = {}
     for tf in ("5m", "10m", "15m", "30m"):
         basket: dict[str, list[dict[str, Any]]] = {}
         for c_sym in ("BTC/USDT", "ETH/USDT"):
@@ -453,6 +458,8 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
                 if len(b_v) >= 100:
                     basket[v_sym] = b_v
         crypto_timelines[tf] = build_causal_crypto_sector_timeline(basket, TF_SEC_MAP[tf]) if len(basket) >= 2 else None
+        # Causal BTC/USDT leader timeline (`btc_close_ts <= alt_bar_close_ts`) for altcoin SMT / dump-pump gates
+        btc_leader_tls[tf] = build_causal_btc_leader_timeline(basket["BTC/USDT"], TF_SEC_MAP[tf]) if "BTC/USDT" in basket else None
 
     slot_reports: list[dict[str, Any]] = []
     agg_signals: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -482,6 +489,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             htf_bars = load_ohlcv_cache_series(conn, sym, "4h") or None
 
         sec_tl = crypto_timelines.get(tf) if ac == "CRYPTO" else None
+        btc_tl = btc_leader_tls.get(tf) if ac == "CRYPTO" else None
 
         # 1. NOVA V5 Standard (next-open fill, standard fee/spread, SL-first)
         res_std = evaluate_nova_series_sync(
@@ -492,6 +500,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             decimals=dec,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
         )
         sigs_all = res_std["signals"]
         sigs_train = [s for s in sigs_all if int(s["bar_ts"]) < val_ts]
@@ -508,6 +517,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             decimals=dec,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
             cost_mult=1.50,
             slippage_bps=slip_bps,
             entry_delay_bars=1,
@@ -525,6 +535,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             consensus_only=True,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
         )
         sigs_hold_cons = [s for s in res_cons["signals"] if int(s["bar_ts"]) >= hold_ts]
 
@@ -537,6 +548,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             dynamic_exit_enabled=False,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
         )
         sigs_hold_static = [s for s in res_static_exit["signals"] if int(s["bar_ts"]) >= hold_ts]
 
@@ -549,6 +561,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             session_news_shield_enabled=False,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
         )
         sigs_hold_no_shield = [s for s in res_no_session_shield["signals"] if int(s["bar_ts"]) >= hold_ts]
 
@@ -640,6 +653,9 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
         if s in vault_syms
     }
     vault_sec_15m = build_causal_crypto_sector_timeline(vault_crypto_basket, 900) if len(vault_crypto_basket) >= 2 else None
+    vault_btc_15m = (
+        build_causal_btc_leader_timeline(vault_crypto_basket["BTC/USDT"], 900) if "BTC/USDT" in vault_crypto_basket else None
+    )
     vault_crypto_sigs: list[dict[str, Any]] = []
     vault_fx_metals_sigs: list[dict[str, Any]] = []
     vault_per_symbol: list[dict[str, Any]] = []
@@ -663,6 +679,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             decimals=dec_v,
             htf_closed_bars=b_1h if len(b_1h) >= 60 else None,
             crypto_sector_timeline=vault_sec_15m if ac_v == "CRYPTO" else None,
+            btc_leader_timeline=vault_btc_15m if ac_v == "CRYPTO" else None,
         )
         v_sigs = res_v["signals"]
         span_d = max(0.5, (int(b_15[-1]["time"]) - int(b_15[NOVA_WARMUP_BARS]["time"])) / 86400.0)
@@ -715,8 +732,9 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             else ((load_ohlcv_cache_series(conn, sym, "4h") or None) if tf in ("30m", "1h") else None)
         )
         sec_tl = crypto_timelines.get(tf) if ac == "CRYPTO" else None
+        btc_tl = btc_leader_tls.get(tf) if ac == "CRYPTO" else None
         r1 = evaluate_nova_series_sync(
-            bars, symbol=sym, asset_class=ac, nova_tf=tf, decimals=dec, htf_closed_bars=htf_bars, crypto_sector_timeline=sec_tl
+            bars, symbol=sym, asset_class=ac, nova_tf=tf, decimals=dec, htf_closed_bars=htf_bars, crypto_sector_timeline=sec_tl, btc_leader_timeline=btc_tl
         )
         r2 = evaluate_nova_series_sync(
             bars,
@@ -726,6 +744,7 @@ def evaluate_three_split_walk_forward(conn: sqlite3.Connection) -> dict[str, Any
             decimals=dec,
             htf_closed_bars=htf_bars,
             crypto_sector_timeline=sec_tl,
+            btc_leader_timeline=btc_tl,
             cost_mult=1.50,
             slippage_bps=2.0 if sym == "XAUUSD" else 3.5,
             entry_delay_bars=1,

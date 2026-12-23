@@ -4143,6 +4143,7 @@ async def train_and_verify_blind_mistakes(
                 f"Komisyon ${before_agg['summary']['total_fees_usd']:.2f} -> ${after_agg['summary']['total_fees_usd']:.2f}"
             ),
         )
+        brain_ver_before = int(persisted_info.get("brain_version_before", brain_ver_before))
         brain_ver_after = int(persisted_info.get("brain_version", brain_ver_before + 1))
 
     bs = before_agg["summary"]

@@ -59,6 +59,8 @@ WAVE_CONTINUATION_ARCHETYPE: frozenset[str] = frozenset(
         "RANGEF",
         "ICHIMOKU",
         "ICHIMOKU_P",
+        "CRYPTO_SQUEEZE_EXPANSION",
+        "SESSION_ORB_VWAP_IMPULSE",
     }
 )
 

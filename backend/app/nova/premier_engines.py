@@ -19,10 +19,13 @@ implementations of 16 premier quantitative, ML, kernel, liquidity-sweep, and mic
  14. `SESSION_MACRO_BREAKOUT`   — Structural N-Bar High/Low Liquidity Breakout Aligned with Macro Ribbon & CLV.
  15. `MACRO_RSI_PULLBACK`       — Multi-Horizon Macro Trend Discounted Fast-RSI Pullback Reclaim.
  16. `ORDERFLOW_DIVERGENCE_REV` — Bollinger Z-Score Exhaustion + Volume/Candle-Delta Absorption Reversal.
+ 17. `CRYPTO_SQUEEZE_EXPANSION` — Bollinger-inside-Keltner Squeeze Release / First EMA20 Retest with RVOL + CLV.
+ 18. `SESSION_ORB_VWAP_IMPULSE` — Tokyo / London / NYSE Opening-Range Breakout + Session-VWAP Pullback Impulse.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 import numpy as np
@@ -559,6 +562,128 @@ def f_orderflow_divergence_rev(x: dict[str, np.ndarray], p: dict[str, Any]) -> t
     return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.65
 
 
+# ---------------------------------------------------------------------------
+# 17. CRYPTO_SQUEEZE_EXPANSION — BB(20,2) inside KC(20,1.5 ATR) Squeeze Release / First EMA20 Retest
+# ---------------------------------------------------------------------------
+def f_crypto_squeeze_expansion(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    o, h, lo, c, v = x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1e-9)
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.70
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    e50 = x["ema50"]
+    min_sq = int(p.get("min_sq", 4))
+    rv_min = float(p.get("rvol", 1.22))
+    retest_win = int(p.get("retest", 8))
+
+    mid = _rolling_mean(c, 20)
+    sd = _rolling_std(c, 20)
+    e20 = _ema(c, 20)
+    kc_w = 1.5 * _rolling_mean(atr_f, 20)
+    with np.errstate(invalid="ignore"):
+        squeeze_on = np.nan_to_num((mid + 2.0 * sd) < (e20 + kc_w), nan=0.0).astype(bool) & np.nan_to_num(
+            (mid - 2.0 * sd) > (e20 - kc_w), nan=0.0
+        ).astype(bool)
+
+    run = np.zeros(n, dtype=np.int64)
+    for i in range(1, n):
+        run[i] = run[i - 1] + 1 if squeeze_on[i] else 0
+    prev_run = np.zeros(n, dtype=np.int64)
+    prev_run[1:] = run[:-1]
+    release = (~squeeze_on) & (prev_run >= min_sq)
+
+    # Bars since the latest qualified release (strictly causal running counter)
+    since_rel = np.full(n, 10_000, dtype=np.int64)
+    cnt = 10_000
+    for i in range(n):
+        cnt = 0 if release[i] else (cnt + 1 if cnt < 10_000 else cnt)
+        since_rel[i] = cnt
+
+    mom = c - _prev(c, 5)
+    rvol = v / np.maximum(_rolling_mean(v, 20), 1e-9)
+    rng = np.maximum(h - lo, 1e-12)
+    clv = (c - lo) / rng
+    with np.errstate(invalid="ignore"):
+        retest_bull = (since_rel >= 1) & (since_rel <= retest_win) & (lo <= e20 + 0.20 * atr_f) & (c > e20)
+        retest_bear = (since_rel >= 1) & (since_rel <= retest_win) & (h >= e20 - 0.20 * atr_f) & (c < e20)
+        base_buy = (c > mid) & (mom > 0) & (clv >= 0.56) & (c > e50) & (c > o)
+        base_sell = (c < mid) & (mom < 0) & (clv <= 0.44) & (c < e50) & (c < o)
+        buy = base_buy & ((release & (rvol >= rv_min)) | (retest_bull & (rvol >= 0.85 * rv_min)))
+        sell = base_sell & ((release & (rvol >= rv_min)) | (retest_bear & (rvol >= 0.85 * rv_min)))
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.70
+
+
+# ---------------------------------------------------------------------------
+# 18. SESSION_ORB_VWAP_IMPULSE — Opening-Range Breakout + Session VWAP Pullback (Tokyo / London / NYSE)
+# ---------------------------------------------------------------------------
+_SESSION_OPENS_UTC_MIN: tuple[int, ...] = (0, 7 * 60, 13 * 60 + 30)
+
+
+def f_session_orb_vwap_impulse(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    t, o, h, lo, c, v = x["t"], x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1.0)
+    n = len(c)
+    if n < 60:
+        return np.zeros(n, dtype=np.int64), 1.60
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    or_min = int(p.get("or_min", 30))
+    win_min = int(p.get("win_min", 240))
+    e50 = x["ema50"]
+    step = int(t[1] - t[0]) if n > 1 else 300
+    if step <= 0 or step > 3600:
+        return np.zeros(n, dtype=np.int64), 1.60
+
+    buy = np.zeros(n, dtype=bool)
+    sell = np.zeros(n, dtype=bool)
+    cur_anchor = -1
+    or_hi = or_lo = float("nan")
+    cum_pv = cum_v = 0.0
+    broke = 0
+    for i in range(n):
+        ts = int(t[i])
+        day0 = (ts // 86400) * 86400
+        mins = (ts - day0) // 60
+        anchor = -1
+        for so in _SESSION_OPENS_UTC_MIN:
+            if so <= mins < so + win_min:
+                anchor = day0 + so * 60
+        if anchor != cur_anchor:
+            cur_anchor = anchor
+            or_hi = or_lo = float("nan")
+            cum_pv = cum_v = 0.0
+            broke = 0
+        if anchor < 0:
+            continue
+        tp = (h[i] + lo[i] + c[i]) / 3.0
+        cum_pv += tp * v[i]
+        cum_v += v[i]
+        vwap = cum_pv / max(cum_v, 1e-9)
+        bar_close = ts + step
+        if bar_close <= anchor + or_min * 60:
+            or_hi = h[i] if not math.isfinite(or_hi) else max(or_hi, h[i])
+            or_lo = lo[i] if not math.isfinite(or_lo) else min(or_lo, lo[i])
+            continue
+        if not (math.isfinite(or_hi) and math.isfinite(or_lo)):
+            continue
+        rng = max(h[i] - lo[i], 1e-12)
+        clv = (c[i] - lo[i]) / rng
+        if broke == 0:
+            if c[i] > or_hi and c[i] > vwap and clv >= 0.58 and c[i] > o[i] and (c[i] - or_hi) <= 1.2 * atr_f[i]:
+                buy[i] = True
+                broke = 1
+            elif c[i] < or_lo and c[i] < vwap and clv <= 0.42 and c[i] < o[i] and (or_lo - c[i]) <= 1.2 * atr_f[i]:
+                sell[i] = True
+                broke = -1
+        elif broke == 1:
+            if lo[i] <= vwap + 0.15 * atr_f[i] and c[i] > vwap and clv >= 0.60 and c[i] > o[i] and c[i] > e50[i]:
+                buy[i] = True
+                broke = 2
+        elif broke == -1:
+            if h[i] >= vwap - 0.15 * atr_f[i] and c[i] < vwap and clv <= 0.40 and c[i] < o[i] and c[i] < e50[i]:
+                sell[i] = True
+                broke = -2
+    return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.60
+
+
 PREMIER_PROJECTS: dict[
     str,
     tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]],
@@ -659,6 +784,18 @@ PREMIER_PROJECTS: dict[
         {"z": [1.55, 1.75], "flt": ["none", "ema200"]},
         {"z": 1.65, "flt": "none"},
     ),
+    "CRYPTO_SQUEEZE_EXPANSION": (
+        "Kripto Sıkışma-Patlama (BB/KC)",
+        f_crypto_squeeze_expansion,
+        {"min_sq": [4, 6], "rvol": [1.15, 1.22, 1.35], "flt": ["none", "ema200"]},
+        {"min_sq": 4, "rvol": 1.22, "retest": 8, "flt": "none"},
+    ),
+    "SESSION_ORB_VWAP_IMPULSE": (
+        "Seans Açılış Aralığı + VWAP İvmesi",
+        f_session_orb_vwap_impulse,
+        {"or_min": [30, 60], "win_min": [180, 240], "flt": ["none"]},
+        {"or_min": 30, "win_min": 240, "flt": "none"},
+    ),
 }
 
 
@@ -668,7 +805,7 @@ def evaluate_premier_or_lab_family(
     sides: tuple[int, ...] = (-1, 1),
     params: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Unified dispatcher evaluating all 16 `PREMIER_PROJECTS` and all `engine_lab`/`engine_projects` families."""
+    """Unified dispatcher evaluating all 18 `PREMIER_PROJECTS` and all `engine_lab`/`engine_projects` families."""
     if family in PREMIER_PROJECTS:
         _, fn, _, default_p = PREMIER_PROJECTS[family]
         merged = {**default_p, **(params or {})}

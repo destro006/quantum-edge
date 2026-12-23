@@ -202,6 +202,7 @@ export interface NovaSignalsResponse {
   engine_version: string;
   symbol: string;
   asset_group?: string;
+  micro_profile?: string;
   requested_timeframe: string;
   effective_timeframe: string;
   timeframe_label_tr: string;
