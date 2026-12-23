@@ -681,18 +681,54 @@ def _build_disabled_payload(
     }
 
 
-@router.get("/state")
-async def get_nova_state() -> dict[str, Any]:
-    cfg = await get_nova_config()
-    reg = load_nova_registry()
-    now_ts = time.time()
-    backfill_rep = _schedule_paper_backfill(now_ts)
+# `/state` aggregates (whole-ledger summary, adaptive weights, post-mortems, paper learning) are computed in the
+# background and served from this snapshot, so the endpoint never queues behind engine evaluations in the
+# thread pool. A cold start waits at most STATE_COLD_WAIT_SEC, then answers with `state_parts_pending: true`.
+STATE_PARTS_TTL_SEC = 20.0
+STATE_COLD_WAIT_SEC = 0.10
+_STATE_PARTS: dict[str, Any] = {"ts": 0.0, "ledger": None, "weights": None, "ai": None, "paper": None}
+_STATE_PARTS_TASK: Optional[asyncio.Task[None]] = None
+
+
+async def _refresh_state_parts(now_ts: float) -> None:
     ledger_rep, weights_pack, recent_ai, paper_rep = await asyncio.gather(
         asyncio.to_thread(forward_ledger_summary_sync),
         _get_cached_adaptive_weights(now_ts),
         asyncio.to_thread(list_recent_ai_postmortems_sync, 12),
         asyncio.to_thread(paper_learning_summary_sync),
     )
+    _STATE_PARTS.update({"ts": time.time(), "ledger": ledger_rep, "weights": weights_pack, "ai": recent_ai, "paper": paper_rep})
+
+
+def _schedule_state_parts_refresh(now_ts: float) -> Optional[asyncio.Task[None]]:
+    global _STATE_PARTS_TASK
+    if _STATE_PARTS_TASK is not None and not _STATE_PARTS_TASK.done():
+        return _STATE_PARTS_TASK
+    if _STATE_PARTS["ledger"] is not None and (now_ts - float(_STATE_PARTS["ts"])) <= STATE_PARTS_TTL_SEC:
+        return None
+    _STATE_PARTS_TASK = asyncio.create_task(_refresh_state_parts(now_ts))
+    _BG_AI_TASKS.add(_STATE_PARTS_TASK)
+    _STATE_PARTS_TASK.add_done_callback(_BG_AI_TASKS.discard)
+    return _STATE_PARTS_TASK
+
+
+@router.get("/state")
+async def get_nova_state() -> dict[str, Any]:
+    cfg = await get_nova_config()
+    reg = load_nova_registry()
+    now_ts = time.time()
+    backfill_rep = _schedule_paper_backfill(now_ts)
+    task = _schedule_state_parts_refresh(now_ts)
+    if _STATE_PARTS["ledger"] is None and task is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=STATE_COLD_WAIT_SEC)
+        except (asyncio.TimeoutError, Exception):
+            pass
+    parts_pending = _STATE_PARTS["ledger"] is None
+    ledger_rep = _STATE_PARTS["ledger"] or {"forward_stats": summarize_nova_signals([]), "all_recorded_stats": summarize_nova_signals([]), "recent_signals": []}
+    weights_pack = _STATE_PARTS["weights"] or {}
+    recent_ai = _STATE_PARTS["ai"] or []
+    paper_rep = _STATE_PARTS["paper"] or {"engine_version": NOVA_ENGINE_VERSION, "total_paper_outcomes": 0, "recent_outcomes": []}
     slots_out = []
     for slot_key, slot in sorted((reg.get("slots") or {}).items()):
         tf_s = str(slot.get("timeframe"))
@@ -736,6 +772,8 @@ async def get_nova_state() -> dict[str, Any]:
         "paper_learning": {**paper_rep, "last_backfill": backfill_rep},
         "ai_postmortems": recent_ai,
         "slots": slots_out,
+        "state_parts_pending": parts_pending,
+        "state_parts_age_sec": None if parts_pending else round(max(0.0, now_ts - float(_STATE_PARTS["ts"])), 1),
         **ledger_rep,
     }
 

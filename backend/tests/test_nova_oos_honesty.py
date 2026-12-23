@@ -183,3 +183,27 @@ def test_state_does_not_wait_for_paper_backfill(monkeypatch: Any) -> None:
         return dt
 
     assert asyncio.run(_go()) < 2.0
+
+
+def test_state_serves_snapshot_when_aggregates_are_slow(monkeypatch: Any) -> None:
+    from app.nova import router as R
+
+    def _slow_summary() -> dict[str, Any]:
+        time.sleep(1.5)
+        return {"forward_stats": {"count": 7}, "all_recorded_stats": {"count": 9}, "recent_signals": []}
+
+    monkeypatch.setattr(R, "forward_ledger_summary_sync", _slow_summary)
+    monkeypatch.setattr(R, "_STATE_PARTS", {"ts": 0.0, "ledger": None, "weights": None, "ai": None, "paper": None})
+    monkeypatch.setattr(R, "_STATE_PARTS_TASK", None)
+
+    async def _go() -> tuple[float, dict[str, Any], dict[str, Any]]:
+        t0 = time.perf_counter()
+        cold = await R.get_nova_state()
+        dt = time.perf_counter() - t0
+        await R._STATE_PARTS_TASK  # background refresh completes
+        warm = await R.get_nova_state()
+        return dt, cold, warm
+
+    dt, cold, warm = asyncio.run(_go())
+    assert dt < 1.0 and cold["state_parts_pending"] is True and cold["forward_stats"]["count"] == 0
+    assert warm["state_parts_pending"] is False and warm["forward_stats"]["count"] == 7

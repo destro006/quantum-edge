@@ -479,15 +479,27 @@ def forward_ledger_summary_sync(db_path: Optional[Path] = None, limit: int = 25)
 
     conn = _connect_ledger_sync(db_path)
     try:
-        rows = [_row_to_signal_dict(r) for r in conn.execute("SELECT * FROM nova_signal_ledger ORDER BY bar_ts DESC").fetchall()]
+        # Light columns only, oldest first (drawdown is path dependent); full rows only for the recent list.
+        light = conn.execute(
+            "SELECT outcome, realized_r, quality_grade, direction, tp1_hit, is_live_forward"
+            " FROM nova_signal_ledger ORDER BY bar_ts ASC"
+        ).fetchall()
+        recent = [_row_to_signal_dict(r) for r in conn.execute(
+            "SELECT * FROM nova_signal_ledger ORDER BY bar_ts DESC LIMIT ?", (int(limit),)
+        ).fetchall()]
     finally:
         conn.close()
 
-    fwd_rows = [r for r in rows if r.get("is_live_forward")]
+    rows = [
+        {"outcome": r[0], "realized_r": float(r[1] or 0.0), "quality_grade": r[2], "direction": r[3],
+         "tp1_hit": bool(r[4]), "is_live_forward": bool(r[5])}
+        for r in light
+    ]
+    fwd_rows = [r for r in rows if r["is_live_forward"]]
     return {
         "forward_stats": summarize_nova_signals(fwd_rows),
         "all_recorded_stats": summarize_nova_signals(rows),
-        "recent_signals": rows[:limit],
+        "recent_signals": recent,
     }
 
 
