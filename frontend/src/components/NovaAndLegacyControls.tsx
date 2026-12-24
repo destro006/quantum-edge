@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
 import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
+import { NovaSelfHealingCard } from "@/components/NovaSelfHealingCard";
 import { resolveClientEffectiveNovaTf } from "@/lib/useNovaSignals";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
 
@@ -423,6 +424,8 @@ export function NovaAndLegacyControls({
               </div>
             </div>
           )}
+
+          {matchedPack?.self_healing && <NovaSelfHealingCard series={matchedPack.self_healing} />}
 
           {matchedPack?.is_projected && matchedPack.projection_note_tr && (
             <div className="mb-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">

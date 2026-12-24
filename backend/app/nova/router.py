@@ -44,6 +44,12 @@ from app.nova.paper_learning import (
     paper_learning_summary_sync,
 )
 from app.nova.simulator import describe_v2_exit_matrix_tr, summarize_nova_signals
+from app.nova.self_healing import (
+    annotate_signals as annotate_self_healing,
+    get_router as get_self_healing_router,
+    schedule_observation as schedule_self_healing,
+    series_telemetry_sync as self_healing_series_telemetry,
+)
 
 logger = logging.getLogger("quantum_edge.nova")
 
@@ -443,6 +449,12 @@ async def _compute_full_nova_slot_async(
             closed_bars=bars,
         )
 
+        # Self-healing parity brain: instant post-mortem + blind-gated remediation, fire-and-forget (never awaited).
+        try:
+            schedule_self_healing(spec.symbol, spec.asset_class, nova_tf, bars, all_sigs)
+        except Exception as exc:  # pragma: no cover - telemetry must never break signal serving
+            logger.warning("[SELF-HEAL] schedule %s %s: %s", spec.symbol, nova_tf, exc)
+
         tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
         raw_cortex = res.get("ai_cortex") or {}
         scoped_cortex = summarize_signals_pathology(
@@ -588,6 +600,17 @@ def _format_nova_signals_payload(
     in_sample_stats = summarize_nova_signals(in_sample)
     last_sig = (persisted_filtered or visible_all_sigs)[-1] if (persisted_filtered or visible_all_sigs) else None
 
+    self_heal: Optional[dict[str, Any]] = None
+    try:
+        atr_by_id = {str(z.get("id")): z.get("structural_atr_px") for z in all_sigs}
+        for z in persisted_in_range:
+            if not z.get("structural_atr_px") and atr_by_id.get(str(z.get("id"))):
+                z["structural_atr_px"] = atr_by_id[str(z.get("id"))]
+        annotate_self_healing(spec.symbol, spec.asset_class, nova_tf, persisted_in_range)
+        self_heal = self_healing_series_telemetry(spec.symbol, spec.asset_class, nova_tf)
+    except Exception as exc:  # pragma: no cover
+        logger.warning("[SELF-HEAL] telemetry %s %s: %s", spec.symbol, nova_tf, exc)
+
     ev = res.get("slot_evidence") or {}
     display_stats: Optional[dict[str, Any]]
     # Badge: live-forward alone only once it is statistically meaningful (>= FORWARD_PRIMARY_MIN); until then the
@@ -667,6 +690,7 @@ def _format_nova_signals_payload(
         "total_signals_available": len(persisted_filtered or visible_all_sigs),
         "last_signal": last_sig,
         "signals": persisted_in_range,
+        "self_healing": self_heal,
     }
 
 
@@ -862,6 +886,19 @@ async def get_nova_signals(
         cfg=cfg,
         eval_pack=eval_pack,
     )
+
+
+@router.get("/self-healing")
+async def get_nova_self_healing(brain: Optional[str] = None, timeframe: Optional[str] = None) -> dict[str, Any]:
+    """Per-parity self-healing telemetry: regime, sub-engine weights per timeframe, last root cause, fix, blind gate."""
+    return await asyncio.to_thread(get_self_healing_router().snapshot, brain, timeframe)
+
+
+@router.get("/self-healing/series")
+async def get_nova_self_healing_series(symbol: str = "XAUUSD", timeframe: str = "5m") -> dict[str, Any]:
+    spec = get_instrument(symbol)
+    nova_tf, _, _ = resolve_nova_timeframe(timeframe)
+    return await asyncio.to_thread(self_healing_series_telemetry, spec.symbol, spec.asset_class, nova_tf)
 
 
 @router.get("/signals/bundle")

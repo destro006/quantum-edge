@@ -201,6 +201,76 @@ export interface NovaPaperLearningSummary {
   }>;
 }
 
+export interface NovaSelfHealValidation {
+  passed: boolean;
+  reasons_tr?: string[] | null;
+  baseline?: { count?: number; buys?: number; sells?: number; win_rate_pct?: number; net_r?: number; profit_factor?: number };
+  candidate?: { count?: number; buys?: number; sells?: number; win_rate_pct?: number; net_r?: number; profit_factor?: number };
+  ts?: number;
+}
+
+export interface NovaSelfHealPostmortem {
+  signal_id?: string;
+  symbol?: string;
+  timeframe?: string;
+  direction?: string;
+  bar_ts?: number;
+  resolved_ts?: number;
+  sub_engine?: string;
+  regime_at_entry?: string;
+  root_cause?: string;
+  root_cause_tr?: string;
+  all_matched?: string[];
+  stage?: string;
+  realized_r?: number;
+}
+
+export interface NovaSelfHealSeries {
+  brain_key: string;
+  brain_label_tr: string;
+  regime: string | null;
+  regime_tr: string;
+  regime_metrics?: { er?: number; atr_pct?: number } | null;
+  phase: string | null;
+  phase_tr: string;
+  weights: Record<string, number>;
+  entry_modes: Record<string, string>;
+  counters?: { analyzed: number; promoted: number; rejected: number; no_fix: number } | null;
+  last_postmortem?: NovaSelfHealPostmortem | null;
+  last_fix?: { description_tr: string; rule: string; checkpoint_id: number; root_cause: string; ts: number; symbol?: string } | null;
+  last_validation?: NovaSelfHealValidation | null;
+  version?: number;
+}
+
+export interface NovaSelfHealSnapshot {
+  version: string;
+  sub_engines: Array<{ code: string; label_tr: string }>;
+  regimes: Array<{ code: string; label_tr: string }>;
+  rules_tr: Record<string, string>;
+  brains: Array<{
+    brain_key: string;
+    label_tr: string;
+    members: string[];
+    timeframes: Record<
+      string,
+      {
+        regime: string | null;
+        regime_tr: string;
+        phase: string | null;
+        phase_tr: string;
+        active_weights: Record<string, number>;
+        active_entry_modes: Record<string, string>;
+        counters?: { analyzed: number; promoted: number; rejected: number; no_fix: number };
+        last_fix?: NovaSelfHealSeries["last_fix"];
+        last_validation?: NovaSelfHealValidation | null;
+        checkpoints: number;
+      }
+    >;
+    root_cause_counts: Record<string, number>;
+  }>;
+  recent_postmortems: Array<NovaSelfHealPostmortem & { status: string; brain_key: string }>;
+}
+
 export interface NovaSignalsResponse {
   enabled: boolean;
   engine_id: string;
@@ -214,6 +284,7 @@ export interface NovaSignalsResponse {
   is_projected: boolean;
   projection_note_tr: string | null;
   range_key: ChartHistoryRangeKey;
+  self_healing?: NovaSelfHealSeries | null;
   supported: boolean;
   aplus_only?: boolean;
   council_title_tr: string;
@@ -325,6 +396,13 @@ export interface NovaStateResponse {
 }
 
 export const novaApi = {
+  async getSelfHealing(brain?: string): Promise<NovaSelfHealSnapshot> {
+    const qs = brain ? `?${new URLSearchParams({ brain }).toString()}` : "";
+    const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/self-healing${qs}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Öz-iyileşme HTTP ${res.status}`);
+    return (await res.json()) as NovaSelfHealSnapshot;
+  },
+
   async getState(): Promise<NovaStateResponse> {
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/state`, { cache: "no-store" });
     if (!res.ok) throw new Error(`NOVA durum HTTP ${res.status}`);
