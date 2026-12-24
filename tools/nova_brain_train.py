@@ -22,7 +22,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from nova_brain_diary import FEATURES, FAMILIES, SYMS, TFS  # noqa: E402
+from nova_brain_diary import DV_FEATURES, FAMILIES, FEATURES, OF_FEATURES, SYMS, TFS  # noqa: E402
 
 CAT = [FEATURES.index(k) for k in ("fam", "gate_raw", "tf", "sym")]
 
@@ -40,12 +40,12 @@ def load(diary: Path) -> dict[str, np.ndarray]:
     return {k: v[o] for k, v in out.items()}
 
 
-def make_model():
+def make_model(cat=CAT):
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     return HistGradientBoostingClassifier(
         max_iter=350, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=300, l2_regularization=1.0,
-        categorical_features=CAT, random_state=7,
+        categorical_features=cat, random_state=7,
     )
 
 
@@ -65,9 +65,22 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--blocks", type=int, default=8)
     ap.add_argument("--start_frac", type=float, default=0.35)
+    ap.add_argument("--groups", default="base", help="comma list of base,of,dv")
+    ap.add_argument("--min_ts", type=int, default=0, help="ignore signals before this unix time")
     a = ap.parse_args()
     D = load(Path(a.diary))
+    if a.min_ts:
+        keep = D["bar_ts"] >= a.min_ts
+        D = {k: v[keep] for k, v in D.items()}
     X, r, ts, ex = D["X"], D["net_r"], D["bar_ts"], D["exit_ts"]
+    groups = a.groups.split(",")
+    cols = list(range(len(FEATURES)))
+    if "of" in groups:
+        cols += [len(FEATURES) + i for i in range(len(OF_FEATURES))]
+    if "dv" in groups:
+        cols += [len(FEATURES) + len(OF_FEATURES) + i for i in range(len(DV_FEATURES))]
+    cols = [c for c in cols if c < X.shape[1]]
+    Xm = X[:, cols]
     y = (r > 0).astype(int)
     t0, t1 = int(ts.min()), int(ts.max())
     start = t0 + int((t1 - t0) * a.start_frac)
@@ -79,8 +92,8 @@ def main() -> None:
         te = (ts >= lo_t) & (ts < hi_t)
         if tr.sum() < 5000 or te.sum() == 0:
             continue
-        m = make_model().fit(X[tr], y[tr])
-        p[te] = m.predict_proba(X[te])[:, 1]
+        m = make_model().fit(Xm[tr], y[tr])
+        p[te] = m.predict_proba(Xm[te])[:, 1]
         print(f"block {b}: train={int(tr.sum())} test={int(te.sum())} base_wr={y[te].mean():.3f}", flush=True)
     oos = ~np.isnan(p)
     days = (t1 - start) / 86400.0
@@ -91,7 +104,7 @@ def main() -> None:
     order = idx[np.lexsort((-p[idx], key[idx]))]
     _, first = np.unique(key[order], return_index=True)
     best = order[first]
-    rep: dict[str, object] = {"rows_total": int(len(r)), "rows_oos": int(oos.sum()), "oos_days": round(days, 1),
+    rep: dict[str, object] = {"groups": groups, "n_features": len(cols), "rows_total": int(len(r)), "rows_oos": int(oos.sum()), "oos_days": round(days, 1),
                               "all_rows_raw": stats(r[oos], days), "merged_raw": stats(r[best], days), "thresholds": {}}
     for th in (0.0, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85):
         sel = best[p[best] >= th]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch long closed-bar history from Binance's public market-data mirror (data-api.binance.vision).
 
-Writes one JSON list of {time, open, high, low, close, volume} per symbol/timeframe into --out.
+Writes one JSON list of {time, open, high, low, close, volume, qv, trades, tbv} per symbol/timeframe into --out.
 Used offline by the brain research tools; never used by the live app. 10m is resampled from 5m.
 Usage: python tools/nova_long_history.py --out DIR [--symbols BTC/USDT,...]
 """
@@ -41,7 +41,8 @@ def fetch(sym: str, tf: str, days: int) -> list[dict]:
             t = int(k[0]) // 1000
             if t + TF_SEC[tf] <= end:
                 out[t] = {"time": t, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]),
-                          "close": float(k[4]), "volume": float(k[5])}
+                          "close": float(k[4]), "volume": float(k[5]), "qv": float(k[7]), "trades": int(k[8]),
+                          "tbv": float(k[9])}  # order flow: quote volume, trade count, taker-buy base volume
         cur = int(rows[-1][0]) + TF_SEC[tf] * 1000
         time.sleep(0.05)
     return [out[t] for t in sorted(out)]
@@ -57,6 +58,9 @@ def resample(bars: list[dict], sec: int) -> list[dict]:
         else:
             r["high"] = max(r["high"], b["high"]); r["low"] = min(r["low"], b["low"])
             r["close"] = b["close"]; r["volume"] += b["volume"]; r["_n"] += 1
+            for k in ("qv", "trades", "tbv"):
+                if k in b:
+                    r[k] = r.get(k, 0) + b[k]
     need = sec // 300
     return [{k: v for k, v in r.items() if k != "_n"} for t, r in sorted(res.items()) if r["_n"] == need]
 

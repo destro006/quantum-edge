@@ -42,6 +42,12 @@ FEATURES = (
     "macd_al", "ret5", "ret20", "cost_r", "conf_same", "conf_opp", "conf_same_trend", "conf_same_mr", "sl_atr",
     "wick_al", "body", "dist_hi20", "dist_lo20",
 )
+# Order flow from the klines themselves (taker-buy volume, trade count)
+OF_FEATURES = ("tbr_al", "tbr5_al", "cvd20_al", "cvd_px_div", "trades_z", "size_z")
+# Futures positioning (data.binance.vision 5-minute metrics + funding), as of the bar close
+DV_FEATURES = ("oi_chg_1h", "oi_chg_4h", "oi_chg_24h", "oi_z7d", "oi_px_al", "top_pos_al", "top_acc_al",
+               "glob_ls_al", "taker_ls_al", "taker_ls_1h_al", "top_pos_chg4h_al", "funding_al", "funding_z")
+ALL_FEATURES = FEATURES + OF_FEATURES + DV_FEATURES
 
 
 def _shift(a: np.ndarray, k: int) -> np.ndarray:
@@ -50,8 +56,73 @@ def _shift(a: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def diary_one(job: tuple[str, str, str, str]) -> str:
-    sym, tf, bars_dir, out_dir = job
+def _asof(src_ts: np.ndarray, src_val: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """Value of the last snapshot with timestamp <= at (NaN before the first one)."""
+    k = np.searchsorted(src_ts, at, side="right") - 1
+    out = np.where(k >= 0, src_val[np.clip(k, 0, None)], np.nan)
+    return out
+
+
+def _roll_sum(a: np.ndarray, w: int) -> np.ndarray:
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(a))])
+    out = cs[w:] - cs[:-w]
+    return np.concatenate([np.full(w - 1, np.nan), out])
+
+
+def extra_features(bars: list[dict], t: np.ndarray, c: np.ndarray, tf_sec: int, sym: str, fut_dir: str | None) -> dict[str, np.ndarray]:
+    n = len(t)
+    f: dict[str, np.ndarray] = {}
+    v = np.array([b.get("volume", 0.0) for b in bars], dtype=np.float64)[-n:]
+    if "tbv" in bars[-1]:
+        tbv = np.array([b.get("tbv", np.nan) for b in bars], dtype=np.float64)[-n:]
+        tr = np.array([b.get("trades", np.nan) for b in bars], dtype=np.float64)[-n:]
+        f["tbr"] = tbv / np.maximum(v, 1e-12) - 0.5
+        f["tbr5"] = _roll_sum(tbv, 5) / np.maximum(_roll_sum(v, 5), 1e-12) - 0.5
+        f["cvd20"] = _roll_sum(2 * tbv - v, 20) / np.maximum(_roll_sum(v, 20), 1e-12)
+        f["trades_z"] = tr / np.maximum(_roll_sum(tr, 30) / 30.0, 1e-9)
+        size = v / np.maximum(tr, 1.0)
+        f["size_z"] = size / np.maximum(_roll_sum(size, 30) / 30.0, 1e-12)
+    if fut_dir:
+        fs = sym.replace("/", "")
+        mp, fp = Path(fut_dir) / f"{fs}_metrics.npz", Path(fut_dir) / f"{fs}_funding.npz"
+        if mp.exists():
+            m = np.load(mp)["a"]
+            close_ts = t + tf_sec
+            mt = m[:, 0]
+            oi = m[:, 1]
+            oi_now = _asof(mt, oi, close_ts)
+            for lab, sec in (("1h", 3600), ("4h", 14400), ("24h", 86400)):
+                f[f"oi_chg_{lab}"] = oi_now / np.maximum(_asof(mt, oi, close_ts - sec), 1e-12) - 1.0
+            # 7-day mean of OI via cumulative sums on the snapshot grid
+            cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(oi))])
+            k_now = np.searchsorted(mt, close_ts, side="right")
+            k_old = np.searchsorted(mt, close_ts - 7 * 86400, side="right")
+            cnt = np.maximum(k_now - k_old, 1)
+            f["oi_z7d"] = np.where(k_now > 0, oi_now / np.maximum((cs[k_now] - cs[k_old]) / cnt, 1e-12) - 1.0, np.nan)
+            px_4h = np.interp(close_ts - 14400, t + tf_sec, c, left=np.nan)
+            f["px_chg_4h"] = c / px_4h - 1.0
+            f["top_acc"] = np.log(np.maximum(_asof(mt, m[:, 3], close_ts), 1e-6))
+            f["top_pos"] = np.log(np.maximum(_asof(mt, m[:, 4], close_ts), 1e-6))
+            f["top_pos_4h"] = f["top_pos"] - np.log(np.maximum(_asof(mt, m[:, 4], close_ts - 14400), 1e-6))
+            f["glob_ls"] = np.log(np.maximum(_asof(mt, m[:, 5], close_ts), 1e-6))
+            f["taker_ls"] = np.log(np.maximum(_asof(mt, m[:, 6], close_ts), 1e-6))
+            tl = np.log(np.maximum(np.nan_to_num(m[:, 6], nan=1.0), 1e-6))
+            cs2 = np.concatenate([[0.0], np.cumsum(tl)])
+            k1 = np.searchsorted(mt, close_ts - 3600, side="right")
+            f["taker_ls_1h"] = np.where(k_now > k1, (cs2[k_now] - cs2[k1]) / np.maximum(k_now - k1, 1), np.nan)
+        if fp.exists():
+            fr = np.load(fp)["a"]
+            if len(fr):
+                rate = _asof(fr[:, 0], fr[:, 1], t + tf_sec)
+                mean30 = np.convolve(fr[:, 1], np.ones(30) / 30, mode="full")[: len(fr)]
+                sd30 = np.sqrt(np.maximum(np.convolve(fr[:, 1] ** 2, np.ones(30) / 30, mode="full")[: len(fr)] - mean30**2, 1e-14))
+                f["funding"] = rate * 1e4
+                f["funding_z"] = (rate - _asof(fr[:, 0], mean30, t + tf_sec)) / _asof(fr[:, 0], sd30, t + tf_sec)
+    return f
+
+
+def diary_one(job: tuple[str, str, str, str, str]) -> str:
+    sym, tf, bars_dir, out_dir, fut_dir = job
     from app.market.instruments import get_instrument
     from app.nova import engine as EN
     from app.nova.crypto_microstructure import crypto_base_sl_scale
@@ -93,6 +164,10 @@ def diary_one(job: tuple[str, str, str, str]) -> str:
     upw = (h - np.maximum(o, c)) / atr
     dnw = (np.minimum(o, c) - lo) / atr
     body = (c - o) / atr
+    TF_SEC = {"5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
+    ex = extra_features(bars, x["t"].astype(np.float64), c, TF_SEC[tf], sym, fut_dir or None)
+    nanv = np.full(n, np.nan)
+    g = lambda k: ex.get(k, nanv)  # noqa: E731
     cost = cost_rate_for_asset(spec.symbol, spec.asset_class)
     prof = EN.resolve_microstructure_profile(spec.symbol, spec.asset_class)
     sl_mult = crypto_base_sl_scale(spec.symbol, tf)
@@ -150,10 +225,19 @@ def diary_one(job: tuple[str, str, str, str]) -> str:
                 d * st_dir[j], d * slope50[j], vol_z[j], np.sin(2 * np.pi * hrs[j] / 24), np.cos(2 * np.pi * hrs[j] / 24),
                 dow[j], bbw[j], d * macdh[j], d * ret5[j], d * ret20[j], float(sim["cost_r"]), same, opp, same_tr, same_mr,
                 sl_raw * sl_mult, (dnw[j] - upw[j]) * d, d * body[j], (hi20[j] - c[j]) / atr[j], (c[j] - lo20[j]) / atr[j],
+                # order flow
+                d * g("tbr")[j], d * g("tbr5")[j], d * g("cvd20")[j], d * g("cvd20")[j] - np.sign(ret20[j]) * d * 0.1,
+                g("trades_z")[j], g("size_z")[j],
+                # futures positioning
+                g("oi_chg_1h")[j], g("oi_chg_4h")[j], g("oi_chg_24h")[j], g("oi_z7d")[j],
+                g("oi_chg_4h")[j] * np.sign(g("px_chg_4h")[j]) * d, d * g("top_pos")[j], d * g("top_acc")[j],
+                d * g("glob_ls")[j], d * g("taker_ls")[j], d * g("taker_ls_1h")[j], d * g("top_pos_4h")[j],
+                d * g("funding")[j], d * g("funding_z")[j],
             ])
             lab.append((float(sim["net_r"]), 1.0 if sim["tp1_hit"] else 0.0, int(sim["bar_ts"]), int(sim["exit_ts"]),
                         int(sim["bars_held"])))
-    X = np.nan_to_num(np.asarray(rows, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    X = np.asarray(rows, dtype=np.float32)
+    X[~np.isfinite(X)] = np.nan  # the model handles missing values natively
     L = np.asarray(lab, dtype=np.float64)
     np.savez_compressed(outp, X=X, net_r=L[:, 0], tp1=L[:, 1], bar_ts=L[:, 2].astype(np.int64),
                         exit_ts=L[:, 3].astype(np.int64), held=L[:, 4].astype(np.int32),
@@ -167,9 +251,10 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--only", default="")
+    ap.add_argument("--futures", default="")
     a = ap.parse_args()
     Path(a.out).mkdir(parents=True, exist_ok=True)
-    jobs = [(s, tf, a.bars, a.out) for s in SYMS for tf in TFS if not a.only or f"{s}|{tf}" in a.only.split(",")]
+    jobs = [(s, tf, a.bars, a.out, a.futures) for s in SYMS for tf in TFS if not a.only or f"{s}|{tf}" in a.only.split(",")]
     with Pool(a.jobs) as pool:
         for r in pool.imap_unordered(diary_one, jobs):
             print(r, flush=True)
