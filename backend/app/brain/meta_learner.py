@@ -2968,11 +2968,31 @@ class QuantumMetaLearner:
         return added
 
     def forward_scorecard_payload(self) -> dict[str, Any]:
-        recs = self.scorecard.records or []
+        """Always a structured object (never None), also with 0 trades or if the summary itself fails."""
+        recs = list(getattr(self.scorecard, "records", None) or [])
         nova_n = sum(1 for r in recs if str(r.get("source") or "").startswith("NOVA_"))
         test_n = sum(1 for r in recs if str(r.get("source") or "").upper().startswith("TEST_"))
+        try:
+            summ = dict(self.scorecard.summary() or {})
+        except Exception:
+            logger.exception("forward scorecard summary failed; returning an empty structured scorecard")
+            summ = {}
+        rs = [float(r.get("pnl_r") or 0.0) for r in recs]
+        wins = [x for x in rs if x > 0]
+        losses = [-x for x in rs if x < 0]
+        base = {
+            "started_at": getattr(self.scorecard, "started_at", None),
+            "total_trades": len(recs),
+            "win_rate_pct": round(100.0 * len(wins) / len(rs), 1) if rs else 0.0,
+            "net_r": round(sum(rs), 2),
+            "profit_factor": round(sum(wins) / sum(losses), 2) if losses else (0.0 if not wins else 99.0),
+            "avg_win_r": round(sum(wins) / len(wins), 3) if wins else 0.0,
+            "avg_loss_r": round(sum(losses) / len(losses), 3) if losses else 0.0,
+            "low_sample": len(recs) < 30,
+        }
         return {
-            **self.scorecard.summary(),
+            **base,
+            **summ,
             "persistent": True,
             "source_breakdown": {"nova_forward": nova_n, "test_paper": test_n, "other_live_forward": len(recs) - nova_n - test_n},
         }
@@ -3362,6 +3382,7 @@ class QuantumMetaLearner:
     def build_brain_state(self) -> dict[str, Any]:
         # Re-allocate focus slots if any focus-eligible pair's live feed turned DELAYED / fallback (throttled)
         self.pruner.refresh_feed_locks()
+        scorecard_payload = self.forward_scorecard_payload()
         active_shadows = [s for s in self.shadow_experiments if s.get("status") == "RUNNING"]
         reg_summary = []
         for (sym, st, reg), prof in list(self.regime_profiles.items())[:24]:
@@ -3488,7 +3509,8 @@ class QuantumMetaLearner:
             "max_focus_pairs": self.pruner.max_focus_pairs,
             "quarantined_pairs": sorted(self.pruner.quarantined_set),
             "provisional_guards_count": len(self.provisional_rollback_guards),
-            "forward_test_scorecard": self.forward_scorecard_payload(),
+            "forward_test_scorecard": scorecard_payload,
+            "scorecard": scorecard_payload,  # V9.1: stable alias read by the dashboard / audits (never None)
             "cost_model": real_cost_model.summary(),
             "candle_vault": candle_vault.summary(),
             "vault_summary": self._vault_summary_payload(),

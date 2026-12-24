@@ -129,6 +129,10 @@ def test_upper_timeframes_keep_a_minimum_visible_lookback() -> None:
     p = _payload(sigs, "1h", now - 86400)  # 1G window = 24 h used to keep only ~4 of these
     assert p["visible_window_start_ts"] <= now - R.MIN_VISIBLE_BARS * 3600 + 5
     assert len(p["signals"]) >= 25
+    # V9.1: 30m / 1h / 4h markers cover the most recent MIN_VISIBLE_SIGNALS signals (capped), not 3-6 markers
+    few = [{**_sig(now - 3600 * k, "TP_HIT", 1.2), "is_live_forward": False} for k in range(900, 0, -20)]
+    p4 = _payload(few, "1h", now - 86400)
+    assert len(p4["signals"]) >= min(R.MIN_VISIBLE_SIGNALS, len(few)) and p4["range_window_start_ts"] <= now - 86400
     p5 = _payload(sigs, "5m", now - 86400)  # short timeframes keep the plain range window
     assert p5["visible_window_start_ts"] == now - 86400
 

@@ -1,0 +1,1404 @@
+[
+ {
+  "key": "XAUUSD|15m",
+  "cut_ts": 1797853500,
+  "last_ts": 1798087500,
+  "first_ts": 1795505400,
+  "dev": {
+   "BASELINE": {
+    "count": 55,
+    "win_rate_pct": 47.3,
+    "profit_factor": 0.92,
+    "net_r": -1.68,
+    "expectancy_r": -0.031,
+    "avg_win_r": 0.729,
+    "avg_loss_r": 0.711,
+    "max_dd_r": 11.07,
+    "payoff": 1.03,
+    "break_even_wr_pct": 49.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 55,
+    "win_rate_pct": 52.7,
+    "profit_factor": 0.8,
+    "net_r": -3.65,
+    "expectancy_r": -0.066,
+    "avg_win_r": 0.518,
+    "avg_loss_r": 0.718,
+    "max_dd_r": 11.26,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 55,
+    "win_rate_pct": 43.6,
+    "profit_factor": 0.77,
+    "net_r": -5.33,
+    "expectancy_r": -0.097,
+    "avg_win_r": 0.726,
+    "avg_loss_r": 0.734,
+    "max_dd_r": 14.32,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 30,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.62,
+    "net_r": -4.9,
+    "expectancy_r": -0.163,
+    "avg_win_r": 0.653,
+    "avg_loss_r": 0.708,
+    "max_dd_r": 5.07,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "GOLD_NATIVE": {
+    "count": 38,
+    "win_rate_pct": 47.4,
+    "profit_factor": 0.64,
+    "net_r": -6.57,
+    "expectancy_r": -0.173,
+    "avg_win_r": 0.653,
+    "avg_loss_r": 0.916,
+    "max_dd_r": 10.88,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "GOLD_NATIVE_EARLY_BE": {
+    "count": 38,
+    "win_rate_pct": 55.3,
+    "profit_factor": 0.63,
+    "net_r": -5.93,
+    "expectancy_r": -0.156,
+    "avg_win_r": 0.483,
+    "avg_loss_r": 0.946,
+    "max_dd_r": 10.35,
+    "payoff": 0.51,
+    "break_even_wr_pct": 66.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": -0.227,
+   "BASELINE[dna_early_be=1]": -0.492,
+   "BASELINE[v9_wide_runner=1]": -1.299,
+   "BASELINE[v8_regime_priority=1]": -0.895,
+   "GOLD_NATIVE": -1.066,
+   "GOLD_NATIVE_EARLY_BE": -0.962
+  },
+  "chosen": "",
+  "oos_baseline": {
+   "count": 12,
+   "win_rate_pct": 50.0,
+   "profit_factor": 0.83,
+   "net_r": -0.95,
+   "expectancy_r": -0.079,
+   "avg_win_r": 0.752,
+   "avg_loss_r": 0.909,
+   "max_dd_r": 5.46,
+   "payoff": 0.83,
+   "break_even_wr_pct": 54.7,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "DEV katlarında pozitif aday yok",
+  "secs": 3.7
+ },
+ {
+  "key": "XAUUSD|5m",
+  "cut_ts": 1797920700,
+  "last_ts": 1798097700,
+  "first_ts": 1796369700,
+  "dev": {
+   "BASELINE": {
+    "count": 58,
+    "win_rate_pct": 56.9,
+    "profit_factor": 0.97,
+    "net_r": -0.71,
+    "expectancy_r": -0.012,
+    "avg_win_r": 0.694,
+    "avg_loss_r": 0.944,
+    "max_dd_r": 13.97,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 58,
+    "win_rate_pct": 60.3,
+    "profit_factor": 0.94,
+    "net_r": -1.26,
+    "expectancy_r": -0.022,
+    "avg_win_r": 0.6,
+    "avg_loss_r": 0.968,
+    "max_dd_r": 13.28,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 57,
+    "win_rate_pct": 52.6,
+    "profit_factor": 0.87,
+    "net_r": -3.22,
+    "expectancy_r": -0.056,
+    "avg_win_r": 0.732,
+    "avg_loss_r": 0.933,
+    "max_dd_r": 16.83,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 41,
+    "win_rate_pct": 56.1,
+    "profit_factor": 0.88,
+    "net_r": -2.12,
+    "expectancy_r": -0.052,
+    "avg_win_r": 0.671,
+    "avg_loss_r": 0.974,
+    "max_dd_r": 11.96,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "GOLD_NATIVE": {
+    "count": 68,
+    "win_rate_pct": 48.5,
+    "profit_factor": 0.74,
+    "net_r": -8.12,
+    "expectancy_r": -0.119,
+    "avg_win_r": 0.69,
+    "avg_loss_r": 0.883,
+    "max_dd_r": 12.6,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "GOLD_NATIVE_EARLY_BE": {
+    "count": 68,
+    "win_rate_pct": 51.5,
+    "profit_factor": 0.67,
+    "net_r": -9.71,
+    "expectancy_r": -0.143,
+    "avg_win_r": 0.558,
+    "avg_loss_r": 0.886,
+    "max_dd_r": 12.89,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": -0.586,
+   "BASELINE[dna_early_be=1]": -0.485,
+   "BASELINE[v9_wide_runner=1]": -1.634,
+   "BASELINE[v8_regime_priority=1]": -0.331,
+   "GOLD_NATIVE": -1.135,
+   "GOLD_NATIVE_EARLY_BE": -1.4
+  },
+  "chosen": "",
+  "oos_baseline": {
+   "count": 22,
+   "win_rate_pct": 27.3,
+   "profit_factor": 0.11,
+   "net_r": -11.98,
+   "expectancy_r": -0.545,
+   "avg_win_r": 0.25,
+   "avg_loss_r": 0.843,
+   "max_dd_r": 13.26,
+   "payoff": 0.3,
+   "break_even_wr_pct": 77.1,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "DEV katlarında pozitif aday yok",
+  "secs": 4.0
+ },
+ {
+  "key": "XAUUSD|30m",
+  "cut_ts": 1796994000,
+  "last_ts": 1798093800,
+  "first_ts": 1790321400,
+  "dev": {
+   "BASELINE": {
+    "count": 127,
+    "win_rate_pct": 56.7,
+    "profit_factor": 1.28,
+    "net_r": 14.53,
+    "expectancy_r": 0.114,
+    "avg_win_r": 0.934,
+    "avg_loss_r": 0.958,
+    "max_dd_r": 13.62,
+    "payoff": 0.97,
+    "break_even_wr_pct": 50.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 130,
+    "win_rate_pct": 63.1,
+    "profit_factor": 1.16,
+    "net_r": 7.56,
+    "expectancy_r": 0.058,
+    "avg_win_r": 0.678,
+    "avg_loss_r": 1.0,
+    "max_dd_r": 11.56,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 130,
+    "win_rate_pct": 55.4,
+    "profit_factor": 1.34,
+    "net_r": 19.25,
+    "expectancy_r": 0.148,
+    "avg_win_r": 1.043,
+    "avg_loss_r": 0.963,
+    "max_dd_r": 15.79,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 113,
+    "win_rate_pct": 59.3,
+    "profit_factor": 1.39,
+    "net_r": 17.97,
+    "expectancy_r": 0.159,
+    "avg_win_r": 0.951,
+    "avg_loss_r": 0.995,
+    "max_dd_r": 13.62,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "GOLD_NATIVE": {
+    "count": 76,
+    "win_rate_pct": 56.6,
+    "profit_factor": 1.04,
+    "net_r": 1.37,
+    "expectancy_r": 0.018,
+    "avg_win_r": 0.835,
+    "avg_loss_r": 1.047,
+    "max_dd_r": 10.04,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "GOLD_NATIVE_EARLY_BE": {
+    "count": 76,
+    "win_rate_pct": 64.5,
+    "profit_factor": 1.16,
+    "net_r": 4.58,
+    "expectancy_r": 0.06,
+    "avg_win_r": 0.675,
+    "avg_loss_r": 1.056,
+    "max_dd_r": 6.62,
+    "payoff": 0.64,
+    "break_even_wr_pct": 61.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": 0.884,
+   "BASELINE[dna_early_be=1]": 0.663,
+   "BASELINE[v9_wide_runner=1]": 0.741,
+   "BASELINE[v8_regime_priority=1]": 1.285,
+   "GOLD_NATIVE": 0.157,
+   "GOLD_NATIVE_EARLY_BE": 0.525
+  },
+  "chosen": "BASELINE[v8_regime_priority=1]",
+  "oos_baseline": {
+   "count": 36,
+   "win_rate_pct": 50.0,
+   "profit_factor": 0.77,
+   "net_r": -4.13,
+   "expectancy_r": -0.115,
+   "avg_win_r": 0.765,
+   "avg_loss_r": 0.994,
+   "max_dd_r": 8.52,
+   "payoff": 0.77,
+   "break_even_wr_pct": 56.5,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "oos_candidate": {
+   "count": 31,
+   "win_rate_pct": 41.9,
+   "profit_factor": 0.48,
+   "net_r": -9.3,
+   "expectancy_r": -0.3,
+   "avg_win_r": 0.659,
+   "avg_loss_r": 0.993,
+   "max_dd_r": 10.46,
+   "payoff": 0.66,
+   "break_even_wr_pct": 60.1,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "mutlak kapı: PF 0.48 < 1.25 veya net R -9.3 <= 0",
+  "secs": 4.3
+ },
+ {
+  "key": "XAUUSD|4h",
+  "cut_ts": 1796400000,
+  "last_ts": 1798084800,
+  "first_ts": 1782676800,
+  "dev": {
+   "BASELINE": {
+    "count": 35,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.37,
+    "net_r": 5.34,
+    "expectancy_r": 0.153,
+    "avg_win_r": 0.94,
+    "avg_loss_r": 1.029,
+    "max_dd_r": 4.91,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 34,
+    "win_rate_pct": 64.7,
+    "profit_factor": 1.41,
+    "net_r": 5.07,
+    "expectancy_r": 0.149,
+    "avg_win_r": 0.791,
+    "avg_loss_r": 1.028,
+    "max_dd_r": 3.78,
+    "payoff": 0.77,
+    "break_even_wr_pct": 56.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 35,
+    "win_rate_pct": 62.9,
+    "profit_factor": 1.59,
+    "net_r": 7.85,
+    "expectancy_r": 0.224,
+    "avg_win_r": 0.964,
+    "avg_loss_r": 1.028,
+    "max_dd_r": 4.41,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 26,
+    "win_rate_pct": 57.7,
+    "profit_factor": 1.22,
+    "net_r": 2.45,
+    "expectancy_r": 0.094,
+    "avg_win_r": 0.918,
+    "avg_loss_r": 1.029,
+    "max_dd_r": 4.53,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "GOLD_NATIVE": {
+    "count": 33,
+    "win_rate_pct": 57.6,
+    "profit_factor": 1.09,
+    "net_r": 1.25,
+    "expectancy_r": 0.038,
+    "avg_win_r": 0.828,
+    "avg_loss_r": 1.035,
+    "max_dd_r": 5.19,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "GOLD_NATIVE_EARLY_BE": {
+    "count": 34,
+    "win_rate_pct": 55.9,
+    "profit_factor": 0.83,
+    "net_r": -2.49,
+    "expectancy_r": -0.073,
+    "avg_win_r": 0.635,
+    "avg_loss_r": 0.971,
+    "max_dd_r": 7.5,
+    "payoff": 0.65,
+    "break_even_wr_pct": 60.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": 0.903,
+   "BASELINE[dna_early_be=1]": 0.869,
+   "BASELINE[v9_wide_runner=1]": 1.327,
+   "BASELINE[v8_regime_priority=1]": 0.48,
+   "GOLD_NATIVE": 0.218,
+   "GOLD_NATIVE_EARLY_BE": -0.427
+  },
+  "chosen": "BASELINE[v9_wide_runner=1]",
+  "oos_baseline": {
+   "count": 8,
+   "win_rate_pct": 50.0,
+   "profit_factor": 0.44,
+   "net_r": -2.24,
+   "expectancy_r": -0.28,
+   "avg_win_r": 0.434,
+   "avg_loss_r": 0.993,
+   "max_dd_r": 2.53,
+   "payoff": 0.44,
+   "break_even_wr_pct": 69.6,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE",
+    "LOW_SAMPLE"
+   ]
+  },
+  "oos_candidate": {
+   "count": 8,
+   "win_rate_pct": 50.0,
+   "profit_factor": 0.58,
+   "net_r": -1.65,
+   "expectancy_r": -0.206,
+   "avg_win_r": 0.581,
+   "avg_loss_r": 0.993,
+   "max_dd_r": 2.53,
+   "payoff": 0.59,
+   "break_even_wr_pct": 63.1,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE",
+    "LOW_SAMPLE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "sinyal sayısı yetersiz (8 < 10)",
+  "secs": 1.1
+ },
+ {
+  "key": "XAUUSD|10m",
+  "cut_ts": 1797852600,
+  "last_ts": 1798097400,
+  "first_ts": 1795505400,
+  "dev": {
+   "BASELINE": {
+    "count": 37,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.27,
+    "net_r": 2.81,
+    "expectancy_r": 0.076,
+    "avg_win_r": 0.584,
+    "avg_loss_r": 0.758,
+    "max_dd_r": 5.34,
+    "payoff": 0.77,
+    "break_even_wr_pct": 56.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=0]": {
+    "count": 37,
+    "win_rate_pct": 56.8,
+    "profit_factor": 1.12,
+    "net_r": 1.56,
+    "expectancy_r": 0.042,
+    "avg_win_r": 0.69,
+    "avg_loss_r": 0.808,
+    "max_dd_r": 5.34,
+    "payoff": 0.85,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 37,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.19,
+    "net_r": 2.06,
+    "expectancy_r": 0.056,
+    "avg_win_r": 0.551,
+    "avg_loss_r": 0.758,
+    "max_dd_r": 5.34,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=0]": {
+    "count": 50,
+    "win_rate_pct": 62.0,
+    "profit_factor": 1.17,
+    "net_r": 2.48,
+    "expectancy_r": 0.05,
+    "avg_win_r": 0.548,
+    "avg_loss_r": 0.764,
+    "max_dd_r": 4.19,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "GOLD_NATIVE": {
+    "count": 67,
+    "win_rate_pct": 40.3,
+    "profit_factor": 0.55,
+    "net_r": -14.7,
+    "expectancy_r": -0.219,
+    "avg_win_r": 0.653,
+    "avg_loss_r": 0.808,
+    "max_dd_r": 19.05,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "GOLD_NATIVE_EARLY_BE": {
+    "count": 68,
+    "win_rate_pct": 45.6,
+    "profit_factor": 0.48,
+    "net_r": -15.29,
+    "expectancy_r": -0.225,
+    "avg_win_r": 0.46,
+    "avg_loss_r": 0.799,
+    "max_dd_r": 19.22,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": 0.462,
+   "BASELINE[dna_early_be=0]": 0.256,
+   "BASELINE[v9_wide_runner=1]": 0.339,
+   "BASELINE[v8_regime_priority=0]": 0.351,
+   "GOLD_NATIVE": -3.558,
+   "GOLD_NATIVE_EARLY_BE": -3.659
+  },
+  "chosen": "",
+  "oos_baseline": {
+   "count": 7,
+   "win_rate_pct": 42.9,
+   "profit_factor": 0.2,
+   "net_r": -2.74,
+   "expectancy_r": -0.391,
+   "avg_win_r": 0.223,
+   "avg_loss_r": 0.852,
+   "max_dd_r": 2.86,
+   "payoff": 0.26,
+   "break_even_wr_pct": 79.3,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE",
+    "LOW_SAMPLE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "DEV katlarında temel slotu geçen pozitif aday yok",
+  "secs": 4.8
+ },
+ {
+  "key": "BTC/USDT|4h",
+  "cut_ts": 1789070400,
+  "last_ts": 1798070400,
+  "first_ts": 1735012800,
+  "dev": {
+   "BASELINE": {
+    "count": 133,
+    "win_rate_pct": 57.1,
+    "profit_factor": 0.95,
+    "net_r": -2.79,
+    "expectancy_r": -0.021,
+    "avg_win_r": 0.691,
+    "avg_loss_r": 0.97,
+    "max_dd_r": 12.12,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "BASELINE[dna_early_be=0]": {
+    "count": 125,
+    "win_rate_pct": 51.2,
+    "profit_factor": 0.92,
+    "net_r": -4.93,
+    "expectancy_r": -0.039,
+    "avg_win_r": 0.886,
+    "avg_loss_r": 1.011,
+    "max_dd_r": 13.92,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "BASELINE[v9_macro_gate=0]": {
+    "count": 128,
+    "win_rate_pct": 57.0,
+    "profit_factor": 0.96,
+    "net_r": -2.12,
+    "expectancy_r": -0.017,
+    "avg_win_r": 0.699,
+    "avg_loss_r": 0.967,
+    "max_dd_r": 13.07,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 134,
+    "win_rate_pct": 57.5,
+    "profit_factor": 0.95,
+    "net_r": -2.84,
+    "expectancy_r": -0.021,
+    "avg_win_r": 0.681,
+    "avg_loss_r": 0.97,
+    "max_dd_r": 12.17,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 103,
+    "win_rate_pct": 59.2,
+    "profit_factor": 1.03,
+    "net_r": 1.26,
+    "expectancy_r": 0.012,
+    "avg_win_r": 0.702,
+    "avg_loss_r": 0.99,
+    "max_dd_r": 11.61,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM": {
+    "count": 93,
+    "win_rate_pct": 43.0,
+    "profit_factor": 0.6,
+    "net_r": -21.31,
+    "expectancy_r": -0.229,
+    "avg_win_r": 0.807,
+    "avg_loss_r": 1.011,
+    "max_dd_r": 26.16,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "TREND_MOMENTUM_RAW": {
+    "count": 111,
+    "win_rate_pct": 44.1,
+    "profit_factor": 0.6,
+    "net_r": -25.57,
+    "expectancy_r": -0.23,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 30.08,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "PAIR_V8": {
+    "count": 113,
+    "win_rate_pct": 45.1,
+    "profit_factor": 0.64,
+    "net_r": -22.49,
+    "expectancy_r": -0.199,
+    "avg_win_r": 0.777,
+    "avg_loss_r": 1.002,
+    "max_dd_r": 32.69,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "HORIZON_PLAIN": {
+    "count": 167,
+    "win_rate_pct": 45.5,
+    "profit_factor": 0.72,
+    "net_r": -26.4,
+    "expectancy_r": -0.158,
+    "avg_win_r": 0.873,
+    "avg_loss_r": 1.019,
+    "max_dd_r": 26.68,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": -0.272,
+   "BASELINE[dna_early_be=0]": -0.921,
+   "BASELINE[v9_macro_gate=0]": -0.455,
+   "BASELINE[v9_wide_runner=1]": -0.288,
+   "BASELINE[v8_regime_priority=1]": 0.124,
+   "TREND_MOMENTUM": -5.75,
+   "TREND_MOMENTUM_RAW": -6.947,
+   "PAIR_V8": -7.288,
+   "HORIZON_PLAIN": -5.713
+  },
+  "chosen": "",
+  "oos_baseline": {
+   "count": 38,
+   "win_rate_pct": 71.1,
+   "profit_factor": 0.98,
+   "net_r": -0.26,
+   "expectancy_r": -0.007,
+   "avg_win_r": 0.413,
+   "avg_loss_r": 1.038,
+   "max_dd_r": 5.72,
+   "payoff": 0.4,
+   "break_even_wr_pct": 71.5,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "EXPECTANCY_TRAP"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "DEV katlarında pozitif aday yok",
+  "secs": 20.6
+ },
+ {
+  "key": "ETH/USDT|1h",
+  "cut_ts": 1793476800,
+  "last_ts": 1798092000,
+  "first_ts": 1766559600,
+  "dev": {
+   "BASELINE": {
+    "count": 322,
+    "win_rate_pct": 55.3,
+    "profit_factor": 1.14,
+    "net_r": 20.05,
+    "expectancy_r": 0.062,
+    "avg_win_r": 0.894,
+    "avg_loss_r": 0.966,
+    "max_dd_r": 14.08,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 333,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.18,
+    "net_r": 20.48,
+    "expectancy_r": 0.061,
+    "avg_win_r": 0.645,
+    "avg_loss_r": 0.898,
+    "max_dd_r": 13.68,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 326,
+    "win_rate_pct": 54.3,
+    "profit_factor": 1.2,
+    "net_r": 28.61,
+    "expectancy_r": 0.088,
+    "avg_win_r": 0.978,
+    "avg_loss_r": 0.97,
+    "max_dd_r": 16.06,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 230,
+    "win_rate_pct": 54.8,
+    "profit_factor": 1.13,
+    "net_r": 12.77,
+    "expectancy_r": 0.056,
+    "avg_win_r": 0.883,
+    "avg_loss_r": 0.947,
+    "max_dd_r": 14.1,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM": {
+    "count": 136,
+    "win_rate_pct": 53.7,
+    "profit_factor": 1.04,
+    "net_r": 2.65,
+    "expectancy_r": 0.019,
+    "avg_win_r": 0.901,
+    "avg_loss_r": 1.003,
+    "max_dd_r": 17.15,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM_RAW": {
+    "count": 173,
+    "win_rate_pct": 52.6,
+    "profit_factor": 0.97,
+    "net_r": -2.62,
+    "expectancy_r": -0.015,
+    "avg_win_r": 0.885,
+    "avg_loss_r": 1.014,
+    "max_dd_r": 19.39,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "PAIR_V8": {
+    "count": 206,
+    "win_rate_pct": 52.9,
+    "profit_factor": 0.91,
+    "net_r": -9.03,
+    "expectancy_r": -0.044,
+    "avg_win_r": 0.804,
+    "avg_loss_r": 0.996,
+    "max_dd_r": 19.02,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "HORIZON_PLAIN": {
+    "count": 178,
+    "win_rate_pct": 55.1,
+    "profit_factor": 1.02,
+    "net_r": 1.87,
+    "expectancy_r": 0.011,
+    "avg_win_r": 0.841,
+    "avg_loss_r": 1.007,
+    "max_dd_r": 17.86,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": 0.597,
+   "BASELINE[dna_early_be=1]": 0.702,
+   "BASELINE[v9_wide_runner=1]": 0.57,
+   "BASELINE[v8_regime_priority=1]": 0.317,
+   "TREND_MOMENTUM": -1.06,
+   "TREND_MOMENTUM_RAW": -2.047,
+   "PAIR_V8": -2.384,
+   "HORIZON_PLAIN": -1.325
+  },
+  "chosen": "BASELINE[dna_early_be=1]",
+  "oos_baseline": {
+   "count": 85,
+   "win_rate_pct": 65.9,
+   "profit_factor": 2.32,
+   "net_r": 35.74,
+   "expectancy_r": 0.421,
+   "avg_win_r": 1.121,
+   "avg_loss_r": 0.932,
+   "max_dd_r": 5.76,
+   "payoff": 1.2,
+   "break_even_wr_pct": 45.4,
+   "flags": [
+    "NEEDS_OPTIMIZATION"
+   ]
+  },
+  "oos_candidate": {
+   "count": 83,
+   "win_rate_pct": 68.7,
+   "profit_factor": 1.72,
+   "net_r": 18.36,
+   "expectancy_r": 0.221,
+   "avg_win_r": 0.767,
+   "avg_loss_r": 0.975,
+   "max_dd_r": 7.51,
+   "payoff": 0.79,
+   "break_even_wr_pct": 56.0,
+   "flags": [
+    "NEEDS_OPTIMIZATION"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "temel slotu net R VE PF'de birlikte geçemedi",
+  "secs": 37.3
+ },
+ {
+  "key": "SOL/USDT|15m",
+  "cut_ts": 1796829300,
+  "last_ts": 1798096500,
+  "first_ts": 1789457400,
+  "dev": {
+   "BASELINE": {
+    "count": 212,
+    "win_rate_pct": 51.4,
+    "profit_factor": 1.12,
+    "net_r": 10.77,
+    "expectancy_r": 0.051,
+    "avg_win_r": 0.91,
+    "avg_loss_r": 0.858,
+    "max_dd_r": 13.41,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 217,
+    "win_rate_pct": 59.0,
+    "profit_factor": 1.16,
+    "net_r": 12.7,
+    "expectancy_r": 0.059,
+    "avg_win_r": 0.71,
+    "avg_loss_r": 0.878,
+    "max_dd_r": 13.39,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 212,
+    "win_rate_pct": 51.4,
+    "profit_factor": 1.14,
+    "net_r": 12.73,
+    "expectancy_r": 0.06,
+    "avg_win_r": 0.928,
+    "avg_loss_r": 0.858,
+    "max_dd_r": 15.54,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=0]": {
+    "count": 298,
+    "win_rate_pct": 52.7,
+    "profit_factor": 1.16,
+    "net_r": 19.25,
+    "expectancy_r": 0.065,
+    "avg_win_r": 0.878,
+    "avg_loss_r": 0.841,
+    "max_dd_r": 17.9,
+    "payoff": 1.04,
+    "break_even_wr_pct": 48.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM": {
+    "count": 172,
+    "win_rate_pct": 50.6,
+    "profit_factor": 1.08,
+    "net_r": 5.69,
+    "expectancy_r": 0.033,
+    "avg_win_r": 0.892,
+    "avg_loss_r": 0.846,
+    "max_dd_r": 14.33,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM_RAW": {
+    "count": 219,
+    "win_rate_pct": 49.8,
+    "profit_factor": 1.1,
+    "net_r": 9.15,
+    "expectancy_r": 0.042,
+    "avg_win_r": 0.904,
+    "avg_loss_r": 0.812,
+    "max_dd_r": 20.44,
+    "payoff": 1.11,
+    "break_even_wr_pct": 47.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "PAIR_V8": {
+    "count": 183,
+    "win_rate_pct": 50.8,
+    "profit_factor": 1.13,
+    "net_r": 9.67,
+    "expectancy_r": 0.053,
+    "avg_win_r": 0.888,
+    "avg_loss_r": 0.81,
+    "max_dd_r": 18.91,
+    "payoff": 1.1,
+    "break_even_wr_pct": 47.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "HORIZON_PLAIN": {
+    "count": 349,
+    "win_rate_pct": 52.1,
+    "profit_factor": 1.18,
+    "net_r": 24.91,
+    "expectancy_r": 0.071,
+    "avg_win_r": 0.912,
+    "avg_loss_r": 0.844,
+    "max_dd_r": 19.81,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": 0.387,
+   "BASELINE[dna_early_be=1]": 0.515,
+   "BASELINE[v9_wide_runner=1]": -0.011,
+   "BASELINE[v8_regime_priority=0]": -0.36,
+   "TREND_MOMENTUM": -0.149,
+   "TREND_MOMENTUM_RAW": -1.492,
+   "PAIR_V8": -1.013,
+   "HORIZON_PLAIN": -0.619
+  },
+  "chosen": "BASELINE[dna_early_be=1]",
+  "oos_baseline": {
+   "count": 40,
+   "win_rate_pct": 35.0,
+   "profit_factor": 0.68,
+   "net_r": -6.47,
+   "expectancy_r": -0.162,
+   "avg_win_r": 1.0,
+   "avg_loss_r": 0.787,
+   "max_dd_r": 10.91,
+   "payoff": 1.27,
+   "break_even_wr_pct": 44.0,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "oos_candidate": {
+   "count": 42,
+   "win_rate_pct": 57.1,
+   "profit_factor": 0.85,
+   "net_r": -2.25,
+   "expectancy_r": -0.054,
+   "avg_win_r": 0.548,
+   "avg_loss_r": 0.855,
+   "max_dd_r": 7.76,
+   "payoff": 0.64,
+   "break_even_wr_pct": 60.9,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "EXPECTANCY_TRAP"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "mutlak kapı: PF 0.85 < 1.25 veya net R -2.25 <= 0",
+  "secs": 48.1
+ },
+ {
+  "key": "BTC/USDT|5m",
+  "cut_ts": 1797458700,
+  "last_ts": 1798097100,
+  "first_ts": 1793777400,
+  "dev": {
+   "BASELINE": {
+    "count": 349,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.36,
+    "net_r": 37.05,
+    "expectancy_r": 0.106,
+    "avg_win_r": 0.695,
+    "avg_loss_r": 0.703,
+    "max_dd_r": 27.86,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[dna_early_be=1]": {
+    "count": 357,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.33,
+    "net_r": 31.54,
+    "expectancy_r": 0.088,
+    "avg_win_r": 0.57,
+    "avg_loss_r": 0.703,
+    "max_dd_r": 28.52,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_macro_gate=0]": {
+    "count": 349,
+    "win_rate_pct": 57.3,
+    "profit_factor": 1.29,
+    "net_r": 31.02,
+    "expectancy_r": 0.089,
+    "avg_win_r": 0.682,
+    "avg_loss_r": 0.708,
+    "max_dd_r": 27.86,
+    "payoff": 0.96,
+    "break_even_wr_pct": 50.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v9_wide_runner=1]": {
+    "count": 349,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.38,
+    "net_r": 39.02,
+    "expectancy_r": 0.112,
+    "avg_win_r": 0.705,
+    "avg_loss_r": 0.703,
+    "max_dd_r": 27.93,
+    "payoff": 1.0,
+    "break_even_wr_pct": 49.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "BASELINE[v8_regime_priority=1]": {
+    "count": 235,
+    "win_rate_pct": 55.3,
+    "profit_factor": 1.12,
+    "net_r": 9.57,
+    "expectancy_r": 0.041,
+    "avg_win_r": 0.679,
+    "avg_loss_r": 0.75,
+    "max_dd_r": 22.46,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "TREND_MOMENTUM": {
+    "count": 247,
+    "win_rate_pct": 51.0,
+    "profit_factor": 0.98,
+    "net_r": -1.45,
+    "expectancy_r": -0.006,
+    "avg_win_r": 0.705,
+    "avg_loss_r": 0.746,
+    "max_dd_r": 26.95,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "TREND_MOMENTUM_RAW": {
+    "count": 399,
+    "win_rate_pct": 54.9,
+    "profit_factor": 1.22,
+    "net_r": 26.61,
+    "expectancy_r": 0.067,
+    "avg_win_r": 0.686,
+    "avg_loss_r": 0.687,
+    "max_dd_r": 33.96,
+    "payoff": 1.0,
+    "break_even_wr_pct": 50.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "PAIR_V8": {
+    "count": 248,
+    "win_rate_pct": 48.8,
+    "profit_factor": 0.82,
+    "net_r": -16.69,
+    "expectancy_r": -0.067,
+    "avg_win_r": 0.627,
+    "avg_loss_r": 0.729,
+    "max_dd_r": 38.37,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "HORIZON_PLAIN": {
+    "count": 395,
+    "win_rate_pct": 56.7,
+    "profit_factor": 1.3,
+    "net_r": 35.45,
+    "expectancy_r": 0.09,
+    "avg_win_r": 0.689,
+    "avg_loss_r": 0.695,
+    "max_dd_r": 32.58,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   }
+  },
+  "dev_obj": {
+   "BASELINE": -1.982,
+   "BASELINE[dna_early_be=1]": -2.461,
+   "BASELINE[v9_macro_gate=0]": -2.305,
+   "BASELINE[v9_wide_runner=1]": -1.894,
+   "BASELINE[v8_regime_priority=1]": -1.991,
+   "TREND_MOMENTUM": -3.83,
+   "TREND_MOMENTUM_RAW": -4.158,
+   "PAIR_V8": -7.652,
+   "HORIZON_PLAIN": -3.361
+  },
+  "chosen": "BASELINE[v9_wide_runner=1]",
+  "oos_baseline": {
+   "count": 51,
+   "win_rate_pct": 29.4,
+   "profit_factor": 0.39,
+   "net_r": -19.29,
+   "expectancy_r": -0.378,
+   "avg_win_r": 0.837,
+   "avg_loss_r": 0.884,
+   "max_dd_r": 22.22,
+   "payoff": 0.95,
+   "break_even_wr_pct": 51.4,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "oos_candidate": {
+   "count": 51,
+   "win_rate_pct": 29.4,
+   "profit_factor": 0.4,
+   "net_r": -19.08,
+   "expectancy_r": -0.374,
+   "avg_win_r": 0.851,
+   "avg_loss_r": 0.884,
+   "max_dd_r": 22.04,
+   "payoff": 0.96,
+   "break_even_wr_pct": 51.0,
+   "flags": [
+    "NEEDS_OPTIMIZATION",
+    "NEGATIVE_EDGE"
+   ]
+  },
+  "promote": false,
+  "gate_reason_tr": "mutlak kapı: PF 0.4 < 1.25 veya net R -19.08 <= 0",
+  "secs": 63.9
+ }
+]

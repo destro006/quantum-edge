@@ -264,6 +264,1098 @@
         "XAUUSD|1h": "INCUMBENT"
       },
       "generated_at": "2026-12-24T08:32:16Z"
+    },
+    "v9_1_surgical": {
+      "xau_restored": [
+        "XAUUSD|5m",
+        "XAUUSD|15m",
+        "XAUUSD|30m",
+        "XAUUSD|4h"
+      ],
+      "generated_at": "2026-12-24T09:39:58Z",
+      "protocol": "NOVA_V9_1_SURGICAL_DEV4FOLD_SELECT_OOS15_GATE",
+      "promoted": [],
+      "gate": {
+        "XAUUSD|15m": {
+          "chosen": "",
+          "promote": false,
+          "reason_tr": "DEV katlarında pozitif aday yok",
+          "oos_baseline": {
+            "count": 12,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.83,
+            "net_r": -0.95,
+            "expectancy_r": -0.079,
+            "avg_win_r": 0.752,
+            "avg_loss_r": 0.909,
+            "max_dd_r": 5.46,
+            "payoff": 0.83,
+            "break_even_wr_pct": 54.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "XAUUSD|5m": {
+          "chosen": "",
+          "promote": false,
+          "reason_tr": "DEV katlarında pozitif aday yok",
+          "oos_baseline": {
+            "count": 22,
+            "win_rate_pct": 27.3,
+            "profit_factor": 0.11,
+            "net_r": -11.98,
+            "expectancy_r": -0.545,
+            "avg_win_r": 0.25,
+            "avg_loss_r": 0.843,
+            "max_dd_r": 13.26,
+            "payoff": 0.3,
+            "break_even_wr_pct": 77.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "XAUUSD|30m": {
+          "chosen": "BASELINE[v8_regime_priority=1]",
+          "promote": false,
+          "reason_tr": "mutlak kapı: PF 0.48 < 1.25 veya net R -9.3 <= 0",
+          "oos_baseline": {
+            "count": 36,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.77,
+            "net_r": -4.13,
+            "expectancy_r": -0.115,
+            "avg_win_r": 0.765,
+            "avg_loss_r": 0.994,
+            "max_dd_r": 8.52,
+            "payoff": 0.77,
+            "break_even_wr_pct": 56.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 31,
+            "win_rate_pct": 41.9,
+            "profit_factor": 0.48,
+            "net_r": -9.3,
+            "expectancy_r": -0.3,
+            "avg_win_r": 0.659,
+            "avg_loss_r": 0.993,
+            "max_dd_r": 10.46,
+            "payoff": 0.66,
+            "break_even_wr_pct": 60.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XAUUSD|4h": {
+          "chosen": "BASELINE[v9_wide_runner=1]",
+          "promote": false,
+          "reason_tr": "sinyal sayısı yetersiz (8 < 10)",
+          "oos_baseline": {
+            "count": 8,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.44,
+            "net_r": -2.24,
+            "expectancy_r": -0.28,
+            "avg_win_r": 0.434,
+            "avg_loss_r": 0.993,
+            "max_dd_r": 2.53,
+            "payoff": 0.44,
+            "break_even_wr_pct": 69.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 8,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.58,
+            "net_r": -1.65,
+            "expectancy_r": -0.206,
+            "avg_win_r": 0.581,
+            "avg_loss_r": 0.993,
+            "max_dd_r": 2.53,
+            "payoff": 0.59,
+            "break_even_wr_pct": 63.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          }
+        },
+        "XAUUSD|10m": {
+          "chosen": "",
+          "promote": false,
+          "reason_tr": "DEV katlarında temel slotu geçen pozitif aday yok",
+          "oos_baseline": {
+            "count": 7,
+            "win_rate_pct": 42.9,
+            "profit_factor": 0.2,
+            "net_r": -2.74,
+            "expectancy_r": -0.391,
+            "avg_win_r": 0.223,
+            "avg_loss_r": 0.852,
+            "max_dd_r": 2.86,
+            "payoff": 0.26,
+            "break_even_wr_pct": 79.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|4h": {
+          "chosen": "",
+          "promote": false,
+          "reason_tr": "DEV katlarında pozitif aday yok",
+          "oos_baseline": {
+            "count": 38,
+            "win_rate_pct": 71.1,
+            "profit_factor": 0.98,
+            "net_r": -0.26,
+            "expectancy_r": -0.007,
+            "avg_win_r": 0.413,
+            "avg_loss_r": 1.038,
+            "max_dd_r": 5.72,
+            "payoff": 0.4,
+            "break_even_wr_pct": 71.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "ETH/USDT|1h": {
+          "chosen": "BASELINE[dna_early_be=1]",
+          "promote": false,
+          "reason_tr": "temel slotu net R VE PF'de birlikte geçemedi",
+          "oos_baseline": {
+            "count": 85,
+            "win_rate_pct": 65.9,
+            "profit_factor": 2.32,
+            "net_r": 35.74,
+            "expectancy_r": 0.421,
+            "avg_win_r": 1.121,
+            "avg_loss_r": 0.932,
+            "max_dd_r": 5.76,
+            "payoff": 1.2,
+            "break_even_wr_pct": 45.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 83,
+            "win_rate_pct": 68.7,
+            "profit_factor": 1.72,
+            "net_r": 18.36,
+            "expectancy_r": 0.221,
+            "avg_win_r": 0.767,
+            "avg_loss_r": 0.975,
+            "max_dd_r": 7.51,
+            "payoff": 0.79,
+            "break_even_wr_pct": 56.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "SOL/USDT|15m": {
+          "chosen": "BASELINE[dna_early_be=1]",
+          "promote": false,
+          "reason_tr": "mutlak kapı: PF 0.85 < 1.25 veya net R -2.25 <= 0",
+          "oos_baseline": {
+            "count": 40,
+            "win_rate_pct": 35.0,
+            "profit_factor": 0.68,
+            "net_r": -6.47,
+            "expectancy_r": -0.162,
+            "avg_win_r": 1.0,
+            "avg_loss_r": 0.787,
+            "max_dd_r": 10.91,
+            "payoff": 1.27,
+            "break_even_wr_pct": 44.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 42,
+            "win_rate_pct": 57.1,
+            "profit_factor": 0.85,
+            "net_r": -2.25,
+            "expectancy_r": -0.054,
+            "avg_win_r": 0.548,
+            "avg_loss_r": 0.855,
+            "max_dd_r": 7.76,
+            "payoff": 0.64,
+            "break_even_wr_pct": 60.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          }
+        },
+        "BTC/USDT|5m": {
+          "chosen": "BASELINE[v9_wide_runner=1]",
+          "promote": false,
+          "reason_tr": "mutlak kapı: PF 0.4 < 1.25 veya net R -19.08 <= 0",
+          "oos_baseline": {
+            "count": 51,
+            "win_rate_pct": 29.4,
+            "profit_factor": 0.39,
+            "net_r": -19.29,
+            "expectancy_r": -0.378,
+            "avg_win_r": 0.837,
+            "avg_loss_r": 0.884,
+            "max_dd_r": 22.22,
+            "payoff": 0.95,
+            "break_even_wr_pct": 51.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 51,
+            "win_rate_pct": 29.4,
+            "profit_factor": 0.4,
+            "net_r": -19.08,
+            "expectancy_r": -0.374,
+            "avg_win_r": 0.851,
+            "avg_loss_r": 0.884,
+            "max_dd_r": 22.04,
+            "payoff": 0.96,
+            "break_even_wr_pct": 51.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        }
+      },
+      "oos_audit": {
+        "BTC/USDT|10m": {
+          "count": 54,
+          "win_rate_pct": 53.7,
+          "profit_factor": 0.89,
+          "net_r": -2.38,
+          "expectancy_r": -0.044,
+          "avg_win_r": 0.635,
+          "avg_loss_r": 0.832,
+          "max_dd_r": 9.81,
+          "payoff": 0.76,
+          "break_even_wr_pct": 56.7,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "BTC/USDT|15m": {
+          "count": 73,
+          "win_rate_pct": 60.3,
+          "profit_factor": 1.4,
+          "net_r": 10.04,
+          "expectancy_r": 0.138,
+          "avg_win_r": 0.805,
+          "avg_loss_r": 0.875,
+          "max_dd_r": 11.32,
+          "payoff": 0.92,
+          "break_even_wr_pct": 52.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BTC/USDT|5m": {
+          "count": 51,
+          "win_rate_pct": 29.4,
+          "profit_factor": 0.39,
+          "net_r": -19.29,
+          "expectancy_r": -0.378,
+          "avg_win_r": 0.837,
+          "avg_loss_r": 0.884,
+          "max_dd_r": 22.22,
+          "payoff": 0.95,
+          "break_even_wr_pct": 51.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "BTC/USDT|30m": {
+          "count": 91,
+          "win_rate_pct": 73.6,
+          "profit_factor": 2.4,
+          "net_r": 35.14,
+          "expectancy_r": 0.386,
+          "avg_win_r": 0.899,
+          "avg_loss_r": 1.045,
+          "max_dd_r": 7.87,
+          "payoff": 0.86,
+          "break_even_wr_pct": 53.8,
+          "flags": []
+        },
+        "BTC/USDT|1h": {
+          "count": 43,
+          "win_rate_pct": 72.1,
+          "profit_factor": 2.73,
+          "net_r": 20.33,
+          "expectancy_r": 0.473,
+          "avg_win_r": 1.035,
+          "avg_loss_r": 0.978,
+          "max_dd_r": 2.59,
+          "payoff": 1.06,
+          "break_even_wr_pct": 48.6,
+          "flags": []
+        },
+        "BTC/USDT|1m": {
+          "count": 42,
+          "win_rate_pct": 40.5,
+          "profit_factor": 1.32,
+          "net_r": 3.74,
+          "expectancy_r": 0.089,
+          "avg_win_r": 0.918,
+          "avg_loss_r": 0.475,
+          "max_dd_r": 8.71,
+          "payoff": 1.93,
+          "break_even_wr_pct": 34.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BTC/USDT|4h": {
+          "count": 38,
+          "win_rate_pct": 71.1,
+          "profit_factor": 0.98,
+          "net_r": -0.26,
+          "expectancy_r": -0.007,
+          "avg_win_r": 0.413,
+          "avg_loss_r": 1.038,
+          "max_dd_r": 5.72,
+          "payoff": 0.4,
+          "break_even_wr_pct": 71.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "EXPECTANCY_TRAP"
+          ]
+        },
+        "ETH/USDT|10m": {
+          "count": 48,
+          "win_rate_pct": 64.6,
+          "profit_factor": 1.63,
+          "net_r": 9.34,
+          "expectancy_r": 0.195,
+          "avg_win_r": 0.782,
+          "avg_loss_r": 0.877,
+          "max_dd_r": 6.27,
+          "payoff": 0.89,
+          "break_even_wr_pct": 52.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "ETH/USDT|1m": {
+          "count": 51,
+          "win_rate_pct": 52.9,
+          "profit_factor": 1.2,
+          "net_r": 2.78,
+          "expectancy_r": 0.055,
+          "avg_win_r": 0.611,
+          "avg_loss_r": 0.572,
+          "max_dd_r": 5.37,
+          "payoff": 1.07,
+          "break_even_wr_pct": 48.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "ETH/USDT|30m": {
+          "count": 54,
+          "win_rate_pct": 64.8,
+          "profit_factor": 1.54,
+          "net_r": 10.89,
+          "expectancy_r": 0.202,
+          "avg_win_r": 0.886,
+          "avg_loss_r": 1.059,
+          "max_dd_r": 3.17,
+          "payoff": 0.84,
+          "break_even_wr_pct": 54.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "ETH/USDT|15m": {
+          "count": 44,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.92,
+          "net_r": -1.61,
+          "expectancy_r": -0.037,
+          "avg_win_r": 0.808,
+          "avg_loss_r": 0.881,
+          "max_dd_r": 9.94,
+          "payoff": 0.92,
+          "break_even_wr_pct": 52.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "ETH/USDT|5m": {
+          "count": 58,
+          "win_rate_pct": 60.3,
+          "profit_factor": 1.55,
+          "net_r": 11.18,
+          "expectancy_r": 0.193,
+          "avg_win_r": 0.9,
+          "avg_loss_r": 0.884,
+          "max_dd_r": 13.87,
+          "payoff": 1.02,
+          "break_even_wr_pct": 49.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "ETH/USDT|4h": {
+          "count": 43,
+          "win_rate_pct": 62.8,
+          "profit_factor": 1.13,
+          "net_r": 2.04,
+          "expectancy_r": 0.047,
+          "avg_win_r": 0.647,
+          "avg_loss_r": 0.965,
+          "max_dd_r": 6.13,
+          "payoff": 0.67,
+          "break_even_wr_pct": 59.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "ETH/USDT|1h": {
+          "count": 85,
+          "win_rate_pct": 65.9,
+          "profit_factor": 2.32,
+          "net_r": 35.74,
+          "expectancy_r": 0.421,
+          "avg_win_r": 1.121,
+          "avg_loss_r": 0.932,
+          "max_dd_r": 5.76,
+          "payoff": 1.2,
+          "break_even_wr_pct": 45.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "SOL/USDT|5m": {
+          "count": 55,
+          "win_rate_pct": 61.8,
+          "profit_factor": 1.02,
+          "net_r": 0.21,
+          "expectancy_r": 0.004,
+          "avg_win_r": 0.382,
+          "avg_loss_r": 0.608,
+          "max_dd_r": 9.32,
+          "payoff": 0.63,
+          "break_even_wr_pct": 61.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "SOL/USDT|10m": {
+          "count": 30,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.89,
+          "net_r": -1.25,
+          "expectancy_r": -0.042,
+          "avg_win_r": 0.643,
+          "avg_loss_r": 0.727,
+          "max_dd_r": 5.1,
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "SOL/USDT|1m": {
+          "count": 56,
+          "win_rate_pct": 44.6,
+          "profit_factor": 0.67,
+          "net_r": -6.72,
+          "expectancy_r": -0.12,
+          "avg_win_r": 0.547,
+          "avg_loss_r": 0.658,
+          "max_dd_r": 14.76,
+          "payoff": 0.83,
+          "break_even_wr_pct": 54.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "SOL/USDT|15m": {
+          "count": 40,
+          "win_rate_pct": 35.0,
+          "profit_factor": 0.68,
+          "net_r": -6.47,
+          "expectancy_r": -0.162,
+          "avg_win_r": 1.0,
+          "avg_loss_r": 0.787,
+          "max_dd_r": 10.91,
+          "payoff": 1.27,
+          "break_even_wr_pct": 44.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "SOL/USDT|1h": {
+          "count": 27,
+          "win_rate_pct": 74.1,
+          "profit_factor": 2.17,
+          "net_r": 8.55,
+          "expectancy_r": 0.317,
+          "avg_win_r": 0.793,
+          "avg_loss_r": 1.045,
+          "max_dd_r": 3.13,
+          "payoff": 0.76,
+          "break_even_wr_pct": 56.9,
+          "flags": []
+        },
+        "SOL/USDT|4h": {
+          "count": 55,
+          "win_rate_pct": 61.8,
+          "profit_factor": 1.18,
+          "net_r": 3.57,
+          "expectancy_r": 0.065,
+          "avg_win_r": 0.694,
+          "avg_loss_r": 0.953,
+          "max_dd_r": 6.21,
+          "payoff": 0.73,
+          "break_even_wr_pct": 57.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "SOL/USDT|30m": {
+          "count": 59,
+          "win_rate_pct": 59.3,
+          "profit_factor": 1.26,
+          "net_r": 6.37,
+          "expectancy_r": 0.108,
+          "avg_win_r": 0.871,
+          "avg_loss_r": 1.006,
+          "max_dd_r": 7.08,
+          "payoff": 0.87,
+          "break_even_wr_pct": 53.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BNB/USDT|1m": {
+          "count": 41,
+          "win_rate_pct": 31.7,
+          "profit_factor": 0.37,
+          "net_r": -12.06,
+          "expectancy_r": -0.294,
+          "avg_win_r": 0.546,
+          "avg_loss_r": 0.684,
+          "max_dd_r": 13.55,
+          "payoff": 0.8,
+          "break_even_wr_pct": 55.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "BNB/USDT|10m": {
+          "count": 57,
+          "win_rate_pct": 47.4,
+          "profit_factor": 1.15,
+          "net_r": 3.23,
+          "expectancy_r": 0.057,
+          "avg_win_r": 0.899,
+          "avg_loss_r": 0.702,
+          "max_dd_r": 8.6,
+          "payoff": 1.28,
+          "break_even_wr_pct": 43.8,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BNB/USDT|15m": {
+          "count": 71,
+          "win_rate_pct": 59.2,
+          "profit_factor": 1.43,
+          "net_r": 10.98,
+          "expectancy_r": 0.155,
+          "avg_win_r": 0.866,
+          "avg_loss_r": 0.876,
+          "max_dd_r": 11.45,
+          "payoff": 0.99,
+          "break_even_wr_pct": 50.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BNB/USDT|5m": {
+          "count": 28,
+          "win_rate_pct": 67.9,
+          "profit_factor": 1.19,
+          "net_r": 1.66,
+          "expectancy_r": 0.059,
+          "avg_win_r": 0.542,
+          "avg_loss_r": 0.959,
+          "max_dd_r": 6.15,
+          "payoff": 0.57,
+          "break_even_wr_pct": 63.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BNB/USDT|1h": {
+          "count": 35,
+          "win_rate_pct": 54.3,
+          "profit_factor": 0.99,
+          "net_r": -0.18,
+          "expectancy_r": -0.005,
+          "avg_win_r": 0.714,
+          "avg_loss_r": 0.86,
+          "max_dd_r": 5.07,
+          "payoff": 0.83,
+          "break_even_wr_pct": 54.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "BNB/USDT|30m": {
+          "count": 25,
+          "win_rate_pct": 68.0,
+          "profit_factor": 1.87,
+          "net_r": 6.26,
+          "expectancy_r": 0.25,
+          "avg_win_r": 0.793,
+          "avg_loss_r": 0.903,
+          "max_dd_r": 2.84,
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "BNB/USDT|4h": {
+          "count": 51,
+          "win_rate_pct": 62.7,
+          "profit_factor": 1.5,
+          "net_r": 8.85,
+          "expectancy_r": 0.173,
+          "avg_win_r": 0.833,
+          "avg_loss_r": 0.937,
+          "max_dd_r": 8.14,
+          "payoff": 0.89,
+          "break_even_wr_pct": 52.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|10m": {
+          "count": 30,
+          "win_rate_pct": 50.0,
+          "profit_factor": 1.44,
+          "net_r": 4.45,
+          "expectancy_r": 0.148,
+          "avg_win_r": 0.971,
+          "avg_loss_r": 0.675,
+          "max_dd_r": 6.31,
+          "payoff": 1.44,
+          "break_even_wr_pct": 41.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|1m": {
+          "count": 22,
+          "win_rate_pct": 36.4,
+          "profit_factor": 0.46,
+          "net_r": -6.42,
+          "expectancy_r": -0.292,
+          "avg_win_r": 0.679,
+          "avg_loss_r": 0.847,
+          "max_dd_r": 9.53,
+          "payoff": 0.8,
+          "break_even_wr_pct": 55.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "XRP/USDT|5m": {
+          "count": 37,
+          "win_rate_pct": 59.5,
+          "profit_factor": 1.39,
+          "net_r": 2.87,
+          "expectancy_r": 0.077,
+          "avg_win_r": 0.463,
+          "avg_loss_r": 0.488,
+          "max_dd_r": 3.46,
+          "payoff": 0.95,
+          "break_even_wr_pct": 51.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|15m": {
+          "count": 66,
+          "win_rate_pct": 53.0,
+          "profit_factor": 1.56,
+          "net_r": 12.09,
+          "expectancy_r": 0.183,
+          "avg_win_r": 0.96,
+          "avg_loss_r": 0.694,
+          "max_dd_r": 5.08,
+          "payoff": 1.38,
+          "break_even_wr_pct": 42.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|4h": {
+          "count": 35,
+          "win_rate_pct": 51.4,
+          "profit_factor": 1.18,
+          "net_r": 2.91,
+          "expectancy_r": 0.083,
+          "avg_win_r": 1.06,
+          "avg_loss_r": 0.951,
+          "max_dd_r": 4.09,
+          "payoff": 1.11,
+          "break_even_wr_pct": 47.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|30m": {
+          "count": 85,
+          "win_rate_pct": 65.9,
+          "profit_factor": 1.94,
+          "net_r": 25.4,
+          "expectancy_r": 0.299,
+          "avg_win_r": 0.937,
+          "avg_loss_r": 0.933,
+          "max_dd_r": 6.26,
+          "payoff": 1.0,
+          "break_even_wr_pct": 49.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XRP/USDT|1h": {
+          "count": 37,
+          "win_rate_pct": 73.0,
+          "profit_factor": 3.08,
+          "net_r": 19.64,
+          "expectancy_r": 0.531,
+          "avg_win_r": 1.077,
+          "avg_loss_r": 0.942,
+          "max_dd_r": 3.56,
+          "payoff": 1.14,
+          "break_even_wr_pct": 46.7,
+          "flags": []
+        },
+        "DOGE/USDT|10m": {
+          "count": 43,
+          "win_rate_pct": 65.1,
+          "profit_factor": 0.78,
+          "net_r": -3.03,
+          "expectancy_r": -0.07,
+          "avg_win_r": 0.385,
+          "avg_loss_r": 0.92,
+          "max_dd_r": 7.41,
+          "payoff": 0.42,
+          "break_even_wr_pct": 70.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "EXPECTANCY_TRAP"
+          ]
+        },
+        "DOGE/USDT|15m": {
+          "count": 31,
+          "win_rate_pct": 58.1,
+          "profit_factor": 1.61,
+          "net_r": 5.41,
+          "expectancy_r": 0.174,
+          "avg_win_r": 0.793,
+          "avg_loss_r": 0.683,
+          "max_dd_r": 5.32,
+          "payoff": 1.16,
+          "break_even_wr_pct": 46.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "DOGE/USDT|1m": {
+          "count": 35,
+          "win_rate_pct": 34.3,
+          "profit_factor": 0.52,
+          "net_r": -8.82,
+          "expectancy_r": -0.252,
+          "avg_win_r": 0.785,
+          "avg_loss_r": 0.793,
+          "max_dd_r": 14.79,
+          "payoff": 0.99,
+          "break_even_wr_pct": 50.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "DOGE/USDT|5m": {
+          "count": 64,
+          "win_rate_pct": 59.4,
+          "profit_factor": 1.44,
+          "net_r": 7.79,
+          "expectancy_r": 0.122,
+          "avg_win_r": 0.674,
+          "avg_loss_r": 0.686,
+          "max_dd_r": 7.16,
+          "payoff": 0.98,
+          "break_even_wr_pct": 50.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "DOGE/USDT|4h": {
+          "count": 57,
+          "win_rate_pct": 63.2,
+          "profit_factor": 1.65,
+          "net_r": 13.53,
+          "expectancy_r": 0.237,
+          "avg_win_r": 0.957,
+          "avg_loss_r": 0.997,
+          "max_dd_r": 7.56,
+          "payoff": 0.96,
+          "break_even_wr_pct": 51.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XAUUSD|1m": {
+          "count": 5,
+          "win_rate_pct": 60.0,
+          "profit_factor": 0.84,
+          "net_r": -0.36,
+          "expectancy_r": -0.072,
+          "avg_win_r": 0.612,
+          "avg_loss_r": 1.099,
+          "max_dd_r": 1.1,
+          "payoff": 0.56,
+          "break_even_wr_pct": 64.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "EXPECTANCY_TRAP",
+            "LOW_SAMPLE"
+          ]
+        },
+        "XAUUSD|10m": {
+          "count": 7,
+          "win_rate_pct": 42.9,
+          "profit_factor": 0.2,
+          "net_r": -2.74,
+          "expectancy_r": -0.391,
+          "avg_win_r": 0.223,
+          "avg_loss_r": 0.852,
+          "max_dd_r": 2.86,
+          "payoff": 0.26,
+          "break_even_wr_pct": 79.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        },
+        "DOGE/USDT|30m": {
+          "count": 65,
+          "win_rate_pct": 70.8,
+          "profit_factor": 1.9,
+          "net_r": 16.01,
+          "expectancy_r": 0.246,
+          "avg_win_r": 0.736,
+          "avg_loss_r": 0.939,
+          "max_dd_r": 6.89,
+          "payoff": 0.78,
+          "break_even_wr_pct": 56.1,
+          "flags": []
+        },
+        "XAUUSD|5m": {
+          "count": 22,
+          "win_rate_pct": 27.3,
+          "profit_factor": 0.11,
+          "net_r": -11.98,
+          "expectancy_r": -0.545,
+          "avg_win_r": 0.25,
+          "avg_loss_r": 0.843,
+          "max_dd_r": 13.26,
+          "payoff": 0.3,
+          "break_even_wr_pct": 77.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "XAUUSD|30m": {
+          "count": 36,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.77,
+          "net_r": -4.13,
+          "expectancy_r": -0.115,
+          "avg_win_r": 0.765,
+          "avg_loss_r": 0.994,
+          "max_dd_r": 8.52,
+          "payoff": 0.77,
+          "break_even_wr_pct": 56.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "XAUUSD|1h": {
+          "count": 26,
+          "win_rate_pct": 53.8,
+          "profit_factor": 0.96,
+          "net_r": -0.44,
+          "expectancy_r": -0.017,
+          "avg_win_r": 0.768,
+          "avg_loss_r": 0.933,
+          "max_dd_r": 3.44,
+          "payoff": 0.82,
+          "break_even_wr_pct": 54.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "XAUUSD|15m": {
+          "count": 12,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.83,
+          "net_r": -0.95,
+          "expectancy_r": -0.079,
+          "avg_win_r": 0.752,
+          "avg_loss_r": 0.909,
+          "max_dd_r": 5.46,
+          "payoff": 0.83,
+          "break_even_wr_pct": 54.7,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "DOGE/USDT|1h": {
+          "count": 70,
+          "win_rate_pct": 54.3,
+          "profit_factor": 1.12,
+          "net_r": 3.73,
+          "expectancy_r": 0.053,
+          "avg_win_r": 0.921,
+          "avg_loss_r": 0.977,
+          "max_dd_r": 6.29,
+          "payoff": 0.94,
+          "break_even_wr_pct": 51.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "XAUUSD|4h": {
+          "count": 8,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.44,
+          "net_r": -2.24,
+          "expectancy_r": -0.28,
+          "avg_win_r": 0.434,
+          "avg_loss_r": 0.993,
+          "max_dd_r": 2.53,
+          "payoff": 0.44,
+          "break_even_wr_pct": 69.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        }
+      },
+      "needs_optimization": [
+        "BNB/USDT|10m",
+        "BNB/USDT|15m",
+        "BNB/USDT|1h",
+        "BNB/USDT|1m",
+        "BNB/USDT|30m",
+        "BNB/USDT|4h",
+        "BNB/USDT|5m",
+        "BTC/USDT|10m",
+        "BTC/USDT|15m",
+        "BTC/USDT|1m",
+        "BTC/USDT|4h",
+        "BTC/USDT|5m",
+        "DOGE/USDT|10m",
+        "DOGE/USDT|15m",
+        "DOGE/USDT|1h",
+        "DOGE/USDT|1m",
+        "DOGE/USDT|4h",
+        "DOGE/USDT|5m",
+        "ETH/USDT|10m",
+        "ETH/USDT|15m",
+        "ETH/USDT|1h",
+        "ETH/USDT|1m",
+        "ETH/USDT|30m",
+        "ETH/USDT|4h",
+        "ETH/USDT|5m",
+        "SOL/USDT|10m",
+        "SOL/USDT|15m",
+        "SOL/USDT|1m",
+        "SOL/USDT|30m",
+        "SOL/USDT|4h",
+        "SOL/USDT|5m",
+        "XAUUSD|10m",
+        "XAUUSD|15m",
+        "XAUUSD|1h",
+        "XAUUSD|1m",
+        "XAUUSD|30m",
+        "XAUUSD|4h",
+        "XAUUSD|5m",
+        "XRP/USDT|10m",
+        "XRP/USDT|15m",
+        "XRP/USDT|1m",
+        "XRP/USDT|30m",
+        "XRP/USDT|4h",
+        "XRP/USDT|5m"
+      ],
+      "expectancy_traps": [
+        "BTC/USDT|4h",
+        "DOGE/USDT|10m",
+        "XAUUSD|1m"
+      ],
+      "targets": {
+        "win_rate_pct": 70.0,
+        "profit_factor": 1.3,
+        "promote_min_pf": 1.25
+      }
     }
   },
   "slots": {
@@ -51609,7 +52701,7 @@
       "asset_group": "GOLD_METALS",
       "timeframe": "15m",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 15dk Parite Konseyi (V8 parite kadrosu) (Çift Rejim + Makro İtki Kapısı)",
+      "council_title_tr": "XAUUSD · 15dk Özel Mikroyapı AI Konseyi",
       "long_book": [
         {
           "family": "VORTEX",
@@ -51943,7 +53035,7 @@
             "macro": 144,
             "flt": "none"
           },
-          "gate": "raw",
+          "gate": "st_wave",
           "sl_atr": 1.8,
           "role": "starter",
           "wr": 63.8,
@@ -51952,6 +53044,25 @@
             "n": 36,
             "wr": 63.8,
             "pf": 1.61
+          },
+          "side": 1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
+          "params": {
+            "win": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.6,
+          "role": "starter",
+          "wr": 60.6,
+          "pf": 1.67,
+          "disc": {
+            "n": 47,
+            "wr": 60.6,
+            "pf": 1.67
           },
           "side": 1
         },
@@ -51997,7 +53108,7 @@
             "macro": 144,
             "flt": "none"
           },
-          "gate": "raw",
+          "gate": "st_wave",
           "sl_atr": 1.8,
           "role": "starter",
           "wr": 63.8,
@@ -52008,89 +53119,60 @@
             "pf": 1.61
           },
           "side": -1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
+          "params": {
+            "win": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.6,
+          "role": "starter",
+          "wr": 60.6,
+          "pf": 1.67,
+          "disc": {
+            "n": 47,
+            "wr": 60.6,
+            "pf": 1.67
+          },
+          "side": -1
         }
       ],
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT_MACRO",
-        "horizon": "HZ2",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -0.227,
-            "count": 55,
-            "win_rate_pct": 47.3,
-            "profit_factor": 0.92,
-            "net_r": -1.68
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -0.227,
-            "count": 55,
-            "win_rate_pct": 47.3,
-            "profit_factor": 0.92,
-            "net_r": -1.68
-          },
-          "PAIR_V8": {
-            "obj": -0.466,
-            "count": 19,
-            "win_rate_pct": 52.6,
-            "profit_factor": 0.78,
-            "net_r": -2.03
-          },
-          "HORIZON": {
-            "obj": -3.733,
-            "count": 47,
-            "win_rate_pct": 34.0,
-            "profit_factor": 0.34,
-            "net_r": -16.75
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -3.706,
-            "count": 47,
-            "win_rate_pct": 46.8,
-            "profit_factor": 0.3,
-            "net_r": -16.94
-          }
+        "discovery": {
+          "n": 130,
+          "sig_per_day": 4.03,
+          "buys": 28,
+          "sells": 102,
+          "wr": 59.2,
+          "pf": 1.45,
+          "net_r": 20.47,
+          "exp_r": 0.157,
+          "max_dd_r": 21.02,
+          "aplus_n": 106,
+          "aplus_wr": 59.4,
+          "aplus_net_r": 18.59
         },
-        "oos_15pct": {
-          "count": 12,
-          "open_count": 0,
-          "buys": 1,
-          "sells": 11,
-          "wins": 6,
-          "losses": 6,
-          "win_rate_pct": 50.0,
-          "profit_factor": 0.83,
-          "net_r": -0.95,
-          "expectancy_r": -0.079,
-          "max_dd_r": 5.46,
-          "tp1_hit_rate_pct": 41.7,
-          "aplus_count": 9,
-          "aplus_win_rate_pct": 33.3
-        },
-        "oos_15pct_incumbent": {
-          "count": 12,
-          "open_count": 0,
-          "buys": 1,
-          "sells": 11,
-          "wins": 6,
-          "losses": 6,
-          "win_rate_pct": 50.0,
-          "profit_factor": 0.83,
-          "net_r": -0.95,
-          "expectancy_r": -0.079,
-          "max_dd_r": 5.46,
-          "tp1_hit_rate_pct": 41.7,
-          "aplus_count": 9,
-          "aplus_win_rate_pct": 33.3
-        },
-        "cut_ts": 1797853500,
-        "last_ts": 1798087500,
-        "first_ts": 1795505400
+        "oos": {
+          "n": 101,
+          "sig_per_day": 2.83,
+          "buys": 32,
+          "sells": 69,
+          "wr": 63.4,
+          "pf": 1.89,
+          "net_r": 26.95,
+          "exp_r": 0.267,
+          "max_dd_r": 10.35,
+          "aplus_n": 83,
+          "aplus_wr": 62.7,
+          "aplus_net_r": 21.82
+        }
       },
-      "calibration_cutoff_ts": 1797853500,
-      "dna_features": {
-        "v9_macro_gate": true
-      }
+      "calibration_cutoff_ts": 1797809507,
+      "restored_from": "PRE_V9_V8_BASELINE",
+      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi"
     },
     "XAUUSD|1h": {
       "symbol": "XAUUSD",
@@ -52924,52 +54006,81 @@
       "asset_group": "GOLD_METALS",
       "timeframe": "30m",
       "use_pair_override": true,
+      "council_title_tr": "XAUUSD · 30dk Özel Mikroyapı AI Konseyi",
       "long_book": [
         {
-          "family": "HZ3_STRUCTURAL_BOS_SWING",
-          "name_tr": "Yapısal Kırılım (BOS) Salınım Motoru (EMA21/55 İndirim + PDH/PDL Süpürme)",
-          "params": {},
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 40
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 84.6,
+          "pf": 4.73,
+          "disc": {
+            "n": 13,
+            "wr": 84.6,
+            "pf": 4.73
+          },
+          "side": 1
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 15
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 63.3,
+          "pf": 1.65,
+          "disc": {
+            "n": 30,
+            "wr": 63.3,
+            "pf": 1.65
+          },
+          "side": 1
+        },
+        {
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
+          "params": {
+            "lb": 20,
+            "macro": 144,
+            "flt": "none"
+          },
           "gate": "raw",
-          "sl_atr": 1.6,
+          "sl_atr": 1.8,
           "role": "starter",
-          "wr": 56.8,
-          "pf": 1.09,
+          "wr": 63.6,
+          "pf": 1.43,
           "disc": {
-            "n": 44,
-            "wr": 56.8,
-            "pf": 1.09
+            "n": 33,
+            "wr": 63.6,
+            "pf": 1.43
           },
           "side": 1
         },
         {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 71.4,
-          "pf": 1.83,
-          "disc": {
-            "n": 14,
-            "wr": 71.4,
-            "pf": 1.83
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.7,
+            "flt": "none"
           },
-          "side": 1
-        },
-        {
-          "family": "MACRO_RSI_PULLBACK",
-          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
-          "params": {},
           "gate": "st_wave",
-          "sl_atr": 1.75,
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 62.5,
-          "pf": 1.26,
+          "wr": 60.7,
+          "pf": 1.38,
           "disc": {
-            "n": 32,
-            "wr": 62.5,
-            "pf": 1.26
+            "n": 61,
+            "wr": 60.7,
+            "pf": 1.38
           },
           "side": 1
         },
@@ -52977,105 +54088,114 @@
           "family": "WAVE_PULLBACK",
           "name_tr": "Dalga İçi Geri Çekilme (EMA)",
           "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
+            "ema": 14,
+            "tol": 0.3,
+            "adx": 17.0,
             "flt": "none"
           },
           "gate": "st_wave",
           "sl_atr": 1.65,
           "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
+          "wr": 62.5,
+          "pf": 1.47,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 32,
+            "wr": 62.5,
+            "pf": 1.47
           },
           "side": 1
         },
         {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "gate": "raw",
           "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "role": "starter",
+          "wr": 64.7,
+          "pf": 1.77,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 17,
+            "wr": 64.7,
+            "pf": 1.77
           },
           "side": 1
         }
       ],
       "short_book": [
         {
-          "family": "HZ3_STRUCTURAL_BOS_SWING",
-          "name_tr": "Yapısal Kırılım (BOS) Salınım Motoru (EMA21/55 İndirim + PDH/PDL Süpürme)",
-          "params": {},
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 40
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 84.6,
+          "pf": 4.73,
+          "disc": {
+            "n": 13,
+            "wr": 84.6,
+            "pf": 4.73
+          },
+          "side": -1
+        },
+        {
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 15
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 63.3,
+          "pf": 1.65,
+          "disc": {
+            "n": 30,
+            "wr": 63.3,
+            "pf": 1.65
+          },
+          "side": -1
+        },
+        {
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
+          "params": {
+            "lb": 20,
+            "macro": 144,
+            "flt": "none"
+          },
           "gate": "raw",
-          "sl_atr": 1.6,
+          "sl_atr": 1.8,
           "role": "starter",
-          "wr": 56.8,
-          "pf": 1.09,
+          "wr": 63.6,
+          "pf": 1.43,
           "disc": {
-            "n": 44,
-            "wr": 56.8,
-            "pf": 1.09
+            "n": 33,
+            "wr": 63.6,
+            "pf": 1.43
           },
           "side": -1
         },
         {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 71.4,
-          "pf": 1.83,
-          "disc": {
-            "n": 14,
-            "wr": 71.4,
-            "pf": 1.83
+          "family": "VOLBREAK",
+          "name_tr": "Volatilite kırılımı (L. Williams)",
+          "params": {
+            "k": 0.7,
+            "flt": "none"
           },
-          "side": -1
-        },
-        {
-          "family": "MACRO_RSI_PULLBACK",
-          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
-          "params": {},
           "gate": "st_wave",
-          "sl_atr": 1.75,
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 62.5,
-          "pf": 1.26,
+          "wr": 60.7,
+          "pf": 1.38,
           "disc": {
-            "n": 32,
-            "wr": 62.5,
-            "pf": 1.26
+            "n": 61,
+            "wr": 60.7,
+            "pf": 1.38
           },
           "side": -1
         },
@@ -53083,248 +54203,197 @@
           "family": "WAVE_PULLBACK",
           "name_tr": "Dalga İçi Geri Çekilme (EMA)",
           "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
+            "ema": 14,
+            "tol": 0.3,
+            "adx": 17.0,
             "flt": "none"
           },
           "gate": "st_wave",
           "sl_atr": 1.65,
           "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
+          "wr": 62.5,
+          "pf": 1.47,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 32,
+            "wr": 62.5,
+            "pf": 1.47
           },
           "side": -1
         },
         {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
+          "family": "ROUTER",
+          "name_tr": "Rejim yönlendirici",
+          "params": {},
+          "gate": "raw",
           "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "role": "starter",
+          "wr": 64.7,
+          "pf": 1.77,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 17,
+            "wr": 64.7,
+            "pf": 1.77
           },
           "side": -1
         }
       ],
       "specialists": [
         {
-          "family": "HZ3_STRUCTURAL_BOS_SWING",
-          "name_tr": "Yapısal Kırılım (BOS) Salınım Motoru (EMA21/55 İndirim + PDH/PDL Süpürme)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 56.8,
-          "pf": 1.09,
-          "disc": {
-            "n": 44,
-            "wr": 56.8,
-            "pf": 1.09
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 40
           },
-          "side": 1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {},
           "gate": "st_wave",
-          "sl_atr": 1.65,
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 71.4,
-          "pf": 1.83,
+          "wr": 84.6,
+          "pf": 4.73,
           "disc": {
-            "n": 14,
-            "wr": 71.4,
-            "pf": 1.83
+            "n": 13,
+            "wr": 84.6,
+            "pf": 4.73
           },
           "side": 1
         },
         {
-          "family": "MACRO_RSI_PULLBACK",
-          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
-          "params": {},
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 15
+          },
           "gate": "st_wave",
-          "sl_atr": 1.75,
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 62.5,
-          "pf": 1.26,
+          "wr": 63.3,
+          "pf": 1.65,
           "disc": {
-            "n": 32,
-            "wr": 62.5,
-            "pf": 1.26
+            "n": 30,
+            "wr": 63.3,
+            "pf": 1.65
           },
           "side": 1
         },
         {
-          "family": "HZ3_STRUCTURAL_BOS_SWING",
-          "name_tr": "Yapısal Kırılım (BOS) Salınım Motoru (EMA21/55 İndirim + PDH/PDL Süpürme)",
-          "params": {},
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
+          "params": {
+            "lb": 20,
+            "macro": 144,
+            "flt": "none"
+          },
           "gate": "raw",
-          "sl_atr": 1.6,
+          "sl_atr": 1.8,
           "role": "starter",
-          "wr": 56.8,
-          "pf": 1.09,
+          "wr": 63.6,
+          "pf": 1.43,
           "disc": {
-            "n": 44,
-            "wr": 56.8,
-            "pf": 1.09
+            "n": 33,
+            "wr": 63.6,
+            "pf": 1.43
+          },
+          "side": 1
+        },
+        {
+          "family": "DONCHIAN_N",
+          "name_tr": "Donchian kırılım (ayarlı)",
+          "params": {
+            "n": 40
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 84.6,
+          "pf": 4.73,
+          "disc": {
+            "n": 13,
+            "wr": 84.6,
+            "pf": 4.73
           },
           "side": -1
         },
         {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {},
+          "family": "KELTNER_P",
+          "name_tr": "Keltner (ayarlı)",
+          "params": {
+            "mult": 1.5,
+            "adx": 15
+          },
           "gate": "st_wave",
-          "sl_atr": 1.65,
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 71.4,
-          "pf": 1.83,
+          "wr": 63.3,
+          "pf": 1.65,
           "disc": {
-            "n": 14,
-            "wr": 71.4,
-            "pf": 1.83
+            "n": 30,
+            "wr": 63.3,
+            "pf": 1.65
           },
           "side": -1
         },
         {
-          "family": "MACRO_RSI_PULLBACK",
-          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.75,
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
+          "params": {
+            "lb": 20,
+            "macro": 144,
+            "flt": "none"
+          },
+          "gate": "raw",
+          "sl_atr": 1.8,
           "role": "starter",
-          "wr": 62.5,
-          "pf": 1.26,
+          "wr": 63.6,
+          "pf": 1.43,
           "disc": {
-            "n": 32,
-            "wr": 62.5,
-            "pf": 1.26
+            "n": 33,
+            "wr": 63.6,
+            "pf": 1.43
           },
           "side": -1
         }
       ],
-      "dna_features": {
-        "v9_macro_gate": true,
-        "v9_magnet_exit": true,
-        "dna_early_be": false
-      },
-      "council_title_tr": "XAUUSD · 30dk Yapısal Kırılım (BOS) Salınım Motoru (Çift Rejim + Makro İtki Kapısı + Yapısal Mıknatıs Çıkışı)",
-      "calibration_cutoff_ts": 1796994000,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "HORIZON",
-        "horizon": "HZ3",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": 0.884,
-            "count": 127,
-            "win_rate_pct": 56.7,
-            "profit_factor": 1.28,
-            "net_r": 14.53
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 0.884,
-            "count": 127,
-            "win_rate_pct": 56.7,
-            "profit_factor": 1.28,
-            "net_r": 14.53
-          },
-          "PAIR_V8": {
-            "obj": -0.35,
-            "count": 63,
-            "win_rate_pct": 54.0,
-            "profit_factor": 0.91,
-            "net_r": -2.78
-          },
-          "HORIZON": {
-            "obj": 1.409,
-            "count": 85,
-            "win_rate_pct": 64.7,
-            "profit_factor": 1.46,
-            "net_r": 12.99
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": 1.313,
-            "count": 86,
-            "win_rate_pct": 68.6,
-            "profit_factor": 1.45,
-            "net_r": 12.18
-          }
+        "disc": {
+          "n": 74,
+          "sig_per_day": 2.67,
+          "buys": 9,
+          "sells": 65,
+          "wr": 63.5,
+          "pf": 1.68,
+          "net_r": 18.11,
+          "exp_r": 0.245,
+          "max_dd_r": 10.55,
+          "aplus_n": 64,
+          "aplus_wr": 62.5,
+          "aplus_net_r": 14.74
         },
-        "oos_15pct": {
-          "count": 14,
-          "open_count": 0,
-          "buys": 1,
-          "sells": 13,
-          "wins": 5,
-          "losses": 9,
-          "win_rate_pct": 35.7,
-          "profit_factor": 0.33,
-          "net_r": -6.17,
-          "expectancy_r": -0.441,
-          "max_dd_r": 6.17,
-          "tp1_hit_rate_pct": 35.7,
-          "aplus_count": 11,
-          "aplus_win_rate_pct": 27.3
+        "oos": {
+          "n": 73,
+          "sig_per_day": 2.1,
+          "buys": 14,
+          "sells": 59,
+          "wr": 50.7,
+          "pf": 1.05,
+          "net_r": 1.62,
+          "exp_r": 0.022,
+          "max_dd_r": 11.51,
+          "aplus_n": 57,
+          "aplus_wr": 49.1,
+          "aplus_net_r": 1.2
         },
-        "oos_15pct_incumbent": {
-          "count": 36,
-          "open_count": 0,
-          "buys": 5,
-          "sells": 31,
-          "wins": 18,
-          "losses": 18,
-          "win_rate_pct": 50.0,
-          "profit_factor": 0.77,
-          "net_r": -4.13,
-          "expectancy_r": -0.115,
-          "max_dd_r": 8.52,
-          "tp1_hit_rate_pct": 47.2,
-          "aplus_count": 33,
-          "aplus_win_rate_pct": 48.5
-        },
-        "cut_ts": 1796994000,
-        "last_ts": 1798093800,
-        "first_ts": 1790321400
-      }
+        "oos_days": 34.81
+      },
+      "calibration_cutoff_ts": 1797809507,
+      "restored_from": "PRE_V9_V8_BASELINE",
+      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi"
     },
     "XAUUSD|4h": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "4h",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 4sa Parite Konseyi (V8 parite kadrosu) (Çift Rejim + Makro İtki Kapısı)",
+      "council_title_tr": "XAUUSD · 4sa Özel Mikroyapı AI Konseyi",
       "long_book": [
         {
           "family": "SMC_LIQ_SWEEP",
@@ -53680,470 +54749,487 @@
         }
       ],
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT_MACRO",
-        "horizon": "HZ4",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": 0.903,
-            "count": 35,
-            "win_rate_pct": 60.0,
-            "profit_factor": 1.37,
-            "net_r": 5.34
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 1.222,
-            "count": 27,
-            "win_rate_pct": 63.0,
-            "profit_factor": 1.62,
-            "net_r": 6.35
-          },
-          "PAIR_V8": {
-            "obj": -0.096,
-            "count": 25,
-            "win_rate_pct": 56.0,
-            "profit_factor": 0.96,
-            "net_r": -0.48
-          },
-          "HORIZON": {
-            "obj": -0.413,
-            "count": 33,
-            "win_rate_pct": 51.5,
-            "profit_factor": 0.85,
-            "net_r": -2.37
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": 0.033,
-            "count": 34,
-            "win_rate_pct": 55.9,
-            "profit_factor": 1.01,
-            "net_r": 0.19
-          }
+        "disc": {
+          "n": 21,
+          "sig_per_day": 0.47,
+          "buys": 9,
+          "sells": 12,
+          "wr": 57.1,
+          "pf": 0.95,
+          "net_r": -0.45,
+          "exp_r": -0.022,
+          "max_dd_r": 5.49,
+          "aplus_n": 9,
+          "aplus_wr": 33.3,
+          "aplus_net_r": -3.88
         },
-        "oos_15pct": {
-          "count": 7,
-          "open_count": 0,
-          "buys": 3,
-          "sells": 4,
-          "wins": 4,
-          "losses": 3,
-          "win_rate_pct": 57.1,
-          "profit_factor": 0.59,
-          "net_r": -1.21,
-          "expectancy_r": -0.173,
-          "max_dd_r": 1.51,
-          "tp1_hit_rate_pct": 28.6,
-          "aplus_count": 3,
-          "aplus_win_rate_pct": 66.7
+        "oos": {
+          "n": 36,
+          "sig_per_day": 0.43,
+          "buys": 13,
+          "sells": 23,
+          "wr": 55.6,
+          "pf": 0.92,
+          "net_r": -1.29,
+          "exp_r": -0.036,
+          "max_dd_r": 5.45,
+          "aplus_n": 15,
+          "aplus_wr": 60.0,
+          "aplus_net_r": 0.71
         },
-        "oos_15pct_incumbent": {
-          "count": 8,
-          "open_count": 0,
-          "buys": 4,
-          "sells": 4,
-          "wins": 4,
-          "losses": 4,
-          "win_rate_pct": 50.0,
-          "profit_factor": 0.44,
-          "net_r": -2.24,
-          "expectancy_r": -0.28,
-          "max_dd_r": 2.53,
-          "tp1_hit_rate_pct": 25.0,
-          "aplus_count": 3,
-          "aplus_win_rate_pct": 66.7
-        },
-        "cut_ts": 1796400000,
-        "last_ts": 1798084800,
-        "first_ts": 1782676800
+        "oos_days": 84.67
       },
-      "calibration_cutoff_ts": 1796400000,
-      "dna_features": {
-        "v9_macro_gate": true
-      }
+      "calibration_cutoff_ts": 1797809507,
+      "restored_from": "PRE_V9_V8_BASELINE",
+      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi"
     },
     "XAUUSD|5m": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "5m",
       "use_pair_override": true,
+      "council_title_tr": "XAUUSD · 5dk Özel Mikroyapı AI Konseyi",
       "long_book": [
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
-          "role": "starter",
-          "wr": 50.0,
-          "pf": 0.92,
-          "disc": {
-            "n": 22,
-            "wr": 50.0,
-            "pf": 0.92
-          },
-          "side": 1
-        },
-        {
-          "family": "SESSION_ORB_VWAP_IMPULSE",
-          "name_tr": "Seans Açılış Aralığı + VWAP İvmesi",
-          "params": {},
+          "family": "GOLD_STOP_HUNT_WICK",
+          "name_tr": "Altın Stop-Avı Fitil Reddi",
           "gate": "st_wave",
-          "sl_atr": 1.6,
           "role": "starter",
-          "wr": 60.0,
-          "pf": 1.47,
-          "disc": {
-            "n": 30,
-            "wr": 60.0,
-            "pf": 1.47
-          },
-          "side": 1
-        },
-        {
-          "family": "SFP_LIQUIDITY_RAID",
-          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
-          "role": "starter",
-          "wr": 53.8,
-          "pf": 1.15,
-          "disc": {
-            "n": 39,
-            "wr": 53.8,
-            "pf": 1.15
-          },
-          "side": 1
-        },
-        {
-          "family": "COMPRESSION_RVOL_IMPULSE",
-          "name_tr": "Sıkışma → Hacimli Patlama (BB/KC + RVOL)",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 62.5,
-          "pf": 1.19,
-          "disc": {
-            "n": 8,
-            "wr": 62.5,
-            "pf": 1.19
-          },
-          "side": 1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
           "sl_atr": 1.55,
-          "role": "reserve",
-          "wr": 52.5,
-          "pf": 1.09,
+          "wr": 69.2,
+          "pf": 1.98,
           "disc": {
-            "n": 40,
-            "wr": 52.5,
-            "pf": 1.09
+            "wr": 69.2,
+            "pf": 1.98
+          },
+          "params": {
+            "lb": 12,
+            "wick": 0.4,
+            "flt": "none"
           },
           "side": 1
         },
         {
           "family": "SMC_LIQ_SWEEP",
           "name_tr": "SMC Likidite Süpürmesi",
-          "params": {},
           "gate": "st_wave",
+          "role": "starter",
           "sl_atr": 1.6,
-          "role": "reserve",
-          "wr": 57.1,
-          "pf": 1.08,
+          "wr": 64.5,
+          "pf": 1.39,
           "disc": {
-            "n": 28,
-            "wr": 57.1,
-            "pf": 1.08
+            "wr": 64.5,
+            "pf": 1.39
+          },
+          "params": {
+            "lb": 10,
+            "flt": "ema200"
+          },
+          "side": 1
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Dalga Şifresi",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 66.7,
+          "pf": 1.75,
+          "disc": {
+            "wr": 66.7,
+            "pf": 1.75
+          },
+          "params": {
+            "lvl": 44.0,
+            "mfi_len": 45,
+            "flt": "ema200"
+          },
+          "side": 1
+        },
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend Akışı",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 1.9,
+          "wr": 62.5,
+          "pf": 1.47,
+          "disc": {
+            "wr": 62.5,
+            "pf": 1.47
+          },
+          "params": {
+            "per": 10,
+            "mult": 1.2,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Seans Makro Kırılımı",
+          "gate": "ema200",
+          "role": "reserve",
+          "sl_atr": 1.8,
+          "wr": 56.9,
+          "pf": 1.23,
+          "disc": {
+            "wr": 56.9,
+            "pf": 1.23
+          },
+          "params": {
+            "lb": 20,
+            "macro": 96,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "ORDERFLOW_DIVERGENCE_REV",
+          "name_tr": "Akış Uyumsuzluk Dönüşü",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 1.65,
+          "wr": 58.6,
+          "pf": 1.19,
+          "disc": {
+            "wr": 58.6,
+            "pf": 1.19
+          },
+          "params": {
+            "z": 1.65,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "KELTNER",
+          "name_tr": "Keltner Kırılımı",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 2.0,
+          "wr": 52.9,
+          "pf": 1.9,
+          "disc": {
+            "wr": 52.9,
+            "pf": 1.9
+          },
+          "params": {},
+          "side": 1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
+          "gate": "ema200",
+          "role": "reserve",
+          "sl_atr": 1.6,
+          "wr": 55.9,
+          "pf": 1.13,
+          "disc": {
+            "wr": 55.9,
+            "pf": 1.13
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
           },
           "side": 1
         }
       ],
       "short_book": [
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
-          "role": "starter",
-          "wr": 50.0,
-          "pf": 0.92,
-          "disc": {
-            "n": 22,
-            "wr": 50.0,
-            "pf": 0.92
-          },
-          "side": -1
-        },
-        {
-          "family": "SESSION_ORB_VWAP_IMPULSE",
-          "name_tr": "Seans Açılış Aralığı + VWAP İvmesi",
-          "params": {},
+          "family": "GOLD_STOP_HUNT_WICK",
+          "name_tr": "Altın Stop-Avı Fitil Reddi",
           "gate": "st_wave",
-          "sl_atr": 1.6,
           "role": "starter",
-          "wr": 60.0,
-          "pf": 1.47,
-          "disc": {
-            "n": 30,
-            "wr": 60.0,
-            "pf": 1.47
-          },
-          "side": -1
-        },
-        {
-          "family": "SFP_LIQUIDITY_RAID",
-          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
-          "role": "starter",
-          "wr": 53.8,
-          "pf": 1.15,
-          "disc": {
-            "n": 39,
-            "wr": 53.8,
-            "pf": 1.15
-          },
-          "side": -1
-        },
-        {
-          "family": "COMPRESSION_RVOL_IMPULSE",
-          "name_tr": "Sıkışma → Hacimli Patlama (BB/KC + RVOL)",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 62.5,
-          "pf": 1.19,
-          "disc": {
-            "n": 8,
-            "wr": 62.5,
-            "pf": 1.19
-          },
-          "side": -1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
           "sl_atr": 1.55,
-          "role": "reserve",
-          "wr": 52.5,
-          "pf": 1.09,
+          "wr": 69.2,
+          "pf": 1.98,
           "disc": {
-            "n": 40,
-            "wr": 52.5,
-            "pf": 1.09
+            "wr": 69.2,
+            "pf": 1.98
+          },
+          "params": {
+            "lb": 12,
+            "wick": 0.4,
+            "flt": "none"
           },
           "side": -1
         },
         {
           "family": "SMC_LIQ_SWEEP",
           "name_tr": "SMC Likidite Süpürmesi",
-          "params": {},
           "gate": "st_wave",
+          "role": "starter",
           "sl_atr": 1.6,
-          "role": "reserve",
-          "wr": 57.1,
-          "pf": 1.08,
+          "wr": 64.5,
+          "pf": 1.39,
           "disc": {
-            "n": 28,
-            "wr": 57.1,
-            "pf": 1.08
+            "wr": 64.5,
+            "pf": 1.39
+          },
+          "params": {
+            "lb": 10,
+            "flt": "ema200"
+          },
+          "side": -1
+        },
+        {
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Dalga Şifresi",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 66.7,
+          "pf": 1.75,
+          "disc": {
+            "wr": 66.7,
+            "pf": 1.75
+          },
+          "params": {
+            "lvl": 44.0,
+            "mfi_len": 45,
+            "flt": "ema200"
+          },
+          "side": -1
+        },
+        {
+          "family": "ALPHATREND",
+          "name_tr": "AlphaTrend Akışı",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 1.9,
+          "wr": 62.5,
+          "pf": 1.47,
+          "disc": {
+            "wr": 62.5,
+            "pf": 1.47
+          },
+          "params": {
+            "per": 10,
+            "mult": 1.2,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "SESSION_MACRO_BREAKOUT",
+          "name_tr": "Seans Makro Kırılımı",
+          "gate": "ema200",
+          "role": "reserve",
+          "sl_atr": 1.8,
+          "wr": 56.9,
+          "pf": 1.23,
+          "disc": {
+            "wr": 56.9,
+            "pf": 1.23
+          },
+          "params": {
+            "lb": 20,
+            "macro": 96,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "ORDERFLOW_DIVERGENCE_REV",
+          "name_tr": "Akış Uyumsuzluk Dönüşü",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 1.65,
+          "wr": 58.6,
+          "pf": 1.19,
+          "disc": {
+            "wr": 58.6,
+            "pf": 1.19
+          },
+          "params": {
+            "z": 1.65,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "KELTNER",
+          "name_tr": "Keltner Kırılımı",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 2.0,
+          "wr": 52.9,
+          "pf": 1.9,
+          "disc": {
+            "wr": 52.9,
+            "pf": 1.9
+          },
+          "params": {},
+          "side": -1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
+          "gate": "ema200",
+          "role": "reserve",
+          "sl_atr": 1.6,
+          "wr": 55.9,
+          "pf": 1.13,
+          "disc": {
+            "wr": 55.9,
+            "pf": 1.13
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
           },
           "side": -1
         }
       ],
       "specialists": [
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
-          "role": "starter",
-          "wr": 50.0,
-          "pf": 0.92,
-          "disc": {
-            "n": 22,
-            "wr": 50.0,
-            "pf": 0.92
-          },
-          "side": 1
-        },
-        {
-          "family": "SESSION_ORB_VWAP_IMPULSE",
-          "name_tr": "Seans Açılış Aralığı + VWAP İvmesi",
-          "params": {},
+          "family": "GOLD_STOP_HUNT_WICK",
+          "name_tr": "Altın Stop-Avı Fitil Reddi",
           "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.55,
+          "wr": 69.2,
+          "pf": 1.98,
+          "disc": {
+            "wr": 69.2,
+            "pf": 1.98
+          },
+          "params": {
+            "lb": 12,
+            "wick": 0.4,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
+          "gate": "st_wave",
+          "role": "starter",
           "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 60.0,
-          "pf": 1.47,
+          "wr": 64.5,
+          "pf": 1.39,
           "disc": {
-            "n": 30,
-            "wr": 60.0,
-            "pf": 1.47
+            "wr": 64.5,
+            "pf": 1.39
+          },
+          "params": {
+            "lb": 10,
+            "flt": "ema200"
           },
           "side": 1
         },
         {
-          "family": "SFP_LIQUIDITY_RAID",
-          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Dalga Şifresi",
+          "gate": "st_wave",
           "role": "starter",
-          "wr": 53.8,
-          "pf": 1.15,
+          "sl_atr": 1.6,
+          "wr": 66.7,
+          "pf": 1.75,
           "disc": {
-            "n": 39,
-            "wr": 53.8,
-            "pf": 1.15
+            "wr": 66.7,
+            "pf": 1.75
+          },
+          "params": {
+            "lvl": 44.0,
+            "mfi_len": 45,
+            "flt": "ema200"
           },
           "side": 1
         },
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
+          "family": "GOLD_STOP_HUNT_WICK",
+          "name_tr": "Altın Stop-Avı Fitil Reddi",
+          "gate": "st_wave",
           "role": "starter",
-          "wr": 50.0,
-          "pf": 0.92,
+          "sl_atr": 1.55,
+          "wr": 69.2,
+          "pf": 1.98,
           "disc": {
-            "n": 22,
-            "wr": 50.0,
-            "pf": 0.92
+            "wr": 69.2,
+            "pf": 1.98
+          },
+          "params": {
+            "lb": 12,
+            "wick": 0.4,
+            "flt": "none"
           },
           "side": -1
         },
         {
-          "family": "SESSION_ORB_VWAP_IMPULSE",
-          "name_tr": "Seans Açılış Aralığı + VWAP İvmesi",
-          "params": {},
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
           "gate": "st_wave",
-          "sl_atr": 1.6,
           "role": "starter",
-          "wr": 60.0,
-          "pf": 1.47,
+          "sl_atr": 1.6,
+          "wr": 64.5,
+          "pf": 1.39,
           "disc": {
-            "n": 30,
-            "wr": 60.0,
-            "pf": 1.47
+            "wr": 64.5,
+            "pf": 1.39
+          },
+          "params": {
+            "lb": 10,
+            "flt": "ema200"
           },
           "side": -1
         },
         {
-          "family": "SFP_LIQUIDITY_RAID",
-          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.35,
+          "family": "VUMANCHU_CIPHER",
+          "name_tr": "VuManChu Dalga Şifresi",
+          "gate": "st_wave",
           "role": "starter",
-          "wr": 53.8,
-          "pf": 1.15,
+          "sl_atr": 1.6,
+          "wr": 66.7,
+          "pf": 1.75,
           "disc": {
-            "n": 39,
-            "wr": 53.8,
-            "pf": 1.15
+            "wr": 66.7,
+            "pf": 1.75
+          },
+          "params": {
+            "lvl": 44.0,
+            "mfi_len": 45,
+            "flt": "ema200"
           },
           "side": -1
         }
       ],
-      "dna_features": {
-        "v9_macro_gate": true,
-        "v9_magnet_exit": true,
-        "dna_early_be": false
-      },
-      "council_title_tr": "XAUUSD · 5dk Çapalı Likidite Skalp Motoru (Çift Rejim + Makro İtki Kapısı + Yapısal Mıknatıs Çıkışı)",
-      "calibration_cutoff_ts": 1797920700,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "HORIZON",
-        "horizon": "HZ1",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -0.586,
-            "count": 58,
-            "win_rate_pct": 56.9,
-            "profit_factor": 0.97,
-            "net_r": -0.71
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -0.586,
-            "count": 58,
-            "win_rate_pct": 56.9,
-            "profit_factor": 0.97,
-            "net_r": -0.71
-          },
-          "PAIR_V8": {
-            "obj": -0.258,
-            "count": 40,
-            "win_rate_pct": 55.0,
-            "profit_factor": 0.91,
-            "net_r": -1.63
-          },
-          "HORIZON": {
-            "obj": 0.532,
-            "count": 54,
-            "win_rate_pct": 55.6,
-            "profit_factor": 1.23,
-            "net_r": 3.91
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -0.385,
-            "count": 54,
-            "win_rate_pct": 57.4,
-            "profit_factor": 0.87,
-            "net_r": -2.83
-          }
+        "discovery": {
+          "n": 111,
+          "sig_per_day": 7.43,
+          "buys": 53,
+          "sells": 58,
+          "wr": 59.5,
+          "pf": 1.48,
+          "net_r": 17.56,
+          "exp_r": 0.158,
+          "max_dd_r": 13.01,
+          "aplus_n": 85,
+          "aplus_wr": 58.8,
+          "aplus_net_r": 9.56
         },
-        "oos_15pct": {
-          "count": 11,
-          "open_count": 0,
-          "buys": 2,
-          "sells": 9,
-          "wins": 2,
-          "losses": 9,
-          "win_rate_pct": 18.2,
-          "profit_factor": 0.18,
-          "net_r": -5.14,
-          "expectancy_r": -0.467,
-          "max_dd_r": 5.69,
-          "tp1_hit_rate_pct": 18.2,
-          "aplus_count": 10,
-          "aplus_win_rate_pct": 20.0
-        },
-        "oos_15pct_incumbent": {
-          "count": 22,
-          "open_count": 0,
-          "buys": 8,
-          "sells": 14,
-          "wins": 6,
-          "losses": 16,
-          "win_rate_pct": 27.3,
-          "profit_factor": 0.11,
-          "net_r": -11.98,
-          "expectancy_r": -0.545,
-          "max_dd_r": 13.26,
-          "tp1_hit_rate_pct": 9.1,
-          "aplus_count": 22,
-          "aplus_win_rate_pct": 27.3
-        },
-        "cut_ts": 1797920700,
-        "last_ts": 1798097700,
-        "first_ts": 1796369700
-      }
+        "oos": {
+          "n": 134,
+          "sig_per_day": 9.63,
+          "buys": 42,
+          "sells": 92,
+          "wr": 56.7,
+          "pf": 1.05,
+          "net_r": 2.43,
+          "exp_r": 0.018,
+          "max_dd_r": 27.19,
+          "aplus_n": 109,
+          "aplus_wr": 59.6,
+          "aplus_net_r": 7.61
+        }
+      },
+      "calibration_cutoff_ts": 1797809507,
+      "restored_from": "PRE_V9_V8_BASELINE",
+      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi"
     },
     "XRP/USDT|10m": {
       "symbol": "XRP/USDT",

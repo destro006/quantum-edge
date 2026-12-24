@@ -132,35 +132,58 @@ def _rolling_mean(arr: np.ndarray, length: int) -> np.ndarray:
     if n == 0:
         return out
     csum = np.cumsum(np.asarray(arr, dtype=np.float64))
-    for i in range(n):
-        s = max(0, i - length + 1)
-        tot = csum[i] - (csum[s - 1] if s > 0 else 0.0)
-        out[i] = tot / float(i - s + 1)
+    L = max(1, int(length))
+    idx = np.arange(n)
+    s = np.maximum(0, idx - L + 1)
+    prev = np.where(s > 0, csum[np.maximum(s - 1, 0)], 0.0)
+    out[:] = (csum - prev) / (idx - s + 1).astype(np.float64)  # same per-element ops as the former loop
     return out
 
 
+def _windows(arr: np.ndarray, length: int) -> tuple[np.ndarray, int]:
+    """Full trailing windows [i-length+1 .. i] for i >= length-1 (a zero-copy view), plus the expanding-prefix size."""
+    a = np.ascontiguousarray(arr, dtype=np.float64)
+    L = max(1, int(length))
+    if len(a) < L:
+        return np.empty((0, L)), len(a)
+    return np.lib.stride_tricks.sliding_window_view(a, L), L - 1
+
+
 def _rolling_std(arr: np.ndarray, length: int) -> np.ndarray:
+    """Population std of the trailing window (expanding at the start, 0 for one element). Vectorized; bit-identical
+    to the per-bar `np.std` loop it replaces (same reduction order per window)."""
     n = len(arr)
     out = np.zeros(n, dtype=np.float64)
-    for i in range(n):
-        s = max(0, i - length + 1)
-        out[i] = float(np.std(arr[s : i + 1])) if i - s >= 1 else 0.0
+    w, pre = _windows(arr, length)
+    a = np.ascontiguousarray(arr, dtype=np.float64)
+    for i in range(min(pre, n)):
+        out[i] = float(np.std(a[: i + 1])) if i >= 1 else 0.0
+    if len(w):
+        out[pre:] = np.std(w, axis=-1) if w.shape[1] >= 2 else 0.0
     return out
 
 
 def _rolling_max(arr: np.ndarray, length: int) -> np.ndarray:
     n = len(arr)
     out = np.empty(n, dtype=np.float64)
-    for i in range(n):
-        out[i] = float(np.max(arr[max(0, i - length + 1) : i + 1]))
+    w, pre = _windows(arr, length)
+    a = np.ascontiguousarray(arr, dtype=np.float64)
+    for i in range(min(pre, n)):
+        out[i] = float(np.max(a[: i + 1]))
+    if len(w):
+        out[pre:] = np.max(w, axis=-1)
     return out
 
 
 def _rolling_min(arr: np.ndarray, length: int) -> np.ndarray:
     n = len(arr)
     out = np.empty(n, dtype=np.float64)
-    for i in range(n):
-        out[i] = float(np.min(arr[max(0, i - length + 1) : i + 1]))
+    w, pre = _windows(arr, length)
+    a = np.ascontiguousarray(arr, dtype=np.float64)
+    for i in range(min(pre, n)):
+        out[i] = float(np.min(a[: i + 1]))
+    if len(w):
+        out[pre:] = np.min(w, axis=-1)
     return out
 
 

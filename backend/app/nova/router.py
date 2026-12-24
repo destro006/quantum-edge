@@ -128,6 +128,11 @@ MIN_FORWARD_RESOLVED = 3  # below this many resolved OOS signals the badge says 
 FORWARD_PRIMARY_MIN = 20  # live-forward alone becomes the badge only once it has this many resolved signals
 OOS_CONFIDENT_MIN = 10  # below this the percentage carries a low-sample marker
 MIN_VISIBLE_BARS = 160  # signal display / range stats always cover at least this many bars of the timeframe
+# V9.1: a 1h / 4h / 30m chart with 35-42 resolved signals must not show only 3-6 markers. The window is extended back
+# until it holds the most recent MIN_VISIBLE_SIGNALS signals, capped at MAX_VISIBLE_LOOKBACK_BARS bars of the timeframe
+# (all of them are signals the engine computed causally on the already-loaded series; nothing new is fetched).
+MIN_VISIBLE_SIGNALS = 30
+MAX_VISIBLE_LOOKBACK_BARS = 1500
 
 
 def _schedule_paper_backfill(now_ts: float) -> Optional[dict[str, Any]]:
@@ -555,7 +560,16 @@ def _format_nova_signals_payload(
     persisted_filtered = (
         [s for s in persisted_all if s.get("quality_grade") == "A+"] if aplus_only else persisted_all
     )
-    persisted_in_range = [s for s in persisted_filtered if int(s["bar_ts"]) >= window_start_ts]
+    tf_sec_v = TF_SEC_MAP.get(nova_tf, 900)
+    if len(persisted_filtered) > 0 and tf_sec_v >= 1800:  # 30m / 1h / 4h: sparse by nature; fast TFs keep the range
+        floor_ts = int(time.time()) - MAX_VISIBLE_LOOKBACK_BARS * tf_sec_v
+        k = min(MIN_VISIBLE_SIGNALS, len(persisted_filtered))
+        kth_ts = int(sorted(int(z["bar_ts"]) for z in persisted_filtered)[-k])
+        marker_start_ts = min(int(window_start_ts), max(kth_ts, floor_ts))
+    else:
+        marker_start_ts = int(window_start_ts)
+    # markers use the signal-count window; range statistics keep the requested range
+    persisted_in_range = [s for s in persisted_filtered if int(s["bar_ts"]) >= marker_start_ts]
 
     # Honest accuracy: only signals recorded live (OPEN, right after their bar closed, after the engine version went
     # live) count. Replayed history overlaps the calibration period: shown apart, labelled in-sample, never as the
@@ -638,7 +652,8 @@ def _format_nova_signals_payload(
         "profit_factor": profit_factor,
         "resolved_count": resolved_count,
         "low_sample": low_sample,
-        "visible_window_start_ts": window_start_ts,
+        "visible_window_start_ts": marker_start_ts,
+        "range_window_start_ts": window_start_ts,
         "accuracy_scope_tr": accuracy_scope_tr,
         "stats": display_stats if display_stats is not None else oos_all_stats,
         "stats_range": range_stats,

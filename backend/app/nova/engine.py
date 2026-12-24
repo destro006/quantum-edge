@@ -588,6 +588,7 @@ _ALL_OMNI_FLAGS: tuple[str, ...] = (
     "v8_regime_priority",
     "v9_macro_gate",
     "v9_magnet_exit",
+    "v9_wide_runner",
 )
 
 
@@ -2213,6 +2214,10 @@ def evaluate_nova_series_sync(
 
         if feats["v9_magnet_exit"]:
             chosen_exit = V9_MAGNET_EXIT
+        if feats["v9_wide_runner"]:
+            # V9.1: high-WR / negative-R cells (small wins, full losses): first target >= 1.0R, half off, runner >= 3R
+            chosen_exit = replace(chosen_exit, tp1_r=max(chosen_exit.tp1_r, 1.0), tp1_part=0.5, tp2_r=max(chosen_exit.tp2_r, 3.0),
+                                  profile_code="V9_1_WIDE_RUNNER", profile_label_tr="Geniş Koşucu Çıkışı (TP1 ≥ 1R · %50 · koşucu ≥ 3R)")
         if feats["dna_early_be"]:
             be_trig = GOLD_EARLY_BE_TRIGGER_R if asset_group == "GOLD_METALS" else DNA_EARLY_BE_TRIGGER_R
             chosen_exit = replace(chosen_exit, be_trigger_r=be_trig, be_buffer_r=DNA_EARLY_BE_BUFFER_R)

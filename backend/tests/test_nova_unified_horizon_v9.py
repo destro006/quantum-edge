@@ -191,6 +191,8 @@ def test_registry_v9_every_cell_is_pair_dedicated_and_frozen_at_85pct() -> None:
             slot = reg["pair_slots"][f"{s}|{tf}"]
             assert slot["use_pair_override"] is True
             assert "Sektör" not in slot["council_title_tr"]
+            if slot.get("restored_from") == "PRE_V9_V8_BASELINE":
+                continue  # V9.1 restored the pre-V9 gold council (checked in test_nova_v9_1_surgical.py)
             ev = slot["evidence"]
             assert ev["source"].startswith("NOVA_UNIFIED_HORIZON_BRAIN_V9")
             # selection never read the final 15 %: the cut lies at 85 % of the series, before the OOS window
@@ -199,6 +201,7 @@ def test_registry_v9_every_cell_is_pair_dedicated_and_frozen_at_85pct() -> None:
             assert 0.70 <= (ev["cut_ts"] - ev["first_ts"]) / span <= 0.92
     assert int(reg["calibration_cutoff_ts"]) <= min(
         reg["pair_slots"][f"{s}|{tf}"]["calibration_cutoff_ts"] for s in syms for tf in tfs
+        if reg["pair_slots"][f"{s}|{tf}"].get("restored_from") != "PRE_V9_V8_BASELINE"
     )
 
 
