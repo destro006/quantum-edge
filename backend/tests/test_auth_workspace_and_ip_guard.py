@@ -249,6 +249,7 @@ def test_production_app_is_guarded(auth_env):
     tok, _ = store.create_session(u["id"])
     h = {"Authorization": f"Bearer {tok}"}
     for p in ("/api/brain/state", "/api/system/ai-integrity-report", "/api/nova/self-healing", "/api/backtest/runs",
-              "/api/research/x", "/api/test-workspace/state", "/api/veteran/x", "/api/nova/ai-diagnose"):
+              "/api/research/x", "/api/test-workspace/state", "/api/veteran/x", "/api/nova/ai-diagnose",
+              "/api/nova/evolution-log", "/api/nova/self-healing/series"):
         assert c.get(p, headers=h).status_code == 403, p
     assert c.get("/api/auth/oauth/providers").status_code == 200

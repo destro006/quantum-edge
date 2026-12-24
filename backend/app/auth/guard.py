@@ -28,7 +28,7 @@ PUBLIC_PREFIXES = (
     "/api/health", "/health", "/api/auth/", "/api/mobile/", "/api/system/version", "/indir", "/docs", "/openapi.json",
 )
 ADMIN_PREFIXES = (
-    "/api/system/ai-integrity-report", "/api/brain", "/api/nova/self-healing", "/api/nova/ai-diagnose", "/api/research",
+    "/api/system/ai-integrity-report", "/api/brain", "/api/nova/self-healing", "/api/nova/evolution-log", "/api/nova/ai-diagnose", "/api/research",
     "/api/backtest", "/api/test-workspace", "/api/veteran",
 )
 REDACT_PREFIXES = ("/api/nova", "/api/apex", "/api/personal")
