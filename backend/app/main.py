@@ -88,6 +88,8 @@ from app.services.perf_monitor import event_loop_monitor
 from app.utils.fast_json import SafeORJSONResponse
 from app.personal.service import background_personal_loop
 from app.api.accounts import router as accounts_router
+from app.auth.guard import AuthGuardMiddleware
+from app.auth.router import router as auth_router
 from app.api.personal import router as personal_router
 from app.api.test_workspace import router as test_workspace_router
 from app.autopilot import autopilot_router, background_autopilot_loop
@@ -340,6 +342,14 @@ async def lifespan(_app: FastAPI):
     except Exception:
         _startup_logger.exception("APEX init_apex_db warning during boot; continuing")
     try:
+        from app.auth.store import bootstrap_admin_from_env
+
+        _adm = await asyncio.to_thread(bootstrap_admin_from_env)
+        if _adm:
+            _startup_logger.info("Admin account bootstrap from environment: %s", _adm)
+    except Exception:
+        _startup_logger.exception("Admin bootstrap warning; continuing")
+    try:
         await init_nova_db()
     except Exception:
         _startup_logger.exception("NOVA init_nova_db warning during boot; continuing")
@@ -419,6 +429,7 @@ app = FastAPI(
     lifespan=lifespan,
     default_response_class=SafeORJSONResponse,
 )
+app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(personal_router)
 app.include_router(test_workspace_router)
@@ -435,6 +446,7 @@ app.include_router(apex_router)
 app.include_router(nova_router)
 specialist_registry.bind_app(app)
 
+app.add_middleware(AuthGuardMiddleware)  # inside CORS so 401/403 answers still carry CORS headers
 _explicit_origins, _allow_all_origins = settings.resolved_cors_origins
 app.add_middleware(
     CORSMiddleware,

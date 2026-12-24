@@ -1,5 +1,6 @@
 "use client";
 
+import { useIsAdmin } from "@/components/auth/AuthProvider";
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
 import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
@@ -61,6 +62,24 @@ const TF_TR_SHORT: Record<string, string> = {
   "1d": "4sa*",
 };
 
+/** Member view of the self-healing engine: status only, no internals (the server redacts them). */
+function MemberAdaptiveBadge({ info }: { info: Record<string, unknown> }) {
+  const status = typeof info.status_tr === "string" ? info.status_tr : "Yapay Zekâ Adaptif Koruma Aktif";
+  const regime = typeof info.regime_tr === "string" ? info.regime_tr : null;
+  const mode = typeof info.entry_mode_tr === "string" ? info.entry_mode_tr : null;
+  return (
+    <div
+      data-testid="nova-member-adaptive-badge"
+      className="mb-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] text-emerald-200 flex flex-wrap items-center gap-x-2 gap-y-0.5"
+    >
+      <span className="font-semibold">🛡️ AI Adaptif Motor: Aktif</span>
+      <span>· {status}</span>
+      {regime && <span>· Piyasa rejimi: {regime}</span>}
+      {mode && <span>· Giriş planı: {mode}</span>}
+    </div>
+  );
+}
+
 export function NovaAndLegacyControls({
   size = "sm",
   timeframe,
@@ -81,6 +100,7 @@ export function NovaAndLegacyControls({
   elimPack,
   engineLayer,
 }: NovaAndLegacyControlsProps) {
+  const isAdmin = useIsAdmin();
   const [novaOpen, setNovaOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [aplusBusy, setAplusBusy] = useState(false);
@@ -425,7 +445,12 @@ export function NovaAndLegacyControls({
             </div>
           )}
 
-          {matchedPack?.self_healing && <NovaSelfHealingCard series={matchedPack.self_healing} />}
+          {matchedPack?.self_healing &&
+            (isAdmin && "brain_key" in (matchedPack.self_healing as object) ? (
+              <NovaSelfHealingCard series={matchedPack.self_healing} />
+            ) : (
+              <MemberAdaptiveBadge info={matchedPack.self_healing as unknown as Record<string, unknown>} />
+            ))}
 
           {matchedPack?.is_projected && matchedPack.projection_note_tr && (
             <div className="mb-2 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] text-sky-200">

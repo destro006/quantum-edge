@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -321,7 +322,7 @@ export function AIAutopilotDock({
 
         {/* Trained Brain v9 + Institutional Quant Strip */}
         <div className="pt-0.5">
-          <AiIntegrityBadge compact />
+          <AdminOnly><AiIntegrityBadge compact /></AdminOnly>
         </div>
         {br && (
           <div className="space-y-1.5">

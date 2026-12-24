@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Columns2, ListFilter, Target, X } from "lucide-react";
@@ -489,8 +490,8 @@ export default function HomePage() {
 
         {activeTab === "alpha" && <AlphaScannerView />}
         {activeTab === "pool" && <PoolUniverseReportView />}
-        {activeTab === "veteran" && <VeteranMasterView />}
-        {activeTab === "engines" && <EnginesView />}
+        {activeTab === "veteran" && <AdminOnly><VeteranMasterView /></AdminOnly>}
+        {activeTab === "engines" && <AdminOnly><EnginesView /></AdminOnly>}
         {activeTab === "news" && <NewsIntelView />}
         {activeTab === "whatsapp" && <WhatsAppAlertsView />}
         {activeTab === "execution" && <ExecutionSettingsView />}

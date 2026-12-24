@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useShallow } from "zustand/react/shallow";
@@ -582,14 +583,14 @@ export function PositionsDock() {
                     <PlugZap className="w-3 h-3" />
                     <span>{isTr ? "Gerçek Borsa Bağla" : "Connect Live Broker"}</span>
                   </button>
-                  <Link
+                  <AdminOnly><Link
                     href={buildWorkspaceHref("/test", selectedSymbol, timeframe)}
                     onClick={() => saveSharedPairContext(selectedSymbol, timeframe)}
                     className="h-7 px-2.5 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/55 text-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
                   >
                     <FlaskConical className="w-3 h-3" />
                     <span>{isTr ? "Test & Simülasyon'da Aç" : "Open Test & Sim"}</span>
-                  </Link>
+                  </Link></AdminOnly>
                 </div>
               )}
             </div>

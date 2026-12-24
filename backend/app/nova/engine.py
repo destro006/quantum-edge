@@ -21,7 +21,7 @@ Core Architecture (100% Closed-Bar Causal, `synthetic: false`, `lookahead = 0`):
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import lru_cache
 import json
 import math
@@ -78,6 +78,9 @@ NOVA_WARMUP_BARS = 210
 _SELF_GATED_FAMILIES = frozenset({
     "SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK", "HZ1_ANCHORED_LIQUIDITY_SCALP", "HZ2_SESSION_DISPLACEMENT_COIL",
     "HZ3_STRUCTURAL_BOS_SWING", "HZ4_MACRO_REGIME_POSITION",
+    # V10 SMC / session formations carry their own structure confirmation
+    "LIQUIDITY_SWEEP_RECLAIM", "BOS_RETEST", "CHOCH_FVG_MITIGATION", "OB_MITIGATION", "NY_13UTC_ORB_BREAKOUT",
+    "LONDON_07UTC_ORB_BREAKOUT", "SR_SWING_BOUNCE", "SQUEEZE_RVOL_IMPULSE", "VWAP_BAND_REVERSION",
 })
 NOVA_WARMUP_BARS_MACRO = 90  # V9: 4h / 1d horizon engine needs 90 closed bars (15 days on 4h) instead of 210
 V9_FEE_TRAP_MULT = 6.5  # V9 magnet geometry: TP1 must be >= 6.5x the round-trip cost
@@ -1152,6 +1155,80 @@ def _resolve_dual_books(
     return long_b, short_b
 
 
+_SH_MODE_ALIAS = {"WICK_RETEST": "LIMIT_PULLBACK", "LIMIT_PULLBACK": "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM": "BODY_CLOSE_CONFIRM", "MARKET": "MARKET"}
+
+
+class EntryPolicyResolver:
+    """
+    V10 entry plan for each emitted signal. Two sources:
+      * the slot's static `entry_policy` (chosen by the walk-forward protocol; applies to the whole series, like any
+        registry slot change, and is covered by the slot's calibration cutoff);
+      * the live self-healing timeline [(activated_ts, policy[regime][sub_engine]), ...]: a signal uses the policy
+        that was ACTIVE when its bar closed, so a fix learned today never rewrites yesterday's outcomes.
+    """
+
+    def __init__(self, static: Any, timeline: Optional[list[tuple[int, dict[str, Any]]]]) -> None:
+        st = static if isinstance(static, dict) else {}
+        self.base = {
+            "mode": _SH_MODE_ALIAS.get(str(st.get("mode", "MARKET")).upper(), "MARKET"),
+            "frac": float(st.get("frac", 0.0) or 0.0),
+            "wait": int(st.get("wait", 3) or 3),
+            "sl_buffer_atr": float(st.get("sl_buffer_atr", 0.0) or 0.0),
+            "exit_override": st.get("exit_override"),
+            "source": "SLOT" if st else "DEFAULT",
+        }
+        self.fam = st.get("families") if isinstance(st.get("families"), dict) else {}
+        self.timeline = sorted(timeline or [], key=lambda z: int(z[0]))
+        self._ts = [int(z[0]) for z in self.timeline]
+        self._a: Optional[dict[str, np.ndarray]] = None
+
+    def resolve(self, fam: str, i: int, close_ts: int, x: dict[str, np.ndarray]) -> dict[str, Any]:
+        out = dict(self.base)
+        fo = self.fam.get(fam)
+        if isinstance(fo, dict):
+            out.update({k: fo[k] for k in ("mode", "frac", "wait", "sl_buffer_atr", "exit_override") if k in fo})
+            out["mode"] = _SH_MODE_ALIAS.get(str(out["mode"]).upper(), "MARKET")
+            out["source"] = "SLOT_FAMILY"
+        if not self.timeline:
+            return out
+        import bisect
+
+        k = bisect.bisect_right(self._ts, int(close_ts)) - 1
+        if k < 0:
+            return out
+        from app.nova import self_healing as _sh
+
+        if self._a is None:
+            self._a = {"t": x["t"].astype(np.int64), "o": x["o"], "h": x["h"], "l": x["lo"], "c": x["c"]}
+        regime, _, _ = _sh.classify_regime(self._a, i + 1)
+        cell = (self.timeline[k][1].get(regime) or {}).get(_sh.sub_engine_for(fam))
+        if not isinstance(cell, dict):
+            return out
+        mode, frac = _sh.effective_entry(cell)
+        mode = _SH_MODE_ALIAS.get(mode, "MARKET")
+        buf = float(cell.get("sl_buffer_atr") or 0.0)
+        exo = cell.get("exit_override")
+        if mode != "MARKET" or buf > 0 or exo:
+            out.update({"mode": mode, "frac": frac, "sl_buffer_atr": buf, "exit_override": exo or out.get("exit_override"),
+                        "source": "SELF_HEAL", "regime": regime, "activated_ts": int(self._ts[k])})
+        return out
+
+
+def _entry_plan_fields(sim: dict[str, Any], plan: dict[str, Any], t_arr: np.ndarray, tf_sec: int, n: int) -> dict[str, Any]:
+    if plan["mode"] == "MARKET" and not plan["sl_buffer_atr"] and not plan.get("exit_override"):
+        return {}
+    f: dict[str, Any] = {
+        "entry_plan": {k: plan.get(k) for k in ("mode", "frac", "wait", "sl_buffer_atr", "exit_override", "source", "regime", "activated_ts")},
+        "entry_fill": sim.get("entry_fill", "MARKET"),
+    }
+    if sim.get("entry_limit_price") is not None:
+        f["entry_limit_price"] = sim["entry_limit_price"]
+    eb = sim.get("entry_bar_idx")
+    if eb is not None and int(eb) < n and sim.get("entry_fill") in ("LIMIT", "CONFIRM", "FALLBACK_MARKET"):
+        f["entry_ts"] = int(t_arr[int(eb)])
+    return f
+
+
 def evaluate_nova_series_sync(
     closed_bars: Sequence[dict[str, Any]],
     *,
@@ -1178,6 +1255,7 @@ def evaluate_nova_series_sync(
     entry_delay_bars: int = 0,
     btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
     omni_overrides: Optional[dict[str, bool]] = None,
+    self_heal_timeline: Optional[list[tuple[int, dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -1192,6 +1270,7 @@ def evaluate_nova_series_sync(
     slot = get_slot_config(symbol, asset_group, nova_tf)
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
+    entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)
     warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
     raw_lb = slot.get("long_book")
@@ -2226,6 +2305,12 @@ def evaluate_nova_series_sync(
 
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
         eff_sl_mult = raw_sl_mult * ai_sl_buffer
+        e_plan = entry_resolver.resolve(fam_key, i, int(t_arr[i]) + tf_sec, x)
+        if e_plan["exit_override"] == "WIDE_RUNNER":
+            chosen_exit = replace(chosen_exit, tp1_r=max(chosen_exit.tp1_r, 1.0), tp1_part=0.5, tp2_r=max(chosen_exit.tp2_r, 3.0),
+                                  profile_code="V10_WIDE_RUNNER", profile_label_tr="Geniş Koşucu Çıkışı (TP1 ≥ 1R · %50 · koşucu ≥ 3R)")
+        elif e_plan["exit_override"] == "NO_EARLY_BE":
+            chosen_exit = replace(chosen_exit, be_trigger_r=0.0)
 
         sim = simulate_nova_candidate_at(
             i,
@@ -2239,6 +2324,10 @@ def evaluate_nova_series_sync(
             warmup_bars=warmup_n,
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
+            entry_mode=e_plan["mode"],
+            entry_frac=e_plan["frac"],
+            entry_wait_bars=e_plan["wait"],
+            sl_buffer_atr=e_plan["sl_buffer_atr"],
         )
         if sim is not None and (dna_regime is not None or feats["v9_magnet_exit"]):
             fee_mult = V9_FEE_TRAP_MULT if feats["v9_magnet_exit"] else (V8_FEE_TRAP_MULT if feats["v8_regime_priority"] else 5.0)
@@ -2375,6 +2464,8 @@ def evaluate_nova_series_sync(
         }
         signals.append(
             {
+                "sim_ctx": {"sl_atr_mult": round(float(eff_sl_mult), 6), "warmup": int(warmup_n), "bar_idx": int(i),
+                            "exit_plan": asdict(chosen_exit)},
                 "id": f"nova5-{symbol}-{nova_tf}-{bar_ts}",
                 "engine_id": NOVA_ENGINE_ID,
                 "engine_version": NOVA_ENGINE_VERSION,
@@ -2432,6 +2523,7 @@ def evaluate_nova_series_sync(
                 ),
             }
         )
+        signals[-1].update(_entry_plan_fields(sim, e_plan, t_arr, tf_sec, n))
 
     last_i = n - 1
     adx_last = float(adx[last_i]) if math.isfinite(adx[last_i]) else 0.0

@@ -23,6 +23,8 @@ os.environ.setdefault("SIGNALS_OBSERVATION_MODE", "false")
 # Legacy suites build uptrend-with-dips fixtures whose signals are dip-reclaim BUYs; they test mechanics (no
 # lookahead, learning, retention), not that signal type's edge. Its production retirement has its own test.
 os.environ.setdefault("NFI_RETIRED_TAGS", "")
+# The membership guard has its own suite (test_auth_workspace_and_ip_guard.py); legacy suites test the APIs themselves.
+os.environ.setdefault("QE_AUTH_REQUIRED", "0")
 
 import pytest  # noqa: E402
 

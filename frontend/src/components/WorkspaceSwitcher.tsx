@@ -1,5 +1,7 @@
 "use client";
 
+import { MemberPill } from "@/components/auth/MemberPill";
+import { useIsAdmin } from "@/components/auth/AuthProvider";
 import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -124,6 +126,7 @@ export function WorkspaceSwitcher({
   isTr?: boolean;
 }) {
   const router = useRouter();
+  const isAdmin = useIsAdmin();
   const proHref = buildWorkspaceHref("/", symbol, timeframe);
   // Personal keeps its own last pair / timeframe, so switching in does not carry another workspace's pair
   const ozelHref = "/ozel";
@@ -133,17 +136,18 @@ export function WorkspaceSwitcher({
     try {
       router.prefetch("/");
       router.prefetch("/ozel");
-      router.prefetch("/test");
+      if (isAdmin) router.prefetch("/test");
     } catch {
       // ignore in non-router test contexts
     }
-  }, [router]);
+  }, [router, isAdmin]);
 
   const onPersist = () => {
     saveSharedPairContext(symbol, timeframe);
   };
 
   return (
+    <>
     <nav
       data-testid="workspace-switcher"
       aria-label={isTr ? "Üst Çalışma Alanı Seçici" : "Top Workspace Switcher"}
@@ -206,7 +210,7 @@ export function WorkspaceSwitcher({
           <span className="hidden lg:inline">{isTr ? "Test & Simülasyon" : "Test & Sim"}</span>
           <span className="lg:hidden">Test</span>
         </span>
-      ) : (
+      ) : !isAdmin ? null : (
         <Link
           href={testHref}
           onClick={onPersist}
@@ -219,5 +223,7 @@ export function WorkspaceSwitcher({
         </Link>
       )}
     </nav>
+    <MemberPill />
+    </>
   );
 }

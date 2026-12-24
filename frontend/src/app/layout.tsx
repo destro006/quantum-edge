@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { GlobalSpecialistRoot } from "@/components/assistant/GlobalSpecialistRoot";
+import { AuthProvider } from "@/components/auth/AuthProvider";
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -30,8 +31,10 @@ export default function RootLayout({
   return (
     <html lang="tr">
       <body className="font-sans antialiased bg-canvas text-ink selection:bg-gold/25 selection:text-ink">
-        {children}
-        <GlobalSpecialistRoot />
+        <AuthProvider>
+          {children}
+          <GlobalSpecialistRoot />
+        </AuthProvider>
       </body>
     </html>
   );

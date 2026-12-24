@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FlaskConical, PlugZap, X } from "lucide-react";
@@ -237,7 +238,7 @@ export function PersonalDrawers({
                 Kişisel Alan yalnızca canlı grafik analizi ve gerçek borsa API emirleri için ayrıldı. Tüm sanal test işlemleri ve Walk-Forward strateji testleri artık{" "}
                 <strong className="text-[#38BDF8]">🧪 Test &amp; Simülasyon</strong> alanında çalışır.
               </p>
-              <Link
+              <AdminOnly><Link
                 href={buildWorkspaceHref("/test", signalData?.symbol ?? cfg.default_symbol, signalData?.timeframe ?? cfg.default_timeframe)}
                 onClick={() => {
                   saveSharedPairContext(signalData?.symbol ?? cfg.default_symbol, signalData?.timeframe ?? cfg.default_timeframe);
@@ -247,7 +248,7 @@ export function PersonalDrawers({
               >
                 <FlaskConical className="w-4 h-4" />
                 <span>🧪 Test &amp; Simülasyon Alanına Geç</span>
-              </Link>
+              </Link></AdminOnly>
             </div>
           )}
 
@@ -277,7 +278,7 @@ export function PersonalDrawers({
                     <PlugZap className="w-3.5 h-3.5" />
                     <span>Borsa Bağla</span>
                   </button>
-                  <Link
+                  <AdminOnly><Link
                     href={buildWorkspaceHref("/test", signalData?.symbol ?? cfg.default_symbol, signalData?.timeframe ?? cfg.default_timeframe)}
                     onClick={() => {
                       saveSharedPairContext(signalData?.symbol ?? cfg.default_symbol, signalData?.timeframe ?? cfg.default_timeframe);
@@ -287,7 +288,7 @@ export function PersonalDrawers({
                   >
                     <FlaskConical className="w-3.5 h-3.5" />
                     <span>Test &amp; Simülasyon</span>
-                  </Link>
+                  </Link></AdminOnly>
                 </div>
               </div>
 

@@ -990,6 +990,11 @@ PREMIER_PROJECTS: dict[
     ),
 }
 
+# V10 lookahead-free SMC & session formation pool (app/nova/smc_formations.py)
+from app.nova.smc_formations import SMC_FORMATIONS as _SMC_FORMATIONS  # noqa: E402
+
+PREMIER_PROJECTS.update(_SMC_FORMATIONS)
+
 
 def evaluate_premier_or_lab_family(
     x: dict[str, np.ndarray],

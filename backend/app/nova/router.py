@@ -13,6 +13,8 @@ from fastapi import APIRouter, Body, Query
 from app.config import settings
 from app.market.history import RANGE_DAYS_MAP, load_deep_chart_history
 from app.market.instruments import InstrumentSpec, get_instrument
+from app.nova.evolution_v10 import combined_live_timeline, schedule_evolution as schedule_v10_evolution
+from app.nova.simulator import cost_rate_for_asset as _v10_cost_rate
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import compute_adaptive_specialist_weights_sync, resolve_specialist_weight
 from app.nova.ai_postmortem import (
@@ -68,7 +70,7 @@ NATIVE_LOADER_RANGE_FOR_TF: dict[str, str] = {
     "15m": "1A",
     "30m": "3A",
     "1h": "6A",
-    "4h": "6A",
+    "4h": "1Y",
 }
 
 WATCH_SYMBOLS: tuple[str, ...] = (
@@ -76,6 +78,9 @@ WATCH_SYMBOLS: tuple[str, ...] = (
     "BTC/USDT",
     "ETH/USDT",
     "SOL/USDT",
+    "BNB/USDT",
+    "XRP/USDT",
+    "DOGE/USDT",
     "EURUSD",
     "XAGUSD",
 )
@@ -359,7 +364,7 @@ async def _compute_full_nova_slot_async(
             _NOVA_EVAL_CACHE.move_to_end(cache_key)
             return hit
         # Stale-while-revalidate across candle rollover: serve instant <1ms cached pack while refreshing new candle!
-        if allow_stale_while_revalidate and age <= max(180.0, float(tf_sec) * 2.5):
+        if allow_stale_while_revalidate and age <= max(420.0, float(tf_sec) * 2.5):
             inflight_key_bg = (spec.symbol, nova_tf, cfg_sig, bucket_id)
             if inflight_key_bg not in _NOVA_INFLIGHT_EVALS:
                 asyncio.create_task(
@@ -405,6 +410,10 @@ async def _compute_full_nova_slot_async(
             sector_coro,
         )
         btc_tl = await get_live_btc_leader_timeline_async(nova_tf, now_ts) if spec.asset_class == "CRYPTO" else None
+        try:
+            entry_tl = await asyncio.to_thread(combined_live_timeline, spec.symbol, spec.asset_class, nova_tf)
+        except Exception:
+            entry_tl = []
 
         res = await asyncio.to_thread(
             evaluate_nova_series_sync,
@@ -427,6 +436,7 @@ async def _compute_full_nova_slot_async(
             live_news_check=True,
             now_ts=now_ts,
             btc_leader_timeline=btc_tl,
+            self_heal_timeline=entry_tl or None,
         )
 
         reg = load_nova_registry()
@@ -454,6 +464,12 @@ async def _compute_full_nova_slot_async(
             schedule_self_healing(spec.symbol, spec.asset_class, nova_tf, bars, all_sigs)
         except Exception as exc:  # pragma: no cover - telemetry must never break signal serving
             logger.warning("[SELF-HEAL] schedule %s %s: %s", spec.symbol, nova_tf, exc)
+        # V10 online evolution (ADWIN / payoff trap / Thompson-ranked Tier-1 mutations, blind gate v2), rate limited
+        try:
+            schedule_v10_evolution(spec.symbol, nova_tf, res.get("signals") or [], bars, tf_sec=TF_SEC_MAP.get(nova_tf, 900),
+                                   cost_rate=_v10_cost_rate(spec.symbol, spec.asset_class), decimals=spec.decimals)
+        except Exception as exc:  # pragma: no cover
+            logger.warning("[V10-EVO] schedule %s %s: %s", spec.symbol, nova_tf, exc)
 
         tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
         raw_cortex = res.get("ai_cortex") or {}
@@ -886,6 +902,16 @@ async def get_nova_signals(
         cfg=cfg,
         eval_pack=eval_pack,
     )
+
+
+@router.get("/evolution-log")
+async def nova_v10_evolution_log(symbol: Optional[str] = None, timeframe: Optional[str] = None, limit: int = 30) -> dict[str, Any]:
+    """Admin: every PROMOTED / REJECTED V10 online mutation with its blind holdout numbers."""
+    from app.nova.evolution_v10 import LOCKED_CELLS, get_store
+
+    cell = f"{symbol}|{timeframe}" if symbol and timeframe else None
+    rows = await asyncio.to_thread(get_store().recent_log, cell, max(1, min(int(limit), 200)))
+    return {"entries": rows, "locked_cells": sorted(LOCKED_CELLS), "count": len(rows)}
 
 
 @router.get("/self-healing")

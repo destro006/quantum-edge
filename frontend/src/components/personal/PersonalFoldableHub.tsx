@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { useEffect, useMemo, useState } from "react";
 import { LocaleNumberInput } from "@/lib/num";
 import Link from "next/link";
@@ -1181,14 +1182,14 @@ export function PersonalFoldableHub({
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <Link
+              <AdminOnly><Link
                 href={buildWorkspaceHref("/test", symbol, config.default_timeframe)}
                 onClick={() => saveSharedPairContext(symbol, config.default_timeframe)}
                 className="h-9 rounded-xl bg-[#38BDF8]/15 border border-[#38BDF8]/55 text-[#38BDF8] font-semibold text-[11px] inline-flex items-center justify-center gap-1"
               >
                 <FlaskConical className="w-3.5 h-3.5" />
                 <span>Test &amp; Simülasyon</span>
-              </Link>
+              </Link></AdminOnly>
               <button
                 type="button"
                 onClick={() => onOpenDrawer("trades", "accounts")}

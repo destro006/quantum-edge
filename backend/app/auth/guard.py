@@ -1,0 +1,207 @@
+"""
+ASGI membership guard.
+
+* `/api/*` and `/ws/*` need a member session (cookie `qe_session`, `Authorization: Bearer`, or `?token=` on the
+  WebSocket handshake), except the public allowlist (health, auth, APK download, version check).
+* Admin-only research / brain internals answer 403 to members.
+* For members (role != admin) NOVA / Apex / Personal JSON responses and every WebSocket frame are redacted on the
+  server before they leave the process (`app.auth.redaction`).
+* Container-internal calls (loopback without proxy headers, e.g. Next.js server rendering) pass as service calls.
+Toggle: `QE_AUTH_REQUIRED` (default on). With the guard off, everyone is treated as admin (local development).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from typing import Any, Optional
+from urllib.parse import parse_qs
+
+import orjson
+
+from app.auth import store
+from app.auth.redaction import needs_redaction, redact
+
+SESSION_COOKIE = "qe_session"
+PUBLIC_PREFIXES = (
+    "/api/health", "/health", "/api/auth/", "/api/mobile/", "/api/system/version", "/indir", "/docs", "/openapi.json",
+)
+ADMIN_PREFIXES = (
+    "/api/system/ai-integrity-report", "/api/brain", "/api/nova/self-healing", "/api/nova/ai-diagnose", "/api/research",
+    "/api/backtest", "/api/test-workspace", "/api/veteran",
+)
+REDACT_PREFIXES = ("/api/nova", "/api/apex", "/api/personal")
+_CACHE_TTL = 20.0
+_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
+
+
+def auth_required() -> bool:
+    return str(os.getenv("QE_AUTH_REQUIRED", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def _headers(scope: dict[str, Any]) -> dict[str, str]:
+    return {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or []}
+
+
+def token_from_scope(scope: dict[str, Any]) -> str:
+    h = _headers(scope)
+    auth = h.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    for part in h.get("cookie", "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == SESSION_COOKIE and v:
+            return v.strip()
+    if scope.get("type") == "websocket":
+        qs = parse_qs((scope.get("query_string") or b"").decode("latin-1"))
+        if qs.get("token"):
+            return qs["token"][0]
+    return ""
+
+
+async def user_from_token(token: str) -> Optional[dict[str, Any]]:
+    if not token:
+        return None
+    now = time.monotonic()
+    hit = _cache.get(token)
+    if hit and hit[0] > now:
+        u = hit[1]
+        if u is None or int(u.get("session_expires_at") or 0) > time.time():
+            return u
+    u = await asyncio.to_thread(store.user_for_token, token)
+    if len(_cache) > 5000:
+        _cache.clear()
+    _cache[token] = (now + _CACHE_TTL, u)
+    return u
+
+
+def _is_internal(scope: dict[str, Any]) -> bool:
+    client = scope.get("client") or ("", 0)
+    if client[0] not in ("127.0.0.1", "::1"):
+        return False
+    h = _headers(scope)
+    return "x-forwarded-for" not in h and "x-real-ip" not in h
+
+
+def _starts(path: str, prefixes: tuple[str, ...]) -> bool:
+    for p in prefixes:
+        base = p.rstrip("/")
+        if path == base or path.startswith(base + "/"):
+            return True
+    return False
+
+
+def is_public(path: str) -> bool:
+    return _starts(path, PUBLIC_PREFIXES) or not (path.startswith("/api") or path.startswith("/ws"))
+
+
+def is_admin_only(path: str) -> bool:
+    return _starts(path, ADMIN_PREFIXES)
+
+
+async def _json(send: Any, status: int, body: dict[str, Any]) -> None:
+    raw = orjson.dumps(body)
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode())]})
+    await send({"type": "http.response.body", "body": raw})
+
+
+class AuthGuardMiddleware:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:  # noqa: C901
+        typ = scope.get("type")
+        if typ not in ("http", "websocket") or not auth_required():
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        if is_public(path) or (typ == "http" and scope.get("method") == "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        tok = token_from_scope(scope)
+        if not tok and _is_internal(scope):  # container-internal service call (no member credentials presented)
+            await self.app(scope, receive, send)
+            return
+        user = await user_from_token(tok)
+        if user is None:
+            if typ == "websocket":
+                await send({"type": "websocket.close", "code": 4401})
+                return
+            await _json(send, 401, {"detail": "auth_required", "auth_required": True,
+                                    "message_tr": "Bu içeriği görmek için üye girişi yapmanız gerekiyor."})
+            return
+        scope.setdefault("state", {})["qe_user"] = user
+        is_admin = user.get("role") == "admin"
+        if not is_admin and is_admin_only(path):
+            if typ == "websocket":
+                await send({"type": "websocket.close", "code": 4403})
+                return
+            await _json(send, 403, {"detail": "admin_only", "message_tr": "Bu bölüm yalnızca yöneticilere açıktır."})
+            return
+        if is_admin:
+            await self.app(scope, receive, send)
+            return
+        if typ == "websocket":
+            async def ws_send(msg: dict[str, Any]) -> None:
+                if msg.get("type") == "websocket.send":
+                    txt = msg.get("text")
+                    if txt is None and msg.get("bytes") is not None:
+                        try:
+                            txt = msg["bytes"].decode("utf-8")
+                            msg = {"type": "websocket.send", "text": txt}
+                        except Exception:
+                            txt = None
+                    if txt and needs_redaction(txt):
+                        try:
+                            msg = {"type": "websocket.send", "text": orjson.dumps(redact(orjson.loads(txt))).decode()}
+                        except Exception:
+                            pass
+                await send(msg)
+
+            await self.app(scope, receive, ws_send)
+            return
+        if not _starts(path, REDACT_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        start: dict[str, Any] = {}
+        chunks: list[bytes] = []
+
+        async def http_send(msg: dict[str, Any]) -> None:
+            if msg["type"] == "http.response.start":
+                start.update(msg)
+                return
+            if msg["type"] != "http.response.body":
+                await send(msg)
+                return
+            chunks.append(msg.get("body", b""))
+            if msg.get("more_body"):
+                return
+            body = b"".join(chunks)
+            headers = [(k, v) for k, v in start.get("headers", []) if k.lower() != b"content-length"]
+            ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"")
+            enc = next((v for k, v in headers if k.lower() == b"content-encoding"), b"")
+            if b"json" in ctype and not enc and body:
+                try:
+                    txt = body.decode("utf-8")
+                    if needs_redaction(txt):
+                        body = orjson.dumps(redact(orjson.loads(txt)))
+                except Exception:
+                    pass
+            headers.append((b"content-length", str(len(body)).encode()))
+            await send({"type": "http.response.start", "status": start.get("status", 200), "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+
+        await self.app(scope, receive, http_send)
+
+
+def request_user(request: Any) -> Optional[dict[str, Any]]:
+    try:
+        return request.scope.get("state", {}).get("qe_user")
+    except Exception:
+        return None

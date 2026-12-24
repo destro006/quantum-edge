@@ -184,8 +184,20 @@ MEAN_REV_FAMILIES: frozenset[str] = frozenset(
         "SFP_LIQUIDITY_RAID",
         "NFI_DIP_ABSORPTION",
         "MACD_BB_INFLECTION",
+        "LIQUIDITY_SWEEP_RECLAIM",
+        "SR_SWING_BOUNCE",
+        "VWAP_BAND_REVERSION",
     }
 )
+
+# V10 entry plans (MARKET is the historical behaviour, bit-identical)
+ENTRY_MODES: tuple[str, ...] = ("MARKET", "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM")
+ENTRY_MODE_LABELS_TR: dict[str, str] = {
+    "MARKET": "Piyasa girişi",
+    "LIMIT_PULLBACK": "Limit geri çekilme girişi",
+    "BODY_CLOSE_CONFIRM": "Gövde kapanışı onaylı giriş",
+}
+MAX_ENTRY_WAIT_BARS = 6
 
 
 def select_nova_exit_plan(
@@ -314,11 +326,26 @@ def simulate_nova_candidate_at(
     warmup_bars: int = 210,
     slippage_bps: float = 0.0,
     entry_delay_bars: int = 0,
+    entry_mode: str = "MARKET",
+    entry_frac: float = 0.0,
+    entry_wait_bars: int = 3,
+    sl_buffer_atr: float = 0.0,
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
     If `idx + 1 + entry_delay_bars >= n` (the latest just-closed bar with no fill bar yet), emits an `OPEN` live signal
     anchored to `close[idx]` with causal `ATR[idx]` geometry.
+
+    V10 entry plans (decided at bar `idx`, all causal):
+      MARKET             fill at the open of bar idx+1 (+delay) — the historical behaviour.
+      LIMIT_PULLBACK     limit at `entry_frac` x risk back toward the stop, valid for `entry_wait_bars` bars; a bar that
+                         touches the limit fills there (no favourable excursion counted on that bar); not touched ->
+                         bounded fallback: market fill at the next open, so the signal is never dropped.
+      BODY_CLOSE_CONFIRM wait for a bar closing beyond the signal bar's close in the trade direction, fill at the next
+                         open; none within the window -> market fallback at the next open.
+      If the stop price trades while the plan is still waiting, the trade is booked as a full stop-out at the
+      reference geometry (pessimistic, never skipped).
+    `sl_buffer_atr` pushes the structural stop out by that many structural ATRs (risk grows, R is recomputed).
     """
     t_arr, o, h, lo, c, atr = x["t"], x["o"], x["h"], x["lo"], x["c"], x["atr"]
     n = len(c)
@@ -353,11 +380,84 @@ def simulate_nova_candidate_at(
     if fee_ratio > exit_plan.max_fee_to_tp1_ratio:
         return None
 
+    mode = str(entry_mode or "MARKET").upper()
+    if mode not in ENTRY_MODES:
+        mode = "MARKET"
+    buf = max(0.0, float(sl_buffer_atr or 0.0))
+    if buf > 0:
+        risk = risk + buf * struct_atr_px
+        fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
     sl_initial = entry_raw - d * risk
+    entry_fill_kind = "MARKET"
+    first_bar_no_fav = False
+    ref_entry = entry_raw
+    if mode != "MARKET" and fill_idx < n:
+        wait = max(1, min(int(entry_wait_bars or 3), MAX_ENTRY_WAIT_BARS))
+        frac = min(max(float(entry_frac or 0.0), 0.0), 0.7)
+        sig_close = float(c[idx])
+        new_fill = None
+        stopped = False
+        last_k = min(n - 1, fill_idx + wait - 1)
+        for k in range(fill_idx, last_k + 1):
+            if mode == "LIMIT_PULLBACK" and frac > 0:
+                limit = ref_entry - d * frac * (ref_entry - sl_initial) * d
+                touched = (d == 1 and float(lo[k]) <= limit) or (d == -1 and float(h[k]) >= limit)
+                if touched:
+                    px = min(float(o[k]), limit) if d == 1 else max(float(o[k]), limit)
+                    new_fill = (k, px, True)
+                    break
+            if (d == 1 and float(lo[k]) <= sl_initial) or (d == -1 and float(h[k]) >= sl_initial):
+                stopped = True
+                break
+            if mode == "BODY_CLOSE_CONFIRM" and (float(c[k]) - sig_close) * d > 0:
+                new_fill = (k + 1, None, False)
+                break
+        if stopped:
+            entry_fill_kind = "STOP_BEFORE_FILL"
+        elif new_fill is None:
+            new_fill = (last_k + 1, None, False)
+            entry_fill_kind = "FALLBACK_MARKET"
+        else:
+            entry_fill_kind = "LIMIT" if new_fill[2] else "CONFIRM"
+        if new_fill is not None:
+            f_idx, px, is_limit = new_fill
+            if f_idx >= n:
+                fill_idx = n  # the plan is still waiting on the newest bar: the signal stays OPEN
+            else:
+                fill_idx = f_idx
+                entry_raw = float(px) if px is not None else float(o[f_idx]) * (1.0 + d * slip_rate)
+                first_bar_no_fav = bool(is_limit)
+                risk = (entry_raw - sl_initial) * d
+                if risk <= 0:
+                    entry_fill_kind = "STOP_BEFORE_FILL"
+                    entry_raw, risk = ref_entry, (ref_entry - sl_initial) * d
+                else:
+                    cost_px = eff_cost_rate * entry_raw
+                    fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
     tp1_price = entry_raw + d * exit_plan.tp1_r * risk
     tp2_price = entry_raw + d * exit_plan.tp2_r * risk
     cost_r = cost_px / risk
     max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 28)
+    plan_fields: dict[str, Any] = {}
+    if mode != "MARKET" or buf > 0:
+        plan_fields = {"entry_mode": mode, "entry_fill": entry_fill_kind, "entry_ref_price": round(ref_entry, decimals),
+                       "sl_buffer_atr": round(buf, 3)}
+        if mode == "LIMIT_PULLBACK":
+            plan_fields["entry_limit_price"] = round(ref_entry - frac_px(entry_frac) * (ref_entry - sl_initial), decimals)
+    if entry_fill_kind == "STOP_BEFORE_FILL":
+        k_s = next((k for k in range(idx + 1 + delay, n) if (d == 1 and lo[k] <= sl_initial) or (d == -1 and h[k] >= sl_initial)), n - 1)
+        return {
+            "bar_idx": idx, "bar_ts": int(t_arr[idx]), "entry_bar_idx": idx + 1 + delay, "exit_bar_idx": k_s,
+            "exit_ts": int(t_arr[k_s]), "bars_held": int(k_s - idx), "dir_int": d, "direction": "BUY" if d == 1 else "SELL",
+            "entry_price": round(ref_entry, decimals), "sl_price": round(sl_initial, decimals),
+            "tp1_price": round(ref_entry + d * exit_plan.tp1_r * (ref_entry - sl_initial) * d, decimals),
+            "tp2_price": round(ref_entry + d * exit_plan.tp2_r * (ref_entry - sl_initial) * d, decimals),
+            "tp1_part": exit_plan.tp1_part, "lock_r_after_tp1": exit_plan.lock_r_after_tp1,
+            "trail_atr_mult": exit_plan.trail_atr_mult, "structural_atr_px": round(struct_atr_px, decimals + 2),
+            "sl_dist": risk, "cost_r": round(cost_r, 4), "fee_tp1_pct": round(fee_ratio * 100.0, 2), "tp1_hit": False,
+            "mfe_r": 0.0, "mfe_before_sl_r": 0.0, "mae_r": 1.0, "resolved": True, "outcome": "SL_HIT",
+            "exit_reason": "SL_HIT", "gross_r": -1.0, "net_r": round(-1.0 - cost_r, 4), **plan_fields,
+        }
 
     if fill_idx >= n:
         return {
@@ -389,6 +489,7 @@ def simulate_nova_candidate_at(
             "exit_reason": "OPEN",
             "gross_r": 0.0,
             "net_r": 0.0,
+            **plan_fields,
         }
 
     sl = sl_initial
@@ -423,6 +524,8 @@ def simulate_nova_candidate_at(
             k_exit = k
             mfe_before_sl_r = max_mfe_r
             break
+        if first_bar_no_fav and k == fill_idx:
+            continue  # limit filled inside this bar: its favourable extreme may have printed before the fill
 
         fav = hk if d == 1 else lk
         mfe = max(0.0, (fav - entry_raw) * d / risk)
@@ -548,7 +651,12 @@ def simulate_nova_candidate_at(
         "exit_reason": exit_reason,
         "gross_r": round(gross_r, 4),
         "net_r": round(net_r, 4),
+        **plan_fields,
     }
+
+
+def frac_px(entry_frac: float) -> float:
+    return min(max(float(entry_frac or 0.0), 0.0), 0.7)
 
 
 def summarize_nova_signals(signals: Sequence[dict[str, Any]]) -> dict[str, Any]:

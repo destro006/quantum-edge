@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly, useIsAdmin } from "@/components/auth/AuthProvider";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -38,7 +39,11 @@ const NAV_ITEMS: { id: NavTab; labelTr: string; labelEn: string; icon: typeof Ca
 
 const SECONDARY_TABS: NavTab[] = ["pool", "engines", "news", "whatsapp"];
 
+const ADMIN_TABS: NavTab[] = ["veteran", "engines"];
+
 export function SideRail() {
+  const isAdmin = useIsAdmin();
+  const navItems = isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((it) => !ADMIN_TABS.includes(it.id));
   const {
     activeTab,
     setActiveTab,
@@ -79,7 +84,7 @@ export function SideRail() {
     <>
       {/* Desktop Vertical 8-Tab Left Rail (md+) */}
       <aside className="hidden md:flex md:w-[56px] bg-panel border-r border-hairline flex-col items-center justify-start py-2 gap-1.5 shrink-0 select-none">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -150,6 +155,7 @@ export function SideRail() {
           )}
         </button>
 
+        <AdminOnly>
         <button
           type="button"
           onClick={() => selectMobileTab("veteran")}
@@ -165,6 +171,7 @@ export function SideRail() {
             </span>
           )}
         </button>
+        </AdminOnly>
 
         <button
           type="button"
@@ -244,7 +251,7 @@ export function SideRail() {
                 </p>
               </button>
 
-              <Link
+              <AdminOnly><Link
                 href={buildWorkspaceHref("/test", selectedSymbol, timeframe)}
                 onClick={() => {
                   saveSharedPairContext(selectedSymbol, timeframe);
@@ -261,8 +268,9 @@ export function SideRail() {
                 <p className="text-[10px] text-muted leading-snug">
                   {isTr ? "Canlı parite test işlemi, 72S & strateji testi" : "Live test trades, 72H & backtest"}
                 </p>
-              </Link>
+              </Link></AdminOnly>
 
+              <AdminOnly>
               <button
                 type="button"
                 onClick={() => selectMobileTab("engines")}
@@ -284,6 +292,7 @@ export function SideRail() {
                   {isTr ? "Kripto, Altın SMC & Forex motorları" : "Crypto, Gold SMC & Forex engines"}
                 </p>
               </button>
+              </AdminOnly>
 
               <button
                 type="button"

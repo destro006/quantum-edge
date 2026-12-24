@@ -203,7 +203,9 @@ class CellLab:
         out: list[tuple[Any, ...]] = []
         for fid in pool:
             is_mr = fid in MEAN_REV_FAMILIES
-            modes = ("raw",) if fid.startswith("HZ") else (("raw", "st_wave") if is_mr else ("st_wave",))
+            from app.nova.smc_formations import SMC_FORMATIONS as _SMC
+
+            modes = ("raw",) if fid.startswith("HZ") else (("raw", "st_wave") if (is_mr or fid in _SMC) else ("st_wave",))
             for gmode in modes:
                 try:
                     s_arr, sl_raw = EN.evaluate_wave_specialist(x, st_dir, e20, ext50, rsi_s, clv, fid, None, gmode, nova_tf=tf)

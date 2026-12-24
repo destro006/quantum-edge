@@ -13,6 +13,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
+from collections import OrderedDict
+import hashlib
+import threading
+
 import numpy as np
 
 from app.quant.nfi_freqcore_v12 import _atr_adx_di, _ema, _rolling_max, _rolling_mean, _rolling_min, _rolling_std, _rsi
@@ -50,7 +54,44 @@ def _mid(h: np.ndarray, lo: np.ndarray, n: int) -> np.ndarray:
     return (_rolling_max(h, n) + _rolling_min(lo, n)) / 2.0
 
 
+_FRAME_CACHE: "OrderedDict[tuple[Any, ...], dict[str, np.ndarray]]" = OrderedDict()
+_FRAME_CACHE_MAX = 64
+_FRAME_CACHE_MIN_BARS = 400
+_frame_lock = threading.Lock()
+
+
+def _frame_key(bars: Sequence[dict[str, Any]]) -> tuple[Any, ...]:
+    """Exact content key of a bar series: BLAKE2b over every bar's time + OHLCV (any revised bar => new frame)."""
+    arr = np.array([(float(b["time"]), float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]),
+                     float(b.get("volume", 1.0) or 1.0)) for b in bars], dtype=np.float64)
+    return (len(bars), hashlib.blake2b(arr.tobytes(), digest_size=16).hexdigest())
+
+
 def indicators(bars: Sequence[dict[str, Any]]) -> dict[str, np.ndarray]:
+    """Indicator frame, memoised per closed-bar series (same symbol/TF/last closed bar => same frame, read-only)."""
+    if len(bars) < _FRAME_CACHE_MIN_BARS:
+        return _indicators_uncached(bars)
+    try:
+        key = _frame_key(bars)
+    except Exception:
+        return _indicators_uncached(bars)
+    with _frame_lock:
+        hit = _FRAME_CACHE.get(key)
+        if hit is not None:
+            _FRAME_CACHE.move_to_end(key)
+            return dict(hit)
+    x = _indicators_uncached(bars)
+    for arr in x.values():
+        if isinstance(arr, np.ndarray):
+            arr.setflags(write=False)
+    with _frame_lock:
+        _FRAME_CACHE[key] = x
+        while len(_FRAME_CACHE) > _FRAME_CACHE_MAX:
+            _FRAME_CACHE.popitem(last=False)
+    return dict(x)
+
+
+def _indicators_uncached(bars: Sequence[dict[str, Any]]) -> dict[str, np.ndarray]:
     o = np.array([float(b["open"]) for b in bars], dtype=np.float64)
     h = np.array([float(b["high"]) for b in bars], dtype=np.float64)
     lo = np.array([float(b["low"]) for b in bars], dtype=np.float64)

@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminOnly } from "@/components/auth/AuthProvider";
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronUp, FlaskConical } from "lucide-react";
@@ -74,14 +75,14 @@ export function PersonalBottomDock({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <Link
+          <AdminOnly><Link
             href={buildWorkspaceHref("/test", activeSymbol, activeTimeframe)}
             onClick={() => saveSharedPairContext(activeSymbol, activeTimeframe)}
             className="h-7 px-2.5 rounded-md bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/45 text-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <FlaskConical className="w-3 h-3" />
             <span>Test &amp; Simülasyon</span>
-          </Link>
+          </Link></AdminOnly>
 
           <button
             type="button"

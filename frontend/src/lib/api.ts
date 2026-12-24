@@ -122,7 +122,20 @@ export function getApiBase(): string {
   return "http://127.0.0.1:8000";
 }
 
+/** Live stream URL; carries the member token only where the session cookie cannot travel (Android / cross-origin). */
 export function getWsBase(): string {
+  const raw = rawWsBase();
+  if (typeof window === "undefined") return raw;
+  let tok = "";
+  try {
+    tok = window.localStorage.getItem("qe_auth_token_v1") || "";
+  } catch {
+    tok = "";
+  }
+  return tok ? `${raw}${raw.includes("?") ? "&" : "?"}token=${encodeURIComponent(tok)}` : raw;
+}
+
+function rawWsBase(): string {
   if (typeof window !== "undefined") {
     const savedOverride = getSavedServerUrl();
     if (savedOverride) {

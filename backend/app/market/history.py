@@ -63,6 +63,10 @@ RANGE_DAYS_MAP: dict[str, int] = {
     "6A": 180,
     "6M": 180,
     "180D": 180,
+    # 1 year: 4h stays native (~1,550-2,190 bars <= 6,000 cap); deep macro history for the 4h horizon engine
+    "1Y": 365,
+    "12A": 365,
+    "365D": 365,
 }
 
 MAX_CANDLES_CAP = 6000

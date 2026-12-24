@@ -103,16 +103,17 @@ MAX_EVENTS_KEPT = 4000
 
 _FAMILY_SWEEP = {
     "SMC_LIQ_SWEEP", "SFP_LIQUIDITY_RAID", "GOLD_STOP_HUNT_WICK", "NFI_DIP_ABSORPTION", "ORDERFLOW_DIVERGENCE_REV",
-    "HZ1_ANCHORED_LIQUIDITY_SCALP", "LIQUIDITY_GRAB", "STOP_HUNT",
+    "HZ1_ANCHORED_LIQUIDITY_SCALP", "LIQUIDITY_GRAB", "STOP_HUNT", "LIQUIDITY_SWEEP_RECLAIM", "CHOCH_FVG_MITIGATION",
 }
 _FAMILY_BREAKOUT = {
     "SESSION_MACRO_BREAKOUT", "SESSION_ORB_VWAP_IMPULSE", "DONCHIAN_N", "KELTNER", "KELTNER_P", "VOLBREAK", "SQUEEZE",
     "CRYPTO_SQUEEZE_EXPANSION", "COMPRESSION_RVOL_IMPULSE", "HZ2_SESSION_DISPLACEMENT_COIL", "HZ3_STRUCTURAL_BOS_SWING",
-    "BOS", "ORB",
+    "BOS", "ORB", "BOS_RETEST", "NY_13UTC_ORB_BREAKOUT", "LONDON_07UTC_ORB_BREAKOUT", "SQUEEZE_RVOL_IMPULSE",
 }
 _FAMILY_MEANREV = {
     "WAVE_PULLBACK", "MICRO_VWAP_PULLBACK", "MACRO_RSI_PULLBACK", "NADARAYA_ENV", "ZSCORE", "CCI", "FISHER_EXTREME",
-    "MFI_PIVOT_REV", "MACD_BB_INFLECTION", "VUMANCHU_CIPHER", "BBANDS", "RSI_REV", "STOCH_REV",
+    "MFI_PIVOT_REV", "MACD_BB_INFLECTION", "VUMANCHU_CIPHER", "BBANDS", "RSI_REV", "STOCH_REV", "OB_MITIGATION",
+    "SR_SWING_BOUNCE", "VWAP_BAND_REVERSION",
 }
 
 CRYPTO_CLUSTERS: dict[str, tuple[str, ...]] = {
@@ -146,6 +147,10 @@ def brain_key_for(symbol: str, asset_class: str = "") -> str:
 
 def sub_engine_for(family: str) -> str:
     f = str(family or "").upper()
+    if f in _FAMILY_BREAKOUT:
+        return "MICRO_BREAKOUT"
+    if f in _FAMILY_MEANREV:
+        return "MEAN_REVERSION_PULLBACK"
     if f in _FAMILY_SWEEP or "SWEEP" in f or "WICK" in f or "RAID" in f:
         return "LIQUIDITY_SWEEP_REVERSAL"
     if f in _FAMILY_BREAKOUT or "BREAK" in f or "SQUEEZE" in f or "DONCHIAN" in f:
@@ -751,6 +756,13 @@ class ParityBrainStore:
             return None
         return {"id": int(r["id"]), "phase": r["phase"], "version": int(r["version"]), "policy": json.loads(r["policy_json"]),
                 "delta": json.loads(r["delta_json"]), "created_ts": int(r["created_ts"])}
+
+    def timeline(self, brain_key: str, tf: str) -> list[tuple[int, dict[str, Any]]]:
+        """Verified policies by activation time; live signals use the one active when their bar closed."""
+        with self._lock, self._conn() as c:
+            rows = c.execute("SELECT created_ts, policy_json FROM sh_checkpoints WHERE brain_key=? AND timeframe=? ORDER BY id",
+                             (brain_key, tf)).fetchall()
+        return [(int(r["created_ts"]), json.loads(r["policy_json"])) for r in rows]
 
     def checkpoint_count(self, brain_key: str, tf: str) -> int:
         with self._lock, self._conn() as c:
