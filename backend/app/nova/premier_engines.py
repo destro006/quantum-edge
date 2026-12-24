@@ -21,6 +21,8 @@ implementations of 16 premier quantitative, ML, kernel, liquidity-sweep, and mic
  16. `ORDERFLOW_DIVERGENCE_REV` — Bollinger Z-Score Exhaustion + Volume/Candle-Delta Absorption Reversal.
  17. `CRYPTO_SQUEEZE_EXPANSION` — Bollinger-inside-Keltner Squeeze Release / First EMA20 Retest with RVOL + CLV.
  18. `SESSION_ORB_VWAP_IMPULSE` — Tokyo / London / NYSE Opening-Range Breakout + Session-VWAP Pullback Impulse.
+ 22. `SFP_LIQUIDITY_RAID`       — V8: N-bar swing raid closed back inside with an absorption wick and volume.
+ 23. `COMPRESSION_RVOL_IMPULSE` — V8: BB-inside-KC coil released by a high relative-volume displacement bar.
  19. `NFI_DIP_ABSORPTION`       — NFI-style sharp dip below the 40-bar lower band, absorbed by a high-CLV volume bar.
  20. `MACD_BB_INFLECTION`       — MACD histogram trough/peak turning while price re-enters the Bollinger band.
  21. `SMT_RS_MOMENTUM`          — Relative-strength momentum: the asset holds above its prior swing while momentum
@@ -761,6 +763,61 @@ def f_smt_rs_momentum(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.n
     return _apply_flt(x, buy, sell, str(p.get("flt", "none"))), 1.70
 
 
+# ---------------------------------------------------------------------------
+# 22. SFP_LIQUIDITY_RAID — N-bar swing high/low swept, bar closes back inside with an absorption wick (V8)
+# ---------------------------------------------------------------------------
+def f_sfp_liquidity_raid(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """Swing failure: the bar trades through the prior N-bar extreme (stops taken) and closes back inside the range
+    with a wick of at least `wick` ATR on the raid side, a close in the opposite half of the bar and above-average
+    volume (the raid was absorbed). Uses bars 0..i only."""
+    o, h, lo, c, v = x["o"], x["h"], x["lo"], x["c"], np.maximum(x["v"], 1e-9)
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.35
+    look = int(p.get("look", 20))
+    wick_min = float(p.get("wick", 0.45))
+    rvol_min = float(p.get("rvol", 1.20))
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    prev_hi = _prev(_rolling_max(h, look), 1)
+    prev_lo = _prev(_rolling_min(lo, look), 1)
+    rng = np.maximum(h - lo, 1e-12)
+    clv = (c - lo) / rng
+    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    low_wick = (np.minimum(o, c) - lo) / atr_f
+    up_wick = (h - np.maximum(o, c)) / atr_f
+    with np.errstate(invalid="ignore"):
+        buy = (lo < prev_lo) & (c > prev_lo) & (low_wick >= wick_min) & (clv >= 0.55) & (rvol >= rvol_min)
+        sell = (h > prev_hi) & (c < prev_hi) & (up_wick >= wick_min) & (clv <= 0.45) & (rvol >= rvol_min)
+    return _apply_flt(x, np.nan_to_num(buy).astype(bool), np.nan_to_num(sell).astype(bool), str(p.get("flt", "none"))), 1.35
+
+
+# ---------------------------------------------------------------------------
+# 23. COMPRESSION_RVOL_IMPULSE — BB inside KC coil released by a high relative-volume displacement bar (V8)
+# ---------------------------------------------------------------------------
+def f_compression_rvol_impulse(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
+    """Volatility compression (Bollinger band inside the Keltner channel on >= `min_sq` of the previous 10 bars)
+    released by a bar closing outside the Bollinger band with relative volume >= `rvol` and a body of at least
+    `body` ATR in the breakout direction. Uses bars 0..i only."""
+    o, c, v = x["o"], x["c"], np.maximum(x["v"], 1e-9)
+    n = len(c)
+    if n < 80:
+        return np.zeros(n, dtype=np.int64), 1.50
+    min_sq = int(p.get("min_sq", 6))
+    rvol_min = float(p.get("rvol", 1.45))
+    body_min = float(p.get("body", 0.60))
+    atr_f = np.maximum(np.nan_to_num(x["atr"], nan=1e-9), 1e-12)
+    with np.errstate(invalid="ignore"):
+        sq = np.nan_to_num((x["bb_up"] < x["kc_up"]) & (x["bb_lo"] > x["kc_lo"]), nan=0.0).astype(np.float64)
+    sq_cnt = _prev(_rolling_mean(sq, 10) * 10.0, 1)
+    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    body = (c - o) / atr_f
+    with np.errstate(invalid="ignore"):
+        coiled = np.nan_to_num(sq_cnt, nan=0.0) >= min_sq
+        buy = coiled & (c > x["bb_up"]) & (rvol >= rvol_min) & (body >= body_min)
+        sell = coiled & (c < x["bb_lo"]) & (rvol >= rvol_min) & (body <= -body_min)
+    return _apply_flt(x, np.nan_to_num(buy).astype(bool), np.nan_to_num(sell).astype(bool), str(p.get("flt", "none"))), 1.50
+
+
 PREMIER_PROJECTS: dict[
     str,
     tuple[str, Callable[[dict[str, np.ndarray], dict[str, Any]], tuple[np.ndarray, float]], dict[str, list[Any]], dict[str, Any]],
@@ -890,6 +947,18 @@ PREMIER_PROJECTS: dict[
         f_smt_rs_momentum,
         {"lb": [8, 12, 20], "flt": ["none", "ema200"]},
         {"lb": 12, "flt": "none"},
+    ),
+    "SFP_LIQUIDITY_RAID": (
+        "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
+        f_sfp_liquidity_raid,
+        {"look": [12, 20, 40], "wick": [0.35, 0.45, 0.6], "rvol": [1.1, 1.2, 1.4], "flt": ["none", "ema200"]},
+        {"look": 20, "wick": 0.45, "rvol": 1.20, "flt": "none"},
+    ),
+    "COMPRESSION_RVOL_IMPULSE": (
+        "Sıkışma → Hacimli Patlama (BB/KC + RVOL)",
+        f_compression_rvol_impulse,
+        {"min_sq": [4, 6, 8], "rvol": [1.3, 1.45, 1.7], "body": [0.5, 0.6, 0.8], "flt": ["none", "ema200"]},
+        {"min_sq": 6, "rvol": 1.45, "body": 0.60, "flt": "none"},
     ),
 }
 

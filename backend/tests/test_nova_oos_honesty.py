@@ -157,12 +157,20 @@ def test_badge_prefers_live_forward_then_post_cutoff_replay() -> None:
     replay = [{**_sig(cut + 300 * k, "TP_HIT" if k % 2 else "SL_HIT", 1.5 if k % 2 else -1.0), "is_live_forward": False}
               for k in range(6)]
     p = _payload(replay, cutoff_ts=cut)
-    assert p["accuracy_scope_tr"] == "Kalibrasyon Sonrası (OOS)" and p["accuracy_pct"] == 50.0
+    assert p["accuracy_scope_tr"].startswith("Kalibrasyon Sonrası (OOS") and p["accuracy_pct"] == 50.0
+    assert p["low_sample"] is True and "düşük örneklem" in p["accuracy_scope_tr"]
     assert all(s["is_oos"] for s in p["signals"])
+    # V8: 3 fresh live trades no longer replace the post-cutoff sample (the old "100% [3]" / "0% [3]" distortion);
+    # the badge pools live-forward + post-cutoff replay until live-forward alone has FORWARD_PRIMARY_MIN results.
     live = [{**_sig(cut + 300 * (10 + k), "TP_HIT", 1.2), "is_live_forward": True} for k in range(3)]
     p2 = _payload(replay + live, cutoff_ts=cut)
-    assert p2["accuracy_scope_tr"].startswith("Canlı İleri Test") and p2["accuracy_pct"] == 100.0
-    assert p2["resolved_count"] == 3 and p2["stats_oos_replay"]["count"] == 6
+    assert p2["accuracy_scope_tr"].startswith("Kalibrasyon Sonrası (OOS · canlı 3 + tekrar 6)")
+    assert p2["resolved_count"] == 9 and p2["accuracy_pct"] == round(100 * 6 / 9, 1) and p2["low_sample"] is True
+    live20 = [{**_sig(cut + 300 * (20 + k), "TP_HIT" if k % 4 else "SL_HIT", 1.2 if k % 4 else -1.0), "is_live_forward": True}
+              for k in range(20)]
+    p3 = _payload(replay + live20, cutoff_ts=cut)
+    assert p3["accuracy_scope_tr"].startswith("Canlı İleri Test") and p3["resolved_count"] == 20
+    assert p3["low_sample"] is False
 
 
 def test_state_does_not_wait_for_paper_backfill(monkeypatch: Any) -> None:

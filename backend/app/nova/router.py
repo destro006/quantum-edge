@@ -124,7 +124,10 @@ async def _ensure_verified_paper_backfill(now_ts: float) -> Optional[dict[str, A
 
 _BACKFILL_TASK: Optional[asyncio.Task[Optional[dict[str, Any]]]] = None
 _LAST_BACKFILL_REPORT: Optional[dict[str, Any]] = None
-MIN_FORWARD_RESOLVED = 3  # the badge shows a win rate only from this many resolved live-forward signals
+MIN_FORWARD_RESOLVED = 3  # below this many resolved OOS signals the badge says "measuring" (no percentage)
+FORWARD_PRIMARY_MIN = 20  # live-forward alone becomes the badge only once it has this many resolved signals
+OOS_CONFIDENT_MIN = 10  # below this the percentage carries a low-sample marker
+MIN_VISIBLE_BARS = 160  # signal display / range stats always cover at least this many bars of the timeframe
 
 
 def _schedule_paper_backfill(now_ts: float) -> Optional[dict[str, Any]]:
@@ -150,7 +153,13 @@ async def _get_cached_adaptive_weights(now_ts: float) -> dict[str, Any]:
     ts_cached, pack = _ADAPTIVE_WEIGHTS_CACHE
     if pack is not None and (now_ts - ts_cached) <= 25.0:
         return pack
-    fresh = await asyncio.to_thread(compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts))
+    try:
+        cutoff = int(load_nova_registry().get("calibration_cutoff_ts") or 0)
+    except Exception:
+        cutoff = 0
+    fresh = await asyncio.to_thread(
+        compute_adaptive_specialist_weights_sync, ref_ts=int(now_ts), calibration_cutoff_ts=cutoff
+    )
     _ADAPTIVE_WEIGHTS_CACHE = (now_ts, fresh)
     return fresh
 
@@ -537,6 +546,8 @@ def _format_nova_signals_payload(
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
     aplus_only = bool(cfg.get("aplus_only", False))
     res = eval_pack["res"]
+    # 1G on a 1h/4h chart used to keep only 2-4 signals: always show at least MIN_VISIBLE_BARS bars of history.
+    window_start_ts = min(int(window_start_ts), int(time.time()) - MIN_VISIBLE_BARS * TF_SEC_MAP.get(nova_tf, 900))
     all_sigs = eval_pack["all_sigs"]
     persisted_all = eval_pack["persisted_all"]
 
@@ -565,18 +576,26 @@ def _format_nova_signals_payload(
 
     ev = res.get("slot_evidence") or {}
     display_stats: Optional[dict[str, Any]]
-    if range_stats["count"] >= MIN_FORWARD_RESOLVED:
+    # Badge: live-forward alone only once it is statistically meaningful (>= FORWARD_PRIMARY_MIN); until then the
+    # pooled post-cutoff sample (live-forward + post-cutoff replay) so 3 fresh live trades never hide 20-45 OOS
+    # results (the old "0% [3]" distortion). Below OOS_CONFIDENT_MIN the percentage is flagged as low-sample.
+    if range_stats["count"] >= FORWARD_PRIMARY_MIN:
         display_stats = range_stats
         accuracy_scope_tr = f"Canlı İleri Test · {range_key}"
-    elif fwd_stats["count"] >= MIN_FORWARD_RESOLVED:
+    elif fwd_stats["count"] >= FORWARD_PRIMARY_MIN:
         display_stats = fwd_stats
         accuracy_scope_tr = "Canlı İleri Test · Tümü"
     elif oos_all_stats["count"] >= MIN_FORWARD_RESOLVED:
         display_stats = oos_all_stats
-        accuracy_scope_tr = "Kalibrasyon Sonrası (OOS)"
+        accuracy_scope_tr = (
+            f"Kalibrasyon Sonrası (OOS · canlı {fwd_stats['count']} + tekrar {oos_replay_stats['count']})"
+        )
     else:
         display_stats = None
         accuracy_scope_tr = f"OOS Ölçülüyor ({oos_all_stats['count']}/{MIN_FORWARD_RESOLVED} sonuç)"
+    low_sample = display_stats is not None and int(display_stats["count"]) < OOS_CONFIDENT_MIN
+    if low_sample:
+        accuracy_scope_tr += " · düşük örneklem"
 
     accuracy_pct: Optional[float] = float(display_stats["win_rate_pct"]) if display_stats else None
     profit_factor: Optional[float] = float(display_stats["profit_factor"]) if display_stats else None
@@ -588,7 +607,7 @@ def _format_nova_signals_payload(
     )
 
     status_tr = (
-        f"✦ NOVA V7 · {res.get('council_title_tr') or (tf_tr + ' Bağımsız AI Konseyi')} ({res.get('xray', {}).get('specialists_tr', '')}) · {acc_txt} · "
+        f"✦ NOVA V8 · {res.get('council_title_tr') or (tf_tr + ' Bağımsız AI Konseyi')} ({res.get('xray', {}).get('specialists_tr', '')}) · {acc_txt} · "
         f"Geçmiş tekrar (örneklem-içi) n={in_sample_stats['count']}"
     )
 
@@ -618,6 +637,8 @@ def _format_nova_signals_payload(
         "accuracy_pct": accuracy_pct,
         "profit_factor": profit_factor,
         "resolved_count": resolved_count,
+        "low_sample": low_sample,
+        "visible_window_start_ts": window_start_ts,
         "accuracy_scope_tr": accuracy_scope_tr,
         "stats": display_stats if display_stats is not None else oos_all_stats,
         "stats_range": range_stats,

@@ -171,6 +171,7 @@ MEAN_REV_FAMILIES: frozenset[str] = frozenset(
         "FISHER_EXTREME",
         "MFI_PIVOT_REV",
         "STOCHRSI",
+        "SFP_LIQUIDITY_RAID",
         "NFI_DIP_ABSORPTION",
         "MACD_BB_INFLECTION",
     }

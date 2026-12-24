@@ -31,7 +31,7 @@ from tests.test_nova_hardening_and_learning import _build_deterministic_wave_bar
 
 
 def test_engine_version_is_v7() -> None:
-    assert NOVA_ENGINE_VERSION == "NOVA_PAIR_TF_DNA_V7"
+    assert NOVA_ENGINE_VERSION == "NOVA_STRUCTURAL_ALPHA_V8"
 
 
 def _noisy_bars(n: int = 900, seed: int = 7) -> list[dict[str, Any]]:
@@ -155,7 +155,7 @@ def test_slot_dna_features_reach_the_engine(monkeypatch: Any) -> None:
 
 def test_deployed_dna_slots_carry_walk_forward_evidence() -> None:
     reg = json.loads(EN.REGISTRY_PATH.read_text(encoding="utf-8"))
-    assert reg["engine_version"] in ("NOVA_PAIR_TF_DNA_V7", "NOVA_CORTEX_V5")
+    assert reg["engine_version"] in ("NOVA_STRUCTURAL_ALPHA_V8", "NOVA_PAIR_TF_DNA_V7", "NOVA_CORTEX_V5")
     for key, slot in reg["pair_slots"].items():
         ev = slot.get("evidence") or {}
         if ev.get("source") != "NOVA_PAIR_TF_DNA_V7_WF_45_25_30_TRAIN_VAL_SELECT_HOLDOUT_ONCE":
@@ -193,14 +193,29 @@ def test_dna_slot_cutoff_drives_the_oos_split(monkeypatch: Any) -> None:
     assert pack["accuracy_pct"] is None
 
 
-def test_xauusd_stays_on_v6_councils() -> None:
-    """User policy: XAUUSD is not touched by DNA V7 (no regime router / early BE / stale features)."""
+def test_xauusd_changes_only_through_the_v8_holdout_gate() -> None:
+    """
+    V7 froze gold (user policy then). V8 was asked to repair gold intraday cells while keeping XAUUSD 1h intact:
+    gold cells may change only through the V8 walk-forward gate (holdout net R >= incumbent), 1h is never touched,
+    and no gold slot carries the V7 DNA features.
+    """
     import json
     from pathlib import Path
 
     reg = json.loads((Path(__file__).resolve().parents[1] / "app" / "nova" / "nova_registry.json").read_text())
     assert not any(k.startswith("XAUUSD") for k in reg["summary"]["dna_v7"]["deployed"])
+    v8 = reg["summary"].get("structural_v8") or {}
     for k, slot in reg["pair_slots"].items():
-        if k.startswith("XAUUSD|"):
-            assert not slot.get("dna_features"), k
-            assert "DNA" not in str(slot.get("council_title_tr") or ""), k
+        if not k.startswith("XAUUSD|"):
+            continue
+        f = slot.get("dna_features") or {}
+        assert not f.get("dna_regime_router") and not f.get("dna_stale_derisk"), k
+        if k == "XAUUSD|1h":
+            assert not f and "V8" not in str(slot.get("council_title_tr") or ""), k
+        if "V8" in str(slot.get("council_title_tr") or ""):
+            ev = slot["evidence"]
+            assert k in v8.get("deployed", []) and ev["tier"] == "VALIDATED", k
+            assert ev["holdout"]["net_r"] >= ev["incumbent_holdout"]["net_r"] and ev["holdout"]["profit_factor"] >= 1.05, k
+            fams = {b["family"] for b in slot["long_book"] + slot["short_book"]}
+            if k.split("|")[1] in ("1m", "10m", "15m"):
+                assert not fams & {"VORTEX", "HULL", "PSAR"}, k

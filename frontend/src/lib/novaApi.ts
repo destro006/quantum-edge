@@ -231,6 +231,8 @@ export interface NovaSignalsResponse {
   accuracy_pct?: number | null;
   profit_factor?: number | null;
   resolved_count?: number;
+  low_sample?: boolean;
+  visible_window_start_ts?: number;
   accuracy_scope_tr?: string;
   stats: NovaScorecard;
   stats_range?: NovaScorecard;

@@ -27,6 +27,7 @@ from app.nova.config_state import nova_db_path
 MEAN_REV_SWEEP_ARCHETYPE: frozenset[str] = frozenset(
     {
         "SMC_LIQ_SWEEP",
+        "SFP_LIQUIDITY_RAID",
         "NFI_DIP_ABSORPTION",
         "MACD_BB_INFLECTION",
         "GOLD_STOP_HUNT_WICK",
@@ -52,6 +53,7 @@ WAVE_CONTINUATION_ARCHETYPE: frozenset[str] = frozenset(
     {
         "WAVE_PULLBACK",
         "SMT_RS_MOMENTUM",
+        "COMPRESSION_RVOL_IMPULSE",
         "MICRO_VWAP_PULLBACK",
         "MACRO_RSI_PULLBACK",
         "AI_DYNAMIC_FLOW",

@@ -27,6 +27,110 @@ PRIOR_WIN_RATE = 0.58
 PRIOR_EXP_R = 0.25
 PAPER_OUTCOME_OBS_WEIGHT = 1.50
 
+# V8 trailing OOS circuit-breaker
+QUARANTINE_MIN_N = 8  # resolved post-cutoff signals before a starter can be judged
+QUARANTINE_PF = 0.85  # trailing OOS profit factor below this demotes a starter to reserve
+QUARANTINE_TRAIL = 12  # trailing window for the break-even win-rate test
+QUARANTINE_RELEASE_PF = 1.05  # a demoted specialist is released once its trailing window recovers above this
+PROMOTE_MIN_PF = 1.05  # a reserve can be promoted only with OOS PF >= this, positive expectancy and >= MIN_N
+
+
+def _pf(rs: list[float]) -> float:
+    gw = sum(r for r in rs if r > 0)
+    gl = -sum(r for r in rs if r < 0)
+    return gw / gl if gl > 1e-12 else (9.99 if gw > 0 else 0.0)
+
+
+def compute_oos_quarantine(
+    rows: list[tuple[str, str, str, float, int]],
+    *,
+    cutoff_ts: int,
+    ref_ts: Optional[int] = None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Strictly causal trailing-OOS circuit breaker.
+
+    `rows` = (symbol, timeframe, specialist, realized_r, resolved_ts) of resolved signals. Only signals that resolved
+    after the calibration cutoff and at or before `ref_ts` count (lookahead = 0). Returns per `"SYMBOL|TF"`:
+      {"demote": {SPEC: [[start_ts, end_ts_or_0], ...]}, "promote": {SPEC: [[eligible_from_ts, exp_r], ...]}}
+    A starter whose trailing OOS PF (>= QUARANTINE_MIN_N results) drops below QUARANTINE_PF, or whose last
+    QUARANTINE_TRAIL results win less often than its break-even rate, is demoted from the resolve time of the result
+    that tripped the breaker; it is released when the trailing window recovers. The engine applies each state only to
+    bars that close after that timestamp.
+    """
+    by_key: dict[tuple[str, str, str], list[tuple[int, float]]] = defaultdict(list)
+    for sym, tf, sp, r, res_ts in rows:
+        if res_ts is None or int(res_ts) < int(cutoff_ts):
+            continue
+        if ref_ts is not None and int(res_ts) > int(ref_ts):
+            continue
+        by_key[(str(sym), str(tf), str(sp).upper())].append((int(res_ts), float(r)))
+    out: dict[str, dict[str, Any]] = {}
+    for (sym, tf, sp), ev in by_key.items():
+        ev.sort()
+        slot = out.setdefault(f"{sym}|{tf}", {"demote": {}, "promote": {}})
+        rs: list[float] = []
+        demoted_since = 0
+        spans: list[list[int]] = []
+        promo: list[list[float]] = []
+        for ts, r in ev:
+            rs.append(r)
+            if len(rs) < QUARANTINE_MIN_N:
+                continue
+            trail = rs[-QUARANTINE_TRAIL:]
+            wins = [x for x in trail if x > 0]
+            losses = [-x for x in trail if x < 0]
+            avg_w = sum(wins) / len(wins) if wins else 0.0
+            avg_l = sum(losses) / len(losses) if losses else 0.0
+            be_wr = avg_l / (avg_w + avg_l) if (avg_w + avg_l) > 1e-12 else 0.5
+            wr = len(wins) / len(trail)
+            bad = _pf(rs) < QUARANTINE_PF or (len(trail) >= QUARANTINE_TRAIL and wr < be_wr)
+            if not demoted_since and bad:
+                demoted_since = ts
+            elif demoted_since and _pf(trail) >= QUARANTINE_RELEASE_PF and not bad:
+                spans.append([demoted_since, ts])
+                demoted_since = 0
+            exp = sum(rs) / len(rs)
+            if _pf(rs) >= PROMOTE_MIN_PF and exp > 0 and not demoted_since:
+                promo.append([float(ts), round(exp, 4)])
+        if demoted_since:
+            spans.append([demoted_since, 0])
+        if spans:
+            slot["demote"][sp] = spans
+        if promo:
+            slot["promote"][sp] = promo
+    return out
+
+
+def quarantine_role_at(qslot: Optional[dict[str, Any]], spec: str, role: str, bar_close_ts: float, has_demoted: bool) -> str:
+    """Effective role of one specialist at a bar that closes at `bar_close_ts` (states only after their timestamp)."""
+    if not qslot:
+        return role
+    sp = str(spec).upper()
+    if role == "starter":
+        for a, b in qslot.get("demote", {}).get(sp, []):
+            if a < bar_close_ts and (b == 0 or bar_close_ts <= b):
+                return "reserve"
+        return role
+    if role == "reserve" and has_demoted:
+        best = None
+        for ts, exp in qslot.get("promote", {}).get(sp, []):
+            if ts < bar_close_ts:
+                best = exp
+        if best is not None and best > 0:
+            return "starter"
+    return role
+
+
+def slot_has_demoted_at(qslot: Optional[dict[str, Any]], bar_close_ts: float) -> bool:
+    if not qslot:
+        return False
+    for spans in qslot.get("demote", {}).values():
+        for a, b in spans:
+            if a < bar_close_ts and (b == 0 or bar_close_ts <= b):
+                return True
+    return False
+
 
 def _clamp_weight(w: float) -> float:
     return round(max(0.65, min(1.35, w)), 3)
@@ -84,6 +188,7 @@ def compute_adaptive_specialist_weights_sync(
     window_trades: int = 48,
     max_scan_rows: int = 1600,
     engine_version: str = NOVA_ENGINE_VERSION,
+    calibration_cutoff_ts: int = 0,
 ) -> dict[str, Any]:
     """
     Returns adaptive weight lookup dictionaries keyed by:
@@ -177,7 +282,30 @@ def compute_adaptive_specialist_weights_sync(
     by_tf_spec = {k: _compute_shrunk_weight(v) for k, v in tf_buckets.items()}
     by_spec = {k: _compute_shrunk_weight(v) for k, v in spec_buckets.items()}
 
+    quarantine: dict[str, Any] = {}
+    if calibration_cutoff_ts:
+        conn = _connect_ledger_sync(db_path)
+        try:
+            q_rows = conn.execute(
+                """
+                SELECT symbol, timeframe, specialist, realized_r, resolved_ts
+                FROM nova_signal_ledger
+                WHERE outcome IN ('TP_HIT', 'SL_HIT') AND resolved_ts IS NOT NULL AND resolved_ts >= ?
+                """,
+                (int(calibration_cutoff_ts),),
+            ).fetchall()
+        except Exception:
+            q_rows = []
+        finally:
+            conn.close()
+        quarantine = compute_oos_quarantine(
+            [(r["symbol"], r["timeframe"], r["specialist"], float(r["realized_r"]), int(r["resolved_ts"])) for r in q_rows],
+            cutoff_ts=int(calibration_cutoff_ts),
+            ref_ts=ref_ts,
+        )
+
     return {
+        "quarantine": quarantine,
         "window_trades": window_trades,
         "paper_outcomes_sampled": len(paper_rows),
         "ledger_outcomes_sampled": ledger_used,

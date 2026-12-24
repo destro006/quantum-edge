@@ -32,7 +32,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
-from app.nova.adaptive_weights import resolve_specialist_weight
+from app.nova.adaptive_weights import quarantine_role_at, resolve_specialist_weight, slot_has_demoted_at
 from app.nova.ai_postmortem import (
     PATHOLOGY_LABELS_TR,
     classify_failure_pathology,
@@ -576,6 +576,7 @@ _ALL_OMNI_FLAGS: tuple[str, ...] = (
     "dna_regime_router",
     "dna_early_be",
     "dna_stale_derisk",
+    "v8_regime_priority",
 )
 
 
@@ -810,6 +811,8 @@ DNA_EARLY_BE_TRIGGER_R = 0.60
 DNA_EARLY_BE_BUFFER_R = 0.06
 DNA_STALE_FRAC = 0.42
 DNA_STALE_MIN_R = 0.38
+GOLD_EARLY_BE_TRIGGER_R = 0.65  # V8: intraday gold locks fees once MFE >= 0.65R
+V8_FEE_TRAP_MULT = 5.5  # V8: the first target must be at least 5.5x the round-trip cost
 DNA_VETO_LABELS_TR: dict[str, str] = {
     "DNA_TREND_REGIME_MISSING": "Rejim yönlendirici: trend sinyali için ADX ≥ 21 ve verimlilik oranı ≥ 0.26 gerekli",
     "DNA_RANGE_EDGE_MISSING": "Rejim yönlendirici: ortalamaya dönüş sinyali aralığın kenarında değil (alt %30 / üst %30)",
@@ -863,6 +866,36 @@ def dna_regime_veto_code(
     if not is_squeeze and not (adx_val >= 21.0 and er >= 0.26):
         return "DNA_TREND_REGIME_MISSING"
     return ""
+
+
+V8_VETO_LABELS_TR = {
+    "V8_DI_OUTLIER": "V8 rejim: karşı yönde aşırı güçlü DI — sinyal bekletildi",
+    "V8_DEAD_MID_BOX": "V8 rejim: düşük hacimli ölü orta bant — patlama veya bant kenarı bekleniyor",
+    "V8_TREND_BOOK_NO_PRIORITY": "V8 rejim: yatay piyasada trend uzmanı tek başına öncelik alamaz (konsensüs gerekli)",
+    "V8_RANGE_BOOK_NO_PRIORITY": "V8 rejim: güçlü trendde dönüş uzmanı tek başına öncelik alamaz (bant kenarı veya konsensüs gerekli)",
+}
+
+
+def v8_regime_priority_code(
+    reg: dict[str, np.ndarray], i: int, d: int, *, is_mean_rev: bool, adx_val: float, pdi: float, mdi: float,
+    is_squeeze: bool, rvol: float,
+) -> str:
+    """
+    V8 regime router. Instead of stacking a second hard veto, the regime decides WHICH book may lead alone on bar i:
+    trend / impulse tape -> trend & breakout books; range / compression tape -> reversal & sweep books. Signals with
+    multi-specialist consensus are never touched (the caller only asks for solo leaders). Two hard blocks remain:
+    an extreme opposing DI and a low-volume dead mid-box.
+    """
+    er, rp = float(reg["er"][i]), float(reg["rng_pct"][i])
+    if (d == 1 and mdi >= 40.0 and mdi - pdi >= 20.0) or (d == -1 and pdi >= 40.0 and pdi - mdi >= 20.0):
+        return "V8_DI_OUTLIER"
+    if adx_val < 21.0 and 0.42 <= rp <= 0.58 and rvol < 1.0 and not is_squeeze:
+        return "V8_DEAD_MID_BOX"
+    trending = (adx_val >= 21.0 and er >= 0.26) or rvol >= 1.45
+    if is_mean_rev:
+        at_edge = (d == 1 and rp <= 0.25) or (d == -1 and rp >= 0.75)
+        return "" if (not trending or at_edge) else "V8_RANGE_BOOK_NO_PRIORITY"
+    return "" if (trending or is_squeeze) else "V8_TREND_BOOK_NO_PRIORITY"
 
 
 def get_slot_config(symbol: str, asset_group: str, nova_tf: str) -> dict[str, Any]:
@@ -1231,7 +1264,11 @@ def evaluate_nova_series_sync(
     ext20_arr = (c - e20) / atr_s
     rsi_s = np.nan_to_num(rsi14, nan=50.0)
     clv = (c - lo) / np.maximum(h - lo, 1e-9)
-    dna_regime = compute_dna_regime_arrays(c, h, lo) if feats["dna_regime_router"] else None
+    dna_regime = compute_dna_regime_arrays(c, h, lo) if (feats["dna_regime_router"] or feats["v8_regime_priority"]) else None
+    _vm30 = np.nan_to_num(x["vol_mean30"], nan=0.0)
+    rvol_arr = np.where(_vm30 > 0, np.asarray(vol, dtype=np.float64) / np.maximum(_vm30, 1e-12), 1.0)  # no volume -> neutral
+    q_slot = ((adaptive_weights_pack or {}).get("quarantine") or {}).get(f"{symbol}|{nova_tf}")
+    tf_sec_q = float(TF_SEC_MAP.get(nova_tf, 900))
 
     # 1. Causal Context Ribbon (self-contained on own bars for 1m/5m/10m — ZERO 10m gatekeeping!)
     htf_bias_arr, _htf_adx_arr, parent_tf_tr = build_causal_htf_bias_array(bars_list, nova_tf, htf_closed_bars)
@@ -1616,7 +1653,11 @@ def evaluate_nova_series_sync(
                 if (sd == 1 and bool(btc_align["smt_bull_boost"][i])) or (sd == -1 and bool(btc_align["smt_bear_boost"][i])):
                     dyn_power *= 1.15
 
-            is_reserve = sp.get("role", "starter") == "reserve"
+            role_now = str(sp.get("role", "starter"))
+            if q_slot:
+                bar_close_q = float(t_arr[i]) + tf_sec_q
+                role_now = quarantine_role_at(q_slot, fam, role_now, bar_close_q, slot_has_demoted_at(q_slot, bar_close_q))
+            is_reserve = role_now == "reserve"
             if asset_group == "CRYPTO" and feats["crypto_reserve_lock"] and is_fast_intraday:
                 # Crypto 1m..15m: close unconfirmed reserve solo leaks (removes 1m/10m/15m macro bypass & arch_mult >= 1.15 bypass)
                 ai_reserve_promoted = bool(
@@ -2113,7 +2154,19 @@ def evaluate_nova_series_sync(
                 last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya yüksek AI olasılık uyumu bekleniyor"
             continue
 
-        if dna_regime is not None and not shield_consensus:
+        if dna_regime is not None and feats["v8_regime_priority"] and not shield_consensus:
+            v8_code = v8_regime_priority_code(
+                dna_regime, i, dir_int, is_mean_rev=is_mean_rev, adx_val=adx_val,
+                pdi=float(np.nan_to_num(x["pdi"][i], nan=0.0)), mdi=float(np.nan_to_num(x["mdi"][i], nan=0.0)),
+                is_squeeze=fam_key in ("CRYPTO_SQUEEZE_EXPANSION", "SQUEEZE", "SQUEEZE_P", "COMPRESSION_RVOL_IMPULSE"),
+                rvol=float(rvol_arr[i]),
+            )
+            if v8_code:
+                if i == n - 1:
+                    last_veto_code = v8_code
+                    last_veto_tr = V8_VETO_LABELS_TR.get(v8_code, v8_code)
+                continue
+        elif dna_regime is not None and feats["dna_regime_router"] and not shield_consensus:
             dna_veto = dna_regime_veto_code(
                 dna_regime, i, dir_int, is_mean_rev=is_mean_rev, adx_val=adx_val,
                 pdi=float(np.nan_to_num(x["pdi"][i], nan=0.0)), mdi=float(np.nan_to_num(x["mdi"][i], nan=0.0)),
@@ -2138,7 +2191,8 @@ def evaluate_nova_series_sync(
         )
 
         if feats["dna_early_be"]:
-            chosen_exit = replace(chosen_exit, be_trigger_r=DNA_EARLY_BE_TRIGGER_R, be_buffer_r=DNA_EARLY_BE_BUFFER_R)
+            be_trig = GOLD_EARLY_BE_TRIGGER_R if asset_group == "GOLD_METALS" else DNA_EARLY_BE_TRIGGER_R
+            chosen_exit = replace(chosen_exit, be_trigger_r=be_trig, be_buffer_r=DNA_EARLY_BE_BUFFER_R)
         if feats["dna_stale_derisk"]:
             chosen_exit = replace(chosen_exit, stale_frac=DNA_STALE_FRAC, stale_min_r=DNA_STALE_MIN_R)
 
@@ -2158,8 +2212,10 @@ def evaluate_nova_series_sync(
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
         )
-        if sim is not None and dna_regime is not None and float(sim["cost_r"]) * 5.0 > float(chosen_exit.tp1_r):
-            sim = None  # V7 fee trap: the first target is under 5x the round-trip cost
+        if sim is not None and dna_regime is not None:
+            fee_mult = V8_FEE_TRAP_MULT if feats["v8_regime_priority"] else 5.0
+            if float(sim["cost_r"]) * fee_mult > float(chosen_exit.tp1_r):
+                sim = None  # fee trap: the first target is under 5-5.5x the round-trip cost
         if sim is None:
             if i == n - 1:
                 last_veto_code = "FEE_TO_TARGET_GUARD"

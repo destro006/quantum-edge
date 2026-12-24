@@ -591,6 +591,10 @@ def test_bundle_instant_switch_and_1m_5m_10m_accuracy_metrics(monkeypatch) -> No
         return bars_map[nova_tf]
 
     monkeypatch.setattr(nova_router, "load_native_closed_bars_for_nova", _fake_loader)
+    # The synthetic bars end "now"; pin the calibration cutoff after them so they are in-sample by construction
+    # (the test must not depend on how many days have passed since the registry cutoff).
+    _real_reg = nova_router.load_nova_registry()
+    monkeypatch.setattr(nova_router, "load_nova_registry", lambda: {**_real_reg, "calibration_cutoff_ts": 4_000_000_000})
 
     async def _exercise() -> None:
         bundle = await nova_router.get_nova_signals_bundle(symbol="XAUUSD", range_key="1G")

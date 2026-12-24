@@ -148,6 +148,20 @@ export function ChartWorkspace() {
       window.removeEventListener("keydown", onKey);
     };
   }, [chartFullscreen]);
+  const fsHudRef = useRef<HTMLDivElement | null>(null);
+  const [fsHudHeight, setFsHudHeight] = useState(0);
+  useEffect(() => {
+    if (!chartFullscreen) {
+      setFsHudHeight(0);
+      return;
+    }
+    const el = fsHudRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setFsHudHeight(Math.ceil(el.getBoundingClientRect().height)));
+    ro.observe(el);
+    setFsHudHeight(Math.ceil(el.getBoundingClientRect().height));
+    return () => ro.disconnect();
+  }, [chartFullscreen]);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const ema20Ref = useRef<ISeriesApi<"Line"> | null>(null);
@@ -547,6 +561,29 @@ export function ChartWorkspace() {
     }
   }, [analysis, overlays, isTr, dec, rangeKey, deepHistory, showPastSignals, immutableSignals, selectedSymbol, timeframe, isHa, showSupertrend, stPack, showEliminated, elimPack, engineLayer.version, novaOn, novaLayer.items, legacyMasterOn]);
 
+  // Enter / exit full screen: resize the canvas on the next frames (layout settles over 1-2 frames on mobile) so
+  // candles and the signal overlay never clip or drift.
+  useEffect(() => {
+    let raf1 = 0;
+    let raf2 = 0;
+    const sync = () => {
+      const chart = chartRef.current;
+      const el = containerRef.current;
+      if (!chart || !el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) chart.applyOptions({ width: Math.floor(r.width), height: Math.floor(r.height) });
+      window.dispatchEvent(new Event("resize"));
+    };
+    raf1 = window.requestAnimationFrame(() => {
+      sync();
+      raf2 = window.requestAnimationFrame(sync);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [chartFullscreen, fsHudHeight]);
+
   // 60fps Zero-Reconcile Imperative Candle Update & Exact UTC Boundary Bar Rollover
   useEffect(() => {
     const cs = candleSeriesRef.current;
@@ -771,6 +808,29 @@ export function ChartWorkspace() {
     };
   }, [proClickedPack]);
 
+  const novaControlsEl = (
+    <NovaAndLegacyControls
+      size="sm"
+      timeframe={timeframe}
+      rangeKey={rangeKey}
+      onSelectRange={setRangeKey}
+      novaOn={novaOn}
+      onToggleNova={() => setNovaOn(!novaOn)}
+      novaPack={novaLayer.pack}
+      legacyMasterOn={legacyMasterOn}
+      onToggleLegacyMaster={() => setLegacyMasterOn(!legacyMasterOn)}
+      showNfi={showPastSignals}
+      onToggleNfi={() => setShowPastSignals(!showPastSignals)}
+      showSupertrend={showSupertrend}
+      onToggleSupertrend={() => setShowSupertrend(!showSupertrend)}
+      stPack={stPack}
+      showEliminated={showEliminated}
+      onToggleEliminated={() => setShowEliminated(!showEliminated)}
+      elimPack={elimPack}
+      engineLayer={engineLayer}
+    />
+  );
+
   return (
     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas overflow-hidden">
       {/* Compact Header Strip (md+ only; mobile shows symbol + price directly in TopBar) */}
@@ -890,26 +950,7 @@ export function ChartWorkspace() {
             ))}
           </div>
 
-          <NovaAndLegacyControls
-            size="sm"
-            timeframe={timeframe}
-            rangeKey={rangeKey}
-            onSelectRange={setRangeKey}
-            novaOn={novaOn}
-            onToggleNova={() => setNovaOn(!novaOn)}
-            novaPack={novaLayer.pack}
-            legacyMasterOn={legacyMasterOn}
-            onToggleLegacyMaster={() => setLegacyMasterOn(!legacyMasterOn)}
-            showNfi={showPastSignals}
-            onToggleNfi={() => setShowPastSignals(!showPastSignals)}
-            showSupertrend={showSupertrend}
-            onToggleSupertrend={() => setShowSupertrend(!showSupertrend)}
-            stPack={stPack}
-            showEliminated={showEliminated}
-            onToggleEliminated={() => setShowEliminated(!showEliminated)}
-            elimPack={elimPack}
-            engineLayer={engineLayer}
-          />
+          {novaControlsEl}
 
           <button
             type="button"
@@ -1076,6 +1117,92 @@ export function ChartWorkspace() {
         }}
       />
 
+      {chartFullscreen && (
+        <div
+          ref={fsHudRef}
+          data-testid="chart-fullscreen-hud"
+          className="fixed inset-x-0 top-0 z-[220] bg-panel/95 backdrop-blur border-b border-hairline px-2 py-1.5 pt-[calc(6px+var(--qe-safe-top,0px))] flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            data-testid="chart-fullscreen-exit"
+            onClick={() => setChartFullscreen(false)}
+            title={isTr ? "Tam ekrandan çık (Esc)" : "Exit full screen (Esc)"}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg border border-hairline bg-canvas text-ink text-[11px] font-bold hover:bg-elevated shrink-0"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>{isTr ? "Küçült" : "Exit"}</span>
+          </button>
+          <select
+            data-testid="chart-fullscreen-symbol"
+            value={selectedSymbol}
+            onChange={(e) => setSelectedSymbol(e.target.value)}
+            className="px-1.5 py-1 rounded-lg border border-hairline bg-canvas text-ink text-[11px] font-mono font-bold shrink-0 max-w-[8.5rem]"
+            aria-label={isTr ? "Parite seç" : "Select symbol"}
+          >
+            {(instruments.some((i) => i.symbol === selectedSymbol) ? instruments : [{ symbol: selectedSymbol } as (typeof instruments)[number], ...instruments]).map((i) => (
+              <option key={i.symbol} value={i.symbol}>
+                {i.symbol}
+              </option>
+            ))}
+          </select>
+          <span className="font-mono text-[11px] font-bold tabular-nums text-ink shrink-0">
+            {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
+          </span>
+          {tick?.change_24h_pct !== undefined && (
+            <span className={`font-mono text-[10.5px] tabular-nums shrink-0 ${(tick.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"}`}>
+              {(tick.change_24h_pct ?? 0) >= 0 ? "+" : ""}
+              {(tick.change_24h_pct ?? 0).toFixed(2)}%
+            </span>
+          )}
+          <div
+            data-testid="chart-fullscreen-tf-strip"
+            className="flex flex-nowrap items-center gap-0.5 bg-canvas rounded-lg border border-hairline p-0.5 overflow-x-auto no-scrollbar max-w-full shrink-0"
+          >
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf.id}
+                type="button"
+                data-testid={`fs-tf-pill-${tf.id}`}
+                onClick={() => setTimeframe(tf.id)}
+                className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono whitespace-nowrap shrink-0 ${
+                  timeframe === tf.id ? "bg-elevated text-gold font-semibold" : "text-muted hover:text-ink"
+                }`}
+              >
+                {isTr ? tf.tr : tf.en}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-nowrap items-center bg-canvas rounded-lg border border-hairline p-0.5 font-mono shrink-0">
+            {(["1G", "1H", "1A", "3A"] as ChartHistoryRangeKey[]).map((rk) => (
+              <button
+                key={rk}
+                type="button"
+                data-testid={`fs-range-pill-${rk}`}
+                onClick={() => setRangeKey(rk)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  rangeKey === rk ? "bg-[#152236] text-[#38BDF8] border border-[#38BDF8]/50" : "text-muted hover:text-ink"
+                }`}
+              >
+                {rk}
+              </button>
+            ))}
+          </div>
+          {novaControlsEl}
+          <button
+            type="button"
+            data-testid="fs-candle-style-toggle"
+            aria-pressed={isHa}
+            onClick={() => setCandleStyle(isHa ? "CANDLE" : "HEIKIN_ASHI")}
+            className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold whitespace-nowrap shrink-0 ${
+              isHa ? "border-long/50 bg-long/10 text-long" : "border-hairline bg-canvas text-muted hover:text-ink"
+            }`}
+          >
+            {isHa ? "Heikin Ashi ✓" : "Heikin Ashi"}
+          </button>
+        </div>
+      )}
+
       {/* 60fps Lightweight Charts Canvas — ergonomic mobile min-height & strict overflow containment */}
       <div
         ref={proCanvasBoxRef}
@@ -1083,12 +1210,14 @@ export function ChartWorkspace() {
         onPointerUp={handleProPointerUp}
         className={
           chartFullscreen
-            ? "fixed inset-0 z-[200] bg-canvas overflow-hidden touch-none"
+            ? "fixed inset-x-0 bottom-0 z-[200] bg-canvas overflow-hidden touch-none"
             : "relative flex-1 min-h-[250px] sm:min-h-[360px] overflow-hidden touch-none"
         }
+        style={chartFullscreen ? { top: fsHudHeight } : undefined}
       >
         <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 
+        {!chartFullscreen && (
         <button
           type="button"
           data-testid="chart-fullscreen-btn"
@@ -1105,10 +1234,6 @@ export function ChartWorkspace() {
           {chartFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           <span>{chartFullscreen ? (isTr ? "Küçült" : "Exit") : isTr ? "Tam Ekran" : "Full"}</span>
         </button>
-        {chartFullscreen && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[210] px-2 py-1 rounded-md bg-panel/85 border border-hairline font-mono text-[11px] text-ink pointer-events-none">
-            {selectedSymbol} · {timeframe} · {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
-          </div>
         )}
 
         <ChartSignalOverlay
