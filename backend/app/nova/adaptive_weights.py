@@ -41,6 +41,67 @@ def _pf(rs: list[float]) -> float:
     return gw / gl if gl > 1e-12 else (9.99 if gw > 0 else 0.0)
 
 
+class AdwinDetector:
+    """
+    ADWIN-style adaptive-window change detector (Bifet & Gavaldà 2007, exact O(W^2) variant on a bounded window).
+
+    `update(x)` appends one realized R and returns True when some split of the window into an older part W0 and a
+    recent part W1 has |mean(W0) - mean(W1)| > eps_cut (Hoeffding/Bernstein bound with confidence `delta`), in which
+    case the older part is dropped. Values are clipped to [-clip, +clip] R so one outlier cannot fake a drift.
+    `last_drift_down` is True when the recent sub-window is the worse one (edge decay -> quarantine / recalibrate).
+    """
+
+    def __init__(self, delta: float = 0.05, max_window: int = 200, min_side: int = 6, clip: float = 3.0) -> None:
+        self.delta = float(delta)
+        self.max_window = int(max_window)
+        self.min_side = int(min_side)
+        self.clip = float(clip)
+        self.window: list[float] = []
+        self.drifts = 0
+        self.last_drift_down = False
+
+    def update(self, x: float) -> bool:
+        import math
+
+        self.window.append(max(-self.clip, min(self.clip, float(x))))
+        if len(self.window) > self.max_window:
+            self.window.pop(0)
+        w = self.window
+        n = len(w)
+        if n < 2 * self.min_side:
+            return False
+        csum = [0.0]
+        for v in w:
+            csum.append(csum[-1] + v)
+        total = csum[-1]
+        mean_all = total / n
+        var = sum((v - mean_all) ** 2 for v in w) / n
+        span = max(w) - min(w)
+        d_prime = self.delta / max(math.log(n), 1.0)
+        for cut in range(self.min_side, n - self.min_side + 1):
+            n0, n1 = cut, n - cut
+            m0 = csum[cut] / n0
+            m1 = (total - csum[cut]) / n1
+            m = 1.0 / (1.0 / n0 + 1.0 / n1)
+            eps = math.sqrt(2.0 * var * math.log(2.0 / d_prime) / m) + (2.0 / (3.0 * m)) * math.log(2.0 / d_prime) * span
+            if abs(m0 - m1) > eps:
+                self.last_drift_down = m1 < m0
+                self.window = w[cut:]
+                self.drifts += 1
+                return True
+        return False
+
+
+def adwin_drift_events(rs: list[tuple[int, float]], delta: float = 0.05) -> list[tuple[int, bool]]:
+    """(ts, drift_down) for every ADWIN trigger along a time-sorted (ts, realized_r) stream (strictly causal)."""
+    det = AdwinDetector(delta=delta)
+    out: list[tuple[int, bool]] = []
+    for ts, r in rs:
+        if det.update(r):
+            out.append((int(ts), bool(det.last_drift_down)))
+    return out
+
+
 def compute_oos_quarantine(
     rows: list[tuple[str, str, str, float, int]],
     *,
@@ -73,8 +134,13 @@ def compute_oos_quarantine(
         demoted_since = 0
         spans: list[list[int]] = []
         promo: list[list[float]] = []
+        adwin = AdwinDetector()
+        adwin_down_since = 0
         for ts, r in ev:
             rs.append(r)
+            if adwin.update(r):
+                # V9: ADWIN edge-decay detection -> the specialist is treated as broken until its window recovers
+                adwin_down_since = ts if adwin.last_drift_down else 0
             if len(rs) < QUARANTINE_MIN_N:
                 continue
             trail = rs[-QUARANTINE_TRAIL:]
@@ -84,7 +150,13 @@ def compute_oos_quarantine(
             avg_l = sum(losses) / len(losses) if losses else 0.0
             be_wr = avg_l / (avg_w + avg_l) if (avg_w + avg_l) > 1e-12 else 0.5
             wr = len(wins) / len(trail)
-            bad = _pf(rs) < QUARANTINE_PF or (len(trail) >= QUARANTINE_TRAIL and wr < be_wr)
+            if adwin_down_since and len(adwin.window) >= QUARANTINE_MIN_N and _pf(adwin.window) >= QUARANTINE_RELEASE_PF:
+                adwin_down_since = 0
+            bad = (
+                _pf(rs) < QUARANTINE_PF
+                or (len(trail) >= QUARANTINE_TRAIL and wr < be_wr)
+                or bool(adwin_down_since)
+            )
             if not demoted_since and bad:
                 demoted_since = ts
             elif demoted_since and _pf(trail) >= QUARANTINE_RELEASE_PF and not bad:

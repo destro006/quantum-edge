@@ -29,7 +29,7 @@ export interface NovaAndLegacyControlsProps {
   timeframe: string;
   rangeKey: ChartHistoryRangeKey;
   onSelectRange?: (r: ChartHistoryRangeKey) => void;
-  /** CONTROL 1: Dedicated NOVA V8 independent multi-timeframe (1dk-4sa) signal control */
+  /** CONTROL 1: Dedicated NOVA V9 independent multi-timeframe (1dk-4sa) signal control */
   novaOn: boolean;
   onToggleNova: () => void;
   novaPack: NovaSignalsResponse | null;
@@ -211,7 +211,7 @@ export function NovaAndLegacyControls({
   return (
     <>
       {/* =====================================================================
-          CONTROL 1: DEDICATED NOVA V8 (1dk - 4sa BAĞIMSIZ MOTOR) SIGNAL SYSTEM
+          CONTROL 1: DEDICATED NOVA V9 (1dk - 4sa BAĞIMSIZ MOTOR) SIGNAL SYSTEM
          ===================================================================== */}
       <div ref={novaBtnRef} className="inline-flex items-center shrink-0">
         <button
@@ -221,7 +221,7 @@ export function NovaAndLegacyControls({
           onClick={onToggleNova}
           title={
             matchedPack?.status_tr ??
-            "✦ NOVA V8: 1dk, 5dk, 10dk, 15dk, 30dk, 1sa ve 4sa bağımsız dinamik motorlar; MAE/MFE öz-öğrenen yapay zeka beyni ve parite × periyot özel V8 yapısal konseyleri ve kayan OOS karantina devre kesicisi."
+            "✦ NOVA V9: 1dk–4sa için 4 ayrı ufuk motoru (çapalı likidite skalp, seans yer değiştirme, yapısal kırılım salınımı, makro rejim pozisyonu); her parite × periyot kendi konseyiyle çalışır, üst periyot makro itki kapısı ters trend işlemlerini engeller, kayan OOS karantinası ve ADWIN kayma dedektörü bozulan uzmanı devreden çıkarır."
           }
           className={`${h} px-2.5 rounded-l-lg border font-extrabold whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
             novaOn
@@ -258,7 +258,7 @@ export function NovaAndLegacyControls({
             setLegacyOpen(false);
             setNovaOpen((v) => !v);
           }}
-          title="NOVA V8 yapay zeka kayıp analizini, bağımsız uzman konseyini ve canlı röntgeni göster"
+          title="NOVA V9 yapay zeka kayıp analizini, bağımsız uzman konseyini ve canlı röntgeni göster"
           className={`${h} px-1.5 rounded-r-lg border-y border-r font-bold transition-colors ${
             novaOn
               ? "border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/25"
@@ -339,7 +339,7 @@ export function NovaAndLegacyControls({
         </button>
       </div>
 
-      {/* NOVA V8 Popover Card */}
+      {/* NOVA V9 Popover Card */}
       {novaOpen && novaPos && (
         <div
           ref={novaPanelRef}

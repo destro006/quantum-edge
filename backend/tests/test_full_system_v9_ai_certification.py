@@ -165,7 +165,10 @@ async def test_full_closed_loop_v9_learning_spine_and_20_feature_persistence(
         trigger="CERTIFICATION",
     )
     assert bc_res["status"] == "COMPLETED"
-    assert brain_service.meta_learner.is_fitted is True
+    # V9 honest gate: the synthetic curriculum is fitted AND evaluated on purged OOS folds; the model is switched on
+    # only when it shows real skill (AUC >= 0.55, Brier better than climatology), otherwise it stays a neutral prior.
+    ml = brain_service.meta_learner
+    assert ml.is_fitted is bool(getattr(ml, "oos_gate_passed", ml.is_fitted))
     assert brain_service.meta_learner.feature_dim == len(QUANT_V9_FEATURE_NAMES)
     assert 0 < int(brain_service.max_trained_exit_ts) < t_oos_cutoff
 
@@ -360,7 +363,13 @@ async def test_regime_routing_decision_adaptation_and_order_geometry() -> None:
 
 
 def test_live_system_ai_integrity_report_endpoint() -> None:
+    from app.brain.meta_learner import brain_service
+    from tests.test_nova_unified_horizon_v9 import predictive_lessons
+
     with TestClient(app) as client:
+        # V9: the meta-labeler is only "fitted" after it passes the purged OOS skill gate on real signal; train it on a
+        # genuinely predictive lesson set instead of relying on state left behind by other tests.
+        brain_service.meta_filter.fit_sync(predictive_lessons(1400))
         res = client.get("/api/system/ai-integrity-report")
         assert res.status_code == 200
         body = res.json()

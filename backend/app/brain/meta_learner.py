@@ -367,6 +367,12 @@ class MetaLabelingFilter:
         self.feature_dim: int = 30
         self.active_indices: list[int] = list(range(30))
         self.dropped_features: list[str] = []
+        self.inactive_features: list[str] = []
+        self.nan_aware_features: list[str] = []
+        self.brier_skill: Any = None
+        self.brier_reference: Any = None
+        self.venn_abers_mean_p_low: Any = None
+        self.venn_abers_mean_width: Any = None
         # Purged + 10-bar Embargoed OOS Expectancy Gate (`E[R]_meta > E[R]_raw` & `E[R]_meta > 0`)
         self.oos_auc: float | None = None
         self.brier_score: float | None = None
@@ -467,6 +473,12 @@ class MetaLabelingFilter:
         act = res.get("active_indices")
         self.active_indices = [int(i) for i in act] if isinstance(act, list) and act else list(range(self.feature_dim))
         self.dropped_features = [str(f) for f in (res.get("dropped_features") or [])]
+        self.inactive_features = [str(f) for f in (res.get("inactive_features") or [])]
+        self.nan_aware_features = [str(f) for f in (res.get("nan_aware_features") or [])]
+        self.brier_skill = res.get("brier_skill")
+        self.brier_reference = res.get("brier_reference")
+        self.venn_abers_mean_p_low = res.get("venn_abers_mean_p_low")
+        self.venn_abers_mean_width = res.get("venn_abers_mean_width")
         auc = res.get("oos_auc")
         brier = res.get("brier_score")
         self.oos_auc = float(auc) if isinstance(auc, (int, float)) and math.isfinite(float(auc)) else None
@@ -560,7 +572,12 @@ class MetaLabelingFilter:
 
             mat = ensure_finite_matrix(miss_vecs, expected_cols=self.feature_dim)
             mat_active = mat[:, self.active_indices] if self.active_indices else mat
-            Xin = ensure_finite_matrix(self._scaler.transform(mat_active)) if self._scaler is not None else mat_active
+            if self._scaler is not None:
+                Xin = ensure_finite_matrix(self._scaler.transform(mat_active))
+            else:  # HistGradientBoosting trained with NaN for missing OI / funding history (native NaN branches)
+                from app.brain.triple_barrier import nan_mask_derivatives
+
+                Xin = nan_mask_derivatives(mat_active, self.active_indices)
             p_raw = np.asarray(self._model.predict_proba(Xin)[:, 1], dtype=np.float64)
             calibrated = apply_platt_calibration(self._calibrator, p_raw)
             if len(self._pred_cache) > 2048:
@@ -1089,6 +1106,10 @@ class QuantumMetaLearner:
         else:
             self.total_lessons = max(self.total_lessons, db_lessons_total)
         self.source_counts = await self.storage.count_lessons_by_source()
+        try:
+            await self.rebuild_forward_scorecard()
+        except Exception:
+            logger.exception("Forward scorecard rebuild failed; keeping the restored snapshot")
 
         if "+0.8R" in self.last_post_mortem_tr or (
             self.lessons_cache and self.last_post_mortem_tr == "Otonom post-mortem sentez motoru hazır."
@@ -2899,12 +2920,73 @@ class QuantumMetaLearner:
                 pass
         self.last_post_mortem_tr = summary_local
 
+    FORWARD_SCORECARD_ANCHOR_KEY = "forward_scorecard_anchor_v9"
+
+    async def rebuild_forward_scorecard(self) -> dict[str, Any]:
+        """
+        The 14-day forward scorecard is a view over DURABLE rows, rebuilt on every boot, so a deploy can never reset it:
+          - its start date is stored once in `brain_migrations` (on the /data volume) and never moved;
+          - untouched PAPER_LIVE_FORWARD / REAL_LIVE lessons (incl. closed /test paper trades) since that date;
+          - resolved live-forward NOVA signals since that date (current + archived engine versions).
+        """
+        anchor = await self.storage.get_migration_details(self.FORWARD_SCORECARD_ANCHOR_KEY)
+        started_at = str((anchor or {}).get("started_at") or "")
+        lessons = await self.storage.load_live_forward_lessons(since_iso="", limit=2000)
+        if not started_at:
+            candidates = [str(r.get("created_at") or "") for r in lessons if r.get("created_at")]
+            candidates += [r.get("created_at") for r in (self.scorecard.records or []) if r.get("created_at")]
+            started_at = min([c for c in candidates if c] or [self.scorecard.started_at or _now_iso()])
+            await self.storage.mark_migration(self.FORWARD_SCORECARD_ANCHOR_KEY, {"started_at": started_at})
+        self.scorecard.started_at = started_at
+        kept_prev = list(self.scorecard.records or [])
+        self.scorecard.records = []
+        n_lessons = 0
+        for r in lessons:
+            if str(r.get("created_at") or "") >= started_at and self.scorecard.record_trade(r):
+                n_lessons += 1
+        for r in reversed(kept_prev):  # snapshot records not in the lessons table (deduplicated by id)
+            if str(r.get("created_at") or "") >= started_at:
+                self.scorecard.record_trade(r)
+        n_nova = await self.sync_nova_forward_into_scorecard()
+        self.scorecard.records.sort(key=lambda z: str(z.get("created_at") or ""), reverse=True)
+        return {"started_at": started_at, "lessons": n_lessons, "nova": n_nova, "total": len(self.scorecard.records)}
+
+    async def sync_nova_forward_into_scorecard(self) -> int:
+        try:
+            from datetime import datetime as _dt
+
+            from app.nova.ledger import resolved_live_forward_rows_sync
+
+            since_ts = int(_dt.fromisoformat(str(self.scorecard.started_at).replace("Z", "+00:00")).timestamp())
+            rows = await asyncio.to_thread(resolved_live_forward_rows_sync, since_ts)
+        except Exception:
+            logger.exception("NOVA forward rows could not be read for the scorecard")
+            return 0
+        added = sum(1 for r in rows if self.scorecard.record_nova_forward_signal(r))
+        if added:
+            self.scorecard.records.sort(key=lambda z: str(z.get("created_at") or ""), reverse=True)
+        return added
+
+    def forward_scorecard_payload(self) -> dict[str, Any]:
+        recs = self.scorecard.records or []
+        nova_n = sum(1 for r in recs if str(r.get("source") or "").startswith("NOVA_"))
+        test_n = sum(1 for r in recs if str(r.get("source") or "").upper().startswith("TEST_"))
+        return {
+            **self.scorecard.summary(),
+            "persistent": True,
+            "source_breakdown": {"nova_forward": nova_n, "test_paper": test_n, "other_live_forward": len(recs) - nova_n - test_n},
+        }
+
     async def run_evolution_cycle(
         self,
         symbols: list[str] | None = None,
         max_pairs: int = 4,
     ) -> dict[str, Any]:
         """Run 1 ProcessPoolExecutor Zero-GIL Bayesian TPE + Rolling Walk-Forward + Live Shadow A/B pass."""
+        try:
+            await self.sync_nova_forward_into_scorecard()
+        except Exception:
+            logger.exception("NOVA forward scorecard sync failed")
         async with event_loop_monitor.cpu_semaphore:
             async with self._lock:
                 crypto_open = [s for s in self.pruner.crypto_focus_set if s in INSTRUMENTS]
@@ -3258,6 +3340,25 @@ class QuantumMetaLearner:
                     "state": self.build_brain_state(),
                 }
 
+    def _vault_summary_payload(self) -> dict[str, Any]:
+        """Real vault size for the dashboard: the live SQLite vault summary, or (while it is being refreshed / after a
+        cold boot) the bar count and span the last walk-forward run actually read. Never a fabricated number."""
+        live = candle_vault.summary()
+        if int(live.get("total_bars") or 0) > 0:
+            return {**live, "source": "CANDLE_VAULT"}
+        wf = self.walk_forward_summary or {}
+        if int(wf.get("total_bars") or 0) > 0:
+            return {
+                "total_bars": int(wf.get("total_bars") or 0),
+                "coverage_days": float(wf.get("coverage_days") or wf.get("vault_span_days") or 0.0),
+                "vault_span_days": float(wf.get("vault_span_days") or wf.get("coverage_days") or 0.0),
+                "evaluated_15m_days": float(wf.get("evaluated_15m_days") or 0.0),
+                "symbols_cached": int(wf.get("pairs_evaluated") or 0),
+                "last_sync_at": wf.get("run_at"),
+                "source": "LAST_WALK_FORWARD_RUN",
+            }
+        return {**live, "source": "EMPTY"}
+
     def build_brain_state(self) -> dict[str, Any]:
         # Re-allocate focus slots if any focus-eligible pair's live feed turned DELAYED / fallback (throttled)
         self.pruner.refresh_feed_locks()
@@ -3347,8 +3448,14 @@ class QuantumMetaLearner:
                 "trained_samples": eff_ml_samples,
                 "last_trained_at": self.meta_filter.last_trained_at,
                 "dropped_features": list(self.meta_filter.dropped_features),
+                "inactive_features": list(getattr(self.meta_filter, "inactive_features", []) or []),
+                "nan_aware_features": list(getattr(self.meta_filter, "nan_aware_features", []) or []),
                 "oos_auc": self.meta_filter.oos_auc,
                 "brier_score": self.meta_filter.brier_score,
+                "brier_reference": getattr(self.meta_filter, "brier_reference", None),
+                "brier_skill": getattr(self.meta_filter, "brier_skill", None),
+                "venn_abers_mean_p_low": getattr(self.meta_filter, "venn_abers_mean_p_low", None),
+                "venn_abers_mean_width": getattr(self.meta_filter, "venn_abers_mean_width", None),
                 "oos_raw_expectancy_r": self.meta_filter.oos_raw_expectancy_r,
                 "oos_meta_expectancy_r": self.meta_filter.oos_meta_expectancy_r,
                 "oos_raw_pf": self.meta_filter.oos_raw_pf,
@@ -3381,9 +3488,10 @@ class QuantumMetaLearner:
             "max_focus_pairs": self.pruner.max_focus_pairs,
             "quarantined_pairs": sorted(self.pruner.quarantined_set),
             "provisional_guards_count": len(self.provisional_rollback_guards),
-            "forward_test_scorecard": self.scorecard.summary(),
+            "forward_test_scorecard": self.forward_scorecard_payload(),
             "cost_model": real_cost_model.summary(),
             "candle_vault": candle_vault.summary(),
+            "vault_summary": self._vault_summary_payload(),
         }
 
 

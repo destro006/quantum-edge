@@ -31,7 +31,7 @@ from tests.test_nova_hardening_and_learning import _build_deterministic_wave_bar
 
 
 def test_engine_version_is_v7() -> None:
-    assert NOVA_ENGINE_VERSION == "NOVA_STRUCTURAL_ALPHA_V8"
+    assert NOVA_ENGINE_VERSION == "NOVA_UNIFIED_HORIZON_BRAIN_V9"
 
 
 def _noisy_bars(n: int = 900, seed: int = 7) -> list[dict[str, Any]]:
@@ -155,7 +155,7 @@ def test_slot_dna_features_reach_the_engine(monkeypatch: Any) -> None:
 
 def test_deployed_dna_slots_carry_walk_forward_evidence() -> None:
     reg = json.loads(EN.REGISTRY_PATH.read_text(encoding="utf-8"))
-    assert reg["engine_version"] in ("NOVA_STRUCTURAL_ALPHA_V8", "NOVA_PAIR_TF_DNA_V7", "NOVA_CORTEX_V5")
+    assert reg["engine_version"] in ("NOVA_UNIFIED_HORIZON_BRAIN_V9", "NOVA_STRUCTURAL_ALPHA_V8", "NOVA_PAIR_TF_DNA_V7", "NOVA_CORTEX_V5")
     for key, slot in reg["pair_slots"].items():
         ev = slot.get("evidence") or {}
         if ev.get("source") != "NOVA_PAIR_TF_DNA_V7_WF_45_25_30_TRAIN_VAL_SELECT_HOLDOUT_ONCE":
@@ -193,29 +193,27 @@ def test_dna_slot_cutoff_drives_the_oos_split(monkeypatch: Any) -> None:
     assert pack["accuracy_pct"] is None
 
 
-def test_xauusd_changes_only_through_the_v8_holdout_gate() -> None:
+def test_xauusd_changes_only_through_the_walk_forward_protocol() -> None:
     """
-    V7 froze gold (user policy then). V8 was asked to repair gold intraday cells while keeping XAUUSD 1h intact:
-    gold cells may change only through the V8 walk-forward gate (holdout net R >= incumbent), 1h is never touched,
-    and no gold slot carries the V7 DNA features.
+    V7 froze gold; V8 repaired gold intraday cells through its holdout gate. V9 re-selects every cell (gold included,
+    XAUUSD 1h no longer exempt) with the 4-fold anchored purged walk-forward on the first 85 % only. A gold slot may
+    therefore differ from V8 only when it carries V9 protocol evidence; no gold slot carries the V7 crypto DNA switches.
     """
     import json
     from pathlib import Path
 
     reg = json.loads((Path(__file__).resolve().parents[1] / "app" / "nova" / "nova_registry.json").read_text())
     assert not any(k.startswith("XAUUSD") for k in reg["summary"]["dna_v7"]["deployed"])
-    v8 = reg["summary"].get("structural_v8") or {}
+    v9 = (reg["summary"].get("unified_horizon_v9") or {}).get("recipes") or {}
     for k, slot in reg["pair_slots"].items():
         if not k.startswith("XAUUSD|"):
             continue
         f = slot.get("dna_features") or {}
         assert not f.get("dna_regime_router") and not f.get("dna_stale_derisk"), k
-        if k == "XAUUSD|1h":
-            assert not f and "V8" not in str(slot.get("council_title_tr") or ""), k
-        if "V8" in str(slot.get("council_title_tr") or ""):
-            ev = slot["evidence"]
-            assert k in v8.get("deployed", []) and ev["tier"] == "VALIDATED", k
-            assert ev["holdout"]["net_r"] >= ev["incumbent_holdout"]["net_r"] and ev["holdout"]["profit_factor"] >= 1.05, k
+        ev = slot.get("evidence") or {}
+        if str(ev.get("source", "")).startswith("NOVA_UNIFIED_HORIZON_BRAIN_V9"):
+            assert ev["recipe"] == v9.get(k), k
+            assert ev["cut_ts"] == slot["calibration_cutoff_ts"] < ev["last_ts"], k
             fams = {b["family"] for b in slot["long_book"] + slot["short_book"]}
-            if k.split("|")[1] in ("1m", "10m", "15m"):
-                assert not fams & {"VORTEX", "HULL", "PSAR"}, k
+            if ev["recipe"] in ("PAIR_V8", "HORIZON", "HORIZON_STD_EXIT") and k.split("|")[1] in ("1m", "10m", "15m"):
+                assert not fams & {"VORTEX", "HULL", "PSAR"}, k  # newly built gold councils never use the noisy trio

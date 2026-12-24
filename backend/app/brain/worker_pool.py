@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+import multiprocessing
 import logging
 import os
 import pickle
@@ -25,10 +27,27 @@ def _noop_ping() -> int:
     return 1
 
 
+def _process_worker_init() -> None:
+    """Runs once in the spawned training process: one OpenMP/BLAS thread (HistGradientBoosting on a shared 4-vCPU
+    container was ~4x slower from thread oversubscription) and a lower CPU priority than the web process."""
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[var] = "1"
+    try:
+        os.nice(5)
+    except Exception:
+        pass
+    try:
+        from threadpoolctl import threadpool_limits  # type: ignore
+
+        threadpool_limits(1)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- Purged time-series OOS gate & calibration
 OOS_TEST_FRACTION = 0.25  # newest 25% = untouched OOS window (matches triple_barrier.fit_purged_embargo_meta_labeler)
 OOS_PURGE_TRADES = 5  # purge buffer between train and test (and inside calibration CV folds)
-OOS_AUC_GATE = 0.53  # model may only influence live probability when true OOS AUC >= this
+OOS_AUC_GATE = 0.55  # model may only influence live probability when true OOS AUC >= this
 NEUTRAL_PRIOR_PROB = 0.55  # neutral fallback probability (55.0%) when the OOS gate fails / is inconclusive
 MIN_OOS_TRAIN = 12
 MIN_OOS_TEST = 6
@@ -306,17 +325,27 @@ def worker_audit_pair_style(
 
 class QuantWorkerPool:
     """
-    Bounded ThreadPoolExecutor isolating CPU-heavy NumPy / Pandas / Scikit-Learn Cython math
-    from the main FastAPI asyncio loop while sharing memory in-process so cloud containers
-    (Railway / Docker) NEVER duplicate 250MB+ Python interpreter heaps or suffer OOM SIGKILLs.
+    CPU isolation for the brain.
+
+    - Heavy, picklable training jobs (`PROCESS_JOBS`, e.g. the 30-feature meta-labeler fit) run in ONE spawned
+      subprocess: no GIL contention with the FastAPI event loop (the in-thread fit pushed loop p95 to ~530 ms,
+      max 1.4 s) and only one extra interpreter, so the container is not at risk of OOM.
+    - Everything else keeps the bounded thread pool (shared memory, cheap).
+    A broken / unavailable process pool falls back to the thread pool once, then is retried later.
     """
+
+    PROCESS_JOBS: frozenset[str] = frozenset({"worker_fit_meta_filter", "worker_run_rolling_walk_forward"})
 
     def __init__(self) -> None:
         self._pool: ThreadPoolExecutor | None = None
+        self._proc_pool: ProcessPoolExecutor | None = None
         self._max_workers: int = self._compute_worker_count()
         self._prewarmed: bool = False
         self._tasks_completed: int = 0
+        self._process_tasks_completed: int = 0
+        self._process_failures: int = 0
         self._last_task_ms: float = 0.0
+        self._last_task_mode: str = ""
 
     @staticmethod
     def _compute_worker_count() -> int:
@@ -328,12 +357,28 @@ class QuantWorkerPool:
                 pass
         return 2
 
+    @staticmethod
+    def process_pool_enabled() -> bool:
+        raw = os.environ.get("QUANT_PROCESS_POOL", "").strip().lower()
+        if raw in ("0", "false", "off", "no"):
+            return False
+        if raw in ("1", "true", "on", "yes"):
+            return True
+        return "PYTEST_CURRENT_TEST" not in os.environ  # tests opt in explicitly (spawn costs seconds)
+
     def _start_and_prewarm_sync(self) -> None:
         if self._pool is None:
             self._pool = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="qe-quant")
         fut = self._pool.submit(_noop_ping)
         fut.result(timeout=10.0)
         self._prewarmed = True
+
+    def _ensure_process_pool(self) -> ProcessPoolExecutor:
+        if self._proc_pool is None:
+            self._proc_pool = ProcessPoolExecutor(
+                max_workers=1, mp_context=multiprocessing.get_context("spawn"), initializer=_process_worker_init
+            )
+        return self._proc_pool
 
     async def start(self) -> None:
         try:
@@ -346,6 +391,13 @@ class QuantWorkerPool:
         pool = self._pool
         self._pool = None
         self._prewarmed = False
+        proc = self._proc_pool
+        self._proc_pool = None
+        if proc is not None:
+            try:
+                await asyncio.to_thread(proc.shutdown, True, cancel_futures=True)
+            except Exception:
+                logger.exception("QuantWorkerPool process pool shutdown encountered an error")
         if pool is not None:
             try:
                 await asyncio.to_thread(pool.shutdown, True, True)
@@ -354,11 +406,38 @@ class QuantWorkerPool:
             except Exception:
                 logger.exception("QuantWorkerPool shutdown encountered an error")
 
+    async def run_in_process(self, fn: Callable[..., Any], *args: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(self._ensure_process_pool(), fn, *args)
+            self._process_tasks_completed += 1
+            self._last_task_mode = "PROCESS"
+            return res
+        except (BrokenProcessPool, OSError, RuntimeError):
+            self._process_failures += 1
+            logger.warning("QuantWorkerPool process pool unavailable; recycling it and running this job in a thread")
+            proc = self._proc_pool
+            self._proc_pool = None
+            if proc is not None:
+                try:
+                    proc.shutdown(wait=False, cancel_futures=True)
+                except Exception:
+                    pass
+            raise
+
     async def run_cpu(self, fn: Callable[..., Any], *args: Any) -> Any:
+        t0 = time.perf_counter()
+        if getattr(fn, "__name__", "") in self.PROCESS_JOBS and self.process_pool_enabled():
+            try:
+                res = await self.run_in_process(fn, *args)
+                self._tasks_completed += 1
+                self._last_task_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                return res
+            except (BrokenProcessPool, OSError, RuntimeError):
+                pass  # fall through to the thread pool for this one job
         if self._pool is None:
             await self.start()
         loop = asyncio.get_running_loop()
-        t0 = time.perf_counter()
         try:
             res = await loop.run_in_executor(self._pool, fn, *args)
         except RuntimeError:
@@ -367,17 +446,23 @@ class QuantWorkerPool:
             await self.start()
             res = await loop.run_in_executor(self._pool, fn, *args)
         self._tasks_completed += 1
+        self._last_task_mode = "THREAD"
         self._last_task_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return res
 
     def status(self) -> dict[str, Any]:
         return {
-            "mode": "BOUNDED_THREAD_POOL",
+            "mode": "HYBRID_PROCESS_TRAINING_THREAD_IO" if self.process_pool_enabled() else "BOUNDED_THREAD_POOL",
             "max_workers": self._max_workers,
             "active": self._pool is not None,
             "prewarmed": self._prewarmed,
+            "process_pool_active": self._proc_pool is not None,
+            "process_jobs": sorted(self.PROCESS_JOBS),
+            "process_tasks_completed": self._process_tasks_completed,
+            "process_failures": self._process_failures,
             "tasks_completed": self._tasks_completed,
             "last_task_ms": self._last_task_ms,
+            "last_task_mode": self._last_task_mode,
         }
 
 

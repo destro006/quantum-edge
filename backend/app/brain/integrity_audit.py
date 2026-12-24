@@ -92,18 +92,27 @@ async def run_live_ai_integrity_audit() -> dict[str, Any]:
         )
 
     if p_v10 >= 0.0:
-        ml_ok = bool(ml_fitted and shape_safe)
-        checks.append(
-            {
-                "name_tr": "Quant v10 Orderflow Meta-Labeler & Şekil Uyumu",
-                "passed": ml_ok,
-                "detail_tr": (
-                    f"Model aktif ({mf.model_kind}, {feat_dim} özellik, mod={mf.meta_filter_mode}) · Canlı v10 olasılık %{p_v10:.1f}"
-                    if ml_ok
-                    else f"Model durumu: fitted={ml_fitted}, dim={feat_dim}, p={p_v10:.1f}"
-                ),
-            }
-        )
+        # Healthy = the pipeline works AND its state is honest: either the model passed the purged OOS skill gate
+        # (fitted, isotonic-calibrated), or it was evaluated out-of-sample and correctly refused (no skill -> neutral
+        # prior). A refused model is reported as refused, never as fitted.
+        oos_auc_v = getattr(mf, "oos_auc", None)
+        evaluated = bool(oos_auc_v is not None and int(getattr(mf, "trained_samples", 0) or 0) >= 24)
+        ml_ok = bool(shape_safe and (ml_fitted or evaluated))
+        bss = getattr(mf, "brier_skill", None)
+        bss_txt = f", Brier becerisi {float(bss):+.3f}" if isinstance(bss, (int, float)) else ""
+        if ml_ok and ml_fitted:
+            detail = (
+                f"Model aktif ({mf.model_kind}, {feat_dim} özellik, izotonik + Venn-ABERS kalibrasyon, OOS AUC "
+                f"{float(oos_auc_v or 0.0):.3f}{bss_txt}) · Canlı v10 olasılık %{p_v10:.1f}"
+            )
+        elif ml_ok:
+            detail = (
+                f"Model OOS beceri kapısını geçemedi (OOS AUC {float(oos_auc_v):.3f}{bss_txt}) → canlıda nötr öncelik "
+                f"kullanılıyor (dürüst ret, fitted=False) · çıkarım sağlıklı, {feat_dim} özellik, p=%{p_v10:.1f}"
+            )
+        else:
+            detail = f"Model durumu: fitted={ml_fitted}, değerlendirilmedi, dim={feat_dim}, p={p_v10:.1f}"
+        checks.append({"name_tr": "Quant v10 Orderflow Meta-Labeler & Şekil Uyumu", "passed": ml_ok, "detail_tr": detail})
 
     # 2. Calibrated Empirical EV_R, Anti-Starvation (`49 -> >= 18 kept`) & Order Geometry
     neg_ev = evaluate_ev_and_quarter_kelly(meta_prob_pct=32.0, expected_net_win_r=1.75, cost_r=0.10, base_stake_usd=25.0, max_stake_usd=37.5)

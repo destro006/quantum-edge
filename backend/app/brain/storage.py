@@ -47,6 +47,41 @@ TRADE_SOURCE_WEIGHTS: dict[str, float] = {
 }
 
 
+def _lesson_features_json(lsn: dict[str, Any]) -> str | None:
+    """The canonical 30-feature values carried by a lesson (None/NaN kept as null for NaN-aware derivatives)."""
+    try:
+        from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+        out: dict[str, Any] = {}
+        nested = lsn.get("features") if isinstance(lsn.get("features"), dict) else {}
+        for name in QUANT_V9_FEATURE_NAMES:
+            v = lsn.get(name, nested.get(name))
+            if v is None:
+                if name in lsn or name in nested:
+                    out[name] = None
+                continue
+            fv = float(v)
+            out[name] = round(fv, 6) if math.isfinite(fv) else None
+        if lsn.get("entry_idx") is not None and lsn.get("exit_idx") is not None:
+            out["entry_idx"], out["exit_idx"] = int(lsn["entry_idx"]), int(lsn["exit_idx"])
+        return json.dumps(out, separators=(",", ":")) if out else None
+    except Exception:
+        return None
+
+
+def _merge_lesson_features(d: dict[str, Any]) -> dict[str, Any]:
+    raw = d.pop("features_json", None)
+    if raw:
+        try:
+            feats = json.loads(raw)
+            if isinstance(feats, dict):
+                for k, v in feats.items():
+                    d.setdefault(k, v)
+        except Exception:
+            pass
+    return d
+
+
 def normalize_trade_source(raw_trade_source: str | None = None, raw_source: str | None = None) -> str:
     """Map legacy or broker-specific source strings into strict 4-way TradeSource enum."""
     src = (raw_source or "").strip().upper()
@@ -1099,6 +1134,9 @@ class BrainStorage:
                 "ALTER TABLE trade_lessons ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'HISTORICAL_REPLAY';"
             )
             await conn.execute(
+                "ALTER TABLE trade_lessons ADD COLUMN IF NOT EXISTS features_json TEXT;"
+            )
+            await conn.execute(
                 "ALTER TABLE shadow_experiments ADD COLUMN IF NOT EXISTS trade_source TEXT NOT NULL DEFAULT 'SHADOW_LIVE';"
             )
             await conn.execute(
@@ -1145,6 +1183,10 @@ class BrainStorage:
             )
         cur = await conn.execute("PRAGMA table_info(trade_lessons);")
         cols = {str(r[1]) for r in await cur.fetchall()}
+        if cols and "features_json" not in cols:
+            # V9: keep the full 30-feature vector (SFP sweep, CVD, dealing range, OI / funding) with the lesson, so a
+            # restart does not collapse it to the 13 legacy columns (which made those features constant -> dropped).
+            await conn.execute("ALTER TABLE trade_lessons ADD COLUMN features_json TEXT;")
         if "atr_ratio" not in cols:
             await conn.execute(
                 "ALTER TABLE trade_lessons ADD COLUMN atr_ratio REAL NOT NULL DEFAULT 1.0;"
@@ -1863,6 +1905,7 @@ class BrainStorage:
                     src_str,
                     t_source,
                     str(lsn.get("created_at") or _now_iso()),
+                    _lesson_features_json(lsn),
                 )
             )
 
@@ -1873,8 +1916,8 @@ class BrainStorage:
                     INSERT INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
                         mfe_r, mae_r, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
-                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
-                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at, features_json
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     tuples,
@@ -1887,8 +1930,8 @@ class BrainStorage:
                     INSERT OR IGNORE INTO trade_lessons (
                         id, symbol, style, regime, direction, leverage, pnl_r, pnl_pct, roe_pct,
                         mfe_r, mae_r, atr_ratio, adx, chop, ewo, rsi4, vwap_dist, relative_vol, spread_ratio,
-                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        news_sentiment, utc_hour, htf_alignment, outcome, source, trade_source, created_at, features_json
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     tuples,
                 )
@@ -1921,7 +1964,7 @@ class BrainStorage:
                 )
                 out = []
                 for r in rows:
-                    d = dict(r)
+                    d = _merge_lesson_features(dict(r))
                     d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
                     out.append(d)
                 return out
@@ -1934,7 +1977,7 @@ class BrainStorage:
             rows = await cur.fetchall()
             out = []
             for r in rows:
-                d = dict(r)
+                d = _merge_lesson_features(dict(r))
                 d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
                 out.append(d)
             return out
@@ -2558,6 +2601,57 @@ class BrainStorage:
             await conn.commit()
         finally:
             await conn.close()
+
+    async def get_migration_details(self, key: str) -> dict[str, Any] | None:
+        try:
+            if self._pool is not None:
+                async with self._pool.acquire() as conn:
+                    row = await conn.fetchrow("SELECT details_json FROM brain_migrations WHERE key = $1", key)
+                    raw = row["details_json"] if row is not None else None
+            else:
+                conn = await self._sqlite_conn()
+                try:
+                    cur = await conn.execute("SELECT details_json FROM brain_migrations WHERE key = ?", (key,))
+                    row = await cur.fetchone()
+                    raw = row[0] if row is not None else None
+                finally:
+                    await conn.close()
+        except Exception:
+            return None
+        if not raw:
+            return None
+        try:
+            import json as _json
+
+            d = _json.loads(raw)
+            return d if isinstance(d, dict) else None
+        except Exception:
+            return None
+
+    async def load_live_forward_lessons(self, since_iso: str = "", limit: int = 2000) -> list[dict[str, Any]]:
+        """Untouched PAPER_LIVE_FORWARD / REAL_LIVE lessons (durable source of the forward scorecard), oldest first."""
+        sql_pg = (
+            "SELECT * FROM trade_lessons WHERE trade_source IN ('PAPER_LIVE_FORWARD', 'REAL_LIVE') AND created_at >= $1 "
+            "ORDER BY created_at DESC LIMIT $2"
+        )
+        sql_lite = sql_pg.replace("$1", "?").replace("$2", "?")
+        try:
+            if self._pool is not None:
+                async with self._pool.acquire() as conn:
+                    rows = [dict(r) for r in await conn.fetch(sql_pg, since_iso or "", int(limit))]
+            else:
+                conn = await self._sqlite_conn()
+                try:
+                    cur = await conn.execute(sql_lite, (since_iso or "", int(limit)))
+                    rows = [dict(r) for r in await cur.fetchall()]
+                finally:
+                    await conn.close()
+        except Exception:
+            return []
+        for d in rows:
+            _merge_lesson_features(d)
+            d["trade_source"] = normalize_trade_source(d.get("trade_source"), d.get("source"))
+        return list(reversed(rows))
 
     async def ensure_sim_balance_100_migration(self) -> dict[str, Any]:
         """Idempotent one-time $100.00 simulation capital migration (`sim_balance_100_migrated_v1`).

@@ -321,8 +321,22 @@ XAU_GOLDEN = {
 }
 
 
+@pytest.fixture
+def _pre_v9_gold_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The golden hashes pin the ENGINE code on the pre-V9 gold councils (V9 re-selected some gold cells through its
+    walk-forward protocol; this test guards that engine changes never alter gold output for an unchanged council)."""
+    from pathlib import Path
+
+    from app.nova import engine as EN
+
+    fx = json.loads((Path(__file__).parent / "fixtures" / "xau_pre_v9_slots.json").read_text(encoding="utf-8"))
+    base = EN.load_nova_registry()
+    reg = {**base, "pair_slots": {**base.get("pair_slots", {}), **fx["pair_slots"]}, "slots": {**base.get("slots", {}), **fx["slots"]}}
+    monkeypatch.setattr(EN, "load_nova_registry", lambda: reg)
+
+
 @pytest.mark.parametrize("tf,step,seed", [("5m", 300, 11), ("15m", 900, 12), ("30m", 1800, 13), ("1h", 3600, 14)])
-def test_xauusd_zero_regression(tf: str, step: int, seed: int) -> None:
+def test_xauusd_zero_regression(tf: str, step: int, seed: int, _pre_v9_gold_registry: None) -> None:
     bars = _bars(900, step, 2650.0, seed)
     # With the only GOLD_SPOT V6 layer (pullback-reset stepping) disabled, output is bit-identical to pre-V6 NOVA.
     res = evaluate_nova_series_sync(

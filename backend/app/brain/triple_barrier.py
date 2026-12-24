@@ -494,14 +494,117 @@ def apply_calibrated_proba(calibrator: Any, p_raw: np.ndarray) -> np.ndarray:
         return arr
 
 
+# ---------------------------------------------------------------- V9 calibration: purged isotonic + Venn-ABERS
+NAN_AWARE_PAIRS: tuple[tuple[str, str], ...] = (("oi_delta_pct", "has_oi_data"), ("funding_crowding_z", "has_funding_data"))
+
+
+def nan_mask_derivatives(X: np.ndarray, active_indices: Optional[list[int]] = None) -> np.ndarray:
+    """
+    Missing open-interest / funding history is encoded as NaN (not 0) so HistGradientBoosting learns a separate
+    "missing" branch natively instead of confusing "no data" with "neutral". `X` may hold all 30 columns or only
+    `active_indices` of them.
+    """
+    from app.quant.alpha_v9 import QUANT_V9_FEATURE_NAMES
+
+    arr = np.array(X, dtype=np.float64, copy=True)
+    if arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+    cols = list(active_indices) if active_indices else list(range(arr.shape[1]))
+    pos = {QUANT_V9_FEATURE_NAMES[c]: j for j, c in enumerate(cols) if c < len(QUANT_V9_FEATURE_NAMES)}
+    for val_name, flag_name in NAN_AWARE_PAIRS:
+        if val_name in pos and flag_name in pos:
+            missing = arr[:, pos[flag_name]] < 0.5
+            arr[missing, pos[val_name]] = np.nan
+    arr[~np.isfinite(arr) & ~np.isnan(arr)] = 0.0  # +-inf -> 0, NaN kept
+    return arr
+
+
+class VennAbersIsotonicCalibrator:
+    """
+    Purged isotonic calibration with an inductive Venn-ABERS interval.
+
+    Fitted on out-of-fold (purged, time-ordered) raw scores. `calibrate(p)` is the isotonic map; `interval(p)` gives the
+    Venn-ABERS multiprobability pair [p_low, p_high] (isotonic refits with the test point labelled 0 and 1), whose
+    lower bound is a conservative hit probability for selective trading. `predict_proba(logit_col)` keeps the
+    Platt-calibrator call signature used by older call sites.
+    """
+
+    method = "ISOTONIC_VENN_ABERS"
+    MAX_CAL_POINTS = 800
+
+    def __init__(self, scores: np.ndarray, labels: np.ndarray) -> None:
+        from sklearn.isotonic import IsotonicRegression  # type: ignore
+
+        s = np.asarray(scores, dtype=np.float64).ravel()[-self.MAX_CAL_POINTS:]
+        y = np.asarray(labels, dtype=np.float64).ravel()[-self.MAX_CAL_POINTS:]
+        self.cal_scores = s
+        self.cal_labels = y
+        self.iso = IsotonicRegression(y_min=0.02, y_max=0.98, out_of_bounds="clip").fit(s, y)
+
+    def calibrate(self, p_raw: np.ndarray) -> np.ndarray:
+        p = np.clip(np.nan_to_num(np.asarray(p_raw, dtype=np.float64).ravel(), nan=0.5), 0.0, 1.0)
+        return np.clip(np.asarray(self.iso.predict(p), dtype=np.float64), 0.02, 0.98)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        z = np.clip(np.asarray(X, dtype=np.float64).ravel(), -30.0, 30.0)
+        c = self.calibrate(1.0 / (1.0 + np.exp(-z)))
+        return np.column_stack([1.0 - c, c])
+
+    def interval(self, p_raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        from sklearn.isotonic import IsotonicRegression  # type: ignore
+
+        p = np.clip(np.nan_to_num(np.asarray(p_raw, dtype=np.float64).ravel(), nan=0.5), 0.0, 1.0)
+        lo = np.empty(len(p))
+        hi = np.empty(len(p))
+        for k, sc in enumerate(p):
+            s_aug = np.append(self.cal_scores, sc)
+            vals = []
+            for lab in (0.0, 1.0):
+                ir = IsotonicRegression(out_of_bounds="clip").fit(s_aug, np.append(self.cal_labels, lab))
+                vals.append(float(ir.predict([sc])[0]))
+            lo[k], hi[k] = vals[0], vals[1]
+        return np.clip(lo, 0.0, 1.0), np.clip(hi, 0.0, 1.0)
+
+
+def _fit_purged_isotonic(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray, embargo_gap: int = 5) -> Any:
+    """Out-of-fold (time-series, embargoed) raw scores -> isotonic + Venn-ABERS. None when too few OOF points."""
+    try:
+        from sklearn.model_selection import TimeSeriesSplit  # type: ignore
+    except ImportError:
+        return None
+    if len(y) < 40 or len(np.unique(y)) < 2:
+        return None
+    try:
+        splits = list(TimeSeriesSplit(n_splits=4, gap=max(2, min(embargo_gap, len(y) // 10))).split(X))
+    except ValueError:
+        return None
+    oof_p: list[float] = []
+    oof_y: list[int] = []
+    for tr_i, te_i in splits:
+        if len(tr_i) < 12 or len(np.unique(y[tr_i])) < 2:
+            continue
+        try:
+            c_fold, s_fold = _fit_classifier(kind, X[tr_i], y[tr_i], w[tr_i])
+            oof_p.extend(_predict_raw(c_fold, s_fold, X[te_i]).tolist())
+            oof_y.extend(int(v) for v in y[te_i])
+        except Exception:
+            continue
+    if len(oof_y) < 30 or len(set(oof_y)) < 2:
+        return None
+    return VennAbersIsotonicCalibrator(np.asarray(oof_p), np.asarray(oof_y))
+
+
 def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> tuple[Any, Any]:
     from app.quant.alpha_v9 import ensure_finite_matrix
 
-    X_fin = ensure_finite_matrix(X)
     w_fin = np.clip(np.nan_to_num(np.asarray(w, dtype=np.float64), nan=1.0, posinf=5.0, neginf=0.1), 0.05, 10.0)
     if kind == "HistGradientBoosting":
         from sklearn.ensemble import HistGradientBoostingClassifier  # type: ignore
 
+        X_fin = np.where(np.isinf(np.asarray(X, dtype=np.float64)), 0.0, np.asarray(X, dtype=np.float64))  # NaN kept
+        all_nan = np.all(np.isnan(X_fin), axis=0)
+        if np.any(all_nan):  # sklearn cannot bin a column with no observed value; it carries no information yet
+            X_fin[:, all_nan] = 0.0
         min_leaf = max(4, min(14, len(y) // 7))
         clf = HistGradientBoostingClassifier(
             max_depth=3,
@@ -517,6 +620,7 @@ def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> t
     from sklearn.linear_model import LogisticRegression  # type: ignore
     from sklearn.preprocessing import StandardScaler  # type: ignore
 
+    X_fin = ensure_finite_matrix(X)
     scaler = StandardScaler()
     Xs = scaler.fit_transform(X_fin)
     clf = LogisticRegression(C=0.6, max_iter=300, random_state=42)
@@ -527,8 +631,11 @@ def _fit_classifier(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> t
 def _predict_raw(clf: Any, scaler: Any, X: np.ndarray) -> np.ndarray:
     from app.quant.alpha_v9 import ensure_finite_matrix
 
-    X_fin = ensure_finite_matrix(X)
-    Xin = scaler.transform(X_fin) if scaler is not None else X_fin
+    if scaler is not None:
+        Xin = scaler.transform(ensure_finite_matrix(X))
+    else:  # HistGradientBoosting: native NaN branches
+        Xa = np.asarray(X, dtype=np.float64)
+        Xin = np.where(np.isinf(Xa), 0.0, Xa)
     p = np.asarray(clf.predict_proba(Xin)[:, 1], dtype=np.float64)
     return np.clip(np.nan_to_num(p, nan=0.55, posinf=0.98, neginf=0.02), 0.02, 0.98)
 
@@ -569,8 +676,9 @@ def _fit_purged_platt(kind: str, X: np.ndarray, y: np.ndarray, w: np.ndarray, em
 
 
 # OOS promotion guards for the meta-labeler (same AUC floor as `worker_pool.OOS_AUC_GATE`)
-META_OOS_AUC_GATE: float = 0.53
-META_OOS_MAX_BRIER: float = 0.30
+META_OOS_AUC_GATE: float = 0.55
+META_OOS_MAX_BRIER: float = 0.30  # legacy absolute cap (kept for callers); V9 gates on Brier skill vs climatology
+CALIBRATION_METHOD = "ISOTONIC_VENN_ABERS_PURGED_EMBARGO"
 
 
 def fit_purged_embargo_meta_labeler(
@@ -705,15 +813,17 @@ def fit_purged_embargo_meta_labeler(
 
     n_test = max(6, int(round(n * 0.25)))
     test_start = n - n_test
+    kind = "HistGradientBoosting" if n >= 28 else "LogisticRegressionL2"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
         stds = np.std(X[:test_start], axis=0)
-    active_indices = [
-        i
-        for i, s in enumerate(stds)
-        if math.isfinite(float(s)) and float(s) >= 1e-9
-    ]
+    varying = [i for i, s_ in enumerate(stds) if math.isfinite(float(s_)) and float(s_) >= 1e-9]
+    # A column that never varies in the training window carries no information for any model and is dropped. Since V9
+    # lessons persist their full 30-feature vector (`trade_lessons.features_json`), SFP / CVD / dealing-range values
+    # survive restarts and are no longer constant; OI / funding stay inactive until derivatives history exists.
+    active_indices = varying
     dropped_features = [QUANT_V9_FEATURE_NAMES[i] for i in range(len(QUANT_V9_FEATURE_NAMES)) if i not in active_indices]
+    inactive_features = [QUANT_V9_FEATURE_NAMES[i] for i in range(len(QUANT_V9_FEATURE_NAMES)) if i not in varying]
     if len(np.unique(y)) < 2 or not active_indices:
         return {
             **default_out,
@@ -721,10 +831,10 @@ def fit_purged_embargo_meta_labeler(
             "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
             "active_indices": active_indices or list(range(len(QUANT_V9_FEATURE_NAMES))),
             "dropped_features": dropped_features,
+            "inactive_features": inactive_features,
         }
 
-    X_act = X[:, active_indices]
-    kind = "HistGradientBoosting" if n >= 28 else "LogisticRegressionL2"
+    X_act = nan_mask_derivatives(X[:, active_indices], active_indices) if kind == "HistGradientBoosting" else X[:, active_indices]
 
     # Empirical winning payoff `b_emp` & losing magnitude `l_emp` under v10 16-bar time barrier + runner physics
     train_r = realized_r[:test_start]
@@ -756,6 +866,13 @@ def fit_purged_embargo_meta_labeler(
 
     oos_auc: Optional[float] = None
     brier: Optional[float] = None
+    brier_ref: Optional[float] = None
+    brier_skill: Optional[float] = None
+    va_mean_low: Optional[float] = None
+    va_mean_width: Optional[float] = None
+    ev_gate_pf: Optional[float] = None
+    ev_gate_exp: Optional[float] = None
+    ev_gate_keep: Optional[float] = None
     oos_raw_exp = 0.0
     oos_meta_exp = 0.0
     oos_raw_pf = 1.0
@@ -786,11 +903,20 @@ def fit_purged_embargo_meta_labeler(
         if len(np.unique(y_tr)) >= 2:
             try:
                 clf_tr, sc_tr = _fit_classifier(kind, X_tr, y_tr, w_tr)
-                cal_tr = _fit_purged_platt(kind, X_tr, y_tr, w_tr, embargo_gap=embargo_bars)
-                p_te = apply_calibrated_proba(cal_tr, _predict_raw(clf_tr, sc_tr, X_te))
+                cal_tr = _fit_purged_isotonic(kind, X_tr, y_tr, w_tr, embargo_gap=embargo_bars)
+                p_raw_te = _predict_raw(clf_tr, sc_tr, X_te)
+                p_te = cal_tr.calibrate(p_raw_te) if cal_tr is not None else p_raw_te
+                if cal_tr is not None:
+                    va_lo, va_hi = cal_tr.interval(p_raw_te)
+                    va_mean_low = round(float(np.mean(va_lo)), 4)
+                    va_mean_width = round(float(np.mean(va_hi - va_lo)), 4)
 
                 if brier_score_loss is not None:
                     brier = round(float(brier_score_loss(y_te, p_te)), 4)
+                    # Skill reference: the climatological forecast = the TRAIN base rate (no test label is used)
+                    base_tr = float(np.clip(np.mean(y_tr), 0.02, 0.98))
+                    brier_ref = round(float(np.mean((y_te - base_tr) ** 2)), 4)
+                    brier_skill = round(1.0 - brier / brier_ref, 4) if brier_ref > 1e-9 else None
                 if roc_auc_score is not None and len(np.unique(y_te)) >= 2:
                     oos_auc = round(float(roc_auc_score(y_te, p_te)), 4)
 
@@ -848,19 +974,34 @@ def fit_purged_embargo_meta_labeler(
                     selected_net_r = val_ai_net_r
                     selected_keep_ratio = kept_ratio_oos
 
-                    # Promotion Gate for gentle stake tilt (`0.85x .. 1.20x`)
-                    gate_passed = bool(oos_meta_exp > 0.0 and oos_meta_exp >= oos_raw_exp - 1e-9)
-                    if not gate_passed and oos_meta_exp > 0.20 and oos_auc is not None and oos_auc >= 0.55:
-                        gate_passed = True
-                    # Discrimination guard: an expectancy-only pass can happen when the EV sweep keeps ~all
-                    # trades (meta == raw) even for an anti-predictive model (OOS AUC 0.0 was promoted).
-                    # The model may only influence live probabilities with real OOS skill.
+                    # V9 promotion gate (all on the untouched, purged OOS window):
+                    #   discrimination  OOS AUC >= META_OOS_AUC_GATE,
+                    #   calibration     Brier < climatological Brier (positive Brier skill, isotonic-calibrated),
+                    #   economics       the selected trades beat taking every trade (PF and expectancy) and are profitable.
+                    # An uncalibrated-but-ranking model is no longer thrown away for an absolute Brier cap, and a model
+                    # that does not improve the trades does not get to move live probabilities.
                     has_skill = bool(
                         oos_auc is not None
                         and oos_auc >= META_OOS_AUC_GATE
-                        and (brier is None or brier <= META_OOS_MAX_BRIER)
+                        and brier_skill is not None
+                        and brier_skill > 0.0
                     )
-                    gate_passed = bool(gate_passed and has_skill)
+                    # Parameter-free positive-EV selection: keep a trade when its calibrated hit probability clears the
+                    # break-even rate implied by the TRAIN payoffs (p*b - (1-p)*l > 0). Nothing is tuned on the test set.
+                    ev_cal = (p_te * b_fold) - ((1.0 - p_te) * l_fold)
+                    ev_sel = r_te[ev_cal > 0.0]
+                    if len(ev_sel) >= max(3, int(math.ceil(0.15 * len(r_te)))):
+                        gw_e = float(np.sum(ev_sel[ev_sel > 0.0]))
+                        gl_e = abs(float(np.sum(ev_sel[ev_sel < 0.0])))
+                        ev_gate_pf = min(99.0, gw_e / gl_e) if gl_e > 1e-6 else (99.0 if gw_e > 0 else 0.0)
+                        ev_gate_exp = float(np.mean(ev_sel))
+                        ev_gate_keep = round(len(ev_sel) / max(len(r_te), 1), 3)
+                    econ_keepfrac = bool(oos_meta_exp > 0.0 and oos_meta_pf > oos_raw_pf + 1e-9 and oos_meta_exp >= oos_raw_exp)
+                    econ_ev = bool(
+                        ev_gate_pf is not None and ev_gate_exp is not None and ev_gate_exp > 0.0
+                        and ev_gate_pf > oos_raw_pf + 1e-9 and ev_gate_exp >= oos_raw_exp
+                    )
+                    gate_passed = bool(has_skill and (econ_keepfrac or econ_ev))
 
                     # Strict Out-of-Sample `Beat-The-Raw-Baseline` Gate for Hard ML Veto:
                     # Enable hard ML trade rejection ONLY IF `val_ml_net_r > val_raw_net_r` AND `val_ml_pf >= val_raw_pf + 0.05`!
@@ -894,11 +1035,11 @@ def fit_purged_embargo_meta_labeler(
 
     if gate_passed:
         clf_full, sc_full = _fit_classifier(kind, X_act, y, w)
-        cal_full = _fit_purged_platt(kind, X_act, y, w, embargo_gap=embargo_bars)
+        cal_full = _fit_purged_isotonic(kind, X_act, y, w, embargo_gap=embargo_bars)
         model_bytes = pickle.dumps(clf_full)
         scaler_bytes = pickle.dumps(sc_full) if sc_full is not None else None
         calibrator_bytes = pickle.dumps(cal_full) if cal_full is not None else None
-        calibration = "PLATT_PURGED_EMBARGO_10BAR" if cal_full is not None else "HIST_GBDT_RAW_PROBA"
+        calibration = CALIBRATION_METHOD if cal_full is not None else "HIST_GBDT_RAW_PROBA"
 
     return {
         **default_out,
@@ -913,8 +1054,18 @@ def fit_purged_embargo_meta_labeler(
         "live_samples": sum(src_counts.get(k, 0) for k in LIVE_FORWARD_SOURCES),
         "active_indices": active_indices,
         "dropped_features": dropped_features,
+        "inactive_features": inactive_features,
+        "nan_aware_features": ["oi_delta_pct", "funding_crowding_z"] if kind == "HistGradientBoosting" else [],
         "oos_auc": oos_auc,
         "brier_score": brier,
+        "brier_reference": brier_ref,
+        "brier_skill": brier_skill,
+        "venn_abers_mean_p_low": va_mean_low,
+        "venn_abers_mean_width": va_mean_width,
+        "calibration_method": CALIBRATION_METHOD,
+        "oos_ev_gate_pf": round(ev_gate_pf, 3) if ev_gate_pf is not None else None,
+        "oos_ev_gate_expectancy_r": round(ev_gate_exp, 4) if ev_gate_exp is not None else None,
+        "oos_ev_gate_keep_ratio": ev_gate_keep,
         "oos_raw_expectancy_r": round(oos_raw_exp, 4),
         "oos_meta_expectancy_r": round(oos_meta_exp, 4),
         "selected_oos_meta_expectancy_r": round(selected_meta_exp, 4),

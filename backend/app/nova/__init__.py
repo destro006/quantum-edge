@@ -10,7 +10,7 @@ import asyncio
 NOVA_ENGINE_ID: str = "NOVA"
 # Pair x timeframe DNA councils (tools/nova_dna_v7_tournament.py). A version change archives the previous version's
 # live-forward rows (ledger.py) so results of different engine logic are never mixed.
-NOVA_ENGINE_VERSION: str = "NOVA_STRUCTURAL_ALPHA_V8"
+NOVA_ENGINE_VERSION: str = "NOVA_UNIFIED_HORIZON_BRAIN_V9"
 
 
 async def init_nova_db() -> None:

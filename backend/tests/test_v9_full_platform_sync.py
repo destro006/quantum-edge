@@ -62,8 +62,13 @@ async def test_legacy_v7_brain_db_auto_migrates_to_v9_with_active_meta_labeler(t
     mig_res = await brain_service.upgrade_brain_to_v9_meta()
     assert mig_res["version"] == ENGINE_VERSION
     assert brain_service.brain_version >= 9
-    assert mig_res["meta_labeling_active"] is True
-    assert brain_service.meta_filter.oos_gate_passed is True
+    # V9 honesty: the meta-labeler is active only when it passes the purged OOS skill gate (AUC, Brier skill vs
+    # climatology, selection beats taking every trade). On the synthetic boot curriculum it does not (OOS AUC < 0.5),
+    # so "active" must simply match the fitted + gated state instead of being forced on.
+    assert mig_res["meta_labeling_active"] is bool(
+        brain_service.meta_filter._model is not None and brain_service.meta_filter.oos_gate_passed
+    )
+    assert brain_service.meta_filter.oos_gate_passed is (brain_service.meta_filter._model is not None)
     assert brain_service.meta_filter.feature_dim == len(QUANT_V9_FEATURE_NAMES)
     # The v9 meta migration was superseded by the v10 orderflow/SMC meta migration key
     assert await brain_service.storage.has_migration("upgrade_brain_to_v10_orderflow_smc_meta") is True
@@ -89,7 +94,9 @@ def test_v9_audit_evolution_and_simulation_endpoints_report_v9_and_pool80(tmp_pa
         audit = r_audit.json()
         assert audit["version"] == ENGINE_VERSION
         assert audit["brain_version"] == ENGINE_VERSION
-        assert audit["meta_labeling_active"] is True
+        assert audit["meta_labeling_active"] is bool(
+            brain_service.meta_filter._model is not None and brain_service.meta_filter.oos_gate_passed
+        )
         assert audit["triple_barrier_active"] is True
         assert audit["pool_size"] == 80
         assert audit["tp1_trigger_r"] == QUANT_V9_EXIT_PARAMS["tp1_trigger_r"]

@@ -504,6 +504,37 @@ def forward_ledger_summary_sync(db_path: Optional[Path] = None, limit: int = 25)
     }
 
 
+def resolved_live_forward_rows_sync(since_ts: int, db_path: Optional[Path] = None, limit: int = 2000) -> list[dict[str, Any]]:
+    """
+    Resolved NOVA signals that were live-forward (first seen after registration, never replayed), from the current
+    ledger and the archive of earlier engine versions, oldest first. Feeds the brain's 14-day forward scorecard.
+    """
+    conn = _connect_ledger_sync(db_path)
+    out: list[dict[str, Any]] = []
+    try:
+        for table in ("nova_signal_ledger", "nova_signal_ledger_archive"):
+            try:
+                rows = conn.execute(
+                    f"SELECT symbol, timeframe, bar_ts, direction, outcome, realized_r, resolved_ts, engine_version, cost_r "
+                    f"FROM {table} WHERE is_live_forward = 1 AND outcome IN ('TP_HIT', 'SL_HIT') "
+                    f"AND resolved_ts IS NOT NULL AND resolved_ts >= ? ORDER BY resolved_ts ASC LIMIT ?",
+                    (int(since_ts), int(limit)),
+                ).fetchall()
+            except sqlite3.Error:
+                continue
+            out.extend(dict(r) for r in rows)
+    finally:
+        conn.close()
+    seen: set[tuple[str, str, int]] = set()
+    uniq = []
+    for r in sorted(out, key=lambda z: int(z["resolved_ts"])):
+        k = (str(r["symbol"]), str(r["timeframe"]), int(r["bar_ts"]))
+        if k not in seen:
+            seen.add(k)
+            uniq.append(r)
+    return uniq[-int(limit):]
+
+
 def _row_to_signal_dict(r: sqlite3.Row) -> dict[str, Any]:
     from app.nova.engine import TF_LABELS_TR
 

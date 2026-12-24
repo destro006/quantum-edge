@@ -339,7 +339,8 @@ def dna_mode_tr(slot: dict[str, Any]) -> str:
     base = "Çift Rejim" if ("MEAN_REV_SWEEP" in arch and len(arch) > 1) else ("Ortalamaya Dönüş" if arch == {"MEAN_REV_SWEEP"} else "Trend Dalga")
     f = slot.get("dna_features") or {}
     tags = [t for k, t in (("v8_regime_priority", "Rejim Öncelik Yönlendirici"), ("dna_regime_router", "Rejim Yönlendirici"),
-                           ("dna_early_be", "Erken Başabaş"), ("dna_stale_derisk", "Bayat İşlem Çıkışı")) if f.get(k)]
+                           ("dna_early_be", "Erken Başabaş"), ("dna_stale_derisk", "Bayat İşlem Çıkışı"),
+                           ("v9_macro_gate", "Makro İtki Kapısı"), ("v9_magnet_exit", "Yapısal Mıknatıs Çıkışı")) if f.get(k)]
     if f.get("pullback_reset") is False:
         tags.append("Yapısal Yeniden Giriş")
     return " + ".join([base] + tags)

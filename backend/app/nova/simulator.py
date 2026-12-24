@@ -41,6 +41,16 @@ class NovaExitPlan:
     be_buffer_r: float = 0.06
     stale_frac: float = 0.0
     stale_min_r: float = 0.38
+    # V9 (OFF by default):
+    # - fee-aware TP1 lock: after TP1 the stop goes to entry + (cost_r + lock_cost_plus_r) R when that is higher than
+    #   `lock_r_after_tp1`, so the runner can never turn the harvested trade into a net loss;
+    # - early structural invalidation: after `invalid_after_bars` bars with MFE still < `invalid_mfe_max_r`, a close at
+    #   or beyond -`invalid_cut_r` R that also breaks the prior 5-bar structure against the trade with an adverse close
+    #   location (CLV) is cut at that close instead of waiting for the full -1R stop.
+    lock_cost_plus_r: float = 0.0
+    invalid_after_bars: int = 0
+    invalid_mfe_max_r: float = 0.25
+    invalid_cut_r: float = 0.55
 
     def describe_tr(self) -> str:
         p_pct = int(round(self.tp1_part * 100))
@@ -272,6 +282,25 @@ def cost_rate_for_asset(symbol: str, asset_class: str) -> float:
     return 0.00100
 
 
+# V9 structural-magnet geometry: TP1 at a high-probability first-passage magnet (0.80R) harvesting 67 %, stop locked to
+# entry + (cost + 0.15R) from the next bar, 33 % runner to +2.6R with an ATR trail; TP1 must be >= 6.5x the round-trip
+# cost (fees < ~15 % of TP1); dead trades are cut early on a structural break instead of the full stop.
+V9_MAGNET_EXIT = NovaExitPlan(
+    tp1_r=0.80,
+    tp1_part=0.67,
+    lock_r_after_tp1=0.15,
+    tp2_r=2.60,
+    trail_atr_mult=1.90,
+    max_fee_to_tp1_ratio=round(1.0 / 6.5, 4),
+    profile_code="V9_MAGNET",
+    profile_label_tr="V9 Yapısal Mıknatıs Çıkışı",
+    lock_cost_plus_r=0.15,
+    invalid_after_bars=4,
+    invalid_mfe_max_r=0.25,
+    invalid_cut_r=0.55,
+)
+
+
 def simulate_nova_candidate_at(
     idx: int,
     direction_int: int,
@@ -416,7 +445,10 @@ def simulate_nova_candidate_at(
             part_done = True
             banked = exit_plan.tp1_part * exit_plan.tp1_r
             rem = 1.0 - exit_plan.tp1_part
-            lock_sl = entry_raw + d * exit_plan.lock_r_after_tp1 * risk
+            lock_r = exit_plan.lock_r_after_tp1
+            if exit_plan.lock_cost_plus_r > 0:
+                lock_r = max(lock_r, cost_r + exit_plan.lock_cost_plus_r)
+            lock_sl = entry_raw + d * lock_r * risk
             sl = max(sl, lock_sl) if d == 1 else min(sl, lock_sl)
             best = fav
             continue
@@ -433,6 +465,28 @@ def simulate_nova_candidate_at(
             be_armed = True
             be_sl = entry_raw + d * (cost_r + exit_plan.be_buffer_r) * risk
             sl = max(sl, be_sl) if d == 1 else min(sl, be_sl)
+
+        # 5b. V9 early structural invalidation (decided at bar k's close; filled at that close)
+        if (
+            exit_plan.invalid_after_bars > 0
+            and not part_done
+            and (k - fill_idx + 1) >= exit_plan.invalid_after_bars
+            and max_mfe_r < exit_plan.invalid_mfe_max_r
+            and k >= 6
+        ):
+            ck = float(c[k])
+            r_close = (ck - entry_raw) * d / risk
+            rng_k = max(hk - lk, 1e-12)
+            clv_k = (ck - lk) / rng_k
+            prior_lo = float(np.min(lo[k - 5:k]))
+            prior_hi = float(np.max(h[k - 5:k]))
+            broke = (d == 1 and ck < prior_lo and clv_k <= 0.35) or (d == -1 and ck > prior_hi and clv_k >= 0.65)
+            if r_close <= -exit_plan.invalid_cut_r and broke:
+                exit_r = r_close
+                exit_reason = "STRUCTURAL_INVALIDATION_EXIT"
+                k_exit = k
+                mfe_before_sl_r = max_mfe_r
+                break
 
         # 6. V7 stale de-risk: a trade going nowhere with momentum turning against it is closed at bar k's close
         if (

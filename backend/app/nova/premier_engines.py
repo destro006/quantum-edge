@@ -766,6 +766,9 @@ def f_smt_rs_momentum(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.n
 # ---------------------------------------------------------------------------
 # 22. SFP_LIQUIDITY_RAID — N-bar swing high/low swept, bar closes back inside with an absorption wick (V8)
 # ---------------------------------------------------------------------------
+from app.nova import horizon_engines as _hz  # noqa: E402  (V9 horizon engines registered below)
+
+
 def f_sfp_liquidity_raid(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[np.ndarray, float]:
     """Swing failure: the bar trades through the prior N-bar extreme (stops taken) and closes back inside the range
     with a wick of at least `wick` ATR on the raid side, a close in the opposite half of the bar and above-average
@@ -959,6 +962,31 @@ PREMIER_PROJECTS: dict[
         f_compression_rvol_impulse,
         {"min_sq": [4, 6, 8], "rvol": [1.3, 1.45, 1.7], "body": [0.5, 0.6, 0.8], "flt": ["none", "ema200"]},
         {"min_sq": 6, "rvol": 1.45, "body": 0.60, "flt": "none"},
+    ),
+    # V9 timeframe-horizon engines (app/nova/horizon_engines.py)
+    "HZ1_ANCHORED_LIQUIDITY_SCALP": (
+        "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
+        _hz.hz1_anchored_liquidity_scalp,
+        {"band": [2.0, 2.5], "rvol_raid": [1.2, 1.35, 1.6], "rvol_coil": [1.4, 1.55]},
+        {"band": 2.0, "rvol_raid": 1.35, "rvol_coil": 1.55, "sl": 1.35},
+    ),
+    "HZ2_SESSION_DISPLACEMENT_COIL": (
+        "Seans Yer Değiştirme & Sıkışma Motoru (Değer Bölgesi Geri Çekilme / 24s Sınır Süpürme)",
+        _hz.hz2_session_displacement_coil,
+        {"disp": [0.35, 0.45, 0.6]},
+        {"disp": 0.45, "sl": 1.45},
+    ),
+    "HZ3_STRUCTURAL_BOS_SWING": (
+        "Yapısal Kırılım (BOS) Salınım Motoru (EMA21/55 İndirim + PDH/PDL Süpürme)",
+        _hz.hz3_structural_bos_swing,
+        {"look": [12, 20, 30]},
+        {"look": 20, "sl": 1.6},
+    ),
+    "HZ4_MACRO_REGIME_POSITION": (
+        "Makro Rejim Pozisyon Motoru (Donchian/Keltner Genişleme + BB-RSI Tükeniş)",
+        _hz.hz4_macro_regime_position,
+        {"adx": [20.0, 22.0, 25.0]},
+        {"adx": 22.0, "sl": 1.8},
     ),
 }
 

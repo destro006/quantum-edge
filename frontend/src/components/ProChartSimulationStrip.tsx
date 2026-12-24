@@ -55,7 +55,7 @@ interface IndependentHoldoutBenchmark {
  */
 const HOLDOUT_PROFILE_BENCHMARKS: IndependentHoldoutBenchmark[] = [
   {
-    profile: "NOVA V8 Standart (A + A+ · Tekil Parite Slotu)",
+    profile: "NOVA V9 Standart (A + A+ · Tekil Parite Slotu)",
     samples: 280,
     winRatePct: "%55,4",
     wilson95: "%49,5–%61,1",
@@ -65,7 +65,7 @@ const HOLDOUT_PROFILE_BENCHMARKS: IndependentHoldoutBenchmark[] = [
     noteTr: "Standart komisyon + sonraki mum açılışı, parite başına tek açık işlem",
   },
   {
-    profile: "NOVA V8 Stresli (1.5x Maliyet + Kayma + 1 Mum Gecikme)",
+    profile: "NOVA V9 Stresli (1.5x Maliyet + Kayma + 1 Mum Gecikme)",
     samples: 270,
     winRatePct: "%54,4",
     wilson95: "%48,5–%60,3",
@@ -75,7 +75,7 @@ const HOLDOUT_PROFILE_BENCHMARKS: IndependentHoldoutBenchmark[] = [
     noteTr: "Kripto derin paritelerde +8,09R (PF 1,35); yüksek spreadli kısa periyotlarda aşınma",
   },
   {
-    profile: "NOVA V8 Yalnız A+ Konfluans (Sinyal Bazlı)",
+    profile: "NOVA V9 Yalnız A+ Konfluans (Sinyal Bazlı)",
     samples: 699,
     winRatePct: "%56,4",
     wilson95: "%52,7–%60,0",
@@ -85,7 +85,7 @@ const HOLDOUT_PROFILE_BENCHMARKS: IndependentHoldoutBenchmark[] = [
     noteTr: "Daha seçici konfluans filtresi; sinyal sayısı Standart (812) göre daha düşüktür",
   },
   {
-    profile: "NOVA V8 Yalnız Çoklu Uzman (2+ Dikgen Küme)",
+    profile: "NOVA V9 Yalnız Çoklu Uzman (2+ Dikgen Küme)",
     samples: 420,
     winRatePct: "%54,0",
     wilson95: "%49,3–%58,8",

@@ -1134,6 +1134,13 @@ export interface BrainStateResponse {
     coverage_days: number;
     last_sync_at?: string | null;
   };
+  vault_summary?: {
+    total_bars: number;
+    coverage_days: number;
+    symbols_cached?: number;
+    last_sync_at?: string | null;
+    source?: "CANDLE_VAULT" | "LAST_WALK_FORWARD_RUN" | "EMPTY";
+  };
 }
 
 export interface PerfMetricsResponse {

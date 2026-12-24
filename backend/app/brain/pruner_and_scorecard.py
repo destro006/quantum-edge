@@ -586,6 +586,30 @@ class ForwardTestScorecard:
         self.records = self.records[:500]
         return True
 
+    def record_nova_forward_signal(self, row: dict[str, Any]) -> bool:
+        """A resolved live-forward NOVA signal, normalized in R (cost already netted in realized_r)."""
+        try:
+            pnl_r = float(row.get("realized_r") or 0.0)
+            res_ts = int(row.get("resolved_ts") or 0)
+        except (TypeError, ValueError):
+            return False
+        created = datetime.fromtimestamp(res_ts, tz=timezone.utc).isoformat() if res_ts > 0 else _now_iso()
+        return self.record_trade(
+            {
+                "id": f"nova-{row.get('symbol')}-{row.get('timeframe')}-{int(row.get('bar_ts') or 0)}",
+                "symbol": str(row.get("symbol") or ""),
+                "source": f"NOVA_{row.get('timeframe')}",
+                "trade_source": "PAPER_LIVE_FORWARD",
+                "pnl_r": round(pnl_r, 4),
+                "gross_r": round(pnl_r + float(row.get("cost_r") or 0.0), 4),
+                "pnl_pct": round(pnl_r, 4),
+                "rr_target": 1.0,
+                "close_reason": str(row.get("outcome") or ""),
+                "created_at": created,
+                "r_normalized_v8": True,
+            }
+        )
+
     def summary(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         try:

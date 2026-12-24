@@ -109,6 +109,13 @@ async def test_all_8_engines_unified_on_quant_v10(tmp_path: Path, monkeypatch: p
     brain_service.storage._sqlite_path = ""
     await brain_service.storage.init()
 
+    # Train the meta-labeler on a genuinely predictive (synthetic) lesson set so the audit sees a model that passed the
+    # purged OOS skill gate (V9: no forced activation; the audit no longer leans on state leaked from other tests).
+    from tests.test_nova_unified_horizon_v9 import predictive_lessons
+
+    brain_service.meta_filter.fit_sync(predictive_lessons(1400))
+    assert brain_service.meta_filter.oos_gate_passed is True
+
     report = await run_live_ai_integrity_audit()
     assert report["engine_version"] == ENGINE_VERSION
     assert report["version"] == ENGINE_VERSION

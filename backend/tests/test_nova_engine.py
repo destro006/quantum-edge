@@ -100,7 +100,7 @@ def _make_realistic_bars(
 def test_nova_v5_registry_covers_all_7_independent_timeframes_and_117_slots() -> None:
     reg = load_nova_registry()
     assert reg["engine_id"] == "NOVA"
-    assert reg["engine_version"] in ("NOVA_CORTEX_V5", "NOVA_PAIR_TF_DNA_V7", "NOVA_STRUCTURAL_ALPHA_V8")
+    assert reg["engine_version"] in ("NOVA_CORTEX_V5", "NOVA_PAIR_TF_DNA_V7", "NOVA_STRUCTURAL_ALPHA_V8", "NOVA_UNIFIED_HORIZON_BRAIN_V9")
     assert NOVA_SUPPORTED_TFS == ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
 
     slots = reg.get("slots") or {}
@@ -553,6 +553,6 @@ def test_nova_v5_config_isolation_and_rest_api(tmp_path: Path) -> None:
         assert r_state.status_code == 200
         body = r_state.json()
         assert body["engine_id"] == "NOVA"
-        assert body["engine_version"] == "NOVA_STRUCTURAL_ALPHA_V8"
+        assert body["engine_version"] == "NOVA_UNIFIED_HORIZON_BRAIN_V9"
         assert "ai_postmortems" in body
         assert body["supported_timeframes"] == ["1m", "5m", "10m", "15m", "30m", "1h", "4h"]

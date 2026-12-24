@@ -72,6 +72,7 @@ class HistoricalCandleVault:
         self._initialized_path: str | None = None
         self._last_full_sync_ts: float = 0.0
         self._cached_summary: dict[str, Any] | None = None
+        self._summary_dirty: bool = False
 
     @property
     def db_path(self) -> str:
@@ -149,7 +150,7 @@ class HistoricalCandleVault:
                 conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
             except Exception:
                 pass
-            self._cached_summary = None
+            self._summary_dirty = True  # keep the last known summary (never flash "0 mum / 0 gün" between refreshes)
         finally:
             conn.close()
 
@@ -387,7 +388,7 @@ class HistoricalCandleVault:
     def summary(self) -> dict[str, Any]:
         """O(1) cached metadata summary; avoids synchronous full-table SQLite scans on the event loop."""
         if self._cached_summary is not None:
-            return dict(self._cached_summary)
+            return {**self._cached_summary, "stale": bool(self._summary_dirty)}
         return {
             "db_path": self.db_path,
             "symbols_cached": 0,
@@ -431,6 +432,7 @@ class HistoricalCandleVault:
                     "evaluated_15m_days": eval_15m_days,
                     "last_sync_at": last_sync,
                 }
+                self._summary_dirty = False
                 return dict(self._cached_summary)
             finally:
                 conn.close()

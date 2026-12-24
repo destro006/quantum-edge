@@ -33,6 +33,7 @@ import numpy as np
 
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import quarantine_role_at, resolve_specialist_weight, slot_has_demoted_at
+from app.nova.horizon_engines import MACRO_VETO_LABELS_TR, macro_gate_code, structural_context
 from app.nova.ai_postmortem import (
     PATHOLOGY_LABELS_TR,
     classify_failure_pathology,
@@ -56,6 +57,7 @@ from app.nova.simulator import (
     NovaExitPlan,
     cost_rate_for_asset,
     describe_v2_exit_matrix_tr,
+    V9_MAGNET_EXIT,
     select_nova_exit_plan,
     simulate_nova_candidate_at,
     summarize_nova_signals,
@@ -72,6 +74,13 @@ from app.quant.nfi_freqcore_v12 import _ema, _rolling_mean
 
 REGISTRY_PATH = Path(__file__).with_name("nova_registry.json")
 NOVA_WARMUP_BARS = 210
+# families that carry their own trend / regime logic: the wave filter is skipped in `raw` gate mode
+_SELF_GATED_FAMILIES = frozenset({
+    "SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK", "HZ1_ANCHORED_LIQUIDITY_SCALP", "HZ2_SESSION_DISPLACEMENT_COIL",
+    "HZ3_STRUCTURAL_BOS_SWING", "HZ4_MACRO_REGIME_POSITION",
+})
+NOVA_WARMUP_BARS_MACRO = 90  # V9: 4h / 1d horizon engine needs 90 closed bars (15 days on 4h) instead of 210
+V9_FEE_TRAP_MULT = 6.5  # V9 magnet geometry: TP1 must be >= 6.5x the round-trip cost
 
 NOVA_SUPPORTED_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
 TF_SEC_MAP: dict[str, int] = {
@@ -386,7 +395,7 @@ def evaluate_wave_specialist(
     fast_tf = nova_tf in ("1m", "3m", "5m", "10m", "15m")
 
     if fast_tf:
-        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in ("SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK")):
+        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in _SELF_GATED_FAMILIES):
             s_a = np.where((s_a == 1) & (st_dir != 1), 0, s_a)
             s_a = np.where((s_a == -1) & (st_dir != -1), 0, s_a)
         elif gate_mode == "ema200":
@@ -407,7 +416,7 @@ def evaluate_wave_specialist(
             s_a = np.where((s_a == 1) & exhausted_top, 0, s_a)
             s_a = np.where((s_a == -1) & exhausted_bot, 0, s_a)
     else:
-        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in ("SESSION_MACRO_BREAKOUT", "MACRO_RSI_PULLBACK")):
+        if gate_mode == "st_wave" or (not is_mr and gate_mode != "ema200" and family not in _SELF_GATED_FAMILIES):
             s_a = np.where((s_a == 1) & (st_dir != 1), 0, s_a)
             s_a = np.where((s_a == -1) & (st_dir != -1), 0, s_a)
         elif gate_mode == "ema200":
@@ -577,6 +586,8 @@ _ALL_OMNI_FLAGS: tuple[str, ...] = (
     "dna_early_be",
     "dna_stale_derisk",
     "v8_regime_priority",
+    "v9_macro_gate",
+    "v9_magnet_exit",
 )
 
 
@@ -1180,6 +1191,7 @@ def evaluate_nova_series_sync(
     slot = get_slot_config(symbol, asset_group, nova_tf)
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
+    warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
     raw_lb = slot.get("long_book")
     raw_sb = slot.get("short_book")
@@ -1201,7 +1213,7 @@ def evaluate_nova_series_sync(
     synthetic_dropped = sum(1 for b in closed_bars if isinstance(b, dict) and b.get("synthetic"))
 
     n = raw_input_count
-    if n < NOVA_WARMUP_BARS + 2 or not specs_dual:
+    if n < warmup_n + 2 or not specs_dual:
         empty_cortex = summarize_signals_pathology(
             symbol,
             tf_tr,
@@ -1233,14 +1245,14 @@ def evaluate_nova_series_sync(
                 "adx14": 0.0,
                 "rsi14": 50.0,
                 "specialists_tr": "",
-                "summary_tr": f"{tf_tr} bağımsız motoru için en az {NOVA_WARMUP_BARS + 2} kapanmış mum gerekiyor ({n} mevcut).",
+                "summary_tr": f"{tf_tr} bağımsız motoru için en az {warmup_n + 2} kapanmış mum gerekiyor ({n} mevcut).",
             },
         }
 
     # Hard guard: ensure zero synthetic candles ever enter the engine or self-learning AI brain!
     bars_list = [b for b in closed_bars if not b.get("synthetic")]
     n = len(bars_list)
-    if n < NOVA_WARMUP_BARS + 2:
+    if n < warmup_n + 2:
         return evaluate_nova_series_sync([], symbol=symbol, asset_class=asset_class, nova_tf=nova_tf, decimals=decimals)
 
     x = E.indicators(bars_list)
@@ -1268,6 +1280,7 @@ def evaluate_nova_series_sync(
     _vm30 = np.nan_to_num(x["vol_mean30"], nan=0.0)
     rvol_arr = np.where(_vm30 > 0, np.asarray(vol, dtype=np.float64) / np.maximum(_vm30, 1e-12), 1.0)  # no volume -> neutral
     q_slot = ((adaptive_weights_pack or {}).get("quarantine") or {}).get(f"{symbol}|{nova_tf}")
+    macro_arr = structural_context(x)["mi"] if feats["v9_macro_gate"] else None
     tf_sec_q = float(TF_SEC_MAP.get(nova_tf, 900))
 
     # 1. Causal Context Ribbon (self-contained on own bars for 1m/5m/10m — ZERO 10m gatekeeping!)
@@ -1385,7 +1398,7 @@ def evaluate_nova_series_sync(
 
     # Causally schedule persisted `/test` paper-trade outcomes strictly at `bar_close_ts >= outcome.closed_ts`
     bar_close_ts_arr = t_arr.astype(np.int64) + int(tf_sec)
-    warmup_close_ts = int(bar_close_ts_arr[NOVA_WARMUP_BARS - 1])
+    warmup_close_ts = int(bar_close_ts_arr[warmup_n - 1])
     last_series_close_ts = int(bar_close_ts_arr[n - 1])
     eval_cutoff_ts = int(now_ts) if now_ts is not None else last_series_close_ts
     paper_events_at: list[list[dict[str, Any]]] = [[] for _ in range(n)]
@@ -1401,16 +1414,16 @@ def evaluate_nova_series_sync(
             brain.ingest_verified_paper_outcome(
                 po,
                 spec_indices_by_family_side=spec_indices_by_family_side,
-                bar_idx=NOVA_WARMUP_BARS - 1,
+                bar_idx=warmup_n - 1,
             )
         else:
             due_i = int(np.searchsorted(bar_close_ts_arr, c_ts, side="left"))
-            if NOVA_WARMUP_BARS <= due_i < n:
+            if warmup_n <= due_i < n:
                 paper_events_at[due_i].append(po)
 
     spec_events_at: list[list[tuple[int, int, float, float, float]]] = [[] for _ in range(n)]
     for idx_s in range(m_cnt):
-        nz = np.flatnonzero(sig_m[idx_s, NOVA_WARMUP_BARS : n - 1]) + NOVA_WARMUP_BARS
+        nz = np.flatnonzero(sig_m[idx_s, warmup_n : n - 1]) + warmup_n
         b_m = -1
         fam_s = str(specs_dual[idx_s]["family"])
         plan_s = select_nova_exit_plan(
@@ -1435,7 +1448,7 @@ def evaluate_nova_series_sync(
                 cost_rate=cost_rate,
                 decimals=decimals,
                 exit_plan=plan_s,
-                warmup_bars=NOVA_WARMUP_BARS,
+                warmup_bars=warmup_n,
                 slippage_bps=slippage_bps,
                 entry_delay_bars=entry_delay_bars,
             )
@@ -1474,7 +1487,7 @@ def evaluate_nova_series_sync(
     news_shield_tr = "Temiz (Aktif Makro Şok Yok)"
     signals: list[dict[str, Any]] = []
 
-    for i in range(NOVA_WARMUP_BARS, n):
+    for i in range(warmup_n, n):
         # A0) Time-decay cooling recovery for underused specialists + causal `/test` paper outcomes closing <= bar `i`
         brain.maybe_recover_cooled_arms(i, recovery_bars=36)
         for po_due in paper_events_at[i]:
@@ -1710,7 +1723,7 @@ def evaluate_nova_series_sync(
                 tmp_cl.append((eff_cl_pwr, lead_i_cl, cl_key))
             tmp_cl.sort(key=lambda z: -z[0])
             seen_cl = set(by_cl.keys())
-            if tmp_cl and i > NOVA_WARMUP_BARS:
+            if tmp_cl and i > warmup_n:
                 for idx_s, sp in enumerate(specs_dual):
                     if int(sp["side"]) == sd and int(sig_m[idx_s, i - 1]) == sd and int(brain.streak_losses[idx_s]) <= 2:
                         fam = str(sp["family"])
@@ -2154,6 +2167,14 @@ def evaluate_nova_series_sync(
                 last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya yüksek AI olasılık uyumu bekleniyor"
             continue
 
+        if macro_arr is not None:
+            m_code = macro_gate_code(int(macro_arr[i]), dir_int)
+            if m_code:  # hard: applies to consensus signals too (no top-picking into a strong parent trend)
+                if i == n - 1:
+                    last_veto_code = m_code
+                    last_veto_tr = MACRO_VETO_LABELS_TR.get(m_code, m_code)
+                continue
+
         if dna_regime is not None and feats["v8_regime_priority"] and not shield_consensus:
             v8_code = v8_regime_priority_code(
                 dna_regime, i, dir_int, is_mean_rev=is_mean_rev, adx_val=adx_val,
@@ -2190,6 +2211,8 @@ def evaluate_nova_series_sync(
             profile_exits_enabled=feats["profile_exits"],
         )
 
+        if feats["v9_magnet_exit"]:
+            chosen_exit = V9_MAGNET_EXIT
         if feats["dna_early_be"]:
             be_trig = GOLD_EARLY_BE_TRIGGER_R if asset_group == "GOLD_METALS" else DNA_EARLY_BE_TRIGGER_R
             chosen_exit = replace(chosen_exit, be_trigger_r=be_trig, be_buffer_r=DNA_EARLY_BE_BUFFER_R)
@@ -2208,12 +2231,12 @@ def evaluate_nova_series_sync(
             cost_rate=cost_rate,
             decimals=decimals,
             exit_plan=chosen_exit,
-            warmup_bars=NOVA_WARMUP_BARS,
+            warmup_bars=warmup_n,
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
         )
-        if sim is not None and dna_regime is not None:
-            fee_mult = V8_FEE_TRAP_MULT if feats["v8_regime_priority"] else 5.0
+        if sim is not None and (dna_regime is not None or feats["v9_magnet_exit"]):
+            fee_mult = V9_FEE_TRAP_MULT if feats["v9_magnet_exit"] else (V8_FEE_TRAP_MULT if feats["v8_regime_priority"] else 5.0)
             if float(sim["cost_r"]) * fee_mult > float(chosen_exit.tp1_r):
                 sim = None  # fee trap: the first target is under 5-5.5x the round-trip cost
         if sim is None:

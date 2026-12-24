@@ -138,7 +138,17 @@ export function VeteranMasterView() {
   const wfSummary = brainState?.walk_forward_summary;
   const pairLeaderboard = brainState?.pair_leaderboard ?? [];
   const costSummary = brainState?.cost_model;
-  const vaultSummary = brainState?.candle_vault;
+  // Real vault size: live SQLite summary, else what the last walk-forward run actually read (never "0 mum (0 gün)"
+  // just because the summary cache is being refreshed).
+  const vaultSummary = (() => {
+    const vs = brainState?.vault_summary;
+    if (vs && (vs.total_bars ?? 0) > 0) return vs;
+    const cv = brainState?.candle_vault;
+    if (cv && (cv.total_bars ?? 0) > 0) return cv;
+    const wf = brainState?.walk_forward_summary as { total_bars?: number; coverage_days?: number } | undefined;
+    if (wf && (wf.total_bars ?? 0) > 0) return { total_bars: wf.total_bars ?? 0, coverage_days: wf.coverage_days ?? 0 };
+    return vs ?? cv;
+  })();
 
   const gaugeTone = (g?: "GREEN" | "YELLOW" | "RED") =>
     g === "GREEN"
@@ -629,7 +639,11 @@ export function VeteranMasterView() {
               {isTr ? "30–90 Günlük Walk-Forward & Maliyet Modeli" : "30-90D Walk-Forward & Real Cost Model"}
             </span>
             <span className="font-mono text-[11px] text-gold">
-              {vaultSummary?.total_bars ?? 0} {isTr ? "mum" : "bars"} ({vaultSummary?.coverage_days ?? 0} {isTr ? "gün" : "d"})
+              {(vaultSummary?.total_bars ?? 0) > 0
+                ? `${(vaultSummary?.total_bars ?? 0).toLocaleString("tr-TR")} ${isTr ? "mum" : "bars"} (${vaultSummary?.coverage_days ?? 0} ${isTr ? "gün" : "d"})`
+                : isTr
+                  ? "Mum kasası yükleniyor…"
+                  : "Loading candle vault…"}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
