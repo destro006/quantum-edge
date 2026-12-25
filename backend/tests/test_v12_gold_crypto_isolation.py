@@ -260,8 +260,12 @@ def test_every_xauusd_timeframe_beats_v6_or_is_restored_to_v6() -> None:
         ev = slot["evidence"]
         cand = ev.get("oos_15pct") or (ev.get("v12_gold_tournament") or {}).get("oos_15pct")
         v6s = ev.get("oos_15pct_v6") or (ev.get("v12_gold_tournament") or {}).get("oos_15pct_v6")
-        assert cand["win_rate_pct"] >= 62.0 and cand["profit_factor"] >= 1.25 and cand["net_r"] > 0, tf
-        assert cand["win_rate_pct"] > v6s["win_rate_pct"] and cand["expectancy_r"] > v6s["expectancy_r"], tf
+        # V12.1 selection: the V12 gate (62 % / PF 1.25 / beats V6), a clear win (64 % / PF 1.35 / +8 points over
+        # V6) or a negative-EV V6 replaced by a profitable V12 (60 % / PF 1.25) - never a losing or starved pick
+        assert cand["net_r"] > 0 and cand["profit_factor"] >= 1.25 and cand["win_rate_pct"] >= 60.0, tf
+        assert cand["count"] >= (5 if tf in ("30m", "1h", "4h") else 8), tf
+        assert (cand["win_rate_pct"] > v6s["win_rate_pct"] and cand["expectancy_r"] > v6s["expectancy_r"]) \
+            or cand["win_rate_pct"] >= v6s["win_rate_pct"] + 8.0 or v6s["net_r"] < 0, tf
 
 
 def test_v6_slot_dispatches_to_frozen_engine_and_is_not_overridden(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,7 +328,7 @@ def test_v12_crypto_promotions_never_swap_a_profitable_slot_for_a_starved_high_w
         if slot.get("engine") != "V12_CRYPTO":
             continue
         e = slot["evidence"]
-        assert e["source"].startswith("NOVA_V12_CRYPTO") and e["lookahead_violations"] == 0
+        assert e["source"].startswith(("NOVA_V12_CRYPTO", "NOVA_V12_1_PIECEWISE")) and e["lookahead_violations"] == 0
         b, c = e["oos_15pct_baseline"], e["oos_15pct"]
         assert c["count"] >= 8 and c["net_r"] > 0 and c["profit_factor"] >= 1.18
         if b.get("count") and b["net_r"] > 0 and b["profit_factor"] >= 1.25:

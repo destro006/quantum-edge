@@ -37,7 +37,7 @@ from nova_v11_unified_core import (  # noqa: E402
     FOLD1_MIN_ARM_N, MIN_ARM_N, MIN_BOOK_FOLDS, P_GRID, TF_TR, CoreLab, _current_slot, _gate_modes, _window,
 )
 
-PROTOCOL = "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15"
+PROTOCOL = "NOVA_V12_1_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15_MARKET_CLEARWIN_NEGEV"
 SYMBOL = "XAUUSD"
 TFS = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
 PROMOTE_WR, PROMOTE_PF = 62.0, 1.25
@@ -53,10 +53,16 @@ GOLD_EXITS = {
     "4h": ("GOLD_WIDE_RUNNER", "GOLD_SWING_092", ""),
 }
 LPS = ("LIMIT_PULLBACK_STRICT", 0.20), ("LIMIT_PULLBACK_STRICT", 0.30)
-GOLD_ENTRIES = {
-    "1m": LPS + (("BODY_CLOSE_STRICT", 0.0),),
-    "5m": (("BODY_CLOSE_STRICT", 0.0),) + LPS,
+GOLD_ENTRIES = {  # V12.1: MARKET added on 1m / 5m (V12 had 0 trades there: strict entries only)
+    "1m": (("MARKET", 0.0),) + LPS + (("BODY_CLOSE_STRICT", 0.0),),
+    "5m": (("MARKET", 0.0), ("BODY_CLOSE_STRICT", 0.0)) + LPS,
 }
+# V12.1 rule 2: a clear precision win over V6 (>= 64 % · PF >= 1.35 · net > 0 · >= 8 points above V6's win rate)
+CLEAR_WIN_WR, CLEAR_WIN_PF, CLEAR_WIN_MARGIN = 64.0, 1.35, 8.0
+# V12.1 rule 3: a negative-EV V6 is never kept over a profitable V12 (>= 60 % · PF >= 1.25 · net > 0); on the
+# sparse 30m / 1h / 4h windows such a candidate needs 5 OOS trades (8 below)
+NEG_EV_WR, NEG_EV_PF = 60.0, 1.25
+NEG_EV_MIN_N = {"30m": 5, "1h": 5, "4h": 5}
 DEFAULT_ENTRIES = (("MARKET", 0.0), ("BODY_CLOSE_STRICT", 0.0)) + LPS
 
 
@@ -96,6 +102,25 @@ def passes(c: dict[str, Any], b: dict[str, Any], tf: str) -> tuple[bool, str]:
         if c["expectancy_r"] <= b["expectancy_r"]:
             return False, f"V6 beklentisini geçemedi ({c['expectancy_r']:+.3f}R ≤ {b['expectancy_r']:+.3f}R)"
     return True, f"OOS %{c['win_rate_pct']} · PF {c['profit_factor']} · net {c['net_r']:+.2f}R · V6'yı isabet ve beklentide geçti"
+
+
+def passes_v12_1(c: dict[str, Any], b: dict[str, Any], tf: str) -> tuple[bool, str]:
+    """V12.1 selection of C over V6: the V12 gate, OR a clear precision win, OR V6 is negative-EV."""
+    ok, why = passes(c, b, tf)
+    if ok:
+        return ok, why
+    n = int(c.get("count") or 0)
+    if not n or c["net_r"] <= 0:
+        return False, why
+    if (n >= OOS_MIN_N.get(tf, 8) and c["win_rate_pct"] >= CLEAR_WIN_WR and c["profit_factor"] >= CLEAR_WIN_PF
+            and c["win_rate_pct"] >= float(b.get("win_rate_pct") or 0.0) + CLEAR_WIN_MARGIN):
+        return True, (f"OOS %{c['win_rate_pct']} · PF {c['profit_factor']} · net {c['net_r']:+.2f}R · V6 isabetini "
+                      f"{c['win_rate_pct'] - float(b.get('win_rate_pct') or 0.0):.1f} puan geçti (net kazanç kuralı)")
+    if (b.get("count") and float(b["net_r"]) < 0 and n >= NEG_EV_MIN_N.get(tf, 8)
+            and c["win_rate_pct"] >= NEG_EV_WR and c["profit_factor"] >= NEG_EV_PF):
+        return True, (f"V6 bu pencerede negatif beklentili ({b['net_r']:+.2f}R); V12 kârlı: OOS %{c['win_rate_pct']} · "
+                      f"PF {c['profit_factor']} · net {c['net_r']:+.2f}R · {n} işlem")
+    return False, why
 
 
 def _gold_corelab(lab: CellLab) -> CoreLab:
@@ -164,7 +189,7 @@ def _cell(job: tuple[str, str]) -> dict[str, Any]:  # noqa: C901 - one linear pr
         res["C"] = {"oos": rstats([]), "reason_tr": "DEV katlarında pozitif ve isabetli V12 altın ayarı yok"}
     # selection
     b_oos = res["B"]["oos"]
-    ok_c, why_c = passes(res["C"]["oos"], b_oos, tf) if res["C"].get("core") else (False, res["C"].get("reason_tr", ""))
+    ok_c, why_c = passes_v12_1(res["C"]["oos"], b_oos, tf) if res["C"].get("core") else (False, res["C"].get("reason_tr", ""))
     ok_a, why_a = passes(res["A"]["oos"], b_oos, tf)
     if ok_c:
         res.update({"selected": "C", "reason_tr": "V12 altın stratejisi: " + why_c})

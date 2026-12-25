@@ -41,6 +41,9 @@ def test_xauusd_restored_cells_never_degrade_below_pre_v9_baseline() -> None:
             assert c["net_r"] > b["net_r"] and c["profit_factor"] > b["profit_factor"], k
             assert c["profit_factor"] >= 1.25 and c["net_r"] > 0 and c["count"] >= max(10, int(0.6 * b["count"])), k
             assert not (slot.get("dna_features") or {}).get("v9_magnet_exit"), k
+        elif slot.get("engine") == "V12_GOLD":
+            # V12.1 gold tournament pick (rules + evidence checked in test_v12_gold_crypto_isolation)
+            assert str(ev.get("source", "")).startswith("NOVA_V12_1_GOLD_TOURNAMENT"), k
         else:
             assert _strip(slot) == _strip(fx["pair_slots"][k]), f"{k} is not the pre-V9 baseline"
             assert not (slot.get("dna_features") or {}).get("v9_macro_gate"), k

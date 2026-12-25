@@ -157,3 +157,48 @@ def test_engine_dispatches_a_v6_slot_on_crypto_and_core_override_never_replaces_
     res = E.evaluate_nova_series_sync(bars, symbol="BTC/USDT", asset_class="CRYPTO", nova_tf="5m", decimals=2)
     assert res["active_engine"] == ANTI_GRAVITY_V6 and res["learning_namespace"] == "crypto_btc_leader_brain"
     assert apply_core_override(dict(slot), "BTC/USDT", "5m") == slot
+
+
+def test_lookahead_zero_v6_piece_on_crypto_and_fx():
+    from tests.test_v12_gold_crypto_isolation import _bars, _decisions
+    from app.nova.anti_gravity_v6 import ANTI_GRAVITY_V6, evaluate_v6_cell_sync
+
+    keys = ("bar_ts", "direction", "entry_price", "sl_price", "tp1_price", "specialist", "score")
+    for sym, ac, tf, start, step in (("BTC/USDT", "CRYPTO", "15m", 60000.0, 900), ("EURUSD", "FOREX", "1h", 1.08, 3600)):
+        bars = _bars(1100, step, start, 11)
+        cut = 900
+        upto = int(bars[cut - 2]["time"])
+        mutated = [dict(b) for b in bars]
+        for b in mutated[cut:]:
+            b["close"] = round(b["close"] * 1.03, 6)
+            b["high"] = round(max(b["high"] * 1.035, b["close"]), 6)
+        now = bars[-1]["time"] + 10**6
+        a = evaluate_v6_cell_sync(bars, symbol=sym, asset_class=ac, nova_tf=tf, decimals=5, now_ts=now)
+        b = evaluate_v6_cell_sync(mutated, symbol=sym, asset_class=ac, nova_tf=tf, decimals=5, now_ts=now)
+        assert a["active_engine"] == ANTI_GRAVITY_V6
+        assert len(_decisions(a, upto, keys)) >= 10, sym
+        assert _decisions(a, upto, keys) == _decisions(b, upto, keys), sym  # no future bar changes a past decision
+
+
+def test_v12_1_piecewise_registry_pieces_are_valid_and_isolated():
+    from app.nova.anti_gravity_v6 import is_v6_slot
+    from app.nova.domain_isolation import learning_namespace
+    from app.nova.engine import load_nova_registry
+
+    reg = load_nova_registry()
+    summ = reg["summary"]["v12_1_piecewise"]
+    assert summ["lookahead_violations"] == 0
+    for key in summ["adopted_v6"] + summ["upgraded_v12"]:
+        sym, tf = key.split("|")
+        slot = reg["pair_slots"][key]
+        ev = slot["evidence"]
+        assert ev["source"].startswith("NOVA_V12_1_PIECEWISE") and ev["lookahead_violations"] == 0
+        assert slot["learning_namespace"] == learning_namespace(sym)  # never another domain's brain
+        oos, dev = ev["oos_15pct"], ev["dev_validation"]
+        assert oos["count"] >= (8 if tf == "4h" else 12) and oos["net_r"] > 0 and oos["profit_factor"] >= 1.15
+        assert dev["net_r"] > 0  # no OOS-only luck
+        if key in summ["adopted_v6"]:
+            assert is_v6_slot(slot)
+        else:
+            assert slot["core"]["min_agree"] == 1 and slot["core"]["learning_namespace"] == learning_namespace(sym)
+    assert not any(k.startswith("XAUUSD|") for k in summ["adopted_v6"] + summ["upgraded_v12"])  # gold: own tournament

@@ -139,9 +139,12 @@ def select(a: dict[str, Any], contenders: dict[str, dict[str, Any]], tf: str) ->
         return "A", "B / C geçerli değil: mevcut slot korundu (" + "; ".join(
             f"{k}: {c.get('why')}" for k, c in contenders.items()) + ")"
     c = contenders[best_k]["oos"]
+    ao = a["oos"]
+    if not a_ok and ao.get("count") and ao["win_rate_pct"] >= PROTECT_WR and ao["net_r"] > 0 and c["win_rate_pct"] < WEAK_WR:
+        return "A", (f"mevcut slot az örneklemli ama kârlı (%{ao['win_rate_pct']} · {ao['count']} işlem); en iyi aday "
+                     f"({best_k}: %{c['win_rate_pct']}) %60 altında kaldığı için değiştirilmedi")
     if not a_ok:
         return best_k, f"mevcut slot geçersiz ({a_why}) → {best_k}: OOS %{c['win_rate_pct']} · PF {c['profit_factor']} · net {c['net_r']:+.2f}R · {c['count']} işlem"
-    ao = a["oos"]
     if best_obj > objective(ao, tf) and c["win_rate_pct"] > ao["win_rate_pct"] and c["net_r"] >= 0.75 * ao["net_r"]:
         return best_k, f"{best_k} mevcut slotu geçti: %{ao['win_rate_pct']} → %{c['win_rate_pct']} · PF {c['profit_factor']} · net {c['net_r']:+.2f}R"
     return "A", f"en iyi aday ({best_k}: %{c['win_rate_pct']} · net {c['net_r']:+.2f}R) mevcut slotu isabet + net R korumasıyla geçemedi"
@@ -208,8 +211,13 @@ def _cell(job: tuple[str, str, str, bool]) -> dict[str, Any]:
 
     a_dev, a_oos = split(lab.run(None, lab.last_ts + 1))
     res["A"] = {"oos": a_oos, "dev": a_dev}
-    weak = not (a_oos.get("count") and a_oos["win_rate_pct"] >= WEAK_WR and a_oos["net_r"] > 0)
-    if protected or (a_oos.get("count") and a_oos["win_rate_pct"] >= PROTECT_WR and a_oos["net_r"] > 0):
+    weak = not (a_oos.get("count") and a_oos["win_rate_pct"] >= WEAK_WR and a_oos["net_r"] > 0
+                and int(a_oos["count"]) >= OOS_VALID_N.get(tf, OOS_VALID_N_DEFAULT))
+    a_n = int(a_oos.get("count") or 0)
+    a_winner = bool(a_n) and a_oos["win_rate_pct"] >= PROTECT_WR and a_oos["net_r"] > 0
+    # a lock protects a cell while it is still a >= 62 % net-positive winner; a starved high-WR sample is only
+    # protected when it is a lock (otherwise it is benchmarked: see `select`)
+    if a_winner and (protected or a_n >= OOS_VALID_N.get(tf, OOS_VALID_N_DEFAULT)):
         res.update({"status": "PROTECTED", "selected": "A", "reason_tr": "kilitli / %62+ kazanan: dokunulmadı",
                     "sec": round(time.time() - t0, 1)})
         return res
@@ -249,6 +257,8 @@ def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
     reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
     v6_cells, v12_cells = [], []
     for r in results:
+        if r.get("selected") not in ("B", "C"):
+            continue
         key = r["key"]
         sym, tf = key.split("|")
         base_ev = {"source": PROTOCOL, "first_ts": r["first_ts"], "last_ts": r["last_ts"], "cut_ts": r["cut_ts"],
@@ -257,6 +267,7 @@ def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
         old = reg["pair_slots"].get(key) or {}
         if r.get("selected") == "B":
             slot = {**copy.deepcopy(r["B"]["slot"]), "asset_group": old.get("asset_group") or r["B"]["slot"].get("asset_group"),
+                    "council_title_tr": f"{sym} · {V.TF_TR[tf]} Anti-Gravity V6 Parça Konseyi",
                     "calibration_cutoff_ts": int(r["cut_ts"]), "learning_namespace": learning_namespace(sym),
                     "evidence": {**base_ev, "oos_15pct": r["B"]["oos"], "oos_15pct_baseline": r["A"]["oos"],
                                  "dev_validation": r["B"]["dev"]}}

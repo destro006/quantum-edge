@@ -118,8 +118,12 @@ def test_registry_core_slots_are_honest():
         ev = v["evidence"]
         oos = ev["oos_15pct"]
         assert ev["lookahead_violations"] == 0, k
-        assert oos["count"] >= 8 and oos["net_r"] > 0 and oos["profit_factor"] >= 1.2, k
-        assert oos["win_rate_pct"] > ev["oos_15pct_baseline"]["win_rate_pct"], k
+        # V12.1 gold rule: a negative-EV V6 is replaced by a profitable V12 with >= 5 OOS trades on 30m / 1h / 4h
+        neg_ev_gold = v.get("engine") == "V12_GOLD" and k.split("|")[1] in ("30m", "1h", "4h") \
+            and float((ev.get("oos_15pct_v6") or {}).get("net_r", 0.0)) < 0
+        assert oos["count"] >= (5 if neg_ev_gold else 8) and oos["net_r"] > 0 and oos["profit_factor"] >= 1.2, k
+        base = ev.get("oos_15pct_baseline") or ev["oos_15pct_v6"]  # gold tournament: the baseline is the V6 piece
+        assert oos["win_rate_pct"] > base["win_rate_pct"], k
 
 
 def test_legacy_shadow_loops_run_coalesced_and_back_off_under_load():
