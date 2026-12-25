@@ -242,7 +242,8 @@ def test_frozen_v6_package_never_imports_post_v6_engine_code() -> None:
         for mod in banned:
             assert f"from {mod} import" not in src and f"import {mod}" not in src, (f.name, mod)
     reg = json.loads((pkg / "nova_registry.json").read_text(encoding="utf-8"))
-    assert sorted(reg["pair_slots"]) == sorted(f"XAUUSD|{tf}" for tf in TFS)
+    # V12.1: the frozen package carries the full 1d31f59 registry (every cell may run its exact V6 piece)
+    assert len(reg["pair_slots"]) == 154 and all(f"XAUUSD|{tf}" in reg["pair_slots"] for tf in TFS)
 
 
 def test_every_xauusd_timeframe_beats_v6_or_is_restored_to_v6() -> None:

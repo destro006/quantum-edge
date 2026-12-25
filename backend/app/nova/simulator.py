@@ -229,9 +229,22 @@ GOLD_WIDE_RUNNER_EXIT = NovaExitPlan(
     profile_code="GOLD_WIDE_RUNNER", profile_label_tr="Altın Geniş Koşucu Çıkışı (TP1 1R · %50 · koşucu 3.2R)",
     be_trigger_r=0.0, lock_cost_plus_r=0.20,
 )
+# V12.1 domain-neutral exits for the un-starved crypto / FX / index search (no early break-even scratch: the BTC 4h
+# payoff trap was 0.22R BE scratches against full -1R stops)
+WIDE_RUNNER_NO_EARLY_BE_EXIT = NovaExitPlan(
+    tp1_r=1.00, tp1_part=0.50, lock_r_after_tp1=0.20, tp2_r=3.00, trail_atr_mult=2.10, max_fee_to_tp1_ratio=0.18,
+    profile_code="WIDE_RUNNER_NO_EARLY_BE", profile_label_tr="Geniş Koşucu Çıkışı (TP1 1R · %50 · erken BE yok)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
+BALANCED_NO_EARLY_BE_EXIT = NovaExitPlan(
+    tp1_r=0.95, tp1_part=0.60, lock_r_after_tp1=0.18, tp2_r=2.20, trail_atr_mult=1.85, max_fee_to_tp1_ratio=0.19,
+    profile_code="BALANCED_NO_EARLY_BE", profile_label_tr="Dengeli Çıkış (TP1 0.95R · %60 · erken BE yok)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
 PRECISION_EXITS: dict[str, NovaExitPlan] = {
     "PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT,
     "GOLD_1M_SCALP": GOLD_1M_SCALP_EXIT, "GOLD_SWING_092": GOLD_SWING_092_EXIT, "GOLD_WIDE_RUNNER": GOLD_WIDE_RUNNER_EXIT,
+    "WIDE_RUNNER_NO_EARLY_BE": WIDE_RUNNER_NO_EARLY_BE_EXIT, "BALANCED_NO_EARLY_BE": BALANCED_NO_EARLY_BE_EXIT,
 }
 PRECISION_SCALP_MIN_SL_ATR = 1.35  # stop floor (x structural ATR) for PRECISION_65_SCALP on 1m / 5m / 10m
 PRECISION_SCALP_FLOOR_TFS = frozenset({"1m", "5m", "10m"})

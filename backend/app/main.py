@@ -16,6 +16,7 @@ import zlib
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 import httpx
 
@@ -469,6 +470,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# V12.1: outermost, so the body it compresses is already redacted (AuthGuard) and carries CORS headers. Starlette skips
+# text/event-stream and WebSocket scopes; large NOVA / history JSON shrinks ~8-10x on the wire.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 def _detect_release_sha() -> str:

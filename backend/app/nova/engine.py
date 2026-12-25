@@ -1286,6 +1286,7 @@ def evaluate_nova_series_sync(
         return evaluate_unified_core_sync(closed_bars, slot, symbol=symbol, asset_class=asset_class, nova_tf=nova_tf,
                                           decimals=decimals, now_ts=now_ts, cost_mult=cost_mult,
                                           btc_leader_timeline=btc_leader_timeline)
+    from app.nova.anti_gravity_v6 import evaluate_v6_cell_sync
     from app.nova.gold_engine import GOLD_BANNED_FLAGS, evaluate_v6_sync, is_gold, is_v6_slot
 
     if is_gold(symbol) and is_v6_slot(slot):
@@ -1298,6 +1299,19 @@ def evaluate_nova_series_sync(
             use_stored_derivatives=use_stored_derivatives, live_news_check=live_news_check, now_ts=now_ts,
             paper_outcomes=paper_outcomes, cost_mult=cost_mult, slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
+        )
+    if is_v6_slot(slot):
+        # V12.1: any other cell (crypto / FX / indices / silver) may run the frozen Anti-Gravity V6 engine as its piece,
+        # with its own learning namespace only (crypto timelines reach crypto cells only)
+        return evaluate_v6_cell_sync(
+            closed_bars, symbol=symbol, asset_class=asset_class, nova_tf=nova_tf, decimals=decimals,
+            consensus_only=consensus_only, aplus_only=aplus_only, htf_closed_bars=htf_closed_bars,
+            htf_filter_enabled=htf_filter_enabled, orderflow_filter_enabled=orderflow_filter_enabled,
+            session_news_shield_enabled=session_news_shield_enabled, dynamic_exit_enabled=dynamic_exit_enabled,
+            adaptive_weights_pack=adaptive_weights_pack, use_stored_derivatives=use_stored_derivatives,
+            live_news_check=live_news_check, now_ts=now_ts, paper_outcomes=paper_outcomes, cost_mult=cost_mult,
+            slippage_bps=slippage_bps, entry_delay_bars=entry_delay_bars, btc_leader_timeline=btc_leader_timeline,
+            crypto_sector_timeline=crypto_sector_timeline,
         )
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})

@@ -13,7 +13,6 @@ Gold never shares a rule, an adaptive weight, an rvol gate or an exit multiplier
 
 from __future__ import annotations
 
-import inspect
 from typing import Any, Optional, Sequence
 
 from app.nova.domain_isolation import GOLD_NAMESPACE, GOLD_SYMBOL
@@ -75,40 +74,16 @@ def v6_slot_for(nova_tf: str) -> dict[str, Any]:
 def evaluate_v6_sync(
     closed_bars: Sequence[dict[str, Any]], *, nova_tf: str, cost_parity: bool = True, **kwargs: Any
 ) -> dict[str, Any]:
-    """Runs the frozen V6 engine on XAUUSD. Only arguments V6 knows are forwarded; learning data is gold-only."""
-    v6 = _v6_engine()
-    accepted = set(inspect.signature(v6.evaluate_nova_series_sync).parameters)
-    fwd = {k: v for k, v in kwargs.items() if k in accepted and k not in ("symbol", "nova_tf", "closed_bars")}
-    fwd["adaptive_weights_pack"] = gold_only_weights_pack_v6(kwargs.get("adaptive_weights_pack"))
-    # gold-only paper outcomes, re-stamped with the version V6 filters on (it only learns from "its own" trades)
-    gold_po = [p for p in (kwargs.get("paper_outcomes") or []) if is_gold(str(p.get("symbol") or GOLD_SYMBOL))]
-    fwd["paper_outcomes"] = [{**p, "engine_version": v6.NOVA_ENGINE_VERSION} for p in gold_po] or None
-    fwd["btc_leader_timeline"] = None  # gold never reads the crypto leader
-    fwd["crypto_sector_timeline"] = None
-    base_mult = float(fwd.get("cost_mult", 1.0) or 1.0)
-    if cost_parity:
-        fwd["cost_mult"] = base_mult * gold_cost_rate() / V6_COST_RATE
-    fwd.setdefault("asset_class", "COMMODITIES")
-    res = v6.evaluate_nova_series_sync(closed_bars, symbol=GOLD_SYMBOL, nova_tf=nova_tf, **fwd)
-    # the platform ledger / paper-learning keys stay on the live engine id + version (V6 is the decision logic only)
-    from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
+    """Runs the frozen V6 engine on XAUUSD (V12.1: through the generic per-cell V6 runner, identical inputs for gold:
+    gold-only weights and paper outcomes, no crypto timelines, V6 0.00045 -> live 0.00012 cost)."""
+    from app.nova.anti_gravity_v6 import evaluate_v6_cell_sync
 
-    res["engine_id"], res["engine_version"] = NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
-    for tr in [s.get("decision_trace") for s in res.get("signals") or []] + [(res.get("xray") or {}).get("last_decision_trace")]:
-        if isinstance(tr, dict):
-            tr["engine_version"] = NOVA_ENGINE_VERSION
-            tr["active_engine"] = ANTI_GRAVITY_V6
-    for s in res.get("signals") or []:
-        if "engine_version" in s:
-            s["engine_version"] = NOVA_ENGINE_VERSION
-        if "engine_id" in s:
-            s["engine_id"] = NOVA_ENGINE_ID
-    res["active_engine"] = ANTI_GRAVITY_V6
+    asset_class = str(kwargs.pop("asset_class", None) or "COMMODITIES")
+    kwargs.pop("symbol", None)
+    res = evaluate_v6_cell_sync(closed_bars, symbol=GOLD_SYMBOL, asset_class=asset_class, nova_tf=nova_tf,
+                                cost_parity=cost_parity, **kwargs)
     res["active_engine_tr"] = ENGINE_LABEL_TR[ANTI_GRAVITY_V6]
     res["learning_namespace"] = GOLD_NAMESPACE
-    for s in res.get("signals") or []:
-        s.setdefault("bars_held", 0)
-        s.setdefault("mfe_before_sl_r", 0.0)
     return res
 
 

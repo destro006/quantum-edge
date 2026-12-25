@@ -104,6 +104,7 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("mfe_before_sl_r", "REAL NOT NULL DEFAULT 0.0"),
     ("bars_held", "INTEGER NOT NULL DEFAULT 0"),
     ("dna_cell", "TEXT NOT NULL DEFAULT ''"),
+    ("slot_fp", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -133,6 +134,62 @@ def _replay_fingerprints() -> dict[str, str]:
     out = {k: _fp(v) for k, v in (reg.get("pair_slots") or {}).items()}
     out[_GROUP_CELL] = _fp(reg.get("slots") or {})
     return out
+
+
+_SLOT_FP_VOLATILE_KEYS = frozenset({"evidence", "calibration_cutoff_ts", "council_title_tr", "updated_ts"})
+
+
+def slot_fingerprint(slot: dict[str, Any]) -> str:
+    """Fingerprint of the decision-relevant slot config (books, core, engine, entry / exit policy). Evidence, labels and
+    the calibration cut do not change which trades the slot takes, so they are left out."""
+    clean = {k: v for k, v in (slot or {}).items() if k not in _SLOT_FP_VOLATILE_KEYS}
+    return hashlib.sha1(json.dumps(clean, sort_keys=True, default=str).encode()).hexdigest()[:20]
+
+
+def active_slot_fingerprint(symbol: str, asset_class: str, timeframe: str) -> str:
+    """Fingerprint of the slot that actually runs the cell now (pair / group slot plus a governor core override)."""
+    try:
+        from app.nova.core_override import apply_core_override
+        from app.nova.engine import get_slot_config, resolve_asset_group
+
+        slot = get_slot_config(symbol, resolve_asset_group(symbol, asset_class), timeframe)
+        return slot_fingerprint(apply_core_override(slot, symbol, timeframe))
+    except Exception:
+        return ""
+
+
+def _same_trade(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    if str(a.get("direction")) != str(b.get("direction")):
+        return False
+    tol = max(abs(float(a.get("entry_price") or 0.0) - float(a.get("sl_price") or 0.0)) * 0.02, 1e-9)
+    return (abs(float(a.get("entry_price") or 0.0) - float(b.get("entry_price") or 0.0)) <= tol
+            and abs(float(a.get("sl_price") or 0.0) - float(b.get("sl_price") or 0.0)) <= tol)
+
+
+def split_active_slot_rows(
+    persisted: Sequence[dict[str, Any]], computed: Sequence[dict[str, Any]], active_fp: str
+) -> tuple[list[dict[str, Any]], int]:
+    """Ledger rows as the ACTIVE slot sees them, plus how many superseded live rows were set aside.
+
+    A live-forward row counts for the active slot's badge only when it was recorded under that slot (`slot_fp`) or the
+    active slot reproduces the same trade at that bar. A live row of an earlier, discarded config ("zombie") stays in
+    the ledger and archive as learning memory, but on this view its bar shows the active slot's own replayed signal
+    (if it has one there), so an old config's live losses never pollute the current slot's accuracy."""
+    by_bar = {int(c["bar_ts"]): c for c in computed}
+    out: list[dict[str, Any]] = []
+    superseded = 0
+    for r in persisted:
+        if not r.get("is_live_forward"):
+            out.append(r)
+            continue
+        cur = by_bar.get(int(r["bar_ts"]))
+        if (active_fp and str(r.get("slot_fp") or "") == active_fp) or (cur is not None and _same_trade(r, cur)):
+            out.append(r)
+            continue
+        superseded += 1
+        if cur is not None:
+            out.append({**cur, "is_live_forward": False, "superseded_live_row": True})
+    return out, superseded
 
 
 def _refresh_changed_cell_replays(conn: sqlite3.Connection) -> int:
@@ -396,6 +453,7 @@ def sync_and_read_nova_ledger_sync(
     aplus_only: bool = False,
     db_path: Optional[Path] = None,
     closed_bars: Optional[Sequence[dict[str, Any]]] = None,
+    slot_fp: str = "",
 ) -> list[dict[str, Any]]:
     """
     Version-scoped append-only `INSERT OR IGNORE` persistence: once anchored at `(symbol, timeframe, bar_ts)`
@@ -427,8 +485,8 @@ def sync_and_read_nova_ledger_sync(
                         mfe_r, mae_r, pathology, pathology_tr,
                         outcome, outcome_label_tr, realized_r, exit_reason, resolved_ts,
                         reason_tr, is_live_forward, created_at,
-                        cost_r, mfe_before_sl_r, bars_held, dna_cell
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        cost_r, mfe_before_sl_r, bars_held, dna_cell, slot_fp
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -471,6 +529,7 @@ def sync_and_read_nova_ledger_sync(
                             float(s.get("mfe_before_sl_r", 0.0) or 0.0),
                             int(s.get("bars_held", 0) or 0),
                             str(s.get("dna_cell") or ""),
+                            str(slot_fp or ""),
                         )
                         for s in computed_signals
                     ],
@@ -656,6 +715,7 @@ def _row_to_signal_dict(r: sqlite3.Row) -> dict[str, Any]:
         "mfe_before_sl_r": float(r["mfe_before_sl_r"]) if "mfe_before_sl_r" in keys and r["mfe_before_sl_r"] is not None else 0.0,
         "bars_held": int(r["bars_held"]) if "bars_held" in keys and r["bars_held"] is not None else 0,
         "dna_cell": str(r["dna_cell"]) if "dna_cell" in keys and r["dna_cell"] else "",
+        "slot_fp": str(r["slot_fp"]) if "slot_fp" in keys and r["slot_fp"] else "",
     }
 
 
@@ -669,6 +729,7 @@ async def sync_and_read_nova_ledger(
     aplus_only: bool = False,
     db_path: Optional[Path] = None,
     closed_bars: Optional[Sequence[dict[str, Any]]] = None,
+    slot_fp: str = "",
 ) -> list[dict[str, Any]]:
     return await asyncio.to_thread(
         sync_and_read_nova_ledger_sync,
@@ -680,4 +741,5 @@ async def sync_and_read_nova_ledger(
         aplus_only=aplus_only,
         db_path=db_path,
         closed_bars=closed_bars,
+        slot_fp=slot_fp,
     )

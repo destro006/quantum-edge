@@ -47,7 +47,7 @@ MIN_N = 8
 WINDOWS: tuple[tuple[str, int], ...] = (("24s", 86400), ("7g", 7 * 86400), ("30g", 30 * 86400))
 META_GRID: tuple[float, ...] = (0.50, 0.55, 0.60)
 MAX_CORE_SEARCHES_PER_RUN = 6  # V11.2: compact Unified AI Core searches per sweep (CPU budget on the live server)
-ENGINE_TR = {"ANTI_GRAVITY_V6": "Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)", "UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
+ENGINE_TR = {"ANTI_GRAVITY_V6": "Anti-Gravity V6 (1d31f59) parça motoru", "UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
              "LEGACY": "Klasik konsey"}
 STATUS_TR = {
     "ACİL_İYİLEŞTİRME": "Acil iyileştirme (isabet %60 altı)",
@@ -170,9 +170,13 @@ def registry_fingerprint() -> str:
     try:
         from app.nova.engine import load_nova_registry
 
+        from app.nova.ledger import slot_fingerprint
+
         reg = load_nova_registry()
-        rows = sorted((k, str((v.get("core") or {}).get("id") or ""), str((v.get("evidence") or {}).get("source") or ""),
-                       bool(v.get("one_open_per_side"))) for k, v in (reg.get("pair_slots") or {}).items())
+        # V12.1: every decision-relevant slot field (engine, books, core, entry / exit policy, one-open), plus group slots
+        rows = sorted((k, slot_fingerprint(v), str((v.get("evidence") or {}).get("source") or ""))
+                      for k, v in (reg.get("pair_slots") or {}).items())
+        rows.append(("__group__", slot_fingerprint(reg.get("slots") or {}), ""))
         return hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
     except Exception:
         return ""

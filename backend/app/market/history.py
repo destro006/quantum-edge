@@ -82,6 +82,8 @@ RANGE_DAYS_MAP: dict[str, int] = {
 }
 
 MAX_CANDLES_CAP = 6000
+# V12.1: walk-forward research depth (public market data only): 60 days of native 5m bars (~11,900 for a 23h market)
+RESEARCH_MAX_BARS = 18000
 
 BINANCE_SYMBOL_MAP: dict[str, str] = {
     sym: str(route["binance_symbol"])
@@ -166,23 +168,27 @@ async def ensure_ohlcv_cache_table() -> None:
         await conn.close()
 
 
-def resolve_effective_timeframe(requested_tf: str, range_key: str) -> tuple[str, int, str | None]:
+def resolve_effective_timeframe(
+    requested_tf: str, range_key: str, max_bars: int = 0
+) -> tuple[str, int, str | None]:
     """
     Returns `(effective_tf, days, resolution_note_tr)`.
-    Adapts granularity ONLY if `days * 86400 / tf_sec > 6000` so browser WebGL stays 120fps.
+    Adapts granularity ONLY if `days * 86400 / tf_sec > cap` so browser WebGL stays 120fps. The chart uses the 6,000
+    default; walk-forward research may ask for up to RESEARCH_MAX_BARS native bars (e.g. Yahoo's full 60-day 5m pull).
     """
+    cap = max(MAX_CANDLES_CAP, min(int(max_bars or 0), RESEARCH_MAX_BARS))
     rk = (range_key or "1G").strip().upper()
     days = RANGE_DAYS_MAP.get(rk, 7)
     tf = normalize_timeframe(requested_tf, default="15m")
     ordered_tfs = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"]
 
     raw_bars = (days * 86400) // TF_SECONDS[tf]
-    if raw_bars <= MAX_CANDLES_CAP:
+    if raw_bars <= cap:
         return tf, days, None
 
     eff_tf = tf
     for cand_tf in ordered_tfs[ordered_tfs.index(tf) :]:
-        if (days * 86400) // TF_SECONDS[cand_tf] <= MAX_CANDLES_CAP:
+        if (days * 86400) // TF_SECONDS[cand_tf] <= cap:
             eff_tf = cand_tf
             break
 
@@ -453,6 +459,7 @@ async def load_deep_chart_history(
     range_key: str = "1H",
     allow_network: bool = True,
     include_warmup_bars: int = 45,
+    max_bars: int = 0,
 ) -> dict[str, Any]:
     """
     Unified deep historical candle loader for `1G`, `1H`, `1A`, and `3A`.
@@ -461,7 +468,8 @@ async def load_deep_chart_history(
     """
     spec = get_instrument(symbol)
     req_tf = normalize_timeframe(timeframe, default="15m")
-    eff_tf, days, res_note = resolve_effective_timeframe(req_tf, range_key)
+    eff_tf, days, res_note = resolve_effective_timeframe(req_tf, range_key, max_bars)
+    visible_cap = max(MAX_CANDLES_CAP, min(int(max_bars or 0), RESEARCH_MAX_BARS))
     step = TF_SECONDS.get(eff_tf, 900)
 
     sched = evaluate_market_schedule(spec.symbol)
@@ -632,8 +640,8 @@ async def load_deep_chart_history(
 
     ordered_all = [merged[t] for t in sorted(merged) if t <= end_ts + step]
     visible = [b for b in ordered_all if int(b["time"]) >= window_start_ts]
-    if len(visible) > MAX_CANDLES_CAP:
-        visible = visible[-MAX_CANDLES_CAP:]
+    if len(visible) > visible_cap:
+        visible = visible[-visible_cap:]
 
     synthetic_count = sum(1 for b in visible if b.get("synthetic"))
     if synthetic_count > 0:
@@ -669,6 +677,7 @@ async def get_market_history_endpoint(
     symbol: str = Query("XAUUSD"),
     timeframe: str = Query("15m"),
     range_key: str = Query("1H", alias="range"),
+    max_bars: int = Query(0, ge=0, le=18000),
 ) -> dict[str, Any]:
     try:
         pack = await load_deep_chart_history(
@@ -676,6 +685,7 @@ async def get_market_history_endpoint(
             timeframe=timeframe,
             range_key=range_key,
             allow_network=True,
+            max_bars=max_bars,
         )
         pack.pop("_all_with_warmup", None)
         return pack

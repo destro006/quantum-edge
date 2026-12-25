@@ -42,7 +42,13 @@ from app.nova.engine import (
     resolve_asset_group,
     resolve_nova_timeframe,
 )
-from app.nova.ledger import forward_ledger_summary_sync, forward_start_ts_sync, sync_and_read_nova_ledger
+from app.nova.ledger import (
+    active_slot_fingerprint,
+    forward_ledger_summary_sync,
+    forward_start_ts_sync,
+    split_active_slot_rows,
+    sync_and_read_nova_ledger,
+)
 from app.nova.paper_learning import (
     backfill_verified_nova_paper_trades_sync,
     load_causal_paper_outcomes_sync,
@@ -497,6 +503,7 @@ async def _compute_full_nova_slot_async(
             int(reg.get("calibration_cutoff_ts") or reg_ts or 0), int(run_slot.get("calibration_cutoff_ts") or 0)
         )
         all_sigs = res.get("signals") or []
+        active_fp = await asyncio.to_thread(active_slot_fingerprint, spec.symbol, spec.asset_class, nova_tf)
         persisted_all = await sync_and_read_nova_ledger(
             spec.symbol,
             nova_tf,
@@ -505,7 +512,11 @@ async def _compute_full_nova_slot_async(
             window_start_ts=0,
             aplus_only=False,
             closed_bars=bars,
+            slot_fp=active_fp,
         )
+        # V12.1: the chart / badge view of the ledger belongs to the ACTIVE slot only (superseded live rows are kept
+        # as learning memory in persisted_all, never mixed into the current slot's accuracy)
+        persisted_active, superseded_live = split_active_slot_rows(persisted_all, all_sigs, active_fp)
 
         # Self-healing parity brain: instant post-mortem + blind-gated remediation, fire-and-forget (never awaited).
         try:
@@ -553,6 +564,9 @@ async def _compute_full_nova_slot_async(
             "res": res,
             "all_sigs": all_sigs,
             "persisted_all": persisted_all,
+            "persisted_active": persisted_active,
+            "superseded_live_rows": superseded_live,
+            "slot_fp": active_fp,
             "ai_cortex": ai_cortex,
             "paper_outcomes_applied": len(paper_rows),
             "forward_start_ts": forward_start_ts,
@@ -570,6 +584,18 @@ async def _compute_full_nova_slot_async(
         return await task
     finally:
         _NOVA_INFLIGHT_EVALS.pop(inflight_key, None)
+
+
+# V12.1: background warms (sibling timeframes of every opened symbol) run at most two evaluations at a time, so a burst
+# of chart opens right after a deploy never starves the foreground requests of CPU (cold p90 was 18 s, worst 40 s).
+_BG_WARM_SEM: Optional[asyncio.Semaphore] = None
+
+
+def _bg_warm_semaphore() -> asyncio.Semaphore:
+    global _BG_WARM_SEM
+    if _BG_WARM_SEM is None:
+        _BG_WARM_SEM = asyncio.Semaphore(2)
+    return _BG_WARM_SEM
 
 
 def _schedule_sibling_timeframes_warm(spec: InstrumentSpec, active_nova_tf: str, cfg: dict[str, Any]) -> None:
@@ -600,9 +626,10 @@ def _schedule_sibling_timeframes_warm(spec: InstrumentSpec, active_nova_tf: str,
                 else 99,
             )
             for tf_w in priority:
-                await _compute_full_nova_slot_async(
-                    spec, tf_w, cfg, time.time(), allow_stale_while_revalidate=False
-                )
+                async with _bg_warm_semaphore():
+                    await _compute_full_nova_slot_async(
+                        spec, tf_w, cfg, time.time(), allow_stale_while_revalidate=False
+                    )
                 await asyncio.sleep(0.005)
         except Exception as exc:
             logger.debug("[NOVA] Sibling warm warning for %s: %s", spec.symbol, exc)
@@ -630,7 +657,7 @@ def _format_nova_signals_payload(
     # 1G on a 1h/4h chart used to keep only 2-4 signals: always show at least MIN_VISIBLE_BARS bars of history.
     window_start_ts = min(int(window_start_ts), int(time.time()) - MIN_VISIBLE_BARS * TF_SEC_MAP.get(nova_tf, 900))
     all_sigs = eval_pack["all_sigs"]
-    persisted_all = eval_pack["persisted_all"]
+    persisted_all = eval_pack.get("persisted_active", eval_pack["persisted_all"])
 
     visible_all_sigs = [s for s in all_sigs if s.get("quality_grade") == "A+"] if aplus_only else all_sigs
     persisted_filtered = (
@@ -751,6 +778,10 @@ def _format_nova_signals_payload(
         "in_sample_note_tr": "Kalibrasyon dönemindeki geçmiş tekrar örneklem-içidir: isabet olarak sayılmaz.",
         "forward_start_ts": int(eval_pack.get("forward_start_ts") or 0),
         "calibration_cutoff_ts": cutoff_ts,
+        "superseded_live_rows": int(eval_pack.get("superseded_live_rows") or 0),
+        "superseded_note_tr": (
+            "Önceki (değiştirilmiş) yapılandırmaların canlı kayıtları öğrenme hafızasında saklanır; aktif slotun isabetine katılmaz."
+        ),
         "total_signals_available": len(persisted_filtered or visible_all_sigs),
         "last_signal": last_sig,
         "signals": persisted_in_range,
@@ -976,9 +1007,14 @@ async def run_daily_accuracy(trigger: str = "schedule", symbols: Optional[list[s
     return await get_governor().run_once(_governor_eval, specs=specs, trigger=trigger, load_x=_governor_load_x)
 
 
+GOVERNOR_BOOT_DELAY_SEC = 60.0
+
+
 async def background_daily_accuracy_loop() -> None:
-    """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes (catch-up run ~10 min after boot if the last is > 26 h old)."""
-    await asyncio.sleep(600.0)
+    """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes. V12.1: 60 s after boot a sweep runs at once when the
+    registry's slots changed since the last run (a deploy of new slots) or the last run is > 26 h old, so the admin
+    accuracy table measures the deployed slots without a manual trigger (it also warms every cell's evaluation)."""
+    await asyncio.sleep(GOVERNOR_BOOT_DELAY_SEC)
     try:
         from app.nova.daily_accuracy_governor import registry_fingerprint
 
