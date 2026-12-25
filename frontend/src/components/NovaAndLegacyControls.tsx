@@ -477,7 +477,7 @@ export function NovaAndLegacyControls({
             </div>
           )}
 
-          {matchedPack?.xray && (
+          {matchedPack?.xray && Object.keys(matchedPack.xray).length > 0 && (
             <div className="mb-2 rounded-lg border border-hairline bg-canvas/80 p-2 text-[10.5px] space-y-1">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="font-semibold text-emerald-300">{matchedPack.xray.badge_tr}</span>

@@ -40,7 +40,7 @@ _DROP_KEYS = frozenset({
 # removed (clients treat a missing field as "not measured")
 _REMOVE_KEYS = frozenset({
     "entry_snapshot_json", "entry_snapshot", "feature_vector", "hurst_proxy", "kaufman_er", "avg_kaufman_er",
-    "avg_hurst", "avg_hurst_proxy", "adx", "chop", "rsi", "rsi4", "macd", "vwap_dev", "vwap_zscore", "squeeze_zscore",
+    "avg_hurst", "avg_hurst_proxy", "adx", "chop", "rsi4", "vwap_dev", "vwap_zscore", "squeeze_zscore",
 })
 # filter / veto explanations carry the rule itself ("HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters"): only the label
 # before ":" / "(" is public ("Üst Zaman Dilimi Uyumsuz")
@@ -63,6 +63,8 @@ _INDICATOR_RE = re.compile(
     r"Chandelier|Heikin[- ]?Ashi|Williams\s*%R)(?![A-Za-z_])[\s\d.,/:+\-–%=]*",
     re.IGNORECASE,
 )
+# third-party news text is shown verbatim (titles, links, sources); every other free-text string loses indicator names
+_VERBATIM_KEYS = frozenset({"title", "title_tr", "url", "link", "source", "source_name", "author", "symbol", "display_name"})
 _PAREN_RE = re.compile(r"\s*[(\[][^)\]]*[)\]]")
 
 _name_re: Optional[re.Pattern[str]] = None
@@ -184,7 +186,11 @@ def redact(obj: Any, _depth: int = 0) -> Any:
         for k, v in obj.items():
             if k in _REMOVE_KEYS:
                 continue
-            if k in _DROP_KEYS:
+            if k == "indicators" and isinstance(v, dict) and "ema20" in v:
+                out[k] = v  # public chart plotting series (EMA ribbon / VWAP line the member sees on the chart)
+            elif k in ("custom_lines", "oscillators", "indicators_config", "buy_sell_settings"):
+                out[k] = v  # the member's own chart tools (standard indicators they configured themselves)
+            elif k in _DROP_KEYS:
                 out[k] = _empty_like(v)
             elif k in _RENAME_KEYS:
                 out[k] = _RENAME_KEYS[k] if v not in (None, "") else v
@@ -200,6 +206,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 out[k] = scrub_indicators(v) or ("Quantum AI Kurulumu" if v else v)
             elif k == "entry_fill" and isinstance(v, str):
                 out[k] = v
+            elif k in _VERBATIM_KEYS and isinstance(v, str):
+                out[k] = scrub_text(v)
             else:
                 out[k] = redact(v, _depth + 1)
         if is_signal and isinstance(obj.get("entry_plan"), dict):
@@ -208,6 +216,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
     if isinstance(obj, list):
         return [redact(v, _depth + 1) for v in obj]
     if isinstance(obj, str):
+        if " " in obj and _INDICATOR_RE.search(obj):
+            return scrub_indicators(obj)
         return scrub_text(obj)
     return obj
 
@@ -216,4 +226,4 @@ def needs_redaction(raw: str) -> bool:
     """Cheap pre-check so plain tick frames skip JSON parsing."""
     if any(f'"{m}"' in raw for m in _CHEAP_MARKERS):
         return True
-    return bool(_internal_name_regex().search(raw))
+    return bool(_internal_name_regex().search(raw) or _INDICATOR_RE.search(raw))

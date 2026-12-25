@@ -40,11 +40,23 @@ MEMBER_PREFIXES = (
     "/api/autopilot", "/api/assistant", "/api/alerts", "/api/workspace", "/api/execution", "/api/whatsapp",
     "/api/recipients", "/api/accounts", "/api/settings", "/api/ai",
 )
-REDACT_PREFIXES = ("/api/nova", "/api/apex", "/api/personal")
+# V11.2: every API JSON response is redacted for non-admins (legacy /api/signals, scanners, sims carried indicator
+# rules); only auth / health / version and raw market data (candles, quotes: no strategy internals) are passed through
+REDACT_PREFIXES = ("/api/",)
+NO_REDACT_PREFIXES = ("/api/auth/", "/api/health", "/api/system/version", "/api/mobile/", "/api/market", "/api/stream")
 GUEST_METHODS = ("GET", "HEAD")
 GUEST_USER: dict[str, Any] = {"role": "guest", "is_guest": True}
 _CACHE_TTL = 20.0
 _cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
+
+
+def needs_http_redaction(path: str) -> bool:
+    """Non-admin JSON responses that may carry engine internals (the chart analysis route carries the live signal)."""
+    if not _starts(path, REDACT_PREFIXES):
+        return False
+    if path.startswith("/api/market") and path.rstrip("/").endswith("/analysis"):
+        return True
+    return not _starts(path, NO_REDACT_PREFIXES)
 
 
 def auth_required() -> bool:
@@ -192,7 +204,7 @@ class AuthGuardMiddleware:
 
             await self.app(scope, receive, ws_send)
             return
-        if not _starts(path, REDACT_PREFIXES):
+        if not needs_http_redaction(path):
             await self.app(scope, receive, send)
             return
         start: dict[str, Any] = {}

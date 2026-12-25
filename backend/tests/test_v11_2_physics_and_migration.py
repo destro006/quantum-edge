@@ -185,5 +185,21 @@ def test_v11_2_redaction_strips_indicator_text_and_entry_feature_vectors() -> No
                       "block_reason": "RSI(4) / Aşırı Alım Koruması (RSI4=81.4, VWAP=+4.06 ATR)"})
     assert blocked["htf_bias"] == "Üst Zaman Dilimi Uyumsuz" and blocked["block_reason"] == "Aşırı Alım Koruması"
     assert rule_label("Piyasa kapalı") == "Piyasa kapalı"
+    ev = redact({"events": [{"headline_en": "AUDUSD (INTRADAY) early exit leak fixed -> ATR trailing & TP extension enabled",
+                             "reason_tr": "ETH/USDT INTRADAY [STRONG_TREND] ADX 37 (-1.00R) -> Min. skor eşiği +3.0p artırıldı",
+                             "title": "Bitcoin RSI hits a 3-month high", "kind": "VWAP"}]})["events"][0]
+    assert "ATR" not in ev["headline_en"] and "ADX" not in ev["reason_tr"] and "artırıldı" in ev["reason_tr"]
+    assert ev["title"] == "Bitcoin RSI hits a 3-month high" and ev["kind"] == "VWAP"  # news titles / enum codes kept
+    from app.auth import guard
+
+    assert guard._starts("/api/signals", guard.REDACT_PREFIXES) and not guard._starts("/api/signals", guard.NO_REDACT_PREFIXES)
+    assert guard.needs_http_redaction("/api/signals") and guard.needs_http_redaction("/api/market/BTC/USDT/analysis")
+    assert not guard.needs_http_redaction("/api/market/history") and not guard.needs_http_redaction("/api/market/BTC/USDT/candles")
+    assert not guard.needs_http_redaction("/api/auth/me") and not guard.needs_http_redaction("/api/health")
+    chart = redact({"indicators": {"ema20": [{"time": 1, "value": 2.0}], "ema50": [], "ema200": [], "vwap": []},
+                    "custom_lines": [{"label": "EMA 20", "points": []}], "oscillators": {"rsi": {"enabled": True}},
+                    "signal": {"direction": "BUY", "entry_low": 1.0, "stop_loss": 0.9, "hurst_proxy": 0.5}})
+    assert chart["indicators"]["ema20"] == [{"time": 1, "value": 2.0}] and chart["custom_lines"][0]["label"] == "EMA 20"
+    assert chart["oscillators"] == {"rsi": {"enabled": True}} and "hurst_proxy" not in chart["signal"]
     lesson = redact({"lessons": [{"direction": "SELL", "pnl_r": -0.06, "adx": 30.8, "chop": 47.2, "utc_hour": 17}]})
     assert lesson["lessons"][0] == {"direction": "SELL", "pnl_r": -0.06, "utc_hour": 17}
