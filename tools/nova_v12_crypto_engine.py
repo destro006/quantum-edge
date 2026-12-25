@@ -131,6 +131,38 @@ def _cell(job: tuple[str, str, str]) -> dict[str, Any]:
     return r
 
 
+def live_baseline(r: dict[str, Any]) -> dict[str, Any]:
+    """The baseline a candidate must beat is the slot that actually goes live when it is not promoted. The inherited
+    V11.2 rule re-measured every weak legacy cell with one open trade per side; that is kept only where it raises the
+    cell's OOS net R. Where the raw slot earns more (XRP 5m: 120 trades · PF 2.06 · +22.6R raw vs +2.38R one-open)
+    one-open is dropped and the candidate is re-gated against the raw slot (candidates are independent of the
+    baseline, so this equals a fresh run)."""
+    raw, oo = r.get("oos_baseline_raw"), r.get("oos_baseline")
+    if not raw or not r.get("one_open_per_side") or r.get("status") == "LOCKED":
+        return r
+    rn, on = float(raw.get("net_r") or 0.0), float(oo.get("net_r") or 0.0)
+    if on > rn:
+        return r
+    r = {**r, "oos_baseline": raw, "oos_baseline_one_open": oo, "one_open_per_side": False,
+         "one_open_decision": "DROP" if rn > on else "KEEP_SLOT"}
+    return V.regate(r)
+
+
+def protect_winner(r: dict[str, Any]) -> dict[str, Any]:
+    """V12 winner protection: a profitable live slot (PF >= 1.25, net R > 0) is never swapped for a candidate that keeps
+    less than 75 % of its OOS net R, however high the candidate's win rate on a small sample (gate_v4 calls any slot
+    under 55 % 'broken', which would trade +22.6R of real edge for a 9-trade sample)."""
+    if r.get("status") != "PROMOTED":
+        return r
+    b, c = r["oos_baseline"], r["oos_candidate"]
+    bn, bpf = float(b.get("net_r") or 0.0), float(b.get("profit_factor") or 0.0)
+    if bn > 0 and bpf >= 1.25 and float(c["net_r"]) < 0.75 * bn:
+        return {**r, "status": "REJECTED", "reason_tr": (
+            f"kazanan slot korundu: temel PF {bpf:.2f} · net {bn:+.2f}R, aday net {float(c['net_r']):+.2f}R "
+            f"(%{c['win_rate_pct']} · {c['count']} işlem) net R'nin %75'ini koruyamadı")}
+    return r
+
+
 def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
     from app.nova.crypto_engine import crypto_namespace
     from app.nova.engine import REGISTRY_PATH
@@ -171,6 +203,8 @@ def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
             slot["one_open_per_side"] = True
             reg["pair_slots"][key] = slot
             one_open.append(key)
+        elif r.get("one_open_decision") == "DROP" and key in reg["pair_slots"]:
+            reg["pair_slots"][key].pop("one_open_per_side", None)
     reg.setdefault("summary", {})["v12_crypto_engine"] = {
         "protocol": PROTOCOL, "generated_ts": int(time.time()), "promoted": promoted, "dechoked": dechoked,
         "one_open_per_side": one_open, "locked": [r["key"] for r in results if r.get("status") == "LOCKED"],
@@ -210,6 +244,9 @@ def main() -> None:
                       f"net={b.get('net_r')} | cand n={c.get('count')} WR={c.get('win_rate_pct')} PF={c.get('profit_factor')} "
                       f"net={c.get('net_r')} | {r.get('reason_tr', '')} {r.get('sec', '')}s", flush=True)
                 Path(a.out).write_text(json.dumps({"protocol": PROTOCOL, "cells": results}, ensure_ascii=False, default=str))
+    results = [protect_winner(live_baseline(r)) for r in results]
+    if a.from_result:
+        Path(a.out).write_text(json.dumps({"protocol": PROTOCOL, "cells": results}, ensure_ascii=False, default=str))
     if a.write:
         print("written", write_registry(results))
 

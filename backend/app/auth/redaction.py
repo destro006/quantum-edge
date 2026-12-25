@@ -68,7 +68,7 @@ _RENAME_KEYS = {
 # V11.2: free-text fields of legacy setups name their indicators ("EMA50 vs EMA200, ADX 28.9", "EMA 50/200 + Fib 0.618")
 _TEXT_KEYS = frozenset({"reasoning", "reasoning_tr", "rationale", "rationale_tr", "pattern_name", "setup_name", "pattern_tr"})
 _CHEAP_MARKERS = tuple(sorted(
-    _DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | _RULE_TEXT_KEYS | {"self_healing", "reason_tr"}
+    _DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | _RULE_TEXT_KEYS | {"self_healing", "reason_tr", "status_tr"}
 ))
 _INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
@@ -162,6 +162,21 @@ def scrub_indicators(s: str) -> str:
     return scrub_text(out)
 
 
+_NOVA_STATUS_ACC_RE = re.compile(r"(İsabet %|Kalibrasyon Sonrası|OOS Ölçülüyor|Geçmiş tekrar)")
+
+
+def public_status(s: str) -> str:
+    """Public NOVA status line: the council / specialist list (internal formation and indicator names) is replaced by the
+    neutral council title; the verified accuracy part (win rate, PF, OOS scope, sample size) is kept verbatim."""
+    if not s:
+        return s
+    if s.lstrip().startswith("✦ NOVA"):
+        m = _NOVA_STATUS_ACC_RE.search(s)
+        tail = s[m.start():] if m else ""
+        return f"✦ NOVA · {COUNCIL_TITLE_TR}" + (f" · {tail}" if tail else "")
+    return scrub_text(scrub_indicators(s) if _INDICATOR_RE.search(s) else s)
+
+
 def rule_label(s: str) -> str:
     """Public label of a filter / veto explanation: the text before its rule details, without indicator names."""
     if not s:
@@ -228,6 +243,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 if not _WORD_RE.search(lab or ""):
                     lab = ""  # only an operator / threshold was left ("ADX > 20" -> "> 20")
                 out[k] = lab or ("Quantum AI filtresi" if k != "detail_tr" else "")
+            elif k == "status_tr" and isinstance(v, str):
+                out[k] = public_status(v)
             elif k in _RULE_TEXT_KEYS and isinstance(v, str):
                 out[k] = rule_label(v)
             elif k in _TEXT_KEYS and isinstance(v, str):

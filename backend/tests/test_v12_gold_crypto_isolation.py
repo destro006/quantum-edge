@@ -298,3 +298,34 @@ def test_sqlite_learning_tables_are_symbol_scoped(tmp_path: Path) -> None:
     assert brain_key_for("ETH/USDT") != brain_key_for("XAUUSD")
     con = sqlite3.connect(tmp_path / "x.db")
     con.close()
+
+
+def test_nova_status_line_never_carries_council_specialist_names_for_non_admins():
+    from app.auth.redaction import COUNCIL_TITLE_TR, redact
+
+    raw = ("✦ NOVA V8 · XAUUSD · 5dk Özel Mikroyapı AI Konseyi (Altın Stop-Avı Fitil Reddi (AL), VuManChu Dalga Şifresi (AL), "
+           "Williams Alligator (AL), Vortex (AL), Range Filter (AL), İstatistiksel Z-Skoru Dönüşü (AL)) · İsabet %71 (PF 1.55, "
+           "Kalibrasyon Sonrası (OOS · canlı 3 + tekrar 4) · düşük örneklem n=7) · Geçmiş tekrar (örneklem-içi) n=12")
+    out = redact({"symbol": "XAUUSD", "status_tr": raw})["status_tr"]
+    for name in ("VuManChu", "Alligator", "Vortex", "Range Filter", "Z-Skoru", "Stop-Avı", "Mikroyapı"):
+        assert name not in out
+    assert out.startswith(f"✦ NOVA · {COUNCIL_TITLE_TR} · İsabet %71 (PF 1.55")
+    assert out.endswith("n=12")
+    pending = redact({"status_tr": "✦ NOVA V8 · BTC/USDT · 1sa Kripto Özel AI Motoru, Trend) · OOS Ölçülüyor (3/10 sonuç) · Geçmiş"})
+    assert pending["status_tr"].startswith(f"✦ NOVA · {COUNCIL_TITLE_TR} · OOS Ölçülüyor (3/10 sonuç)")
+
+
+def test_v12_crypto_promotions_never_swap_a_profitable_slot_for_a_starved_high_wr_sample():
+    from app.nova.engine import load_nova_registry
+
+    reg = load_nova_registry()
+    for key, slot in reg["pair_slots"].items():
+        if slot.get("engine") != "V12_CRYPTO":
+            continue
+        e = slot["evidence"]
+        assert e["source"].startswith("NOVA_V12_CRYPTO") and e["lookahead_violations"] == 0
+        b, c = e["oos_15pct_baseline"], e["oos_15pct"]
+        assert c["count"] >= 8 and c["net_r"] > 0 and c["profit_factor"] >= 1.18
+        if b.get("count") and b["net_r"] > 0 and b["profit_factor"] >= 1.25:
+            assert c["net_r"] >= 0.75 * b["net_r"], key
+    assert reg["pair_slots"]["XRP/USDT|5m"].get("engine") != "V12_CRYPTO"  # PF 2.06 · +22.6R live slot is protected
