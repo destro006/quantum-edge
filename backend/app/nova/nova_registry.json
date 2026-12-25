@@ -4663,6 +4663,94 @@
         "SKIPPED_STALE_FEED": 3
       },
       "lookahead_violations": 0
+    },
+    "v12_gold_tournament": {
+      "protocol": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+      "generated_ts": 1798196029,
+      "selected": {
+        "XAUUSD|5m": "B",
+        "XAUUSD|10m": "B",
+        "XAUUSD|1m": "B",
+        "XAUUSD|15m": "B",
+        "XAUUSD|30m": "B",
+        "XAUUSD|1h": "B",
+        "XAUUSD|4h": "B"
+      },
+      "lookahead_violations": 0,
+      "rule_tr": "V12 (C) yalnızca OOS %62+ · PF 1.25+ · net R > 0 ve V6'yı isabet + beklentide geçerse; aksi halde aynı kapıyı geçen mevcut slot korunur, o da yoksa Anti-Gravity V6 (1d31f59) birebir geri yüklenir."
+    },
+    "v12_crypto_engine": {
+      "protocol": "NOVA_V12_CRYPTO_DEDICATED_ENGINE_DEV4FOLD_TAKER_WICK_BTCLEAD_FLOORS22_16_12_8_OOS15_GATE_V5",
+      "generated_ts": 1798198318,
+      "promoted": [
+        "ADA/USDT|1m",
+        "ADA/USDT|30m",
+        "XRP/USDT|5m"
+      ],
+      "dechoked": [],
+      "one_open_per_side": [
+        "ADA/USDT|15m",
+        "ADA/USDT|10m",
+        "ADA/USDT|5m",
+        "ADA/USDT|1h",
+        "AVAX/USDT|10m",
+        "AVAX/USDT|30m",
+        "AVAX/USDT|4h",
+        "AVAX/USDT|1h",
+        "BNB/USDT|10m",
+        "BNB/USDT|1m",
+        "BNB/USDT|4h",
+        "BTC/USDT|5m",
+        "BTC/USDT|4h",
+        "BTC/USDT|1m",
+        "DOGE/USDT|1h",
+        "DOGE/USDT|1m",
+        "LINK/USDT|1m",
+        "LINK/USDT|5m",
+        "LINK/USDT|30m",
+        "SOL/USDT|5m",
+        "SOL/USDT|15m",
+        "SOL/USDT|1m",
+        "TRX/USDT|1m",
+        "TRX/USDT|30m",
+        "TRX/USDT|1h"
+      ],
+      "locked": [
+        "AVAX/USDT|5m",
+        "BNB/USDT|5m",
+        "BNB/USDT|30m",
+        "BTC/USDT|30m",
+        "BTC/USDT|1h",
+        "BTC/USDT|15m",
+        "DOGE/USDT|15m",
+        "DOGE/USDT|30m",
+        "DOGE/USDT|4h",
+        "DOGE/USDT|5m",
+        "ETH/USDT|10m",
+        "ETH/USDT|15m",
+        "ETH/USDT|30m",
+        "ETH/USDT|1h",
+        "ETH/USDT|5m",
+        "LINK/USDT|1h",
+        "LINK/USDT|4h",
+        "SOL/USDT|1h",
+        "SOL/USDT|4h",
+        "TRX/USDT|4h",
+        "XRP/USDT|1m",
+        "XRP/USDT|15m",
+        "XRP/USDT|30m",
+        "XRP/USDT|1h",
+        "XRP/USDT|4h"
+      ],
+      "status_counts": {
+        "REJECTED": 41,
+        "NO_CANDIDATE": 1,
+        "LOCKED": 25,
+        "PROMOTED": 3,
+        "SKIPPED_STALE_FEED": 3,
+        "SKIPPED_TOO_FEW_BARS": 4
+      },
+      "lookahead_violations": 0
     }
   },
   "slots": {
@@ -14810,969 +14898,381 @@
       "symbol": "ADA/USDT",
       "asset_group": "CRYPTO",
       "timeframe": "1m",
-      "use_pair_override": false,
-      "council_title_tr": "ADA/USDT · 1dk Top 10 Sektör + AI Beyin Konseyi",
+      "use_pair_override": true,
+      "council_title_tr": "ADA/USDT · 1dk Kripto Özel AI Motoru",
       "long_book": [
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-skoru ortalamaya dönüş",
-          "params": {
-            "n": 100,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
+          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
+          "gate": "raw",
+          "sl_atr": 1.35,
+          "wr": 66.7,
+          "pf": 2.07,
+          "n": 6,
+          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
+          "side": 1,
           "role": "starter",
-          "wr": 86.4,
-          "pf": 4.32,
-          "disc": {
-            "n": 22,
-            "wr": 86.4,
-            "pf": 4.32
-          },
-          "side": 1
+          "params": {}
         },
         {
-          "family": "WAVETREND",
-          "name_tr": "WaveTrend",
-          "params": {
-            "n1": 10,
-            "n2": 21,
-            "lvl": 53,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
+          "family": "SMC_LIQ_SWEEP",
+          "gate": "st_wave",
+          "sl_atr": 1.6,
+          "wr": 53.7,
+          "pf": 1.14,
+          "n": 54,
+          "name_tr": "SMC Likidite Süpürmesi",
+          "side": 1,
           "role": "starter",
-          "wr": 68.2,
-          "pf": 5.05,
-          "disc": {
-            "n": 22,
-            "wr": 68.2,
-            "pf": 5.05
-          },
-          "side": 1
+          "params": {}
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
+          "gate": "st_wave",
+          "sl_atr": 1.8,
+          "wr": 53.2,
+          "pf": 1.0,
+          "n": 62,
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {
-            "lb": 20,
-            "macro": 144,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
+          "side": 1,
           "role": "starter",
-          "wr": 53.5,
-          "pf": 1.04,
-          "disc": {
-            "n": 86,
-            "wr": 53.5,
-            "pf": 1.04
-          },
-          "side": 1
-        },
-        {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "MEGALODON",
-          "name_tr": "Megalodon Çoklu-Aralık",
-          "params": {
-            "mode": "thrust",
-            "scale": 1.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.8,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
+          "params": {}
         }
       ],
       "short_book": [
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-skoru ortalamaya dönüş",
-          "params": {
-            "n": 100,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
+          "family": "MICRO_VWAP_PULLBACK",
+          "gate": "st_wave",
+          "sl_atr": 1.6,
+          "wr": 56.0,
+          "pf": 1.09,
+          "n": 309,
+          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
+          "side": -1,
           "role": "starter",
-          "wr": 86.4,
-          "pf": 4.32,
-          "disc": {
-            "n": 22,
-            "wr": 86.4,
-            "pf": 4.32
-          },
-          "side": -1
-        },
-        {
-          "family": "WAVETREND",
-          "name_tr": "WaveTrend",
-          "params": {
-            "n1": 10,
-            "n2": 21,
-            "lvl": 53,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 68.2,
-          "pf": 5.05,
-          "disc": {
-            "n": 22,
-            "wr": 68.2,
-            "pf": 5.05
-          },
-          "side": -1
-        },
-        {
-          "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {
-            "lb": 20,
-            "macro": 144,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "starter",
-          "wr": 53.5,
-          "pf": 1.04,
-          "disc": {
-            "n": 86,
-            "wr": 53.5,
-            "pf": 1.04
-          },
-          "side": -1
-        },
-        {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "MEGALODON",
-          "name_tr": "Megalodon Çoklu-Aralık",
-          "params": {
-            "mode": "thrust",
-            "scale": 1.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.8,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
+          "params": {}
         }
       ],
+      "core": {
+        "id": "UNIFIED_AI_CORE_V11",
+        "books": {
+          "1": [
+            {
+              "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
+              "gate": "raw",
+              "sl_atr": 1.35,
+              "wr": 66.7,
+              "pf": 2.07,
+              "n": 6,
+              "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)"
+            },
+            {
+              "family": "SMC_LIQ_SWEEP",
+              "gate": "st_wave",
+              "sl_atr": 1.6,
+              "wr": 53.7,
+              "pf": 1.14,
+              "n": 54,
+              "name_tr": "SMC Likidite Süpürmesi"
+            },
+            {
+              "family": "SESSION_MACRO_BREAKOUT",
+              "gate": "st_wave",
+              "sl_atr": 1.8,
+              "wr": 53.2,
+              "pf": 1.0,
+              "n": 62,
+              "name_tr": "Kurumsal Seans Yapısal Kırılımı"
+            }
+          ],
+          "-1": [
+            {
+              "family": "MICRO_VWAP_PULLBACK",
+              "gate": "st_wave",
+              "sl_atr": 1.6,
+              "wr": 56.0,
+              "pf": 1.09,
+              "n": 309,
+              "name_tr": "Mikro VWAP Dalga Geri Çekilmesi"
+            }
+          ]
+        },
+        "min_agree": 1,
+        "agree_window": 0,
+        "session_gate": true,
+        "rvol_min": 0.0,
+        "p_min": 0.6,
+        "exit": "PRECISION_BALANCED",
+        "entry": "LIMIT_PULLBACK_STRICT",
+        "scale_mode": "NATURAL_STRUCTURAL",
+        "prior_strength": 16,
+        "crypto_v12": true,
+        "engine": "V12_CRYPTO",
+        "taker_min": 0.53,
+        "wick_body_min": 0.0,
+        "btc_align": true,
+        "entry_frac": 0.2,
+        "learning_namespace": "crypto_major_l1_brain"
+      },
+      "engine": "V12_CRYPTO",
+      "calibration_cutoff_ts": 1797731820,
+      "evidence": {
+        "source": "NOVA_V12_CRYPTO_DEDICATED_ENGINE_DEV4FOLD_TAKER_WICK_BTCLEAD_FLOORS22_16_12_8_OOS15_GATE_V5",
+        "first_ts": 1795086120,
+        "last_ts": 1798196460,
+        "cut_ts": 1797731820,
+        "oos_15pct": {
+          "count": 12,
+          "win_rate_pct": 66.7,
+          "profit_factor": 1.2,
+          "net_r": 0.93,
+          "expectancy_r": 0.078,
+          "avg_win_r": 0.705,
+          "avg_loss_r": 1.177,
+          "max_dd_r": 3.43,
+          "payoff": 0.6,
+          "break_even_wr_pct": 62.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
+          "count": 112,
+          "win_rate_pct": 42.9,
+          "profit_factor": 0.79,
+          "net_r": -9.44,
+          "expectancy_r": -0.084,
+          "avg_win_r": 0.763,
+          "avg_loss_r": 0.72,
+          "max_dd_r": 22.92,
+          "payoff": 1.06,
+          "break_even_wr_pct": 48.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "dev_validation": {
+          "count": 25,
+          "win_rate_pct": 80.0,
+          "profit_factor": 2.85,
+          "net_r": 10.93,
+          "expectancy_r": 0.437,
+          "avg_win_r": 0.841,
+          "avg_loss_r": 1.181,
+          "max_dd_r": 2.29,
+          "payoff": 0.71,
+          "break_even_wr_pct": 58.4,
+          "flags": []
+        },
+        "lookahead_violations": 0,
+        "gate_reason_tr": "bozuk temel (%42.9 · net -9.44R) yerine OOS %66.7 · PF 1.2 · net +0.93R"
+      },
       "specialists": [
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-skoru ortalamaya dönüş",
-          "params": {
-            "n": 100,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
+          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
+          "gate": "raw",
+          "sl_atr": 1.35,
+          "wr": 66.7,
+          "pf": 2.07,
+          "n": 6,
+          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
+          "side": 1,
           "role": "starter",
-          "wr": 86.4,
-          "pf": 4.32,
-          "disc": {
-            "n": 22,
-            "wr": 86.4,
-            "pf": 4.32
-          },
-          "side": 1
+          "params": {}
         },
         {
-          "family": "WAVETREND",
-          "name_tr": "WaveTrend",
-          "params": {
-            "n1": 10,
-            "n2": 21,
-            "lvl": 53,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
+          "family": "SMC_LIQ_SWEEP",
+          "gate": "st_wave",
+          "sl_atr": 1.6,
+          "wr": 53.7,
+          "pf": 1.14,
+          "n": 54,
+          "name_tr": "SMC Likidite Süpürmesi",
+          "side": 1,
           "role": "starter",
-          "wr": 68.2,
-          "pf": 5.05,
-          "disc": {
-            "n": 22,
-            "wr": 68.2,
-            "pf": 5.05
-          },
-          "side": 1
+          "params": {}
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {
-            "lb": 20,
-            "macro": 144,
-            "flt": "none"
-          },
           "gate": "st_wave",
           "sl_atr": 1.8,
-          "role": "starter",
-          "wr": 53.5,
-          "pf": 1.04,
-          "disc": {
-            "n": 86,
-            "wr": 53.5,
-            "pf": 1.04
-          },
-          "side": 1
-        },
-        {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ZSCORE",
-          "name_tr": "Z-skoru ortalamaya dönüş",
-          "params": {
-            "n": 100,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 86.4,
-          "pf": 4.32,
-          "disc": {
-            "n": 22,
-            "wr": 86.4,
-            "pf": 4.32
-          },
-          "side": -1
-        },
-        {
-          "family": "WAVETREND",
-          "name_tr": "WaveTrend",
-          "params": {
-            "n1": 10,
-            "n2": 21,
-            "lvl": 53,
-            "flt": "none"
-          },
-          "gate": "ema200",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 68.2,
-          "pf": 5.05,
-          "disc": {
-            "n": 22,
-            "wr": 68.2,
-            "pf": 5.05
-          },
-          "side": -1
-        },
-        {
-          "family": "SESSION_MACRO_BREAKOUT",
+          "wr": 53.2,
+          "pf": 1.0,
+          "n": 62,
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {
-            "lb": 20,
-            "macro": 144,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
+          "side": 1,
           "role": "starter",
-          "wr": 53.5,
-          "pf": 1.04,
-          "disc": {
-            "n": 86,
-            "wr": 53.5,
-            "pf": 1.04
-          },
-          "side": -1
+          "params": {}
         },
         {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
+          "family": "MICRO_VWAP_PULLBACK",
           "gate": "st_wave",
-          "sl_atr": 1.65,
+          "sl_atr": 1.6,
+          "wr": 56.0,
+          "pf": 1.09,
+          "n": 309,
+          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
+          "side": -1,
           "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": -1
+          "params": {}
         }
-      ],
-      "evidence": {
-        "discovery": {
-          "n": 63,
-          "sig_per_day": 32.52,
-          "buys": 39,
-          "sells": 24,
-          "wr": 49.2,
-          "pf": 0.65,
-          "net_r": -10.64,
-          "exp_r": -0.169,
-          "max_dd_r": 16.4,
-          "aplus_n": 53,
-          "aplus_wr": 49.1,
-          "aplus_net_r": -9.0
-        },
-        "oos": {
-          "n": 77,
-          "sig_per_day": 38.38,
-          "buys": 23,
-          "sells": 54,
-          "wr": 66.2,
-          "pf": 1.56,
-          "net_r": 12.66,
-          "exp_r": 0.164,
-          "max_dd_r": 4.84,
-          "aplus_n": 66,
-          "aplus_wr": 68.2,
-          "aplus_net_r": 12.48
-        }
-      },
-      "calibration_cutoff_ts": 1797809507,
-      "one_open_per_side": true
+      ]
     },
     "ADA/USDT|30m": {
       "symbol": "ADA/USDT",
       "asset_group": "CRYPTO",
       "timeframe": "30m",
-      "use_pair_override": false,
-      "council_title_tr": "ADA/USDT · 30dk Top 10 Sektör + AI Beyin Konseyi",
-      "long_book": [
-        {
-          "family": "GOLD_STOP_HUNT_WICK",
-          "name_tr": "Likidite İğnesi & Stop-Avı Dönüşü",
-          "params": {
-            "lb": 20,
-            "wick": 0.38,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 83.1,
-          "pf": 3.77,
-          "disc": {
-            "n": 59,
-            "wr": 83.1,
-            "pf": 3.77
-          },
-          "side": 1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.7,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 77.0,
-          "pf": 2.29,
-          "disc": {
-            "n": 61,
-            "wr": 77.0,
-            "pf": 2.29
-          },
-          "side": 1
-        },
-        {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "params": {
-            "lb": 10,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 70.7,
-          "pf": 1.79,
-          "disc": {
-            "n": 133,
-            "wr": 70.7,
-            "pf": 1.79
-          },
-          "side": 1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI geri dönüş",
-          "params": {
-            "len": 20,
-            "lvl": 100
-          },
-          "gate": "raw",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 69.8,
-          "pf": 1.65,
-          "disc": {
-            "n": 96,
-            "wr": 69.8,
-            "pf": 1.65
-          },
-          "side": 1
-        },
-        {
-          "family": "DONCHIAN_N",
-          "name_tr": "Donchian kırılım (ayarlı)",
-          "params": {
-            "n": 30
-          },
-          "gate": "st_wave",
-          "sl_atr": 2.0,
-          "role": "starter",
-          "wr": 62.8,
-          "pf": 1.48,
-          "disc": {
-            "n": 223,
-            "wr": 62.8,
-            "pf": 1.48
-          },
-          "side": 1
-        },
-        {
-          "family": "ROUTER",
-          "name_tr": "Rejim yönlendirici",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "starter",
-          "wr": 62.3,
-          "pf": 1.37,
-          "disc": {
-            "n": 207,
-            "wr": 62.3,
-            "pf": 1.37
-          },
-          "side": 1
-        },
-        {
-          "family": "SQUEEZE",
-          "name_tr": "Sıkışma çıkışı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 2.0,
-          "role": "starter",
-          "wr": 63.3,
-          "pf": 1.53,
-          "disc": {
-            "n": 188,
-            "wr": 63.3,
-            "pf": 1.53
-          },
-          "side": 1
-        },
-        {
-          "family": "MICRO_VWAP_PULLBACK",
-          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
-          "params": {
-            "win": 20,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 59.7,
-          "pf": 1.3,
-          "disc": {
-            "n": 509,
-            "wr": 59.7,
-            "pf": 1.3
-          },
-          "side": 1
-        }
-      ],
+      "use_pair_override": true,
+      "council_title_tr": "ADA/USDT · 30dk Kripto Özel AI Motoru",
+      "long_book": [],
       "short_book": [
         {
-          "family": "GOLD_STOP_HUNT_WICK",
-          "name_tr": "Likidite İğnesi & Stop-Avı Dönüşü",
-          "params": {
-            "lb": 20,
-            "wick": 0.38,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 83.1,
-          "pf": 3.77,
-          "disc": {
-            "n": 59,
-            "wr": 83.1,
-            "pf": 3.77
-          },
-          "side": -1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.7,
-            "flt": "none"
-          },
+          "family": "WAVE_PULLBACK",
           "gate": "st_wave",
           "sl_atr": 1.65,
+          "wr": 55.4,
+          "pf": 1.03,
+          "n": 725,
+          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
+          "side": -1,
           "role": "starter",
-          "wr": 77.0,
-          "pf": 2.29,
-          "disc": {
-            "n": 61,
-            "wr": 77.0,
-            "pf": 2.29
-          },
-          "side": -1
+          "params": {}
         },
         {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "params": {
-            "lb": 10,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 70.7,
-          "pf": 1.79,
-          "disc": {
-            "n": 133,
-            "wr": 70.7,
-            "pf": 1.79
-          },
-          "side": -1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI geri dönüş",
-          "params": {
-            "len": 20,
-            "lvl": 100
-          },
-          "gate": "raw",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 69.8,
-          "pf": 1.65,
-          "disc": {
-            "n": 96,
-            "wr": 69.8,
-            "pf": 1.65
-          },
-          "side": -1
-        },
-        {
-          "family": "DONCHIAN_N",
-          "name_tr": "Donchian kırılım (ayarlı)",
-          "params": {
-            "n": 30
-          },
+          "family": "CHANDELIER",
           "gate": "st_wave",
           "sl_atr": 2.0,
+          "wr": 56.7,
+          "pf": 1.09,
+          "n": 323,
+          "name_tr": "Chandelier Trend",
+          "side": -1,
           "role": "starter",
-          "wr": 62.8,
-          "pf": 1.48,
-          "disc": {
-            "n": 223,
-            "wr": 62.8,
-            "pf": 1.48
-          },
-          "side": -1
-        },
-        {
-          "family": "ROUTER",
-          "name_tr": "Rejim yönlendirici",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "starter",
-          "wr": 62.3,
-          "pf": 1.37,
-          "disc": {
-            "n": 207,
-            "wr": 62.3,
-            "pf": 1.37
-          },
-          "side": -1
-        },
-        {
-          "family": "SQUEEZE",
-          "name_tr": "Sıkışma çıkışı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 2.0,
-          "role": "starter",
-          "wr": 63.3,
-          "pf": 1.53,
-          "disc": {
-            "n": 188,
-            "wr": 63.3,
-            "pf": 1.53
-          },
-          "side": -1
-        },
-        {
-          "family": "MICRO_VWAP_PULLBACK",
-          "name_tr": "Mikro VWAP Dalga Geri Çekilmesi",
-          "params": {
-            "win": 20,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 59.7,
-          "pf": 1.3,
-          "disc": {
-            "n": 509,
-            "wr": 59.7,
-            "pf": 1.3
-          },
-          "side": -1
+          "params": {}
         }
       ],
+      "core": {
+        "id": "UNIFIED_AI_CORE_V11",
+        "books": {
+          "1": [],
+          "-1": [
+            {
+              "family": "WAVE_PULLBACK",
+              "gate": "st_wave",
+              "sl_atr": 1.65,
+              "wr": 55.4,
+              "pf": 1.03,
+              "n": 725,
+              "name_tr": "Dalga İçi Geri Çekilme (EMA)"
+            },
+            {
+              "family": "CHANDELIER",
+              "gate": "st_wave",
+              "sl_atr": 2.0,
+              "wr": 56.7,
+              "pf": 1.09,
+              "n": 323,
+              "name_tr": "Chandelier Trend"
+            }
+          ]
+        },
+        "min_agree": 1,
+        "agree_window": 0,
+        "session_gate": true,
+        "rvol_min": 0.0,
+        "p_min": 0.52,
+        "exit": "PRECISION_BALANCED",
+        "entry": "BODY_CLOSE_STRICT",
+        "scale_mode": "NATURAL_STRUCTURAL",
+        "prior_strength": 16,
+        "crypto_v12": true,
+        "engine": "V12_CRYPTO",
+        "taker_min": 0.53,
+        "wick_body_min": 0.0,
+        "btc_align": true,
+        "learning_namespace": "crypto_major_l1_brain"
+      },
+      "engine": "V12_CRYPTO",
+      "calibration_cutoff_ts": 1790476200,
+      "evidence": {
+        "source": "NOVA_V12_CRYPTO_DEDICATED_ENGINE_DEV4FOLD_TAKER_WICK_BTCLEAD_FLOORS22_16_12_8_OOS15_GATE_V5",
+        "first_ts": 1746356400,
+        "last_ts": 1798194600,
+        "cut_ts": 1790476200,
+        "oos_15pct": {
+          "count": 45,
+          "win_rate_pct": 64.4,
+          "profit_factor": 1.66,
+          "net_r": 8.56,
+          "expectancy_r": 0.19,
+          "avg_win_r": 0.743,
+          "avg_loss_r": 0.812,
+          "max_dd_r": 4.62,
+          "payoff": 0.92,
+          "break_even_wr_pct": 52.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
+          "count": 152,
+          "win_rate_pct": 58.6,
+          "profit_factor": 1.18,
+          "net_r": 11.22,
+          "expectancy_r": 0.074,
+          "avg_win_r": 0.843,
+          "avg_loss_r": 1.013,
+          "max_dd_r": 9.98,
+          "payoff": 0.83,
+          "break_even_wr_pct": 54.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "dev_validation": {
+          "count": 107,
+          "win_rate_pct": 62.6,
+          "profit_factor": 1.43,
+          "net_r": 13.96,
+          "expectancy_r": 0.13,
+          "avg_win_r": 0.693,
+          "avg_loss_r": 0.812,
+          "max_dd_r": 7.34,
+          "payoff": 0.85,
+          "break_even_wr_pct": 54.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "lookahead_violations": 0,
+        "gate_reason_tr": "OOS isabet %64.4 ≥ %60 · PF 1.66 · net +8.56R"
+      },
       "specialists": [
         {
-          "family": "GOLD_STOP_HUNT_WICK",
-          "name_tr": "Likidite İğnesi & Stop-Avı Dönüşü",
-          "params": {
-            "lb": 20,
-            "wick": 0.38,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 83.1,
-          "pf": 3.77,
-          "disc": {
-            "n": 59,
-            "wr": 83.1,
-            "pf": 3.77
-          },
-          "side": 1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.7,
-            "flt": "none"
-          },
+          "family": "WAVE_PULLBACK",
           "gate": "st_wave",
           "sl_atr": 1.65,
+          "wr": 55.4,
+          "pf": 1.03,
+          "n": 725,
+          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
+          "side": -1,
           "role": "starter",
-          "wr": 77.0,
-          "pf": 2.29,
-          "disc": {
-            "n": 61,
-            "wr": 77.0,
-            "pf": 2.29
-          },
-          "side": 1
+          "params": {}
         },
         {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "params": {
-            "lb": 10,
-            "flt": "none"
-          },
+          "family": "CHANDELIER",
           "gate": "st_wave",
-          "sl_atr": 1.6,
+          "sl_atr": 2.0,
+          "wr": 56.7,
+          "pf": 1.09,
+          "n": 323,
+          "name_tr": "Chandelier Trend",
+          "side": -1,
           "role": "starter",
-          "wr": 70.7,
-          "pf": 1.79,
-          "disc": {
-            "n": 133,
-            "wr": 70.7,
-            "pf": 1.79
-          },
-          "side": 1
-        },
-        {
-          "family": "GOLD_STOP_HUNT_WICK",
-          "name_tr": "Likidite İğnesi & Stop-Avı Dönüşü",
-          "params": {
-            "lb": 20,
-            "wick": 0.38,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 83.1,
-          "pf": 3.77,
-          "disc": {
-            "n": 59,
-            "wr": 83.1,
-            "pf": 3.77
-          },
-          "side": -1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya-Watson Çekirdek Zarfı",
-          "params": {
-            "mult": 1.7,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 77.0,
-          "pf": 2.29,
-          "disc": {
-            "n": 61,
-            "wr": 77.0,
-            "pf": 2.29
-          },
-          "side": -1
-        },
-        {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "params": {
-            "lb": 10,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 70.7,
-          "pf": 1.79,
-          "disc": {
-            "n": 133,
-            "wr": 70.7,
-            "pf": 1.79
-          },
-          "side": -1
+          "params": {}
         }
-      ],
-      "evidence": {
-        "disc": {
-          "n": 151,
-          "sig_per_day": 2.6,
-          "buys": 104,
-          "sells": 47,
-          "wr": 60.3,
-          "pf": 1.14,
-          "net_r": 8.72,
-          "exp_r": 0.058,
-          "max_dd_r": 11.92,
-          "aplus_n": 119,
-          "aplus_wr": 60.5,
-          "aplus_net_r": 8.59
-        },
-        "oos": {
-          "n": 148,
-          "sig_per_day": 2.4,
-          "buys": 10,
-          "sells": 138,
-          "wr": 56.1,
-          "pf": 1.1,
-          "net_r": 6.86,
-          "exp_r": 0.046,
-          "max_dd_r": 16.42,
-          "aplus_n": 105,
-          "aplus_wr": 57.1,
-          "aplus_net_r": 7.41
-        },
-        "oos_days": 61.56
-      },
-      "calibration_cutoff_ts": 1797809507
+      ]
     },
     "ADA/USDT|4h": {
       "symbol": "ADA/USDT",
@@ -17038,7 +16538,8 @@
           "aplus_net_r": -7.58
         }
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "AVAX/USDT|15m": {
       "symbol": "AVAX/USDT",
@@ -17888,7 +17389,8 @@
         },
         "oos_days": 123.71
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "AVAX/USDT|1m": {
       "symbol": "AVAX/USDT",
@@ -18855,7 +18357,8 @@
         },
         "oos_days": 61.56
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "AVAX/USDT|4h": {
       "symbol": "AVAX/USDT",
@@ -21968,7 +21471,8 @@
         "cut_ts": 1789070400,
         "last_ts": 1798070400,
         "first_ts": 1735012800
-      }
+      },
+      "one_open_per_side": true
     },
     "BNB/USDT|5m": {
       "symbol": "BNB/USDT",
@@ -38228,7 +37732,8 @@
         },
         "oos_days": 61.56
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "LINK/USDT|4h": {
       "symbol": "LINK/USDT",
@@ -39006,7 +38511,8 @@
         },
         "oos_days": 10.0
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "NAS100|10m": {
       "symbol": "NAS100",
@@ -44092,7 +43598,8 @@
         "cut_ts": 1797458700,
         "last_ts": 1798097100,
         "first_ts": 1793777400
-      }
+      },
+      "one_open_per_side": true
     },
     "TON/USDT|10m": {
       "symbol": "TON/USDT",
@@ -48326,7 +47833,8 @@
         },
         "oos_days": 123.71
       },
-      "calibration_cutoff_ts": 1797809507
+      "calibration_cutoff_ts": 1797809507,
+      "one_open_per_side": true
     },
     "TRX/USDT|1m": {
       "symbol": "TRX/USDT",
@@ -54871,390 +54379,520 @@
       "asset_group": "GOLD_METALS",
       "timeframe": "10m",
       "use_pair_override": true,
+      "council_title_tr": "XAUUSD · 10dk Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
-          "family": "MACD_BB_INFLECTION",
-          "name_tr": "MACD + Bollinger Dönüş Noktası",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.6,
+          "family": "VORTEX",
+          "name_tr": "Vortex Trend Kesişimi",
+          "gate": "ema200",
           "role": "starter",
-          "wr": 83.3,
-          "pf": 8.39,
+          "sl_atr": 2.0,
+          "wr": 81.5,
+          "pf": 2.77,
           "disc": {
-            "n": 12,
-            "wr": 83.3,
-            "pf": 8.39
+            "wr": 81.5,
+            "pf": 2.77
+          },
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 81.8,
+          "pf": 4.05,
+          "disc": {
+            "wr": 81.8,
+            "pf": 4.05
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Trend",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 2.0,
+          "wr": 85.7,
+          "pf": 6.27,
+          "disc": {
+            "wr": 85.7,
+            "pf": 6.27
+          },
+          "params": {
+            "len": 55,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Trend",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 2.0,
+          "wr": 70.6,
+          "pf": 3.08,
+          "disc": {
+            "wr": 70.6,
+            "pf": 3.08
+          },
+          "params": {
+            "len": 22,
+            "mult": 3.0,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 80.0,
+          "pf": 3.18,
+          "disc": {
+            "wr": 80.0,
+            "pf": 3.18
+          },
+          "params": {
+            "lb": 10,
+            "flt": "none"
           },
           "side": 1
         },
         {
           "family": "ZSCORE",
           "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 70.6,
-          "pf": 2.15,
-          "disc": {
-            "n": 17,
-            "wr": 70.6,
-            "pf": 2.15
-          },
-          "side": 1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {},
           "gate": "st_wave",
-          "sl_atr": 1.75,
           "role": "starter",
-          "wr": 62.2,
-          "pf": 1.49,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.49
-          },
-          "side": 1
-        },
-        {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 63.6,
-          "pf": 1.5,
-          "disc": {
-            "n": 11,
-            "wr": 63.6,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI geri dönüş",
-          "params": {},
-          "gate": "raw",
           "sl_atr": 1.5,
-          "role": "reserve",
-          "wr": 55.6,
-          "pf": 1.72,
+          "wr": 80.0,
+          "pf": 4.02,
           "disc": {
-            "n": 9,
-            "wr": 55.6,
-            "pf": 1.72
+            "wr": 80.0,
+            "pf": 4.02
+          },
+          "params": {
+            "n": 20,
+            "k": 2.0,
+            "flt": "none"
           },
           "side": 1
         },
         {
-          "family": "SMT_RS_MOMENTUM",
-          "name_tr": "SMT Göreli Güç İvmesi",
-          "params": {},
+          "family": "SQUEEZE",
+          "name_tr": "Sıkışma Patlaması",
           "gate": "st_wave",
-          "sl_atr": 1.7,
           "role": "reserve",
-          "wr": 50.0,
-          "pf": 1.29,
+          "sl_atr": 2.0,
+          "wr": 70.0,
+          "pf": 3.97,
           "disc": {
-            "n": 12,
-            "wr": 50.0,
-            "pf": 1.29
+            "wr": 70.0,
+            "pf": 3.97
+          },
+          "params": {},
+          "side": 1
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon İtki",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 1.6,
+          "wr": 83.3,
+          "pf": 3.5,
+          "disc": {
+            "wr": 83.3,
+            "pf": 3.5
+          },
+          "params": {
+            "mode": "reclaim",
+            "scale": 0.75,
+            "lvl": 30.0,
+            "smooth": 3,
+            "flt": "none"
           },
           "side": 1
         }
       ],
       "short_book": [
         {
-          "family": "MACD_BB_INFLECTION",
-          "name_tr": "MACD + Bollinger Dönüş Noktası",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.6,
+          "family": "VORTEX",
+          "name_tr": "Vortex Trend Kesişimi",
+          "gate": "ema200",
           "role": "starter",
-          "wr": 83.3,
-          "pf": 8.39,
+          "sl_atr": 2.0,
+          "wr": 81.5,
+          "pf": 2.77,
           "disc": {
-            "n": 12,
-            "wr": 83.3,
-            "pf": 8.39
+            "wr": 81.5,
+            "pf": 2.77
+          },
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 81.8,
+          "pf": 4.05,
+          "disc": {
+            "wr": 81.8,
+            "pf": 4.05
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Trend",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 2.0,
+          "wr": 85.7,
+          "pf": 6.27,
+          "disc": {
+            "wr": 85.7,
+            "pf": 6.27
+          },
+          "params": {
+            "len": 55,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "CHANDELIER",
+          "name_tr": "Chandelier Trend",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 2.0,
+          "wr": 70.6,
+          "pf": 3.08,
+          "disc": {
+            "wr": 70.6,
+            "pf": 3.08
+          },
+          "params": {
+            "len": 22,
+            "mult": 3.0,
+            "flt": "none"
+          },
+          "side": -1
+        },
+        {
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
+          "gate": "st_wave",
+          "role": "starter",
+          "sl_atr": 1.6,
+          "wr": 80.0,
+          "pf": 3.18,
+          "disc": {
+            "wr": 80.0,
+            "pf": 3.18
+          },
+          "params": {
+            "lb": 10,
+            "flt": "none"
           },
           "side": -1
         },
         {
           "family": "ZSCORE",
           "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 70.6,
-          "pf": 2.15,
-          "disc": {
-            "n": 17,
-            "wr": 70.6,
-            "pf": 2.15
-          },
-          "side": -1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {},
           "gate": "st_wave",
-          "sl_atr": 1.75,
           "role": "starter",
-          "wr": 62.2,
-          "pf": 1.49,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.49
-          },
-          "side": -1
-        },
-        {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
-          "role": "starter",
-          "wr": 63.6,
-          "pf": 1.5,
-          "disc": {
-            "n": 11,
-            "wr": 63.6,
-            "pf": 1.5
-          },
-          "side": -1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI geri dönüş",
-          "params": {},
-          "gate": "raw",
           "sl_atr": 1.5,
-          "role": "reserve",
-          "wr": 55.6,
-          "pf": 1.72,
+          "wr": 80.0,
+          "pf": 4.02,
           "disc": {
-            "n": 9,
-            "wr": 55.6,
-            "pf": 1.72
+            "wr": 80.0,
+            "pf": 4.02
+          },
+          "params": {
+            "n": 20,
+            "k": 2.0,
+            "flt": "none"
           },
           "side": -1
         },
         {
-          "family": "SMT_RS_MOMENTUM",
-          "name_tr": "SMT Göreli Güç İvmesi",
-          "params": {},
+          "family": "SQUEEZE",
+          "name_tr": "Sıkışma Patlaması",
           "gate": "st_wave",
-          "sl_atr": 1.7,
           "role": "reserve",
-          "wr": 50.0,
-          "pf": 1.29,
+          "sl_atr": 2.0,
+          "wr": 70.0,
+          "pf": 3.97,
           "disc": {
-            "n": 12,
-            "wr": 50.0,
-            "pf": 1.29
+            "wr": 70.0,
+            "pf": 3.97
+          },
+          "params": {},
+          "side": -1
+        },
+        {
+          "family": "MEGALODON",
+          "name_tr": "Megalodon İtki",
+          "gate": "st_wave",
+          "role": "reserve",
+          "sl_atr": 1.6,
+          "wr": 83.3,
+          "pf": 3.5,
+          "disc": {
+            "wr": 83.3,
+            "pf": 3.5
+          },
+          "params": {
+            "mode": "reclaim",
+            "scale": 0.75,
+            "lvl": 30.0,
+            "smooth": 3,
+            "flt": "none"
           },
           "side": -1
         }
       ],
-      "dna_features": {
-        "dna_early_be": true,
-        "v8_regime_priority": true
-      },
-      "council_title_tr": "XAUUSD · 10dk Parite Konseyi (V8 parite kadrosu) (Çift Rejim + Rejim Öncelik Yönlendirici + Erken Başabaş)",
-      "calibration_cutoff_ts": 1797852600,
-      "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT",
-        "horizon": "HZ2",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": 0.462,
-            "count": 37,
-            "win_rate_pct": 62.2,
-            "profit_factor": 1.27,
-            "net_r": 2.81
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 0.305,
-            "count": 36,
-            "win_rate_pct": 61.1,
-            "profit_factor": 1.17,
-            "net_r": 1.83
-          },
-          "PAIR_V8": {
-            "obj": -0.484,
-            "count": 26,
-            "win_rate_pct": 50.0,
-            "profit_factor": 0.78,
-            "net_r": -2.47
-          },
-          "HORIZON": {
-            "obj": -3.367,
-            "count": 72,
-            "win_rate_pct": 40.3,
-            "profit_factor": 0.63,
-            "net_r": -12.3
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -3.919,
-            "count": 70,
-            "win_rate_pct": 47.1,
-            "profit_factor": 0.55,
-            "net_r": -14.57
-          }
-        },
-        "oos_15pct": {
-          "count": 7,
-          "open_count": 0,
-          "buys": 3,
-          "sells": 4,
-          "wins": 3,
-          "losses": 4,
-          "win_rate_pct": 42.9,
-          "profit_factor": 0.2,
-          "net_r": -2.74,
-          "expectancy_r": -0.391,
-          "max_dd_r": 2.86,
-          "tp1_hit_rate_pct": 14.3,
-          "aplus_count": 6,
-          "aplus_win_rate_pct": 33.3
-        },
-        "oos_15pct_incumbent": {
-          "count": 7,
-          "open_count": 0,
-          "buys": 3,
-          "sells": 4,
-          "wins": 3,
-          "losses": 4,
-          "win_rate_pct": 42.9,
-          "profit_factor": 0.2,
-          "net_r": -2.74,
-          "expectancy_r": -0.391,
-          "max_dd_r": 2.86,
-          "tp1_hit_rate_pct": 14.3,
-          "aplus_count": 6,
-          "aplus_win_rate_pct": 33.3
-        },
-        "cut_ts": 1797852600,
-        "last_ts": 1798097400,
-        "first_ts": 1795505400
-      },
       "specialists": [
         {
-          "family": "MACD_BB_INFLECTION",
-          "name_tr": "MACD + Bollinger Dönüş Noktası",
-          "params": {},
+          "family": "VORTEX",
+          "name_tr": "Vortex Trend Kesişimi",
+          "gate": "ema200",
+          "role": "starter",
+          "sl_atr": 2.0,
+          "wr": 81.5,
+          "pf": 2.77,
+          "disc": {
+            "wr": 81.5,
+            "pf": 2.77
+          },
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "side": 1
+        },
+        {
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
           "gate": "st_wave",
+          "role": "starter",
           "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 83.3,
-          "pf": 8.39,
+          "wr": 81.8,
+          "pf": 4.05,
           "disc": {
-            "n": 12,
-            "wr": 83.3,
-            "pf": 8.39
+            "wr": 81.8,
+            "pf": 4.05
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
           },
           "side": 1
         },
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.5,
+          "family": "HULL",
+          "name_tr": "Hull Trend",
+          "gate": "ema200",
           "role": "starter",
-          "wr": 70.6,
-          "pf": 2.15,
+          "sl_atr": 2.0,
+          "wr": 85.7,
+          "pf": 6.27,
           "disc": {
-            "n": 17,
-            "wr": 70.6,
-            "pf": 2.15
+            "wr": 85.7,
+            "pf": 6.27
+          },
+          "params": {
+            "len": 55,
+            "flt": "none"
           },
           "side": 1
         },
         {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.75,
+          "family": "VORTEX",
+          "name_tr": "Vortex Trend Kesişimi",
+          "gate": "ema200",
           "role": "starter",
-          "wr": 62.2,
-          "pf": 1.49,
+          "sl_atr": 2.0,
+          "wr": 81.5,
+          "pf": 2.77,
           "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.49
+            "wr": 81.5,
+            "pf": 2.77
           },
-          "side": 1
-        },
-        {
-          "family": "MACD_BB_INFLECTION",
-          "name_tr": "MACD + Bollinger Dönüş Noktası",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 83.3,
-          "pf": 8.39,
-          "disc": {
-            "n": 12,
-            "wr": 83.3,
-            "pf": 8.39
+          "params": {
+            "len": 28,
+            "flt": "none"
           },
           "side": -1
         },
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.5,
+          "family": "MICRO_VWAP_PULLBACK",
+          "name_tr": "Mikro VWAP Geri Çekilme",
+          "gate": "st_wave",
           "role": "starter",
-          "wr": 70.6,
-          "pf": 2.15,
+          "sl_atr": 1.6,
+          "wr": 81.8,
+          "pf": 4.05,
           "disc": {
-            "n": 17,
-            "wr": 70.6,
-            "pf": 2.15
+            "wr": 81.8,
+            "pf": 4.05
+          },
+          "params": {
+            "win": 40,
+            "flt": "none"
           },
           "side": -1
         },
         {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.75,
+          "family": "HULL",
+          "name_tr": "Hull Trend",
+          "gate": "ema200",
           "role": "starter",
-          "wr": 62.2,
-          "pf": 1.49,
+          "sl_atr": 2.0,
+          "wr": 85.7,
+          "pf": 6.27,
           "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.49
+            "wr": 85.7,
+            "pf": 6.27
+          },
+          "params": {
+            "len": 55,
+            "flt": "none"
           },
           "side": -1
         }
-      ]
+      ],
+      "evidence": {
+        "discovery": {
+          "n": 86,
+          "sig_per_day": 6.07,
+          "buys": 50,
+          "sells": 36,
+          "wr": 62.8,
+          "pf": 2.15,
+          "net_r": 22.31,
+          "exp_r": 0.259,
+          "max_dd_r": 9.4,
+          "aplus_n": 75,
+          "aplus_wr": 62.7,
+          "aplus_net_r": 18.51
+        },
+        "oos": {
+          "n": 80,
+          "sig_per_day": 5.78,
+          "buys": 28,
+          "sells": 52,
+          "wr": 52.5,
+          "pf": 0.93,
+          "net_r": -2.17,
+          "exp_r": -0.027,
+          "max_dd_r": 15.87,
+          "aplus_n": 69,
+          "aplus_wr": 47.8,
+          "aplus_net_r": -8.3
+        },
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1794784200,
+        "last_ts": 1798136400,
+        "cut_ts": 1797629400,
+        "oos_15pct_current": {
+          "count": 11,
+          "win_rate_pct": 54.5,
+          "profit_factor": 1.04,
+          "net_r": 0.18,
+          "expectancy_r": 0.016,
+          "avg_win_r": 0.741,
+          "avg_loss_r": 0.854,
+          "max_dd_r": 4.07,
+          "payoff": 0.87,
+          "break_even_wr_pct": 53.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 25,
+          "win_rate_pct": 56.0,
+          "profit_factor": 1.92,
+          "net_r": 4.57,
+          "expectancy_r": 0.183,
+          "avg_win_r": 0.681,
+          "avg_loss_r": 0.451,
+          "max_dd_r": 3.71,
+          "payoff": 1.51,
+          "break_even_wr_pct": 39.8,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 9,
+          "win_rate_pct": 66.7,
+          "profit_factor": 1.38,
+          "net_r": 1.17,
+          "expectancy_r": 0.13,
+          "avg_win_r": 0.713,
+          "avg_loss_r": 1.036,
+          "max_dd_r": 1.93,
+          "payoff": 0.69,
+          "break_even_wr_pct": 59.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (V6 beklentisini geçemedi (+0.130R ≤ +0.183R)); mevcut slot (mutlak kapı (%62 / PF 1.25 / net > 0) sağlanamadı: %54.5 · PF 1.04 · net +0.18R) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 25,
+          "win_rate_pct": 56.0,
+          "profit_factor": 1.92,
+          "net_r": 4.57,
+          "expectancy_r": 0.183,
+          "avg_win_r": 0.681,
+          "avg_loss_r": 0.451,
+          "max_dd_r": 3.71,
+          "payoff": 1.51,
+          "break_even_wr_pct": 39.8,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        }
+      },
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1797629400
     },
     "XAUUSD|15m": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "15m",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 15dk Özel Mikroyapı AI Konseyi",
+      "council_title_tr": "XAUUSD · 15dk Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
           "family": "VORTEX",
@@ -55721,19 +55359,88 @@
           "aplus_n": 83,
           "aplus_wr": 62.7,
           "aplus_net_r": 21.82
+        },
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1792989000,
+        "last_ts": 1798135200,
+        "cut_ts": 1797418800,
+        "oos_15pct_current": {
+          "count": 8,
+          "win_rate_pct": 37.5,
+          "profit_factor": 0.59,
+          "net_r": -2.05,
+          "expectancy_r": -0.256,
+          "avg_win_r": 0.974,
+          "avg_loss_r": 0.994,
+          "max_dd_r": 2.95,
+          "payoff": 0.98,
+          "break_even_wr_pct": 50.5,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 23,
+          "win_rate_pct": 47.8,
+          "profit_factor": 0.73,
+          "net_r": -3.02,
+          "expectancy_r": -0.131,
+          "avg_win_r": 0.752,
+          "avg_loss_r": 0.941,
+          "max_dd_r": 6.23,
+          "payoff": 0.8,
+          "break_even_wr_pct": 55.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 0,
+          "win_rate_pct": 0.0,
+          "profit_factor": 0.0,
+          "net_r": 0.0,
+          "expectancy_r": 0.0,
+          "avg_win_r": 0.0,
+          "avg_loss_r": 0.0,
+          "max_dd_r": 0.0,
+          "payoff": 0.0,
+          "break_even_wr_pct": 0.0,
+          "flags": [
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (DEV katlarında pozitif ve isabetli V12 altın ayarı yok); mevcut slot (mutlak kapı (%62 / PF 1.25 / net > 0) sağlanamadı: %37.5 · PF 0.59 · net -2.05R) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 23,
+          "win_rate_pct": 47.8,
+          "profit_factor": 0.73,
+          "net_r": -3.02,
+          "expectancy_r": -0.131,
+          "avg_win_r": 0.752,
+          "avg_loss_r": 0.941,
+          "max_dd_r": 6.23,
+          "payoff": 0.8,
+          "break_even_wr_pct": 55.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
         }
       },
-      "calibration_cutoff_ts": 1797809507,
-      "restored_from": "PRE_V9_V8_BASELINE",
-      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi",
-      "one_open_per_side": true
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1797418800
     },
     "XAUUSD|1h": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "1h",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 1sa Parite Konseyi (V8 parite kadrosu) (Trend Dalga)",
+      "council_title_tr": "XAUUSD · 1sa Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
           "family": "CHANDELIER",
@@ -56087,480 +55794,691 @@
         }
       ],
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT",
-        "horizon": "HZ3",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": 0.98,
-            "count": 88,
-            "win_rate_pct": 58.0,
-            "profit_factor": 1.26,
-            "net_r": 9.19
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 0.902,
-            "count": 78,
-            "win_rate_pct": 57.7,
-            "profit_factor": 1.25,
-            "net_r": 7.97
-          },
-          "PAIR_V8": {
-            "obj": 0.1,
-            "count": 82,
-            "win_rate_pct": 57.3,
-            "profit_factor": 1.14,
-            "net_r": 4.66
-          },
-          "HORIZON": {
-            "obj": -2.275,
-            "count": 96,
-            "win_rate_pct": 54.2,
-            "profit_factor": 0.88,
-            "net_r": -5.27
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -2.126,
-            "count": 96,
-            "win_rate_pct": 58.3,
-            "profit_factor": 0.81,
-            "net_r": -7.65
-          }
+        "disc": {
+          "n": 38,
+          "sig_per_day": 0.47,
+          "buys": 22,
+          "sells": 16,
+          "wr": 63.2,
+          "pf": 1.6,
+          "net_r": 8.36,
+          "exp_r": 0.22,
+          "max_dd_r": 2.39,
+          "aplus_n": 33,
+          "aplus_wr": 63.6,
+          "aplus_net_r": 8.11
         },
+        "oos": {
+          "n": 80,
+          "sig_per_day": 0.92,
+          "buys": 20,
+          "sells": 60,
+          "wr": 53.8,
+          "pf": 1.0,
+          "net_r": -0.03,
+          "exp_r": -0.0,
+          "max_dd_r": 9.46,
+          "aplus_n": 75,
+          "aplus_wr": 53.3,
+          "aplus_net_r": 0.19
+        },
+        "oos_days": 87.42,
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1777435200,
+        "last_ts": 1798135200,
+        "cut_ts": 1795078800,
+        "oos_15pct_current": {
+          "count": 27,
+          "win_rate_pct": 59.3,
+          "profit_factor": 1.09,
+          "net_r": 1.02,
+          "expectancy_r": 0.038,
+          "avg_win_r": 0.743,
+          "avg_loss_r": 0.988,
+          "max_dd_r": 3.72,
+          "payoff": 0.75,
+          "break_even_wr_pct": 57.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 27,
+          "win_rate_pct": 59.3,
+          "profit_factor": 1.09,
+          "net_r": 1.02,
+          "expectancy_r": 0.038,
+          "avg_win_r": 0.743,
+          "avg_loss_r": 0.988,
+          "max_dd_r": 3.72,
+          "payoff": 0.75,
+          "break_even_wr_pct": 57.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 7,
+          "win_rate_pct": 42.9,
+          "profit_factor": 0.81,
+          "net_r": -0.77,
+          "expectancy_r": -0.11,
+          "avg_win_r": 1.091,
+          "avg_loss_r": 1.011,
+          "max_dd_r": 3.02,
+          "payoff": 1.08,
+          "break_even_wr_pct": 48.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (OOS sinyal sayısı yetersiz (7 < 8)); mevcut slot (mutlak kapı (%62 / PF 1.25 / net > 0) sağlanamadı: %59.3 · PF 1.09 · net +1.02R) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
         "oos_15pct": {
-          "count": 26,
-          "open_count": 0,
-          "buys": 10,
-          "sells": 16,
-          "wins": 14,
-          "losses": 12,
-          "win_rate_pct": 53.8,
-          "profit_factor": 0.96,
-          "net_r": -0.44,
-          "expectancy_r": -0.017,
-          "max_dd_r": 3.44,
-          "tp1_hit_rate_pct": 53.8,
-          "aplus_count": 23,
-          "aplus_win_rate_pct": 52.2
-        },
-        "oos_15pct_incumbent": {
-          "count": 26,
-          "open_count": 0,
-          "buys": 10,
-          "sells": 16,
-          "wins": 14,
-          "losses": 12,
-          "win_rate_pct": 53.8,
-          "profit_factor": 0.96,
-          "net_r": -0.44,
-          "expectancy_r": -0.017,
-          "max_dd_r": 3.44,
-          "tp1_hit_rate_pct": 53.8,
-          "aplus_count": 23,
-          "aplus_win_rate_pct": 52.2
-        },
-        "cut_ts": 1796065200,
-        "last_ts": 1798084800,
-        "first_ts": 1782684000
+          "count": 27,
+          "win_rate_pct": 59.3,
+          "profit_factor": 1.09,
+          "net_r": 1.02,
+          "expectancy_r": 0.038,
+          "avg_win_r": 0.743,
+          "avg_loss_r": 0.988,
+          "max_dd_r": 3.72,
+          "payoff": 0.75,
+          "break_even_wr_pct": 57.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        }
       },
-      "calibration_cutoff_ts": 1796065200
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1795078800
     },
     "XAUUSD|1m": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "1m",
       "use_pair_override": true,
+      "council_title_tr": "XAUUSD · 1dk Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 59.3,
-          "pf": 1.26,
+          "wr": 70.0,
+          "pf": 3.6,
           "disc": {
-            "n": 59,
-            "wr": 59.3,
-            "pf": 1.26
+            "n": 30,
+            "wr": 70.0,
+            "pf": 3.6
+          },
+          "side": 1
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 73.2,
+          "pf": 2.23,
+          "disc": {
+            "n": 41,
+            "wr": 73.2,
+            "pf": 2.23
+          },
+          "side": 1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 70.8,
+          "pf": 3.87,
+          "disc": {
+            "n": 24,
+            "wr": 70.8,
+            "pf": 3.87
           },
           "side": 1
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "starter",
-          "wr": 77.8,
-          "pf": 1.58,
-          "disc": {
-            "n": 18,
-            "wr": 77.8,
-            "pf": 1.58
-          },
-          "side": 1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 62.2,
-          "pf": 1.2,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.2
-          },
-          "side": 1
-        },
-        {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 68.8,
-          "pf": 1.23,
-          "disc": {
-            "n": 16,
-            "wr": 68.8,
-            "pf": 1.23
-          },
-          "side": 1
-        },
-        {
-          "family": "SMT_RS_MOMENTUM",
-          "name_tr": "SMT Göreli Güç İvmesi",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.7,
-          "role": "reserve",
-          "wr": 61.1,
-          "pf": 1.05,
-          "disc": {
-            "n": 36,
-            "wr": 61.1,
-            "pf": 1.05
-          },
-          "side": 1
-        },
-        {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
           "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
+            "lb": 16,
+            "macro": 96,
             "flt": "none"
           },
           "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "sl_atr": 1.8,
+          "role": "starter",
+          "wr": 73.3,
+          "pf": 3.69,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 15,
+            "wr": 73.3,
+            "pf": 3.69
+          },
+          "side": 1
+        },
+        {
+          "family": "MACRO_RSI_PULLBACK",
+          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
+          "params": {
+            "rlen": 6,
+            "lvl": 28.0,
+            "macro": 288,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.75,
+          "role": "starter",
+          "wr": 70.6,
+          "pf": 3.57,
+          "disc": {
+            "n": 17,
+            "wr": 70.6,
+            "pf": 3.57
+          },
+          "side": 1
+        },
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 14,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 67.7,
+          "pf": 1.83,
+          "disc": {
+            "n": 31,
+            "wr": 67.7,
+            "pf": 1.83
+          },
+          "side": 1
+        },
+        {
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
+          "params": {
+            "lb": 14,
+            "flt": "none"
+          },
+          "gate": "ema200",
+          "sl_atr": 1.6,
+          "role": "reserve",
+          "wr": 71.9,
+          "pf": 1.78,
+          "disc": {
+            "n": 32,
+            "wr": 71.9,
+            "pf": 1.78
+          },
+          "side": 1
+        },
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.5,
+          "role": "reserve",
+          "wr": 70.0,
+          "pf": 1.74,
+          "disc": {
+            "n": 40,
+            "wr": 70.0,
+            "pf": 1.74
           },
           "side": 1
         }
       ],
       "short_book": [
         {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 59.3,
-          "pf": 1.26,
+          "wr": 70.0,
+          "pf": 3.6,
           "disc": {
-            "n": 59,
-            "wr": 59.3,
-            "pf": 1.26
+            "n": 30,
+            "wr": 70.0,
+            "pf": 3.6
+          },
+          "side": -1
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 73.2,
+          "pf": 2.23,
+          "disc": {
+            "n": 41,
+            "wr": 73.2,
+            "pf": 2.23
+          },
+          "side": -1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 70.8,
+          "pf": 3.87,
+          "disc": {
+            "n": 24,
+            "wr": 70.8,
+            "pf": 3.87
           },
           "side": -1
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "starter",
-          "wr": 77.8,
-          "pf": 1.58,
-          "disc": {
-            "n": 18,
-            "wr": 77.8,
-            "pf": 1.58
-          },
-          "side": -1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 62.2,
-          "pf": 1.2,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.2
-          },
-          "side": -1
-        },
-        {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.5,
-          "role": "starter",
-          "wr": 68.8,
-          "pf": 1.23,
-          "disc": {
-            "n": 16,
-            "wr": 68.8,
-            "pf": 1.23
-          },
-          "side": -1
-        },
-        {
-          "family": "SMT_RS_MOMENTUM",
-          "name_tr": "SMT Göreli Güç İvmesi",
-          "params": {},
-          "gate": "st_wave",
-          "sl_atr": 1.7,
-          "role": "reserve",
-          "wr": 61.1,
-          "pf": 1.05,
-          "disc": {
-            "n": 36,
-            "wr": 61.1,
-            "pf": 1.05
-          },
-          "side": -1
-        },
-        {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
           "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
+            "lb": 16,
+            "macro": 96,
             "flt": "none"
           },
           "gate": "st_wave",
-          "sl_atr": 1.65,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "sl_atr": 1.8,
+          "role": "starter",
+          "wr": 73.3,
+          "pf": 3.69,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 15,
+            "wr": 73.3,
+            "pf": 3.69
+          },
+          "side": -1
+        },
+        {
+          "family": "MACRO_RSI_PULLBACK",
+          "name_tr": "Makro Dalga İçi İndirimli Dönüş",
+          "params": {
+            "rlen": 6,
+            "lvl": 28.0,
+            "macro": 288,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.75,
+          "role": "starter",
+          "wr": 70.6,
+          "pf": 3.57,
+          "disc": {
+            "n": 17,
+            "wr": 70.6,
+            "pf": 3.57
+          },
+          "side": -1
+        },
+        {
+          "family": "AROON",
+          "name_tr": "Aroon",
+          "params": {
+            "len": 14,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 67.7,
+          "pf": 1.83,
+          "disc": {
+            "n": 31,
+            "wr": 67.7,
+            "pf": 1.83
+          },
+          "side": -1
+        },
+        {
+          "family": "SMC_LIQ_SWEEP",
+          "name_tr": "SMC Likidite Süpürmesi",
+          "params": {
+            "lb": 14,
+            "flt": "none"
+          },
+          "gate": "ema200",
+          "sl_atr": 1.6,
+          "role": "reserve",
+          "wr": 71.9,
+          "pf": 1.78,
+          "disc": {
+            "n": 32,
+            "wr": 71.9,
+            "pf": 1.78
+          },
+          "side": -1
+        },
+        {
+          "family": "CCI",
+          "name_tr": "CCI geri dönüş",
+          "params": {
+            "len": 14,
+            "lvl": 100
+          },
+          "gate": "st_wave",
+          "sl_atr": 1.5,
+          "role": "reserve",
+          "wr": 70.0,
+          "pf": 1.74,
+          "disc": {
+            "n": 40,
+            "wr": 70.0,
+            "pf": 1.74
           },
           "side": -1
         }
       ],
       "specialists": [
         {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 59.3,
-          "pf": 1.26,
+          "wr": 70.0,
+          "pf": 3.6,
           "disc": {
-            "n": 59,
-            "wr": 59.3,
-            "pf": 1.26
+            "n": 30,
+            "wr": 70.0,
+            "pf": 3.6
+          },
+          "side": 1
+        },
+        {
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 73.2,
+          "pf": 2.23,
+          "disc": {
+            "n": 41,
+            "wr": 73.2,
+            "pf": 2.23
+          },
+          "side": 1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 70.8,
+          "pf": 3.87,
+          "disc": {
+            "n": 24,
+            "wr": 70.8,
+            "pf": 3.87
           },
           "side": 1
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {},
+          "params": {
+            "lb": 16,
+            "macro": 96,
+            "flt": "none"
+          },
           "gate": "st_wave",
           "sl_atr": 1.8,
           "role": "starter",
-          "wr": 77.8,
-          "pf": 1.58,
+          "wr": 73.3,
+          "pf": 3.69,
           "disc": {
-            "n": 18,
-            "wr": 77.8,
-            "pf": 1.58
+            "n": 15,
+            "wr": 73.3,
+            "pf": 3.69
           },
           "side": 1
         },
         {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 62.2,
-          "pf": 1.2,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.2
+          "family": "HALFTREND",
+          "name_tr": "HalfTrend",
+          "params": {
+            "amp": 5,
+            "flt": "none"
           },
-          "side": 1
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 70.0,
+          "pf": 3.6,
+          "disc": {
+            "n": 30,
+            "wr": 70.0,
+            "pf": 3.6
+          },
+          "side": -1
         },
         {
-          "family": "ORDERFLOW_DIVERGENCE_REV",
-          "name_tr": "Hacim/CVD Emilim Dönüşü",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.65,
+          "family": "VORTEX",
+          "name_tr": "Vortex",
+          "params": {
+            "len": 28,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
           "role": "starter",
-          "wr": 59.3,
-          "pf": 1.26,
+          "wr": 73.2,
+          "pf": 2.23,
           "disc": {
-            "n": 59,
-            "wr": 59.3,
-            "pf": 1.26
+            "n": 41,
+            "wr": 73.2,
+            "pf": 2.23
+          },
+          "side": -1
+        },
+        {
+          "family": "HULL",
+          "name_tr": "Hull Suite",
+          "params": {
+            "len": 80,
+            "flt": "none"
+          },
+          "gate": "st_wave",
+          "sl_atr": 2.0,
+          "role": "starter",
+          "wr": 70.8,
+          "pf": 3.87,
+          "disc": {
+            "n": 24,
+            "wr": 70.8,
+            "pf": 3.87
           },
           "side": -1
         },
         {
           "family": "SESSION_MACRO_BREAKOUT",
           "name_tr": "Kurumsal Seans Yapısal Kırılımı",
-          "params": {},
+          "params": {
+            "lb": 16,
+            "macro": 96,
+            "flt": "none"
+          },
           "gate": "st_wave",
           "sl_atr": 1.8,
           "role": "starter",
-          "wr": 77.8,
-          "pf": 1.58,
+          "wr": 73.3,
+          "pf": 3.69,
           "disc": {
-            "n": 18,
-            "wr": 77.8,
-            "pf": 1.58
-          },
-          "side": -1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 62.2,
-          "pf": 1.2,
-          "disc": {
-            "n": 37,
-            "wr": 62.2,
-            "pf": 1.2
+            "n": 15,
+            "wr": 73.3,
+            "pf": 3.69
           },
           "side": -1
         }
       ],
-      "dna_features": {
-        "v8_regime_priority": true
-      },
-      "council_title_tr": "XAUUSD · 1dk Parite Yapısal Konseyi (Çift Rejim + Rejim Öncelik Yönlendirici)",
-      "calibration_cutoff_ts": 1798050420,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "PAIR_V8",
-        "horizon": "HZ1",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -1.874,
-            "count": 130,
-            "win_rate_pct": 53.8,
-            "profit_factor": 0.82,
-            "net_r": -8.37
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -1.874,
-            "count": 130,
-            "win_rate_pct": 53.8,
-            "profit_factor": 0.82,
-            "net_r": -8.37
-          },
-          "PAIR_V8": {
-            "obj": -1.097,
-            "count": 29,
-            "win_rate_pct": 55.2,
-            "profit_factor": 0.57,
-            "net_r": -5.91
-          },
-          "HORIZON": {
-            "obj": -2.523,
-            "count": 107,
-            "win_rate_pct": 45.8,
-            "profit_factor": 0.66,
-            "net_r": -14.33
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -4.787,
-            "count": 101,
-            "win_rate_pct": 56.4,
-            "profit_factor": 0.49,
-            "net_r": -22.03
-          }
+        "discovery": {
+          "n": 305,
+          "sig_per_day": 115.46,
+          "buys": 149,
+          "sells": 156,
+          "wr": 60.0,
+          "pf": 1.4,
+          "net_r": 30.42,
+          "exp_r": 0.1,
+          "max_dd_r": 13.61,
+          "aplus_n": 247,
+          "aplus_wr": 60.7,
+          "aplus_net_r": 22.76
         },
-        "oos_15pct": {
-          "count": 5,
-          "open_count": 0,
-          "buys": 4,
-          "sells": 1,
-          "wins": 3,
-          "losses": 2,
-          "win_rate_pct": 60.0,
-          "profit_factor": 0.84,
-          "net_r": -0.36,
-          "expectancy_r": -0.072,
-          "max_dd_r": 1.1,
-          "tp1_hit_rate_pct": 60.0,
-          "aplus_count": 3,
-          "aplus_win_rate_pct": 66.7
+        "oos": {
+          "n": 262,
+          "sig_per_day": 56.05,
+          "buys": 64,
+          "sells": 198,
+          "wr": 69.5,
+          "pf": 1.68,
+          "net_r": 42.87,
+          "exp_r": 0.164,
+          "max_dd_r": 15.82,
+          "aplus_n": 208,
+          "aplus_wr": 68.3,
+          "aplus_net_r": 31.21
         },
-        "oos_15pct_incumbent": {
-          "count": 13,
-          "open_count": 0,
-          "buys": 10,
-          "sells": 3,
-          "wins": 8,
-          "losses": 5,
-          "win_rate_pct": 61.5,
-          "profit_factor": 0.95,
-          "net_r": -0.29,
-          "expectancy_r": -0.022,
-          "max_dd_r": 3.44,
-          "tp1_hit_rate_pct": 61.5,
-          "aplus_count": 11,
-          "aplus_win_rate_pct": 72.7
-        },
-        "cut_ts": 1798050420,
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1797808200,
         "last_ts": 1798097700,
-        "first_ts": 1797808200
-      }
+        "cut_ts": 1798050420,
+        "oos_15pct_current": {
+          "count": 5,
+          "win_rate_pct": 60.0,
+          "profit_factor": 1.19,
+          "net_r": 0.38,
+          "expectancy_r": 0.077,
+          "avg_win_r": 0.812,
+          "avg_loss_r": 1.026,
+          "max_dd_r": 1.03,
+          "payoff": 0.79,
+          "break_even_wr_pct": 55.8,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "LOW_SAMPLE"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 13,
+          "win_rate_pct": 61.5,
+          "profit_factor": 1.14,
+          "net_r": 0.73,
+          "expectancy_r": 0.056,
+          "avg_win_r": 0.733,
+          "avg_loss_r": 1.026,
+          "max_dd_r": 3.06,
+          "payoff": 0.71,
+          "break_even_wr_pct": 58.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 0,
+          "win_rate_pct": 0.0,
+          "profit_factor": 0.0,
+          "net_r": 0.0,
+          "expectancy_r": 0.0,
+          "avg_win_r": 0.0,
+          "avg_loss_r": 0.0,
+          "max_dd_r": 0.0,
+          "payoff": 0.0,
+          "break_even_wr_pct": 0.0,
+          "flags": [
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (DEV katlarında pozitif ve isabetli V12 altın ayarı yok); mevcut slot (OOS sinyal sayısı yetersiz (5 < 8)) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 13,
+          "win_rate_pct": 61.5,
+          "profit_factor": 1.14,
+          "net_r": 0.73,
+          "expectancy_r": 0.056,
+          "avg_win_r": 0.733,
+          "avg_loss_r": 1.026,
+          "max_dd_r": 3.06,
+          "payoff": 0.71,
+          "break_even_wr_pct": 58.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        }
+      },
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1798050420
     },
     "XAUUSD|30m": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "30m",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 30dk Özel Mikroyapı AI Konseyi",
+      "council_title_tr": "XAUUSD · 30dk Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
           "family": "DONCHIAN_N",
@@ -56936,19 +56854,88 @@
           "aplus_wr": 49.1,
           "aplus_net_r": 1.2
         },
-        "oos_days": 34.81
+        "oos_days": 34.81,
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1790321400,
+        "last_ts": 1798093800,
+        "cut_ts": 1796994000,
+        "oos_15pct_current": {
+          "count": 15,
+          "win_rate_pct": 33.3,
+          "profit_factor": 0.38,
+          "net_r": -6.24,
+          "expectancy_r": -0.416,
+          "avg_win_r": 0.777,
+          "avg_loss_r": 1.013,
+          "max_dd_r": 6.24,
+          "payoff": 0.77,
+          "break_even_wr_pct": 56.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 36,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.84,
+          "net_r": -2.7,
+          "expectancy_r": -0.075,
+          "avg_win_r": 0.807,
+          "avg_loss_r": 0.957,
+          "max_dd_r": 8.12,
+          "payoff": 0.84,
+          "break_even_wr_pct": 54.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 5,
+          "win_rate_pct": 60.0,
+          "profit_factor": 1.36,
+          "net_r": 0.73,
+          "expectancy_r": 0.146,
+          "avg_win_r": 0.92,
+          "avg_loss_r": 1.014,
+          "max_dd_r": 1.02,
+          "payoff": 0.91,
+          "break_even_wr_pct": 52.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (OOS sinyal sayısı yetersiz (5 < 8)); mevcut slot (mutlak kapı (%62 / PF 1.25 / net > 0) sağlanamadı: %33.3 · PF 0.38 · net -6.24R) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 36,
+          "win_rate_pct": 50.0,
+          "profit_factor": 0.84,
+          "net_r": -2.7,
+          "expectancy_r": -0.075,
+          "avg_win_r": 0.807,
+          "avg_loss_r": 0.957,
+          "max_dd_r": 8.12,
+          "payoff": 0.84,
+          "break_even_wr_pct": 54.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        }
       },
-      "calibration_cutoff_ts": 1797809507,
-      "restored_from": "PRE_V9_V8_BASELINE",
-      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi",
-      "one_open_per_side": true
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1796994000
     },
     "XAUUSD|4h": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "4h",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 4sa Özel Mikroyapı AI Konseyi",
+      "council_title_tr": "XAUUSD · 4sa Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
           "family": "SMC_LIQ_SWEEP",
@@ -57332,18 +57319,86 @@
           "aplus_wr": 60.0,
           "aplus_net_r": 0.71
         },
-        "oos_days": 84.67
+        "oos_days": 84.67,
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1735185600,
+        "last_ts": 1798128000,
+        "cut_ts": 1789545600,
+        "oos_15pct_current": {
+          "count": 36,
+          "win_rate_pct": 55.6,
+          "profit_factor": 1.1,
+          "net_r": 1.63,
+          "expectancy_r": 0.045,
+          "avg_win_r": 0.881,
+          "avg_loss_r": 1.0,
+          "max_dd_r": 3.16,
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 36,
+          "win_rate_pct": 55.6,
+          "profit_factor": 1.1,
+          "net_r": 1.63,
+          "expectancy_r": 0.045,
+          "avg_win_r": 0.881,
+          "avg_loss_r": 1.0,
+          "max_dd_r": 3.16,
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 1,
+          "win_rate_pct": 0.0,
+          "profit_factor": 0.0,
+          "net_r": -1.01,
+          "expectancy_r": -1.009,
+          "avg_win_r": 0.0,
+          "avg_loss_r": 1.009,
+          "max_dd_r": 1.01,
+          "payoff": 0.0,
+          "break_even_wr_pct": 100.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (OOS sinyal sayısı yetersiz (1 < 5)); mevcut slot (mutlak kapı (%62 / PF 1.25 / net > 0) sağlanamadı: %55.6 · PF 1.1 · net +1.63R) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 36,
+          "win_rate_pct": 55.6,
+          "profit_factor": 1.1,
+          "net_r": 1.63,
+          "expectancy_r": 0.045,
+          "avg_win_r": 0.881,
+          "avg_loss_r": 1.0,
+          "max_dd_r": 3.16,
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.2,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        }
       },
-      "calibration_cutoff_ts": 1797809507,
-      "restored_from": "PRE_V9_V8_BASELINE",
-      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi"
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1789545600
     },
     "XAUUSD|5m": {
       "symbol": "XAUUSD",
       "asset_group": "GOLD_METALS",
       "timeframe": "5m",
       "use_pair_override": true,
-      "council_title_tr": "XAUUSD · 5dk Özel Mikroyapı AI Konseyi",
+      "council_title_tr": "XAUUSD · 5dk Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)",
       "long_book": [
         {
           "family": "GOLD_STOP_HUNT_WICK",
@@ -57780,12 +57835,81 @@
           "aplus_n": 109,
           "aplus_wr": 59.6,
           "aplus_net_r": 7.61
+        },
+        "source": "NOVA_V12_GOLD_TOURNAMENT_A_CURRENT_B_V6_1d31f59_C_V12_PER_TF_DEV4FOLD_OOS15",
+        "first_ts": 1796369700,
+        "last_ts": 1798097700,
+        "cut_ts": 1797920700,
+        "oos_15pct_current": {
+          "count": 3,
+          "win_rate_pct": 0.0,
+          "profit_factor": 0.0,
+          "net_r": -0.92,
+          "expectancy_r": -0.305,
+          "avg_win_r": 0.0,
+          "avg_loss_r": 0.305,
+          "max_dd_r": 0.92,
+          "payoff": 0.0,
+          "break_even_wr_pct": 100.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE",
+            "LOW_SAMPLE"
+          ]
+        },
+        "oos_15pct_v6": {
+          "count": 22,
+          "win_rate_pct": 27.3,
+          "profit_factor": 0.15,
+          "net_r": -10.27,
+          "expectancy_r": -0.467,
+          "avg_win_r": 0.295,
+          "avg_loss_r": 0.753,
+          "max_dd_r": 11.66,
+          "payoff": 0.39,
+          "break_even_wr_pct": 71.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "oos_15pct_v12": {
+          "count": 0,
+          "win_rate_pct": 0.0,
+          "profit_factor": 0.0,
+          "net_r": 0.0,
+          "expectancy_r": 0.0,
+          "avg_win_r": 0.0,
+          "avg_loss_r": 0.0,
+          "max_dd_r": 0.0,
+          "payoff": 0.0,
+          "break_even_wr_pct": 0.0,
+          "flags": [
+            "LOW_SAMPLE"
+          ]
+        },
+        "selected": "B",
+        "gate_reason_tr": "V12 adayı reddedildi (DEV katlarında pozitif ve isabetli V12 altın ayarı yok); mevcut slot (OOS sinyal sayısı yetersiz (3 < 8)) → Anti-Gravity V6'ya dönüldü",
+        "lookahead_violations": 0,
+        "oos_15pct": {
+          "count": 22,
+          "win_rate_pct": 27.3,
+          "profit_factor": 0.15,
+          "net_r": -10.27,
+          "expectancy_r": -0.467,
+          "avg_win_r": 0.295,
+          "avg_loss_r": 0.753,
+          "max_dd_r": 11.66,
+          "payoff": 0.39,
+          "break_even_wr_pct": 71.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
         }
       },
-      "calibration_cutoff_ts": 1797809507,
-      "restored_from": "PRE_V9_V8_BASELINE",
-      "restored_reason_tr": "V9.1: V9 seçimi canlıda altında belirgin gerilediği için kanıtlanmış V8 kadrosu geri yüklendi",
-      "one_open_per_side": true
+      "engine": "ANTI_GRAVITY_V6_1d31f59",
+      "calibration_cutoff_ts": 1797920700
     },
     "XRP/USDT|10m": {
       "symbol": "XRP/USDT",
@@ -59860,486 +59984,214 @@
       ]
     },
     "XRP/USDT|5m": {
+      "symbol": "XRP/USDT",
       "asset_group": "CRYPTO",
       "timeframe": "5m",
-      "council_title_tr": "XRP/USDT · 5dk V10 Evrim Konseyi (Kural Mutasyonu) (Çift Rejim + Rejim Yönlendirici + Erken Başabaş + Bayat İşlem Çıkışı + Makro İtki Kapısı)",
-      "long_book": [
-        {
-          "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Seans Makro Kırılımı",
-          "gate": "st_wave",
-          "role": "starter",
-          "sl_atr": 1.8,
-          "wr": 69.8,
-          "pf": 2.51,
-          "disc": {
-            "wr": 69.8,
-            "pf": 2.51
-          },
-          "params": {
-            "lb": 16,
-            "macro": 160,
-            "flt": "none"
-          },
-          "side": 1
-        },
-        {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "gate": "ema200",
-          "role": "starter",
-          "sl_atr": 1.5,
-          "wr": 68.4,
-          "pf": 2.48,
-          "disc": {
-            "wr": 68.4,
-            "pf": 2.48
-          },
-          "params": {
-            "n": 50,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "side": 1
-        },
-        {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "gate": "st_wave",
-          "role": "starter",
-          "sl_atr": 1.6,
-          "wr": 68.5,
-          "pf": 2.36,
-          "disc": {
-            "wr": 68.5,
-            "pf": 2.36
-          },
-          "params": {
-            "lb": 10,
-            "flt": "ema200"
-          },
-          "side": 1
-        },
-        {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya Zarf Dönüşü",
-          "gate": "ema200",
-          "role": "starter",
-          "sl_atr": 1.65,
-          "wr": 66.8,
-          "pf": 2.3,
-          "disc": {
-            "wr": 66.8,
-            "pf": 2.3
-          },
-          "params": {
-            "mult": 2.05,
-            "flt": "none"
-          },
-          "side": 1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI İvme",
-          "gate": "st_wave",
-          "role": "reserve",
-          "sl_atr": 1.5,
-          "wr": 68.9,
-          "pf": 2.1,
-          "disc": {
-            "wr": 68.9,
-            "pf": 2.1
-          },
-          "params": {
-            "len": 14,
-            "lvl": 100
-          },
-          "side": 1
-        },
-        {
-          "family": "HULL",
-          "name_tr": "Hull Trend",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 2.0,
-          "wr": 64.3,
-          "pf": 2.02,
-          "disc": {
-            "wr": 64.3,
-            "pf": 2.02
-          },
-          "params": {
-            "len": 80,
-            "flt": "none"
-          },
-          "side": 1
-        },
-        {
-          "family": "PSAR",
-          "name_tr": "Parabolik SAR",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 2.0,
-          "wr": 62.1,
-          "pf": 1.97,
-          "disc": {
-            "wr": 62.1,
-            "pf": 1.97
-          },
-          "params": {
-            "step": 0.03,
-            "max": 0.2,
-            "flt": "none"
-          },
-          "side": 1
-        },
-        {
-          "family": "MICRO_VWAP_PULLBACK",
-          "name_tr": "Mikro VWAP Geri Çekilme",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 1.6,
-          "wr": 63.1,
-          "pf": 1.84,
-          "disc": {
-            "wr": 63.1,
-            "pf": 1.84
-          },
-          "params": {
-            "win": 40,
-            "flt": "none"
-          },
-          "side": 1
-        }
-      ],
+      "use_pair_override": true,
+      "council_title_tr": "XRP/USDT · 5dk Kripto Özel AI Motoru",
+      "long_book": [],
       "short_book": [
         {
-          "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Seans Makro Kırılımı",
+          "family": "SFP_LIQUIDITY_RAID",
           "gate": "st_wave",
+          "sl_atr": 1.35,
+          "wr": 65.4,
+          "pf": 1.61,
+          "n": 52,
+          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.8,
-          "wr": 69.8,
-          "pf": 2.51,
-          "disc": {
-            "wr": 69.8,
-            "pf": 2.51
-          },
-          "params": {
-            "lb": 16,
-            "macro": 160,
-            "flt": "none"
-          },
-          "side": -1
+          "params": {}
         },
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "gate": "ema200",
+          "family": "NFI_DIP_ABSORPTION",
+          "gate": "raw",
+          "sl_atr": 1.55,
+          "wr": 56.9,
+          "pf": 1.31,
+          "n": 218,
+          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.5,
-          "wr": 68.4,
-          "pf": 2.48,
-          "disc": {
-            "wr": 68.4,
-            "pf": 2.48
-          },
-          "params": {
-            "n": 50,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "side": -1
+          "params": {}
         },
         {
           "family": "SMC_LIQ_SWEEP",
+          "gate": "raw",
+          "sl_atr": 1.6,
+          "wr": 54.9,
+          "pf": 1.2,
+          "n": 284,
           "name_tr": "SMC Likidite Süpürmesi",
-          "gate": "st_wave",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.6,
-          "wr": 68.5,
-          "pf": 2.36,
-          "disc": {
-            "wr": 68.5,
-            "pf": 2.36
-          },
-          "params": {
-            "lb": 10,
-            "flt": "ema200"
-          },
-          "side": -1
+          "params": {}
         },
         {
-          "family": "NADARAYA_ENV",
-          "name_tr": "Nadaraya Zarf Dönüşü",
-          "gate": "ema200",
-          "role": "starter",
-          "sl_atr": 1.65,
-          "wr": 66.8,
-          "pf": 2.3,
-          "disc": {
-            "wr": 66.8,
-            "pf": 2.3
-          },
-          "params": {
-            "mult": 2.05,
-            "flt": "none"
-          },
-          "side": -1
-        },
-        {
-          "family": "CCI",
-          "name_tr": "CCI İvme",
-          "gate": "st_wave",
-          "role": "reserve",
+          "family": "OB_MITIGATION",
+          "gate": "raw",
           "sl_atr": 1.5,
-          "wr": 68.9,
-          "pf": 2.1,
-          "disc": {
-            "wr": 68.9,
-            "pf": 2.1
-          },
-          "params": {
-            "len": 14,
-            "lvl": 100
-          },
-          "side": -1
-        },
-        {
-          "family": "HULL",
-          "name_tr": "Hull Trend",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 2.0,
-          "wr": 64.3,
-          "pf": 2.02,
-          "disc": {
-            "wr": 64.3,
-            "pf": 2.02
-          },
-          "params": {
-            "len": 80,
-            "flt": "none"
-          },
-          "side": -1
-        },
-        {
-          "family": "PSAR",
-          "name_tr": "Parabolik SAR",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 2.0,
-          "wr": 62.1,
-          "pf": 1.97,
-          "disc": {
-            "wr": 62.1,
-            "pf": 1.97
-          },
-          "params": {
-            "step": 0.03,
-            "max": 0.2,
-            "flt": "none"
-          },
-          "side": -1
-        },
-        {
-          "family": "MICRO_VWAP_PULLBACK",
-          "name_tr": "Mikro VWAP Geri Çekilme",
-          "gate": "ema200",
-          "role": "reserve",
-          "sl_atr": 1.6,
-          "wr": 63.1,
-          "pf": 1.84,
-          "disc": {
-            "wr": 63.1,
-            "pf": 1.84
-          },
-          "params": {
-            "win": 40,
-            "flt": "none"
-          },
-          "side": -1
+          "wr": 53.4,
+          "pf": 1.07,
+          "n": 88,
+          "name_tr": "Emir Bloğu (Order Block) Dönüş Testi",
+          "side": -1,
+          "role": "starter",
+          "params": {}
         }
       ],
+      "core": {
+        "id": "UNIFIED_AI_CORE_V11",
+        "books": {
+          "1": [],
+          "-1": [
+            {
+              "family": "SFP_LIQUIDITY_RAID",
+              "gate": "st_wave",
+              "sl_atr": 1.35,
+              "wr": 65.4,
+              "pf": 1.61,
+              "n": 52,
+              "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)"
+            },
+            {
+              "family": "NFI_DIP_ABSORPTION",
+              "gate": "raw",
+              "sl_atr": 1.55,
+              "wr": 56.9,
+              "pf": 1.31,
+              "n": 218,
+              "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)"
+            },
+            {
+              "family": "SMC_LIQ_SWEEP",
+              "gate": "raw",
+              "sl_atr": 1.6,
+              "wr": 54.9,
+              "pf": 1.2,
+              "n": 284,
+              "name_tr": "SMC Likidite Süpürmesi"
+            },
+            {
+              "family": "OB_MITIGATION",
+              "gate": "raw",
+              "sl_atr": 1.5,
+              "wr": 53.4,
+              "pf": 1.07,
+              "n": 88,
+              "name_tr": "Emir Bloğu (Order Block) Dönüş Testi"
+            }
+          ]
+        },
+        "min_agree": 1,
+        "agree_window": 0,
+        "session_gate": true,
+        "rvol_min": 0.0,
+        "p_min": 0.52,
+        "exit": "",
+        "entry": "BODY_CLOSE_STRICT",
+        "scale_mode": "LEGACY",
+        "prior_strength": 16,
+        "crypto_v12": true,
+        "engine": "V12_CRYPTO",
+        "taker_min": 0.53,
+        "wick_body_min": 1.5,
+        "btc_align": true,
+        "learning_namespace": "crypto_high_beta_brain"
+      },
+      "engine": "V12_CRYPTO",
+      "calibration_cutoff_ts": 1796262000,
       "evidence": {
-        "source": "NOVA_V10_EVOLUTION_DEV4FOLD_SELECT_OOS15_GATE_V2",
-        "recipe": "T1_SL_BUFFER",
-        "tier": "TIER1_RULE",
+        "source": "NOVA_V12_CRYPTO_DEDICATED_ENGINE_DEV4FOLD_TAKER_WICK_BTCLEAD_FLOORS22_16_12_8_OOS15_GATE_V5",
+        "first_ts": 1785236700,
+        "last_ts": 1798196400,
+        "cut_ts": 1796262000,
         "oos_15pct": {
-          "count": 35,
-          "win_rate_pct": 60.0,
-          "profit_factor": 1.64,
-          "net_r": 4.06,
-          "expectancy_r": 0.116,
-          "avg_win_r": 0.497,
-          "avg_loss_r": 0.455,
-          "max_dd_r": 2.84,
-          "payoff": 1.09,
-          "break_even_wr_pct": 47.8,
+          "count": 9,
+          "win_rate_pct": 77.8,
+          "profit_factor": 1.98,
+          "net_r": 2.06,
+          "expectancy_r": 0.229,
+          "avg_win_r": 0.594,
+          "avg_loss_r": 1.05,
+          "max_dd_r": 1.06,
+          "payoff": 0.57,
+          "break_even_wr_pct": 63.9,
           "flags": [
-            "NEEDS_OPTIMIZATION"
+            "LOW_SAMPLE"
           ]
         },
         "oos_15pct_baseline": {
-          "count": 37,
-          "win_rate_pct": 59.5,
-          "profit_factor": 1.39,
-          "net_r": 2.87,
-          "expectancy_r": 0.077,
-          "avg_win_r": 0.463,
-          "avg_loss_r": 0.488,
-          "max_dd_r": 3.46,
-          "payoff": 0.95,
-          "break_even_wr_pct": 51.3,
+          "count": 45,
+          "win_rate_pct": 48.9,
+          "profit_factor": 1.25,
+          "net_r": 2.38,
+          "expectancy_r": 0.053,
+          "avg_win_r": 0.54,
+          "avg_loss_r": 0.413,
+          "max_dd_r": 2.33,
+          "payoff": 1.31,
+          "break_even_wr_pct": 43.3,
           "flags": [
             "NEEDS_OPTIMIZATION"
           ]
         },
-        "dev": {
-          "count": 200,
-          "win_rate_pct": 49.0,
-          "profit_factor": 1.51,
-          "net_r": 22.66,
-          "expectancy_r": 0.113,
-          "avg_win_r": 0.682,
-          "avg_loss_r": 0.433,
-          "max_dd_r": 10.96,
-          "payoff": 1.58,
-          "break_even_wr_pct": 38.8,
+        "dev_validation": {
+          "count": 45,
+          "win_rate_pct": 64.4,
+          "profit_factor": 2.19,
+          "net_r": 11.18,
+          "expectancy_r": 0.248,
+          "avg_win_r": 0.71,
+          "avg_loss_r": 0.588,
+          "max_dd_r": 2.07,
+          "payoff": 1.21,
+          "break_even_wr_pct": 45.3,
           "flags": [
             "NEEDS_OPTIMIZATION"
           ]
         },
-        "cut_ts": 1797459000,
-        "last_ts": 1798097400,
-        "first_ts": 1793777700
-      },
-      "calibration_cutoff_ts": 1797459000,
-      "use_pair_override": true,
-      "dna_features": {
-        "dna_stale_derisk": true,
-        "dna_regime_router": true,
-        "dna_early_be": true,
-        "v9_macro_gate": true
+        "lookahead_violations": 0,
+        "gate_reason_tr": "bozuk temel (%48.9 · net +2.38R) yerine OOS %77.8 · PF 1.98 · net +2.06R"
       },
       "specialists": [
         {
-          "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Seans Makro Kırılımı",
+          "family": "SFP_LIQUIDITY_RAID",
           "gate": "st_wave",
+          "sl_atr": 1.35,
+          "wr": 65.4,
+          "pf": 1.61,
+          "n": 52,
+          "name_tr": "Likidite Baskını (Salınım Tepe/Dip Süpürme + Emilim)",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.8,
-          "wr": 69.8,
-          "pf": 2.51,
-          "disc": {
-            "wr": 69.8,
-            "pf": 2.51
-          },
-          "params": {
-            "lb": 16,
-            "macro": 160,
-            "flt": "none"
-          },
-          "side": 1
+          "params": {}
         },
         {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "gate": "ema200",
+          "family": "NFI_DIP_ABSORPTION",
+          "gate": "raw",
+          "sl_atr": 1.55,
+          "wr": 56.9,
+          "pf": 1.31,
+          "n": 218,
+          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.5,
-          "wr": 68.4,
-          "pf": 2.48,
-          "disc": {
-            "wr": 68.4,
-            "pf": 2.48
-          },
-          "params": {
-            "n": 50,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "side": 1
+          "params": {}
         },
         {
           "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "gate": "st_wave",
-          "role": "starter",
+          "gate": "raw",
           "sl_atr": 1.6,
-          "wr": 68.5,
-          "pf": 2.36,
-          "disc": {
-            "wr": 68.5,
-            "pf": 2.36
-          },
-          "params": {
-            "lb": 10,
-            "flt": "ema200"
-          },
-          "side": 1
-        },
-        {
-          "family": "SESSION_MACRO_BREAKOUT",
-          "name_tr": "Seans Makro Kırılımı",
-          "gate": "st_wave",
-          "role": "starter",
-          "sl_atr": 1.8,
-          "wr": 69.8,
-          "pf": 2.51,
-          "disc": {
-            "wr": 69.8,
-            "pf": 2.51
-          },
-          "params": {
-            "lb": 16,
-            "macro": 160,
-            "flt": "none"
-          },
-          "side": -1
-        },
-        {
-          "family": "ZSCORE",
-          "name_tr": "Z-Skor Ortalamaya Dönüş",
-          "gate": "ema200",
-          "role": "starter",
-          "sl_atr": 1.5,
-          "wr": 68.4,
-          "pf": 2.48,
-          "disc": {
-            "wr": 68.4,
-            "pf": 2.48
-          },
-          "params": {
-            "n": 50,
-            "k": 2.0,
-            "flt": "none"
-          },
-          "side": -1
-        },
-        {
-          "family": "SMC_LIQ_SWEEP",
+          "wr": 54.9,
+          "pf": 1.2,
+          "n": 284,
           "name_tr": "SMC Likidite Süpürmesi",
-          "gate": "st_wave",
+          "side": -1,
           "role": "starter",
-          "sl_atr": 1.6,
-          "wr": 68.5,
-          "pf": 2.36,
-          "disc": {
-            "wr": 68.5,
-            "pf": 2.36
-          },
-          "params": {
-            "lb": 10,
-            "flt": "ema200"
-          },
-          "side": -1
+          "params": {}
         }
-      ],
-      "symbol": "XRP/USDT",
-      "entry_policy": {
-        "sl_buffer_atr": 0.25
-      }
+      ]
     },
     "USDJPY|5m": {
       "asset_group": "FOREX_INDICES",

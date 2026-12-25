@@ -47,7 +47,7 @@ MIN_N = 8
 WINDOWS: tuple[tuple[str, int], ...] = (("24s", 86400), ("7g", 7 * 86400), ("30g", 30 * 86400))
 META_GRID: tuple[float, ...] = (0.50, 0.55, 0.60)
 MAX_CORE_SEARCHES_PER_RUN = 6  # V11.2: compact Unified AI Core searches per sweep (CPU budget on the live server)
-ENGINE_TR = {"UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
+ENGINE_TR = {"ANTI_GRAVITY_V6": "Altın · Anti-Gravity V6 (doğrulanmış geri dönüş)", "UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
              "LEGACY": "Klasik konsey"}
 STATUS_TR = {
     "ACİL_İYİLEŞTİRME": "Acil iyileştirme (isabet %60 altı)",
@@ -160,7 +160,7 @@ def active_slot_info(symbol: str, asset_class: str, tf: str) -> dict[str, Any]:
         label = active_engine_label(slot)
         src = str((slot.get("evidence") or {}).get("source") or (slot.get("core_override") or {}).get("source") or "")
         return {"active_engine": label, "active_engine_tr": ENGINE_TR[label], "active_source": src[:80],
-                "one_open_per_side": bool(slot.get("one_open_per_side")) or label != "LEGACY"}
+                "one_open_per_side": bool(slot.get("one_open_per_side")) or label not in ("LEGACY", "ANTI_GRAVITY_V6")}
     except Exception as exc:  # never blocks the sweep
         return {"active_engine": "BİLİNMİYOR", "active_engine_tr": "Bilinmiyor", "active_source": str(exc)[:80]}
 

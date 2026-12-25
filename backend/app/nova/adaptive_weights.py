@@ -265,9 +265,12 @@ def compute_adaptive_specialist_weights_sync(
     """
     Returns adaptive weight lookup dictionaries keyed by:
       - `by_pair_tf_spec`: `"<SYMBOL>|<TF>|<SPECIALIST>" -> dict`
-      - `by_tf_spec`: `"<TF>|<SPECIALIST>" -> dict`
-      - `by_spec`: `"<SPECIALIST>" -> dict`
+      - `by_tf_spec`: `"<NAMESPACE>|<TF>|<SPECIALIST>" -> dict`
+      - `by_spec`: `"<NAMESPACE>|<SPECIALIST>" -> dict`
+    V12: timeframe-wide and specialist-wide pools are isolated per learning namespace (`gold_xauusd_brain`,
+    `crypto_<cluster>_brain`, ...): a crypto trade never moves an XAUUSD weight and vice versa.
     """
+    from app.nova.domain_isolation import learning_namespace
     paper_rows = load_causal_paper_outcomes_sync(
         ref_ts=ref_ts,
         engine_version=engine_version,
@@ -343,12 +346,14 @@ def compute_adaptive_specialist_weights_sync(
         if len(pair_tf_buckets[k_ptf]) < window_trades:
             pair_tf_buckets[k_ptf].append(item)
 
-        k_tf = f"{tf}|{sp}"
+        ns = learning_namespace(sym)
+        k_tf = f"{ns}|{tf}|{sp}"
         if len(tf_buckets[k_tf]) < window_trades:
             tf_buckets[k_tf].append(item)
 
-        if len(spec_buckets[sp]) < window_trades:
-            spec_buckets[sp].append(item)
+        k_sp = f"{ns}|{sp}"
+        if len(spec_buckets[k_sp]) < window_trades:
+            spec_buckets[k_sp].append(item)
 
     by_pair_tf_spec = {k: _compute_shrunk_weight(v) for k, v in pair_tf_buckets.items()}
     by_tf_spec = {k: _compute_shrunk_weight(v) for k, v in tf_buckets.items()}
@@ -393,14 +398,18 @@ def resolve_specialist_weight(
     symbol: str,
     timeframe: str,
     family: str,
+    namespace: Optional[str] = None,
 ) -> tuple[float, str]:
-    """Blends pair-specific (60%) and timeframe-wide (40%) shrunk Bayesian weights cleanly."""
+    """Blends pair-specific (60%) and namespace timeframe-wide (40%) shrunk Bayesian weights cleanly."""
     if not weights_pack:
         return 1.0, "⚖️ Dengeli"
+    from app.nova.domain_isolation import learning_namespace
+
+    ns = namespace or learning_namespace(symbol)
     fam_u = str(family or "").upper()
     ptf = (weights_pack.get("by_pair_tf_spec") or {}).get(f"{symbol}|{timeframe}|{fam_u}")
-    tfw = (weights_pack.get("by_tf_spec") or {}).get(f"{timeframe}|{fam_u}")
-    spw = (weights_pack.get("by_spec") or {}).get(fam_u)
+    tfw = (weights_pack.get("by_tf_spec") or {}).get(f"{ns}|{timeframe}|{fam_u}")
+    spw = (weights_pack.get("by_spec") or {}).get(f"{ns}|{fam_u}")
 
     if ptf and ptf["trades"] >= 3 and tfw:
         w = _clamp_weight(0.60 * float(ptf["weight"]) + 0.40 * float(tfw["weight"]))

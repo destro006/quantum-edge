@@ -213,7 +213,26 @@ PRECISION_65_SCALP_EXIT = NovaExitPlan(
     profile_code="PRECISION_65_SCALP", profile_label_tr="Hassas %65 Scalp Çıkışı (TP1 0.85R · %70 · maliyet+0.25R kilit)",
     be_trigger_r=0.70, be_buffer_r=0.06, lock_cost_plus_r=0.25,
 )
-PRECISION_EXITS: dict[str, NovaExitPlan] = {"PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT}
+# V12 GoldDedicatedEngine exits (XAUUSD): no early break-even scratch before TP1 (gold wicks through 0.22R BE stops)
+GOLD_1M_SCALP_EXIT = NovaExitPlan(
+    tp1_r=0.85, tp1_part=0.65, lock_r_after_tp1=0.20, tp2_r=1.95, trail_atr_mult=1.80, max_fee_to_tp1_ratio=0.20,
+    profile_code="GOLD_1M_SCALP", profile_label_tr="Altın Kill Zone Scalp Çıkışı (TP1 0.85R · %65 · koşucu)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
+GOLD_SWING_092_EXIT = NovaExitPlan(
+    tp1_r=0.92, tp1_part=0.60, lock_r_after_tp1=0.18, tp2_r=2.40, trail_atr_mult=1.90, max_fee_to_tp1_ratio=0.19,
+    profile_code="GOLD_SWING_092", profile_label_tr="Altın Yapısal Salınım Çıkışı (TP1 0.92R · %60 · erken BE yok)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
+GOLD_WIDE_RUNNER_EXIT = NovaExitPlan(
+    tp1_r=1.00, tp1_part=0.50, lock_r_after_tp1=0.20, tp2_r=3.20, trail_atr_mult=2.20, max_fee_to_tp1_ratio=0.18,
+    profile_code="GOLD_WIDE_RUNNER", profile_label_tr="Altın Geniş Koşucu Çıkışı (TP1 1R · %50 · koşucu 3.2R)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
+PRECISION_EXITS: dict[str, NovaExitPlan] = {
+    "PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT,
+    "GOLD_1M_SCALP": GOLD_1M_SCALP_EXIT, "GOLD_SWING_092": GOLD_SWING_092_EXIT, "GOLD_WIDE_RUNNER": GOLD_WIDE_RUNNER_EXIT,
+}
 PRECISION_SCALP_MIN_SL_ATR = 1.35  # stop floor (x structural ATR) for PRECISION_65_SCALP on 1m / 5m / 10m
 PRECISION_SCALP_FLOOR_TFS = frozenset({"1m", "5m", "10m"})
 MAX_ENTRY_WAIT_BARS = 6
@@ -313,7 +332,12 @@ NATURAL_STRUCTURAL_ATR_SCALE: dict[str, float] = {
     "2h": 1.02,
     "4h": 1.00,
 }
-SCALE_MODES: tuple[str, ...] = ("LEGACY", "NATURAL_STRUCTURAL")
+# V12 Gold Structural ATR scale (XAUUSD only): gold's 1m-5m stop-hunt wicks need a wider structural stop than FX,
+# while 1h / 4h gold swings stay at 1.0-1.05 ATR (fee guard unchanged)
+GOLD_STRUCTURAL_ATR_SCALE: dict[str, float] = {
+    "1m": 2.20, "5m": 1.75, "10m": 1.50, "15m": 1.30, "30m": 1.15, "1h": 1.05, "4h": 1.00,
+}
+SCALE_MODES: tuple[str, ...] = ("LEGACY", "NATURAL_STRUCTURAL", "GOLD_STRUCTURAL")
 
 # V11.2 round-trip costs (spread + commission) of institutional-grade retail CFD / ECN venues
 CRYPTO_MAJORS: frozenset[str] = frozenset({"BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT", "XRP/USDT"})
@@ -321,7 +345,8 @@ FX_MAJORS: frozenset[str] = frozenset({"EURUSD", "USDJPY", "GBPUSD", "AUDUSD", "
 
 
 def structural_atr_scale(timeframe: str, scale_mode: str = "LEGACY") -> float:
-    table = NATURAL_STRUCTURAL_ATR_SCALE if str(scale_mode or "").upper() == "NATURAL_STRUCTURAL" else TF_STRUCTURAL_ATR_SCALE
+    mode = str(scale_mode or "").upper()
+    table = {"NATURAL_STRUCTURAL": NATURAL_STRUCTURAL_ATR_SCALE, "GOLD_STRUCTURAL": GOLD_STRUCTURAL_ATR_SCALE}.get(mode, TF_STRUCTURAL_ATR_SCALE)
     return float(table.get(timeframe, 1.0))
 
 

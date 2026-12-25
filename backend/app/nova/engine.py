@@ -1284,9 +1284,28 @@ def evaluate_nova_series_sync(
     if is_core_slot(slot):
         # V11: the unified AI core is the single decision path for this cell (no stacked legacy layers)
         return evaluate_unified_core_sync(closed_bars, slot, symbol=symbol, asset_class=asset_class, nova_tf=nova_tf,
-                                          decimals=decimals, now_ts=now_ts, cost_mult=cost_mult)
+                                          decimals=decimals, now_ts=now_ts, cost_mult=cost_mult,
+                                          btc_leader_timeline=btc_leader_timeline)
+    from app.nova.gold_engine import GOLD_BANNED_FLAGS, evaluate_v6_sync, is_gold, is_v6_slot
+
+    if is_gold(symbol) and is_v6_slot(slot):
+        # V12: this XAUUSD timeframe runs the frozen Anti-Gravity V6 engine (commit 1d31f59), gold-only learning data
+        return evaluate_v6_sync(
+            closed_bars, nova_tf=nova_tf, asset_class=asset_class, decimals=decimals, consensus_only=consensus_only,
+            aplus_only=aplus_only, htf_closed_bars=htf_closed_bars, htf_filter_enabled=htf_filter_enabled,
+            orderflow_filter_enabled=orderflow_filter_enabled, session_news_shield_enabled=session_news_shield_enabled,
+            dynamic_exit_enabled=dynamic_exit_enabled, adaptive_weights_pack=adaptive_weights_pack,
+            use_stored_derivatives=use_stored_derivatives, live_news_check=live_news_check, now_ts=now_ts,
+            paper_outcomes=paper_outcomes, cost_mult=cost_mult, slippage_bps=slippage_bps,
+            entry_delay_bars=entry_delay_bars,
+        )
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
+    if is_gold(symbol):
+        # V12: crypto trend / exit chokes never run on gold (0.22R early-BE scratches vs 0.85R losses)
+        for _f in GOLD_BANNED_FLAGS:
+            if _f in feats:
+                feats[_f] = False
     entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)
     # V10.1 precision books: optional minimum number of independent clusters on the fast timeframes
     min_confluence = int(slot.get("min_confluence") or 1) if nova_tf in ("1m", "5m", "10m", "15m") else 1

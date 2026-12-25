@@ -109,20 +109,21 @@ def test_engine_macro_gate_emits_no_sell_into_a_strong_bull_parent_trend() -> No
     from app.nova import engine as EN
     from app.nova.horizon_engines import structural_context
 
+    # V12 bans v9_macro_gate on XAUUSD (GoldDedicatedEngine); the gate mechanism is exercised on silver
     bars = _bars(2600, 900, drift=0.0012, seed=5)
     reg = EN.load_nova_registry()
     slot = {
-        "symbol": "XAUUSD", "asset_group": "GOLD_METALS", "timeframe": "15m", "use_pair_override": True,
+        "symbol": "XAGUSD", "asset_group": "GOLD_METALS", "timeframe": "15m", "use_pair_override": True,
         "long_book": [{"family": "HZ2_SESSION_DISPLACEMENT_COIL", "gate": "raw", "sl_atr": 1.45, "role": "starter", "side": 1}],
         "short_book": [{"family": "HZ2_SESSION_DISPLACEMENT_COIL", "gate": "raw", "sl_atr": 1.45, "role": "starter", "side": -1},
                        {"family": "SFP_LIQUIDITY_RAID", "gate": "raw", "sl_atr": 1.35, "role": "starter", "side": -1}],
         "dna_features": {"v9_macro_gate": True, "v9_magnet_exit": True},
     }
-    reg2 = {**reg, "pair_slots": {**reg.get("pair_slots", {}), "XAUUSD|15m": slot}}
+    reg2 = {**reg, "pair_slots": {**reg.get("pair_slots", {}), "XAGUSD|15m": slot}}
     orig = EN.load_nova_registry
     EN.load_nova_registry = lambda: reg2  # type: ignore[assignment]
     try:
-        res = EN.evaluate_nova_series_sync(bars, symbol="XAUUSD", asset_class="METAL", nova_tf="15m", decimals=2,
+        res = EN.evaluate_nova_series_sync(bars, symbol="XAGUSD", asset_class="METAL", nova_tf="15m", decimals=2,
                                            adaptive_weights_pack=None, paper_outcomes=None,
                                            use_stored_derivatives=False, live_news_check=False)
     finally:
@@ -195,7 +196,7 @@ def test_registry_v9_every_cell_is_pair_dedicated_and_frozen_at_85pct() -> None:
                 continue  # V9.1 restored the pre-V9 gold council (checked in test_nova_v9_1_surgical.py)
             ev = slot["evidence"]
             # V10 evolution promotions follow the same 85 % DEV / 15 % OOS protocol (checked in test_autonomous_evolution_v10.py)
-            assert ev["source"].startswith(("NOVA_UNIFIED_HORIZON_BRAIN_V9", "NOVA_V10_EVOLUTION", "NOVA_V10_1_PRECISION60", "NOVA_V11_UNIFIED_CORE", "NOVA_V11_2_UNIFIED_CORE"))
+            assert ev["source"].startswith(("NOVA_UNIFIED_HORIZON_BRAIN_V9", "NOVA_V10_EVOLUTION", "NOVA_V10_1_PRECISION60", "NOVA_V11_UNIFIED_CORE", "NOVA_V11_2_UNIFIED_CORE", "NOVA_V12_"))
             # selection never read the final 15 %: the cut lies at 85 % of the series, before the OOS window
             span = ev["last_ts"] - ev["first_ts"]
             assert ev["cut_ts"] == slot["calibration_cutoff_ts"] < ev["last_ts"]

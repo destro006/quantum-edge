@@ -199,8 +199,8 @@ def test_paper_learning_end_to_end_before_after_trace_idempotency_and_replay(tmp
     sp_weight_before = resolve_specialist_weight(w_before, "XAUUSD", "15m", lead_fam)[0]
     sp_weight_after = resolve_specialist_weight(w_after, "XAUUSD", "15m", lead_fam)[0]
     assert sp_weight_after > sp_weight_before  # Actual paper wins boosted weight & overrode conflicting bar sim!
-    assert w_after["by_spec"][lead_fam]["paper_trades"] == 6
-    assert w_after["by_spec"][lead_fam]["trades"] == 6  # Ledger row on same signal_bar_ts was deduplicated!
+    assert w_after["by_spec"][f"gold_xauusd_brain|{lead_fam}"]["paper_trades"] == 6  # V12: namespaced pools
+    assert w_after["by_spec"][f"gold_xauusd_brain|{lead_fam}"]["trades"] == 6  # Ledger row on same signal_bar_ts was deduplicated!
 
     # 4. Causal cutoff check: evaluating BEFORE `base_close_ts` sees 0 paper outcomes (`lookahead = 0`)
     early_outcomes = load_causal_paper_outcomes_sync(

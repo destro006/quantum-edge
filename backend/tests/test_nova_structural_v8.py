@@ -137,7 +137,11 @@ def test_upper_timeframes_keep_a_minimum_visible_lookback() -> None:
     assert p5["visible_window_start_ts"] == now - 86400
 
 
-def test_gold_intraday_early_breakeven_triggers_at_065(monkeypatch: Any) -> None:
+def test_gold_intraday_early_breakeven_is_banned_on_xauusd_v12(monkeypatch: Any) -> None:
+    # V8 armed a 0.65R gold early break-even; V12 (GoldDedicatedEngine) permanently bans the early-BE scratch on
+    # XAUUSD: even a legacy gold slot that asks for `dna_early_be` never gets a pre-TP1 break-even stop
+    from app.nova.gold_engine import v6_slot_for
+
     seen: list[float] = []
     real = EN.simulate_nova_candidate_at
 
@@ -145,13 +149,13 @@ def test_gold_intraday_early_breakeven_triggers_at_065(monkeypatch: Any) -> None
         seen.append(float(k["exit_plan"].be_trigger_r))
         return real(*a, **k)
 
+    legacy = {**v6_slot_for("10m"), "dna_features": {"dna_early_be": True}}
+    monkeypatch.setattr(EN, "get_slot_config", lambda *a, **k: dict(legacy))
     monkeypatch.setattr(EN, "simulate_nova_candidate_at", _spy)
     bars = _noisy_bars(1200, seed=9)
     EN.evaluate_nova_series_sync(bars, symbol="XAUUSD", asset_class="COMMODITIES", nova_tf="10m", decimals=2,
                                  omni_overrides={"dna_early_be": True}, now_ts=float(bars[-1]["time"] + 900))
-    # every emitted gold signal plan uses 0.65R (auxiliary shadow simulations keep the default plan)
-    assert EN.GOLD_EARLY_BE_TRIGGER_R == 0.65 and EN.GOLD_EARLY_BE_TRIGGER_R in seen
-    assert not (set(seen) - {0.0, EN.GOLD_EARLY_BE_TRIGGER_R}) and EN.DNA_EARLY_BE_TRIGGER_R not in seen
+    assert seen and EN.GOLD_EARLY_BE_TRIGGER_R not in seen and EN.DNA_EARLY_BE_TRIGGER_R not in seen
 
 
 def test_recalibration_pools_exclude_lagging_and_noisy_starters() -> None:

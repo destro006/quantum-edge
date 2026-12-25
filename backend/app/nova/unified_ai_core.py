@@ -22,6 +22,8 @@ One position per side at a time: a new same-side setup is skipped while the prev
 
 from __future__ import annotations
 
+from dataclasses import replace as _dc_replace
+
 from dataclasses import asdict
 import math
 from typing import Any, Optional, Sequence
@@ -46,6 +48,8 @@ STRUCTURAL_FAMILIES: frozenset[str] = frozenset({
     "CHANDELIER", "DONCHIAN_N",
     # V11.2: trend-structure pullbacks (cloud / Keltner band / macro-trend RSI reset inside an established trend)
     "ICHIMOKU_P", "KELTNER_P", "MACRO_RSI_PULLBACK",
+    # V12: session macro range breakout (London / New York structure break, close-confirmed)
+    "SESSION_MACRO_BREAKOUT",
 })
 # V11.1: structural pullback / wick primitives offered to every asset class on every timeframe
 PULLBACK_PRIMITIVES: tuple[str, ...] = (
@@ -78,6 +82,23 @@ CORE_POOLS: dict[str, tuple[str, ...]] = {
                "HZ1_ANCHORED_LIQUIDITY_SCALP", "HZ3_STRUCTURAL_BOS_SWING"),
 }
 CORE_POOLS = {k: tuple(dict.fromkeys(v + PULLBACK_PRIMITIVES)) for k, v in CORE_POOLS.items()}
+# V12 GoldDedicatedEngine: per-timeframe XAUUSD pools (never shared with crypto; no tick-volume formation)
+GOLD_TF_POOLS: dict[str, tuple[str, ...]] = {
+    "1m": ("GOLD_STOP_HUNT_WICK", "LIQUIDITY_SWEEP_RECLAIM", "VWAP_BAND_REVERSION", "SFP_LIQUIDITY_RAID",
+           "MICRO_VWAP_PULLBACK", "HZ1_ANCHORED_LIQUIDITY_SCALP"),
+    "5m": ("GOLD_STOP_HUNT_WICK", "SMC_LIQ_SWEEP", "LIQUIDITY_SWEEP_RECLAIM", "OB_MITIGATION", "MICRO_VWAP_PULLBACK",
+           "SFP_LIQUIDITY_RAID", "VWAP_BAND_REVERSION"),
+    "10m": ("SR_SWING_BOUNCE", "LONDON_07UTC_ORB_BREAKOUT", "NY_13UTC_ORB_BREAKOUT", "BOS_RETEST", "GOLD_STOP_HUNT_WICK",
+            "LIQUIDITY_SWEEP_RECLAIM", "OB_MITIGATION"),
+    "15m": ("NY_13UTC_ORB_BREAKOUT", "LONDON_07UTC_ORB_BREAKOUT", "SESSION_MACRO_BREAKOUT", "MICRO_VWAP_PULLBACK",
+            "GOLD_STOP_HUNT_WICK", "ICHIMOKU_P", "BOS_RETEST", "LIQUIDITY_SWEEP_RECLAIM"),
+    "30m": ("NY_13UTC_ORB_BREAKOUT", "DONCHIAN_N", "KELTNER_P", "BOS_RETEST", "SR_SWING_BOUNCE", "WAVE_PULLBACK",
+            "GOLD_STOP_HUNT_WICK"),
+    "1h": ("CHANDELIER", "ICHIMOKU_P", "ALLIGATOR", "NY_13UTC_ORB_BREAKOUT", "BOS_RETEST", "WAVE_PULLBACK",
+           "KELTNER_P", "SMC_LIQ_SWEEP"),
+    "4h": ("SMC_LIQ_SWEEP", "CHANDELIER", "BOS_RETEST", "WAVE_PULLBACK", "ICHIMOKU_P", "DONCHIAN_N", "KELTNER_P"),
+}
+GOLD_1M_WINDOWS: tuple[tuple[int, int, str], ...] = ((420, 630, "Londra Kill Zone"), (750, 990, "New York Kill Zone"))
 SWEEP_FAMILIES = frozenset({"LIQUIDITY_SWEEP_RECLAIM", "SMC_LIQ_SWEEP", "SFP_LIQUIDITY_RAID", "GOLD_STOP_HUNT_WICK"})
 FX_FAST_SL_FLOOR = 1.35
 
@@ -150,6 +171,12 @@ def session_ok(cls: str, symbol: str, tf: str, bar_ts: int) -> tuple[bool, str]:
             return True, "Londra-New York Ön Seans Yapısı"
         return False, "Endeks gece seansı (yatay gürültü)"
     # GOLD / metals
+    if s == "XAUUSD" and tf == "1m":
+        # V12: gold 1m scalps only inside London 07:00-10:30 / New York 12:30-16:30 UTC
+        for a, b, lbl in GOLD_1M_WINDOWS:
+            if _in(m, a, b):
+                return True, lbl
+        return False, "Altın 1dk kill zone dışı"
     if not (fast or tf == "30m"):
         return True, "Metal Ana Seans"
     if _in(m, 390, 630):
@@ -204,6 +231,23 @@ def _base_sl_mult(symbol: str, tf: str, cls: str) -> float:
     return 1.13 if tf in ("1m", "5m", "10m", "15m", "30m") else 1.04
 
 
+def _gold_displacement_ok(x: dict[str, np.ndarray], i: int, d: int, thr: float) -> bool:
+    """Causal (bars <= i) XAUUSD confirmation: the signal bar (or the bar before it) shows a range or body
+    displacement of at least `thr` x ATR, and the signal bar closes in the trade direction (rejection-wick CLV)."""
+    atr = float(np.nan_to_num(x["atr"][i], nan=0.0))
+    if atr <= 0:
+        return False
+    h, lo, o, c = x["h"], x["lo"], x["o"], x["c"]
+    disp = 0.0
+    for j in (i, i - 1):
+        if j < 0:
+            continue
+        disp = max(disp, float(h[j] - lo[j]) / atr, 1.6 * abs(float(c[j] - o[j])) / atr)
+    rng = max(float(h[i] - lo[i]), 1e-12)
+    clv = (float(c[i]) - float(lo[i])) / rng
+    return bool(disp >= thr and ((d == 1 and clv >= 0.55) or (d == -1 and clv <= 0.45)))
+
+
 def build_candidates(
     x: dict[str, np.ndarray],
     arrays: dict[tuple[str, str], tuple[np.ndarray, float]],
@@ -245,6 +289,12 @@ def build_candidates(
     if cls == "FOREX" and tf in ("1m", "5m", "10m"):
         sl_floor = max(sl_floor, FX_FAST_SL_FLOOR)
     base_mult = _base_sl_mult(symbol, tf, cls)
+    # V12 gold displacement confirmation (zero-volume feed: range / body displacement + rejection CLV, never tick rvol)
+    gold_disp = float(core.get("gold_displacement") or 0.0) if cls == "GOLD" else 0.0
+    gold_v12 = str(symbol or "").upper() == "XAUUSD" and bool(core.get("gold_v12"))
+    crypto_v12 = cls == "CRYPTO" and bool(core.get("crypto_v12"))
+    if crypto_v12:
+        from app.nova.crypto_engine import crypto_confirm_ok
     vol = np.nan_to_num(x.get("v", np.zeros(n)), nan=0.0)
     vm30 = np.nan_to_num(x.get("vol_mean30", np.zeros(n)), nan=0.0)
     rvol = np.where(vm30 > 0, vol / np.maximum(vm30, 1e-12), 1.0)
@@ -281,11 +331,17 @@ def build_candidates(
             if use_session and not sess_ok:
                 continue
             is_sweep = any(book[k]["family"] in SWEEP_FAMILIES for k in members)
+            if gold_disp > 0 and not _gold_displacement_ok(x, i, d, gold_disp):
+                continue
+            if crypto_v12 and not crypto_confirm_ok(x, i, d, core, [book[k]["family"] for k in members]):
+                continue
             if cls == "CRYPTO" and rvol_min > 0 and not (rvol[i] >= rvol_min or is_sweep):
                 continue
             plan = select_nova_exit_plan(lead["family"], quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
             if exit_ov:
                 plan = apply_exit_override(plan, exit_ov)
+            if gold_v12 and plan.be_trigger_r > 0:
+                plan = _dc_replace(plan, be_trigger_r=0.0)  # V12: no premature break-even scratch on XAUUSD
             sl_raw = float(arrays[(lead["family"], lead.get("gate", "raw"))][1])
             sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult, sl_floor)
             sim = simulate_nova_candidate_at(i, d, sl_mult, x, timeframe=tf, cost_rate=cost, decimals=decimals,
@@ -504,6 +560,7 @@ def evaluate_unified_core_sync(
     decimals: int,
     now_ts: Optional[float] = None,
     cost_mult: float = 1.0,
+    btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
 ) -> dict[str, Any]:
     """Full engine result (same shape as `evaluate_nova_series_sync`) produced by the unified core alone."""
     from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
@@ -543,6 +600,7 @@ def evaluate_unified_core_sync(
         "specialists_meta": meta_specs,
         "slot_evidence": slot.get("evidence") or {},
         "exit_describe_tr": describe_v2_exit_matrix_tr(),
+        "learning_namespace": _ns(symbol, asset_class),
     }
     if len(clean) < NOVA_WARMUP_BARS + 2:
         return {**base, "ai_cortex": summarize_signals_pathology(symbol, tf_tr, [], benched_engines=[], promoted_engines=[],
@@ -554,6 +612,10 @@ def evaluate_unified_core_sync(
                          "adx14": 0.0, "rsi14": 50.0, "specialists_tr": "",
                          "summary_tr": f"{tf_tr} AI çekirdeği için en az {NOVA_WARMUP_BARS + 2} kapanmış mum gerekiyor."}}
     x = E.indicators(clean)
+    if cls == "CRYPTO" and core.get("crypto_v12"):
+        from app.nova.crypto_engine import attach_crypto_flow
+
+        attach_crypto_flow(x, clean, symbol=symbol, tf_sec=tf_sec, btc_leader_timeline=btc_leader_timeline)
     cost = cost_rate_for_asset(symbol, asset_class) * max(0.0, float(cost_mult))
     signals = evaluate_core_signals(x, core, symbol=symbol, asset_class=asset_class, tf=nova_tf, decimals=decimals,
                                     warmup=NOVA_WARMUP_BARS, cost_rate=cost)
@@ -591,6 +653,12 @@ def evaluate_unified_core_sync(
             "last_decision_trace": trace,
         },
     }
+
+
+def _ns(symbol: str, asset_class: str) -> str:
+    from app.nova.domain_isolation import learning_namespace
+
+    return learning_namespace(symbol, asset_class)
 
 
 def is_core_slot(slot: Optional[dict[str, Any]]) -> bool:

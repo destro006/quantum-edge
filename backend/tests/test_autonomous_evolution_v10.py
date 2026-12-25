@@ -171,7 +171,7 @@ def test_registry_v10_promotions_beat_their_baseline_on_the_untouched_oos_window
         slot = reg["pair_slots"][key]
         e = slot["evidence"]
         c, b = e["oos_15pct"], e["oos_15pct_baseline"]
-        if str(e["source"]).startswith(("NOVA_V10_1", "NOVA_V11")):
+        if str(e["source"]).startswith(("NOVA_V10_1", "NOVA_V11", "NOVA_V12")):
             continue  # superseded later by a stricter, gated protocol (its own test checks that evidence)
         assert e["source"] == "NOVA_V10_EVOLUTION_DEV4FOLD_SELECT_OOS15_GATE_V2"
         assert c["net_r"] > b["net_r"] and c["net_r"] > 0

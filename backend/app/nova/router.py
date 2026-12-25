@@ -19,6 +19,7 @@ from app.nova.daily_accuracy_governor import get_governor, get_governor_store, l
 from app.nova.simulator import cost_rate_for_asset as _v10_cost_rate
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import compute_adaptive_specialist_weights_sync, resolve_specialist_weight
+from app.nova.domain_isolation import namespace_for_asset_group
 from app.nova.ai_postmortem import (
     get_or_persist_ai_postmortem_sync,
     list_recent_ai_postmortems_sync,
@@ -876,8 +877,8 @@ async def get_nova_state() -> dict[str, Any]:
                         "ema200_gate": bool(sp.get("ema200_gate") or sp.get("gate") == "ema200"),
                         "oos": sp.get("oos"),
                         "disc": sp.get("disc"),
-                        "adaptive_weight": resolve_specialist_weight(weights_pack, "", tf_s, str(sp.get("family")))[0],
-                        "adaptive_status_tr": resolve_specialist_weight(weights_pack, "", tf_s, str(sp.get("family")))[1],
+                        "adaptive_weight": resolve_specialist_weight(weights_pack, "", tf_s, str(sp.get("family")), namespace_for_asset_group(str(slot.get("asset_group") or "")))[0],
+                        "adaptive_status_tr": resolve_specialist_weight(weights_pack, "", tf_s, str(sp.get("family")), namespace_for_asset_group(str(slot.get("asset_group") or "")))[1],
                     }
                     for sp in (slot.get("specialists") or [])
                 ],

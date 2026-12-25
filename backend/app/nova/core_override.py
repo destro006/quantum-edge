@@ -315,6 +315,11 @@ def apply_core_override(slot: dict[str, Any], symbol: str, tf: str) -> dict[str,
 
     if is_core_slot(slot):
         return slot
+    from app.nova.gold_engine import is_v6_slot
+
+    if is_v6_slot(slot):
+        # V12: an XAUUSD timeframe restored to Anti-Gravity V6 is replaced only by the gold tournament (beats-V6 gate)
+        return slot
     ov = live_core_override_for(symbol, tf)
     if not ov:
         return slot
@@ -324,6 +329,10 @@ def apply_core_override(slot: dict[str, Any], symbol: str, tf: str) -> dict[str,
 def active_engine_label(slot: dict[str, Any]) -> str:
     from app.nova.unified_ai_core import is_core_slot
 
+    from app.nova.gold_engine import is_v6_slot
+
+    if is_v6_slot(slot):
+        return "ANTI_GRAVITY_V6"
     if not is_core_slot(slot):
         return "LEGACY"
     return "UNIFIED_AI_CORE_OVERRIDE" if slot.get("core_override") else "UNIFIED_AI_CORE"

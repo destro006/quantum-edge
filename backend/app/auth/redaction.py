@@ -36,6 +36,9 @@ _DROP_KEYS = frozenset({
     "specialist_weights", "engine_weights", "sub_engine", "sub_engines", "entry_modes", "context_id", "meta_gate", "meta_p",
     "min_confluence", "entry_policy",
     "scale_mode", "entry_frac",
+    # V12 dedicated-engine calibration (gold displacement / crypto taker, wick and BTC-leader confirmations)
+    "gold_displacement", "gold_v12", "crypto_v12", "taker_min", "wick_body_min", "btc_align", "learning_namespace",
+    "active_engine", "active_engine_tr",
 })
 # V11.2: raw entry feature vectors and named regime statistics: even the key spells out an indicator, so the key is
 # removed (clients treat a missing field as "not measured")
