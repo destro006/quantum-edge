@@ -362,9 +362,12 @@ function MemberAIAutopilotDock({
                       : "text-emerald-300"
                   }
                 >
-                  {br.quant_regime_tr ?? rt.quant_v9?.quant_regime_tr ?? "Trend Kırılım"} (H:
-                  {(br.hurst_proxy ?? rt.quant_v9?.hurst_proxy ?? 0.54).toFixed(2)} / ER:
-                  {(br.kaufman_er ?? rt.quant_v9?.kaufman_er ?? 0.36).toFixed(2)})
+                  {br.quant_regime_tr ?? rt.quant_v9?.quant_regime_tr ?? "Ölçülüyor"}
+                  {(() => {
+                    const h = br.hurst_proxy ?? rt.quant_v9?.hurst_proxy;
+                    const er = br.kaufman_er ?? rt.quant_v9?.kaufman_er;
+                    return typeof h === "number" && typeof er === "number" ? ` (H:${h.toFixed(2)} / ER:${er.toFixed(2)})` : "";
+                  })()}
                 </strong>
               </div>
               <div className="flex items-center justify-between gap-1">

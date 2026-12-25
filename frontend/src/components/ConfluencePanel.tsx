@@ -432,8 +432,10 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
                         : "text-emerald-300"
                   }`}
                 >
-                  {sig.quant_regime_tr ?? "Trend Kırılım"} (H:{(sig.hurst_proxy ?? 0.52).toFixed(2)} / ER:
-                  {(sig.kaufman_er ?? 0.35).toFixed(2)})
+                  {sig.quant_regime_tr ?? "Ölçülüyor"}
+                  {typeof sig.hurst_proxy === "number" && typeof sig.kaufman_er === "number"
+                    ? ` (H:${sig.hurst_proxy.toFixed(2)} / ER:${sig.kaufman_er.toFixed(2)})`
+                    : ""}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-1.5">

@@ -151,3 +151,30 @@ def test_governor_reports_the_active_engine_and_registry_fingerprint():
     assert info["active_engine"] == "UNIFIED_AI_CORE" and info["one_open_per_side"] is True
     fp = registry_fingerprint()
     assert isinstance(fp, str) and len(fp) == 16
+
+
+def test_v11_2_redaction_strips_indicator_text_and_entry_feature_vectors() -> None:
+    """Guests / members never receive indicator names, values or entry feature vectors (WS hydration + sim frames)."""
+    import json
+    import re
+
+    from app.auth.redaction import needs_redaction, redact, scrub_indicators
+
+    sig = {"id": 1, "symbol": "BTC/USDT", "direction": "BUY", "entry_low": 1.0, "stop_loss": 0.9, "rr_ratio": 3.2,
+           "reasoning": "Macro 4H EMA50 49801.02 vs EMA200 50932.24, ADX 28.9, Daily Range 47513.97–53702.99",
+           "pattern_name": "Makro 4S Geri Çekilme (EMA 50/200 + Fib 0.618)", "hurst_proxy": 0.53, "kaufman_er": 0.24,
+           "pillars": {"technical_score": 61}}
+    snap = json.dumps({"kaufman_er_20": 0.24, "vwap_zscore": -0.6, "squeeze_zscore": -0.5, "hurst_proxy": 0.53})
+    frame = {"type": "signal_hydration", "data": {"signals_by_style": {"ALL": [sig]},
+             "signal_sim_report": {"open_trades": [{"symbol": "BTC/USDT", "entry_snapshot_json": snap}]}}}
+    raw = json.dumps(frame)
+    assert needs_redaction(raw)
+    out = json.dumps(redact(json.loads(raw)), ensure_ascii=False)
+    for tok in ("EMA", "ADX", "Fib", "kaufman", "hurst", "zscore", "49801"):
+        assert not re.search(tok, out, re.IGNORECASE), tok
+    red = redact(json.loads(raw))["data"]
+    s = red["signals_by_style"]["ALL"][0]
+    assert s["pattern_name"] == "Makro 4S Geri Çekilme" and "1:3.2" in s["reasoning"]
+    assert "hurst_proxy" not in s and s["pillars"] == {"technical_score": 61}  # trading fields stay intact
+    assert red["signal_sim_report"]["open_trades"][0] == {"symbol": "BTC/USDT"}
+    assert scrub_indicators("Likidite Süpürmesi") == "Likidite Süpürmesi"

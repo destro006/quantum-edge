@@ -34,6 +34,13 @@ _DROP_KEYS = frozenset({
     "team", "winning_team", "indicator", "indicators", "indicator_values", "strategy_params", "recipe",
     "specialist_weights", "engine_weights", "sub_engine", "sub_engines", "entry_modes", "context_id", "meta_gate", "meta_p",
     "min_confluence", "entry_policy",
+    "scale_mode", "entry_frac",
+})
+# V11.2: raw entry feature vectors and named regime statistics: even the key spells out an indicator, so the key is
+# removed (clients treat a missing field as "not measured")
+_REMOVE_KEYS = frozenset({
+    "entry_snapshot_json", "entry_snapshot", "feature_vector", "hurst_proxy", "kaufman_er", "avg_kaufman_er",
+    "avg_hurst", "avg_hurst_proxy",
 })
 _RENAME_KEYS = {
     "council_title_tr": COUNCIL_TITLE_TR,
@@ -42,7 +49,16 @@ _RENAME_KEYS = {
     "engine_label_tr": ENGINE_LABEL_TR,
     "strategy_label_tr": ENGINE_LABEL_TR,
 }
-_CHEAP_MARKERS = tuple(sorted(_DROP_KEYS | set(_RENAME_KEYS) | {"self_healing", "reason_tr"}))
+# V11.2: free-text fields of legacy setups name their indicators ("EMA50 vs EMA200, ADX 28.9", "EMA 50/200 + Fib 0.618")
+_TEXT_KEYS = frozenset({"reasoning", "reasoning_tr", "rationale", "rationale_tr", "pattern_name", "setup_name", "pattern_tr"})
+_CHEAP_MARKERS = tuple(sorted(_DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | {"self_healing", "reason_tr"}))
+_INDICATOR_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
+    r"PSAR|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|Fib(?:onacci)?|Hurst|Kaufman|Z-?score|"
+    r"Chandelier|Heikin[- ]?Ashi|Williams\s*%R)(?![A-Za-z_])[\s\d.,/:+\-–%=]*",
+    re.IGNORECASE,
+)
+_PAREN_RE = re.compile(r"\s*[(\[][^)\]]*[)\]]")
 
 _name_re: Optional[re.Pattern[str]] = None
 
@@ -114,6 +130,28 @@ def _signal_reason(d: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def scrub_indicators(s: str) -> str:
+    """Drops indicator names (and the numbers that follow them) from a free-text label."""
+    if not s:
+        return s
+    out = _PAREN_RE.sub(lambda m: "" if _INDICATOR_RE.search(m.group(0)) else m.group(0), s)
+    out = _INDICATOR_RE.sub(" ", out)
+    out = re.sub(r"\s*[+,/&·-]\s*(?=[+,/&·)]|$)", "", out)
+    out = re.sub(r"\s{2,}", " ", out).strip(" ,;+/&·-")
+    return scrub_text(out)
+
+
+def _signal_reasoning(d: dict[str, Any]) -> str:
+    parts = ["Quantum AI çoklu zaman dilimi yapı ve momentum onayı"]
+    try:
+        rr = float(d.get("rr_ratio"))
+        if rr > 0:
+            parts.append(f"Risk/Ödül 1:{rr:.1f}")
+    except Exception:
+        pass
+    return " · ".join(parts)
+
+
 def _empty_like(v: Any) -> Any:
     if isinstance(v, list):
         return []
@@ -129,8 +167,10 @@ def redact(obj: Any, _depth: int = 0) -> Any:
         return None
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
-        is_signal = "direction" in obj and ("sl_price" in obj or "entry_price" in obj)
+        is_signal = "direction" in obj and any(k in obj for k in ("sl_price", "entry_price", "stop_loss", "entry_low"))
         for k, v in obj.items():
+            if k in _REMOVE_KEYS:
+                continue
             if k in _DROP_KEYS:
                 out[k] = _empty_like(v)
             elif k in _RENAME_KEYS:
@@ -139,6 +179,10 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 out[k] = _self_heal_public(v) if v else v
             elif k == "reason_tr" and is_signal:
                 out[k] = _signal_reason(obj)
+            elif k in ("reasoning", "reasoning_tr", "rationale", "rationale_tr") and is_signal and isinstance(v, str) and v:
+                out[k] = _signal_reasoning(obj)
+            elif k in _TEXT_KEYS and isinstance(v, str):
+                out[k] = scrub_indicators(v) or ("Quantum AI Kurulumu" if v else v)
             elif k == "entry_fill" and isinstance(v, str):
                 out[k] = v
             else:
