@@ -205,6 +205,7 @@ def _cell(job: tuple[str, str]) -> dict[str, Any]:  # noqa: C901 - one linear pr
 def write_registry(results: list[dict[str, Any]]) -> dict[str, str]:
     from app.nova.engine import REGISTRY_PATH
     from app.nova.gold_engine import ENGINE_LABEL_TR
+    from app.nova.ledger import slot_fingerprint
 
     reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
     chosen: dict[str, str] = {}
@@ -233,6 +234,12 @@ def write_registry(results: list[dict[str, Any]]) -> dict[str, str]:
             slot = dict(reg["pair_slots"].get(key) or {})
             slot["evidence"] = {**(slot.get("evidence") or {}), "v12_gold_tournament": {**ev, "oos_15pct": r["A"]["oos"]}}
             slot["engine"] = "V12_GOLD_PROTECTED"
+        prev = reg["pair_slots"].get(key) or {}
+        if prev.get("calibration_cutoff_ts") and slot_fingerprint(prev) == slot_fingerprint(slot):
+            # V12.2: an audited-and-kept slot keeps the cutoff (and selection evidence) it was actually selected at;
+            # the re-run's measurement is stored as an audit, never as a new cutoff
+            slot["calibration_cutoff_ts"] = int(prev["calibration_cutoff_ts"])
+            slot["evidence"] = {**(prev.get("evidence") or {}), "audit_" + PROTOCOL: slot.get("evidence") or {}}
         reg["pair_slots"][key] = slot
         chosen[key] = sel
     reg.setdefault("summary", {})["v12_gold_tournament"] = {

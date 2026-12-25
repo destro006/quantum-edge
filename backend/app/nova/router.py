@@ -42,6 +42,7 @@ from app.nova.engine import (
     resolve_asset_group,
     resolve_nova_timeframe,
 )
+from app.nova.signal_snapshot import in_boot_window, load_snapshot_sync, save_snapshot_sync
 from app.nova.ledger import (
     active_slot_fingerprint,
     forward_ledger_summary_sync,
@@ -967,10 +968,24 @@ async def get_nova_signals(
             spec, timeframe, nova_tf, tf_tr, is_projected, projection_note_tr, range_key, cfg
         )
 
+    # V12.2 cold start: while the process warms up and this cell has no in-memory evaluation yet, answer at once from
+    # the persisted snapshot of the SAME active slot (stale-while-revalidate); the fresh evaluation runs behind it.
+    hit = _NOVA_EVAL_CACHE.get((spec.symbol, nova_tf))
+    if (hit is None or hit.get("cfg_sig") != _config_eval_signature(cfg)) and in_boot_window(now_ts):
+        try:
+            active_fp = await asyncio.to_thread(active_slot_fingerprint, spec.symbol, spec.asset_class, nova_tf)
+            snap = await asyncio.to_thread(load_snapshot_sync, spec.symbol, timeframe, range_key, active_fp)
+        except Exception as exc:  # pragma: no cover - the live path below always works
+            logger.warning("[NOVA-SNAPSHOT] load %s %s: %s", spec.symbol, nova_tf, exc)
+            snap = None
+        if snap is not None:
+            _schedule_snapshot_refresh(spec, nova_tf, cfg, now_ts)
+            return snap
+
     eval_pack = await _compute_full_nova_slot_async(spec, nova_tf, cfg, now_ts)
     _schedule_sibling_timeframes_warm(spec, nova_tf, cfg)
 
-    return _format_nova_signals_payload(
+    payload = _format_nova_signals_payload(
         spec=spec,
         requested_timeframe=timeframe,
         nova_tf=nova_tf,
@@ -981,6 +996,42 @@ async def get_nova_signals(
         cfg=cfg,
         eval_pack=eval_pack,
     )
+    if eval_pack.get("slot_fp"):
+        _schedule_snapshot_save(spec.symbol, timeframe, range_key, str(eval_pack["slot_fp"]), payload)
+    return payload
+
+
+_SNAPSHOT_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_snapshot_save(symbol: str, tf: str, range_key: str, slot_fp: str, payload: dict[str, Any]) -> None:
+    async def _save() -> None:
+        try:
+            await asyncio.to_thread(save_snapshot_sync, symbol, tf, range_key, slot_fp, payload)
+        except Exception as exc:  # pragma: no cover
+            logger.warning("[NOVA-SNAPSHOT] save %s %s: %s", symbol, tf, exc)
+
+    task = asyncio.create_task(_save())
+    _SNAPSHOT_TASKS.add(task)
+    task.add_done_callback(_SNAPSHOT_TASKS.discard)
+
+
+def _schedule_snapshot_refresh(spec: InstrumentSpec, tf: str, cfg: dict[str, Any], now_ts: float) -> None:
+    key = ("refresh", spec.symbol, tf)
+    if any(getattr(t, "qe_key", None) == key and not t.done() for t in _SNAPSHOT_TASKS):
+        return
+
+    async def _refresh() -> None:
+        try:
+            async with _bg_warm_semaphore():
+                await _compute_full_nova_slot_async(spec, tf, cfg, now_ts)
+        except Exception as exc:  # pragma: no cover
+            logger.warning("[NOVA-SNAPSHOT] refresh %s %s: %s", spec.symbol, tf, exc)
+
+    task = asyncio.create_task(_refresh())
+    task.qe_key = key  # type: ignore[attr-defined]
+    _SNAPSHOT_TASKS.add(task)
+    task.add_done_callback(_SNAPSHOT_TASKS.discard)
 
 
 async def _governor_eval(spec: InstrumentSpec, tf: str) -> Optional[dict[str, Any]]:

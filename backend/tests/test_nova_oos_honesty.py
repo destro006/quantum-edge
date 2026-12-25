@@ -88,6 +88,7 @@ def test_old_version_forward_rows_survive_a_version_change(tmp_path: Path) -> No
 def test_row_cap_never_drops_forward_rows(tmp_path: Path, monkeypatch: Any) -> None:
     db = tmp_path / "cap.db"
     monkeypatch.setattr(L, "MAX_NOVA_LEDGER_ROWS", 5)
+    monkeypatch.setattr(L, "MAX_NOVA_REPLAY_ROWS_PER_CELL", 5)
     conn = L._connect_ledger_sync(db)
     for i in range(3):  # 3 old forward rows
         conn.execute(

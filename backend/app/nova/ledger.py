@@ -21,7 +21,8 @@ from typing import Any, Optional, Sequence
 from app.nova import NOVA_ENGINE_VERSION, compatible_versions
 from app.nova.config_state import nova_db_path
 
-MAX_NOVA_LEDGER_ROWS = 5000
+MAX_NOVA_LEDGER_ROWS = 5000  # legacy name (kept for imports); pruning is per cell since V12.2
+MAX_NOVA_REPLAY_ROWS_PER_CELL = 1200
 # Bump when the replay semantics change without a council change (simulator / exit math), so every cell's replayed
 # history (`is_live_forward = 0`) is rebuilt once. Live-forward rows are never touched.
 LEDGER_REPLAY_EPOCH = "V11_1"
@@ -576,18 +577,25 @@ def sync_and_read_nova_ledger_sync(
                     {int(s["bar_ts"]) for s in computed_signals},
                 )
 
-            total_cnt_row = conn.execute("SELECT COUNT(*) FROM nova_signal_ledger").fetchone()
-            if total_cnt_row and int(total_cnt_row[0]) > MAX_NOVA_LEDGER_ROWS + 250:
+            # V12.2: replay history is capped PER CELL (newest kept). The old global cap evicted the oldest replay
+            # rows of every cell at once, so a sweep of dense 1m / 5m cells deleted the post-cutoff replay of
+            # 1h / 4h winners (BTC 1h 42 -> 4 OOS results on the badge) although their cutoff never moved.
+            cell_cnt_row = conn.execute(
+                "SELECT COUNT(*) FROM nova_signal_ledger WHERE symbol=? AND timeframe=? AND is_live_forward=0",
+                (symbol, timeframe),
+            ).fetchone()
+            if cell_cnt_row and int(cell_cnt_row[0]) > MAX_NOVA_REPLAY_ROWS_PER_CELL + 100:
                 conn.execute(
                     """
                     DELETE FROM nova_signal_ledger
-                    WHERE is_live_forward = 0 AND id NOT IN (
+                    WHERE symbol = ? AND timeframe = ? AND is_live_forward = 0 AND id NOT IN (
                         SELECT id FROM nova_signal_ledger
-                        ORDER BY is_live_forward DESC, bar_ts DESC
+                        WHERE symbol = ? AND timeframe = ? AND is_live_forward = 0
+                        ORDER BY bar_ts DESC
                         LIMIT ?
                     )
                     """,
-                    (int(MAX_NOVA_LEDGER_ROWS),),
+                    (symbol, timeframe, symbol, timeframe, int(MAX_NOVA_REPLAY_ROWS_PER_CELL)),
                 )
             conn.commit()
             _LAST_LEDGER_SYNC_SIG[sig_key] = cur_sig

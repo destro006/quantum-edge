@@ -253,6 +253,7 @@ def locked_keys() -> set[str]:
 def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
     from app.nova.domain_isolation import learning_namespace
     from app.nova.engine import REGISTRY_PATH
+    from app.nova.ledger import slot_fingerprint
 
     reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
     v6_cells, v12_cells = [], []
@@ -271,6 +272,8 @@ def write_registry(results: list[dict[str, Any]]) -> dict[str, list[str]]:
                     "calibration_cutoff_ts": int(r["cut_ts"]), "learning_namespace": learning_namespace(sym),
                     "evidence": {**base_ev, "oos_15pct": r["B"]["oos"], "oos_15pct_baseline": r["A"]["oos"],
                                  "dev_validation": r["B"]["dev"]}}
+            if old.get("calibration_cutoff_ts") and slot_fingerprint(old) == slot_fingerprint(slot):
+                slot["calibration_cutoff_ts"] = int(old["calibration_cutoff_ts"])  # V12.2: never bump a kept slot
             reg["pair_slots"][key] = slot
             v6_cells.append(key)
         elif r.get("selected") == "C":
