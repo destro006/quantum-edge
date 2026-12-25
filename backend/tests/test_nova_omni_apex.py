@@ -108,6 +108,9 @@ def test_microstructure_profile_routing_all_17_instruments() -> None:
         for tf in ("1m", "5m", "10m", "15m", "30m", "1h", "4h"):
             assert f"{sym}|{tf}" in pair_slots, f"Missing pair_slots entry for {sym}|{tf}"
             slot = get_slot_config(sym, group, tf)
+            if (slot.get("core") or {}).get("id") == "UNIFIED_AI_CORE_V11":
+                assert slot.get("long_book") or slot.get("short_book"), f"{sym}|{tf} core has no book"
+                continue  # the unified core does not use the omni book policy (it has its own session gate)
             assert slot.get("long_book") and slot.get("short_book"), f"{sym}|{tf} has no council"
             lb, sb, _ = apply_omni_book_policy(
                 list(slot["long_book"]), list(slot["short_book"]), micro_profile=prof, nova_tf=tf,

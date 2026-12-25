@@ -47,6 +47,8 @@ import {
 import { setSavedSizeDisplayMode } from "@/lib/lots";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import { useSpecialistVoice } from "@/components/assistant/useSpecialistVoice";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { InlineAiAuthGate } from "@/components/auth/InlineAiAuthGate";
 
 export interface SpecialistInputHandle {
   focus: () => void;
@@ -204,6 +206,7 @@ export function QuantumSpecialistDock({
   const router = useRouter();
   const pathname = usePathname() || "/";
 
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [wideMode, setWideMode] = useState(false);
   const [panelTab, setPanelTab] = useState<"chat" | "memory">("chat");
@@ -286,6 +289,7 @@ export function QuantumSpecialistDock({
   }, [dispatchImmediateViewEffects, pathname]);
 
   const hydrateSpecialist = useCallback(async () => {
+    if (!user) return; // guests see the embedded membership form; the assistant API is member-only
     try {
       const st = await assistantApi.getState({
         route: pathname,
@@ -303,7 +307,7 @@ export function QuantumSpecialistDock({
     } catch {
       // ignore transient error
     }
-  }, [activeSymbol, activeTimeframe, pathname]);
+  }, [activeSymbol, activeTimeframe, pathname, user]);
 
   useEffect(() => {
     if (open) {
@@ -718,6 +722,11 @@ export function QuantumSpecialistDock({
             </button>
           </div>
         </header>
+        {!user ? (
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            <InlineAiAuthGate title="✨ Quantum Uzman AI üyelere açık" />
+          </div>
+        ) : (<>
 
         {/* Sub-Navigation Bar: Chat + Quick Diagnose + Learned Memory */}
         <div className="px-4 py-2 border-b border-[#1E293B] bg-[#0B1018] flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -1041,6 +1050,7 @@ export function QuantumSpecialistDock({
             />
           </>
         )}
+        </>)}
       </section>
     </div>
   );

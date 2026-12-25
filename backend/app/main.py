@@ -123,6 +123,8 @@ from app.nova import init_nova_db
 from app.nova.router import background_daily_accuracy_loop, background_nova_loop, router as nova_router
 from app.notifications.release_notice import background_release_notice
 from app.market.meta_shadow import background_meta_shadow_loop
+from app.services.legacy_shadow_scheduler import background_legacy_shadow_scheduler, shadow_mode
+from app.services.legacy_shadow_scheduler import scheduler_status as legacy_shadow_status
 from app.simulation.test_reporting import (
     ISTANBUL,
     build_test_daily_push_card,
@@ -387,12 +389,19 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("nova_daily_accuracy_governor", background_daily_accuracy_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
-        # Shadow meta-label engine: scores and records every NFI candidate, never trades
-        asyncio.create_task(_supervised_loop("meta_shadow_loop", background_meta_shadow_loop)),
-        asyncio.create_task(_supervised_loop("fable_outcome_loop", background_fable_outcome_loop)),
-        asyncio.create_task(_supervised_loop("tradingagents_outcome_loop", background_tradingagents_outcome_loop)),
-        asyncio.create_task(_supervised_loop("harman_shadow_loop", background_harman_shadow_loop)),
-        asyncio.create_task(_supervised_loop("claude_review_outcome_loop", background_claude_review_outcome_loop)),
+        # V11: the five legacy shadow loops (NFI meta-label, HARMAN shadow, fable / tradingagents / claude-review
+        # outcome fillers) run as one sequential, lag-aware scheduler (QE_LEGACY_SHADOW_MODE=legacy restores them)
+        *(
+            [
+                asyncio.create_task(_supervised_loop("meta_shadow_loop", background_meta_shadow_loop)),
+                asyncio.create_task(_supervised_loop("fable_outcome_loop", background_fable_outcome_loop)),
+                asyncio.create_task(_supervised_loop("tradingagents_outcome_loop", background_tradingagents_outcome_loop)),
+                asyncio.create_task(_supervised_loop("harman_shadow_loop", background_harman_shadow_loop)),
+                asyncio.create_task(_supervised_loop("claude_review_outcome_loop", background_claude_review_outcome_loop)),
+            ]
+            if shadow_mode() == "legacy"
+            else [asyncio.create_task(_supervised_loop("legacy_shadow_scheduler", background_legacy_shadow_scheduler))]
+        ),
         asyncio.create_task(_supervised_loop("agent_desk_loop", background_agent_desk_loop)),
         asyncio.create_task(_supervised_loop("apex_loop", background_apex_loop)),
         asyncio.create_task(_supervised_loop("nova_loop", background_nova_loop)),
@@ -1052,6 +1061,8 @@ async def api_perf_metrics() -> dict[str, Any]:
         "event_loop": loop_m,
         "storage": brain_service.storage.storage_status(),
         "worker_pool": quant_pool.status(),
+        "legacy_shadow_scheduler": legacy_shadow_status(),
+        "background_tasks": len([t for t in asyncio.all_tasks() if not t.done()]),
         "ws_clients": len(ws_hub.clients),
         "stream": stream_m,
     }

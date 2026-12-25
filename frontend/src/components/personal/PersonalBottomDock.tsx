@@ -1,6 +1,8 @@
 "use client";
 
-import { AdminOnly } from "@/components/auth/AuthProvider";
+import { AdminOnly, useAuth } from "@/components/auth/AuthProvider";
+import { InlineAiAuthGate } from "@/components/auth/InlineAiAuthGate";
+import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronUp, FlaskConical } from "lucide-react";
@@ -10,7 +12,7 @@ import { buildWorkspaceHref, saveSharedPairContext } from "@/components/Workspac
 import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
 import type { PersonalChartMarker, PersonalTrade } from "@/lib/personalApi";
 
-type BottomTab = "open" | "signals";
+type BottomTab = "open" | "signals" | "ai";
 
 export function PersonalBottomDock({
   openTrades,
@@ -32,6 +34,7 @@ export function PersonalBottomDock({
   const [sizeMode] = useSizeDisplayMode();
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<BottomTab>("open");
+  const { user } = useAuth();
 
   const selectTab = (next: BottomTab) => {
     if (tab === next && expanded) {
@@ -54,6 +57,7 @@ export function PersonalBottomDock({
             [
               ["open", `Açık Gerçek İşlemler (${openTrades.length})`],
               ["signals", `Sinyal Geçmişi (${markers.length})`],
+              ["ai", "🧠 AI"],
             ] as [BottomTab, string][]
           ).map(([id, label]) => {
             const active = expanded && tab === id;
@@ -173,6 +177,29 @@ export function PersonalBottomDock({
                 </div>
               )}
             </>
+          )}
+
+          {tab === "ai" && (
+            <div data-testid="personal-bottom-ai" className="max-w-xl mx-auto">
+              {!user ? (
+                <InlineAiAuthGate compact title="🧠 Kişisel AI Bot üyelere açık" />
+              ) : (
+                <div className="space-y-2 text-[12px] text-ink">
+                  <div className="font-semibold text-gold">🧠 Kişisel AI Bot</div>
+                  <div className="text-muted">
+                    {activeSymbol} · {activeTimeframe} için AI Otopilot ayarları ve canlı durum sağ panelde.
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="personal-bottom-ai-open"
+                    onClick={() => openRightSideAiAutopilotTab("PERSONAL")}
+                    className="h-8 px-3 rounded-lg bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] font-semibold"
+                  >
+                    🤖 AI Otopilot Panelini Aç
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {tab === "signals" && (

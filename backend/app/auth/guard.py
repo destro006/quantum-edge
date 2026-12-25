@@ -1,11 +1,13 @@
 """
-ASGI membership guard.
+ASGI membership guard (V11 open terminal, freemium).
 
-* `/api/*` and `/ws/*` need a member session (cookie `qe_session`, `Authorization: Bearer`, or `?token=` on the
-  WebSocket handshake), except the public allowlist (health, auth, APK download, version check).
-* Admin-only research / brain internals answer 403 to members.
-* For members (role != admin) NOVA / Apex / Personal JSON responses and every WebSocket frame are redacted on the
-  server before they leave the process (`app.auth.redaction`).
+* Guests (no session) enter the live terminal: read-only (GET / HEAD) `/api/*` and the `/ws/*` streams, with the
+  SAME server-side redaction as members (no formulas, weights, indicator names or rules leave the process).
+  Any write by a guest answers 401 with a Turkish `message_tr`.
+* Member-only areas answer 401 to guests whatever the method: AI bot / autopilot / assistant, personal trading,
+  simulation actions, alerts, notifications, broker execution and the personal workspace cloud sync.
+* Admin-only research / brain internals answer 403 to guests and members alike.
+* For non-admins NOVA / Apex / Personal JSON responses and every WebSocket frame are redacted (`app.auth.redaction`).
 * Container-internal calls (loopback without proxy headers, e.g. Next.js server rendering) pass as service calls.
 Toggle: `QE_AUTH_REQUIRED` (default on). With the guard off, everyone is treated as admin (local development).
 """
@@ -32,7 +34,15 @@ ADMIN_PREFIXES = (
     "/api/backtest", "/api/test-workspace", "/api/veteran", "/api/admin", "/api/nova/daily-accuracy-report",
     "/api/nova/daily-accuracy-run",
 )
+# member-only whatever the method (AI bot, personal workspace sync, alerts, broker / notification settings);
+# `/api/personal/*` and `/api/sim*` are read-only for guests (their trade / bot actions are writes -> 401)
+MEMBER_PREFIXES = (
+    "/api/autopilot", "/api/assistant", "/api/alerts", "/api/workspace", "/api/execution", "/api/whatsapp",
+    "/api/recipients", "/api/accounts", "/api/settings", "/api/ai",
+)
 REDACT_PREFIXES = ("/api/nova", "/api/apex", "/api/personal")
+GUEST_METHODS = ("GET", "HEAD")
+GUEST_USER: dict[str, Any] = {"role": "guest", "is_guest": True}
 _CACHE_TTL = 20.0
 _cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
 
@@ -105,6 +115,10 @@ def is_admin_only(path: str) -> bool:
     return _starts(path, ADMIN_PREFIXES)
 
 
+def is_member_only(path: str) -> bool:
+    return _starts(path, MEMBER_PREFIXES)
+
+
 async def _json(send: Any, status: int, body: dict[str, Any]) -> None:
     raw = orjson.dumps(body)
     await send({"type": "http.response.start", "status": status,
@@ -131,13 +145,24 @@ class AuthGuardMiddleware:
             return
         user = await user_from_token(tok)
         if user is None:
-            if typ == "websocket":
-                await send({"type": "websocket.close", "code": 4401})
+            # guest: admin areas stay closed, member areas and any write need a free membership
+            if is_admin_only(path):
+                if typ == "websocket":
+                    await send({"type": "websocket.close", "code": 4403})
+                    return
+                await _json(send, 403, {"detail": "admin_only", "message_tr": "Bu bölüm yalnızca yöneticilere açıktır."})
                 return
-            await _json(send, 401, {"detail": "auth_required", "auth_required": True,
-                                    "message_tr": "Bu içeriği görmek için üye girişi yapmanız gerekiyor."})
-            return
-        scope.setdefault("state", {})["qe_user"] = user
+            if is_member_only(path) or (typ == "http" and str(scope.get("method") or "GET").upper() not in GUEST_METHODS):
+                if typ == "websocket":
+                    await send({"type": "websocket.close", "code": 4401})
+                    return
+                await _json(send, 401, {"detail": "auth_required", "auth_required": True, "guest": True,
+                                        "message_tr": "Bu özellik üyelere açık: ücretsiz üye olun veya giriş yapın."})
+                return
+            scope.setdefault("state", {})["qe_role"] = "guest"
+            user = GUEST_USER
+        else:
+            scope.setdefault("state", {})["qe_user"] = user
         is_admin = user.get("role") == "admin"
         if not is_admin and is_admin_only(path):
             if typ == "websocket":

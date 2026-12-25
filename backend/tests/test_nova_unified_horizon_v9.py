@@ -195,7 +195,7 @@ def test_registry_v9_every_cell_is_pair_dedicated_and_frozen_at_85pct() -> None:
                 continue  # V9.1 restored the pre-V9 gold council (checked in test_nova_v9_1_surgical.py)
             ev = slot["evidence"]
             # V10 evolution promotions follow the same 85 % DEV / 15 % OOS protocol (checked in test_autonomous_evolution_v10.py)
-            assert ev["source"].startswith(("NOVA_UNIFIED_HORIZON_BRAIN_V9", "NOVA_V10_EVOLUTION", "NOVA_V10_1_PRECISION60"))
+            assert ev["source"].startswith(("NOVA_UNIFIED_HORIZON_BRAIN_V9", "NOVA_V10_EVOLUTION", "NOVA_V10_1_PRECISION60", "NOVA_V11_UNIFIED_CORE"))
             # selection never read the final 15 %: the cut lies at 85 % of the series, before the OOS window
             span = ev["last_ts"] - ev["first_ts"]
             assert ev["cut_ts"] == slot["calibration_cutoff_ts"] < ev["last_ts"]

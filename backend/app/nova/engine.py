@@ -1276,6 +1276,12 @@ def evaluate_nova_series_sync(
     is_gold = str(symbol or "").upper() in ("XAUUSD", "XAGUSD") or asset_group == "GOLD_METALS"
     micro_profile = resolve_microstructure_profile(symbol, asset_class)
     slot = get_slot_config(symbol, asset_group, nova_tf)
+    from app.nova.unified_ai_core import evaluate_unified_core_sync, is_core_slot
+
+    if is_core_slot(slot):
+        # V11: the unified AI core is the single decision path for this cell (no stacked legacy layers)
+        return evaluate_unified_core_sync(closed_bars, slot, symbol=symbol, asset_class=asset_class, nova_tf=nova_tf,
+                                          decimals=decimals, now_ts=now_ts, cost_mult=cost_mult)
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
     entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)

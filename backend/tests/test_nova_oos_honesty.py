@@ -1,7 +1,7 @@
 """
 Phase 2A (measurement honesty) for NOVA:
   - a signal is live-forward evidence only when recorded OPEN, promptly after its bar closed, after the start;
-  - older engine versions' forward rows are archived, never silently deleted; the row cap never drops forward rows;
+  - older engine versions' forward rows stay in the ledger (never deleted, version-tagged); the row cap never drops forward rows;
   - the chart badge shows out-of-sample results only (live forward, then post-cutoff replay), never the in-sample
     replay or the registry's calibration evidence;
   - /api/nova/state never waits for the paper-trade backfill;
@@ -63,7 +63,7 @@ def test_new_ledger_fields_persist_and_late_replay_is_in_sample(tmp_path: Path) 
     assert by_ts[late]["mfe_before_sl_r"] == 0.6 and by_ts[late]["dna_cell"] == "BTC/USDT|5m|CRYPTO_MAJOR"
 
 
-def test_old_version_forward_rows_are_archived_not_deleted(tmp_path: Path) -> None:
+def test_old_version_forward_rows_survive_a_version_change(tmp_path: Path) -> None:
     db = tmp_path / "old.db"
     conn = L._connect_ledger_sync(db)
     conn.execute(
@@ -78,12 +78,11 @@ def test_old_version_forward_rows_are_archived_not_deleted(tmp_path: Path) -> No
     L._SCHEMA_VERIFIED_PATHS.discard(str(db))  # simulate the next boot of a new version
     conn = L._connect_ledger_sync(db)
     try:
-        live = conn.execute("SELECT COUNT(*) FROM nova_signal_ledger").fetchone()[0]
-        arch = conn.execute("SELECT id, engine_version FROM nova_signal_ledger_archive").fetchall()
+        live = conn.execute("SELECT id, engine_version FROM nova_signal_ledger").fetchall()
     finally:
         conn.close()
-    assert live == 0
-    assert [tuple(a) for a in arch] == [("old-fwd", "NOVA_OLD")]  # forward evidence kept; replay history not
+    # forward evidence stays in the ledger with its own version tag (learning memory); the stale replay is rebuilt
+    assert [tuple(a) for a in live] == [("old-fwd", "NOVA_OLD")]
 
 
 def test_row_cap_never_drops_forward_rows(tmp_path: Path, monkeypatch: Any) -> None:

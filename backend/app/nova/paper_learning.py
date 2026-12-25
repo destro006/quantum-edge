@@ -12,9 +12,10 @@ Guarantees:
   * Strict Causal Availability (`closed_ts`): every recorded outcome carries its verified completion timestamp
     `closed_ts` (`>= entry_ts >= signal_bar_ts`). Decisions evaluated at `ref_ts < closed_ts` NEVER see the outcome.
   * Version Scoping & Restart Durability: persisted in `qe_nova_signals.db -> nova_paper_trade_outcomes` tagged with
-    `engine_version` (`NOVA_ENGINE_VERSION`) so weights and brain priors survive restarts without cross-version pollution.
+    `engine_version` so weights and brain priors survive restarts AND engine upgrades: outcomes of every version in the
+    compatible lineage (`app.nova.compatible_versions`) stay learning evidence; incompatible pre-V5 schemas never mix in.
   * Sound Backfill Rules: `backfill_verified_nova_paper_trades_sync` imports historical closed `/test` trades ONLY when
-    `engine == "NOVA"`, `engine_version == expected_version`, `synthetic` is false, specialist & timestamps are valid,
+    `engine == "NOVA"`, `engine_version` in the compatible lineage of `expected_version`, `synthetic` is false, specialist & timestamps are valid,
     and fills/risk are complete.
 """
 
@@ -28,7 +29,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Optional, Sequence
 
-from app.nova import NOVA_ENGINE_VERSION
+from app.nova import NOVA_ENGINE_VERSION, compatible_versions
 from app.nova import config_state as _nova_cfg_state
 
 DDL_PAPER_OUTCOMES = """
@@ -135,7 +136,7 @@ def validate_and_normalize_closed_paper_trade(
         return None, "wrong_engine"
 
     ver = str(ctx.get("engine_version") or trade.get("engine_version") or "").strip()
-    if not ver or ver != expected_version:
+    if not ver or ver not in compatible_versions(expected_version):
         return None, "version_mismatch"
 
     sym = str(trade.get("symbol") or "").strip()
@@ -472,7 +473,7 @@ def load_causal_paper_outcomes_sync(
             """
             SELECT * FROM (
                 SELECT * FROM nova_paper_trade_outcomes
-                WHERE engine_version = ?
+                WHERE engine_version IN (SELECT value FROM json_each(?))
                   AND (? IS NULL OR symbol = ?)
                   AND (? IS NULL OR timeframe = ?)
                   AND (? IS NULL OR closed_ts <= ?)
@@ -481,7 +482,7 @@ def load_causal_paper_outcomes_sync(
             ) sub
             ORDER BY closed_ts ASC, trade_id ASC
             """,
-            (engine_version, sym_p, sym_p, tf_p, tf_p, ref_p, ref_p, int(limit)),
+            (json.dumps(list(compatible_versions(engine_version))), sym_p, sym_p, tf_p, tf_p, ref_p, ref_p, int(limit)),
         ).fetchall()
     except Exception:
         rows = []

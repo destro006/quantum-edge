@@ -1,0 +1,144 @@
+"""V11 Unified AI Signal Core: causality (lookahead 0) on every asset class, structural-only leads on fast
+timeframes, the asset-class session gate and the engine delegation for core slots."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from app.nova import unified_ai_core as U
+from app.nova.engine import NOVA_WARMUP_BARS, evaluate_nova_series_sync
+from app.quant import engine_lab as E
+
+CLASSES = [("BTC/USDT", "CRYPTO", 60000.0), ("XAUUSD", "COMMODITIES", 2400.0), ("EURUSD", "FOREX", 1.09), ("NAS100", "INDICES", 18000.0)]
+
+
+def _bars(n: int, step: int, base: float, seed: int) -> list[dict]:
+    rng = np.random.default_rng(seed)
+    t0 = 1790000000 - (1790000000 % step)
+    out, px = [], base
+    for i in range(n):
+        wave = math.sin(i / 9.0) * (base * 0.0032) + math.cos(i / 29.0) * (base * 0.0021)
+        o = px
+        c = max(base * 0.2, o + wave + float(rng.normal(0.0, base * 0.0021)))
+        hi = max(o, c) + abs(float(rng.normal(0.0, base * 0.0013))) + base * 0.0004
+        lo = min(o, c) - abs(float(rng.normal(0.0, base * 0.0013))) - base * 0.0004
+        out.append({"time": t0 + i * step, "open": o, "high": hi, "low": lo, "close": c,
+                    "volume": float(abs(rng.normal(1200.0, 380.0)) + 100.0)})
+        px = c
+    return out
+
+
+def _core(symbol: str, asset_class: str, tf: str) -> dict:
+    cls = U.asset_class_of(symbol, asset_class)
+    fams = [f for f in U.CORE_POOLS[cls] if U.can_lead(f, tf)][:8]
+    book = [{"family": f, "gate": "raw", "wr": 58.0, "n": 40} for f in fams]
+    return {"id": U.CORE_ID, "books": {"1": book, "-1": book}, "min_agree": 1, "agree_window": 0, "session_gate": True,
+            "rvol_min": 0.0, "p_min": 0.0, "exit": "", "entry": "MARKET", "prior_strength": 16}
+
+
+def _decisions(sigs: list[dict], upto_ts: int) -> list[tuple]:
+    return [(s["bar_ts"], s["direction"], s["entry_price"], s["sl_price"], s["tp1_price"]) for s in sigs if s["bar_ts"] <= upto_ts]
+
+
+@pytest.mark.parametrize("symbol,asset_class,base", CLASSES)
+def test_core_is_causal_prefix_equals_full(symbol, asset_class, base):
+    """Lookahead == 0: every decision on a prefix is identical when the future bars are appended."""
+    tf = "1h"
+    bars = _bars(1500, 3600, base, seed=len(symbol))
+    core = _core(symbol, asset_class, tf)
+    full_x = E.indicators(bars)
+    full = U.evaluate_core_signals(full_x, core, symbol=symbol, asset_class=asset_class, tf=tf, decimals=5,
+                                   warmup=NOVA_WARMUP_BARS)
+    cut = 1100
+    pre_x = E.indicators(bars[:cut])
+    pre = U.evaluate_core_signals(pre_x, core, symbol=symbol, asset_class=asset_class, tf=tf, decimals=5,
+                                  warmup=NOVA_WARMUP_BARS)
+    upto = int(bars[cut - 1]["time"])
+    assert _decisions(pre, upto) == _decisions(full, upto)
+    assert len(full) > 0, f"{symbol}: the core produced no signals on the synthetic series"
+    for s in full:
+        assert s["bar_ts"] <= int(bars[-1]["time"])
+        assert 0.0 <= s["score"] <= 100.0
+
+
+def test_low_grade_triggers_cannot_lead_on_fast_timeframes():
+    for fam in ("CCI_REVERSAL", "THREE_BAR_PLAY", "VORTEX_CROSS", "PSAR_FLIP", "HULL_TURN", "STOCHRSI_CROSS"):
+        for tf in ("1m", "5m", "10m", "15m"):
+            assert U.can_lead(fam, tf) is False, (fam, tf)
+    for fam in ("BOS_RETEST", "LIQUIDITY_SWEEP_RECLAIM", "LONDON_07UTC_ORB_BREAKOUT"):
+        assert U.can_lead(fam, "5m") is True
+    for cls, pool in U.CORE_POOLS.items():
+        assert all(not U.is_low_grade(f) for f in pool), cls
+
+
+def _ts(day: int, hh: int, mm: int = 0) -> int:
+    # 2026-12-21 is a Monday
+    return 1797811200 + day * 86400 + hh * 3600 + mm * 60
+
+
+def test_asset_class_session_gate():
+    assert U.session_ok("CRYPTO", "BTC/USDT", "5m", _ts(5, 3))[0] is True  # crypto trades on Saturday night
+    assert U.session_ok("FOREX", "EURUSD", "5m", _ts(5, 9))[0] is False  # weekend closed
+    assert U.session_ok("FOREX", "EURUSD", "5m", _ts(0, 8))[0] is True  # London
+    assert U.session_ok("FOREX", "EURUSD", "5m", _ts(0, 21, 30))[0] is False  # rollover
+    assert U.session_ok("FOREX", "EURUSD", "5m", _ts(0, 1))[0] is False  # Asia for a EUR pair
+    assert U.session_ok("FOREX", "USDJPY", "5m", _ts(0, 1))[0] is True  # Tokyo for JPY
+    assert U.session_ok("INDICES", "NAS100", "5m", _ts(1, 14))[0] is True  # NY cash session
+    assert U.session_ok("INDICES", "NAS100", "5m", _ts(1, 2))[0] is False  # Asian session suppressed
+    assert U.session_ok("GOLD", "XAUUSD", "5m", _ts(2, 8))[0] is True  # London kill zone
+    assert U.session_ok("GOLD", "XAUUSD", "5m", _ts(2, 23))[0] is False
+
+
+def test_engine_delegates_core_slots(monkeypatch):
+    bars = _bars(900, 3600, 60000.0, seed=7)
+    slot = {"core": _core("BTC/USDT", "CRYPTO", "1h"), "council_title_tr": "BTC/USDT · 1sa Birleşik AI Çekirdeği (Kripto)"}
+    assert U.is_core_slot(slot)
+    from app.nova import engine as EN
+
+    monkeypatch.setattr(EN, "get_slot_config", lambda *a, **k: slot)
+    res = evaluate_nova_series_sync(bars, symbol="BTC/USDT", asset_class="CRYPTO", nova_tf="1h", decimals=2,
+                                    now_ts=bars[-1]["time"] + 7200)
+    assert res["core"] == U.CORE_ID and res["council_title_tr"].endswith("(Kripto)")
+    for s in res["signals"]:
+        assert "BOS_RETEST" not in s["reason_tr"] and s["id"].startswith("nova5-BTC/USDT-1h-")
+
+
+def test_registry_core_slots_are_honest():
+    import json
+
+    from app.nova.engine import REGISTRY_PATH
+
+    reg = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    cores = {k: v for k, v in reg["pair_slots"].items() if U.is_core_slot(v)}
+    assert cores, "V11 walk-forward promoted no core slot"
+    for k, v in cores.items():
+        ev = v["evidence"]
+        oos = ev["oos_15pct"]
+        assert ev["lookahead_violations"] == 0, k
+        assert oos["count"] >= 8 and oos["net_r"] > 0 and oos["profit_factor"] >= 1.2, k
+        assert oos["win_rate_pct"] > ev["oos_15pct_baseline"]["win_rate_pct"], k
+
+
+def test_legacy_shadow_loops_run_coalesced_and_back_off_under_load():
+    import asyncio
+
+    from app.services import legacy_shadow_scheduler as S
+
+    ran: list[str] = []
+
+    def job(name: str) -> S.ShadowJob:
+        async def run() -> int:
+            ran.append(name)
+            return 1
+
+        return S.ShadowJob(name, 900.0, 0.0, run)
+
+    jobs = [job("a"), job("b")]
+    assert asyncio.run(S.run_due_jobs(jobs, now=1000.0, busy=True)) == 0  # busy loop: everything postponed
+    assert ran == [] and all(j.next_ts == 1000.0 + S.BUSY_BACKOFF_SEC for j in jobs)
+    assert asyncio.run(S.run_due_jobs(jobs, now=2000.0, busy=False)) == 2 and ran == ["a", "b"]  # one at a time
+    assert asyncio.run(S.run_due_jobs(jobs, now=2001.0, busy=False)) == 0  # not due again until the interval
+    assert S.shadow_mode() in ("coalesced", "off", "legacy")

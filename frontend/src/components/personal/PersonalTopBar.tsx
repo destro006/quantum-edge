@@ -42,7 +42,6 @@ const TF_OPTIONS = [
   { id: "30m", label: "30dk" },
   { id: "1h", label: "1sa" },
   { id: "4h", label: "4sa" },
-  { id: "1d", label: "1gün" },
 ];
 
 const FOLDABLE_TF_OPTIONS = TF_OPTIONS;

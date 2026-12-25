@@ -1,6 +1,7 @@
 "use client";
 
-import { AdminOnly } from "@/components/auth/AuthProvider";
+import { AdminOnly, useAuth } from "@/components/auth/AuthProvider";
+import { InlineAiAuthGate } from "@/components/auth/InlineAiAuthGate";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -69,7 +70,7 @@ function fmtShortClock(iso: string): string {
 /* 1. TOP-BAR MASTER `🤖 AI OTOPİLOT` QUICK PILL BUTTON                      */
 /* ========================================================================= */
 
-export function AIAutopilotMasterButton({
+function MemberAutopilotMasterButton({
   scope,
   symbol = "XAUUSD",
   timeframe = "5m",
@@ -181,7 +182,7 @@ export function AIAutopilotMasterButton({
 /* 2. DEDICATED RIGHT-SIDE `🤖 AI İŞLEM` AUTONOMOUS CONTROL DOCK             */
 /* ========================================================================= */
 
-export function AIAutopilotDock({
+function MemberAIAutopilotDock({
   scope,
   symbol = "XAUUSD",
   timeframe = "5m",
@@ -999,5 +1000,45 @@ export function AIAutopilotDock({
         </div>
       </section>
     </div>
+  );
+}
+
+type MasterButtonProps = Parameters<typeof MemberAutopilotMasterButton>[0];
+type DockProps = Parameters<typeof MemberAIAutopilotDock>[0];
+
+/** Guests see the same 🤖 AI Otopilot entry point; a click opens the AI panel with its embedded membership form. */
+export function AIAutopilotMasterButton(props: MasterButtonProps) {
+  const { user, openAuth } = useAuth();
+  if (user) return <MemberAutopilotMasterButton {...props} />;
+  const onClick = () => {
+    openRightSideAiAutopilotTab(props.scope);
+    props.onOpenDock?.();
+    window.setTimeout(() => {
+      // no AI panel on this screen: offer membership in the top popup instead
+      if (!document.querySelector('[data-testid="ai-auth-gate"]')) {
+        openAuth("register", "🤖 AI Otopilot üyelere açık · Ücretsiz kayıt olun");
+      }
+    }, 350);
+  };
+  return (
+    <button
+      type="button"
+      data-testid={`master-ai-autopilot-pill-${props.scope.toLowerCase()}`}
+      data-guest="1"
+      onClick={onClick}
+      title="🤖 AI Otopilot: ücretsiz üye olun, 7/24 AI Bot sizin için çalışsın"
+      className="h-8 px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 bg-[#111824] hover:bg-[#162032] border-[#38BDF8]/55 text-[#38BDF8]"
+    >
+      <Bot className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+      <span className="text-[11px] sm:text-xs">AI Otopilot</span>
+    </button>
+  );
+}
+
+export function AIAutopilotDock(props: DockProps) {
+  return (
+    <InlineAiAuthGate title="🤖 AI Otopilot üyelere açık">
+      <MemberAIAutopilotDock {...props} />
+    </InlineAiAuthGate>
   );
 }

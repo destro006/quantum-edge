@@ -49,6 +49,8 @@ import { formatFeedState, formatTrendLock } from "@/lib/i18n";
 import { DEFAULT_TRADE_USD, getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
+import { FavoritesBar } from "@/components/auth/FavoritesBar";
+import { NovaSignalClarityCard } from "@/components/NovaSignalClarityCard";
 
 const TIMEFRAMES = [
   { id: "1m", tr: "1dk", en: "1m" },
@@ -58,7 +60,6 @@ const TIMEFRAMES = [
   { id: "30m", tr: "30dk", en: "30m" },
   { id: "1h", tr: "1sa", en: "1h" },
   { id: "4h", tr: "4sa", en: "4h" },
-  { id: "1d", tr: "1gün", en: "1d" },
 ];
 
 const TF_SECONDS_MAP: Record<string, number> = {
@@ -926,7 +927,7 @@ export function ChartWorkspace() {
         )}
       </div>
 
-      {/* Always-Visible Scrollable 8-Timeframe Strip + Range Pills + Desktop Chips / Mobile Popover */}
+      {/* Always-Visible Scrollable 7-Timeframe Strip + Range Pills + Desktop Chips / Mobile Popover */}
       <div className="relative z-20 px-2 sm:px-2.5 py-1 bg-panel/80 border-b border-hairline flex flex-wrap items-center justify-between gap-1.5 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           <div
@@ -949,6 +950,8 @@ export function ChartWorkspace() {
               </button>
             ))}
           </div>
+
+          <FavoritesBar symbol={selectedSymbol} onSelect={(sym) => setSelectedSymbol(sym)} />
 
           {novaControlsEl}
 
@@ -1257,6 +1260,7 @@ export function ChartWorkspace() {
         />
 
         {hoveredSignal && <SignalHoverCard signal={hoveredSignal} decimals={dec} />}
+        {novaOn && <NovaSignalClarityCard pack={novaLayer.pack} decimals={dec} />}
 
         {/* Classic MT5 One-Click Chart Lot Bar */}
         <div className="hidden sm:block">

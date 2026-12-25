@@ -110,7 +110,9 @@ def test_register_login_username_and_email_logout(auth_env):
     assert TestClient(_mini_app()).get("/api/nova/signals", headers={"Authorization": f"Bearer {bearer}"}).status_code == 200
     assert c3.post("/api/auth/logout").status_code == 200
     guard.clear_cache()
-    assert TestClient(_mini_app()).get("/api/nova/signals", headers={"Authorization": f"Bearer {bearer}"}).status_code == 401
+    # after logout the old token is only a guest: member areas close, the redacted terminal stays open
+    assert TestClient(_mini_app()).get("/api/workspace", headers={"Authorization": f"Bearer {bearer}"}).status_code == 401
+    assert TestClient(_mini_app()).get("/api/nova/signals", headers={"Authorization": f"Bearer {bearer}"}).json()["specialists"] == []
     assert c.post("/api/auth/register", json={"username": "ayse.trader", "password": "GucluSifre123"}).status_code == 409
     assert c.post("/api/auth/register", json={"username": "x", "password": "GucluSifre123"}).status_code == 400
     assert c.post("/api/auth/register", json={"username": "kisa", "password": "123"}).status_code == 400
@@ -128,15 +130,18 @@ def test_login_brute_force_rate_limit(auth_env):
 def test_session_expiry_and_unauthenticated_access(auth_env):
     c = TestClient(_mini_app())
     assert c.get("/api/health").status_code == 200  # public
-    r = c.get("/api/nova/signals")
-    assert r.status_code == 401 and r.json()["auth_required"] is True
+    r = c.get("/api/nova/signals")  # V11: guests open the terminal, redacted exactly like members
+    assert r.status_code == 200 and r.json()["specialists"] == [] and r.json()["council_title_tr"] == COUNCIL_TITLE_TR
+    r = c.get("/api/workspace")
+    assert r.status_code == 401 and r.json()["auth_required"] is True and "ücretsiz" in r.json()["message_tr"]
+    assert c.post("/api/nova/signals").status_code == 401  # guests are read-only
     u = store.create_user("zeynep", "GucluSifre123")
     tok, _ = store.create_session(u["id"], ttl_sec=1)
     h = {"Authorization": f"Bearer {tok}"}
-    assert TestClient(_mini_app()).get("/api/nova/signals", headers=h).status_code == 200
+    assert TestClient(_mini_app()).get("/api/workspace", headers=h).status_code == 200
     guard.clear_cache()
     time.sleep(1.2)
-    assert TestClient(_mini_app()).get("/api/nova/signals", headers=h).status_code == 401
+    assert TestClient(_mini_app()).get("/api/workspace", headers=h).status_code == 401
 
 
 def test_strict_redaction_for_members_and_403s(auth_env):
@@ -178,10 +183,12 @@ def test_admin_bootstrap_full_access(auth_env, monkeypatch):
     body = c.get("/api/nova/signals").json()
     assert body == _internal_payload()  # admins see everything
     assert c.get("/api/brain/state").status_code == 200 and c.get("/api/system/ai-integrity-report").status_code == 200
-    unauth_ws = TestClient(_mini_app())
-    with pytest.raises(Exception):
-        with unauth_ws.websocket_connect("/ws/stream") as w:
-            w.receive_text()
+    guest_ws = TestClient(_mini_app())  # V11: guests stream the live chart, every frame redacted
+    with guest_ws.websocket_connect("/ws/stream") as w:
+        first = w.receive_text()
+    assert all(code not in first for code in PREMIER_PROJECTS if len(code) >= 5)
+    assert json.loads(first)["data"]["council_title_tr"] == COUNCIL_TITLE_TR
+    assert guest_ws.get("/api/brain/state").status_code == 403
 
 
 def test_google_oauth_start_callback_and_csrf(auth_env, monkeypatch):
@@ -243,8 +250,11 @@ def test_production_app_is_guarded(auth_env):
     from app.main import app
 
     c = TestClient(app)
-    assert c.get("/api/nova/signals?symbol=BTC/USDT&timeframe=15m").status_code == 401
-    assert c.get("/api/brain/state").status_code == 401
+    for p in ("/api/workspace", "/api/autopilot/state", "/api/alerts/triggers", "/api/assistant/x", "/api/execution/state"):
+        assert c.get(p).status_code == 401, p  # member areas need a (free) account
+    for p in ("/api/personal/trades", "/api/sim/quick-enter", "/api/simulation/x"):
+        assert c.post(p, json={}).status_code == 401, p  # guests cannot trade or run bots
+    assert c.get("/api/brain/state").status_code == 403
     u = store.create_user("uye_prod", "GucluSifre123")
     tok, _ = store.create_session(u["id"])
     h = {"Authorization": f"Bearer {tok}"}

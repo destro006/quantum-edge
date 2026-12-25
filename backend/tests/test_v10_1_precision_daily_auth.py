@@ -366,6 +366,8 @@ def test_registry_v10_1_promotions_pass_the_precision_gate_out_of_sample():
         assert cell not in LOCKED_CELLS
         slot = reg["pair_slots"][cell]
         ev = slot["evidence"]
+        if str(ev["source"]).startswith("NOVA_V11"):
+            continue  # replaced later by the V11 unified core (checked in test_v11_unified_core)
         assert ev["source"] == summ["protocol"] and slot["calibration_cutoff_ts"] == ev["cut_ts"] < ev["last_ts"]
         c, b = ev["oos_15pct"], ev["oos_15pct_baseline"]
         assert c["net_r"] > 0 and c["profit_factor"] >= 1.20 and c["count"] >= max(8, int(0.4 * b["count"]))

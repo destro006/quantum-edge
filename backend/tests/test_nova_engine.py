@@ -117,6 +117,10 @@ def test_nova_v5_registry_covers_all_7_independent_timeframes_and_117_slots() ->
     for core_pair in ("XAUUSD", *TOP_10_CRYPTO_SYMBOLS):
         for tf in ("1m", "5m", "10m", "15m", "30m", "1h", "4h"):
             ps = pair_slots[f"{core_pair}|{tf}"]
+            if (ps.get("core") or {}).get("id") == "UNIFIED_AI_CORE_V11":
+                # V11 unified core: independent long / short books of up to 6 structural triggers (a side may be empty)
+                assert len(ps["long_book"]) <= 6 and len(ps["short_book"]) <= 6 and (ps["long_book"] or ps["short_book"])
+                continue
             if str((ps.get("evidence") or {}).get("source", "")).startswith("NOVA_V10_1_PRECISION60") and len(ps["long_book"]) <= 4:
                 # V10.1 compact asymmetric precision books: 2-4 independently scored specialists per side
                 assert 2 <= len(ps["long_book"]) <= 4 and 2 <= len(ps["short_book"]) <= 4

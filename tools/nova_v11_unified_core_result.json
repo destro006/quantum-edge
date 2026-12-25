@@ -1,0 +1,8725 @@
+{
+ "protocol": "NOVA_V11_UNIFIED_CORE_DEV4FOLD_DENSITY_OOS15_GATE_V4",
+ "cells": [
+  {
+   "key": "ADA/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468600,
+   "first_ts": 1793778000,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 54,
+    "win_rate_pct": 44.4,
+    "profit_factor": 1.21,
+    "net_r": 4.64,
+    "expectancy_r": 0.086,
+    "avg_win_r": 1.117,
+    "avg_loss_r": 0.739,
+    "max_dd_r": 10.99,
+    "payoff": 1.51,
+    "break_even_wr_pct": 39.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 286,
+    "win_rate_pct": 42.3,
+    "profit_factor": 0.89,
+    "net_r": -12.46,
+    "expectancy_r": -0.044,
+    "avg_win_r": 0.867,
+    "avg_loss_r": 0.711,
+    "max_dd_r": 35.65,
+    "payoff": 1.22,
+    "break_even_wr_pct": 45.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 71,
+    "win_rate_pct": 56.3,
+    "profit_factor": 0.89,
+    "net_r": -2.91,
+    "expectancy_r": -0.041,
+    "avg_win_r": 0.587,
+    "avg_loss_r": 0.851,
+    "max_dd_r": 8.12,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 5.2
+  },
+  {
+   "key": "ADA/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 84,
+    "win_rate_pct": 32.1,
+    "profit_factor": 0.54,
+    "net_r": -20.19,
+    "expectancy_r": -0.24,
+    "avg_win_r": 0.884,
+    "avg_loss_r": 0.773,
+    "max_dd_r": 22.87,
+    "payoff": 1.14,
+    "break_even_wr_pct": 46.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 544,
+    "win_rate_pct": 52.2,
+    "profit_factor": 1.28,
+    "net_r": 56.5,
+    "expectancy_r": 0.104,
+    "avg_win_r": 0.901,
+    "avg_loss_r": 0.766,
+    "max_dd_r": 44.94,
+    "payoff": 1.18,
+    "break_even_wr_pct": 46.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 126,
+    "win_rate_pct": 56.3,
+    "profit_factor": 1.02,
+    "net_r": 0.87,
+    "expectancy_r": 0.007,
+    "avg_win_r": 0.658,
+    "avg_loss_r": 0.834,
+    "max_dd_r": 6.17,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 7.3
+  },
+  {
+   "key": "ADA/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 52,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.25,
+    "net_r": 5.43,
+    "expectancy_r": 0.104,
+    "avg_win_r": 0.868,
+    "avg_loss_r": 1.023,
+    "max_dd_r": 9.41,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 315,
+    "win_rate_pct": 59.0,
+    "profit_factor": 1.17,
+    "net_r": 21.59,
+    "expectancy_r": 0.069,
+    "avg_win_r": 0.79,
+    "avg_loss_r": 0.972,
+    "max_dd_r": 24.7,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-1.56)",
+   "setting": {
+    "k": 4,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 166,
+    "win_rate_pct": 61.4,
+    "profit_factor": 1.19,
+    "net_r": 12.24,
+    "expectancy_r": 0.074,
+    "avg_win_r": 0.761,
+    "avg_loss_r": 1.022,
+    "max_dd_r": 7.36,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 23,
+    "win_rate_pct": 47.8,
+    "profit_factor": 0.87,
+    "net_r": -1.56,
+    "expectancy_r": -0.068,
+    "avg_win_r": 0.955,
+    "avg_loss_r": 1.005,
+    "max_dd_r": 8.08,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 6.2,
+   "core_books": {
+    "1": [
+     "MEGALODON",
+     "OB_MITIGATION",
+     "SMC_LIQ_SWEEP",
+     "NFI_DIP_ABSORPTION"
+    ],
+    "-1": [
+     "ROUTER",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "SFP_LIQUIDITY_RAID",
+     "MICRO_VWAP_PULLBACK"
+    ]
+   }
+  },
+  {
+   "key": "ADA/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 68,
+    "win_rate_pct": 54.4,
+    "profit_factor": 1.12,
+    "net_r": 3.54,
+    "expectancy_r": 0.052,
+    "avg_win_r": 0.894,
+    "avg_loss_r": 0.953,
+    "max_dd_r": 11.63,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 352,
+    "win_rate_pct": 47.4,
+    "profit_factor": 0.79,
+    "net_r": -36.41,
+    "expectancy_r": -0.103,
+    "avg_win_r": 0.828,
+    "avg_loss_r": 0.944,
+    "max_dd_r": 54.78,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 98,
+    "win_rate_pct": 53.1,
+    "profit_factor": 0.9,
+    "net_r": -4.49,
+    "expectancy_r": -0.046,
+    "avg_win_r": 0.77,
+    "avg_loss_r": 0.969,
+    "max_dd_r": 10.36,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 4.3
+  },
+  {
+   "key": "ADA/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459300,
+   "first_ts": 1793778000,
+   "last_ts": 1798097700,
+   "oos_baseline": {
+    "count": 67,
+    "win_rate_pct": 37.3,
+    "profit_factor": 0.61,
+    "net_r": -13.93,
+    "expectancy_r": -0.208,
+    "avg_win_r": 0.87,
+    "avg_loss_r": 0.849,
+    "max_dd_r": 17.38,
+    "payoff": 1.02,
+    "break_even_wr_pct": 49.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 292,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.99,
+    "net_r": -0.78,
+    "expectancy_r": -0.003,
+    "avg_win_r": 0.642,
+    "avg_loss_r": 0.647,
+    "max_dd_r": 22.82,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (17 < 20)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_65_SCALP",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 87,
+    "win_rate_pct": 64.4,
+    "profit_factor": 1.41,
+    "net_r": 8.62,
+    "expectancy_r": 0.099,
+    "avg_win_r": 0.531,
+    "avg_loss_r": 0.681,
+    "max_dd_r": 3.27,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 17,
+    "win_rate_pct": 41.2,
+    "profit_factor": 0.41,
+    "net_r": -5.61,
+    "expectancy_r": -0.33,
+    "avg_win_r": 0.55,
+    "avg_loss_r": 0.946,
+    "max_dd_r": 5.72,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 11.8,
+   "core_books": {
+    "1": [
+     "SFP_LIQUIDITY_RAID"
+    ],
+    "-1": [
+     "MICRO_VWAP_PULLBACK",
+     "HZ1_ANCHORED_LIQUIDITY_SCALP",
+     "WAVE_PULLBACK",
+     "SMC_LIQ_SWEEP",
+     "SFP_LIQUIDITY_RAID",
+     "SR_SWING_BOUNCE"
+    ]
+   }
+  },
+  {
+   "key": "AUDUSD|1m",
+   "bars": 2833,
+   "cut_ts": 1798110480,
+   "first_ts": 1797817440,
+   "last_ts": 1798162920,
+   "oos_baseline": {
+    "count": 9,
+    "win_rate_pct": 22.2,
+    "profit_factor": 0.14,
+    "net_r": -6.87,
+    "expectancy_r": -0.763,
+    "avg_win_r": 0.538,
+    "avg_loss_r": 1.135,
+    "max_dd_r": 7.94,
+    "payoff": 0.47,
+    "break_even_wr_pct": 67.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 78,
+    "win_rate_pct": 38.5,
+    "profit_factor": 0.4,
+    "net_r": -25.5,
+    "expectancy_r": -0.327,
+    "avg_win_r": 0.572,
+    "avg_loss_r": 0.889,
+    "max_dd_r": 25.5,
+    "payoff": 0.64,
+    "break_even_wr_pct": 60.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.4
+  },
+  {
+   "key": "AUDUSD|10m",
+   "bars": 3141,
+   "cut_ts": 1797894600,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 9,
+    "win_rate_pct": 44.4,
+    "profit_factor": 0.5,
+    "net_r": -2.73,
+    "expectancy_r": -0.304,
+    "avg_win_r": 0.68,
+    "avg_loss_r": 1.091,
+    "max_dd_r": 4.39,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 54,
+    "win_rate_pct": 53.7,
+    "profit_factor": 1.17,
+    "net_r": 3.93,
+    "expectancy_r": 0.073,
+    "avg_win_r": 0.943,
+    "avg_loss_r": 0.937,
+    "max_dd_r": 9.13,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.3
+  },
+  {
+   "key": "AUDUSD|5m",
+   "bars": 4015,
+   "cut_ts": 1797986700,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 4,
+    "win_rate_pct": 100.0,
+    "profit_factor": 99.0,
+    "net_r": 2.37,
+    "expectancy_r": 0.593,
+    "avg_win_r": 0.593,
+    "avg_loss_r": 0.0,
+    "max_dd_r": 0.0,
+    "payoff": 0.0,
+    "break_even_wr_pct": 0.0,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 43,
+    "win_rate_pct": 65.1,
+    "profit_factor": 1.92,
+    "net_r": 11.3,
+    "expectancy_r": 0.263,
+    "avg_win_r": 0.84,
+    "avg_loss_r": 0.814,
+    "max_dd_r": 5.45,
+    "payoff": 1.03,
+    "break_even_wr_pct": 49.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 12,
+    "win_rate_pct": 58.3,
+    "profit_factor": 0.97,
+    "net_r": -0.16,
+    "expectancy_r": -0.013,
+    "avg_win_r": 0.723,
+    "avg_loss_r": 1.043,
+    "max_dd_r": 3.54,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 0.6
+  },
+  {
+   "key": "AUDUSD|30m",
+   "bars": 2949,
+   "cut_ts": 1797242400,
+   "first_ts": 1790722800,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 13,
+    "win_rate_pct": 30.8,
+    "profit_factor": 0.29,
+    "net_r": -6.83,
+    "expectancy_r": -0.525,
+    "avg_win_r": 0.689,
+    "avg_loss_r": 1.064,
+    "max_dd_r": 7.37,
+    "payoff": 0.65,
+    "break_even_wr_pct": 60.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 89,
+    "win_rate_pct": 49.4,
+    "profit_factor": 0.81,
+    "net_r": -9.37,
+    "expectancy_r": -0.105,
+    "avg_win_r": 0.889,
+    "avg_loss_r": 1.078,
+    "max_dd_r": 21.73,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 22,
+    "win_rate_pct": 59.1,
+    "profit_factor": 1.08,
+    "net_r": 0.7,
+    "expectancy_r": 0.032,
+    "avg_win_r": 0.735,
+    "avg_loss_r": 0.985,
+    "max_dd_r": 4.46,
+    "payoff": 0.75,
+    "break_even_wr_pct": 57.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 0.5
+  },
+  {
+   "key": "AUDUSD|1h",
+   "bars": 3073,
+   "cut_ts": 1796083200,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 24,
+    "win_rate_pct": 70.8,
+    "profit_factor": 3.22,
+    "net_r": 15.11,
+    "expectancy_r": 0.63,
+    "avg_win_r": 1.289,
+    "avg_loss_r": 0.972,
+    "max_dd_r": 2.12,
+    "payoff": 1.33,
+    "break_even_wr_pct": 43.0,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 143,
+    "win_rate_pct": 54.5,
+    "profit_factor": 1.03,
+    "net_r": 1.72,
+    "expectancy_r": 0.012,
+    "avg_win_r": 0.905,
+    "avg_loss_r": 1.059,
+    "max_dd_r": 19.34,
+    "payoff": 0.85,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.2
+  },
+  {
+   "key": "ADA/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944340,
+   "first_ts": 1797061200,
+   "last_ts": 1798097940,
+   "oos_baseline": {
+    "count": 43,
+    "win_rate_pct": 44.2,
+    "profit_factor": 1.13,
+    "net_r": 1.89,
+    "expectancy_r": 0.044,
+    "avg_win_r": 0.874,
+    "avg_loss_r": 0.613,
+    "max_dd_r": 10.16,
+    "payoff": 1.43,
+    "break_even_wr_pct": 41.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 206,
+    "win_rate_pct": 51.9,
+    "profit_factor": 1.0,
+    "net_r": 0.36,
+    "expectancy_r": 0.002,
+    "avg_win_r": 0.688,
+    "avg_loss_r": 0.74,
+    "max_dd_r": 11.63,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 49,
+    "win_rate_pct": 57.1,
+    "profit_factor": 1.05,
+    "net_r": 0.77,
+    "expectancy_r": 0.016,
+    "avg_win_r": 0.626,
+    "avg_loss_r": 0.798,
+    "max_dd_r": 5.16,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 13.3
+  },
+  {
+   "key": "AUDUSD|15m",
+   "bars": 2094,
+   "cut_ts": 1797902100,
+   "first_ts": 1795570200,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 58.3,
+    "profit_factor": 1.28,
+    "net_r": 1.35,
+    "expectancy_r": 0.113,
+    "avg_win_r": 0.89,
+    "avg_loss_r": 0.976,
+    "max_dd_r": 4.88,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 70,
+    "win_rate_pct": 44.3,
+    "profit_factor": 0.75,
+    "net_r": -9.2,
+    "expectancy_r": -0.131,
+    "avg_win_r": 0.875,
+    "avg_loss_r": 0.932,
+    "max_dd_r": 11.35,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.3
+  },
+  {
+   "key": "AUDUSD|4h",
+   "bars": 803,
+   "cut_ts": 1796356800,
+   "first_ts": 1782345600,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 75.0,
+    "profit_factor": 3.02,
+    "net_r": 6.2,
+    "expectancy_r": 0.516,
+    "avg_win_r": 1.029,
+    "avg_loss_r": 1.023,
+    "max_dd_r": 3.07,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.9,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 77,
+    "win_rate_pct": 68.8,
+    "profit_factor": 2.01,
+    "net_r": 24.64,
+    "expectancy_r": 0.32,
+    "avg_win_r": 0.923,
+    "avg_loss_r": 1.011,
+    "max_dd_r": 5.2,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.8
+  },
+  {
+   "key": "ADA/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 61,
+    "win_rate_pct": 63.9,
+    "profit_factor": 1.52,
+    "net_r": 11.69,
+    "expectancy_r": 0.192,
+    "avg_win_r": 0.876,
+    "avg_loss_r": 1.021,
+    "max_dd_r": 8.68,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 323,
+    "win_rate_pct": 55.7,
+    "profit_factor": 1.27,
+    "net_r": 35.41,
+    "expectancy_r": 0.11,
+    "avg_win_r": 0.93,
+    "avg_loss_r": 0.922,
+    "max_dd_r": 15.35,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "%55+ temel için %60 hedefi veya net R koruması sağlanamadı (%70.0)",
+   "setting": {
+    "k": 2,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.6,
+   "dev_validation": {
+    "count": 84,
+    "win_rate_pct": 63.1,
+    "profit_factor": 1.49,
+    "net_r": 14.76,
+    "expectancy_r": 0.176,
+    "avg_win_r": 0.843,
+    "avg_loss_r": 0.965,
+    "max_dd_r": 7.95,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 20,
+    "win_rate_pct": 70.0,
+    "profit_factor": 1.37,
+    "net_r": 2.23,
+    "expectancy_r": 0.112,
+    "avg_win_r": 0.597,
+    "avg_loss_r": 1.02,
+    "max_dd_r": 1.98,
+    "payoff": 0.59,
+    "break_even_wr_pct": 63.1,
+    "flags": []
+   },
+   "asset_class": "CRYPTO",
+   "sec": 2.6,
+   "core_books": {
+    "1": [
+     "SQUEEZE_RVOL_IMPULSE",
+     "COMPRESSION_RVOL_IMPULSE"
+    ],
+    "-1": [
+     "HEIKIN",
+     "MICRO_VWAP_PULLBACK"
+    ]
+   }
+  },
+  {
+   "key": "AVAX/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 80,
+    "win_rate_pct": 48.8,
+    "profit_factor": 0.86,
+    "net_r": -4.81,
+    "expectancy_r": -0.06,
+    "avg_win_r": 0.756,
+    "avg_loss_r": 0.836,
+    "max_dd_r": 11.46,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 574,
+    "win_rate_pct": 51.9,
+    "profit_factor": 1.21,
+    "net_r": 47.5,
+    "expectancy_r": 0.083,
+    "avg_win_r": 0.905,
+    "avg_loss_r": 0.805,
+    "max_dd_r": 86.61,
+    "payoff": 1.12,
+    "break_even_wr_pct": 47.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 135,
+    "win_rate_pct": 51.1,
+    "profit_factor": 0.78,
+    "net_r": -13.92,
+    "expectancy_r": -0.103,
+    "avg_win_r": 0.701,
+    "avg_loss_r": 0.944,
+    "max_dd_r": 18.83,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 4.9
+  },
+  {
+   "key": "AVAX/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468600,
+   "first_ts": 1793778000,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 53,
+    "win_rate_pct": 60.4,
+    "profit_factor": 1.62,
+    "net_r": 10.28,
+    "expectancy_r": 0.194,
+    "avg_win_r": 0.836,
+    "avg_loss_r": 0.785,
+    "max_dd_r": 6.11,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 324,
+    "win_rate_pct": 45.1,
+    "profit_factor": 0.97,
+    "net_r": -4.65,
+    "expectancy_r": -0.014,
+    "avg_win_r": 0.892,
+    "avg_loss_r": 0.758,
+    "max_dd_r": 27.85,
+    "payoff": 1.18,
+    "break_even_wr_pct": 45.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 63,
+    "win_rate_pct": 60.3,
+    "profit_factor": 1.2,
+    "net_r": 4.14,
+    "expectancy_r": 0.066,
+    "avg_win_r": 0.665,
+    "avg_loss_r": 0.845,
+    "max_dd_r": 5.43,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 5.7
+  },
+  {
+   "key": "AVAX/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 52,
+    "win_rate_pct": 67.3,
+    "profit_factor": 2.05,
+    "net_r": 18.08,
+    "expectancy_r": 0.348,
+    "avg_win_r": 1.011,
+    "avg_loss_r": 1.018,
+    "max_dd_r": 7.29,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 275,
+    "win_rate_pct": 48.7,
+    "profit_factor": 0.8,
+    "net_r": -26.52,
+    "expectancy_r": -0.096,
+    "avg_win_r": 0.815,
+    "avg_loss_r": 0.962,
+    "max_dd_r": 45.78,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 3.3
+  },
+  {
+   "key": "AVAX/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944400,
+   "first_ts": 1797061260,
+   "last_ts": 1798098000,
+   "oos_baseline": {
+    "count": 32,
+    "win_rate_pct": 56.2,
+    "profit_factor": 1.08,
+    "net_r": 0.94,
+    "expectancy_r": 0.029,
+    "avg_win_r": 0.739,
+    "avg_loss_r": 0.883,
+    "max_dd_r": 4.25,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 229,
+    "win_rate_pct": 55.5,
+    "profit_factor": 1.06,
+    "net_r": 4.99,
+    "expectancy_r": 0.022,
+    "avg_win_r": 0.751,
+    "avg_loss_r": 0.886,
+    "max_dd_r": 20.19,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 56,
+    "win_rate_pct": 53.6,
+    "profit_factor": 0.93,
+    "net_r": -1.76,
+    "expectancy_r": -0.031,
+    "avg_win_r": 0.795,
+    "avg_loss_r": 0.985,
+    "max_dd_r": 5.7,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 9.5
+  },
+  {
+   "key": "AVAX/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 65,
+    "win_rate_pct": 61.5,
+    "profit_factor": 1.57,
+    "net_r": 13.56,
+    "expectancy_r": 0.209,
+    "avg_win_r": 0.938,
+    "avg_loss_r": 0.959,
+    "max_dd_r": 6.68,
+    "payoff": 0.98,
+    "break_even_wr_pct": 50.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 379,
+    "win_rate_pct": 50.4,
+    "profit_factor": 0.91,
+    "net_r": -15.57,
+    "expectancy_r": -0.041,
+    "avg_win_r": 0.825,
+    "avg_loss_r": 0.921,
+    "max_dd_r": 26.01,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 92,
+    "win_rate_pct": 53.3,
+    "profit_factor": 0.79,
+    "net_r": -9.33,
+    "expectancy_r": -0.101,
+    "avg_win_r": 0.72,
+    "avg_loss_r": 1.038,
+    "max_dd_r": 11.76,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 5.3
+  },
+  {
+   "key": "AVAX/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 61,
+    "win_rate_pct": 42.6,
+    "profit_factor": 0.69,
+    "net_r": -10.36,
+    "expectancy_r": -0.17,
+    "avg_win_r": 0.872,
+    "avg_loss_r": 0.944,
+    "max_dd_r": 18.02,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 263,
+    "win_rate_pct": 50.2,
+    "profit_factor": 0.95,
+    "net_r": -6.42,
+    "expectancy_r": -0.024,
+    "avg_win_r": 0.9,
+    "avg_loss_r": 0.956,
+    "max_dd_r": 25.49,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (17 < 18)",
+   "setting": {
+    "k": 6,
+    "min_agree": 2,
+    "agree_window": 2,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 84,
+    "win_rate_pct": 58.3,
+    "profit_factor": 1.15,
+    "net_r": 5.14,
+    "expectancy_r": 0.061,
+    "avg_win_r": 0.816,
+    "avg_loss_r": 0.995,
+    "max_dd_r": 7.74,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 17,
+    "win_rate_pct": 58.8,
+    "profit_factor": 1.37,
+    "net_r": 2.32,
+    "expectancy_r": 0.136,
+    "avg_win_r": 0.852,
+    "avg_loss_r": 0.886,
+    "max_dd_r": 3.05,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 3.2,
+   "core_books": {
+    "1": [
+     "SR_SWING_BOUNCE",
+     "MICRO_VWAP_PULLBACK",
+     "NFI_DIP_ABSORPTION",
+     "COMPRESSION_RVOL_IMPULSE",
+     "OB_MITIGATION",
+     "SQUEEZE_RVOL_IMPULSE"
+    ],
+    "-1": [
+     "MEGALODON",
+     "HEIKIN",
+     "CHANDELIER",
+     "WAVE_PULLBACK",
+     "COMPRESSION_RVOL_IMPULSE",
+     "BOS_RETEST"
+    ]
+   }
+  },
+  {
+   "key": "AVAX/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459300,
+   "first_ts": 1793778000,
+   "last_ts": 1798097700,
+   "oos_baseline": {
+    "count": 50,
+    "win_rate_pct": 62.0,
+    "profit_factor": 1.41,
+    "net_r": 6.31,
+    "expectancy_r": 0.126,
+    "avg_win_r": 0.698,
+    "avg_loss_r": 0.806,
+    "max_dd_r": 8.73,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 326,
+    "win_rate_pct": 47.9,
+    "profit_factor": 0.96,
+    "net_r": -4.42,
+    "expectancy_r": -0.014,
+    "avg_win_r": 0.747,
+    "avg_loss_r": 0.712,
+    "max_dd_r": 38.08,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "PF 1.20 altında (1.18)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_65_SCALP",
+    "rvol_min": 1.2
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 79,
+    "win_rate_pct": 63.3,
+    "profit_factor": 1.61,
+    "net_r": 12.23,
+    "expectancy_r": 0.155,
+    "avg_win_r": 0.644,
+    "avg_loss_r": 0.689,
+    "max_dd_r": 2.56,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 22,
+    "win_rate_pct": 59.1,
+    "profit_factor": 1.18,
+    "net_r": 1.18,
+    "expectancy_r": 0.054,
+    "avg_win_r": 0.61,
+    "avg_loss_r": 0.749,
+    "max_dd_r": 3.6,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 16.7,
+   "core_books": {
+    "1": [
+     "NFI_DIP_ABSORPTION",
+     "SQUEEZE_RVOL_IMPULSE"
+    ],
+    "-1": [
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "BOS_RETEST",
+     "MICRO_VWAP_PULLBACK",
+     "VWAP_BAND_REVERSION",
+     "SR_SWING_BOUNCE",
+     "WAVE_PULLBACK"
+    ]
+   }
+  },
+  {
+   "key": "BNB/USDT|10m",
+   "bars": 7199,
+   "cut_ts": 1797468000,
+   "first_ts": 1793778000,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 55,
+    "win_rate_pct": 49.1,
+    "profit_factor": 1.27,
+    "net_r": 5.26,
+    "expectancy_r": 0.096,
+    "avg_win_r": 0.922,
+    "avg_loss_r": 0.701,
+    "max_dd_r": 6.63,
+    "payoff": 1.32,
+    "break_even_wr_pct": 43.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 318,
+    "win_rate_pct": 59.1,
+    "profit_factor": 1.73,
+    "net_r": 66.48,
+    "expectancy_r": 0.209,
+    "avg_win_r": 0.835,
+    "avg_loss_r": 0.696,
+    "max_dd_r": 18.58,
+    "payoff": 1.2,
+    "break_even_wr_pct": 45.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 51,
+    "win_rate_pct": 66.7,
+    "profit_factor": 1.85,
+    "net_r": 9.47,
+    "expectancy_r": 0.186,
+    "avg_win_r": 0.608,
+    "avg_loss_r": 0.659,
+    "max_dd_r": 2.72,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 7.1
+  },
+  {
+   "key": "BNB/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944040,
+   "first_ts": 1797060900,
+   "last_ts": 1798097640,
+   "oos_baseline": {
+    "count": 41,
+    "win_rate_pct": 31.7,
+    "profit_factor": 0.37,
+    "net_r": -12.06,
+    "expectancy_r": -0.294,
+    "avg_win_r": 0.546,
+    "avg_loss_r": 0.684,
+    "max_dd_r": 13.55,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 232,
+    "win_rate_pct": 40.1,
+    "profit_factor": 0.69,
+    "net_r": -24.05,
+    "expectancy_r": -0.104,
+    "avg_win_r": 0.563,
+    "avg_loss_r": 0.549,
+    "max_dd_r": 27.49,
+    "payoff": 1.03,
+    "break_even_wr_pct": 49.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 56,
+    "win_rate_pct": 41.1,
+    "profit_factor": 0.53,
+    "net_r": -12.04,
+    "expectancy_r": -0.215,
+    "avg_win_r": 0.593,
+    "avg_loss_r": 0.778,
+    "max_dd_r": 12.28,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 10.9
+  },
+  {
+   "key": "BNB/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 68.4,
+    "profit_factor": 1.47,
+    "net_r": 2.55,
+    "expectancy_r": 0.134,
+    "avg_win_r": 0.612,
+    "avg_loss_r": 0.901,
+    "max_dd_r": 2.04,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 133,
+    "win_rate_pct": 74.4,
+    "profit_factor": 2.49,
+    "net_r": 47.99,
+    "expectancy_r": 0.361,
+    "avg_win_r": 0.811,
+    "avg_loss_r": 0.95,
+    "max_dd_r": 4.85,
+    "payoff": 0.85,
+    "break_even_wr_pct": 53.9,
+    "flags": []
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.0
+  },
+  {
+   "key": "BNB/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 71,
+    "win_rate_pct": 59.2,
+    "profit_factor": 1.43,
+    "net_r": 10.98,
+    "expectancy_r": 0.155,
+    "avg_win_r": 0.866,
+    "avg_loss_r": 0.876,
+    "max_dd_r": 11.45,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 244,
+    "win_rate_pct": 52.9,
+    "profit_factor": 1.43,
+    "net_r": 36.6,
+    "expectancy_r": 0.15,
+    "avg_win_r": 0.939,
+    "avg_loss_r": 0.735,
+    "max_dd_r": 21.04,
+    "payoff": 1.28,
+    "break_even_wr_pct": 43.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 81,
+    "win_rate_pct": 48.1,
+    "profit_factor": 0.96,
+    "net_r": -1.54,
+    "expectancy_r": -0.019,
+    "avg_win_r": 0.981,
+    "avg_loss_r": 0.948,
+    "max_dd_r": 11.29,
+    "payoff": 1.03,
+    "break_even_wr_pct": 49.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 5.3
+  },
+  {
+   "key": "BNB/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 25,
+    "win_rate_pct": 68.0,
+    "profit_factor": 1.87,
+    "net_r": 6.26,
+    "expectancy_r": 0.25,
+    "avg_win_r": 0.793,
+    "avg_loss_r": 0.903,
+    "max_dd_r": 2.84,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 104,
+    "win_rate_pct": 53.8,
+    "profit_factor": 0.94,
+    "net_r": -2.85,
+    "expectancy_r": -0.027,
+    "avg_win_r": 0.832,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 15.89,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 3.3
+  },
+  {
+   "key": "BNB/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459000,
+   "first_ts": 1793777700,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 28,
+    "win_rate_pct": 67.9,
+    "profit_factor": 1.19,
+    "net_r": 1.66,
+    "expectancy_r": 0.059,
+    "avg_win_r": 0.542,
+    "avg_loss_r": 0.959,
+    "max_dd_r": 6.15,
+    "payoff": 0.57,
+    "break_even_wr_pct": 63.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 252,
+    "win_rate_pct": 52.4,
+    "profit_factor": 0.82,
+    "net_r": -14.82,
+    "expectancy_r": -0.059,
+    "avg_win_r": 0.515,
+    "avg_loss_r": 0.69,
+    "max_dd_r": 24.34,
+    "payoff": 0.75,
+    "break_even_wr_pct": 57.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-4.58)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_65_SCALP",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.52,
+   "dev_validation": {
+    "count": 73,
+    "win_rate_pct": 63.0,
+    "profit_factor": 1.87,
+    "net_r": 12.48,
+    "expectancy_r": 0.171,
+    "avg_win_r": 0.582,
+    "avg_loss_r": 0.529,
+    "max_dd_r": 3.51,
+    "payoff": 1.1,
+    "break_even_wr_pct": 47.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 18,
+    "win_rate_pct": 55.6,
+    "profit_factor": 0.43,
+    "net_r": -4.58,
+    "expectancy_r": -0.254,
+    "avg_win_r": 0.349,
+    "avg_loss_r": 1.008,
+    "max_dd_r": 5.82,
+    "payoff": 0.35,
+    "break_even_wr_pct": 74.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 11.2,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "MICRO_VWAP_PULLBACK",
+     "BOS_RETEST",
+     "WAVE_PULLBACK",
+     "HZ3_STRUCTURAL_BOS_SWING",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "VWAP_BAND_REVERSION"
+    ]
+   }
+  },
+  {
+   "key": "BNB/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 51,
+    "win_rate_pct": 62.7,
+    "profit_factor": 1.5,
+    "net_r": 8.85,
+    "expectancy_r": 0.173,
+    "avg_win_r": 0.833,
+    "avg_loss_r": 0.937,
+    "max_dd_r": 8.14,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 321,
+    "win_rate_pct": 61.4,
+    "profit_factor": 1.29,
+    "net_r": 34.61,
+    "expectancy_r": 0.108,
+    "avg_win_r": 0.788,
+    "avg_loss_r": 0.974,
+    "max_dd_r": 23.58,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (11 < 15)",
+   "setting": {
+    "k": 2,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 87,
+    "win_rate_pct": 58.6,
+    "profit_factor": 1.09,
+    "net_r": 3.5,
+    "expectancy_r": 0.04,
+    "avg_win_r": 0.791,
+    "avg_loss_r": 1.024,
+    "max_dd_r": 5.39,
+    "payoff": 0.77,
+    "break_even_wr_pct": 56.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 11,
+    "win_rate_pct": 72.7,
+    "profit_factor": 1.58,
+    "net_r": 1.8,
+    "expectancy_r": 0.164,
+    "avg_win_r": 0.616,
+    "avg_loss_r": 1.042,
+    "max_dd_r": 2.09,
+    "payoff": 0.59,
+    "break_even_wr_pct": 62.8,
+    "flags": []
+   },
+   "asset_class": "CRYPTO",
+   "sec": 5.1,
+   "core_books": {
+    "1": [
+     "HZ4_MACRO_REGIME_POSITION",
+     "WAVE_PULLBACK"
+    ],
+    "-1": [
+     "HZ4_MACRO_REGIME_POSITION",
+     "MEGALODON"
+    ]
+   }
+  },
+  {
+   "key": "BTC/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468000,
+   "first_ts": 1793777400,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 54,
+    "win_rate_pct": 53.7,
+    "profit_factor": 0.89,
+    "net_r": -2.38,
+    "expectancy_r": -0.044,
+    "avg_win_r": 0.635,
+    "avg_loss_r": 0.832,
+    "max_dd_r": 9.81,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 353,
+    "win_rate_pct": 68.8,
+    "profit_factor": 2.23,
+    "net_r": 96.28,
+    "expectancy_r": 0.273,
+    "avg_win_r": 0.718,
+    "avg_loss_r": 0.711,
+    "max_dd_r": 9.86,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 55,
+    "win_rate_pct": 67.3,
+    "profit_factor": 1.5,
+    "net_r": 7.57,
+    "expectancy_r": 0.138,
+    "avg_win_r": 0.617,
+    "avg_loss_r": 0.849,
+    "max_dd_r": 4.71,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 6.2
+  },
+  {
+   "key": "BTC/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 91,
+    "win_rate_pct": 73.6,
+    "profit_factor": 2.4,
+    "net_r": 35.14,
+    "expectancy_r": 0.386,
+    "avg_win_r": 0.899,
+    "avg_loss_r": 1.045,
+    "max_dd_r": 7.87,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 280,
+    "win_rate_pct": 58.9,
+    "profit_factor": 1.09,
+    "net_r": 10.9,
+    "expectancy_r": 0.039,
+    "avg_win_r": 0.776,
+    "avg_loss_r": 1.019,
+    "max_dd_r": 22.68,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.4
+  },
+  {
+   "key": "BTC/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 43,
+    "win_rate_pct": 72.1,
+    "profit_factor": 2.73,
+    "net_r": 20.33,
+    "expectancy_r": 0.473,
+    "avg_win_r": 1.035,
+    "avg_loss_r": 0.978,
+    "max_dd_r": 2.59,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.6,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 216,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.18,
+    "net_r": 14.9,
+    "expectancy_r": 0.069,
+    "avg_win_r": 0.794,
+    "avg_loss_r": 0.928,
+    "max_dd_r": 6.92,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.0
+  },
+  {
+   "key": "BTC/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 73,
+    "win_rate_pct": 60.3,
+    "profit_factor": 1.4,
+    "net_r": 10.04,
+    "expectancy_r": 0.138,
+    "avg_win_r": 0.805,
+    "avg_loss_r": 0.875,
+    "max_dd_r": 11.32,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 335,
+    "win_rate_pct": 56.4,
+    "profit_factor": 1.38,
+    "net_r": 47.06,
+    "expectancy_r": 0.14,
+    "avg_win_r": 0.905,
+    "avg_loss_r": 0.849,
+    "max_dd_r": 23.87,
+    "payoff": 1.07,
+    "break_even_wr_pct": 48.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 81,
+    "win_rate_pct": 54.3,
+    "profit_factor": 1.04,
+    "net_r": 1.14,
+    "expectancy_r": 0.014,
+    "avg_win_r": 0.719,
+    "avg_loss_r": 0.824,
+    "max_dd_r": 6.03,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 7.1
+  },
+  {
+   "key": "BTC/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 38,
+    "win_rate_pct": 71.1,
+    "profit_factor": 0.98,
+    "net_r": -0.26,
+    "expectancy_r": -0.007,
+    "avg_win_r": 0.413,
+    "avg_loss_r": 1.038,
+    "max_dd_r": 5.72,
+    "payoff": 0.4,
+    "break_even_wr_pct": 71.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 193,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.06,
+    "net_r": 4.22,
+    "expectancy_r": 0.022,
+    "avg_win_r": 0.684,
+    "avg_loss_r": 0.955,
+    "max_dd_r": 12.12,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 54,
+    "win_rate_pct": 55.6,
+    "profit_factor": 0.99,
+    "net_r": -0.16,
+    "expectancy_r": -0.003,
+    "avg_win_r": 0.81,
+    "avg_loss_r": 1.019,
+    "max_dd_r": 5.66,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 2.4
+  },
+  {
+   "key": "BTC/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797943800,
+   "first_ts": 1797060660,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 42,
+    "win_rate_pct": 40.5,
+    "profit_factor": 1.32,
+    "net_r": 3.74,
+    "expectancy_r": 0.089,
+    "avg_win_r": 0.918,
+    "avg_loss_r": 0.475,
+    "max_dd_r": 8.71,
+    "payoff": 1.93,
+    "break_even_wr_pct": 34.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 220,
+    "win_rate_pct": 46.4,
+    "profit_factor": 1.04,
+    "net_r": 2.94,
+    "expectancy_r": 0.013,
+    "avg_win_r": 0.8,
+    "avg_loss_r": 0.667,
+    "max_dd_r": 21.97,
+    "payoff": 1.2,
+    "break_even_wr_pct": 45.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 61,
+    "win_rate_pct": 52.5,
+    "profit_factor": 1.16,
+    "net_r": 3.67,
+    "expectancy_r": 0.06,
+    "avg_win_r": 0.821,
+    "avg_loss_r": 0.779,
+    "max_dd_r": 3.93,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 14.2
+  },
+  {
+   "key": "BTC/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797458700,
+   "first_ts": 1793777400,
+   "last_ts": 1798097100,
+   "oos_baseline": {
+    "count": 51,
+    "win_rate_pct": 29.4,
+    "profit_factor": 0.39,
+    "net_r": -19.29,
+    "expectancy_r": -0.378,
+    "avg_win_r": 0.837,
+    "avg_loss_r": 0.884,
+    "max_dd_r": 22.22,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 419,
+    "win_rate_pct": 57.3,
+    "profit_factor": 1.41,
+    "net_r": 51.55,
+    "expectancy_r": 0.123,
+    "avg_win_r": 0.733,
+    "avg_loss_r": 0.695,
+    "max_dd_r": 27.86,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 94,
+    "win_rate_pct": 60.6,
+    "profit_factor": 1.08,
+    "net_r": 2.42,
+    "expectancy_r": 0.026,
+    "avg_win_r": 0.567,
+    "avg_loss_r": 0.808,
+    "max_dd_r": 6.32,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 15.9
+  },
+  {
+   "key": "DOGE/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 63.6,
+    "profit_factor": 2.17,
+    "net_r": 6.32,
+    "expectancy_r": 0.287,
+    "avg_win_r": 0.836,
+    "avg_loss_r": 0.673,
+    "max_dd_r": 3.29,
+    "payoff": 1.24,
+    "break_even_wr_pct": 44.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 121,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.89,
+    "net_r": 32.32,
+    "expectancy_r": 0.267,
+    "avg_win_r": 0.983,
+    "avg_loss_r": 0.716,
+    "max_dd_r": 6.24,
+    "payoff": 1.37,
+    "break_even_wr_pct": 42.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 31,
+    "win_rate_pct": 51.6,
+    "profit_factor": 1.13,
+    "net_r": 1.3,
+    "expectancy_r": 0.042,
+    "avg_win_r": 0.724,
+    "avg_loss_r": 0.686,
+    "max_dd_r": 3.82,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 5.5
+  },
+  {
+   "key": "DOGE/USDT|10m",
+   "bars": 7199,
+   "cut_ts": 1797468000,
+   "first_ts": 1793778000,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 43,
+    "win_rate_pct": 65.1,
+    "profit_factor": 0.78,
+    "net_r": -3.03,
+    "expectancy_r": -0.07,
+    "avg_win_r": 0.385,
+    "avg_loss_r": 0.92,
+    "max_dd_r": 7.41,
+    "payoff": 0.42,
+    "break_even_wr_pct": 70.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 308,
+    "win_rate_pct": 70.1,
+    "profit_factor": 2.08,
+    "net_r": 76.57,
+    "expectancy_r": 0.249,
+    "avg_win_r": 0.682,
+    "avg_loss_r": 0.768,
+    "max_dd_r": 16.26,
+    "payoff": 0.89,
+    "break_even_wr_pct": 53.0,
+    "flags": []
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-2.42)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 74,
+    "win_rate_pct": 59.5,
+    "profit_factor": 1.22,
+    "net_r": 5.8,
+    "expectancy_r": 0.078,
+    "avg_win_r": 0.718,
+    "avg_loss_r": 0.86,
+    "max_dd_r": 3.71,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 15,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.61,
+    "net_r": -2.42,
+    "expectancy_r": -0.161,
+    "avg_win_r": 0.624,
+    "avg_loss_r": 0.685,
+    "max_dd_r": 3.69,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 8.5,
+   "core_books": {
+    "1": [
+     "NFI_DIP_ABSORPTION"
+    ],
+    "-1": [
+     "HZ2_SESSION_DISPLACEMENT_COIL",
+     "WAVE_PULLBACK",
+     "MICRO_VWAP_PULLBACK",
+     "SR_SWING_BOUNCE",
+     "SMC_LIQ_SWEEP",
+     "LIQUIDITY_SWEEP_RECLAIM"
+    ]
+   }
+  },
+  {
+   "key": "DOGE/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 65,
+    "win_rate_pct": 70.8,
+    "profit_factor": 1.9,
+    "net_r": 16.01,
+    "expectancy_r": 0.246,
+    "avg_win_r": 0.736,
+    "avg_loss_r": 0.939,
+    "max_dd_r": 6.89,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.1,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 202,
+    "win_rate_pct": 58.4,
+    "profit_factor": 1.1,
+    "net_r": 8.2,
+    "expectancy_r": 0.041,
+    "avg_win_r": 0.765,
+    "avg_loss_r": 0.977,
+    "max_dd_r": 13.65,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.1
+  },
+  {
+   "key": "DOGE/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 57,
+    "win_rate_pct": 63.2,
+    "profit_factor": 1.65,
+    "net_r": 13.53,
+    "expectancy_r": 0.237,
+    "avg_win_r": 0.957,
+    "avg_loss_r": 0.997,
+    "max_dd_r": 7.56,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 300,
+    "win_rate_pct": 58.3,
+    "profit_factor": 1.37,
+    "net_r": 43.41,
+    "expectancy_r": 0.145,
+    "avg_win_r": 0.918,
+    "avg_loss_r": 0.938,
+    "max_dd_r": 17.57,
+    "payoff": 0.98,
+    "break_even_wr_pct": 50.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.0
+  },
+  {
+   "key": "DOGE/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459000,
+   "first_ts": 1793777700,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 39,
+    "win_rate_pct": 64.1,
+    "profit_factor": 1.74,
+    "net_r": 6.98,
+    "expectancy_r": 0.179,
+    "avg_win_r": 0.655,
+    "avg_loss_r": 0.672,
+    "max_dd_r": 3.93,
+    "payoff": 0.97,
+    "break_even_wr_pct": 50.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 238,
+    "win_rate_pct": 70.2,
+    "profit_factor": 1.87,
+    "net_r": 39.86,
+    "expectancy_r": 0.167,
+    "avg_win_r": 0.514,
+    "avg_loss_r": 0.647,
+    "max_dd_r": 6.0,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.7,
+    "flags": []
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-2.75)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.6,
+   "dev_validation": {
+    "count": 75,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.56,
+    "net_r": 11.81,
+    "expectancy_r": 0.157,
+    "avg_win_r": 0.733,
+    "avg_loss_r": 0.706,
+    "max_dd_r": 3.4,
+    "payoff": 1.04,
+    "break_even_wr_pct": 49.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 21,
+    "win_rate_pct": 52.4,
+    "profit_factor": 0.72,
+    "net_r": -2.75,
+    "expectancy_r": -0.131,
+    "avg_win_r": 0.635,
+    "avg_loss_r": 0.973,
+    "max_dd_r": 3.17,
+    "payoff": 0.65,
+    "break_even_wr_pct": 60.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 14.0,
+   "core_books": {
+    "1": [
+     "HZ1_ANCHORED_LIQUIDITY_SCALP",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ],
+    "-1": [
+     "SR_SWING_BOUNCE",
+     "WAVE_PULLBACK",
+     "BOS_RETEST",
+     "VWAP_BAND_REVERSION",
+     "MICRO_VWAP_PULLBACK",
+     "OB_MITIGATION"
+    ]
+   }
+  },
+  {
+   "key": "DOGE/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 70,
+    "win_rate_pct": 54.3,
+    "profit_factor": 1.12,
+    "net_r": 3.73,
+    "expectancy_r": 0.053,
+    "avg_win_r": 0.921,
+    "avg_loss_r": 0.977,
+    "max_dd_r": 6.29,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 352,
+    "win_rate_pct": 49.7,
+    "profit_factor": 0.91,
+    "net_r": -13.81,
+    "expectancy_r": -0.039,
+    "avg_win_r": 0.806,
+    "avg_loss_r": 0.875,
+    "max_dd_r": 28.66,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 84,
+    "win_rate_pct": 54.8,
+    "profit_factor": 1.02,
+    "net_r": 0.85,
+    "expectancy_r": 0.01,
+    "avg_win_r": 0.802,
+    "avg_loss_r": 0.949,
+    "max_dd_r": 5.26,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 5.0
+  },
+  {
+   "key": "ETH/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468000,
+   "first_ts": 1793777400,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 48,
+    "win_rate_pct": 64.6,
+    "profit_factor": 1.63,
+    "net_r": 9.34,
+    "expectancy_r": 0.195,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 0.877,
+    "max_dd_r": 6.27,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 361,
+    "win_rate_pct": 68.7,
+    "profit_factor": 1.61,
+    "net_r": 58.57,
+    "expectancy_r": 0.162,
+    "avg_win_r": 0.622,
+    "avg_loss_r": 0.847,
+    "max_dd_r": 17.7,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.0
+  },
+  {
+   "key": "DOGE/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944220,
+   "first_ts": 1797061080,
+   "last_ts": 1798097820,
+   "oos_baseline": {
+    "count": 15,
+    "win_rate_pct": 53.3,
+    "profit_factor": 1.66,
+    "net_r": 2.17,
+    "expectancy_r": 0.145,
+    "avg_win_r": 0.684,
+    "avg_loss_r": 0.472,
+    "max_dd_r": 2.76,
+    "payoff": 1.45,
+    "break_even_wr_pct": 40.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 163,
+    "win_rate_pct": 58.9,
+    "profit_factor": 1.19,
+    "net_r": 9.84,
+    "expectancy_r": 0.06,
+    "avg_win_r": 0.651,
+    "avg_loss_r": 0.785,
+    "max_dd_r": 12.44,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 42,
+    "win_rate_pct": 54.8,
+    "profit_factor": 1.16,
+    "net_r": 2.37,
+    "expectancy_r": 0.056,
+    "avg_win_r": 0.764,
+    "avg_loss_r": 0.8,
+    "max_dd_r": 4.26,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 17.8
+  },
+  {
+   "key": "ETH/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 54,
+    "win_rate_pct": 64.8,
+    "profit_factor": 1.54,
+    "net_r": 10.89,
+    "expectancy_r": 0.202,
+    "avg_win_r": 0.886,
+    "avg_loss_r": 1.059,
+    "max_dd_r": 3.17,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 263,
+    "win_rate_pct": 55.1,
+    "profit_factor": 1.06,
+    "net_r": 7.52,
+    "expectancy_r": 0.029,
+    "avg_win_r": 0.882,
+    "avg_loss_r": 1.02,
+    "max_dd_r": 17.69,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 3.3
+  },
+  {
+   "key": "ETH/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 85,
+    "win_rate_pct": 65.9,
+    "profit_factor": 2.32,
+    "net_r": 35.74,
+    "expectancy_r": 0.421,
+    "avg_win_r": 1.121,
+    "avg_loss_r": 0.932,
+    "max_dd_r": 5.76,
+    "payoff": 1.2,
+    "break_even_wr_pct": 45.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 394,
+    "win_rate_pct": 56.3,
+    "profit_factor": 1.19,
+    "net_r": 32.31,
+    "expectancy_r": 0.082,
+    "avg_win_r": 0.897,
+    "avg_loss_r": 0.969,
+    "max_dd_r": 14.07,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 3.1
+  },
+  {
+   "key": "ETH/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 44,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.92,
+    "net_r": -1.61,
+    "expectancy_r": -0.037,
+    "avg_win_r": 0.808,
+    "avg_loss_r": 0.881,
+    "max_dd_r": 9.94,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 368,
+    "win_rate_pct": 53.8,
+    "profit_factor": 1.23,
+    "net_r": 33.53,
+    "expectancy_r": 0.091,
+    "avg_win_r": 0.893,
+    "avg_loss_r": 0.843,
+    "max_dd_r": 30.73,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "PROMOTED",
+   "reason_tr": "zayıf temel (%50.0) yerine OOS %66.7 · PF 1.52 · net +4.45R",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 103,
+    "win_rate_pct": 63.1,
+    "profit_factor": 1.27,
+    "net_r": 9.1,
+    "expectancy_r": 0.088,
+    "avg_win_r": 0.652,
+    "avg_loss_r": 0.875,
+    "max_dd_r": 5.51,
+    "payoff": 0.75,
+    "break_even_wr_pct": 57.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 27,
+    "win_rate_pct": 66.7,
+    "profit_factor": 1.52,
+    "net_r": 4.45,
+    "expectancy_r": 0.165,
+    "avg_win_r": 0.722,
+    "avg_loss_r": 0.949,
+    "max_dd_r": 2.49,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 8.9,
+   "core_books": {
+    "1": [
+     "CRYPTO_SQUEEZE_EXPANSION",
+     "HZ1_ANCHORED_LIQUIDITY_SCALP",
+     "SQUEEZE_RVOL_IMPULSE",
+     "COMPRESSION_RVOL_IMPULSE"
+    ],
+    "-1": [
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "SR_SWING_BOUNCE",
+     "MICRO_VWAP_PULLBACK",
+     "WAVE_PULLBACK",
+     "BOS_RETEST",
+     "CRYPTO_SQUEEZE_EXPANSION"
+    ]
+   }
+  },
+  {
+   "key": "ETH/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 43,
+    "win_rate_pct": 62.8,
+    "profit_factor": 1.13,
+    "net_r": 2.04,
+    "expectancy_r": 0.047,
+    "avg_win_r": 0.647,
+    "avg_loss_r": 0.965,
+    "max_dd_r": 6.13,
+    "payoff": 0.67,
+    "break_even_wr_pct": 59.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 247,
+    "win_rate_pct": 63.2,
+    "profit_factor": 1.37,
+    "net_r": 30.87,
+    "expectancy_r": 0.125,
+    "avg_win_r": 0.733,
+    "avg_loss_r": 0.918,
+    "max_dd_r": 6.58,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (11 < 12)",
+   "setting": {
+    "k": 3,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 71,
+    "win_rate_pct": 57.7,
+    "profit_factor": 1.19,
+    "net_r": 5.63,
+    "expectancy_r": 0.079,
+    "avg_win_r": 0.869,
+    "avg_loss_r": 1.001,
+    "max_dd_r": 5.29,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.58,
+    "net_r": 2.41,
+    "expectancy_r": 0.219,
+    "avg_win_r": 0.942,
+    "avg_loss_r": 1.046,
+    "max_dd_r": 2.11,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 3.1,
+   "core_books": {
+    "1": [
+     "MACRO_RSI_PULLBACK",
+     "SFP_LIQUIDITY_RAID",
+     "SR_SWING_BOUNCE"
+    ],
+    "-1": [
+     "HZ4_MACRO_REGIME_POSITION",
+     "OB_MITIGATION",
+     "WAVE_PULLBACK"
+    ]
+   }
+  },
+  {
+   "key": "ETH/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797943920,
+   "first_ts": 1797060780,
+   "last_ts": 1798097520,
+   "oos_baseline": {
+    "count": 51,
+    "win_rate_pct": 52.9,
+    "profit_factor": 1.25,
+    "net_r": 3.12,
+    "expectancy_r": 0.061,
+    "avg_win_r": 0.586,
+    "avg_loss_r": 0.529,
+    "max_dd_r": 4.69,
+    "payoff": 1.11,
+    "break_even_wr_pct": 47.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 315,
+    "win_rate_pct": 53.0,
+    "profit_factor": 1.18,
+    "net_r": 18.88,
+    "expectancy_r": 0.06,
+    "avg_win_r": 0.729,
+    "avg_loss_r": 0.695,
+    "max_dd_r": 19.01,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 69,
+    "win_rate_pct": 44.9,
+    "profit_factor": 0.54,
+    "net_r": -14.44,
+    "expectancy_r": -0.209,
+    "avg_win_r": 0.54,
+    "avg_loss_r": 0.82,
+    "max_dd_r": 16.71,
+    "payoff": 0.66,
+    "break_even_wr_pct": 60.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 14.9
+  },
+  {
+   "key": "EURJPY|10m",
+   "bars": 3135,
+   "cut_ts": 1797900000,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 58.3,
+    "profit_factor": 1.16,
+    "net_r": 0.56,
+    "expectancy_r": 0.047,
+    "avg_win_r": 0.569,
+    "avg_loss_r": 0.685,
+    "max_dd_r": 2.34,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 71,
+    "win_rate_pct": 56.3,
+    "profit_factor": 1.13,
+    "net_r": 3.04,
+    "expectancy_r": 0.043,
+    "avg_win_r": 0.648,
+    "avg_loss_r": 0.737,
+    "max_dd_r": 7.38,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 22,
+    "win_rate_pct": 54.5,
+    "profit_factor": 1.22,
+    "net_r": 1.66,
+    "expectancy_r": 0.075,
+    "avg_win_r": 0.776,
+    "avg_loss_r": 0.765,
+    "max_dd_r": 3.05,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 1.0
+  },
+  {
+   "key": "EURJPY|5m",
+   "bars": 4018,
+   "cut_ts": 1797991500,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 27,
+    "win_rate_pct": 59.3,
+    "profit_factor": 1.88,
+    "net_r": 5.03,
+    "expectancy_r": 0.186,
+    "avg_win_r": 0.67,
+    "avg_loss_r": 0.518,
+    "max_dd_r": 2.65,
+    "payoff": 1.29,
+    "break_even_wr_pct": 43.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 143,
+    "win_rate_pct": 50.3,
+    "profit_factor": 0.74,
+    "net_r": -13.99,
+    "expectancy_r": -0.098,
+    "avg_win_r": 0.541,
+    "avg_loss_r": 0.746,
+    "max_dd_r": 23.24,
+    "payoff": 0.73,
+    "break_even_wr_pct": 58.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 20,
+    "win_rate_pct": 55.0,
+    "profit_factor": 0.73,
+    "net_r": -2.09,
+    "expectancy_r": -0.104,
+    "avg_win_r": 0.51,
+    "avg_loss_r": 0.856,
+    "max_dd_r": 2.62,
+    "payoff": 0.6,
+    "break_even_wr_pct": 62.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 1.3
+  },
+  {
+   "key": "ETH/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797458700,
+   "first_ts": 1793777400,
+   "last_ts": 1798097100,
+   "oos_baseline": {
+    "count": 61,
+    "win_rate_pct": 62.3,
+    "profit_factor": 1.68,
+    "net_r": 13.79,
+    "expectancy_r": 0.226,
+    "avg_win_r": 0.898,
+    "avg_loss_r": 0.884,
+    "max_dd_r": 11.26,
+    "payoff": 1.02,
+    "break_even_wr_pct": 49.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 336,
+    "win_rate_pct": 63.4,
+    "profit_factor": 1.09,
+    "net_r": 8.32,
+    "expectancy_r": 0.025,
+    "avg_win_r": 0.469,
+    "avg_loss_r": 0.744,
+    "max_dd_r": 19.77,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (13 < 18)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_65_SCALP",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 80,
+    "win_rate_pct": 70.0,
+    "profit_factor": 2.34,
+    "net_r": 17.43,
+    "expectancy_r": 0.218,
+    "avg_win_r": 0.543,
+    "avg_loss_r": 0.541,
+    "max_dd_r": 2.01,
+    "payoff": 1.0,
+    "break_even_wr_pct": 49.9,
+    "flags": []
+   },
+   "oos_candidate": {
+    "count": 13,
+    "win_rate_pct": 46.2,
+    "profit_factor": 0.53,
+    "net_r": -2.42,
+    "expectancy_r": -0.186,
+    "avg_win_r": 0.46,
+    "avg_loss_r": 0.739,
+    "max_dd_r": 2.9,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 13.3,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "WAVE_PULLBACK",
+     "SR_SWING_BOUNCE",
+     "SQUEEZE_RVOL_IMPULSE",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "SMC_LIQ_SWEEP",
+     "COMPRESSION_RVOL_IMPULSE"
+    ]
+   }
+  },
+  {
+   "key": "EURJPY|15m",
+   "bars": 2090,
+   "cut_ts": 1797908400,
+   "first_ts": 1795570200,
+   "last_ts": 1798161300,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 42.1,
+    "profit_factor": 0.52,
+    "net_r": -4.12,
+    "expectancy_r": -0.217,
+    "avg_win_r": 0.562,
+    "avg_loss_r": 0.783,
+    "max_dd_r": 4.22,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 81,
+    "win_rate_pct": 46.9,
+    "profit_factor": 0.7,
+    "net_r": -11.17,
+    "expectancy_r": -0.138,
+    "avg_win_r": 0.681,
+    "avg_loss_r": 0.862,
+    "max_dd_r": 13.7,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 15,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.0,
+    "net_r": 0.01,
+    "expectancy_r": 0.001,
+    "avg_win_r": 0.714,
+    "avg_loss_r": 1.07,
+    "max_dd_r": 2.12,
+    "payoff": 0.67,
+    "break_even_wr_pct": 60.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 0.4
+  },
+  {
+   "key": "EURJPY|4h",
+   "bars": 803,
+   "cut_ts": 1796356800,
+   "first_ts": 1782345600,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 15,
+    "win_rate_pct": 53.3,
+    "profit_factor": 0.83,
+    "net_r": -0.96,
+    "expectancy_r": -0.064,
+    "avg_win_r": 0.6,
+    "avg_loss_r": 0.822,
+    "max_dd_r": 4.72,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 57,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.26,
+    "net_r": 5.65,
+    "expectancy_r": 0.099,
+    "avg_win_r": 0.799,
+    "avg_loss_r": 0.936,
+    "max_dd_r": 6.7,
+    "payoff": 0.85,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "EURJPY|30m",
+   "bars": 2892,
+   "cut_ts": 1797258600,
+   "first_ts": 1790809200,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 29,
+    "win_rate_pct": 44.8,
+    "profit_factor": 0.52,
+    "net_r": -7.91,
+    "expectancy_r": -0.273,
+    "avg_win_r": 0.671,
+    "avg_loss_r": 1.04,
+    "max_dd_r": 11.38,
+    "payoff": 0.65,
+    "break_even_wr_pct": 60.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 143,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.41,
+    "net_r": 21.92,
+    "expectancy_r": 0.153,
+    "avg_win_r": 0.846,
+    "avg_loss_r": 0.988,
+    "max_dd_r": 5.56,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 47,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.07,
+    "net_r": 1.38,
+    "expectancy_r": 0.029,
+    "avg_win_r": 0.771,
+    "avg_loss_r": 1.063,
+    "max_dd_r": 4.97,
+    "payoff": 0.73,
+    "break_even_wr_pct": 58.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 0.9
+  },
+  {
+   "key": "EURJPY|1m",
+   "bars": 5757,
+   "cut_ts": 1798113000,
+   "first_ts": 1797817380,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 32,
+    "win_rate_pct": 46.9,
+    "profit_factor": 0.31,
+    "net_r": -11.26,
+    "expectancy_r": -0.352,
+    "avg_win_r": 0.338,
+    "avg_loss_r": 0.961,
+    "max_dd_r": 15.24,
+    "payoff": 0.35,
+    "break_even_wr_pct": 74.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 209,
+    "win_rate_pct": 48.3,
+    "profit_factor": 0.66,
+    "net_r": -24.2,
+    "expectancy_r": -0.116,
+    "avg_win_r": 0.468,
+    "avg_loss_r": 0.661,
+    "max_dd_r": 32.44,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 16,
+    "win_rate_pct": 43.8,
+    "profit_factor": 0.61,
+    "net_r": -1.88,
+    "expectancy_r": -0.117,
+    "avg_win_r": 0.422,
+    "avg_loss_r": 0.537,
+    "max_dd_r": 2.63,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 4.6
+  },
+  {
+   "key": "EURJPY|1h",
+   "bars": 3068,
+   "cut_ts": 1796079600,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 27,
+    "win_rate_pct": 59.3,
+    "profit_factor": 1.15,
+    "net_r": 1.72,
+    "expectancy_r": 0.064,
+    "avg_win_r": 0.829,
+    "avg_loss_r": 1.049,
+    "max_dd_r": 4.66,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 151,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.35,
+    "net_r": 19.62,
+    "expectancy_r": 0.13,
+    "avg_win_r": 0.843,
+    "avg_loss_r": 0.922,
+    "max_dd_r": 7.09,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "PROMOTED",
+   "reason_tr": "OOS isabet %70.0 ≥ %60 · PF 1.8 · net +2.54R",
+   "setting": {
+    "k": 6,
+    "min_agree": 2,
+    "agree_window": 2,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.52,
+   "dev_validation": {
+    "count": 39,
+    "win_rate_pct": 71.8,
+    "profit_factor": 1.7,
+    "net_r": 8.16,
+    "expectancy_r": 0.209,
+    "avg_win_r": 0.707,
+    "avg_loss_r": 1.057,
+    "max_dd_r": 3.98,
+    "payoff": 0.67,
+    "break_even_wr_pct": 59.9,
+    "flags": []
+   },
+   "oos_candidate": {
+    "count": 10,
+    "win_rate_pct": 70.0,
+    "profit_factor": 1.8,
+    "net_r": 2.54,
+    "expectancy_r": 0.254,
+    "avg_win_r": 0.819,
+    "avg_loss_r": 1.063,
+    "max_dd_r": 2.43,
+    "payoff": 0.77,
+    "break_even_wr_pct": 56.5,
+    "flags": []
+   },
+   "asset_class": "FOREX",
+   "sec": 1.5,
+   "core_books": {
+    "1": [
+     "WAVE_PULLBACK",
+     "HZ2_SESSION_DISPLACEMENT_COIL",
+     "ORDERFLOW_DIVERGENCE_REV",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "CHOCH_FVG_MITIGATION",
+     "MACRO_RSI_PULLBACK"
+    ],
+    "-1": [
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "VWAP_BAND_REVERSION",
+     "ORDERFLOW_DIVERGENCE_REV",
+     "SR_SWING_BOUNCE",
+     "MICRO_VWAP_PULLBACK",
+     "SMC_LIQ_SWEEP"
+    ]
+   }
+  },
+  {
+   "key": "EURUSD|15m",
+   "bars": 2087,
+   "cut_ts": 1797903900,
+   "first_ts": 1795570200,
+   "last_ts": 1798162200,
+   "oos_baseline": {
+    "count": 20,
+    "win_rate_pct": 45.0,
+    "profit_factor": 0.64,
+    "net_r": -3.94,
+    "expectancy_r": -0.197,
+    "avg_win_r": 0.791,
+    "avg_loss_r": 1.005,
+    "max_dd_r": 9.41,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 97,
+    "win_rate_pct": 56.7,
+    "profit_factor": 1.2,
+    "net_r": 8.15,
+    "expectancy_r": 0.084,
+    "avg_win_r": 0.873,
+    "avg_loss_r": 0.95,
+    "max_dd_r": 16.76,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "EURUSD|10m",
+   "bars": 3125,
+   "cut_ts": 1797895200,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 57.9,
+    "profit_factor": 0.94,
+    "net_r": -0.44,
+    "expectancy_r": -0.023,
+    "avg_win_r": 0.586,
+    "avg_loss_r": 0.86,
+    "max_dd_r": 4.58,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 119,
+    "win_rate_pct": 59.7,
+    "profit_factor": 1.44,
+    "net_r": 17.92,
+    "expectancy_r": 0.151,
+    "avg_win_r": 0.821,
+    "avg_loss_r": 0.841,
+    "max_dd_r": 14.34,
+    "payoff": 0.98,
+    "break_even_wr_pct": 50.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.4
+  },
+  {
+   "key": "EURUSD|1m",
+   "bars": 5665,
+   "cut_ts": 1798108380,
+   "first_ts": 1797817380,
+   "last_ts": 1798162860,
+   "oos_baseline": {
+    "count": 14,
+    "win_rate_pct": 57.1,
+    "profit_factor": 0.47,
+    "net_r": -3.89,
+    "expectancy_r": -0.278,
+    "avg_win_r": 0.439,
+    "avg_loss_r": 1.234,
+    "max_dd_r": 7.41,
+    "payoff": 0.36,
+    "break_even_wr_pct": 73.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 144,
+    "win_rate_pct": 56.2,
+    "profit_factor": 0.72,
+    "net_r": -16.92,
+    "expectancy_r": -0.118,
+    "avg_win_r": 0.537,
+    "avg_loss_r": 0.959,
+    "max_dd_r": 20.74,
+    "payoff": 0.56,
+    "break_even_wr_pct": 64.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.6
+  },
+  {
+   "key": "EURUSD|5m",
+   "bars": 4000,
+   "cut_ts": 1797987000,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 0.95,
+    "net_r": -0.2,
+    "expectancy_r": -0.019,
+    "avg_win_r": 0.604,
+    "avg_loss_r": 1.108,
+    "max_dd_r": 1.8,
+    "payoff": 0.55,
+    "break_even_wr_pct": 64.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 76,
+    "win_rate_pct": 43.4,
+    "profit_factor": 0.65,
+    "net_r": -14.76,
+    "expectancy_r": -0.194,
+    "avg_win_r": 0.821,
+    "avg_loss_r": 0.973,
+    "max_dd_r": 14.79,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.3
+  },
+  {
+   "key": "EURUSD|4h",
+   "bars": 838,
+   "cut_ts": 1796270400,
+   "first_ts": 1781683200,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 9,
+    "win_rate_pct": 55.6,
+    "profit_factor": 1.0,
+    "net_r": 0.0,
+    "expectancy_r": 0.0,
+    "avg_win_r": 0.825,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 3.1,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 86,
+    "win_rate_pct": 65.1,
+    "profit_factor": 1.87,
+    "net_r": 24.25,
+    "expectancy_r": 0.282,
+    "avg_win_r": 0.932,
+    "avg_loss_r": 0.931,
+    "max_dd_r": 8.42,
+    "payoff": 1.0,
+    "break_even_wr_pct": 50.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (2 < 8)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 24,
+    "win_rate_pct": 79.2,
+    "profit_factor": 2.99,
+    "net_r": 10.35,
+    "expectancy_r": 0.431,
+    "avg_win_r": 0.819,
+    "avg_loss_r": 1.041,
+    "max_dd_r": 1.06,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": []
+   },
+   "oos_candidate": {
+    "count": 2,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.94,
+    "net_r": -0.06,
+    "expectancy_r": -0.031,
+    "avg_win_r": 0.968,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 1.03,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 0.4,
+   "core_books": {
+    "1": [
+     "SR_SWING_BOUNCE"
+    ],
+    "-1": [
+     "HEIKIN",
+     "VOLBREAK",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "WAVE_PULLBACK",
+     "SR_SWING_BOUNCE",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ]
+   }
+  },
+  {
+   "key": "EURUSD|1h",
+   "bars": 3071,
+   "cut_ts": 1796094000,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 27,
+    "win_rate_pct": 48.1,
+    "profit_factor": 0.91,
+    "net_r": -1.37,
+    "expectancy_r": -0.051,
+    "avg_win_r": 1.013,
+    "avg_loss_r": 1.038,
+    "max_dd_r": 6.85,
+    "payoff": 0.98,
+    "break_even_wr_pct": 50.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 123,
+    "win_rate_pct": 64.2,
+    "profit_factor": 1.58,
+    "net_r": 26.58,
+    "expectancy_r": 0.216,
+    "avg_win_r": 0.918,
+    "avg_loss_r": 1.045,
+    "max_dd_r": 3.53,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-2.72)",
+   "setting": {
+    "k": 6,
+    "min_agree": 2,
+    "agree_window": 2,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.6,
+   "dev_validation": {
+    "count": 35,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.1,
+    "net_r": 1.49,
+    "expectancy_r": 0.043,
+    "avg_win_r": 0.754,
+    "avg_loss_r": 1.025,
+    "max_dd_r": 3.39,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 12,
+    "win_rate_pct": 41.7,
+    "profit_factor": 0.63,
+    "net_r": -2.72,
+    "expectancy_r": -0.226,
+    "avg_win_r": 0.932,
+    "avg_loss_r": 1.054,
+    "max_dd_r": 3.84,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 1.1,
+   "core_books": {
+    "1": [
+     "CHANDELIER",
+     "RANGEF",
+     "HZ3_STRUCTURAL_BOS_SWING",
+     "VWAP_BAND_REVERSION",
+     "MICRO_VWAP_PULLBACK"
+    ],
+    "-1": [
+     "RANGEF",
+     "HZ3_STRUCTURAL_BOS_SWING",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "SMC_LIQ_SWEEP",
+     "CHANDELIER",
+     "VWAP_BAND_REVERSION"
+    ]
+   }
+  },
+  {
+   "key": "GBPJPY|10m",
+   "bars": 3130,
+   "cut_ts": 1797898800,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 8,
+    "win_rate_pct": 75.0,
+    "profit_factor": 1.8,
+    "net_r": 1.58,
+    "expectancy_r": 0.198,
+    "avg_win_r": 0.595,
+    "avg_loss_r": 0.992,
+    "max_dd_r": 1.06,
+    "payoff": 0.6,
+    "break_even_wr_pct": 62.5,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 63,
+    "win_rate_pct": 47.6,
+    "profit_factor": 0.93,
+    "net_r": -1.74,
+    "expectancy_r": -0.028,
+    "avg_win_r": 0.772,
+    "avg_loss_r": 0.754,
+    "max_dd_r": 13.46,
+    "payoff": 1.02,
+    "break_even_wr_pct": 49.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.2
+  },
+  {
+   "key": "EURUSD|30m",
+   "bars": 3034,
+   "cut_ts": 1797215400,
+   "first_ts": 1790550000,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 23,
+    "win_rate_pct": 47.8,
+    "profit_factor": 0.78,
+    "net_r": -2.8,
+    "expectancy_r": -0.122,
+    "avg_win_r": 0.912,
+    "avg_loss_r": 1.07,
+    "max_dd_r": 8.33,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 137,
+    "win_rate_pct": 56.2,
+    "profit_factor": 1.09,
+    "net_r": 5.59,
+    "expectancy_r": 0.041,
+    "avg_win_r": 0.899,
+    "avg_loss_r": 1.06,
+    "max_dd_r": 10.25,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-0.59)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 45,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.19,
+    "net_r": 3.82,
+    "expectancy_r": 0.085,
+    "avg_win_r": 0.867,
+    "avg_loss_r": 1.088,
+    "max_dd_r": 4.73,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 12,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.91,
+    "net_r": -0.59,
+    "expectancy_r": -0.049,
+    "avg_win_r": 0.981,
+    "avg_loss_r": 1.08,
+    "max_dd_r": 3.42,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 1.8,
+   "core_books": {
+    "1": [
+     "LONDON_07UTC_ORB_BREAKOUT",
+     "SR_SWING_BOUNCE",
+     "NY_13UTC_ORB_BREAKOUT",
+     "MICRO_VWAP_PULLBACK",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "RANGEF"
+    ],
+    "-1": [
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "SMC_LIQ_SWEEP",
+     "HZ2_SESSION_DISPLACEMENT_COIL",
+     "VWAP_BAND_REVERSION",
+     "CHOCH_FVG_MITIGATION",
+     "RANGEF"
+    ]
+   }
+  },
+  {
+   "key": "GBPJPY|5m",
+   "bars": 4011,
+   "cut_ts": 1797990000,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 18,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.75,
+    "net_r": -1.69,
+    "expectancy_r": -0.094,
+    "avg_win_r": 0.555,
+    "avg_loss_r": 0.742,
+    "max_dd_r": 6.37,
+    "payoff": 0.75,
+    "break_even_wr_pct": 57.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 128,
+    "win_rate_pct": 53.1,
+    "profit_factor": 1.24,
+    "net_r": 9.17,
+    "expectancy_r": 0.072,
+    "avg_win_r": 0.689,
+    "avg_loss_r": 0.628,
+    "max_dd_r": 16.36,
+    "payoff": 1.1,
+    "break_even_wr_pct": 47.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 25,
+    "win_rate_pct": 52.0,
+    "profit_factor": 0.8,
+    "net_r": -1.69,
+    "expectancy_r": -0.067,
+    "avg_win_r": 0.528,
+    "avg_loss_r": 0.712,
+    "max_dd_r": 3.77,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 1.4
+  },
+  {
+   "key": "GBPJPY|15m",
+   "bars": 2086,
+   "cut_ts": 1797906600,
+   "first_ts": 1795570200,
+   "last_ts": 1798161300,
+   "oos_baseline": {
+    "count": 14,
+    "win_rate_pct": 71.4,
+    "profit_factor": 1.49,
+    "net_r": 2.06,
+    "expectancy_r": 0.147,
+    "avg_win_r": 0.632,
+    "avg_loss_r": 1.063,
+    "max_dd_r": 2.61,
+    "payoff": 0.59,
+    "break_even_wr_pct": 62.7,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 94,
+    "win_rate_pct": 53.2,
+    "profit_factor": 1.15,
+    "net_r": 4.38,
+    "expectancy_r": 0.047,
+    "avg_win_r": 0.686,
+    "avg_loss_r": 0.68,
+    "max_dd_r": 13.79,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.0
+  },
+  {
+   "key": "GBPJPY|4h",
+   "bars": 803,
+   "cut_ts": 1796356800,
+   "first_ts": 1782345600,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 41.7,
+    "profit_factor": 0.51,
+    "net_r": -3.49,
+    "expectancy_r": -0.29,
+    "avg_win_r": 0.738,
+    "avg_loss_r": 1.025,
+    "max_dd_r": 6.15,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 80,
+    "win_rate_pct": 52.5,
+    "profit_factor": 0.94,
+    "net_r": -2.0,
+    "expectancy_r": -0.025,
+    "avg_win_r": 0.812,
+    "avg_loss_r": 0.95,
+    "max_dd_r": 15.27,
+    "payoff": 0.85,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 15,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.03,
+    "net_r": 0.21,
+    "expectancy_r": 0.014,
+    "avg_win_r": 0.709,
+    "avg_loss_r": 1.029,
+    "max_dd_r": 3.9,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 0.2
+  },
+  {
+   "key": "GBPJPY|30m",
+   "bars": 2799,
+   "cut_ts": 1797282000,
+   "first_ts": 1791154800,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 17,
+    "win_rate_pct": 58.8,
+    "profit_factor": 1.13,
+    "net_r": 0.96,
+    "expectancy_r": 0.057,
+    "avg_win_r": 0.829,
+    "avg_loss_r": 1.046,
+    "max_dd_r": 2.16,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 94,
+    "win_rate_pct": 52.1,
+    "profit_factor": 0.8,
+    "net_r": -9.01,
+    "expectancy_r": -0.096,
+    "avg_win_r": 0.744,
+    "avg_loss_r": 1.011,
+    "max_dd_r": 9.48,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-6.13)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 52,
+    "win_rate_pct": 61.5,
+    "profit_factor": 1.41,
+    "net_r": 7.67,
+    "expectancy_r": 0.148,
+    "avg_win_r": 0.827,
+    "avg_loss_r": 0.939,
+    "max_dd_r": 2.6,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 15,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.3,
+    "net_r": -6.13,
+    "expectancy_r": -0.409,
+    "avg_win_r": 0.431,
+    "avg_loss_r": 0.969,
+    "max_dd_r": 7.14,
+    "payoff": 0.44,
+    "break_even_wr_pct": 69.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 0.9,
+   "core_books": {
+    "1": [
+     "MICRO_VWAP_PULLBACK",
+     "HZ3_STRUCTURAL_BOS_SWING",
+     "CHANDELIER",
+     "CHOCH_FVG_MITIGATION",
+     "BOS_RETEST",
+     "NY_13UTC_ORB_BREAKOUT"
+    ],
+    "-1": [
+     "NY_13UTC_ORB_BREAKOUT",
+     "CHANDELIER",
+     "HZ2_SESSION_DISPLACEMENT_COIL",
+     "CHOCH_FVG_MITIGATION",
+     "VWAP_BAND_REVERSION",
+     "SR_SWING_BOUNCE"
+    ]
+   }
+  },
+  {
+   "key": "GBPJPY|1h",
+   "bars": 3066,
+   "cut_ts": 1796072400,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 18,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.78,
+    "net_r": -2.09,
+    "expectancy_r": -0.116,
+    "avg_win_r": 0.812,
+    "avg_loss_r": 1.044,
+    "max_dd_r": 3.18,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 140,
+    "win_rate_pct": 59.3,
+    "profit_factor": 1.2,
+    "net_r": 10.95,
+    "expectancy_r": 0.078,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 0.947,
+    "max_dd_r": 9.85,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "PF 1.20 altında (1.01)",
+   "setting": {
+    "k": 3,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.6,
+   "dev_validation": {
+    "count": 62,
+    "win_rate_pct": 58.1,
+    "profit_factor": 1.24,
+    "net_r": 6.2,
+    "expectancy_r": 0.1,
+    "avg_win_r": 0.883,
+    "avg_loss_r": 0.985,
+    "max_dd_r": 4.83,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 9,
+    "win_rate_pct": 55.6,
+    "profit_factor": 1.01,
+    "net_r": 0.06,
+    "expectancy_r": 0.006,
+    "avg_win_r": 0.856,
+    "avg_loss_r": 1.056,
+    "max_dd_r": 2.12,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 1.0,
+   "core_books": {
+    "1": [
+     "BOS_RETEST",
+     "SR_SWING_BOUNCE",
+     "MICRO_VWAP_PULLBACK"
+    ],
+    "-1": [
+     "CHOCH_FVG_MITIGATION",
+     "SMC_LIQ_SWEEP",
+     "ORDERFLOW_DIVERGENCE_REV"
+    ]
+   }
+  },
+  {
+   "key": "GBPUSD|5m",
+   "bars": 4002,
+   "cut_ts": 1797987300,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 15,
+    "win_rate_pct": 86.7,
+    "profit_factor": 4.6,
+    "net_r": 4.96,
+    "expectancy_r": 0.331,
+    "avg_win_r": 0.488,
+    "avg_loss_r": 0.69,
+    "max_dd_r": 1.38,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.6,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 98,
+    "win_rate_pct": 55.1,
+    "profit_factor": 1.19,
+    "net_r": 6.68,
+    "expectancy_r": 0.068,
+    "avg_win_r": 0.783,
+    "avg_loss_r": 0.809,
+    "max_dd_r": 15.12,
+    "payoff": 0.97,
+    "break_even_wr_pct": 50.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.3
+  },
+  {
+   "key": "GBPUSD|1m",
+   "bars": 5665,
+   "cut_ts": 1798108560,
+   "first_ts": 1797817380,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 20,
+    "win_rate_pct": 45.0,
+    "profit_factor": 0.34,
+    "net_r": -8.67,
+    "expectancy_r": -0.434,
+    "avg_win_r": 0.505,
+    "avg_loss_r": 1.201,
+    "max_dd_r": 13.21,
+    "payoff": 0.42,
+    "break_even_wr_pct": 70.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 198,
+    "win_rate_pct": 49.5,
+    "profit_factor": 0.61,
+    "net_r": -38.69,
+    "expectancy_r": -0.195,
+    "avg_win_r": 0.621,
+    "avg_loss_r": 0.996,
+    "max_dd_r": 44.99,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.6
+  },
+  {
+   "key": "GBPJPY|1m",
+   "bars": 5712,
+   "cut_ts": 1798110900,
+   "first_ts": 1797817440,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 63.2,
+    "profit_factor": 1.18,
+    "net_r": 1.16,
+    "expectancy_r": 0.061,
+    "avg_win_r": 0.619,
+    "avg_loss_r": 0.896,
+    "max_dd_r": 4.56,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 217,
+    "win_rate_pct": 43.3,
+    "profit_factor": 0.46,
+    "net_r": -57.07,
+    "expectancy_r": -0.263,
+    "avg_win_r": 0.525,
+    "avg_loss_r": 0.865,
+    "max_dd_r": 61.79,
+    "payoff": 0.61,
+    "break_even_wr_pct": 62.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 14,
+    "win_rate_pct": 35.7,
+    "profit_factor": 0.55,
+    "net_r": -2.69,
+    "expectancy_r": -0.192,
+    "avg_win_r": 0.67,
+    "avg_loss_r": 0.671,
+    "max_dd_r": 2.95,
+    "payoff": 1.0,
+    "break_even_wr_pct": 50.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 2.9
+  },
+  {
+   "key": "GBPUSD|10m",
+   "bars": 3128,
+   "cut_ts": 1797895800,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 52.6,
+    "profit_factor": 0.65,
+    "net_r": -3.08,
+    "expectancy_r": -0.162,
+    "avg_win_r": 0.564,
+    "avg_loss_r": 0.968,
+    "max_dd_r": 6.88,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 85,
+    "win_rate_pct": 48.2,
+    "profit_factor": 0.88,
+    "net_r": -4.48,
+    "expectancy_r": -0.053,
+    "avg_win_r": 0.77,
+    "avg_loss_r": 0.819,
+    "max_dd_r": 9.77,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.4
+  },
+  {
+   "key": "GBPUSD|1h",
+   "bars": 3074,
+   "cut_ts": 1796101200,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 68.2,
+    "profit_factor": 2.01,
+    "net_r": 7.49,
+    "expectancy_r": 0.34,
+    "avg_win_r": 0.995,
+    "avg_loss_r": 1.063,
+    "max_dd_r": 3.22,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 111,
+    "win_rate_pct": 64.0,
+    "profit_factor": 1.42,
+    "net_r": 17.23,
+    "expectancy_r": 0.155,
+    "avg_win_r": 0.814,
+    "avg_loss_r": 1.015,
+    "max_dd_r": 7.54,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.3
+  },
+  {
+   "key": "GBPUSD|15m",
+   "bars": 2090,
+   "cut_ts": 1797904800,
+   "first_ts": 1795570200,
+   "last_ts": 1798162200,
+   "oos_baseline": {
+    "count": 9,
+    "win_rate_pct": 77.8,
+    "profit_factor": 4.04,
+    "net_r": 4.44,
+    "expectancy_r": 0.493,
+    "avg_win_r": 0.843,
+    "avg_loss_r": 0.73,
+    "max_dd_r": 1.46,
+    "payoff": 1.15,
+    "break_even_wr_pct": 46.4,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 91,
+    "win_rate_pct": 67.0,
+    "profit_factor": 1.92,
+    "net_r": 24.86,
+    "expectancy_r": 0.273,
+    "avg_win_r": 0.849,
+    "avg_loss_r": 0.897,
+    "max_dd_r": 7.92,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.1
+  },
+  {
+   "key": "GBPUSD|30m",
+   "bars": 3036,
+   "cut_ts": 1797217200,
+   "first_ts": 1790550000,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 35,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.01,
+    "net_r": 0.12,
+    "expectancy_r": 0.003,
+    "avg_win_r": 0.716,
+    "avg_loss_r": 1.065,
+    "max_dd_r": 7.77,
+    "payoff": 0.67,
+    "break_even_wr_pct": 59.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 239,
+    "win_rate_pct": 52.7,
+    "profit_factor": 1.06,
+    "net_r": 6.69,
+    "expectancy_r": 0.028,
+    "avg_win_r": 0.966,
+    "avg_loss_r": 1.018,
+    "max_dd_r": 18.24,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (7 < 10)",
+   "setting": {
+    "k": 4,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.52,
+   "dev_validation": {
+    "count": 60,
+    "win_rate_pct": 63.3,
+    "profit_factor": 1.22,
+    "net_r": 4.76,
+    "expectancy_r": 0.079,
+    "avg_win_r": 0.685,
+    "avg_loss_r": 0.966,
+    "max_dd_r": 7.5,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 7,
+    "win_rate_pct": 57.1,
+    "profit_factor": 1.15,
+    "net_r": 0.49,
+    "expectancy_r": 0.07,
+    "avg_win_r": 0.927,
+    "avg_loss_r": 1.073,
+    "max_dd_r": 2.12,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 1.1,
+   "core_books": {
+    "1": [
+     "MICRO_VWAP_PULLBACK",
+     "HEIKIN",
+     "WAVE_PULLBACK",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ],
+    "-1": [
+     "VOLBREAK",
+     "NY_13UTC_ORB_BREAKOUT",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "HZ2_SESSION_DISPLACEMENT_COIL"
+    ]
+   }
+  },
+  {
+   "key": "GBPUSD|4h",
+   "bars": 838,
+   "cut_ts": 1796270400,
+   "first_ts": 1781683200,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 41.7,
+    "profit_factor": 0.57,
+    "net_r": -2.76,
+    "expectancy_r": -0.23,
+    "avg_win_r": 0.74,
+    "avg_loss_r": 0.923,
+    "max_dd_r": 4.81,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 93,
+    "win_rate_pct": 60.2,
+    "profit_factor": 1.38,
+    "net_r": 14.65,
+    "expectancy_r": 0.158,
+    "avg_win_r": 0.942,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 16.02,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 30,
+    "win_rate_pct": 43.3,
+    "profit_factor": 0.55,
+    "net_r": -7.98,
+    "expectancy_r": -0.266,
+    "avg_win_r": 0.745,
+    "avg_loss_r": 1.039,
+    "max_dd_r": 10.53,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 1.5
+  },
+  {
+   "key": "LINK/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797533400,
+   "first_ts": 1793842800,
+   "last_ts": 1798162200,
+   "oos_baseline": {
+    "count": 61,
+    "win_rate_pct": 54.1,
+    "profit_factor": 1.43,
+    "net_r": 7.04,
+    "expectancy_r": 0.115,
+    "avg_win_r": 0.704,
+    "avg_loss_r": 0.579,
+    "max_dd_r": 7.5,
+    "payoff": 1.22,
+    "break_even_wr_pct": 45.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 293,
+    "win_rate_pct": 53.2,
+    "profit_factor": 1.24,
+    "net_r": 26.6,
+    "expectancy_r": 0.091,
+    "avg_win_r": 0.896,
+    "avg_loss_r": 0.826,
+    "max_dd_r": 23.26,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 73,
+    "win_rate_pct": 53.4,
+    "profit_factor": 0.71,
+    "net_r": -8.05,
+    "expectancy_r": -0.11,
+    "avg_win_r": 0.504,
+    "avg_loss_r": 0.814,
+    "max_dd_r": 8.11,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 6.3
+  },
+  {
+   "key": "LINK/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796895000,
+   "first_ts": 1789523100,
+   "last_ts": 1798162200,
+   "oos_baseline": {
+    "count": 97,
+    "win_rate_pct": 51.5,
+    "profit_factor": 1.05,
+    "net_r": 1.84,
+    "expectancy_r": 0.019,
+    "avg_win_r": 0.85,
+    "avg_loss_r": 0.865,
+    "max_dd_r": 18.99,
+    "payoff": 0.98,
+    "break_even_wr_pct": 50.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 623,
+    "win_rate_pct": 50.1,
+    "profit_factor": 1.2,
+    "net_r": 44.73,
+    "expectancy_r": 0.072,
+    "avg_win_r": 0.878,
+    "avg_loss_r": 0.737,
+    "max_dd_r": 31.96,
+    "payoff": 1.19,
+    "break_even_wr_pct": 45.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 152,
+    "win_rate_pct": 56.6,
+    "profit_factor": 1.05,
+    "net_r": 2.79,
+    "expectancy_r": 0.018,
+    "avg_win_r": 0.742,
+    "avg_loss_r": 0.924,
+    "max_dd_r": 8.02,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 7.9
+  },
+  {
+   "key": "LINK/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797524100,
+   "first_ts": 1793842800,
+   "last_ts": 1798162500,
+   "oos_baseline": {
+    "count": 52,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.27,
+    "net_r": 4.29,
+    "expectancy_r": 0.082,
+    "avg_win_r": 0.65,
+    "avg_loss_r": 0.755,
+    "max_dd_r": 8.4,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 311,
+    "win_rate_pct": 46.3,
+    "profit_factor": 0.88,
+    "net_r": -14.6,
+    "expectancy_r": -0.047,
+    "avg_win_r": 0.726,
+    "avg_loss_r": 0.713,
+    "max_dd_r": 40.52,
+    "payoff": 1.02,
+    "break_even_wr_pct": 49.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "PF 1.20 altında (1.17)",
+   "setting": {
+    "k": 3,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 76,
+    "win_rate_pct": 60.5,
+    "profit_factor": 1.22,
+    "net_r": 5.11,
+    "expectancy_r": 0.067,
+    "avg_win_r": 0.616,
+    "avg_loss_r": 0.775,
+    "max_dd_r": 4.2,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 15,
+    "win_rate_pct": 73.3,
+    "profit_factor": 1.17,
+    "net_r": 0.56,
+    "expectancy_r": 0.037,
+    "avg_win_r": 0.355,
+    "avg_loss_r": 0.835,
+    "max_dd_r": 2.11,
+    "payoff": 0.43,
+    "break_even_wr_pct": 70.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 10.5,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "BOS_RETEST",
+     "MICRO_VWAP_PULLBACK",
+     "GOLD_STOP_HUNT_WICK"
+    ]
+   }
+  },
+  {
+   "key": "LINK/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789142400,
+   "first_ts": 1735084800,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 85,
+    "win_rate_pct": 71.8,
+    "profit_factor": 2.13,
+    "net_r": 26.95,
+    "expectancy_r": 0.317,
+    "avg_win_r": 0.832,
+    "avg_loss_r": 0.992,
+    "max_dd_r": 4.54,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.4,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 293,
+    "win_rate_pct": 51.2,
+    "profit_factor": 1.04,
+    "net_r": 5.29,
+    "expectancy_r": 0.018,
+    "avg_win_r": 0.924,
+    "avg_loss_r": 0.932,
+    "max_dd_r": 18.59,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.0
+  },
+  {
+   "key": "NAS100|1m",
+   "bars": 1382,
+   "cut_ts": 1798124700,
+   "first_ts": 1797863400,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 4,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": -4.28,
+    "expectancy_r": -1.071,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 1.071,
+    "max_dd_r": 4.28,
+    "payoff": 0.0,
+    "break_even_wr_pct": 100.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 47,
+    "win_rate_pct": 46.8,
+    "profit_factor": 0.82,
+    "net_r": -4.67,
+    "expectancy_r": -0.099,
+    "avg_win_r": 0.946,
+    "avg_loss_r": 1.02,
+    "max_dd_r": 12.2,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "LINK/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795626000,
+   "first_ts": 1780882200,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 51,
+    "win_rate_pct": 60.8,
+    "profit_factor": 1.34,
+    "net_r": 6.91,
+    "expectancy_r": 0.135,
+    "avg_win_r": 0.88,
+    "avg_loss_r": 1.019,
+    "max_dd_r": 8.08,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 336,
+    "win_rate_pct": 56.8,
+    "profit_factor": 1.08,
+    "net_r": 11.76,
+    "expectancy_r": 0.035,
+    "avg_win_r": 0.816,
+    "avg_loss_r": 0.994,
+    "max_dd_r": 16.81,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-7.36)",
+   "setting": {
+    "k": 6,
+    "min_agree": 2,
+    "agree_window": 2,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 106,
+    "win_rate_pct": 62.3,
+    "profit_factor": 1.35,
+    "net_r": 14.22,
+    "expectancy_r": 0.134,
+    "avg_win_r": 0.823,
+    "avg_loss_r": 1.002,
+    "max_dd_r": 5.29,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 21,
+    "win_rate_pct": 33.3,
+    "profit_factor": 0.48,
+    "net_r": -7.36,
+    "expectancy_r": -0.351,
+    "avg_win_r": 0.965,
+    "avg_loss_r": 1.008,
+    "max_dd_r": 7.36,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 5.9,
+   "core_books": {
+    "1": [
+     "VWAP_BAND_REVERSION",
+     "GOLD_STOP_HUNT_WICK",
+     "SFP_LIQUIDITY_RAID",
+     "WAVE_PULLBACK",
+     "ROUTER",
+     "LIQUIDITY_SWEEP_RECLAIM"
+    ],
+    "-1": [
+     "SQUEEZE_RVOL_IMPULSE",
+     "MEGALODON",
+     "WAVE_PULLBACK",
+     "COMPRESSION_RVOL_IMPULSE",
+     "ROUTER",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ]
+   }
+  },
+  {
+   "key": "NAS100|10m",
+   "bars": 806,
+   "cut_ts": 1797958800,
+   "first_ts": 1795617000,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 2,
+    "win_rate_pct": 100.0,
+    "profit_factor": 99.0,
+    "net_r": 1.92,
+    "expectancy_r": 0.959,
+    "avg_win_r": 0.959,
+    "avg_loss_r": 0.0,
+    "max_dd_r": 0.0,
+    "payoff": 0.0,
+    "break_even_wr_pct": 0.0,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 34,
+    "win_rate_pct": 41.2,
+    "profit_factor": 0.34,
+    "net_r": -14.09,
+    "expectancy_r": -0.414,
+    "avg_win_r": 0.516,
+    "avg_loss_r": 1.065,
+    "max_dd_r": 16.72,
+    "payoff": 0.48,
+    "break_even_wr_pct": 67.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.1
+  },
+  {
+   "key": "NAS100|15m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 542,
+   "reason_tr": "walk-forward için yetersiz mum (542)"
+  },
+  {
+   "key": "NAS100|5m",
+   "bars": 1070,
+   "cut_ts": 1797971400,
+   "first_ts": 1796653800,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 3,
+    "win_rate_pct": 66.7,
+    "profit_factor": 1.4,
+    "net_r": 0.41,
+    "expectancy_r": 0.136,
+    "avg_win_r": 0.711,
+    "avg_loss_r": 1.014,
+    "max_dd_r": 1.01,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 30,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.39,
+    "net_r": -12.94,
+    "expectancy_r": -0.431,
+    "avg_win_r": 0.689,
+    "avg_loss_r": 1.178,
+    "max_dd_r": 13.65,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.0
+  },
+  {
+   "key": "NAS100|1h",
+   "bars": 895,
+   "cut_ts": 1796673600,
+   "first_ts": 1782738000,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 5,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.63,
+    "net_r": -1.13,
+    "expectancy_r": -0.226,
+    "avg_win_r": 0.961,
+    "avg_loss_r": 1.017,
+    "max_dd_r": 2.04,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 42,
+    "win_rate_pct": 59.5,
+    "profit_factor": 1.17,
+    "net_r": 3.29,
+    "expectancy_r": 0.078,
+    "avg_win_r": 0.896,
+    "avg_loss_r": 1.124,
+    "max_dd_r": 9.23,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "NAS100|4h",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 302,
+   "reason_tr": "walk-forward için yetersiz mum (302)"
+  },
+  {
+   "key": "NAS100|30m",
+   "bars": 812,
+   "cut_ts": 1797364800,
+   "first_ts": 1790602200,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 5,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.62,
+    "net_r": -1.16,
+    "expectancy_r": -0.231,
+    "avg_win_r": 0.96,
+    "avg_loss_r": 1.025,
+    "max_dd_r": 1.36,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 42,
+    "win_rate_pct": 50.0,
+    "profit_factor": 1.08,
+    "net_r": 1.95,
+    "expectancy_r": 0.047,
+    "avg_win_r": 1.21,
+    "avg_loss_r": 1.117,
+    "max_dd_r": 11.26,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 10,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.86,
+    "net_r": -0.72,
+    "expectancy_r": -0.072,
+    "avg_win_r": 0.877,
+    "avg_loss_r": 1.02,
+    "max_dd_r": 2.23,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.9
+  },
+  {
+   "key": "LINK/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793541600,
+   "first_ts": 1766624400,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 62,
+    "win_rate_pct": 59.7,
+    "profit_factor": 1.53,
+    "net_r": 12.39,
+    "expectancy_r": 0.2,
+    "avg_win_r": 0.971,
+    "avg_loss_r": 0.942,
+    "max_dd_r": 5.63,
+    "payoff": 1.03,
+    "break_even_wr_pct": 49.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 382,
+    "win_rate_pct": 53.1,
+    "profit_factor": 1.01,
+    "net_r": 2.07,
+    "expectancy_r": 0.005,
+    "avg_win_r": 0.808,
+    "avg_loss_r": 0.904,
+    "max_dd_r": 25.3,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "%55+ temel için %60 hedefi veya net R koruması sağlanamadı (%62.2)",
+   "setting": {
+    "k": 4,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 264,
+    "win_rate_pct": 59.5,
+    "profit_factor": 1.06,
+    "net_r": 6.29,
+    "expectancy_r": 0.024,
+    "avg_win_r": 0.739,
+    "avg_loss_r": 1.026,
+    "max_dd_r": 10.06,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 45,
+    "win_rate_pct": 62.2,
+    "profit_factor": 1.39,
+    "net_r": 6.16,
+    "expectancy_r": 0.137,
+    "avg_win_r": 0.783,
+    "avg_loss_r": 0.927,
+    "max_dd_r": 4.54,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 5.4,
+   "core_books": {
+    "1": [
+     "RANGEF",
+     "SFP_LIQUIDITY_RAID",
+     "SQUEEZE_RVOL_IMPULSE",
+     "NFI_DIP_ABSORPTION"
+    ],
+    "-1": [
+     "SQUEEZE_RVOL_IMPULSE",
+     "SFP_LIQUIDITY_RAID",
+     "COMPRESSION_RVOL_IMPULSE",
+     "RANGEF"
+    ]
+   }
+  },
+  {
+   "key": "LINK/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1798009380,
+   "first_ts": 1797126240,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 39,
+    "win_rate_pct": 48.7,
+    "profit_factor": 0.66,
+    "net_r": -6.69,
+    "expectancy_r": -0.172,
+    "avg_win_r": 0.686,
+    "avg_loss_r": 0.986,
+    "max_dd_r": 7.91,
+    "payoff": 0.7,
+    "break_even_wr_pct": 59.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 222,
+    "win_rate_pct": 43.2,
+    "profit_factor": 0.71,
+    "net_r": -31.31,
+    "expectancy_r": -0.141,
+    "avg_win_r": 0.785,
+    "avg_loss_r": 0.847,
+    "max_dd_r": 32.7,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 58,
+    "win_rate_pct": 51.7,
+    "profit_factor": 0.85,
+    "net_r": -3.35,
+    "expectancy_r": -0.058,
+    "avg_win_r": 0.653,
+    "avg_loss_r": 0.82,
+    "max_dd_r": 5.83,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 17.4
+  },
+  {
+   "key": "SOL/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468000,
+   "first_ts": 1793777400,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.32,
+    "net_r": 1.58,
+    "expectancy_r": 0.083,
+    "avg_win_r": 0.597,
+    "avg_loss_r": 0.623,
+    "max_dd_r": 2.08,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 155,
+    "win_rate_pct": 56.1,
+    "profit_factor": 1.67,
+    "net_r": 31.63,
+    "expectancy_r": 0.204,
+    "avg_win_r": 0.904,
+    "avg_loss_r": 0.691,
+    "max_dd_r": 9.41,
+    "payoff": 1.31,
+    "break_even_wr_pct": 43.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-3.16)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 51,
+    "win_rate_pct": 56.9,
+    "profit_factor": 1.57,
+    "net_r": 8.23,
+    "expectancy_r": 0.161,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 0.656,
+    "max_dd_r": 3.62,
+    "payoff": 1.19,
+    "break_even_wr_pct": 45.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 12,
+    "win_rate_pct": 33.3,
+    "profit_factor": 0.51,
+    "net_r": -3.16,
+    "expectancy_r": -0.264,
+    "avg_win_r": 0.823,
+    "avg_loss_r": 0.807,
+    "max_dd_r": 3.57,
+    "payoff": 1.02,
+    "break_even_wr_pct": 49.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 5.1,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "WAVE_PULLBACK",
+     "BOS_RETEST",
+     "MICRO_VWAP_PULLBACK",
+     "SR_SWING_BOUNCE",
+     "SMC_LIQ_SWEEP",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ]
+   }
+  },
+  {
+   "key": "SOL/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797458700,
+   "first_ts": 1793777400,
+   "last_ts": 1798097100,
+   "oos_baseline": {
+    "count": 55,
+    "win_rate_pct": 61.8,
+    "profit_factor": 1.02,
+    "net_r": 0.21,
+    "expectancy_r": 0.004,
+    "avg_win_r": 0.382,
+    "avg_loss_r": 0.608,
+    "max_dd_r": 9.32,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 315,
+    "win_rate_pct": 59.4,
+    "profit_factor": 1.0,
+    "net_r": 0.02,
+    "expectancy_r": 0.0,
+    "avg_win_r": 0.496,
+    "avg_loss_r": 0.725,
+    "max_dd_r": 17.81,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (11 < 16)",
+   "setting": {
+    "k": 4,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 78,
+    "win_rate_pct": 59.0,
+    "profit_factor": 1.27,
+    "net_r": 6.39,
+    "expectancy_r": 0.082,
+    "avg_win_r": 0.648,
+    "avg_loss_r": 0.732,
+    "max_dd_r": 5.87,
+    "payoff": 0.89,
+    "break_even_wr_pct": 53.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.5,
+    "net_r": 1.36,
+    "expectancy_r": 0.124,
+    "avg_win_r": 0.58,
+    "avg_loss_r": 0.675,
+    "max_dd_r": 1.32,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 9.7,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "BOS_RETEST",
+     "SMC_LIQ_SWEEP",
+     "SESSION_ORB_VWAP_IMPULSE",
+     "SFP_LIQUIDITY_RAID"
+    ]
+   }
+  },
+  {
+   "key": "SOL/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 40,
+    "win_rate_pct": 35.0,
+    "profit_factor": 0.68,
+    "net_r": -6.47,
+    "expectancy_r": -0.162,
+    "avg_win_r": 1.0,
+    "avg_loss_r": 0.787,
+    "max_dd_r": 10.91,
+    "payoff": 1.27,
+    "break_even_wr_pct": 44.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 284,
+    "win_rate_pct": 50.0,
+    "profit_factor": 1.08,
+    "net_r": 9.7,
+    "expectancy_r": 0.034,
+    "avg_win_r": 0.906,
+    "avg_loss_r": 0.837,
+    "max_dd_r": 18.14,
+    "payoff": 1.08,
+    "break_even_wr_pct": 48.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 89,
+    "win_rate_pct": 52.8,
+    "profit_factor": 0.88,
+    "net_r": -4.43,
+    "expectancy_r": -0.05,
+    "avg_win_r": 0.663,
+    "avg_loss_r": 0.848,
+    "max_dd_r": 12.37,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 6.3
+  },
+  {
+   "key": "SOL/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 25,
+    "win_rate_pct": 76.0,
+    "profit_factor": 2.52,
+    "net_r": 7.69,
+    "expectancy_r": 0.308,
+    "avg_win_r": 0.672,
+    "avg_loss_r": 0.845,
+    "max_dd_r": 1.52,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 207,
+    "win_rate_pct": 63.3,
+    "profit_factor": 1.4,
+    "net_r": 27.62,
+    "expectancy_r": 0.133,
+    "avg_win_r": 0.737,
+    "avg_loss_r": 0.907,
+    "max_dd_r": 11.45,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 1.1
+  },
+  {
+   "key": "TON/USDT|1m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 0,
+   "reason_tr": "walk-forward için yetersiz mum (0)"
+  },
+  {
+   "key": "TON/USDT|5m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 0,
+   "reason_tr": "walk-forward için yetersiz mum (0)"
+  },
+  {
+   "key": "TON/USDT|10m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 0,
+   "reason_tr": "walk-forward için yetersiz mum (0)"
+  },
+  {
+   "key": "TON/USDT|15m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 0,
+   "reason_tr": "walk-forward için yetersiz mum (0)"
+  },
+  {
+   "key": "SOL/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 27,
+    "win_rate_pct": 74.1,
+    "profit_factor": 2.17,
+    "net_r": 8.55,
+    "expectancy_r": 0.317,
+    "avg_win_r": 0.793,
+    "avg_loss_r": 1.045,
+    "max_dd_r": 3.13,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.9,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 161,
+    "win_rate_pct": 62.7,
+    "profit_factor": 1.51,
+    "net_r": 29.47,
+    "expectancy_r": 0.183,
+    "avg_win_r": 0.865,
+    "avg_loss_r": 0.965,
+    "max_dd_r": 6.42,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.2
+  },
+  {
+   "key": "TON/USDT|30m",
+   "bars": 1095,
+   "cut_ts": 1782549000,
+   "first_ts": 1780817400,
+   "last_ts": 1782786600,
+   "oos_baseline": {
+    "count": 1,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": -1.05,
+    "expectancy_r": -1.049,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 1.049,
+    "max_dd_r": 1.05,
+    "payoff": 0.0,
+    "break_even_wr_pct": 100.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 23,
+    "win_rate_pct": 47.8,
+    "profit_factor": 0.55,
+    "net_r": -5.52,
+    "expectancy_r": -0.24,
+    "avg_win_r": 0.624,
+    "avg_loss_r": 1.032,
+    "max_dd_r": 6.0,
+    "payoff": 0.6,
+    "break_even_wr_pct": 62.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 10,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.1,
+    "net_r": 0.41,
+    "expectancy_r": 0.041,
+    "avg_win_r": 0.776,
+    "avg_loss_r": 1.061,
+    "max_dd_r": 2.72,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 0.6
+  },
+  {
+   "key": "TON/USDT|1h",
+   "bars": 4508,
+   "cut_ts": 1780466400,
+   "first_ts": 1766559600,
+   "last_ts": 1782784800,
+   "oos_baseline": {
+    "count": 38,
+    "win_rate_pct": 28.9,
+    "profit_factor": 0.33,
+    "net_r": -14.83,
+    "expectancy_r": -0.39,
+    "avg_win_r": 0.668,
+    "avg_loss_r": 0.821,
+    "max_dd_r": 16.29,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 161,
+    "win_rate_pct": 50.3,
+    "profit_factor": 0.82,
+    "net_r": -13.21,
+    "expectancy_r": -0.082,
+    "avg_win_r": 0.735,
+    "avg_loss_r": 0.909,
+    "max_dd_r": 23.99,
+    "payoff": 0.81,
+    "break_even_wr_pct": 55.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (10 < 11)",
+   "setting": {
+    "k": 2,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 55,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.17,
+    "net_r": 3.74,
+    "expectancy_r": 0.068,
+    "avg_win_r": 0.779,
+    "avg_loss_r": 0.999,
+    "max_dd_r": 9.64,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 10,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.18,
+    "net_r": 0.62,
+    "expectancy_r": 0.062,
+    "avg_win_r": 0.672,
+    "avg_loss_r": 0.854,
+    "max_dd_r": 1.39,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 2.5,
+   "core_books": {
+    "1": [
+     "SMC_LIQ_SWEEP",
+     "SR_SWING_BOUNCE"
+    ],
+    "-1": [
+     "SR_SWING_BOUNCE",
+     "SFP_LIQUIDITY_RAID"
+    ]
+   }
+  },
+  {
+   "key": "TON/USDT|4h",
+   "bars": 3318,
+   "cut_ts": 1776067200,
+   "first_ts": 1735012800,
+   "last_ts": 1782777600,
+   "oos_baseline": {
+    "count": 21,
+    "win_rate_pct": 38.1,
+    "profit_factor": 0.86,
+    "net_r": -1.38,
+    "expectancy_r": -0.066,
+    "avg_win_r": 1.052,
+    "avg_loss_r": 0.754,
+    "max_dd_r": 4.53,
+    "payoff": 1.4,
+    "break_even_wr_pct": 41.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 266,
+    "win_rate_pct": 50.8,
+    "profit_factor": 0.88,
+    "net_r": -13.8,
+    "expectancy_r": -0.052,
+    "avg_win_r": 0.781,
+    "avg_loss_r": 0.911,
+    "max_dd_r": 31.34,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-0.24)",
+   "setting": {
+    "k": 3,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 63,
+    "win_rate_pct": 61.9,
+    "profit_factor": 1.2,
+    "net_r": 4.63,
+    "expectancy_r": 0.073,
+    "avg_win_r": 0.715,
+    "avg_loss_r": 0.97,
+    "max_dd_r": 4.27,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 8,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.94,
+    "net_r": -0.24,
+    "expectancy_r": -0.031,
+    "avg_win_r": 0.955,
+    "avg_loss_r": 1.016,
+    "max_dd_r": 3.15,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 2.6,
+   "core_books": {
+    "1": [
+     "SFP_LIQUIDITY_RAID",
+     "MEGALODON",
+     "OB_MITIGATION"
+    ],
+    "-1": [
+     "SR_SWING_BOUNCE",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "MICRO_VWAP_PULLBACK"
+    ]
+   }
+  },
+  {
+   "key": "SOL/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797943980,
+   "first_ts": 1797060840,
+   "last_ts": 1798097580,
+   "oos_baseline": {
+    "count": 56,
+    "win_rate_pct": 44.6,
+    "profit_factor": 0.67,
+    "net_r": -6.72,
+    "expectancy_r": -0.12,
+    "avg_win_r": 0.547,
+    "avg_loss_r": 0.658,
+    "max_dd_r": 14.76,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 328,
+    "win_rate_pct": 55.5,
+    "profit_factor": 1.11,
+    "net_r": 12.91,
+    "expectancy_r": 0.039,
+    "avg_win_r": 0.705,
+    "avg_loss_r": 0.79,
+    "max_dd_r": 30.58,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 50,
+    "win_rate_pct": 52.0,
+    "profit_factor": 1.03,
+    "net_r": 0.62,
+    "expectancy_r": 0.012,
+    "avg_win_r": 0.741,
+    "avg_loss_r": 0.777,
+    "max_dd_r": 8.12,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 16.0
+  },
+  {
+   "key": "SOL/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 64,
+    "win_rate_pct": 62.5,
+    "profit_factor": 1.33,
+    "net_r": 7.98,
+    "expectancy_r": 0.125,
+    "avg_win_r": 0.809,
+    "avg_loss_r": 1.016,
+    "max_dd_r": 6.35,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 345,
+    "win_rate_pct": 59.1,
+    "profit_factor": 1.27,
+    "net_r": 38.88,
+    "expectancy_r": 0.113,
+    "avg_win_r": 0.888,
+    "avg_loss_r": 1.009,
+    "max_dd_r": 21.62,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-11.82)",
+   "setting": {
+    "k": 4,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 220,
+    "win_rate_pct": 59.5,
+    "profit_factor": 1.16,
+    "net_r": 14.24,
+    "expectancy_r": 0.065,
+    "avg_win_r": 0.804,
+    "avg_loss_r": 1.023,
+    "max_dd_r": 11.95,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 61,
+    "win_rate_pct": 42.6,
+    "profit_factor": 0.66,
+    "net_r": -11.82,
+    "expectancy_r": -0.194,
+    "avg_win_r": 0.902,
+    "avg_loss_r": 1.008,
+    "max_dd_r": 14.01,
+    "payoff": 0.89,
+    "break_even_wr_pct": 52.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 9.7,
+   "core_books": {
+    "1": [
+     "ROUTER",
+     "WAVE_PULLBACK",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "MICRO_VWAP_PULLBACK"
+    ],
+    "-1": [
+     "BOS_RETEST",
+     "MICRO_VWAP_PULLBACK",
+     "COMPRESSION_RVOL_IMPULSE",
+     "HZ1_ANCHORED_LIQUIDITY_SCALP"
+    ]
+   }
+  },
+  {
+   "key": "TRX/USDT|10m",
+   "bars": 7200,
+   "cut_ts": 1797468600,
+   "first_ts": 1793778000,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 43,
+    "win_rate_pct": 51.2,
+    "profit_factor": 0.6,
+    "net_r": -5.46,
+    "expectancy_r": -0.127,
+    "avg_win_r": 0.368,
+    "avg_loss_r": 0.646,
+    "max_dd_r": 5.93,
+    "payoff": 0.57,
+    "break_even_wr_pct": 63.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 192,
+    "win_rate_pct": 54.2,
+    "profit_factor": 1.29,
+    "net_r": 18.98,
+    "expectancy_r": 0.099,
+    "avg_win_r": 0.81,
+    "avg_loss_r": 0.741,
+    "max_dd_r": 16.74,
+    "payoff": 1.09,
+    "break_even_wr_pct": 47.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 47,
+    "win_rate_pct": 48.9,
+    "profit_factor": 0.64,
+    "net_r": -7.74,
+    "expectancy_r": -0.165,
+    "avg_win_r": 0.598,
+    "avg_loss_r": 0.895,
+    "max_dd_r": 9.32,
+    "payoff": 0.67,
+    "break_even_wr_pct": 59.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 4.1
+  },
+  {
+   "key": "TRX/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 70,
+    "win_rate_pct": 51.4,
+    "profit_factor": 0.94,
+    "net_r": -1.67,
+    "expectancy_r": -0.024,
+    "avg_win_r": 0.724,
+    "avg_loss_r": 0.816,
+    "max_dd_r": 13.07,
+    "payoff": 0.89,
+    "break_even_wr_pct": 53.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 344,
+    "win_rate_pct": 50.3,
+    "profit_factor": 0.91,
+    "net_r": -12.64,
+    "expectancy_r": -0.037,
+    "avg_win_r": 0.74,
+    "avg_loss_r": 0.823,
+    "max_dd_r": 57.54,
+    "payoff": 0.9,
+    "break_even_wr_pct": 52.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 83,
+    "win_rate_pct": 51.8,
+    "profit_factor": 1.03,
+    "net_r": 1.14,
+    "expectancy_r": 0.014,
+    "avg_win_r": 0.819,
+    "avg_loss_r": 0.852,
+    "max_dd_r": 4.15,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 4.4
+  },
+  {
+   "key": "TRX/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 39,
+    "win_rate_pct": 59.0,
+    "profit_factor": 0.99,
+    "net_r": -0.23,
+    "expectancy_r": -0.006,
+    "avg_win_r": 0.744,
+    "avg_loss_r": 1.084,
+    "max_dd_r": 10.8,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 134,
+    "win_rate_pct": 51.5,
+    "profit_factor": 0.8,
+    "net_r": -12.33,
+    "expectancy_r": -0.092,
+    "avg_win_r": 0.735,
+    "avg_loss_r": 0.97,
+    "max_dd_r": 17.04,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 76,
+    "win_rate_pct": 60.5,
+    "profit_factor": 1.06,
+    "net_r": 1.75,
+    "expectancy_r": 0.023,
+    "avg_win_r": 0.659,
+    "avg_loss_r": 0.952,
+    "max_dd_r": 8.65,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "sec": 3.4
+  },
+  {
+   "key": "TRX/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459300,
+   "first_ts": 1793778000,
+   "last_ts": 1798097700,
+   "oos_baseline": {
+    "count": 34,
+    "win_rate_pct": 41.2,
+    "profit_factor": 0.39,
+    "net_r": -10.0,
+    "expectancy_r": -0.294,
+    "avg_win_r": 0.464,
+    "avg_loss_r": 0.825,
+    "max_dd_r": 12.74,
+    "payoff": 0.56,
+    "break_even_wr_pct": 64.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 287,
+    "win_rate_pct": 52.3,
+    "profit_factor": 1.22,
+    "net_r": 18.45,
+    "expectancy_r": 0.064,
+    "avg_win_r": 0.674,
+    "avg_loss_r": 0.604,
+    "max_dd_r": 22.63,
+    "payoff": 1.12,
+    "break_even_wr_pct": 47.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 62,
+    "win_rate_pct": 54.8,
+    "profit_factor": 0.75,
+    "net_r": -5.36,
+    "expectancy_r": -0.086,
+    "avg_win_r": 0.472,
+    "avg_loss_r": 0.764,
+    "max_dd_r": 6.47,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 7.9
+  },
+  {
+   "key": "US30|1m",
+   "bars": 1384,
+   "cut_ts": 1798124820,
+   "first_ts": 1797863400,
+   "last_ts": 1798160820,
+   "oos_baseline": {
+    "count": 0,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": 0.0,
+    "expectancy_r": 0.0,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 0.0,
+    "max_dd_r": 0.0,
+    "payoff": 0.0,
+    "break_even_wr_pct": 0.0,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 65,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.74,
+    "net_r": 14.9,
+    "expectancy_r": 0.229,
+    "avg_win_r": 0.896,
+    "avg_loss_r": 0.77,
+    "max_dd_r": 15.94,
+    "payoff": 1.16,
+    "break_even_wr_pct": 46.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.3
+  },
+  {
+   "key": "US30|5m",
+   "bars": 1073,
+   "cut_ts": 1797972000,
+   "first_ts": 1796653800,
+   "last_ts": 1798160700,
+   "oos_baseline": {
+    "count": 1,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": -1.05,
+    "expectancy_r": -1.046,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 1.046,
+    "max_dd_r": 1.05,
+    "payoff": 0.0,
+    "break_even_wr_pct": 100.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 12,
+    "win_rate_pct": 58.3,
+    "profit_factor": 1.39,
+    "net_r": 2.01,
+    "expectancy_r": 0.167,
+    "avg_win_r": 1.031,
+    "avg_loss_r": 1.041,
+    "max_dd_r": 4.18,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "US30|10m",
+   "bars": 805,
+   "cut_ts": 1797958200,
+   "first_ts": 1795617000,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 0,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": 0.0,
+    "expectancy_r": 0.0,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 0.0,
+    "max_dd_r": 0.0,
+    "payoff": 0.0,
+    "break_even_wr_pct": 0.0,
+    "flags": [
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.13,
+    "net_r": 0.55,
+    "expectancy_r": 0.05,
+    "avg_win_r": 0.669,
+    "avg_loss_r": 1.033,
+    "max_dd_r": 2.86,
+    "payoff": 0.65,
+    "break_even_wr_pct": 60.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.2
+  },
+  {
+   "key": "US30|15m",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 544,
+   "reason_tr": "walk-forward için yetersiz mum (544)"
+  },
+  {
+   "key": "US30|30m",
+   "bars": 812,
+   "cut_ts": 1797364800,
+   "first_ts": 1790602200,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 4,
+    "win_rate_pct": 0.0,
+    "profit_factor": 0.0,
+    "net_r": -4.15,
+    "expectancy_r": -1.038,
+    "avg_win_r": 0.0,
+    "avg_loss_r": 1.038,
+    "max_dd_r": 4.15,
+    "payoff": 0.0,
+    "break_even_wr_pct": 100.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 24,
+    "win_rate_pct": 37.5,
+    "profit_factor": 0.5,
+    "net_r": -8.03,
+    "expectancy_r": -0.334,
+    "avg_win_r": 0.881,
+    "avg_loss_r": 1.064,
+    "max_dd_r": 10.03,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.1
+  },
+  {
+   "key": "TRX/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 52,
+    "win_rate_pct": 61.5,
+    "profit_factor": 1.36,
+    "net_r": 7.3,
+    "expectancy_r": 0.14,
+    "avg_win_r": 0.869,
+    "avg_loss_r": 1.026,
+    "max_dd_r": 7.48,
+    "payoff": 0.85,
+    "break_even_wr_pct": 54.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 318,
+    "win_rate_pct": 51.6,
+    "profit_factor": 0.86,
+    "net_r": -22.93,
+    "expectancy_r": -0.072,
+    "avg_win_r": 0.837,
+    "avg_loss_r": 1.04,
+    "max_dd_r": 38.87,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 103,
+    "win_rate_pct": 56.3,
+    "profit_factor": 0.87,
+    "net_r": -6.09,
+    "expectancy_r": -0.059,
+    "avg_win_r": 0.708,
+    "avg_loss_r": 1.048,
+    "max_dd_r": 11.4,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 5.2
+  },
+  {
+   "key": "US30|4h",
+   "status": "SKIPPED_TOO_FEW_BARS",
+   "bars": 302,
+   "reason_tr": "walk-forward için yetersiz mum (302)"
+  },
+  {
+   "key": "US30|1h",
+   "bars": 896,
+   "cut_ts": 1796677200,
+   "first_ts": 1782738000,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 4,
+    "win_rate_pct": 25.0,
+    "profit_factor": 0.54,
+    "net_r": -1.43,
+    "expectancy_r": -0.358,
+    "avg_win_r": 1.677,
+    "avg_loss_r": 1.037,
+    "max_dd_r": 3.11,
+    "payoff": 1.62,
+    "break_even_wr_pct": 38.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 49,
+    "win_rate_pct": 51.0,
+    "profit_factor": 0.79,
+    "net_r": -5.63,
+    "expectancy_r": -0.115,
+    "avg_win_r": 0.837,
+    "avg_loss_r": 1.107,
+    "max_dd_r": 13.5,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 11,
+    "win_rate_pct": 36.4,
+    "profit_factor": 0.4,
+    "net_r": -4.38,
+    "expectancy_r": -0.398,
+    "avg_win_r": 0.741,
+    "avg_loss_r": 1.049,
+    "max_dd_r": 4.38,
+    "payoff": 0.71,
+    "break_even_wr_pct": 58.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.2
+  },
+  {
+   "key": "TRX/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 47,
+    "win_rate_pct": 51.1,
+    "profit_factor": 1.0,
+    "net_r": 0.0,
+    "expectancy_r": 0.0,
+    "avg_win_r": 0.942,
+    "avg_loss_r": 0.983,
+    "max_dd_r": 9.72,
+    "payoff": 0.96,
+    "break_even_wr_pct": 51.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 352,
+    "win_rate_pct": 61.9,
+    "profit_factor": 1.54,
+    "net_r": 71.9,
+    "expectancy_r": 0.204,
+    "avg_win_r": 0.943,
+    "avg_loss_r": 0.998,
+    "max_dd_r": 21.89,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (12 < 14)",
+   "setting": {
+    "k": 6,
+    "min_agree": 2,
+    "agree_window": 2,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.0,
+   "dev_validation": {
+    "count": 84,
+    "win_rate_pct": 66.7,
+    "profit_factor": 1.47,
+    "net_r": 14.21,
+    "expectancy_r": 0.169,
+    "avg_win_r": 0.793,
+    "avg_loss_r": 1.079,
+    "max_dd_r": 8.12,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 12,
+    "win_rate_pct": 41.7,
+    "profit_factor": 0.45,
+    "net_r": -4.22,
+    "expectancy_r": -0.352,
+    "avg_win_r": 0.693,
+    "avg_loss_r": 1.098,
+    "max_dd_r": 6.01,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 3.3,
+   "core_books": {
+    "1": [
+     "WAVE_PULLBACK",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "MICRO_VWAP_PULLBACK",
+     "HEIKIN",
+     "SR_SWING_BOUNCE",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ],
+    "-1": [
+     "CRYPTO_SQUEEZE_EXPANSION",
+     "HEIKIN",
+     "OB_MITIGATION",
+     "MICRO_VWAP_PULLBACK",
+     "SQUEEZE_RVOL_IMPULSE",
+     "HZ1_ANCHORED_LIQUIDITY_SCALP"
+    ]
+   }
+  },
+  {
+   "key": "USDCAD|10m",
+   "bars": 3129,
+   "cut_ts": 1797897600,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 11,
+    "win_rate_pct": 54.5,
+    "profit_factor": 1.27,
+    "net_r": 0.74,
+    "expectancy_r": 0.067,
+    "avg_win_r": 0.576,
+    "avg_loss_r": 0.544,
+    "max_dd_r": 2.72,
+    "payoff": 1.06,
+    "break_even_wr_pct": 48.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 136,
+    "win_rate_pct": 37.5,
+    "profit_factor": 0.5,
+    "net_r": -26.71,
+    "expectancy_r": -0.196,
+    "avg_win_r": 0.523,
+    "avg_loss_r": 0.628,
+    "max_dd_r": 30.41,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.3
+  },
+  {
+   "key": "USDCAD|5m",
+   "bars": 3993,
+   "cut_ts": 1797987300,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 31,
+    "win_rate_pct": 38.7,
+    "profit_factor": 0.82,
+    "net_r": -1.41,
+    "expectancy_r": -0.046,
+    "avg_win_r": 0.539,
+    "avg_loss_r": 0.415,
+    "max_dd_r": 5.54,
+    "payoff": 1.3,
+    "break_even_wr_pct": 43.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 177,
+    "win_rate_pct": 48.6,
+    "profit_factor": 0.98,
+    "net_r": -0.59,
+    "expectancy_r": -0.003,
+    "avg_win_r": 0.331,
+    "avg_loss_r": 0.319,
+    "max_dd_r": 9.21,
+    "payoff": 1.04,
+    "break_even_wr_pct": 49.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 8,
+    "win_rate_pct": 50.0,
+    "profit_factor": 1.12,
+    "net_r": 0.22,
+    "expectancy_r": 0.028,
+    "avg_win_r": 0.504,
+    "avg_loss_r": 0.448,
+    "max_dd_r": 1.61,
+    "payoff": 1.12,
+    "break_even_wr_pct": 47.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "LOW_SAMPLE"
+    ]
+   },
+   "sec": 1.4
+  },
+  {
+   "key": "USDCAD|1m",
+   "bars": 5625,
+   "cut_ts": 1798107660,
+   "first_ts": 1797817380,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 16.7,
+    "profit_factor": 0.1,
+    "net_r": -2.16,
+    "expectancy_r": -0.18,
+    "avg_win_r": 0.119,
+    "avg_loss_r": 0.24,
+    "max_dd_r": 2.26,
+    "payoff": 0.5,
+    "break_even_wr_pct": 66.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 177,
+    "win_rate_pct": 50.8,
+    "profit_factor": 0.66,
+    "net_r": -6.09,
+    "expectancy_r": -0.034,
+    "avg_win_r": 0.131,
+    "avg_loss_r": 0.205,
+    "max_dd_r": 7.73,
+    "payoff": 0.64,
+    "break_even_wr_pct": 61.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 2.0
+  },
+  {
+   "key": "USDCAD|1h",
+   "bars": 3074,
+   "cut_ts": 1796079600,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 18,
+    "win_rate_pct": 88.9,
+    "profit_factor": 5.25,
+    "net_r": 8.99,
+    "expectancy_r": 0.499,
+    "avg_win_r": 0.694,
+    "avg_loss_r": 1.059,
+    "max_dd_r": 1.06,
+    "payoff": 0.66,
+    "break_even_wr_pct": 60.4,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 95,
+    "win_rate_pct": 54.7,
+    "profit_factor": 1.03,
+    "net_r": 1.38,
+    "expectancy_r": 0.014,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 0.914,
+    "max_dd_r": 6.97,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.2
+  },
+  {
+   "key": "USDCAD|4h",
+   "bars": 803,
+   "cut_ts": 1796356800,
+   "first_ts": 1782345600,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 13,
+    "win_rate_pct": 46.2,
+    "profit_factor": 0.53,
+    "net_r": -3.43,
+    "expectancy_r": -0.264,
+    "avg_win_r": 0.632,
+    "avg_loss_r": 1.032,
+    "max_dd_r": 5.16,
+    "payoff": 0.61,
+    "break_even_wr_pct": 62.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 81,
+    "win_rate_pct": 65.4,
+    "profit_factor": 1.72,
+    "net_r": 20.73,
+    "expectancy_r": 0.256,
+    "avg_win_r": 0.937,
+    "avg_loss_r": 1.032,
+    "max_dd_r": 10.77,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 19,
+    "win_rate_pct": 47.4,
+    "profit_factor": 0.72,
+    "net_r": -2.95,
+    "expectancy_r": -0.155,
+    "avg_win_r": 0.826,
+    "avg_loss_r": 1.038,
+    "max_dd_r": 6.06,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.4
+  },
+  {
+   "key": "USDCAD|15m",
+   "bars": 2088,
+   "cut_ts": 1797903900,
+   "first_ts": 1795570200,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.45,
+    "net_r": 2.56,
+    "expectancy_r": 0.116,
+    "avg_win_r": 0.593,
+    "avg_loss_r": 0.718,
+    "max_dd_r": 5.74,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 119,
+    "win_rate_pct": 40.3,
+    "profit_factor": 0.51,
+    "net_r": -24.45,
+    "expectancy_r": -0.205,
+    "avg_win_r": 0.538,
+    "avg_loss_r": 0.708,
+    "max_dd_r": 26.01,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 12,
+    "win_rate_pct": 41.7,
+    "profit_factor": 0.45,
+    "net_r": -3.25,
+    "expectancy_r": -0.271,
+    "avg_win_r": 0.535,
+    "avg_loss_r": 0.847,
+    "max_dd_r": 3.82,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 1.5
+  },
+  {
+   "key": "USDCAD|30m",
+   "bars": 2807,
+   "cut_ts": 1797282000,
+   "first_ts": 1791154800,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 57.9,
+    "profit_factor": 1.02,
+    "net_r": 0.15,
+    "expectancy_r": 0.008,
+    "avg_win_r": 0.782,
+    "avg_loss_r": 1.057,
+    "max_dd_r": 4.62,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 110,
+    "win_rate_pct": 44.5,
+    "profit_factor": 0.66,
+    "net_r": -19.82,
+    "expectancy_r": -0.18,
+    "avg_win_r": 0.79,
+    "avg_loss_r": 0.959,
+    "max_dd_r": 29.82,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 31,
+    "win_rate_pct": 48.4,
+    "profit_factor": 0.65,
+    "net_r": -5.72,
+    "expectancy_r": -0.184,
+    "avg_win_r": 0.706,
+    "avg_loss_r": 1.019,
+    "max_dd_r": 11.64,
+    "payoff": 0.69,
+    "break_even_wr_pct": 59.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 1.7
+  },
+  {
+   "key": "USDJPY|1m",
+   "bars": 5693,
+   "cut_ts": 1798110180,
+   "first_ts": 1797817380,
+   "last_ts": 1798162980,
+   "oos_baseline": {
+    "count": 34,
+    "win_rate_pct": 73.5,
+    "profit_factor": 4.35,
+    "net_r": 5.36,
+    "expectancy_r": 0.158,
+    "avg_win_r": 0.279,
+    "avg_loss_r": 0.178,
+    "max_dd_r": 0.69,
+    "payoff": 1.57,
+    "break_even_wr_pct": 38.9,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 246,
+    "win_rate_pct": 46.3,
+    "profit_factor": 0.6,
+    "net_r": -23.17,
+    "expectancy_r": -0.094,
+    "avg_win_r": 0.306,
+    "avg_loss_r": 0.44,
+    "max_dd_r": 30.4,
+    "payoff": 0.7,
+    "break_even_wr_pct": 59.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.9
+  },
+  {
+   "key": "TRX/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944520,
+   "first_ts": 1797061380,
+   "last_ts": 1798098120,
+   "oos_baseline": {
+    "count": 54,
+    "win_rate_pct": 44.4,
+    "profit_factor": 0.76,
+    "net_r": -3.63,
+    "expectancy_r": -0.067,
+    "avg_win_r": 0.479,
+    "avg_loss_r": 0.504,
+    "max_dd_r": 10.08,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 304,
+    "win_rate_pct": 40.5,
+    "profit_factor": 0.52,
+    "net_r": -43.88,
+    "expectancy_r": -0.144,
+    "avg_win_r": 0.381,
+    "avg_loss_r": 0.501,
+    "max_dd_r": 48.16,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 34,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.7,
+    "net_r": -3.02,
+    "expectancy_r": -0.089,
+    "avg_win_r": 0.415,
+    "avg_loss_r": 0.593,
+    "max_dd_r": 4.19,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 14.5
+  },
+  {
+   "key": "USDJPY|10m",
+   "bars": 3117,
+   "cut_ts": 1797898200,
+   "first_ts": 1795570800,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 13,
+    "win_rate_pct": 30.8,
+    "profit_factor": 0.46,
+    "net_r": -1.99,
+    "expectancy_r": -0.153,
+    "avg_win_r": 0.427,
+    "avg_loss_r": 0.411,
+    "max_dd_r": 3.4,
+    "payoff": 1.04,
+    "break_even_wr_pct": 49.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 96,
+    "win_rate_pct": 55.2,
+    "profit_factor": 0.99,
+    "net_r": -0.47,
+    "expectancy_r": -0.005,
+    "avg_win_r": 0.605,
+    "avg_loss_r": 0.757,
+    "max_dd_r": 13.38,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 19,
+    "win_rate_pct": 42.1,
+    "profit_factor": 0.6,
+    "net_r": -3.84,
+    "expectancy_r": -0.202,
+    "avg_win_r": 0.725,
+    "avg_loss_r": 0.877,
+    "max_dd_r": 3.84,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.8
+  },
+  {
+   "key": "USDJPY|5m",
+   "bars": 3994,
+   "cut_ts": 1797989400,
+   "first_ts": 1796601600,
+   "last_ts": 1798162800,
+   "oos_baseline": {
+    "count": 21,
+    "win_rate_pct": 47.6,
+    "profit_factor": 0.71,
+    "net_r": -1.5,
+    "expectancy_r": -0.071,
+    "avg_win_r": 0.362,
+    "avg_loss_r": 0.465,
+    "max_dd_r": 3.69,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 120,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.82,
+    "net_r": -7.57,
+    "expectancy_r": -0.063,
+    "avg_win_r": 0.59,
+    "avg_loss_r": 0.716,
+    "max_dd_r": 23.25,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 15,
+    "win_rate_pct": 60.0,
+    "profit_factor": 0.93,
+    "net_r": -0.28,
+    "expectancy_r": -0.018,
+    "avg_win_r": 0.393,
+    "avg_loss_r": 0.635,
+    "max_dd_r": 1.82,
+    "payoff": 0.62,
+    "break_even_wr_pct": 61.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 1.2
+  },
+  {
+   "key": "USDJPY|15m",
+   "bars": 2080,
+   "cut_ts": 1797905700,
+   "first_ts": 1795570200,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 11,
+    "win_rate_pct": 90.9,
+    "profit_factor": 29.19,
+    "net_r": 3.92,
+    "expectancy_r": 0.356,
+    "avg_win_r": 0.406,
+    "avg_loss_r": 0.139,
+    "max_dd_r": 0.14,
+    "payoff": 2.92,
+    "break_even_wr_pct": 25.5,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 55,
+    "win_rate_pct": 58.2,
+    "profit_factor": 1.45,
+    "net_r": 7.57,
+    "expectancy_r": 0.138,
+    "avg_win_r": 0.76,
+    "avg_loss_r": 0.729,
+    "max_dd_r": 5.79,
+    "payoff": 1.04,
+    "break_even_wr_pct": 49.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.9
+  },
+  {
+   "key": "USDJPY|4h",
+   "bars": 813,
+   "cut_ts": 1796328000,
+   "first_ts": 1782201600,
+   "last_ts": 1798142400,
+   "oos_baseline": {
+    "count": 10,
+    "win_rate_pct": 40.0,
+    "profit_factor": 0.62,
+    "net_r": -2.37,
+    "expectancy_r": -0.237,
+    "avg_win_r": 0.959,
+    "avg_loss_r": 1.033,
+    "max_dd_r": 6.2,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 64,
+    "win_rate_pct": 40.6,
+    "profit_factor": 0.43,
+    "net_r": -20.84,
+    "expectancy_r": -0.326,
+    "avg_win_r": 0.615,
+    "avg_loss_r": 0.969,
+    "max_dd_r": 22.21,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "sinyal sayısı yetersiz (4 < 8)",
+   "setting": {
+    "k": 2,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 15,
+    "win_rate_pct": 80.0,
+    "profit_factor": 2.79,
+    "net_r": 5.52,
+    "expectancy_r": 0.368,
+    "avg_win_r": 0.718,
+    "avg_loss_r": 1.031,
+    "max_dd_r": 2.39,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.9,
+    "flags": []
+   },
+   "oos_candidate": {
+    "count": 4,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.58,
+    "net_r": -0.87,
+    "expectancy_r": -0.216,
+    "avg_win_r": 0.607,
+    "avg_loss_r": 1.04,
+    "max_dd_r": 2.08,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "FOREX",
+   "sec": 0.3,
+   "core_books": {
+    "1": [
+     "SMC_LIQ_SWEEP",
+     "HZ3_STRUCTURAL_BOS_SWING"
+    ],
+    "-1": [
+     "ZSCORE",
+     "GOLD_STOP_HUNT_WICK"
+    ]
+   }
+  },
+  {
+   "key": "USDJPY|30m",
+   "bars": 2931,
+   "cut_ts": 1797244200,
+   "first_ts": 1790722800,
+   "last_ts": 1798160400,
+   "oos_baseline": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.1,
+    "net_r": 0.4,
+    "expectancy_r": 0.036,
+    "avg_win_r": 0.625,
+    "avg_loss_r": 0.995,
+    "max_dd_r": 2.29,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 71,
+    "win_rate_pct": 47.9,
+    "profit_factor": 0.79,
+    "net_r": -6.59,
+    "expectancy_r": -0.093,
+    "avg_win_r": 0.751,
+    "avg_loss_r": 0.868,
+    "max_dd_r": 11.48,
+    "payoff": 0.87,
+    "break_even_wr_pct": 53.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 33,
+    "win_rate_pct": 57.6,
+    "profit_factor": 0.98,
+    "net_r": -0.32,
+    "expectancy_r": -0.01,
+    "avg_win_r": 0.77,
+    "avg_loss_r": 1.068,
+    "max_dd_r": 4.34,
+    "payoff": 0.72,
+    "break_even_wr_pct": 58.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 0.7
+  },
+  {
+   "key": "XAGUSD|1m",
+   "bars": 4433,
+   "cut_ts": 1798058100,
+   "first_ts": 1797817440,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 10,
+    "win_rate_pct": 100.0,
+    "profit_factor": 99.0,
+    "net_r": 6.44,
+    "expectancy_r": 0.644,
+    "avg_win_r": 0.644,
+    "avg_loss_r": 0.0,
+    "max_dd_r": 0.0,
+    "payoff": 0.0,
+    "break_even_wr_pct": 0.0,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 113,
+    "win_rate_pct": 62.8,
+    "profit_factor": 1.48,
+    "net_r": 14.42,
+    "expectancy_r": 0.128,
+    "avg_win_r": 0.626,
+    "avg_loss_r": 0.715,
+    "max_dd_r": 13.62,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.3
+  },
+  {
+   "key": "XAGUSD|15m",
+   "bars": 1816,
+   "cut_ts": 1797874200,
+   "first_ts": 1795570200,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 59.1,
+    "profit_factor": 1.14,
+    "net_r": 1.06,
+    "expectancy_r": 0.048,
+    "avg_win_r": 0.65,
+    "avg_loss_r": 0.821,
+    "max_dd_r": 6.06,
+    "payoff": 0.79,
+    "break_even_wr_pct": 55.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 138,
+    "win_rate_pct": 45.7,
+    "profit_factor": 0.61,
+    "net_r": -27.73,
+    "expectancy_r": -0.201,
+    "avg_win_r": 0.691,
+    "avg_loss_r": 0.95,
+    "max_dd_r": 32.71,
+    "payoff": 0.73,
+    "break_even_wr_pct": 57.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.3
+  },
+  {
+   "key": "USDJPY|1h",
+   "bars": 3054,
+   "cut_ts": 1796094000,
+   "first_ts": 1782687600,
+   "last_ts": 1798156800,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 58.3,
+    "profit_factor": 0.49,
+    "net_r": -3.12,
+    "expectancy_r": -0.26,
+    "avg_win_r": 0.434,
+    "avg_loss_r": 1.231,
+    "max_dd_r": 3.12,
+    "payoff": 0.35,
+    "break_even_wr_pct": 73.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "dev_baseline": {
+    "count": 130,
+    "win_rate_pct": 49.2,
+    "profit_factor": 0.85,
+    "net_r": -9.29,
+    "expectancy_r": -0.071,
+    "avg_win_r": 0.847,
+    "avg_loss_r": 0.962,
+    "max_dd_r": 14.16,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 55,
+    "win_rate_pct": 50.9,
+    "profit_factor": 0.79,
+    "net_r": -6.11,
+    "expectancy_r": -0.111,
+    "avg_win_r": 0.804,
+    "avg_loss_r": 1.06,
+    "max_dd_r": 9.04,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.9
+  },
+  {
+   "key": "XAGUSD|10m",
+   "bars": 2777,
+   "cut_ts": 1797898200,
+   "first_ts": 1795570800,
+   "last_ts": 1798136400,
+   "oos_baseline": {
+    "count": 19,
+    "win_rate_pct": 36.8,
+    "profit_factor": 0.62,
+    "net_r": -2.54,
+    "expectancy_r": -0.134,
+    "avg_win_r": 0.605,
+    "avg_loss_r": 0.565,
+    "max_dd_r": 6.17,
+    "payoff": 1.07,
+    "break_even_wr_pct": 48.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 153,
+    "win_rate_pct": 49.0,
+    "profit_factor": 0.76,
+    "net_r": -15.44,
+    "expectancy_r": -0.101,
+    "avg_win_r": 0.668,
+    "avg_loss_r": 0.84,
+    "max_dd_r": 30.09,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 17,
+    "win_rate_pct": 76.5,
+    "profit_factor": 1.78,
+    "net_r": 3.22,
+    "expectancy_r": 0.189,
+    "avg_win_r": 0.563,
+    "avg_loss_r": 1.027,
+    "max_dd_r": 2.05,
+    "payoff": 0.55,
+    "break_even_wr_pct": 64.6,
+    "flags": []
+   },
+   "sec": 0.7
+  },
+  {
+   "key": "XAGUSD|4h",
+   "bars": 819,
+   "cut_ts": 1796328000,
+   "first_ts": 1781683200,
+   "last_ts": 1798128000,
+   "oos_baseline": {
+    "count": 10,
+    "win_rate_pct": 70.0,
+    "profit_factor": 1.41,
+    "net_r": 1.24,
+    "expectancy_r": 0.124,
+    "avg_win_r": 0.611,
+    "avg_loss_r": 1.013,
+    "max_dd_r": 1.85,
+    "payoff": 0.6,
+    "break_even_wr_pct": 62.4,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 54,
+    "win_rate_pct": 72.2,
+    "profit_factor": 2.43,
+    "net_r": 19.34,
+    "expectancy_r": 0.358,
+    "avg_win_r": 0.842,
+    "avg_loss_r": 0.901,
+    "max_dd_r": 2.56,
+    "payoff": 0.93,
+    "break_even_wr_pct": 51.7,
+    "flags": []
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 0.1
+  },
+  {
+   "key": "XAGUSD|30m",
+   "bars": 2846,
+   "cut_ts": 1797012000,
+   "first_ts": 1790546400,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 31,
+    "win_rate_pct": 45.2,
+    "profit_factor": 0.61,
+    "net_r": -6.53,
+    "expectancy_r": -0.211,
+    "avg_win_r": 0.718,
+    "avg_loss_r": 0.975,
+    "max_dd_r": 11.21,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 223,
+    "win_rate_pct": 59.6,
+    "profit_factor": 1.46,
+    "net_r": 36.91,
+    "expectancy_r": 0.166,
+    "avg_win_r": 0.886,
+    "avg_loss_r": 0.899,
+    "max_dd_r": 12.95,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 53,
+    "win_rate_pct": 50.9,
+    "profit_factor": 0.81,
+    "net_r": -5.17,
+    "expectancy_r": -0.098,
+    "avg_win_r": 0.81,
+    "avg_loss_r": 1.04,
+    "max_dd_r": 9.9,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.8
+  },
+  {
+   "key": "XAGUSD|5m",
+   "bars": 3697,
+   "cut_ts": 1797936900,
+   "first_ts": 1796598600,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 16.7,
+    "profit_factor": 0.15,
+    "net_r": -6.01,
+    "expectancy_r": -0.501,
+    "avg_win_r": 0.51,
+    "avg_loss_r": 0.703,
+    "max_dd_r": 6.64,
+    "payoff": 0.73,
+    "break_even_wr_pct": 58.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 151,
+    "win_rate_pct": 48.3,
+    "profit_factor": 0.8,
+    "net_r": -12.22,
+    "expectancy_r": -0.081,
+    "avg_win_r": 0.677,
+    "avg_loss_r": 0.791,
+    "max_dd_r": 25.46,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 16,
+    "win_rate_pct": 56.2,
+    "profit_factor": 0.9,
+    "net_r": -0.6,
+    "expectancy_r": -0.037,
+    "avg_win_r": 0.603,
+    "avg_loss_r": 0.86,
+    "max_dd_r": 2.84,
+    "payoff": 0.7,
+    "break_even_wr_pct": 58.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "sec": 1.4
+  },
+  {
+   "key": "XAGUSD|1h",
+   "bars": 2876,
+   "cut_ts": 1796086800,
+   "first_ts": 1782684000,
+   "last_ts": 1798135200,
+   "oos_baseline": {
+    "count": 46,
+    "win_rate_pct": 58.7,
+    "profit_factor": 1.22,
+    "net_r": 3.94,
+    "expectancy_r": 0.086,
+    "avg_win_r": 0.801,
+    "avg_loss_r": 0.931,
+    "max_dd_r": 5.12,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 139,
+    "win_rate_pct": 53.2,
+    "profit_factor": 0.93,
+    "net_r": -4.68,
+    "expectancy_r": -0.034,
+    "avg_win_r": 0.82,
+    "avg_loss_r": 1.005,
+    "max_dd_r": 16.75,
+    "payoff": 0.82,
+    "break_even_wr_pct": 55.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 56,
+    "win_rate_pct": 51.8,
+    "profit_factor": 0.99,
+    "net_r": -0.2,
+    "expectancy_r": -0.004,
+    "avg_win_r": 0.838,
+    "avg_loss_r": 0.908,
+    "max_dd_r": 5.35,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 1.1
+  },
+  {
+   "key": "XAUUSD|10m",
+   "bars": 2815,
+   "cut_ts": 1797852600,
+   "first_ts": 1795505400,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 7,
+    "win_rate_pct": 42.9,
+    "profit_factor": 0.2,
+    "net_r": -2.74,
+    "expectancy_r": -0.391,
+    "avg_win_r": 0.223,
+    "avg_loss_r": 0.852,
+    "max_dd_r": 2.86,
+    "payoff": 0.26,
+    "break_even_wr_pct": 79.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 52,
+    "win_rate_pct": 67.3,
+    "profit_factor": 1.74,
+    "net_r": 9.58,
+    "expectancy_r": 0.184,
+    "avg_win_r": 0.645,
+    "avg_loss_r": 0.764,
+    "max_dd_r": 6.04,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.3
+  },
+  {
+   "key": "XAUUSD|5m",
+   "bars": 3835,
+   "cut_ts": 1797920700,
+   "first_ts": 1796369700,
+   "last_ts": 1798097700,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 27.3,
+    "profit_factor": 0.11,
+    "net_r": -11.98,
+    "expectancy_r": -0.545,
+    "avg_win_r": 0.25,
+    "avg_loss_r": 0.843,
+    "max_dd_r": 13.26,
+    "payoff": 0.3,
+    "break_even_wr_pct": 77.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 73,
+    "win_rate_pct": 56.2,
+    "profit_factor": 1.0,
+    "net_r": 0.05,
+    "expectancy_r": 0.001,
+    "avg_win_r": 0.672,
+    "avg_loss_r": 0.86,
+    "max_dd_r": 15.71,
+    "payoff": 0.78,
+    "break_even_wr_pct": 56.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.5
+  },
+  {
+   "key": "XAUUSD|15m",
+   "bars": 1869,
+   "cut_ts": 1797853500,
+   "first_ts": 1795505400,
+   "last_ts": 1798087500,
+   "oos_baseline": {
+    "count": 12,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.83,
+    "net_r": -0.95,
+    "expectancy_r": -0.079,
+    "avg_win_r": 0.752,
+    "avg_loss_r": 0.909,
+    "max_dd_r": 5.46,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 75,
+    "win_rate_pct": 52.0,
+    "profit_factor": 1.08,
+    "net_r": 2.13,
+    "expectancy_r": 0.028,
+    "avg_win_r": 0.758,
+    "avg_loss_r": 0.762,
+    "max_dd_r": 11.07,
+    "payoff": 0.99,
+    "break_even_wr_pct": 50.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 1.3
+  },
+  {
+   "key": "XAUUSD|4h",
+   "bars": 775,
+   "cut_ts": 1796400000,
+   "first_ts": 1782676800,
+   "last_ts": 1798084800,
+   "oos_baseline": {
+    "count": 8,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.44,
+    "net_r": -2.24,
+    "expectancy_r": -0.28,
+    "avg_win_r": 0.434,
+    "avg_loss_r": 0.993,
+    "max_dd_r": 2.53,
+    "payoff": 0.44,
+    "break_even_wr_pct": 69.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 47,
+    "win_rate_pct": 55.3,
+    "profit_factor": 1.09,
+    "net_r": 2.01,
+    "expectancy_r": 0.043,
+    "avg_win_r": 0.909,
+    "avg_loss_r": 1.03,
+    "max_dd_r": 4.91,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": null,
+   "sec": 0.1
+  },
+  {
+   "key": "XAUUSD|30m",
+   "bars": 2870,
+   "cut_ts": 1796994000,
+   "first_ts": 1790321400,
+   "last_ts": 1798093800,
+   "oos_baseline": {
+    "count": 36,
+    "win_rate_pct": 50.0,
+    "profit_factor": 0.77,
+    "net_r": -4.13,
+    "expectancy_r": -0.115,
+    "avg_win_r": 0.765,
+    "avg_loss_r": 0.994,
+    "max_dd_r": 8.52,
+    "payoff": 0.77,
+    "break_even_wr_pct": 56.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 160,
+    "win_rate_pct": 54.4,
+    "profit_factor": 1.14,
+    "net_r": 9.44,
+    "expectancy_r": 0.059,
+    "avg_win_r": 0.905,
+    "avg_loss_r": 0.95,
+    "max_dd_r": 13.62,
+    "payoff": 0.95,
+    "break_even_wr_pct": 51.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 28,
+    "win_rate_pct": 53.6,
+    "profit_factor": 0.88,
+    "net_r": -1.55,
+    "expectancy_r": -0.055,
+    "avg_win_r": 0.754,
+    "avg_loss_r": 0.989,
+    "max_dd_r": 5.18,
+    "payoff": 0.76,
+    "break_even_wr_pct": 56.7,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "sec": 0.4
+  },
+  {
+   "key": "XAUUSD|1m",
+   "bars": 4564,
+   "cut_ts": 1798050420,
+   "first_ts": 1797808200,
+   "last_ts": 1798097700,
+   "oos_baseline": {
+    "count": 5,
+    "win_rate_pct": 60.0,
+    "profit_factor": 0.84,
+    "net_r": -0.36,
+    "expectancy_r": -0.072,
+    "avg_win_r": 0.612,
+    "avg_loss_r": 1.099,
+    "max_dd_r": 1.1,
+    "payoff": 0.56,
+    "break_even_wr_pct": 64.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP",
+     "LOW_SAMPLE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 72,
+    "win_rate_pct": 55.6,
+    "profit_factor": 0.86,
+    "net_r": -3.79,
+    "expectancy_r": -0.053,
+    "avg_win_r": 0.561,
+    "avg_loss_r": 0.82,
+    "max_dd_r": 12.38,
+    "payoff": 0.68,
+    "break_even_wr_pct": 59.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "status": "NO_CANDIDATE",
+   "reason_tr": "DEV katlarında pozitif ve isabetli çekirdek ayarı yok",
+   "dev_best": {
+    "count": 9,
+    "win_rate_pct": 66.7,
+    "profit_factor": 0.89,
+    "net_r": -0.36,
+    "expectancy_r": -0.04,
+    "avg_win_r": 0.477,
+    "avg_loss_r": 1.074,
+    "max_dd_r": 1.73,
+    "payoff": 0.44,
+    "break_even_wr_pct": 69.2,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP",
+     "LOW_SAMPLE"
+    ]
+   },
+   "sec": 2.7
+  },
+  {
+   "key": "XAUUSD|1h",
+   "bars": 2873,
+   "cut_ts": 1796065200,
+   "first_ts": 1782684000,
+   "last_ts": 1798084800,
+   "oos_baseline": {
+    "count": 26,
+    "win_rate_pct": 53.8,
+    "profit_factor": 0.96,
+    "net_r": -0.44,
+    "expectancy_r": -0.017,
+    "avg_win_r": 0.768,
+    "avg_loss_r": 0.933,
+    "max_dd_r": 3.44,
+    "payoff": 0.82,
+    "break_even_wr_pct": 54.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 98,
+    "win_rate_pct": 58.2,
+    "profit_factor": 1.28,
+    "net_r": 11.01,
+    "expectancy_r": 0.112,
+    "avg_win_r": 0.887,
+    "avg_loss_r": 0.964,
+    "max_dd_r": 8.49,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "PF 1.20 altında (1.04)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.52,
+   "dev_validation": {
+    "count": 35,
+    "win_rate_pct": 62.9,
+    "profit_factor": 1.45,
+    "net_r": 5.8,
+    "expectancy_r": 0.166,
+    "avg_win_r": 0.843,
+    "avg_loss_r": 0.981,
+    "max_dd_r": 4.37,
+    "payoff": 0.86,
+    "break_even_wr_pct": 53.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 18,
+    "win_rate_pct": 55.6,
+    "profit_factor": 1.04,
+    "net_r": 0.27,
+    "expectancy_r": 0.015,
+    "avg_win_r": 0.756,
+    "avg_loss_r": 0.911,
+    "max_dd_r": 2.29,
+    "payoff": 0.83,
+    "break_even_wr_pct": 54.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "GOLD",
+   "sec": 0.8,
+   "core_books": {
+    "1": [
+     "ICHIMOKU_P",
+     "CHANDELIER",
+     "ALLIGATOR"
+    ],
+    "-1": [
+     "HZ3_STRUCTURAL_BOS_SWING",
+     "ICHIMOKU_P",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "BOS_RETEST",
+     "SR_SWING_BOUNCE",
+     "ALLIGATOR"
+    ]
+   }
+  },
+  {
+   "key": "XRP/USDT|15m",
+   "bars": 9600,
+   "cut_ts": 1796829300,
+   "first_ts": 1789457400,
+   "last_ts": 1798096500,
+   "oos_baseline": {
+    "count": 30,
+    "win_rate_pct": 73.3,
+    "profit_factor": 2.76,
+    "net_r": 11.18,
+    "expectancy_r": 0.373,
+    "avg_win_r": 0.796,
+    "avg_loss_r": 0.792,
+    "max_dd_r": 3.52,
+    "payoff": 1.01,
+    "break_even_wr_pct": 49.9,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 159,
+    "win_rate_pct": 64.8,
+    "profit_factor": 1.68,
+    "net_r": 31.63,
+    "expectancy_r": 0.199,
+    "avg_win_r": 0.76,
+    "avg_loss_r": 0.833,
+    "max_dd_r": 13.56,
+    "payoff": 0.91,
+    "break_even_wr_pct": 52.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.5
+  },
+  {
+   "key": "XRP/USDT|30m",
+   "bars": 9600,
+   "cut_ts": 1795561200,
+   "first_ts": 1780817400,
+   "last_ts": 1798095600,
+   "oos_baseline": {
+    "count": 85,
+    "win_rate_pct": 65.9,
+    "profit_factor": 1.94,
+    "net_r": 25.4,
+    "expectancy_r": 0.299,
+    "avg_win_r": 0.937,
+    "avg_loss_r": 0.933,
+    "max_dd_r": 6.26,
+    "payoff": 1.0,
+    "break_even_wr_pct": 49.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 348,
+    "win_rate_pct": 64.9,
+    "profit_factor": 1.55,
+    "net_r": 63.87,
+    "expectancy_r": 0.184,
+    "avg_win_r": 0.795,
+    "avg_loss_r": 0.949,
+    "max_dd_r": 13.55,
+    "payoff": 0.84,
+    "break_even_wr_pct": 54.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 2.1
+  },
+  {
+   "key": "XRP/USDT|10m",
+   "bars": 7199,
+   "cut_ts": 1797468000,
+   "first_ts": 1793778000,
+   "last_ts": 1798096800,
+   "oos_baseline": {
+    "count": 30,
+    "win_rate_pct": 50.0,
+    "profit_factor": 1.44,
+    "net_r": 4.45,
+    "expectancy_r": 0.148,
+    "avg_win_r": 0.971,
+    "avg_loss_r": 0.675,
+    "max_dd_r": 6.31,
+    "payoff": 1.44,
+    "break_even_wr_pct": 41.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 251,
+    "win_rate_pct": 56.6,
+    "profit_factor": 1.48,
+    "net_r": 38.41,
+    "expectancy_r": 0.153,
+    "avg_win_r": 0.834,
+    "avg_loss_r": 0.734,
+    "max_dd_r": 24.85,
+    "payoff": 1.14,
+    "break_even_wr_pct": 46.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-1.74)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 65,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.11,
+    "net_r": 2.09,
+    "expectancy_r": 0.032,
+    "avg_win_r": 0.538,
+    "avg_loss_r": 0.726,
+    "max_dd_r": 5.89,
+    "payoff": 0.74,
+    "break_even_wr_pct": 57.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 16,
+    "win_rate_pct": 56.2,
+    "profit_factor": 0.74,
+    "net_r": -1.74,
+    "expectancy_r": -0.108,
+    "avg_win_r": 0.558,
+    "avg_loss_r": 0.965,
+    "max_dd_r": 2.42,
+    "payoff": 0.58,
+    "break_even_wr_pct": 63.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 6.4,
+   "core_books": {
+    "1": [
+     "HZ1_ANCHORED_LIQUIDITY_SCALP",
+     "VWAP_BAND_REVERSION"
+    ],
+    "-1": [
+     "MEGALODON",
+     "MICRO_VWAP_PULLBACK",
+     "WAVE_PULLBACK",
+     "LIQUIDITY_SWEEP_RECLAIM",
+     "BOS_RETEST",
+     "CRYPTO_SQUEEZE_EXPANSION"
+    ]
+   }
+  },
+  {
+   "key": "XRP/USDT|1h",
+   "bars": 8760,
+   "cut_ts": 1793476800,
+   "first_ts": 1766559600,
+   "last_ts": 1798092000,
+   "oos_baseline": {
+    "count": 37,
+    "win_rate_pct": 73.0,
+    "profit_factor": 3.08,
+    "net_r": 19.64,
+    "expectancy_r": 0.531,
+    "avg_win_r": 1.077,
+    "avg_loss_r": 0.942,
+    "max_dd_r": 3.56,
+    "payoff": 1.14,
+    "break_even_wr_pct": 46.7,
+    "flags": []
+   },
+   "dev_baseline": {
+    "count": 198,
+    "win_rate_pct": 61.1,
+    "profit_factor": 1.48,
+    "net_r": 35.32,
+    "expectancy_r": 0.178,
+    "avg_win_r": 0.902,
+    "avg_loss_r": 0.959,
+    "max_dd_r": 10.8,
+    "payoff": 0.94,
+    "break_even_wr_pct": 51.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "LOCKED",
+   "reason_tr": "kilitli kazanan (yalnızca denetim)",
+   "sec": 3.3
+  },
+  {
+   "key": "XRP/USDT|4h",
+   "bars": 4380,
+   "cut_ts": 1789070400,
+   "first_ts": 1735012800,
+   "last_ts": 1798070400,
+   "oos_baseline": {
+    "count": 35,
+    "win_rate_pct": 48.6,
+    "profit_factor": 1.28,
+    "net_r": 4.88,
+    "expectancy_r": 0.139,
+    "avg_win_r": 1.299,
+    "avg_loss_r": 0.956,
+    "max_dd_r": 4.79,
+    "payoff": 1.36,
+    "break_even_wr_pct": 42.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 165,
+    "win_rate_pct": 53.3,
+    "profit_factor": 1.2,
+    "net_r": 14.47,
+    "expectancy_r": 0.088,
+    "avg_win_r": 1.001,
+    "avg_loss_r": 0.956,
+    "max_dd_r": 9.25,
+    "payoff": 1.05,
+    "break_even_wr_pct": 48.9,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "PROMOTED",
+   "reason_tr": "zayıf temel (%48.6) yerine OOS %63.2 · PF 1.29 · net +2.07R",
+   "setting": {
+    "k": 2,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_BALANCED",
+    "rvol_min": 0.0
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 77,
+    "win_rate_pct": 64.9,
+    "profit_factor": 1.46,
+    "net_r": 12.23,
+    "expectancy_r": 0.159,
+    "avg_win_r": 0.781,
+    "avg_loss_r": 0.993,
+    "max_dd_r": 5.16,
+    "payoff": 0.79,
+    "break_even_wr_pct": 56.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 19,
+    "win_rate_pct": 63.2,
+    "profit_factor": 1.29,
+    "net_r": 2.07,
+    "expectancy_r": 0.109,
+    "avg_win_r": 0.772,
+    "avg_loss_r": 1.028,
+    "max_dd_r": 2.16,
+    "payoff": 0.75,
+    "break_even_wr_pct": 57.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 2.8,
+   "core_books": {
+    "1": [
+     "ICHIMOKU",
+     "OB_MITIGATION"
+    ],
+    "-1": [
+     "QQE",
+     "LIQUIDITY_SWEEP_RECLAIM"
+    ]
+   }
+  },
+  {
+   "key": "XRP/USDT|5m",
+   "bars": 14400,
+   "cut_ts": 1797459000,
+   "first_ts": 1793777700,
+   "last_ts": 1798097400,
+   "oos_baseline": {
+    "count": 35,
+    "win_rate_pct": 60.0,
+    "profit_factor": 1.64,
+    "net_r": 4.06,
+    "expectancy_r": 0.116,
+    "avg_win_r": 0.497,
+    "avg_loss_r": 0.455,
+    "max_dd_r": 2.84,
+    "payoff": 1.09,
+    "break_even_wr_pct": 47.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "dev_baseline": {
+    "count": 235,
+    "win_rate_pct": 50.2,
+    "profit_factor": 1.6,
+    "net_r": 29.51,
+    "expectancy_r": 0.126,
+    "avg_win_r": 0.667,
+    "avg_loss_r": 0.42,
+    "max_dd_r": 10.96,
+    "payoff": 1.59,
+    "break_even_wr_pct": 38.6,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "PF 1.20 altında (1.1)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "PRECISION_65_SCALP",
+    "rvol_min": 1.2
+   },
+   "p_min": 0.64,
+   "dev_validation": {
+    "count": 59,
+    "win_rate_pct": 62.7,
+    "profit_factor": 1.55,
+    "net_r": 8.06,
+    "expectancy_r": 0.137,
+    "avg_win_r": 0.613,
+    "avg_loss_r": 0.665,
+    "max_dd_r": 2.52,
+    "payoff": 0.92,
+    "break_even_wr_pct": 52.0,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 11,
+    "win_rate_pct": 63.6,
+    "profit_factor": 1.1,
+    "net_r": 0.36,
+    "expectancy_r": 0.032,
+    "avg_win_r": 0.564,
+    "avg_loss_r": 0.899,
+    "max_dd_r": 1.27,
+    "payoff": 0.63,
+    "break_even_wr_pct": 61.4,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 12.7,
+   "core_books": {
+    "1": [],
+    "-1": [
+     "WAVE_PULLBACK",
+     "MICRO_VWAP_PULLBACK",
+     "MEGALODON",
+     "SMC_LIQ_SWEEP",
+     "BOS_RETEST",
+     "LIQUIDITY_SWEEP_RECLAIM"
+    ]
+   }
+  },
+  {
+   "key": "XRP/USDT|1m",
+   "bars": 17280,
+   "cut_ts": 1797944160,
+   "first_ts": 1797061020,
+   "last_ts": 1798097760,
+   "oos_baseline": {
+    "count": 22,
+    "win_rate_pct": 36.4,
+    "profit_factor": 0.46,
+    "net_r": -6.42,
+    "expectancy_r": -0.292,
+    "avg_win_r": 0.679,
+    "avg_loss_r": 0.847,
+    "max_dd_r": 9.53,
+    "payoff": 0.8,
+    "break_even_wr_pct": 55.5,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE"
+    ]
+   },
+   "dev_baseline": {
+    "count": 128,
+    "win_rate_pct": 62.5,
+    "profit_factor": 0.94,
+    "net_r": -2.17,
+    "expectancy_r": -0.017,
+    "avg_win_r": 0.466,
+    "avg_loss_r": 0.823,
+    "max_dd_r": 10.14,
+    "payoff": 0.57,
+    "break_even_wr_pct": 63.8,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "EXPECTANCY_TRAP"
+    ]
+   },
+   "status": "REJECTED",
+   "reason_tr": "net R pozitif değil (-5.43)",
+   "setting": {
+    "k": 6,
+    "min_agree": 1,
+    "agree_window": 0,
+    "exit": "",
+    "rvol_min": 1.2
+   },
+   "p_min": 0.56,
+   "dev_validation": {
+    "count": 39,
+    "win_rate_pct": 59.0,
+    "profit_factor": 1.27,
+    "net_r": 3.64,
+    "expectancy_r": 0.093,
+    "avg_win_r": 0.744,
+    "avg_loss_r": 0.842,
+    "max_dd_r": 3.61,
+    "payoff": 0.88,
+    "break_even_wr_pct": 53.1,
+    "flags": [
+     "NEEDS_OPTIMIZATION"
+    ]
+   },
+   "oos_candidate": {
+    "count": 8,
+    "win_rate_pct": 25.0,
+    "profit_factor": 0.11,
+    "net_r": -5.43,
+    "expectancy_r": -0.679,
+    "avg_win_r": 0.333,
+    "avg_loss_r": 1.016,
+    "max_dd_r": 5.5,
+    "payoff": 0.33,
+    "break_even_wr_pct": 75.3,
+    "flags": [
+     "NEEDS_OPTIMIZATION",
+     "NEGATIVE_EDGE",
+     "LOW_SAMPLE"
+    ]
+   },
+   "asset_class": "CRYPTO",
+   "sec": 13.8,
+   "core_books": {
+    "1": [
+     "OB_MITIGATION",
+     "SFP_LIQUIDITY_RAID",
+     "MEGALODON",
+     "SESSION_ORB_VWAP_IMPULSE"
+    ],
+    "-1": [
+     "WAVE_PULLBACK",
+     "BOS_RETEST",
+     "SFP_LIQUIDITY_RAID",
+     "MICRO_VWAP_PULLBACK",
+     "SESSION_ORB_VWAP_IMPULSE",
+     "MEGALODON"
+    ]
+   }
+  }
+ ]
+}

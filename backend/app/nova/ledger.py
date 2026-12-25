@@ -1,19 +1,30 @@
-"""Append-only version-scoped immutable SQLite signal ledger for NOVA (`qe_nova_signals.db`)."""
+"""Append-only immutable SQLite signal ledger for NOVA (`qe_nova_signals.db`).
+
+Learning memory survives deploys: live-forward rows are never deleted on an engine version change (each row keeps the
+`engine_version` that produced it, for telemetry). Only replayed history rows (`is_live_forward = 0`) of a cell whose
+council or replay semantics changed are refreshed, because `INSERT OR IGNORE` would otherwise keep showing the old
+council's replay at the same bar.
+"""
 
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import hashlib
+import json
 import time
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Optional, Sequence
 
-from app.nova import NOVA_ENGINE_VERSION
+from app.nova import NOVA_ENGINE_VERSION, compatible_versions
 from app.nova.config_state import nova_db_path
 
 MAX_NOVA_LEDGER_ROWS = 5000
+# Bump when the replay semantics change without a council change (simulator / exit math), so every cell's replayed
+# history (`is_live_forward = 0`) is rebuilt once. Live-forward rows are never touched.
+LEDGER_REPLAY_EPOCH = "V11_1"
 
 # A signal counts as live forward evidence only when it was recorded while still OPEN, soon after its bar closed,
 # and after both the registry was fixed and this engine version went live. A chart opened hours later replays
@@ -96,6 +107,63 @@ _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
+DDL_REPLAY_FP = """
+CREATE TABLE IF NOT EXISTS nova_cell_replay_fingerprint (
+    cell TEXT PRIMARY KEY,
+    fp TEXT NOT NULL,
+    updated_ts INTEGER NOT NULL
+);
+"""
+_GROUP_CELL = "__group__"
+
+
+def _replay_fingerprints() -> dict[str, str]:
+    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot), plus one for group councils."""
+    try:
+        from app.nova.engine import load_nova_registry
+
+        reg = load_nova_registry() or {}
+    except Exception:
+        reg = {}
+    base = f"{NOVA_ENGINE_VERSION}|{LEDGER_REPLAY_EPOCH}|"
+
+    def _fp(obj: Any) -> str:
+        return hashlib.sha1((base + json.dumps(obj, sort_keys=True, default=str)).encode()).hexdigest()[:20]
+
+    out = {k: _fp(v) for k, v in (reg.get("pair_slots") or {}).items()}
+    out[_GROUP_CELL] = _fp(reg.get("slots") or {})
+    return out
+
+
+def _refresh_changed_cell_replays(conn: sqlite3.Connection) -> int:
+    """Deletes replayed history rows only for cells whose council / replay fingerprint changed. Returns rows deleted."""
+    conn.executescript(DDL_REPLAY_FP)
+    fps = _replay_fingerprints()
+    stored = {str(r[0]): str(r[1]) for r in conn.execute("SELECT cell, fp FROM nova_cell_replay_fingerprint").fetchall()}
+    cells = conn.execute(
+        "SELECT DISTINCT symbol, timeframe FROM nova_signal_ledger WHERE is_live_forward = 0"
+    ).fetchall()
+    now = int(time.time())
+    # replayed history of another engine version is never learning memory (the current engine replays it again)
+    deleted = int(conn.execute(
+        "DELETE FROM nova_signal_ledger WHERE is_live_forward = 0 AND engine_version != ?", (NOVA_ENGINE_VERSION,)
+    ).rowcount or 0)
+    for sym, tf in cells:
+        key = f"{sym}|{tf}"
+        fp = fps.get(key) or fps[_GROUP_CELL]
+        if stored.get(key) != fp:
+            cur = conn.execute(
+                "DELETE FROM nova_signal_ledger WHERE symbol = ? AND timeframe = ? AND is_live_forward = 0", (sym, tf)
+            )
+            deleted += int(cur.rowcount or 0)
+    conn.executemany(
+        "INSERT INTO nova_cell_replay_fingerprint (cell, fp, updated_ts) VALUES (?, ?, ?)"
+        " ON CONFLICT(cell) DO UPDATE SET fp = excluded.fp, updated_ts = excluded.updated_ts",
+        [(k, v, now) for k, v in fps.items()],
+    )
+    return deleted
+
+
 def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) -> None:
     if db_key in _SCHEMA_VERIFIED_PATHS:
         return
@@ -112,24 +180,31 @@ def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) 
         "SELECT activated_ts FROM nova_engine_versions WHERE engine_version = ?", (NOVA_ENGINE_VERSION,)
     ).fetchone()
     _VERSION_ACTIVATED_TS[db_key] = int(row[0]) if row else int(time.time())
-    # Older versions' live-forward rows are evidence: archive them (never silently delete), then clear the table.
+    # Learning memory: live-forward rows of every engine version stay in the ledger (never deleted). Rows that an
+    # earlier release moved to the archive table come back once, so the AI does not restart from zero samples.
     conn.execute(
         "CREATE TABLE IF NOT EXISTS nova_signal_ledger_archive AS SELECT * FROM nova_signal_ledger WHERE 0"
     )
     cols_live = [str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()]
     cols_arch = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger_archive)").fetchall()}
-    for c in cols_live:
-        if c not in cols_arch:
-            conn.execute(f"ALTER TABLE nova_signal_ledger_archive ADD COLUMN {c}")
-    col_list = ", ".join(cols_live)
-    conn.execute(
-        f"INSERT INTO nova_signal_ledger_archive ({col_list}) SELECT {col_list} FROM nova_signal_ledger"
-        " WHERE engine_version != ? AND is_live_forward = 1",
-        (NOVA_ENGINE_VERSION,),
-    )
-    conn.execute("DELETE FROM nova_signal_ledger WHERE engine_version != ?", (NOVA_ENGINE_VERSION,))
-    # Purge pre-calibration historical backtest rows (`is_live_forward = 0`) once on startup so recalibrated councils reflect immediately
-    conn.execute("DELETE FROM nova_signal_ledger WHERE is_live_forward = 0")
+    common = [c for c in cols_live if c in cols_arch]
+    if common and "engine_version" in common:
+        lineage = json.dumps(list(compatible_versions(NOVA_ENGINE_VERSION)))
+        arch_where = "a.is_live_forward = 1 AND a.engine_version IN (SELECT value FROM json_each(?))"
+        # a real forward record outranks a replayed history row at the same bar
+        conn.execute(
+            "DELETE FROM nova_signal_ledger WHERE is_live_forward = 0 AND EXISTS (SELECT 1 FROM nova_signal_ledger_archive a"
+            f" WHERE {arch_where} AND a.symbol = nova_signal_ledger.symbol AND a.timeframe = nova_signal_ledger.timeframe"
+            " AND a.bar_ts = nova_signal_ledger.bar_ts)",
+            (lineage,),
+        )
+        col_list = ", ".join(common)
+        conn.execute(
+            f"INSERT OR IGNORE INTO nova_signal_ledger ({col_list}) SELECT {', '.join('a.' + c for c in common)}"
+            f" FROM nova_signal_ledger_archive a WHERE {arch_where}",
+            (lineage,),
+        )
+    _refresh_changed_cell_replays(conn)
     conn.commit()
     _SCHEMA_VERIFIED_PATHS.add(db_key)
 
