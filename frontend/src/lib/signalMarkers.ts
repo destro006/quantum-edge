@@ -384,6 +384,12 @@ export function explainSignalTr(s: ImmutableSignalRecord): { title: string; reas
 export const NOVA_RIM_BUY = "#34D399";
 export const NOVA_RIM_SELL = "#FB7185";
 
+/** V12.3: a resolved trade is drawn on the candle it actually filled on (confirmation / limit entries can fill
+ * bars after the signal bar); an open setup stays on its signal bar. */
+export function novaAnchorTs(s: NovaSignalRecord): number {
+  return s.outcome !== "OPEN" && s.entry_ts ? s.entry_ts : s.bar_ts;
+}
+
 export function novaSignalItems(signals: NovaSignalRecord[]): SignalItem[] {
   return signals.map((s) => {
     const r = s.realized_r ?? 0;
@@ -393,7 +399,7 @@ export function novaSignalItems(signals: NovaSignalRecord[]): SignalItem[] {
         ? " ⏳"
         : `${s.outcome === "TP_HIT" ? " ✅" : " ❌"} ${r >= 0 ? "+" : ""}${r.toFixed(1)}R`;
     return {
-      time: s.bar_ts,
+      time: novaAnchorTs(s),
       direction: s.direction,
       outcomeText: outcome,
       kind: "ENG" as const,
@@ -411,7 +417,7 @@ export function novaHoverRecords(signals: NovaSignalRecord[], symbol: string): I
       symbol,
       timeframe: s.timeframe,
       mode: "PRO",
-      bar_ts: s.bar_ts,
+      bar_ts: novaAnchorTs(s),
       direction: s.direction === "BUY" ? "BUY" : "SELL",
       entry_price: s.entry_price,
       sl_price: s.sl_price,

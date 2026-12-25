@@ -98,6 +98,121 @@ GOLD_TF_POOLS: dict[str, tuple[str, ...]] = {
            "KELTNER_P", "SMC_LIQ_SWEEP"),
     "4h": ("SMC_LIQ_SWEEP", "CHANDELIER", "BOS_RETEST", "WAVE_PULLBACK", "ICHIMOKU_P", "DONCHIAN_N", "KELTNER_P"),
 }
+# V12.3 GoldPro (XAUUSD only): active London + NY liquidity window on 1m..15m, causal EMA50/EMA200 macro alignment,
+# a same-direction cooldown after a losing exit, the GOLD_PRO harvest exit and an intraday max hold
+GOLD_PRO_SESSION = (390, 1050)  # 06:30 - 17:30 UTC
+GOLD_PRO_SESSION_TFS = frozenset({"1m", "5m", "10m", "15m"})
+GOLD_PRO_SESSION_30M = (360, 1140)  # 06:00 - 19:00 UTC: 30m keeps the whole London + New York day
+GOLD_PRO_SWEEP_SIGMA = 2.2
+GOLD_PRO_SWEEP_CLV_BUY, GOLD_PRO_SWEEP_CLV_SELL = 0.72, 0.28
+# climax / exhaustion chase guard: a breakout / momentum trigger on a shock bar (range > 2.2 ATR in the trade
+# direction) never chases at market or late confirmation at the extreme; it needs a 0.25 R pullback limit or skips
+CLIMAX_RANGE_ATR = 2.2
+CLIMAX_PULLBACK_FRAC = 0.25
+GOLD_PRO_SL_COOLDOWN = {"1m": 6, "5m": 6, "10m": 3, "15m": 3, "30m": 2, "1h": 2, "4h": 2}
+GOLD_PRO_SL_ATR = 1.55
+GOLD_PRO_POOL: tuple[tuple[str, str], ...] = (
+    ("SESSION_MACRO_BREAKOUT", "st_wave"), ("GOLD_STOP_HUNT_WICK", "st_wave"), ("SMC_LIQ_SWEEP", "st_wave"),
+    ("MICRO_VWAP_PULLBACK", "st_wave"), ("ALPHATREND", "ema200"), ("LIQUIDITY_SWEEP_RECLAIM", "st_wave"),
+    ("NY_13UTC_ORB_BREAKOUT", "st_wave"), ("LONDON_07UTC_ORB_BREAKOUT", "st_wave"), ("CHANDELIER", "st_wave"),
+    ("ICHIMOKU_P", "st_wave"),
+)
+
+
+def gold_pro_macro_ok(x: dict[str, np.ndarray], i: int, d: int) -> bool:
+    """Causal EMA50 / EMA200 trend alignment at the close of bar i (never a counter-macro knife catch)."""
+    c, e50, e200 = float(x["c"][i]), float(x["ema50"][i]), float(x["ema200"][i])
+    if not (np.isfinite(e50) and np.isfinite(e200)):
+        return False
+    return (c > e200 and e50 >= e200 * 0.9995) if d == 1 else (c < e200 and e50 <= e200 * 1.0005)
+
+
+def gold_pro_session_ok(tf: str, bar_ts: int) -> bool:
+    m = (int(bar_ts) % 86400) // 60
+    if tf == "30m":
+        return GOLD_PRO_SESSION_30M[0] <= m <= GOLD_PRO_SESSION_30M[1]
+    if tf not in GOLD_PRO_SESSION_TFS:
+        return True
+    return GOLD_PRO_SESSION[0] <= m <= GOLD_PRO_SESSION[1]
+
+
+_GOLD_PRO_CTX_CACHE: dict[int, dict[str, Any]] = {}
+
+
+def gold_pro_context(x: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Causal UTC-session VWAP (equal weight: the gold feed carries no real volume) with its running sigma of the
+    typical price, and the previous UTC day's high / low. Every value at bar i reads bars <= i only."""
+    t, h, lo, c = x["t"], x["h"], x["lo"], x["c"]
+    cached = _GOLD_PRO_CTX_CACHE.get(id(t))
+    if cached is not None and cached["_t"] is t:
+        return cached
+    n = len(c)
+    tp = (h + lo + c) / 3.0
+    vwap = np.full(n, np.nan)
+    sd = np.full(n, np.nan)
+    pdh = np.full(n, np.nan)
+    pdl = np.full(n, np.nan)
+    day_prev = None
+    s1 = s2 = 0.0
+    k = 0
+    cur_hi, cur_lo = -np.inf, np.inf
+    prev_hi = prev_lo = np.nan
+    for i in range(n):
+        day = int(t[i]) // 86400
+        if day != day_prev:
+            if day_prev is not None:
+                prev_hi, prev_lo = cur_hi, cur_lo
+            s1 = s2 = 0.0
+            k = 0
+            cur_hi, cur_lo = -np.inf, np.inf
+            day_prev = day
+        k += 1
+        s1 += float(tp[i])
+        s2 += float(tp[i]) ** 2
+        mu = s1 / k
+        vwap[i] = mu
+        sd[i] = math.sqrt(max(s2 / k - mu * mu, 0.0)) if k >= 3 else np.nan
+        cur_hi, cur_lo = max(cur_hi, float(h[i])), min(cur_lo, float(lo[i]))
+        pdh[i], pdl[i] = prev_hi, prev_lo
+    ctx = {"vwap": vwap, "sd": sd, "pdh": pdh, "pdl": pdl, "_t": t}
+    if len(_GOLD_PRO_CTX_CACHE) > 32:
+        _GOLD_PRO_CTX_CACHE.clear()
+    _GOLD_PRO_CTX_CACHE[id(t)] = ctx
+    return ctx
+
+
+def gold_pro_sweep_reversal_ok(x: dict[str, np.ndarray], i: int, d: int) -> bool:
+    """A counter-macro reversal is allowed only as a sweep-reclaim at an extreme: the bar raids VWAP -/+ 2.2 sigma or
+    the previous day's low / high and closes back with a strong rejection (CLV >= 0.72 long, <= 0.28 short)."""
+    ctx = gold_pro_context(x)
+    h, lo, c = float(x["h"][i]), float(x["lo"][i]), float(x["c"][i])
+    rng = h - lo
+    if not rng > 0:
+        return False
+    clv = (c - lo) / rng
+    vw, sd, pdh, pdl = (float(ctx[k][i]) for k in ("vwap", "sd", "pdh", "pdl"))
+    if d == 1:
+        extreme = (math.isfinite(sd) and lo <= vw - GOLD_PRO_SWEEP_SIGMA * sd) or (math.isfinite(pdl) and lo < pdl)
+        return bool(extreme and clv >= GOLD_PRO_SWEEP_CLV_BUY)
+    extreme = (math.isfinite(sd) and h >= vw + GOLD_PRO_SWEEP_SIGMA * sd) or (math.isfinite(pdh) and h > pdh)
+    return bool(extreme and clv <= GOLD_PRO_SWEEP_CLV_SELL)
+
+
+def is_climax_chase(x: dict[str, np.ndarray], i: int, d: int, family: str) -> bool:
+    """Breakout / momentum trigger on an exhausted shock bar moving in the trade direction (causal: bar i only)."""
+    from app.nova.simulator import MEAN_REV_FAMILIES
+
+    f = str(family or "").upper()
+    if f in SWEEP_FAMILIES or f in MEAN_REV_FAMILIES:
+        return False
+    a = float(x["atr"][i])
+    if not (math.isfinite(a) and a > 0):
+        return False
+    rng = float(x["h"][i]) - float(x["lo"][i])
+    body = float(x["c"][i]) - float(x["o"][i])
+    return rng > CLIMAX_RANGE_ATR * a and body * d > 0
+
+
 GOLD_1M_WINDOWS: tuple[tuple[int, int, str], ...] = ((420, 630, "Londra Kill Zone"), (750, 990, "New York Kill Zone"))
 SWEEP_FAMILIES = frozenset({"LIQUIDITY_SWEEP_RECLAIM", "SMC_LIQ_SWEEP", "SFP_LIQUIDITY_RAID", "GOLD_STOP_HUNT_WICK"})
 FX_FAST_SL_FLOOR = 1.35
@@ -292,6 +407,11 @@ def build_candidates(
     # V12 gold displacement confirmation (zero-volume feed: range / body displacement + rejection CLV, never tick rvol)
     gold_disp = float(core.get("gold_displacement") or 0.0) if cls == "GOLD" else 0.0
     gold_v12 = str(symbol or "").upper() == "XAUUSD" and bool(core.get("gold_v12"))
+    gold_pro = str(symbol or "").upper() == "XAUUSD" and bool(core.get("gold_pro"))
+    if gold_pro:
+        from app.nova.simulator import GOLD_MAX_HOLD, GOLD_PRO_EXITS
+
+        scale_mode = "GOLD_STRUCTURAL"
     crypto_v12 = cls == "CRYPTO" and bool(core.get("crypto_v12"))
     if crypto_v12:
         from app.nova.crypto_engine import crypto_confirm_ok
@@ -328,7 +448,17 @@ def build_candidates(
             lead = book[lead_k]
             bar_ts = int(x["t"][i])
             sess_ok, sess_tr = session_ok(cls, symbol, tf, bar_ts)
-            if use_session and not sess_ok:
+            if gold_pro:
+                if not gold_pro_session_ok(tf, bar_ts):
+                    continue
+                if not gold_pro_macro_ok(x, i, d) and not (
+                    bool(core.get("sweep_reversal", True))
+                    and any(book[k]["family"] in SWEEP_FAMILIES for k in members)
+                    and gold_pro_sweep_reversal_ok(x, i, d)
+                ):
+                    continue
+                sess_tr = sess_tr or "Londra + New York likiditesi"
+            elif use_session and not sess_ok:
                 continue
             is_sweep = any(book[k]["family"] in SWEEP_FAMILIES for k in members)
             if gold_disp > 0 and not _gold_displacement_ok(x, i, d, gold_disp):
@@ -340,21 +470,31 @@ def build_candidates(
             plan = select_nova_exit_plan(lead["family"], quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
             if exit_ov:
                 plan = apply_exit_override(plan, exit_ov)
-            if gold_v12 and plan.be_trigger_r > 0:
+            if gold_v12 and plan.be_trigger_r > 0 and not gold_pro:
                 plan = _dc_replace(plan, be_trigger_r=0.0)  # V12: no premature break-even scratch on XAUUSD
             sl_raw = float(arrays[(lead["family"], lead.get("gate", "raw"))][1])
             sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult, sl_floor)
+            max_hold = 0
+            if gold_pro:
+                plan = GOLD_PRO_EXITS.get(tf, plan)
+                sl_mult = float(core.get("sl_atr_mult") or GOLD_PRO_SL_ATR)
+                max_hold = int(GOLD_MAX_HOLD.get(tf, 0))
+            em, ef = entry_mode, entry_frac
+            if (gold_pro or core.get("climax_guard")) and is_climax_chase(x, i, d, lead["family"]):
+                em, ef = "LIMIT_PULLBACK_STRICT", CLIMAX_PULLBACK_FRAC
             sim = simulate_nova_candidate_at(i, d, sl_mult, x, timeframe=tf, cost_rate=cost, decimals=decimals,
-                                             exit_plan=plan, warmup_bars=warmup, entry_mode=entry_mode,
-                                             entry_frac=entry_frac, scale_mode=scale_mode)
+                                             exit_plan=plan, warmup_bars=warmup, entry_mode=em,
+                                             entry_frac=ef, scale_mode=scale_mode, max_hold_override=max_hold)
             if sim is None:
                 continue
+            eb = sim.get("entry_bar_idx")
+            entry_ts = int(x["t"][int(eb)]) if eb is not None and 0 <= int(eb) < n else bar_ts
             resolved_ts = (int(sim["exit_ts"]) + tf_sec) if sim.get("exit_ts") is not None and sim.get("resolved") else None
             cands.append({
                 "i": i, "d": d, "bar_ts": bar_ts, "members": [book[k]["family"] for k in members],
                 "member_keys": [f"{d}:{book[k]['family']}" for k in members], "lead": lead["family"],
                 "lead_name_tr": str(lead.get("name_tr") or lead["family"]), "session_tr": sess_tr,
-                "sim": sim, "plan": plan, "sl_mult": sl_mult, "resolved_ts": resolved_ts,
+                "sim": sim, "plan": plan, "sl_mult": sl_mult, "resolved_ts": resolved_ts, "entry_ts": entry_ts,
                 "win": bool(sim.get("resolved") and float(sim["net_r"]) > 0),
                 "exit_bar_idx": int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else None,
             })
@@ -409,6 +549,11 @@ def decide(
     n_resolved = 0
     ptr = 0
     open_until: dict[int, int] = {1: -1, -1: -1}
+    # V12.3 GoldPro: after a losing exit the same side waits `cooldown` bars (one breakdown wave never books 5-7
+    # stops). The loss is known only once that trade has exited (i > open_until), so the rule is causal.
+    _tf_by_sec = {60: "1m", 300: "5m", 600: "10m", 900: "15m", 1800: "30m", 3600: "1h", 14400: "4h"}
+    cooldown = int(GOLD_PRO_SL_COOLDOWN.get(_tf_by_sec.get(int(tf_sec), ""), 0)) if core.get("gold_pro") else 0
+    last_loss_exit: dict[int, int] = {1: -10**9, -1: -10**9}
     taken: list[dict[str, Any]] = []
     for j, c in enumerate(cands):
         decision_ts = c["bar_ts"] + tf_sec
@@ -439,7 +584,11 @@ def decide(
             continue
         if c["i"] <= open_until[c["d"]]:
             continue  # one position per side
+        if cooldown and c["i"] - last_loss_exit[c["d"]] < cooldown:
+            continue
         open_until[c["d"]] = c["exit_bar_idx"] if c["exit_bar_idx"] is not None else len(x["c"])
+        if cooldown and c["sim"].get("resolved") and float(c["sim"].get("net_r", 0.0)) < 0 and c["exit_bar_idx"] is not None:
+            last_loss_exit[c["d"]] = int(c["exit_bar_idx"])
         taken.append(c)
     return taken
 
@@ -474,7 +623,8 @@ def _signal_dict(c: dict[str, Any], *, symbol: str, tf: str, tf_tr: str, tf_sec:
         "timeframe": tf,
         "timeframe_label_tr": tf_tr,
         "bar_ts": bar_ts,
-        "entry_ts": bar_ts + tf_sec if (i + 1 < n) else bar_ts,
+        # V12.3: the real fill bar (a confirmation / limit entry can fill bars after the signal bar)
+        "entry_ts": int(c.get("entry_ts") or (bar_ts + tf_sec if (i + 1 < n) else bar_ts)),
         "direction": sim["direction"],
         "entry_price": sim["entry_price"],
         "sl_price": sim["sl_price"],
@@ -659,6 +809,22 @@ def _ns(symbol: str, asset_class: str) -> str:
     from app.nova.domain_isolation import learning_namespace
 
     return learning_namespace(symbol, asset_class)
+
+
+MIN_BOOK_PER_SIDE = 2
+
+
+def books_bidirectional_ok(books: Optional[dict[str, Any]], min_per_side: int = MIN_BOOK_PER_SIDE) -> bool:
+    """V12.3: a core may only go live with >= 2 leading specialists in BOTH the long and the short book (a one-sided
+    book can never emit the other direction). Confirm-only members (lagging families) do not count."""
+    if not isinstance(books, dict):
+        return False
+    for d in ("1", "-1"):
+        book = books.get(d) or books.get(int(d)) or []
+        leaders = {str(m.get("family")) for m in book if isinstance(m, dict) and not is_low_grade(str(m.get("family") or ""))}
+        if len(leaders) < min_per_side:
+            return False
+    return True
 
 
 def is_core_slot(slot: Optional[dict[str, Any]]) -> bool:

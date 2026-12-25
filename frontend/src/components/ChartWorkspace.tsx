@@ -34,6 +34,7 @@ import { useSignalEngineLayer } from "@/lib/useSignalEngineLayer";
 import { EngineToggles } from "@/components/EngineToggles";
 import { useSupertrendSignals } from "@/lib/useSupertrendSignals";
 import { heikinAshiBar, toHeikinAshi, type OhlcBar } from "@/lib/heikinAshi";
+import { emaSeries, sessionVwapSeries } from "@/lib/chartIndicators";
 import {
   buildInstantClickedAiLevels,
   chartDeepApi,
@@ -291,6 +292,7 @@ export function ChartWorkspace() {
         borderColor: "#1E2733",
         timeVisible: true,
         secondsVisible: false,
+        fixLeftEdge: true, // the first loaded candle sits on the left edge: no blank dead space before history
       },
       handleScale: { pinch: true },
       autoSize: true,
@@ -444,26 +446,14 @@ export function ChartWorkspace() {
       lastCandleRef.current = candleData.length > 0 ? { ...srcCandles[srcCandles.length - 1] } : null;
     }
 
-    ema20Ref.current?.setData(
-      overlays.emaRibbon
-        ? analysis.indicators.ema20.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
-        : []
-    );
-    ema50Ref.current?.setData(
-      overlays.emaRibbon
-        ? analysis.indicators.ema50.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
-        : []
-    );
-    ema200Ref.current?.setData(
-      overlays.emaRibbon
-        ? analysis.indicators.ema200.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
-        : []
-    );
-    vwapRef.current?.setData(
-      overlays.vwap
-        ? analysis.indicators.vwap.map((p) => ({ time: p.time as unknown as Time, value: p.value }))
-        : []
-    );
+    // V12.3: causal EMA 20 / 50 / 200 and session VWAP over the full drawn history (real candles, never HA), so the
+    // overlay lines span the whole chart instead of only the short /api/analysis tail
+    const indBars = srcCandles as Array<OhlcBar & { volume?: number }>;
+    const toLine = (pts: { time: number; value: number }[]) => pts.map((p) => ({ time: p.time as unknown as Time, value: p.value }));
+    ema20Ref.current?.setData(overlays.emaRibbon ? toLine(emaSeries(indBars, 20)) : []);
+    ema50Ref.current?.setData(overlays.emaRibbon ? toLine(emaSeries(indBars, 50)) : []);
+    ema200Ref.current?.setData(overlays.emaRibbon ? toLine(emaSeries(indBars, 200)) : []);
+    vwapRef.current?.setData(overlays.vwap ? toLine(sessionVwapSeries(indBars)) : []);
 
     const activeZones = analysis.zones.filter((z) => {
       if (z.kind.startsWith("OB_")) return overlays.orderBlocks;

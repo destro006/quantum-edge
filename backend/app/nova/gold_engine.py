@@ -100,3 +100,43 @@ def gold_physics_slot(slot: dict[str, Any]) -> dict[str, Any]:
 def in_gold_1m_window(bar_ts: int) -> bool:
     m = (int(bar_ts) // 60) % 1440
     return any(a <= m < b for a, b in GOLD_1M_WINDOWS_UTC)
+
+
+# ── V12.3 GoldProEngine ────────────────────────────────────────────────────────────────────────────────────────────
+GOLD_PRO_ENGINE = "V12_3_GOLD_PRO"
+ENGINE_LABEL_TR[GOLD_PRO_ENGINE] = "Altın · Pro Motor (makro trend + likidite seansı + hasat çıkışı)"
+
+
+class GoldProEngine:
+    """XAUUSD-only Unified AI Core profile (lookahead = 0, every rule reads bars <= i):
+
+    - macro trend alignment: longs only above EMA200 with EMA50 >= EMA200 * 0.9995 (shorts mirrored);
+    - macro trend alignment, except a sweep-reclaim reversal at an extreme (VWAP -/+ 2.2 sigma or the previous day's
+      low / high) with a strong rejection close (CLV >= 0.72 long / <= 0.28 short), so V-bottoms / tops are taken;
+    - 1m..15m entries only inside the active London + New York liquidity window (06:30 - 17:30 UTC), 30m 06:00 - 19:00;
+    - climax chase guard: a breakout on a > 2.2 ATR shock bar needs a 0.25 R pullback limit or is skipped;
+    - one open trade per direction plus a same-direction cooldown after a losing exit (6 / 3 / 2 bars);
+    - Gold Structural ATR scale, a 1.55 ATR stop, the GOLD_PRO first-passage harvest exit (TP1 65 %, fee-covered
+      lock from be_trigger_r, runner to 2.3R) and an intraday max hold so trades never rot overnight.
+    The core dict below is what a registry slot stores; `unified_ai_core.build_candidates` / `decide` apply it."""
+
+    @staticmethod
+    def pool() -> tuple[tuple[str, str], ...]:
+        from app.nova.unified_ai_core import GOLD_PRO_POOL
+
+        return GOLD_PRO_POOL
+
+    @staticmethod
+    def core(books: dict[str, Any], *, min_agree: int = 1, agree_window: int = 0, p_min: float = 0.0,
+             entry: str = "MARKET") -> dict[str, Any]:
+        from app.nova.unified_ai_core import CORE_ID, GOLD_PRO_SL_ATR
+
+        return {"id": CORE_ID, "books": books, "min_agree": int(min_agree), "agree_window": int(agree_window),
+                "session_gate": True, "rvol_min": 0.0, "p_min": float(p_min), "exit": "", "entry": entry,
+                "scale_mode": "GOLD_STRUCTURAL", "gold_displacement": 0.0, "gold_v12": True, "gold_pro": True,
+                "sl_atr_mult": GOLD_PRO_SL_ATR, "climax_guard": True, "sweep_reversal": True, "engine": GOLD_PRO_ENGINE, "learning_namespace": "gold_xauusd_brain",
+                "prior_strength": 16}
+
+
+def is_gold_pro_slot(slot: Optional[dict[str, Any]]) -> bool:
+    return bool(isinstance(slot, dict) and isinstance(slot.get("core"), dict) and slot["core"].get("gold_pro"))

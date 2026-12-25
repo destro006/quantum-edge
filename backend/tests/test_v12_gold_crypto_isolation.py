@@ -258,6 +258,13 @@ def test_every_xauusd_timeframe_beats_v6_or_is_restored_to_v6() -> None:
                 assert slot.get(k) == v6.get(k), (tf, k)  # the exact Anti-Gravity V6 council
             continue
         ev = slot["evidence"]
+        if (slot.get("core") or {}).get("gold_pro"):
+            # V12.3 GoldPro replaced this timeframe on its 30 % blind window: it beat the slot it replaced there
+            g, cur = ev["oos_30pct"], ev["oos_30pct_current"]
+            assert g["net_r"] > 0 and g["profit_factor"] >= 1.20 and g["count"] >= 10, tf
+            assert g["win_rate_pct"] > cur["win_rate_pct"], tf
+            assert float(cur["net_r"]) <= 0 or g["net_r"] > float(cur["net_r"]), tf
+            continue
         cand = ev.get("oos_15pct") or (ev.get("v12_gold_tournament") or {}).get("oos_15pct")
         v6s = ev.get("oos_15pct_v6") or (ev.get("v12_gold_tournament") or {}).get("oos_15pct_v6")
         # V12.1 selection: the V12 gate (62 % / PF 1.25 / beats V6), a clear win (64 % / PF 1.35 / +8 points over

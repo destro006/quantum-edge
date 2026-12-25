@@ -568,6 +568,18 @@ def sync_and_read_nova_ledger_sync(
                         updates,
                     )
 
+            if computed_signals and slot_fp:
+                # V12.3: rows of the same slot config carry the real fill bar (a confirmation / limit entry fills
+                # bars after the signal bar); only this display timestamp is corrected, never prices or outcomes
+                conn.executemany(
+                    "UPDATE nova_signal_ledger SET entry_ts=? WHERE symbol=? AND timeframe=? AND bar_ts=? AND slot_fp=? AND entry_ts<>?",
+                    [
+                        (int(s["entry_ts"]), str(s["symbol"]), str(s["timeframe"]), int(s["bar_ts"]), str(slot_fp), int(s["entry_ts"]))
+                        for s in computed_signals
+                        if s.get("outcome") in ("TP_HIT", "SL_HIT") and s.get("entry_ts") is not None
+                    ],
+                )
+
             if closed_bars:
                 _resolve_orphaned_open_rows_against_bars(
                     conn,

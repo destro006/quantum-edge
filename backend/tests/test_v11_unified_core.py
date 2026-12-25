@@ -116,8 +116,13 @@ def test_registry_core_slots_are_honest():
     assert cores, "V11 walk-forward promoted no core slot"
     for k, v in cores.items():
         ev = v["evidence"]
-        oos = ev["oos_15pct"]
         assert ev["lookahead_violations"] == 0, k
+        if v["core"].get("gold_pro"):  # V12.3 GoldPro: 70 % train / 30 % blind OOS, must beat the slot it replaced
+            oos, cur = ev["oos_30pct"], ev["oos_30pct_current"]
+            assert oos["count"] >= 10 and oos["net_r"] > 0 and oos["profit_factor"] >= 1.2, k
+            assert oos["win_rate_pct"] > cur["win_rate_pct"], k
+            continue
+        oos = ev["oos_15pct"]
         # V12.1 gold rule: a negative-EV V6 is replaced by a profitable V12 with >= 5 OOS trades on 30m / 1h / 4h
         neg_ev_gold = v.get("engine") == "V12_GOLD" and k.split("|")[1] in ("30m", "1h", "4h") \
             and float((ev.get("oos_15pct_v6") or {}).get("net_r", 0.0)) < 0

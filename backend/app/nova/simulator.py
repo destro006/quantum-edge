@@ -241,6 +241,19 @@ BALANCED_NO_EARLY_BE_EXIT = NovaExitPlan(
     profile_code="BALANCED_NO_EARLY_BE", profile_label_tr="Dengeli Çıkış (TP1 0.95R · %60 · erken BE yok)",
     be_trigger_r=0.0, lock_cost_plus_r=0.20,
 )
+# V12.3 GoldPro first-passage harvest exits (XAUUSD only): TP1 near the gold MFE distribution, a fee-covered lock from
+# be_trigger_r so +0.6R..+0.9R moves stop turning into -1R reversals, runner to 2.3R
+_GOLD_PRO_TP1_BE = {"1m": (0.75, 0.59), "5m": (0.75, 0.59), "10m": (0.78, 0.62), "15m": (0.80, 0.64),
+                    "30m": (0.85, 0.68), "1h": (0.88, 0.70), "4h": (0.88, 0.70)}
+GOLD_PRO_EXITS: dict[str, NovaExitPlan] = {
+    tf: NovaExitPlan(
+        tp1_r=tp1, tp1_part=0.65, lock_r_after_tp1=0.22, tp2_r=2.30, trail_atr_mult=1.85, max_fee_to_tp1_ratio=0.19,
+        profile_code="GOLD_PRO", profile_label_tr=f"Altın Pro Hasat Çıkışı (TP1 {tp1:.2f}R · %65 · BE {be:.2f}R)",
+        be_trigger_r=be, be_buffer_r=0.10, lock_cost_plus_r=0.18,
+    )
+    for tf, (tp1, be) in _GOLD_PRO_TP1_BE.items()
+}
+GOLD_MAX_HOLD: dict[str, int] = {"1m": 45, "5m": 36, "10m": 32, "15m": 28, "30m": 24, "1h": 22, "4h": 18}
 PRECISION_EXITS: dict[str, NovaExitPlan] = {
     "PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT,
     "GOLD_1M_SCALP": GOLD_1M_SCALP_EXIT, "GOLD_SWING_092": GOLD_SWING_092_EXIT, "GOLD_WIDE_RUNNER": GOLD_WIDE_RUNNER_EXIT,
@@ -416,9 +429,12 @@ def simulate_nova_candidate_at(
     entry_wait_bars: int = 3,
     sl_buffer_atr: float = 0.0,
     scale_mode: str = "LEGACY",
+    max_hold_override: int = 0,
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
+    `max_hold_override` > 0 replaces the timeframe's default max hold (V12.3 GoldPro: intraday gold never rots
+    overnight); 0 keeps every existing path bit-identical.
     `scale_mode`: "LEGACY" (TF_STRUCTURAL_ATR_SCALE, the default: untouched legacy / locked slots stay bit-identical) or
     "NATURAL_STRUCTURAL" (NATURAL_STRUCTURAL_ATR_SCALE, Unified AI Core slots); the fee guard is the same in both.
     If `idx + 1 + entry_delay_bars >= n` (the latest just-closed bar with no fill bar yet), emits an `OPEN` live signal
@@ -573,7 +589,7 @@ def simulate_nova_candidate_at(
     tp1_price = entry_raw + d * exit_plan.tp1_r * risk
     tp2_price = entry_raw + d * exit_plan.tp2_r * risk
     cost_r = cost_px / risk
-    max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 28)
+    max_hold = int(max_hold_override) if int(max_hold_override or 0) > 0 else TIMEFRAME_MAX_HOLD.get(timeframe, 28)
     plan_fields: dict[str, Any] = {}
     if mode != "MARKET" or buf > 0:
         plan_fields = {"entry_mode": mode, "entry_fill": entry_fill_kind, "entry_ref_price": round(ref_entry, decimals),

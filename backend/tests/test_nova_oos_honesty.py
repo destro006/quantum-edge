@@ -232,7 +232,16 @@ def test_history_never_invents_a_synthetic_tail(monkeypatch: Any, tmp_path: Path
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(history, "_cache_table_ready_path", None)
     monkeypatch.setattr(history, "_fetch_yahoo_deep", _yahoo)
-    pack = asyncio.run(history.load_deep_chart_history("XAUUSD", "15m", "1G", allow_network=True))
+    from app.database import ring_store
+
+    # isolate from bars other tests left in the shared in-memory ring (on a closed-market day such as 25 Dec those
+    # stale bars looked "complete" and the network fetch under test never ran)
+    saved = list(ring_store.get_candles("XAUUSD", "15m") or [])
+    ring_store.set_candles("XAUUSD", "15m", [])
+    try:
+        pack = asyncio.run(history.load_deep_chart_history("XAUUSD", "15m", "1G", allow_network=True))
+    finally:
+        ring_store.set_candles("XAUUSD", "15m", saved)
     # Other tests may have left real bars in the shared ring/cache; what matters is that nothing synthetic
     # is ever appended after the newest real bar.
     last_real = max(int(b["time"]) for b in pack["_all_with_warmup"] if not b.get("synthetic"))

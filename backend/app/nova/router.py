@@ -94,11 +94,24 @@ MACRO_NATIVE_LOADER_RANGE_FOR_TF: dict[str, str] = {
     "1h": "8A",
     "4h": "2Y",
 }
+# V12.3 GoldPro: XAUUSD 5m / 10m evaluate the full 60-day native window (up to 12,000 bars, research depth) so the
+# 70 % train / 30 % blind OOS split spans ~42 + ~18 days instead of 2.5 days of 20-day history
+# (the history resolver compares calendar bars with the cap: 60 d of 5m = 17,280 calendar bars, so the research cap is
+# passed to stay native, and the evaluation keeps the newest GOLD_DEEP_MAX_EVAL_BARS real bars)
+GOLD_DEEP_LOADER: dict[str, tuple[str, int]] = {"5m": ("2A", 18000), "10m": ("2A", 18000)}
+GOLD_DEEP_MAX_EVAL_BARS = 12000
 _BG_DEEPEN_LAST: dict[tuple[str, str], float] = {}
 BG_DEEPEN_MIN_INTERVAL_SEC = 3600.0
 
 
+def gold_deep_loader(symbol: str, nova_tf: str) -> tuple[str, int] | None:
+    return GOLD_DEEP_LOADER.get(nova_tf) if str(symbol or "").upper() == "XAUUSD" else None
+
+
 def native_loader_range(symbol: str, nova_tf: str) -> str:
+    deep = gold_deep_loader(symbol, nova_tf)
+    if deep is not None:
+        return deep[0]
     try:
         is_crypto = get_instrument(symbol).asset_class == "CRYPTO"
     except Exception:
@@ -214,6 +227,11 @@ async def _get_cached_adaptive_weights(now_ts: float) -> dict[str, Any]:
     return fresh
 
 
+def _loader_max_bars(symbol: str, nova_tf: str, loader_range: str) -> int:
+    deep = gold_deep_loader(symbol, nova_tf)
+    return int(deep[1]) if deep is not None and deep[0] == loader_range else 0
+
+
 def _schedule_bg_network_history_refresh(symbol: str, nova_tf: str, loader_range: str) -> None:
     key = (symbol, nova_tf)
     cur = _BG_HIST_REFRESH_TASKS.get(key)
@@ -228,6 +246,7 @@ def _schedule_bg_network_history_refresh(symbol: str, nova_tf: str, loader_range
                 range_key=loader_range,
                 allow_network=True,
                 include_warmup_bars=NOVA_WARMUP_BARS + 60,
+                max_bars=_loader_max_bars(symbol, nova_tf, loader_range),
             )
         except Exception:
             pass
@@ -269,6 +288,7 @@ async def load_native_closed_bars_for_nova(
             range_key=loader_range,
             allow_network=False,
             include_warmup_bars=NOVA_WARMUP_BARS + 60,
+            max_bars=_loader_max_bars(symbol, nova_tf, loader_range),
         )
         raw = hist.get("_all_with_warmup") or ((hist.get("warmup_candles") or []) + (hist.get("candles") or []))
     except Exception as exc:
@@ -276,6 +296,8 @@ async def load_native_closed_bars_for_nova(
         raw = []
 
     closed_local = filter_strictly_closed_bars(raw, nova_tf, now_ts=now_ts)
+    if gold_deep_loader(symbol, nova_tf) is not None and len(closed_local) > GOLD_DEEP_MAX_EVAL_BARS:
+        closed_local = closed_local[-GOLD_DEEP_MAX_EVAL_BARS:]
     tf_sec = TF_SEC_MAP.get(nova_tf, 900)
 
     if len(closed_local) >= NOVA_WARMUP_BARS + 10:
@@ -299,6 +321,7 @@ async def load_native_closed_bars_for_nova(
             range_key=loader_range,
             allow_network=True,
             include_warmup_bars=NOVA_WARMUP_BARS + 60,
+            max_bars=_loader_max_bars(symbol, nova_tf, loader_range),
         )
         raw_net = hist_net.get("_all_with_warmup") or (
             (hist_net.get("warmup_candles") or []) + (hist_net.get("candles") or [])

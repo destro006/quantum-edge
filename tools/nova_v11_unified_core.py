@@ -153,8 +153,12 @@ class CoreLab:
                 book.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
                 if len(book) >= k:
                     break
-            books[str(d)] = book  # asymmetric: a side without a proven structural trigger stays empty
-        if not books["1"] and not books["-1"]:
+            books[str(d)] = book
+        # V12.3: a one-sided book can never emit the other direction (XAUUSD 30m / ADA 30m had long = []):
+        # both the long and the short book need >= 2 specialists, otherwise the setting is rejected
+        from app.nova.unified_ai_core import books_bidirectional_ok
+
+        if not books_bidirectional_ok(books):
             return None
         return books
 
