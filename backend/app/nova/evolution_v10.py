@@ -34,20 +34,26 @@ from app.nova.adaptive_weights import AdwinDetector
 TARGET_WR = 70.0
 TARGET_PF = 1.30
 MIN_HEALTHY_N = 20
+# V10.1: only genuine winners (OOS WR >= 63 % and PF >= 1.50) stay locked; weak former locks are open to evolution
 LOCKED_CELLS = frozenset({
-    "XAUUSD|30m", "BTC/USDT|1h", "BTC/USDT|1m", "BTC/USDT|15m", "ETH/USDT|1h", "SOL/USDT|1h", "BNB/USDT|5m",
-    "XRP/USDT|15m", "XRP/USDT|30m", "XRP/USDT|1h", "DOGE/USDT|15m", "DOGE/USDT|30m", "DOGE/USDT|4h",
+    "BTC/USDT|1h", "BTC/USDT|30m", "XRP/USDT|1h", "XRP/USDT|30m", "SOL/USDT|1h", "DOGE/USDT|30m",
+    "ETH/USDT|1h", "ETH/USDT|10m", "ETH/USDT|30m", "DOGE/USDT|4h",
 })
 TIER1_ARMS: dict[str, dict[str, Any]] = {
-    "ENTRY_CONFIRM": {"mode": "BODY_CLOSE_CONFIRM", "wait": 3},
-    "ENTRY_LIMIT_30": {"mode": "LIMIT_PULLBACK", "frac": 0.30, "wait": 3},
+    # V10.1: confirmation / pullback arms use the strict plans (cancel / expire, never a late market chase)
+    "ENTRY_CONFIRM": {"mode": "BODY_CLOSE_STRICT", "wait": 3},
+    "ENTRY_LIMIT_30": {"mode": "LIMIT_PULLBACK_STRICT", "frac": 0.30, "wait": 3},
     "SL_BUFFER_25": {"sl_buffer_atr": 0.25},
     "WIDE_RUNNER": {"exit_override": "WIDE_RUNNER"},
     "NO_EARLY_BE": {"exit_override": "NO_EARLY_BE"},
+    "PRECISION_BALANCED": {"exit_override": "PRECISION_BALANCED"},
+    "PRECISION_65_SCALP": {"exit_override": "PRECISION_65_SCALP"},
 }
 ARM_LABEL_TR = {
-    "ENTRY_CONFIRM": "Gövde kapanışı onaylı giriş",
-    "ENTRY_LIMIT_30": "Limit geri çekilme girişi (%30)",
+    "ENTRY_CONFIRM": "Kesin gövde kapanışı onaylı giriş",
+    "ENTRY_LIMIT_30": "Kesin limit geri çekilme girişi (%30)",
+    "PRECISION_BALANCED": "Hassas dengeli çıkış (TP1 0.95R)",
+    "PRECISION_65_SCALP": "Hassas %65 scalp çıkışı (TP1 0.85R)",
     "SL_BUFFER_25": "Stop tamponu +0.25 ATR",
     "WIDE_RUNNER": "Geniş koşucu çıkışı (TP1 ≥ 1R, koşucu ≥ 3R)",
     "NO_EARLY_BE": "Erken başabaş kapalı",
@@ -184,9 +190,7 @@ def holdout_split(signals: Sequence[dict[str, Any]], tf_sec: int, frac: float = 
 
 def replay(signals: Sequence[dict[str, Any]], x: dict[str, np.ndarray], *, timeframe: str, cost_rate: float, decimals: int,
            plan: Optional[dict[str, Any]]) -> list[float]:
-    from dataclasses import replace
-
-    from app.nova.simulator import NovaExitPlan, simulate_nova_candidate_at
+    from app.nova.simulator import NovaExitPlan, apply_exit_override, exit_override_sl_floor, simulate_nova_candidate_at
 
     t = x["t"].astype(np.int64)
     idx_of = {int(v): i for i, v in enumerate(t)}
@@ -197,13 +201,10 @@ def replay(signals: Sequence[dict[str, Any]], x: dict[str, np.ndarray], *, timef
         i = idx_of.get(int(s["bar_ts"]))
         if i is None:
             continue
-        ep = NovaExitPlan(**ctx["exit_plan"])
-        if p.get("exit_override") == "WIDE_RUNNER":
-            ep = replace(ep, tp1_r=max(ep.tp1_r, 1.0), tp1_part=0.5, tp2_r=max(ep.tp2_r, 3.0))
-        elif p.get("exit_override") == "NO_EARLY_BE":
-            ep = replace(ep, be_trigger_r=0.0)
+        ep = apply_exit_override(NovaExitPlan(**ctx["exit_plan"]), p.get("exit_override"))
+        sl_mult = max(float(ctx["sl_atr_mult"]), exit_override_sl_floor(p.get("exit_override"), timeframe))
         sim = simulate_nova_candidate_at(
-            i, 1 if s["direction"] == "BUY" else -1, float(ctx["sl_atr_mult"]), x, timeframe=timeframe, cost_rate=cost_rate,
+            i, 1 if s["direction"] == "BUY" else -1, sl_mult, x, timeframe=timeframe, cost_rate=cost_rate,
             decimals=decimals, exit_plan=ep, warmup_bars=int(ctx.get("warmup", 210)), entry_mode=str(p.get("mode", "MARKET")),
             entry_frac=float(p.get("frac", 0.0)), entry_wait_bars=int(p.get("wait", 3)), sl_buffer_atr=float(p.get("sl_buffer_atr", 0.0)),
         )

@@ -120,7 +120,7 @@ from app.ai.claude_reviewer import background_claude_review_outcome_loop
 from app.ai.agent_desk import background_agent_desk_loop
 from app.apex import apex_router, background_apex_loop, init_apex_db
 from app.nova import init_nova_db
-from app.nova.router import background_nova_loop, router as nova_router
+from app.nova.router import background_daily_accuracy_loop, background_nova_loop, router as nova_router
 from app.notifications.release_notice import background_release_notice
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.simulation.test_reporting import (
@@ -342,11 +342,14 @@ async def lifespan(_app: FastAPI):
     except Exception:
         _startup_logger.exception("APEX init_apex_db warning during boot; continuing")
     try:
-        from app.auth.store import bootstrap_admin_from_env
+        from app.auth.store import bootstrap_admin_from_env, purge_test_accounts
 
         _adm = await asyncio.to_thread(bootstrap_admin_from_env)
         if _adm:
             _startup_logger.info("Admin account bootstrap from environment: %s", _adm)
+        _purged = await asyncio.to_thread(purge_test_accounts)
+        if _purged:
+            _startup_logger.info("Removed %d verification member accounts", _purged)
     except Exception:
         _startup_logger.exception("Admin bootstrap warning; continuing")
     try:
@@ -381,6 +384,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("pool80_loop", background_pool80_loop)),
         asyncio.create_task(_supervised_loop("hourly_blind_trainer", background_hourly_blind_trainer_loop)),
         asyncio.create_task(_supervised_loop("live_arena_3mode", background_live_arena_loop)),
+        asyncio.create_task(_supervised_loop("nova_daily_accuracy_governor", background_daily_accuracy_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
         # Shadow meta-label engine: scores and records every NFI candidate, never trades

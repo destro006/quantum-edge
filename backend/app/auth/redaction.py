@@ -32,7 +32,8 @@ _DROP_KEYS = frozenset({
     "last_postmortem", "last_fix", "last_validation", "brain_key", "brain_label_tr", "exit_profile", "pathology",
     "feature_importance", "features", "feature_names", "engine_votes", "votes", "voters", "council", "council_members",
     "team", "winning_team", "indicator", "indicators", "indicator_values", "strategy_params", "recipe",
-    "specialist_weights", "engine_weights", "sub_engine", "sub_engines", "entry_modes", "context_id",
+    "specialist_weights", "engine_weights", "sub_engine", "sub_engines", "entry_modes", "context_id", "meta_gate", "meta_p",
+    "min_confluence", "entry_policy",
 })
 _RENAME_KEYS = {
     "council_title_tr": COUNCIL_TITLE_TR,

@@ -2913,6 +2913,1585 @@
         }
       },
       "generated_at": "2026-12-24T11:20:24Z"
+    },
+    "v10_1_precision60": {
+      "protocol": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+      "promoted": [
+        "BNB/USDT|1h",
+        "DOGE/USDT|15m",
+        "DOGE/USDT|1m",
+        "DOGE/USDT|5m",
+        "SOL/USDT|10m",
+        "SOL/USDT|4h",
+        "XRP/USDT|15m"
+      ],
+      "locked_winners": [
+        "BTC/USDT|1h",
+        "BTC/USDT|30m",
+        "DOGE/USDT|30m",
+        "DOGE/USDT|4h",
+        "ETH/USDT|10m",
+        "ETH/USDT|1h",
+        "ETH/USDT|30m",
+        "SOL/USDT|1h",
+        "XRP/USDT|1h",
+        "XRP/USDT|30m"
+      ],
+      "cells": {
+        "BTC/USDT|15m": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 73,
+            "win_rate_pct": 60.3,
+            "profit_factor": 1.4,
+            "net_r": 10.04,
+            "expectancy_r": 0.138,
+            "avg_win_r": 0.805,
+            "avg_loss_r": 0.875,
+            "max_dd_r": 11.32,
+            "payoff": 0.92,
+            "break_even_wr_pct": 52.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|30m": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 91,
+            "win_rate_pct": 73.6,
+            "profit_factor": 2.4,
+            "net_r": 35.14,
+            "expectancy_r": 0.386,
+            "avg_win_r": 0.899,
+            "avg_loss_r": 1.045,
+            "max_dd_r": 7.87,
+            "payoff": 0.86,
+            "break_even_wr_pct": 53.8,
+            "flags": []
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|1h": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 43,
+            "win_rate_pct": 72.1,
+            "profit_factor": 2.73,
+            "net_r": 20.33,
+            "expectancy_r": 0.473,
+            "avg_win_r": 1.035,
+            "avg_loss_r": 0.978,
+            "max_dd_r": 2.59,
+            "payoff": 1.06,
+            "break_even_wr_pct": 48.6,
+            "flags": []
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|4h": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_LIMIT_15@0.58",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "PF 1.20 altında (1.07)",
+          "oos_baseline": {
+            "count": 38,
+            "win_rate_pct": 71.1,
+            "profit_factor": 0.98,
+            "net_r": -0.26,
+            "expectancy_r": -0.007,
+            "avg_win_r": 0.413,
+            "avg_loss_r": 1.038,
+            "max_dd_r": 5.72,
+            "payoff": 0.4,
+            "break_even_wr_pct": 71.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          },
+          "oos_candidate": {
+            "count": 15,
+            "win_rate_pct": 66.7,
+            "profit_factor": 1.07,
+            "net_r": 0.34,
+            "expectancy_r": 0.022,
+            "avg_win_r": 0.545,
+            "avg_loss_r": 1.023,
+            "max_dd_r": 2.92,
+            "payoff": 0.53,
+            "break_even_wr_pct": 65.2,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "BTC/USDT|10m": {
+          "status": "REJECTED",
+          "chosen": "T1_PREC_BAL@0.58",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-6.11)",
+          "oos_baseline": {
+            "count": 54,
+            "win_rate_pct": 53.7,
+            "profit_factor": 0.89,
+            "net_r": -2.38,
+            "expectancy_r": -0.044,
+            "avg_win_r": 0.635,
+            "avg_loss_r": 0.832,
+            "max_dd_r": 9.81,
+            "payoff": 0.76,
+            "break_even_wr_pct": 56.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 47,
+            "win_rate_pct": 57.4,
+            "profit_factor": 0.7,
+            "net_r": -6.11,
+            "expectancy_r": -0.13,
+            "avg_win_r": 0.522,
+            "avg_loss_r": 1.01,
+            "max_dd_r": 12.53,
+            "payoff": 0.52,
+            "break_even_wr_pct": 65.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          }
+        },
+        "ETH/USDT|5m": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 61,
+            "win_rate_pct": 62.3,
+            "profit_factor": 1.68,
+            "net_r": 13.79,
+            "expectancy_r": 0.226,
+            "avg_win_r": 0.898,
+            "avg_loss_r": 0.884,
+            "max_dd_r": 11.26,
+            "payoff": 1.02,
+            "break_even_wr_pct": 49.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "ETH/USDT|10m": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 48,
+            "win_rate_pct": 64.6,
+            "profit_factor": 1.63,
+            "net_r": 9.34,
+            "expectancy_r": 0.195,
+            "avg_win_r": 0.782,
+            "avg_loss_r": 0.877,
+            "max_dd_r": 6.27,
+            "payoff": 0.89,
+            "break_even_wr_pct": 52.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|5m": {
+          "status": "REJECTED",
+          "chosen": "T2_COMPACT@0.62",
+          "tier": "TIER2_COMPACT_BOOK",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-3.41)",
+          "oos_baseline": {
+            "count": 51,
+            "win_rate_pct": 29.4,
+            "profit_factor": 0.39,
+            "net_r": -19.29,
+            "expectancy_r": -0.378,
+            "avg_win_r": 0.837,
+            "avg_loss_r": 0.884,
+            "max_dd_r": 22.22,
+            "payoff": 0.95,
+            "break_even_wr_pct": 51.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 25,
+            "win_rate_pct": 48.0,
+            "profit_factor": 0.75,
+            "net_r": -3.41,
+            "expectancy_r": -0.136,
+            "avg_win_r": 0.859,
+            "avg_loss_r": 1.055,
+            "max_dd_r": 7.19,
+            "payoff": 0.81,
+            "break_even_wr_pct": 55.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "ETH/USDT|30m": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 54,
+            "win_rate_pct": 64.8,
+            "profit_factor": 1.54,
+            "net_r": 10.89,
+            "expectancy_r": 0.202,
+            "avg_win_r": 0.886,
+            "avg_loss_r": 1.059,
+            "max_dd_r": 3.17,
+            "payoff": 0.84,
+            "break_even_wr_pct": 54.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "ETH/USDT|1h": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 85,
+            "win_rate_pct": 65.9,
+            "profit_factor": 2.32,
+            "net_r": 35.74,
+            "expectancy_r": 0.421,
+            "avg_win_r": 1.121,
+            "avg_loss_r": 0.932,
+            "max_dd_r": 5.76,
+            "payoff": 1.2,
+            "break_even_wr_pct": 45.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BTC/USDT|1m": {
+          "status": "NO_CANDIDATE",
+          "chosen": "",
+          "tier": null,
+          "promote": false,
+          "gate_reason_tr": "DEV katlarında hassas hedefte temel slotu geçen pozitif aday yok",
+          "oos_baseline": {
+            "count": 42,
+            "win_rate_pct": 40.5,
+            "profit_factor": 1.32,
+            "net_r": 3.74,
+            "expectancy_r": 0.089,
+            "avg_win_r": 0.918,
+            "avg_loss_r": 0.475,
+            "max_dd_r": 8.71,
+            "payoff": 1.93,
+            "break_even_wr_pct": 34.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "ETH/USDT|15m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM_SCALP@0.54",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "sinyal sayısı yetersiz (15 < 17)",
+          "oos_baseline": {
+            "count": 44,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.92,
+            "net_r": -1.61,
+            "expectancy_r": -0.037,
+            "avg_win_r": 0.808,
+            "avg_loss_r": 0.881,
+            "max_dd_r": 9.94,
+            "payoff": 0.92,
+            "break_even_wr_pct": 52.2,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 15,
+            "win_rate_pct": 80.0,
+            "profit_factor": 3.01,
+            "net_r": 4.8,
+            "expectancy_r": 0.32,
+            "avg_win_r": 0.599,
+            "avg_loss_r": 0.797,
+            "max_dd_r": 2.39,
+            "payoff": 0.75,
+            "break_even_wr_pct": 57.1,
+            "flags": []
+          }
+        },
+        "ETH/USDT|4h": {
+          "status": "NO_CANDIDATE",
+          "chosen": "",
+          "tier": null,
+          "promote": false,
+          "gate_reason_tr": "DEV katlarında hassas hedefte temel slotu geçen pozitif aday yok",
+          "oos_baseline": {
+            "count": 43,
+            "win_rate_pct": 62.8,
+            "profit_factor": 1.13,
+            "net_r": 2.04,
+            "expectancy_r": 0.047,
+            "avg_win_r": 0.647,
+            "avg_loss_r": 0.965,
+            "max_dd_r": 6.13,
+            "payoff": 0.67,
+            "break_even_wr_pct": 59.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "ETH/USDT|1m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM_BAL@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "%60 tabanına ulaşamadı (%57.1) ve +4 puan + net R + PF iyileşmesi yok",
+          "oos_baseline": {
+            "count": 51,
+            "win_rate_pct": 52.9,
+            "profit_factor": 1.25,
+            "net_r": 3.12,
+            "expectancy_r": 0.061,
+            "avg_win_r": 0.586,
+            "avg_loss_r": 0.529,
+            "max_dd_r": 4.69,
+            "payoff": 1.11,
+            "break_even_wr_pct": 47.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 28,
+            "win_rate_pct": 57.1,
+            "profit_factor": 1.31,
+            "net_r": 1.83,
+            "expectancy_r": 0.065,
+            "avg_win_r": 0.485,
+            "avg_loss_r": 0.494,
+            "max_dd_r": 2.81,
+            "payoff": 0.98,
+            "break_even_wr_pct": 50.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "SOL/USDT|10m": {
+          "status": "PROMOTED",
+          "chosen": "T1_CONFLUENCE2@0.00",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "isabet +7.9 puan, net R ve PF zayıf temel slotu geçti",
+          "oos_baseline": {
+            "count": 30,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.89,
+            "net_r": -1.25,
+            "expectancy_r": -0.042,
+            "avg_win_r": 0.643,
+            "avg_loss_r": 0.727,
+            "max_dd_r": 5.1,
+            "payoff": 0.88,
+            "break_even_wr_pct": 53.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 19,
+            "win_rate_pct": 57.9,
+            "profit_factor": 1.32,
+            "net_r": 1.58,
+            "expectancy_r": 0.083,
+            "avg_win_r": 0.597,
+            "avg_loss_r": 0.623,
+            "max_dd_r": 2.08,
+            "payoff": 0.96,
+            "break_even_wr_pct": 51.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "SOL/USDT|30m": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 64,
+            "win_rate_pct": 62.5,
+            "profit_factor": 1.33,
+            "net_r": 7.98,
+            "expectancy_r": 0.125,
+            "avg_win_r": 0.809,
+            "avg_loss_r": 1.016,
+            "max_dd_r": 6.35,
+            "payoff": 0.8,
+            "break_even_wr_pct": 55.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "SOL/USDT|1h": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 27,
+            "win_rate_pct": 74.1,
+            "profit_factor": 2.17,
+            "net_r": 8.55,
+            "expectancy_r": 0.317,
+            "avg_win_r": 0.793,
+            "avg_loss_r": 1.045,
+            "max_dd_r": 3.13,
+            "payoff": 0.76,
+            "break_even_wr_pct": 56.9,
+            "flags": []
+          },
+          "oos_candidate": null
+        },
+        "SOL/USDT|5m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "kazanç/kayıp asimetrisi tuzağı",
+          "oos_baseline": {
+            "count": 55,
+            "win_rate_pct": 61.8,
+            "profit_factor": 1.02,
+            "net_r": 0.21,
+            "expectancy_r": 0.004,
+            "avg_win_r": 0.382,
+            "avg_loss_r": 0.608,
+            "max_dd_r": 9.32,
+            "payoff": 0.63,
+            "break_even_wr_pct": 61.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 27,
+            "win_rate_pct": 70.4,
+            "profit_factor": 1.28,
+            "net_r": 1.24,
+            "expectancy_r": 0.046,
+            "avg_win_r": 0.296,
+            "avg_loss_r": 0.548,
+            "max_dd_r": 2.67,
+            "payoff": 0.54,
+            "break_even_wr_pct": 64.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "SOL/USDT|4h": {
+          "status": "PROMOTED",
+          "chosen": "BASELINE@0.62",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "OOS isabet %76.0 ≥ %60, net R 7.69 > 0, PF 2.52",
+          "oos_baseline": {
+            "count": 55,
+            "win_rate_pct": 61.8,
+            "profit_factor": 1.18,
+            "net_r": 3.57,
+            "expectancy_r": 0.065,
+            "avg_win_r": 0.694,
+            "avg_loss_r": 0.953,
+            "max_dd_r": 6.21,
+            "payoff": 0.73,
+            "break_even_wr_pct": 57.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 25,
+            "win_rate_pct": 76.0,
+            "profit_factor": 2.52,
+            "net_r": 7.69,
+            "expectancy_r": 0.308,
+            "avg_win_r": 0.672,
+            "avg_loss_r": 0.845,
+            "max_dd_r": 1.52,
+            "payoff": 0.8,
+            "break_even_wr_pct": 55.7,
+            "flags": []
+          }
+        },
+        "SOL/USDT|15m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-3.01)",
+          "oos_baseline": {
+            "count": 40,
+            "win_rate_pct": 35.0,
+            "profit_factor": 0.68,
+            "net_r": -6.47,
+            "expectancy_r": -0.162,
+            "avg_win_r": 1.0,
+            "avg_loss_r": 0.787,
+            "max_dd_r": 10.91,
+            "payoff": 1.27,
+            "break_even_wr_pct": 44.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 28,
+            "win_rate_pct": 42.9,
+            "profit_factor": 0.78,
+            "net_r": -3.01,
+            "expectancy_r": -0.108,
+            "avg_win_r": 0.911,
+            "avg_loss_r": 0.871,
+            "max_dd_r": 6.43,
+            "payoff": 1.05,
+            "break_even_wr_pct": 48.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "SOL/USDT|1m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM_BAL@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-5.0)",
+          "oos_baseline": {
+            "count": 56,
+            "win_rate_pct": 44.6,
+            "profit_factor": 0.67,
+            "net_r": -6.72,
+            "expectancy_r": -0.12,
+            "avg_win_r": 0.547,
+            "avg_loss_r": 0.658,
+            "max_dd_r": 14.76,
+            "payoff": 0.83,
+            "break_even_wr_pct": 54.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 38,
+            "win_rate_pct": 55.3,
+            "profit_factor": 0.59,
+            "net_r": -5.0,
+            "expectancy_r": -0.132,
+            "avg_win_r": 0.34,
+            "avg_loss_r": 0.714,
+            "max_dd_r": 8.86,
+            "payoff": 0.48,
+            "break_even_wr_pct": 67.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          }
+        },
+        "BNB/USDT|10m": {
+          "status": "NO_CANDIDATE",
+          "chosen": "",
+          "tier": null,
+          "promote": false,
+          "gate_reason_tr": "DEV katlarında hassas hedefte temel slotu geçen pozitif aday yok",
+          "oos_baseline": {
+            "count": 55,
+            "win_rate_pct": 49.1,
+            "profit_factor": 1.27,
+            "net_r": 5.26,
+            "expectancy_r": 0.096,
+            "avg_win_r": 0.922,
+            "avg_loss_r": 0.701,
+            "max_dd_r": 6.63,
+            "payoff": 1.32,
+            "break_even_wr_pct": 43.2,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BNB/USDT|30m": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 25,
+            "win_rate_pct": 68.0,
+            "profit_factor": 1.87,
+            "net_r": 6.26,
+            "expectancy_r": 0.25,
+            "avg_win_r": 0.793,
+            "avg_loss_r": 0.903,
+            "max_dd_r": 2.84,
+            "payoff": 0.88,
+            "break_even_wr_pct": 53.2,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BNB/USDT|1m": {
+          "status": "REJECTED",
+          "chosen": "T1_PREC_BAL@0.50",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "sinyal sayısı yetersiz (14 < 16)",
+          "oos_baseline": {
+            "count": 41,
+            "win_rate_pct": 31.7,
+            "profit_factor": 0.37,
+            "net_r": -12.06,
+            "expectancy_r": -0.294,
+            "avg_win_r": 0.546,
+            "avg_loss_r": 0.684,
+            "max_dd_r": 13.55,
+            "payoff": 0.8,
+            "break_even_wr_pct": 55.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 14,
+            "win_rate_pct": 35.7,
+            "profit_factor": 0.69,
+            "net_r": -1.29,
+            "expectancy_r": -0.092,
+            "avg_win_r": 0.566,
+            "avg_loss_r": 0.457,
+            "max_dd_r": 2.67,
+            "payoff": 1.24,
+            "break_even_wr_pct": 44.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "BNB/USDT|4h": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 51,
+            "win_rate_pct": 62.7,
+            "profit_factor": 1.5,
+            "net_r": 8.85,
+            "expectancy_r": 0.173,
+            "avg_win_r": 0.833,
+            "avg_loss_r": 0.937,
+            "max_dd_r": 8.14,
+            "payoff": 0.89,
+            "break_even_wr_pct": 52.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BNB/USDT|5m": {
+          "status": "REJECTED",
+          "chosen": "T2_COMPACT@0.62",
+          "tier": "TIER2_COMPACT_BOOK",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-5.57)",
+          "oos_baseline": {
+            "count": 28,
+            "win_rate_pct": 67.9,
+            "profit_factor": 1.19,
+            "net_r": 1.66,
+            "expectancy_r": 0.059,
+            "avg_win_r": 0.542,
+            "avg_loss_r": 0.959,
+            "max_dd_r": 6.15,
+            "payoff": 0.57,
+            "break_even_wr_pct": 63.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 15,
+            "win_rate_pct": 40.0,
+            "profit_factor": 0.4,
+            "net_r": -5.57,
+            "expectancy_r": -0.371,
+            "avg_win_r": 0.617,
+            "avg_loss_r": 1.03,
+            "max_dd_r": 5.94,
+            "payoff": 0.6,
+            "break_even_wr_pct": 62.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "BNB/USDT|15m": {
+          "status": "REJECTED",
+          "chosen": "BASELINE@0.54",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "%60 tabanına ulaşamadı (%57.9) ve +4 puan + net R + PF iyileşmesi yok",
+          "oos_baseline": {
+            "count": 71,
+            "win_rate_pct": 59.2,
+            "profit_factor": 1.43,
+            "net_r": 10.98,
+            "expectancy_r": 0.155,
+            "avg_win_r": 0.866,
+            "avg_loss_r": 0.876,
+            "max_dd_r": 11.45,
+            "payoff": 0.99,
+            "break_even_wr_pct": 50.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 38,
+            "win_rate_pct": 57.9,
+            "profit_factor": 1.3,
+            "net_r": 4.67,
+            "expectancy_r": 0.123,
+            "avg_win_r": 0.914,
+            "avg_loss_r": 0.965,
+            "max_dd_r": 6.48,
+            "payoff": 0.95,
+            "break_even_wr_pct": 51.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "XRP/USDT|5m": {
+          "status": "HEALTHY_AUDIT",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 35,
+            "win_rate_pct": 60.0,
+            "profit_factor": 1.64,
+            "net_r": 4.06,
+            "expectancy_r": 0.116,
+            "avg_win_r": 0.497,
+            "avg_loss_r": 0.455,
+            "max_dd_r": 2.84,
+            "payoff": 1.09,
+            "break_even_wr_pct": 47.8,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "BNB/USDT|1h": {
+          "status": "PROMOTED",
+          "chosen": "T1_PREC_BAL@0.54",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "OOS isabet %68.4 ≥ %60, net R 2.55 > 0, PF 1.47",
+          "oos_baseline": {
+            "count": 35,
+            "win_rate_pct": 54.3,
+            "profit_factor": 0.99,
+            "net_r": -0.18,
+            "expectancy_r": -0.005,
+            "avg_win_r": 0.714,
+            "avg_loss_r": 0.86,
+            "max_dd_r": 5.07,
+            "payoff": 0.83,
+            "break_even_wr_pct": 54.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 19,
+            "win_rate_pct": 68.4,
+            "profit_factor": 1.47,
+            "net_r": 2.55,
+            "expectancy_r": 0.134,
+            "avg_win_r": 0.612,
+            "avg_loss_r": 0.901,
+            "max_dd_r": 2.04,
+            "payoff": 0.68,
+            "break_even_wr_pct": 59.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "XRP/USDT|30m": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 85,
+            "win_rate_pct": 65.9,
+            "profit_factor": 1.94,
+            "net_r": 25.4,
+            "expectancy_r": 0.299,
+            "avg_win_r": 0.937,
+            "avg_loss_r": 0.933,
+            "max_dd_r": 6.26,
+            "payoff": 1.0,
+            "break_even_wr_pct": 49.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "XRP/USDT|1h": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 37,
+            "win_rate_pct": 73.0,
+            "profit_factor": 3.08,
+            "net_r": 19.64,
+            "expectancy_r": 0.531,
+            "avg_win_r": 1.077,
+            "avg_loss_r": 0.942,
+            "max_dd_r": 3.56,
+            "payoff": 1.14,
+            "break_even_wr_pct": 46.7,
+            "flags": []
+          },
+          "oos_candidate": null
+        },
+        "XRP/USDT|10m": {
+          "status": "REJECTED",
+          "chosen": "T2_COMPACT_CONF2@0.00",
+          "tier": "TIER2_COMPACT_BOOK",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-3.74)",
+          "oos_baseline": {
+            "count": 30,
+            "win_rate_pct": 50.0,
+            "profit_factor": 1.44,
+            "net_r": 4.45,
+            "expectancy_r": 0.148,
+            "avg_win_r": 0.971,
+            "avg_loss_r": 0.675,
+            "max_dd_r": 6.31,
+            "payoff": 1.44,
+            "break_even_wr_pct": 41.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 16,
+            "win_rate_pct": 31.2,
+            "profit_factor": 0.47,
+            "net_r": -3.74,
+            "expectancy_r": -0.234,
+            "avg_win_r": 0.655,
+            "avg_loss_r": 0.638,
+            "max_dd_r": 4.52,
+            "payoff": 1.03,
+            "break_even_wr_pct": 49.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XRP/USDT|4h": {
+          "status": "REJECTED",
+          "chosen": "T1_PREC_BAL@0.58",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-0.94)",
+          "oos_baseline": {
+            "count": 35,
+            "win_rate_pct": 48.6,
+            "profit_factor": 1.28,
+            "net_r": 4.88,
+            "expectancy_r": 0.139,
+            "avg_win_r": 1.299,
+            "avg_loss_r": 0.956,
+            "max_dd_r": 4.79,
+            "payoff": 1.36,
+            "break_even_wr_pct": 42.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 16,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.87,
+            "net_r": -0.94,
+            "expectancy_r": -0.059,
+            "avg_win_r": 0.754,
+            "avg_loss_r": 0.871,
+            "max_dd_r": 4.42,
+            "payoff": 0.87,
+            "break_even_wr_pct": 53.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XRP/USDT|15m": {
+          "status": "PROMOTED",
+          "chosen": "T1_PREC_BAL@0.62",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "OOS isabet %73.3 ≥ %60, net R 11.18 > 0, PF 2.76",
+          "oos_baseline": {
+            "count": 66,
+            "win_rate_pct": 53.0,
+            "profit_factor": 1.56,
+            "net_r": 12.09,
+            "expectancy_r": 0.183,
+            "avg_win_r": 0.96,
+            "avg_loss_r": 0.694,
+            "max_dd_r": 5.08,
+            "payoff": 1.38,
+            "break_even_wr_pct": 42.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 30,
+            "win_rate_pct": 73.3,
+            "profit_factor": 2.76,
+            "net_r": 11.18,
+            "expectancy_r": 0.373,
+            "avg_win_r": 0.796,
+            "avg_loss_r": 0.792,
+            "max_dd_r": 3.52,
+            "payoff": 1.01,
+            "break_even_wr_pct": 49.9,
+            "flags": []
+          }
+        },
+        "XRP/USDT|1m": {
+          "status": "REJECTED",
+          "chosen": "BASELINE@0.62",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "PF 1.20 altında (1.01)",
+          "oos_baseline": {
+            "count": 22,
+            "win_rate_pct": 36.4,
+            "profit_factor": 0.46,
+            "net_r": -6.42,
+            "expectancy_r": -0.292,
+            "avg_win_r": 0.679,
+            "avg_loss_r": 0.847,
+            "max_dd_r": 9.53,
+            "payoff": 0.8,
+            "break_even_wr_pct": 55.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 12,
+            "win_rate_pct": 58.3,
+            "profit_factor": 1.01,
+            "net_r": 0.05,
+            "expectancy_r": 0.004,
+            "avg_win_r": 0.516,
+            "avg_loss_r": 0.713,
+            "max_dd_r": 3.26,
+            "payoff": 0.72,
+            "break_even_wr_pct": 58.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "DOGE/USDT|10m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "kazanç/kayıp asimetrisi tuzağı",
+          "oos_baseline": {
+            "count": 43,
+            "win_rate_pct": 65.1,
+            "profit_factor": 0.78,
+            "net_r": -3.03,
+            "expectancy_r": -0.07,
+            "avg_win_r": 0.385,
+            "avg_loss_r": 0.92,
+            "max_dd_r": 7.41,
+            "payoff": 0.42,
+            "break_even_wr_pct": 70.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP"
+            ]
+          },
+          "oos_candidate": {
+            "count": 32,
+            "win_rate_pct": 78.1,
+            "profit_factor": 1.47,
+            "net_r": 2.29,
+            "expectancy_r": 0.071,
+            "avg_win_r": 0.284,
+            "avg_loss_r": 0.688,
+            "max_dd_r": 2.98,
+            "payoff": 0.41,
+            "break_even_wr_pct": 70.8,
+            "flags": []
+          }
+        },
+        "DOGE/USDT|30m": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 65,
+            "win_rate_pct": 70.8,
+            "profit_factor": 1.9,
+            "net_r": 16.01,
+            "expectancy_r": 0.246,
+            "avg_win_r": 0.736,
+            "avg_loss_r": 0.939,
+            "max_dd_r": 6.89,
+            "payoff": 0.78,
+            "break_even_wr_pct": 56.1,
+            "flags": []
+          },
+          "oos_candidate": null
+        },
+        "DOGE/USDT|5m": {
+          "status": "PROMOTED",
+          "chosen": "T2_COMPACT_CONF2@0.00",
+          "tier": "TIER2_COMPACT_BOOK",
+          "promote": true,
+          "gate_reason_tr": "OOS isabet %64.1 ≥ %60, net R 6.98 > 0, PF 1.74",
+          "oos_baseline": {
+            "count": 64,
+            "win_rate_pct": 59.4,
+            "profit_factor": 1.44,
+            "net_r": 7.79,
+            "expectancy_r": 0.122,
+            "avg_win_r": 0.674,
+            "avg_loss_r": 0.686,
+            "max_dd_r": 7.16,
+            "payoff": 0.98,
+            "break_even_wr_pct": 50.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 39,
+            "win_rate_pct": 64.1,
+            "profit_factor": 1.74,
+            "net_r": 6.98,
+            "expectancy_r": 0.179,
+            "avg_win_r": 0.655,
+            "avg_loss_r": 0.672,
+            "max_dd_r": 3.93,
+            "payoff": 0.97,
+            "break_even_wr_pct": 50.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "DOGE/USDT|4h": {
+          "status": "LOCKED",
+          "chosen": null,
+          "tier": null,
+          "promote": null,
+          "gate_reason_tr": null,
+          "oos_baseline": {
+            "count": 57,
+            "win_rate_pct": 63.2,
+            "profit_factor": 1.65,
+            "net_r": 13.53,
+            "expectancy_r": 0.237,
+            "avg_win_r": 0.957,
+            "avg_loss_r": 0.997,
+            "max_dd_r": 7.56,
+            "payoff": 0.96,
+            "break_even_wr_pct": 51.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "DOGE/USDT|15m": {
+          "status": "PROMOTED",
+          "chosen": "BASELINE@0.50",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "OOS isabet %63.6 ≥ %60, net R 6.32 > 0, PF 2.17",
+          "oos_baseline": {
+            "count": 31,
+            "win_rate_pct": 58.1,
+            "profit_factor": 1.61,
+            "net_r": 5.41,
+            "expectancy_r": 0.174,
+            "avg_win_r": 0.793,
+            "avg_loss_r": 0.683,
+            "max_dd_r": 5.32,
+            "payoff": 1.16,
+            "break_even_wr_pct": 46.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 22,
+            "win_rate_pct": 63.6,
+            "profit_factor": 2.17,
+            "net_r": 6.32,
+            "expectancy_r": 0.287,
+            "avg_win_r": 0.836,
+            "avg_loss_r": 0.673,
+            "max_dd_r": 3.29,
+            "payoff": 1.24,
+            "break_even_wr_pct": 44.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "DOGE/USDT|1m": {
+          "status": "PROMOTED",
+          "chosen": "T1_PREC_SCALP@0.58",
+          "tier": "TIER1_RULE",
+          "promote": true,
+          "gate_reason_tr": "isabet +19.0 puan, net R ve PF zayıf temel slotu geçti",
+          "oos_baseline": {
+            "count": 35,
+            "win_rate_pct": 34.3,
+            "profit_factor": 0.52,
+            "net_r": -8.82,
+            "expectancy_r": -0.252,
+            "avg_win_r": 0.785,
+            "avg_loss_r": 0.793,
+            "max_dd_r": 14.79,
+            "payoff": 0.99,
+            "break_even_wr_pct": 50.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 15,
+            "win_rate_pct": 53.3,
+            "profit_factor": 1.66,
+            "net_r": 2.17,
+            "expectancy_r": 0.145,
+            "avg_win_r": 0.684,
+            "avg_loss_r": 0.472,
+            "max_dd_r": 2.76,
+            "payoff": 1.45,
+            "break_even_wr_pct": 40.8,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "XAUUSD|5m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM@0.50",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-6.23)",
+          "oos_baseline": {
+            "count": 22,
+            "win_rate_pct": 27.3,
+            "profit_factor": 0.11,
+            "net_r": -11.98,
+            "expectancy_r": -0.545,
+            "avg_win_r": 0.25,
+            "avg_loss_r": 0.843,
+            "max_dd_r": 13.26,
+            "payoff": 0.3,
+            "break_even_wr_pct": 77.1,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 12,
+            "win_rate_pct": 25.0,
+            "profit_factor": 0.08,
+            "net_r": -6.23,
+            "expectancy_r": -0.519,
+            "avg_win_r": 0.183,
+            "avg_loss_r": 0.753,
+            "max_dd_r": 6.7,
+            "payoff": 0.24,
+            "break_even_wr_pct": 80.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XAUUSD|1m": {
+          "status": "NO_CANDIDATE",
+          "chosen": "",
+          "tier": null,
+          "promote": false,
+          "gate_reason_tr": "DEV katlarında hassas hedefte temel slotu geçen pozitif aday yok",
+          "oos_baseline": {
+            "count": 5,
+            "win_rate_pct": 60.0,
+            "profit_factor": 0.84,
+            "net_r": -0.36,
+            "expectancy_r": -0.072,
+            "avg_win_r": 0.612,
+            "avg_loss_r": 1.099,
+            "max_dd_r": 1.1,
+            "payoff": 0.56,
+            "break_even_wr_pct": 64.2,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "EXPECTANCY_TRAP",
+              "LOW_SAMPLE"
+            ]
+          },
+          "oos_candidate": null
+        },
+        "XAUUSD|10m": {
+          "status": "REJECTED",
+          "chosen": "T1_CONFLUENCE2@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "sinyal sayısı yetersiz (4 < 8)",
+          "oos_baseline": {
+            "count": 7,
+            "win_rate_pct": 42.9,
+            "profit_factor": 0.2,
+            "net_r": -2.74,
+            "expectancy_r": -0.391,
+            "avg_win_r": 0.223,
+            "avg_loss_r": 0.852,
+            "max_dd_r": 2.86,
+            "payoff": 0.26,
+            "break_even_wr_pct": 79.3,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 4,
+            "win_rate_pct": 25.0,
+            "profit_factor": 0.02,
+            "net_r": -3.13,
+            "expectancy_r": -0.782,
+            "avg_win_r": 0.06,
+            "avg_loss_r": 1.063,
+            "max_dd_r": 3.19,
+            "payoff": 0.06,
+            "break_even_wr_pct": 94.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          }
+        },
+        "DOGE/USDT|1h": {
+          "status": "REJECTED",
+          "chosen": "T1_PREC_BAL@0.50",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "PF 1.20 altında (1.15)",
+          "oos_baseline": {
+            "count": 70,
+            "win_rate_pct": 54.3,
+            "profit_factor": 1.12,
+            "net_r": 3.73,
+            "expectancy_r": 0.053,
+            "avg_win_r": 0.921,
+            "avg_loss_r": 0.977,
+            "max_dd_r": 6.29,
+            "payoff": 0.94,
+            "break_even_wr_pct": 51.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          },
+          "oos_candidate": {
+            "count": 51,
+            "win_rate_pct": 56.9,
+            "profit_factor": 1.15,
+            "net_r": 3.15,
+            "expectancy_r": 0.062,
+            "avg_win_r": 0.831,
+            "avg_loss_r": 0.952,
+            "max_dd_r": 5.22,
+            "payoff": 0.87,
+            "break_even_wr_pct": 53.4,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        },
+        "XAUUSD|15m": {
+          "status": "REJECTED",
+          "chosen": "T2_COMPACT@0.00",
+          "tier": "TIER2_COMPACT_BOOK",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-5.38)",
+          "oos_baseline": {
+            "count": 12,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.83,
+            "net_r": -0.95,
+            "expectancy_r": -0.079,
+            "avg_win_r": 0.752,
+            "avg_loss_r": 0.909,
+            "max_dd_r": 5.46,
+            "payoff": 0.83,
+            "break_even_wr_pct": 54.7,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 11,
+            "win_rate_pct": 27.3,
+            "profit_factor": 0.29,
+            "net_r": -5.38,
+            "expectancy_r": -0.489,
+            "avg_win_r": 0.724,
+            "avg_loss_r": 0.944,
+            "max_dd_r": 6.72,
+            "payoff": 0.77,
+            "break_even_wr_pct": 56.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XAUUSD|30m": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_LIMIT_15@0.00",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "net R pozitif değil (-2.16)",
+          "oos_baseline": {
+            "count": 36,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.77,
+            "net_r": -4.13,
+            "expectancy_r": -0.115,
+            "avg_win_r": 0.765,
+            "avg_loss_r": 0.994,
+            "max_dd_r": 8.52,
+            "payoff": 0.77,
+            "break_even_wr_pct": 56.5,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 30,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.86,
+            "net_r": -2.16,
+            "expectancy_r": -0.072,
+            "avg_win_r": 0.869,
+            "avg_loss_r": 1.013,
+            "max_dd_r": 7.36,
+            "payoff": 0.86,
+            "break_even_wr_pct": 53.8,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          }
+        },
+        "XAUUSD|4h": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_LIMIT_30@0.54",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "sinyal sayısı yetersiz (1 < 8)",
+          "oos_baseline": {
+            "count": 8,
+            "win_rate_pct": 50.0,
+            "profit_factor": 0.44,
+            "net_r": -2.24,
+            "expectancy_r": -0.28,
+            "avg_win_r": 0.434,
+            "avg_loss_r": 0.993,
+            "max_dd_r": 2.53,
+            "payoff": 0.44,
+            "break_even_wr_pct": 69.6,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 1,
+            "win_rate_pct": 0.0,
+            "profit_factor": 0.0,
+            "net_r": -1.03,
+            "expectancy_r": -1.033,
+            "avg_win_r": 0.0,
+            "avg_loss_r": 1.033,
+            "max_dd_r": 1.03,
+            "payoff": 0.0,
+            "break_even_wr_pct": 100.0,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE",
+              "LOW_SAMPLE"
+            ]
+          }
+        },
+        "XAUUSD|1h": {
+          "status": "REJECTED",
+          "chosen": "T1_STRICT_CONFIRM@0.62",
+          "tier": "TIER1_RULE",
+          "promote": false,
+          "gate_reason_tr": "PF 1.20 altında (1.0)",
+          "oos_baseline": {
+            "count": 26,
+            "win_rate_pct": 53.8,
+            "profit_factor": 0.96,
+            "net_r": -0.44,
+            "expectancy_r": -0.017,
+            "avg_win_r": 0.768,
+            "avg_loss_r": 0.933,
+            "max_dd_r": 3.44,
+            "payoff": 0.82,
+            "break_even_wr_pct": 54.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION",
+              "NEGATIVE_EDGE"
+            ]
+          },
+          "oos_candidate": {
+            "count": 10,
+            "win_rate_pct": 50.0,
+            "profit_factor": 1.0,
+            "net_r": 0.02,
+            "expectancy_r": 0.002,
+            "avg_win_r": 0.745,
+            "avg_loss_r": 0.742,
+            "max_dd_r": 2.66,
+            "payoff": 1.0,
+            "break_even_wr_pct": 49.9,
+            "flags": [
+              "NEEDS_OPTIMIZATION"
+            ]
+          }
+        }
+      },
+      "generated_at": "2026-12-24T23:31:40Z"
     }
   },
   "slots": {
@@ -18884,80 +20463,55 @@
         }
       ],
       "dna_features": {},
-      "council_title_tr": "BNB/USDT · 1sa Parite Konseyi (V8 parite kadrosu) (Çift Rejim)",
+      "council_title_tr": "BNB/USDT · 1sa V10.1 Hassas Konsey (Hassas Kural · hassas çıkış · meta filtre p≥0.54) (Çift Rejim)",
       "calibration_cutoff_ts": 1793476800,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT",
-        "horizon": "HZ3",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": 3.0,
-            "count": 153,
-            "win_rate_pct": 64.7,
-            "profit_factor": 1.7,
-            "net_r": 37.11
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 2.767,
-            "count": 151,
-            "win_rate_pct": 63.6,
-            "profit_factor": 1.65,
-            "net_r": 34.0
-          },
-          "PAIR_V8": {
-            "obj": -0.015,
-            "count": 97,
-            "win_rate_pct": 55.7,
-            "profit_factor": 1.0,
-            "net_r": -0.15
-          },
-          "HORIZON": {
-            "obj": 0.662,
-            "count": 150,
-            "win_rate_pct": 59.3,
-            "profit_factor": 1.14,
-            "net_r": 8.11
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": 0.162,
-            "count": 164,
-            "win_rate_pct": 63.4,
-            "profit_factor": 1.09,
-            "net_r": 5.59
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "T1_PREC_BAL@0.54",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
-          "count": 35,
-          "open_count": 0,
-          "buys": 4,
-          "sells": 31,
-          "wins": 19,
-          "losses": 16,
-          "win_rate_pct": 54.3,
-          "profit_factor": 0.99,
-          "net_r": -0.18,
-          "expectancy_r": -0.005,
-          "max_dd_r": 5.07,
-          "tp1_hit_rate_pct": 40.0,
-          "aplus_count": 30,
-          "aplus_win_rate_pct": 53.3
+          "count": 19,
+          "win_rate_pct": 68.4,
+          "profit_factor": 1.47,
+          "net_r": 2.55,
+          "expectancy_r": 0.134,
+          "avg_win_r": 0.612,
+          "avg_loss_r": 0.901,
+          "max_dd_r": 2.04,
+          "payoff": 0.68,
+          "break_even_wr_pct": 59.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
-        "oos_15pct_incumbent": {
+        "oos_15pct_baseline": {
           "count": 35,
-          "open_count": 0,
-          "buys": 4,
-          "sells": 31,
-          "wins": 19,
-          "losses": 16,
           "win_rate_pct": 54.3,
           "profit_factor": 0.99,
           "net_r": -0.18,
           "expectancy_r": -0.005,
+          "avg_win_r": 0.714,
+          "avg_loss_r": 0.86,
           "max_dd_r": 5.07,
-          "tp1_hit_rate_pct": 40.0,
-          "aplus_count": 30,
-          "aplus_win_rate_pct": 53.3
+          "payoff": 0.83,
+          "break_even_wr_pct": 54.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
+        },
+        "dev": {
+          "count": 107,
+          "win_rate_pct": 75.7,
+          "profit_factor": 2.69,
+          "net_r": 41.81,
+          "expectancy_r": 0.391,
+          "avg_win_r": 0.821,
+          "avg_loss_r": 0.951,
+          "max_dd_r": 4.85,
+          "payoff": 0.86,
+          "break_even_wr_pct": 53.7,
+          "flags": []
         },
         "cut_ts": 1793476800,
         "last_ts": 1798092000,
@@ -19060,7 +20614,15 @@
           },
           "side": -1
         }
-      ]
+      ],
+      "entry_policy": {
+        "exit_override": "PRECISION_BALANCED"
+      },
+      "meta_gate": {
+        "p_min": 0.54,
+        "min_train": 24,
+        "refit_every": 4
+      }
     },
     "BNB/USDT|1m": {
       "symbol": "BNB/USDT",
@@ -24238,84 +25800,65 @@
       "dna_features": {
         "v8_regime_priority": true
       },
-      "council_title_tr": "DOGE/USDT · 15dk Parite Yapısal Konseyi (Çift Rejim + Rejim Öncelik Yönlendirici)",
+      "council_title_tr": "DOGE/USDT · 15dk V10.1 Hassas Konsey (Hassas Kural · meta filtre p≥0.50) (Çift Rejim + Rejim Öncelik Yönlendirici)",
       "calibration_cutoff_ts": 1796829300,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "PAIR_V8",
-        "horizon": "HZ2",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -3.27,
-            "count": 456,
-            "win_rate_pct": 44.7,
-            "profit_factor": 1.3,
-            "net_r": 47.19
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -3.27,
-            "count": 456,
-            "win_rate_pct": 44.7,
-            "profit_factor": 1.3,
-            "net_r": 47.19
-          },
-          "PAIR_V8": {
-            "obj": 0.513,
-            "count": 165,
-            "win_rate_pct": 47.9,
-            "profit_factor": 1.1,
-            "net_r": 6.59
-          },
-          "HORIZON": {
-            "obj": -0.948,
-            "count": 343,
-            "win_rate_pct": 54.8,
-            "profit_factor": 1.16,
-            "net_r": 19.94
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -0.275,
-            "count": 357,
-            "win_rate_pct": 63.0,
-            "profit_factor": 1.35,
-            "net_r": 39.82
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "BASELINE@0.50",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
+          "count": 22,
+          "win_rate_pct": 63.6,
+          "profit_factor": 2.17,
+          "net_r": 6.32,
+          "expectancy_r": 0.287,
+          "avg_win_r": 0.836,
+          "avg_loss_r": 0.673,
+          "max_dd_r": 3.29,
+          "payoff": 1.24,
+          "break_even_wr_pct": 44.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
           "count": 31,
-          "open_count": 0,
-          "buys": 9,
-          "sells": 22,
-          "wins": 18,
-          "losses": 13,
           "win_rate_pct": 58.1,
           "profit_factor": 1.61,
           "net_r": 5.41,
           "expectancy_r": 0.174,
+          "avg_win_r": 0.793,
+          "avg_loss_r": 0.683,
           "max_dd_r": 5.32,
-          "tp1_hit_rate_pct": 41.9,
-          "aplus_count": 31,
-          "aplus_win_rate_pct": 58.1
+          "payoff": 1.16,
+          "break_even_wr_pct": 46.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
-        "oos_15pct_incumbent": {
-          "count": 76,
-          "open_count": 0,
-          "buys": 23,
-          "sells": 53,
-          "wins": 38,
-          "losses": 38,
-          "win_rate_pct": 50.0,
-          "profit_factor": 1.4,
-          "net_r": 8.61,
-          "expectancy_r": 0.113,
-          "max_dd_r": 6.54,
-          "tp1_hit_rate_pct": 28.9,
-          "aplus_count": 75,
-          "aplus_win_rate_pct": 49.3
+        "dev": {
+          "count": 86,
+          "win_rate_pct": 61.6,
+          "profit_factor": 2.38,
+          "net_r": 32.08,
+          "expectancy_r": 0.373,
+          "avg_win_r": 1.045,
+          "avg_loss_r": 0.706,
+          "max_dd_r": 5.86,
+          "payoff": 1.48,
+          "break_even_wr_pct": 40.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1796829300,
         "last_ts": 1798096500,
         "first_ts": 1789457400
+      },
+      "meta_gate": {
+        "p_min": 0.5,
+        "min_train": 24,
+        "refit_every": 4
       }
     },
     "DOGE/USDT|1h": {
@@ -24775,7 +26318,7 @@
     "DOGE/USDT|1m": {
       "asset_group": "CRYPTO",
       "timeframe": "1m",
-      "council_title_tr": "DOGE/USDT · 1dk Parite Konseyi (eski ortak kadrodan dondurulmuş parite kopyası) (Çift Rejim + Makro İtki Kapısı)",
+      "council_title_tr": "DOGE/USDT · 1dk V10.1 Hassas Konsey (Hassas Kural · hassas çıkış · meta filtre p≥0.58) (Çift Rejim + Makro İtki Kapısı)",
       "long_book": [
         {
           "family": "ZSCORE",
@@ -25213,77 +26756,54 @@
         }
       ],
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT_MACRO",
-        "horizon": "HZ1",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -0.616,
-            "count": 239,
-            "win_rate_pct": 51.5,
-            "profit_factor": 1.27,
-            "net_r": 23.45
-          },
-          "INCUMBENT_MACRO": {
-            "obj": 0.538,
-            "count": 205,
-            "win_rate_pct": 54.6,
-            "profit_factor": 1.45,
-            "net_r": 30.39
-          },
-          "PAIR_V8": {
-            "obj": -0.028,
-            "count": 193,
-            "win_rate_pct": 50.3,
-            "profit_factor": 1.23,
-            "net_r": 16.38
-          },
-          "HORIZON": {
-            "obj": 0.101,
-            "count": 161,
-            "win_rate_pct": 55.3,
-            "profit_factor": 1.31,
-            "net_r": 15.27
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -1.06,
-            "count": 164,
-            "win_rate_pct": 61.0,
-            "profit_factor": 1.29,
-            "net_r": 14.5
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "T1_PREC_SCALP@0.58",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
+          "count": 15,
+          "win_rate_pct": 53.3,
+          "profit_factor": 1.66,
+          "net_r": 2.17,
+          "expectancy_r": 0.145,
+          "avg_win_r": 0.684,
+          "avg_loss_r": 0.472,
+          "max_dd_r": 2.76,
+          "payoff": 1.45,
+          "break_even_wr_pct": 40.8,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
           "count": 35,
-          "open_count": 0,
-          "buys": 16,
-          "sells": 19,
-          "wins": 12,
-          "losses": 23,
           "win_rate_pct": 34.3,
           "profit_factor": 0.52,
           "net_r": -8.82,
           "expectancy_r": -0.252,
+          "avg_win_r": 0.785,
+          "avg_loss_r": 0.793,
           "max_dd_r": 14.79,
-          "tp1_hit_rate_pct": 20.0,
-          "aplus_count": 31,
-          "aplus_win_rate_pct": 35.5
+          "payoff": 0.99,
+          "break_even_wr_pct": 50.3,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
         },
-        "oos_15pct_incumbent": {
-          "count": 40,
-          "open_count": 0,
-          "buys": 16,
-          "sells": 24,
-          "wins": 14,
-          "losses": 26,
-          "win_rate_pct": 35.0,
-          "profit_factor": 0.59,
-          "net_r": -7.95,
-          "expectancy_r": -0.199,
-          "max_dd_r": 15.73,
-          "tp1_hit_rate_pct": 22.5,
-          "aplus_count": 34,
-          "aplus_win_rate_pct": 35.3
+        "dev": {
+          "count": 119,
+          "win_rate_pct": 63.9,
+          "profit_factor": 1.6,
+          "net_r": 20.04,
+          "expectancy_r": 0.168,
+          "avg_win_r": 0.7,
+          "avg_loss_r": 0.772,
+          "max_dd_r": 12.44,
+          "payoff": 0.91,
+          "break_even_wr_pct": 52.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1797944220,
         "last_ts": 1798097820,
@@ -25294,6 +26814,14 @@
       "symbol": "DOGE/USDT",
       "dna_features": {
         "v9_macro_gate": true
+      },
+      "entry_policy": {
+        "exit_override": "PRECISION_65_SCALP"
+      },
+      "meta_gate": {
+        "p_min": 0.58,
+        "min_train": 24,
+        "refit_every": 4
       }
     },
     "DOGE/USDT|30m": {
@@ -26143,12 +27671,12 @@
           "gate": "raw",
           "sl_atr": 1.35,
           "role": "starter",
-          "wr": 60.5,
-          "pf": 1.75,
+          "wr": 57.7,
+          "pf": 1.62,
           "disc": {
-            "n": 81,
-            "wr": 60.5,
-            "pf": 1.75
+            "n": 26,
+            "wr": 57.7,
+            "pf": 1.62
           },
           "side": 1
         },
@@ -26159,12 +27687,12 @@
           "gate": "raw",
           "sl_atr": 1.55,
           "role": "starter",
-          "wr": 52.7,
-          "pf": 1.16,
+          "wr": 47.2,
+          "pf": 0.97,
           "disc": {
-            "n": 131,
-            "wr": 52.7,
-            "pf": 1.16
+            "n": 89,
+            "wr": 47.2,
+            "pf": 0.97
           },
           "side": 1
         },
@@ -26175,174 +27703,94 @@
           "gate": "raw",
           "sl_atr": 1.6,
           "role": "starter",
-          "wr": 51.1,
-          "pf": 1.08,
+          "wr": 44.2,
+          "pf": 0.8,
           "disc": {
-            "n": 174,
-            "wr": 51.1,
-            "pf": 1.08
+            "n": 113,
+            "wr": 44.2,
+            "pf": 0.8
           },
           "side": 1
         },
         {
-          "family": "WAVE_PULLBACK",
-          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.65,
+          "family": "LONDON_07UTC_ORB_BREAKOUT",
+          "name_tr": "Londra 07:00 UTC Açılış Aralığı Kırılımı",
+          "params": {},
+          "gate": "raw",
+          "sl_atr": 1.4,
           "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
+          "wr": 40.0,
+          "pf": 0.32,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
-          },
-          "side": 1
-        },
-        {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
-          "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 15,
+            "wr": 40.0,
+            "pf": 0.32
           },
           "side": 1
         }
       ],
       "short_book": [
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
+          "family": "SR_SWING_BOUNCE",
+          "name_tr": "Onaylı Pivot Destek/Direnç Tepkisi",
           "params": {},
           "gate": "raw",
-          "sl_atr": 1.35,
+          "sl_atr": 1.4,
           "role": "starter",
-          "wr": 60.5,
-          "pf": 1.75,
+          "wr": 66.2,
+          "pf": 2.1,
           "disc": {
-            "n": 81,
-            "wr": 60.5,
-            "pf": 1.75
-          },
-          "side": -1
-        },
-        {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
-          "role": "starter",
-          "wr": 52.7,
-          "pf": 1.16,
-          "disc": {
-            "n": 131,
-            "wr": 52.7,
-            "pf": 1.16
-          },
-          "side": -1
-        },
-        {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
-          "params": {},
-          "gate": "raw",
-          "sl_atr": 1.6,
-          "role": "starter",
-          "wr": 51.1,
-          "pf": 1.08,
-          "disc": {
-            "n": 174,
-            "wr": 51.1,
-            "pf": 1.08
+            "n": 151,
+            "wr": 66.2,
+            "pf": 2.1
           },
           "side": -1
         },
         {
           "family": "WAVE_PULLBACK",
           "name_tr": "Dalga İçi Geri Çekilme (EMA)",
-          "params": {
-            "ema": 20,
-            "tol": 0.35,
-            "adx": 18.0,
-            "flt": "none"
-          },
+          "params": {},
           "gate": "st_wave",
           "sl_atr": 1.65,
           "role": "starter",
-          "wr": 62.0,
-          "pf": 1.5,
+          "wr": 62.7,
+          "pf": 1.76,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 217,
+            "wr": 62.7,
+            "pf": 1.76
           },
           "side": -1
         },
         {
-          "family": "ALPHATREND",
-          "name_tr": "AlphaTrend (ATR-RSI)",
-          "params": {
-            "per": 14,
-            "mult": 1.5,
-            "flt": "none"
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.8,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "family": "BOS_RETEST",
+          "name_tr": "Yapı Kırılımı (BOS) & Yeniden Test",
+          "params": {},
+          "gate": "raw",
+          "sl_atr": 1.6,
+          "role": "starter",
+          "wr": 61.1,
+          "pf": 2.04,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 175,
+            "wr": 61.1,
+            "pf": 2.04
           },
           "side": -1
         },
         {
-          "family": "ST_WAVE_FLIP",
-          "name_tr": "Supertrend Dalga Dönüşü",
-          "params": {
-            "mult": 2.3
-          },
-          "gate": "st_wave",
-          "sl_atr": 1.75,
-          "role": "reserve",
-          "wr": 62.0,
-          "pf": 1.5,
+          "family": "VWAP_BAND_REVERSION",
+          "name_tr": "Seans VWAP ±2σ Tükeniş Dönüşü",
+          "params": {},
+          "gate": "raw",
+          "sl_atr": 1.3,
+          "role": "starter",
+          "wr": 67.7,
+          "pf": 2.56,
           "disc": {
-            "wr": 62.0,
-            "pf": 1.5
+            "n": 65,
+            "wr": 67.7,
+            "pf": 2.56
           },
           "side": -1
         }
@@ -26355,12 +27803,12 @@
           "gate": "raw",
           "sl_atr": 1.35,
           "role": "starter",
-          "wr": 60.5,
-          "pf": 1.75,
+          "wr": 57.7,
+          "pf": 1.62,
           "disc": {
-            "n": 81,
-            "wr": 60.5,
-            "pf": 1.75
+            "n": 26,
+            "wr": 57.7,
+            "pf": 1.62
           },
           "side": 1
         },
@@ -26371,12 +27819,12 @@
           "gate": "raw",
           "sl_atr": 1.55,
           "role": "starter",
-          "wr": 52.7,
-          "pf": 1.16,
+          "wr": 47.2,
+          "pf": 0.97,
           "disc": {
-            "n": 131,
-            "wr": 52.7,
-            "pf": 1.16
+            "n": 89,
+            "wr": 47.2,
+            "pf": 0.97
           },
           "side": 1
         },
@@ -26387,60 +27835,60 @@
           "gate": "raw",
           "sl_atr": 1.6,
           "role": "starter",
-          "wr": 51.1,
-          "pf": 1.08,
+          "wr": 44.2,
+          "pf": 0.8,
           "disc": {
-            "n": 174,
-            "wr": 51.1,
-            "pf": 1.08
+            "n": 113,
+            "wr": 44.2,
+            "pf": 0.8
           },
           "side": 1
         },
         {
-          "family": "HZ1_ANCHORED_LIQUIDITY_SCALP",
-          "name_tr": "Çapalı Likidite Skalp Motoru (VWAP±2σ / PDH-PDL / 4s Havuz Baskını + Sıkışma)",
+          "family": "SR_SWING_BOUNCE",
+          "name_tr": "Onaylı Pivot Destek/Direnç Tepkisi",
           "params": {},
           "gate": "raw",
-          "sl_atr": 1.35,
+          "sl_atr": 1.4,
           "role": "starter",
-          "wr": 60.5,
-          "pf": 1.75,
+          "wr": 66.2,
+          "pf": 2.1,
           "disc": {
-            "n": 81,
-            "wr": 60.5,
-            "pf": 1.75
+            "n": 151,
+            "wr": 66.2,
+            "pf": 2.1
           },
           "side": -1
         },
         {
-          "family": "NFI_DIP_ABSORPTION",
-          "name_tr": "NFI Dip Emilimi (Hacimli Dönüş)",
+          "family": "WAVE_PULLBACK",
+          "name_tr": "Dalga İçi Geri Çekilme (EMA)",
           "params": {},
-          "gate": "raw",
-          "sl_atr": 1.55,
+          "gate": "st_wave",
+          "sl_atr": 1.65,
           "role": "starter",
-          "wr": 52.7,
-          "pf": 1.16,
+          "wr": 62.7,
+          "pf": 1.76,
           "disc": {
-            "n": 131,
-            "wr": 52.7,
-            "pf": 1.16
+            "n": 217,
+            "wr": 62.7,
+            "pf": 1.76
           },
           "side": -1
         },
         {
-          "family": "SMC_LIQ_SWEEP",
-          "name_tr": "SMC Likidite Süpürmesi",
+          "family": "BOS_RETEST",
+          "name_tr": "Yapı Kırılımı (BOS) & Yeniden Test",
           "params": {},
           "gate": "raw",
           "sl_atr": 1.6,
           "role": "starter",
-          "wr": 51.1,
-          "pf": 1.08,
+          "wr": 61.1,
+          "pf": 2.04,
           "disc": {
-            "n": 174,
-            "wr": 51.1,
-            "pf": 1.08
+            "n": 175,
+            "wr": 61.1,
+            "pf": 2.04
           },
           "side": -1
         }
@@ -26450,80 +27898,57 @@
         "v9_magnet_exit": false,
         "dna_early_be": true
       },
-      "council_title_tr": "DOGE/USDT · 5dk Çapalı Likidite Skalp Motoru (Çift Rejim + Erken Başabaş + Makro İtki Kapısı)",
+      "min_confluence": 2,
+      "council_title_tr": "DOGE/USDT · 5dk V10.1 Hassas Konsey (Kompakt Asimetrik Kitap · en az 2 teyit) (Çift Rejim + Erken Başabaş + Makro İtki Kapısı)",
       "calibration_cutoff_ts": 1797459000,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "HORIZON_STD_EXIT",
-        "horizon": "HZ1",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -3.243,
-            "count": 334,
-            "win_rate_pct": 61.4,
-            "profit_factor": 1.22,
-            "net_r": 19.95
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -2.588,
-            "count": 330,
-            "win_rate_pct": 61.8,
-            "profit_factor": 1.25,
-            "net_r": 22.19
-          },
-          "PAIR_V8": {
-            "obj": -1.316,
-            "count": 218,
-            "win_rate_pct": 51.8,
-            "profit_factor": 1.04,
-            "net_r": 3.31
-          },
-          "HORIZON": {
-            "obj": -1.575,
-            "count": 199,
-            "win_rate_pct": 54.8,
-            "profit_factor": 1.07,
-            "net_r": 4.3
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": 0.943,
-            "count": 214,
-            "win_rate_pct": 64.0,
-            "profit_factor": 1.4,
-            "net_r": 21.84
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "T2_COMPACT_CONF2@0.00",
+        "tier": "TIER2_COMPACT_BOOK",
         "oos_15pct": {
+          "count": 39,
+          "win_rate_pct": 64.1,
+          "profit_factor": 1.74,
+          "net_r": 6.98,
+          "expectancy_r": 0.179,
+          "avg_win_r": 0.655,
+          "avg_loss_r": 0.672,
+          "max_dd_r": 3.93,
+          "payoff": 0.97,
+          "break_even_wr_pct": 50.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
           "count": 64,
-          "open_count": 0,
-          "buys": 34,
-          "sells": 30,
-          "wins": 38,
-          "losses": 26,
           "win_rate_pct": 59.4,
           "profit_factor": 1.44,
           "net_r": 7.79,
           "expectancy_r": 0.122,
+          "avg_win_r": 0.674,
+          "avg_loss_r": 0.686,
           "max_dd_r": 7.16,
-          "tp1_hit_rate_pct": 28.1,
-          "aplus_count": 63,
-          "aplus_win_rate_pct": 60.3
+          "payoff": 0.98,
+          "break_even_wr_pct": 50.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
-        "oos_15pct_incumbent": {
-          "count": 68,
-          "open_count": 0,
-          "buys": 43,
-          "sells": 25,
-          "wins": 44,
-          "losses": 24,
-          "win_rate_pct": 64.7,
-          "profit_factor": 1.98,
-          "net_r": 15.85,
-          "expectancy_r": 0.233,
-          "max_dd_r": 6.75,
-          "tp1_hit_rate_pct": 36.8,
-          "aplus_count": 67,
-          "aplus_win_rate_pct": 64.2
+        "dev": {
+          "count": 166,
+          "win_rate_pct": 66.9,
+          "profit_factor": 1.49,
+          "net_r": 20.6,
+          "expectancy_r": 0.124,
+          "avg_win_r": 0.565,
+          "avg_loss_r": 0.766,
+          "max_dd_r": 7.94,
+          "payoff": 0.74,
+          "break_even_wr_pct": 57.6,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1797459000,
         "last_ts": 1798097400,
@@ -40214,85 +41639,63 @@
       "dna_features": {
         "v8_regime_priority": true
       },
-      "council_title_tr": "SOL/USDT · 10dk Parite Yapısal Konseyi (Trend Dalga + Rejim Öncelik Yönlendirici)",
+      "council_title_tr": "SOL/USDT · 10dk V10.1 Hassas Konsey (Hassas Kural · en az 2 teyit) (Trend Dalga + Rejim Öncelik Yönlendirici)",
       "calibration_cutoff_ts": 1797468000,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "PAIR_V8",
-        "horizon": "HZ2",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -1.888,
-            "count": 300,
-            "win_rate_pct": 53.7,
-            "profit_factor": 1.31,
-            "net_r": 32.04
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -1.888,
-            "count": 300,
-            "win_rate_pct": 53.7,
-            "profit_factor": 1.31,
-            "net_r": 32.04
-          },
-          "PAIR_V8": {
-            "obj": 0.06,
-            "count": 174,
-            "win_rate_pct": 52.9,
-            "profit_factor": 1.25,
-            "net_r": 15.79
-          },
-          "HORIZON": {
-            "obj": -3.93,
-            "count": 280,
-            "win_rate_pct": 52.1,
-            "profit_factor": 1.06,
-            "net_r": 6.49
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -3.165,
-            "count": 282,
-            "win_rate_pct": 58.9,
-            "profit_factor": 1.14,
-            "net_r": 13.86
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "T1_CONFLUENCE2@0.00",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
+          "count": 19,
+          "win_rate_pct": 57.9,
+          "profit_factor": 1.32,
+          "net_r": 1.58,
+          "expectancy_r": 0.083,
+          "avg_win_r": 0.597,
+          "avg_loss_r": 0.623,
+          "max_dd_r": 2.08,
+          "payoff": 0.96,
+          "break_even_wr_pct": 51.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "oos_15pct_baseline": {
           "count": 30,
-          "open_count": 0,
-          "buys": 16,
-          "sells": 14,
-          "wins": 15,
-          "losses": 15,
           "win_rate_pct": 50.0,
           "profit_factor": 0.89,
           "net_r": -1.25,
           "expectancy_r": -0.042,
+          "avg_win_r": 0.643,
+          "avg_loss_r": 0.727,
           "max_dd_r": 5.1,
-          "tp1_hit_rate_pct": 33.3,
-          "aplus_count": 29,
-          "aplus_win_rate_pct": 48.3
+          "payoff": 0.88,
+          "break_even_wr_pct": 53.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION",
+            "NEGATIVE_EDGE"
+          ]
         },
-        "oos_15pct_incumbent": {
-          "count": 45,
-          "open_count": 0,
-          "buys": 26,
-          "sells": 19,
-          "wins": 16,
-          "losses": 29,
-          "win_rate_pct": 35.6,
-          "profit_factor": 0.47,
-          "net_r": -11.43,
-          "expectancy_r": -0.254,
-          "max_dd_r": 14.38,
-          "tp1_hit_rate_pct": 24.4,
-          "aplus_count": 41,
-          "aplus_win_rate_pct": 34.1
+        "dev": {
+          "count": 130,
+          "win_rate_pct": 57.7,
+          "profit_factor": 1.66,
+          "net_r": 26.16,
+          "expectancy_r": 0.201,
+          "avg_win_r": 0.88,
+          "avg_loss_r": 0.724,
+          "max_dd_r": 9.41,
+          "payoff": 1.22,
+          "break_even_wr_pct": 45.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1797468000,
         "last_ts": 1798096800,
         "first_ts": 1793777400
-      }
+      },
+      "min_confluence": 2
     },
     "SOL/USDT|15m": {
       "symbol": "SOL/USDT",
@@ -42235,84 +43638,63 @@
         "v9_magnet_exit": false,
         "dna_early_be": true
       },
-      "council_title_tr": "SOL/USDT · 4sa Makro Rejim Pozisyon Motoru (Trend Dalga + Erken Başabaş + Makro İtki Kapısı)",
+      "council_title_tr": "SOL/USDT · 4sa V10.1 Hassas Konsey (Hassas Kural · meta filtre p≥0.62) (Trend Dalga + Erken Başabaş + Makro İtki Kapısı)",
       "calibration_cutoff_ts": 1789070400,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "HORIZON_STD_EXIT",
-        "horizon": "HZ4",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -7.749,
-            "count": 216,
-            "win_rate_pct": 51.4,
-            "profit_factor": 0.67,
-            "net_r": -31.7
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -7.076,
-            "count": 199,
-            "win_rate_pct": 52.3,
-            "profit_factor": 0.68,
-            "net_r": -27.28
-          },
-          "PAIR_V8": {
-            "obj": -4.607,
-            "count": 126,
-            "win_rate_pct": 45.2,
-            "profit_factor": 0.78,
-            "net_r": -14.48
-          },
-          "HORIZON": {
-            "obj": 0.617,
-            "count": 252,
-            "win_rate_pct": 57.5,
-            "profit_factor": 1.1,
-            "net_r": 9.8
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": 0.669,
-            "count": 259,
-            "win_rate_pct": 62.2,
-            "profit_factor": 1.14,
-            "net_r": 12.57
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "BASELINE@0.62",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
+          "count": 25,
+          "win_rate_pct": 76.0,
+          "profit_factor": 2.52,
+          "net_r": 7.69,
+          "expectancy_r": 0.308,
+          "avg_win_r": 0.672,
+          "avg_loss_r": 0.845,
+          "max_dd_r": 1.52,
+          "payoff": 0.8,
+          "break_even_wr_pct": 55.7,
+          "flags": []
+        },
+        "oos_15pct_baseline": {
           "count": 55,
-          "open_count": 0,
-          "buys": 15,
-          "sells": 40,
-          "wins": 34,
-          "losses": 21,
           "win_rate_pct": 61.8,
           "profit_factor": 1.18,
           "net_r": 3.57,
           "expectancy_r": 0.065,
+          "avg_win_r": 0.694,
+          "avg_loss_r": 0.953,
           "max_dd_r": 6.21,
-          "tp1_hit_rate_pct": 41.8,
-          "aplus_count": 42,
-          "aplus_win_rate_pct": 71.4
+          "payoff": 0.73,
+          "break_even_wr_pct": 57.9,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
-        "oos_15pct_incumbent": {
-          "count": 60,
-          "open_count": 0,
-          "buys": 21,
-          "sells": 39,
-          "wins": 42,
-          "losses": 18,
-          "win_rate_pct": 70.0,
-          "profit_factor": 1.78,
-          "net_r": 12.13,
-          "expectancy_r": 0.202,
-          "max_dd_r": 4.14,
-          "tp1_hit_rate_pct": 48.3,
-          "aplus_count": 49,
-          "aplus_win_rate_pct": 69.4
+        "dev": {
+          "count": 160,
+          "win_rate_pct": 67.5,
+          "profit_factor": 1.63,
+          "net_r": 29.45,
+          "expectancy_r": 0.184,
+          "avg_win_r": 0.708,
+          "avg_loss_r": 0.903,
+          "max_dd_r": 11.45,
+          "payoff": 0.78,
+          "break_even_wr_pct": 56.1,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1789070400,
         "last_ts": 1798070400,
         "first_ts": 1735012800
+      },
+      "meta_gate": {
+        "p_min": 0.62,
+        "min_train": 24,
+        "refit_every": 4
       }
     },
     "SOL/USDT|5m": {
@@ -57292,80 +58674,54 @@
         "dna_stale_derisk": true,
         "v9_macro_gate": true
       },
-      "council_title_tr": "XRP/USDT · 15dk Parite Konseyi (V8 parite kadrosu) (Çift Rejim + Rejim Öncelik Yönlendirici + Bayat İşlem Çıkışı + Makro İtki Kapısı)",
+      "council_title_tr": "XRP/USDT · 15dk V10.1 Hassas Konsey (Hassas Kural · hassas çıkış · meta filtre p≥0.62) (Çift Rejim + Rejim Öncelik Yönlendirici + Bayat İşlem Çıkışı + Makro İtki Kapısı)",
       "calibration_cutoff_ts": 1796829300,
       "evidence": {
-        "source": "NOVA_UNIFIED_HORIZON_BRAIN_V9_WF_4FOLD_ANCHORED_PURGED_DEV85_OOS15_ONCE",
-        "recipe": "INCUMBENT_MACRO",
-        "horizon": "HZ2",
-        "dev_folds": {
-          "INCUMBENT": {
-            "obj": -0.867,
-            "count": 263,
-            "win_rate_pct": 49.4,
-            "profit_factor": 1.44,
-            "net_r": 36.91
-          },
-          "INCUMBENT_MACRO": {
-            "obj": -0.538,
-            "count": 262,
-            "win_rate_pct": 49.6,
-            "profit_factor": 1.46,
-            "net_r": 37.95
-          },
-          "PAIR_V8": {
-            "obj": -1.945,
-            "count": 189,
-            "win_rate_pct": 56.6,
-            "profit_factor": 1.4,
-            "net_r": 25.29
-          },
-          "HORIZON": {
-            "obj": -2.029,
-            "count": 341,
-            "win_rate_pct": 54.8,
-            "profit_factor": 1.21,
-            "net_r": 24.63
-          },
-          "HORIZON_STD_EXIT": {
-            "obj": -2.273,
-            "count": 357,
-            "win_rate_pct": 64.1,
-            "profit_factor": 1.25,
-            "net_r": 27.72
-          }
-        },
+        "source": "NOVA_V10_1_PRECISION60_DEV4FOLD_SELECT_OOS15_GATE_V3",
+        "recipe": "T1_PREC_BAL@0.62",
+        "tier": "TIER1_RULE",
         "oos_15pct": {
-          "count": 66,
-          "open_count": 0,
-          "buys": 21,
-          "sells": 45,
-          "wins": 35,
-          "losses": 31,
-          "win_rate_pct": 53.0,
-          "profit_factor": 1.56,
-          "net_r": 12.09,
-          "expectancy_r": 0.183,
-          "max_dd_r": 5.08,
-          "tp1_hit_rate_pct": 40.9,
-          "aplus_count": 65,
-          "aplus_win_rate_pct": 52.3
+          "count": 30,
+          "win_rate_pct": 73.3,
+          "profit_factor": 2.76,
+          "net_r": 11.18,
+          "expectancy_r": 0.373,
+          "avg_win_r": 0.796,
+          "avg_loss_r": 0.792,
+          "max_dd_r": 3.52,
+          "payoff": 1.01,
+          "break_even_wr_pct": 49.9,
+          "flags": []
         },
-        "oos_15pct_incumbent": {
+        "oos_15pct_baseline": {
           "count": 66,
-          "open_count": 0,
-          "buys": 21,
-          "sells": 45,
-          "wins": 35,
-          "losses": 31,
           "win_rate_pct": 53.0,
           "profit_factor": 1.56,
           "net_r": 12.09,
           "expectancy_r": 0.183,
+          "avg_win_r": 0.96,
+          "avg_loss_r": 0.694,
           "max_dd_r": 5.08,
-          "tp1_hit_rate_pct": 40.9,
-          "aplus_count": 65,
-          "aplus_win_rate_pct": 52.3
+          "payoff": 1.38,
+          "break_even_wr_pct": 42.0,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
+        },
+        "dev": {
+          "count": 104,
+          "win_rate_pct": 68.3,
+          "profit_factor": 2.21,
+          "net_r": 31.34,
+          "expectancy_r": 0.301,
+          "avg_win_r": 0.807,
+          "avg_loss_r": 0.787,
+          "max_dd_r": 6.61,
+          "payoff": 1.03,
+          "break_even_wr_pct": 49.4,
+          "flags": [
+            "NEEDS_OPTIMIZATION"
+          ]
         },
         "cut_ts": 1796829300,
         "last_ts": 1798096500,
@@ -57468,7 +58824,15 @@
           },
           "side": -1
         }
-      ]
+      ],
+      "entry_policy": {
+        "exit_override": "PRECISION_BALANCED"
+      },
+      "meta_gate": {
+        "p_min": 0.62,
+        "min_train": 24,
+        "refit_every": 4
+      }
     },
     "XRP/USDT|1h": {
       "symbol": "XRP/USDT",

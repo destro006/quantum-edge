@@ -314,6 +314,10 @@ def upsert_oauth_user(provider: str, subject: str, email: Optional[str], name: O
             c.execute("INSERT OR IGNORE INTO oauth_accounts (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)",
                       (provider, subject, uid, em, now))
         c.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, uid))
+        admin_em = normalize_email(os.getenv("ADMIN_EMAIL"))
+        if em and admin_em and em == admin_em:
+            # the verified Google account of ADMIN_EMAIL is the administrator
+            c.execute("UPDATE users SET role = 'admin' WHERE id = ?", (uid,))
         r = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     if not r["is_active"]:
         raise AuthError("inactive", "Bu üyelik devre dışı bırakılmış.", 403)
@@ -369,3 +373,92 @@ def reset_workspace(user_id: str) -> dict[str, Any]:
     with _lock:
         _db().execute("UPDATE user_workspaces SET workspace_json = '{}', updated_at = ? WHERE user_id = ?", (now, user_id))
     return get_workspace(user_id)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Administration (admin role only; enforced by the guard and by the router)
+# ----------------------------------------------------------------------------------------------------------------
+PURGED_TEST_USERNAMES: tuple[str, ...] = ("qe_canli_dogrulama", "qe_e2e_45072")
+_ROLES = ("user", "admin")
+_PLANS = ("free", "pro", "vip")
+
+
+def _delete_user_rows(c: sqlite3.Connection, uid: str) -> None:
+    c.execute("DELETE FROM user_sessions WHERE user_id = ?", (uid,))
+    c.execute("DELETE FROM user_workspaces WHERE user_id = ?", (uid,))
+    c.execute("DELETE FROM oauth_accounts WHERE user_id = ?", (uid,))
+    c.execute("DELETE FROM users WHERE id = ?", (uid,))
+
+
+def purge_test_accounts(usernames: tuple[str, ...] = PURGED_TEST_USERNAMES) -> int:
+    """Boot migration: removes the verification accounts created during the V10 live checks (never an admin)."""
+    n = 0
+    with _lock:
+        c = _db()
+        for u in usernames:
+            r = c.execute("SELECT id, role FROM users WHERE username = ?", (normalize_username(u),)).fetchone()
+            if r is not None and r["role"] != "admin":
+                _delete_user_rows(c, r["id"])
+                n += 1
+    return n
+
+
+def _admin_row(c: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any]:
+    pub = public_user(r)
+    now = int(time.time())
+    sess = c.execute("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND expires_at > ?", (r["id"], now)).fetchone()[0]
+    prov = [x["provider"] for x in c.execute("SELECT provider FROM oauth_accounts WHERE user_id = ?", (r["id"],)).fetchall()]
+    return {**pub, "email": r["email"], "is_active": bool(r["is_active"]), "created_at": int(r["created_at"]),
+            "last_login_at": int(r["last_login_at"]) if r["last_login_at"] else None, "active_sessions": int(sess),
+            "providers": prov, "has_password": bool(r["password_hash"])}
+
+
+def list_users(limit: int = 500) -> list[dict[str, Any]]:
+    with _lock:
+        c = _db()
+        rows = c.execute("SELECT * FROM users WHERE id != 'local' ORDER BY created_at DESC LIMIT ?", (max(1, min(int(limit), 2000)),)).fetchall()
+        return [_admin_row(c, r) for r in rows]
+
+
+def _active_admins(c: sqlite3.Connection) -> int:
+    return int(c.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1 AND id != 'local'").fetchone()[0])
+
+
+def update_user(actor_id: str, user_id: str, *, is_active: Optional[bool] = None, role: Optional[str] = None,
+                plan_tier: Optional[str] = None) -> dict[str, Any]:
+    with _lock:
+        c = _db()
+        r = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if r is None or user_id == "local":
+            raise AuthError("not_found", "Üye bulunamadı.", 404)
+        if role is not None and role not in _ROLES:
+            raise AuthError("bad_role", "Geçersiz rol.", 400)
+        if plan_tier is not None and plan_tier not in _PLANS:
+            raise AuthError("bad_plan", "Geçersiz üyelik planı.", 400)
+        losing_admin = r["role"] == "admin" and bool(r["is_active"]) and (role == "user" or is_active is False)
+        if losing_admin and user_id == actor_id:
+            raise AuthError("self_lockout", "Kendi yönetici yetkinizi kaldıramaz veya hesabınızı kapatamazsınız.", 400)
+        if losing_admin and _active_admins(c) <= 1:
+            raise AuthError("last_admin", "Son aktif yönetici kaldırılamaz.", 400)
+        if is_active is not None:
+            c.execute("UPDATE users SET is_active = ? WHERE id = ?", (1 if is_active else 0, user_id))
+            if not is_active:
+                c.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
+        if role is not None:
+            c.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        if plan_tier is not None:
+            c.execute("UPDATE users SET plan_tier = ? WHERE id = ?", (plan_tier, user_id))
+        return _admin_row(c, c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+
+
+def delete_user(actor_id: str, user_id: str) -> None:
+    with _lock:
+        c = _db()
+        r = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if r is None or user_id == "local":
+            raise AuthError("not_found", "Üye bulunamadı.", 404)
+        if user_id == actor_id:
+            raise AuthError("self_delete", "Kendi hesabınızı silemezsiniz.", 400)
+        if r["role"] == "admin" and bool(r["is_active"]) and _active_admins(c) <= 1:
+            raise AuthError("last_admin", "Son aktif yönetici silinemez.", 400)
+        _delete_user_rows(c, user_id)

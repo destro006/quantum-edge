@@ -8,12 +8,14 @@ import logging
 import time
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Query, Request
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.market.history import RANGE_DAYS_MAP, load_deep_chart_history
 from app.market.instruments import InstrumentSpec, get_instrument
 from app.nova.evolution_v10 import combined_live_timeline, schedule_evolution as schedule_v10_evolution
+from app.nova.daily_accuracy_governor import get_governor, get_governor_store, live_meta_gate_for, next_run_ts
 from app.nova.simulator import cost_rate_for_asset as _v10_cost_rate
 from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
 from app.nova.adaptive_weights import compute_adaptive_specialist_weights_sync, resolve_specialist_weight
@@ -414,6 +416,10 @@ async def _compute_full_nova_slot_async(
             entry_tl = await asyncio.to_thread(combined_live_timeline, spec.symbol, spec.asset_class, nova_tf)
         except Exception:
             entry_tl = []
+        try:
+            live_mg = await asyncio.to_thread(live_meta_gate_for, spec.symbol, nova_tf)
+        except Exception:
+            live_mg = None
 
         res = await asyncio.to_thread(
             evaluate_nova_series_sync,
@@ -437,6 +443,7 @@ async def _compute_full_nova_slot_async(
             now_ts=now_ts,
             btc_leader_timeline=btc_tl,
             self_heal_timeline=entry_tl or None,
+            live_meta_gate=live_mg,
         )
 
         reg = load_nova_registry()
@@ -902,6 +909,77 @@ async def get_nova_signals(
         cfg=cfg,
         eval_pack=eval_pack,
     )
+
+
+async def _governor_eval(spec: InstrumentSpec, tf: str) -> Optional[dict[str, Any]]:
+    cfg = await get_nova_config()
+    entry = await _compute_full_nova_slot_async(spec, tf, cfg, time.time(), allow_stale_while_revalidate=True)
+    return {"signals": entry.get("all_sigs") or [], "calibration_cutoff_ts": int(entry.get("calibration_cutoff_ts") or 0)}
+
+
+async def _governor_load_x(spec: InstrumentSpec, tf: str) -> Optional[dict[str, Any]]:
+    from app.nova.self_healing import classify_regime
+    from app.quant import engine_lab as _E
+
+    bars, _htf = await _load_bars_and_parent_htf(spec.symbol, tf, time.time())
+    if len(bars) < 300:
+        return None
+    x = await asyncio.to_thread(_E.indicators, bars)
+    regime = classify_regime({"c": x["c"], "h": x["h"], "l": x["lo"]}, len(x["c"]))[0]
+    return {"x": x, "tf_sec": TF_SEC_MAP.get(tf, 900), "cost_rate": _v10_cost_rate(spec.symbol, spec.asset_class),
+            "decimals": spec.decimals, "regime": regime}
+
+
+async def run_daily_accuracy(trigger: str = "schedule", symbols: Optional[list[str]] = None) -> dict[str, Any]:
+    specs = [get_instrument(s) for s in symbols] if symbols else None
+    return await get_governor().run_once(_governor_eval, specs=specs, trigger=trigger, load_x=_governor_load_x)
+
+
+async def background_daily_accuracy_loop() -> None:
+    """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes (catch-up run ~10 min after boot if the last is > 26 h old)."""
+    await asyncio.sleep(600.0)
+    try:
+        last = await asyncio.to_thread(get_governor_store().last_finished_ts)
+        if time.time() - last > 26 * 3600:
+            await run_daily_accuracy("catch_up")
+    except Exception as exc:
+        logger.warning("[GOVERNOR] catch-up run: %s", exc)
+    while True:
+        await asyncio.sleep(max(30.0, next_run_ts(time.time()) - time.time()))
+        try:
+            await run_daily_accuracy("schedule")
+        except Exception as exc:
+            logger.warning("[GOVERNOR] daily run: %s", exc)
+
+
+def _admin_denied(request: Request) -> Optional[JSONResponse]:
+    from app.auth.guard import auth_required, request_user
+
+    u = request_user(request)
+    if (u and u.get("role") == "admin") or not auth_required():
+        return None
+    return JSONResponse({"ok": False, "error": "forbidden", "message_tr": "Bu bölüm yalnızca yöneticilere açıktır."}, 403)
+
+
+@router.get("/daily-accuracy-report")
+async def nova_daily_accuracy_report(request: Request) -> Any:
+    if (den := _admin_denied(request)) is not None:
+        return den
+    rep = await asyncio.to_thread(get_governor_store().latest_report)
+    return {"ok": True, "running": get_governor().running, "next_run_ts": int(next_run_ts(time.time())), **rep}
+
+
+@router.post("/daily-accuracy-run")
+async def nova_daily_accuracy_run(request: Request) -> Any:
+    if (den := _admin_denied(request)) is not None:
+        return den
+    gov = get_governor()
+    if gov.running:
+        return {"ok": False, "running": True, "message_tr": "Günlük isabet ölçümü zaten çalışıyor."}
+    task = asyncio.create_task(run_daily_accuracy("admin_manual"))
+    _BG_AI_TASKS.add(task)
+    task.add_done_callback(_BG_AI_TASKS.discard)
+    return {"ok": True, "running": True, "message_tr": "Günlük isabet ölçümü başlatıldı (tüm pariteler × 7 zaman dilimi)."}
 
 
 @router.get("/evolution-log")

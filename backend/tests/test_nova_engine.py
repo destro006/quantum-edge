@@ -117,6 +117,10 @@ def test_nova_v5_registry_covers_all_7_independent_timeframes_and_117_slots() ->
     for core_pair in ("XAUUSD", *TOP_10_CRYPTO_SYMBOLS):
         for tf in ("1m", "5m", "10m", "15m", "30m", "1h", "4h"):
             ps = pair_slots[f"{core_pair}|{tf}"]
+            if str((ps.get("evidence") or {}).get("source", "")).startswith("NOVA_V10_1_PRECISION60") and len(ps["long_book"]) <= 4:
+                # V10.1 compact asymmetric precision books: 2-4 independently scored specialists per side
+                assert 2 <= len(ps["long_book"]) <= 4 and 2 <= len(ps["short_book"]) <= 4
+                continue
             assert len(ps["long_book"]) == len(ps["short_book"]) and len(ps["long_book"]) in (6, 8)
 
     summary = reg.get("summary") or {}

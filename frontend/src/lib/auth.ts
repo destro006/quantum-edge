@@ -27,7 +27,19 @@ export interface OAuthProvider {
   id: string;
   label_tr: string;
   available: boolean;
+  redirect_available?: boolean;
+  gis_available?: boolean;
+  client_id?: string | null;
   notice_tr: string | null;
+}
+
+export interface AdminMember extends MemberUser {
+  is_active: boolean;
+  created_at: number;
+  last_login_at: number | null;
+  active_sessions: number;
+  providers: string[];
+  has_password: boolean;
 }
 
 const TOKEN_KEY = "qe_auth_token_v1";
@@ -121,6 +133,21 @@ export const authApi = {
       body: JSON.stringify({ username, password, email: email || null }),
     }),
   logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  googleCredential: (credential: string) =>
+    call<{ ok: boolean; user?: MemberUser; token?: string; message_tr?: string }>("/api/auth/oauth/google/credential", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    }),
+  adminUsers: () => call<{ ok: boolean; users?: AdminMember[]; count?: number; message_tr?: string }>("/api/admin/users"),
+  adminPatchUser: (id: string, patch: { is_active?: boolean; role?: string; plan_tier?: string }) =>
+    call<{ ok: boolean; user?: AdminMember; message_tr?: string }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  adminDeleteUser: (id: string) =>
+    call<{ ok: boolean; message_tr?: string }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  dailyAccuracy: () => call<DailyAccuracyReport>("/api/nova/daily-accuracy-report"),
+  dailyAccuracyRun: () => call<{ ok: boolean; running?: boolean; message_tr?: string }>("/api/nova/daily-accuracy-run", { method: "POST" }),
   googleStartUrl: () => `${getApiBase()}/api/auth/oauth/google/start`,
 };
 
@@ -132,4 +159,38 @@ export const AUTH_NOTICE_TR: Record<string, string> = {
   oauth_email_unverified: "Google hesabınızın e-posta adresi doğrulanmamış.",
   oauth_inactive: "Bu üyelik devre dışı bırakılmış.",
   oauth_ok: "Google ile giriş başarılı. Hoş geldiniz!",
+  oauth_audience_mismatch: "Google oturumu bu uygulama için verilmemiş. Lütfen tekrar deneyin.",
+  oauth_token_expired: "Google oturumunun süresi doldu. Lütfen tekrar deneyin.",
 };
+
+export interface DailyWindowStats {
+  count: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_r: number;
+  avg_win_r: number;
+  avg_loss_r: number;
+}
+
+export interface DailyAccuracyCell {
+  cell: string;
+  symbol: string;
+  timeframe: string;
+  status: string;
+  fed: boolean;
+  stats: { status_tr?: string; status_basis?: string; "24s"?: DailyWindowStats; "7g"?: DailyWindowStats; "30g"?: DailyWindowStats; oos_tum?: DailyWindowStats };
+}
+
+export interface DailyAccuracyReport {
+  ok: boolean;
+  running?: boolean;
+  next_run_ts?: number;
+  run?: { run_id: number; started_ts: number; finished_ts: number | null; day_tsi: string; trigger: string } | null;
+  summary?: { cells?: number; status_counts?: Record<string, number>; fed_cells?: string[]; promotions?: { cell: string; kind: string }[]; secs?: number } | null;
+  cells?: DailyAccuracyCell[];
+  message_tr?: string;
+}
+
+export const GOOGLE_WEBVIEW_HELP_TR =
+  "Google, uygulama içi tarayıcıda (Android WebView) girişe güvenlik nedeniyle izin vermiyor. " +
+  "Uygulamada kullanıcı adı / şifre ile giriş yapabilir veya Quantum Edge'i Chrome'da açıp Google ile bağlanabilirsiniz.";

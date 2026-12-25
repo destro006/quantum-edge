@@ -29,7 +29,8 @@ PUBLIC_PREFIXES = (
 )
 ADMIN_PREFIXES = (
     "/api/system/ai-integrity-report", "/api/brain", "/api/nova/self-healing", "/api/nova/evolution-log", "/api/nova/ai-diagnose", "/api/research",
-    "/api/backtest", "/api/test-workspace", "/api/veteran",
+    "/api/backtest", "/api/test-workspace", "/api/veteran", "/api/admin", "/api/nova/daily-accuracy-report",
+    "/api/nova/daily-accuracy-run",
 )
 REDACT_PREFIXES = ("/api/nova", "/api/apex", "/api/personal")
 _CACHE_TTL = 20.0

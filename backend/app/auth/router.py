@@ -59,15 +59,24 @@ def _secret() -> bytes:
     return s.encode("utf-8") if len(s) >= 16 else _ephemeral_secret
 
 
+def _first_hdr(request: Request, name: str) -> str:
+    """First hop of a (possibly comma-separated) proxy header: 'https, http' -> 'https'."""
+    return (request.headers.get(name) or "").split(",")[0].strip()
+
+
 def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for", "")
+    xff = _first_hdr(request, "x-forwarded-for")
     if xff:
-        return xff.split(",")[0].strip()[:64]
+        return xff[:64]
     return (request.headers.get("x-real-ip") or (request.client.host if request.client else "") or "")[:64]
 
 
+def _proto(request: Request) -> str:
+    return (_first_hdr(request, "x-forwarded-proto") or request.url.scheme or "http").lower()
+
+
 def _is_https(request: Request) -> bool:
-    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    return _proto(request) == "https"
 
 
 def _set_session_cookie(resp: Any, request: Request, token: str, exp: int) -> None:
@@ -171,8 +180,18 @@ async def me(request: Request) -> Any:
     return {"ok": True, "auth_required": True, "user": user, "free_note_tr": FREE_NOTE_TR}
 
 
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+GOOGLE_UNAVAILABLE_TR = "Google ile giriş henüz yapılandırılmadı. Şimdilik kullanıcı adı ve şifre ile hızlıca üye olabilirsiniz."
+
+
+def _google_client_id() -> str:
+    return (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+
+
 def _google_cfg() -> Optional[dict[str, str]]:
-    cid = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+    """Redirect (authorization-code) flow: needs the client id AND secret."""
+    cid = _google_client_id()
     sec = (os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
     if not cid or not sec:
         return None
@@ -183,17 +202,78 @@ def _redirect_base(request: Request) -> str:
     base = (os.getenv("OAUTH_REDIRECT_BASE") or "").strip().rstrip("/")
     if base:
         return base
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}"
+    host = _first_hdr(request, "x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{_proto(request)}://{host}"
 
 
 @router.get("/api/auth/oauth/providers")
 async def oauth_providers() -> Any:
-    g = _google_cfg() is not None
-    return {"providers": [{"id": "google", "label_tr": "Google (Gmail) ile Hızlı Giriş / Kayıt", "available": g,
-                           "notice_tr": None if g else "Google ile giriş henüz yapılandırılmadı. Şimdilik kullanıcı adı ve şifre ile hızlıca üye olabilirsiniz."}],
+    cid = _google_client_id()
+    redirect_ok = _google_cfg() is not None
+    gis_ok = bool(cid)
+    return {"providers": [{"id": "google", "label_tr": "Google (Gmail) ile Hızlı Giriş / Kayıt", "available": redirect_ok or gis_ok,
+                           "redirect_available": redirect_ok, "gis_available": gis_ok, "client_id": cid or None,
+                           "notice_tr": None if (redirect_ok or gis_ok) else GOOGLE_UNAVAILABLE_TR}],
             "free_note_tr": FREE_NOTE_TR}
+
+
+class GoogleCredentialIn(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+
+
+async def _google_verify_id_token(credential: str, client_id: str) -> dict[str, Any]:
+    """Google Identity Services ID token check via Google's tokeninfo endpoint (signature verified by Google)."""
+    async with httpx.AsyncClient(timeout=10.0) as cli:
+        r = await cli.get(GOOGLE_TOKENINFO_URL, params={"id_token": credential})
+        r.raise_for_status()
+        return r.json()
+
+
+def check_google_claims(info: dict[str, Any], client_id: str, now: Optional[float] = None) -> Optional[str]:
+    """Returns an error code, or None when the claims are acceptable."""
+    if str(info.get("aud") or "") != client_id:
+        return "oauth_audience_mismatch"
+    if str(info.get("iss") or "") not in GOOGLE_ISSUERS:
+        return "oauth_issuer_invalid"
+    try:
+        exp = int(info.get("exp") or 0)
+    except (TypeError, ValueError):
+        exp = 0
+    if exp <= int(now if now is not None else time.time()):
+        return "oauth_token_expired"
+    if not info.get("sub") or not info.get("email"):
+        return "oauth_failed"
+    if str(info.get("email_verified", "")).lower() not in ("true", "1"):
+        return "oauth_email_unverified"
+    return None
+
+
+@router.post("/api/auth/oauth/google/credential")
+async def google_credential(body: GoogleCredentialIn, request: Request) -> Any:
+    cid = _google_client_id()
+    if not cid:
+        return JSONResponse({"ok": False, "error": "google_unavailable", "message_tr": GOOGLE_UNAVAILABLE_TR}, 503)
+    ip = _client_ip(request)
+    if await _rate_limited([(f"gis:{ip}", 30)]):
+        return JSONResponse({"ok": False, "error": "rate_limited", "message_tr": "Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar deneyin."}, 429)
+    try:
+        info = await _google_verify_id_token(body.credential, cid)
+    except Exception:
+        await _record_failure([f"gis:{ip}"])
+        return JSONResponse({"ok": False, "error": "oauth_failed", "message_tr": "Google oturumu doğrulanamadı. Lütfen tekrar deneyin."}, 401)
+    bad = check_google_claims(info, cid)
+    if bad:
+        await _record_failure([f"gis:{ip}"])
+        msg = "Google e-posta adresi doğrulanmamış." if bad == "oauth_email_unverified" else "Google oturumu doğrulanamadı. Lütfen tekrar deneyin."
+        return JSONResponse({"ok": False, "error": bad, "message_tr": msg}, 401)
+    try:
+        user = await asyncio.to_thread(store.upsert_oauth_user, "google", str(info["sub"]), str(info["email"]), info.get("name"))
+    except store.AuthError as e:
+        return _err(e)
+    token, exp = await asyncio.to_thread(store.create_session, user["id"], ip_hint=ip, user_agent=request.headers.get("user-agent", ""))
+    resp = JSONResponse(_session_payload(user, token, exp))
+    _set_session_cookie(resp, request, token, exp)
+    return resp
 
 
 def sign_state(nonce: str, ts: int) -> str:
@@ -230,7 +310,7 @@ async def oauth_start(provider: str, request: Request) -> Any:
                    "response_type": "code", "scope": "openid email profile", "state": state, "prompt": "select_account",
                    "access_type": "online"})
     resp = RedirectResponse(f"{GOOGLE_AUTH_URL}?{q}", status_code=302)
-    resp.set_cookie(OAUTH_STATE_COOKIE, nonce, max_age=OAUTH_STATE_TTL, httponly=True, secure=_is_https(request), samesite="lax", path="/api/auth/oauth")
+    resp.set_cookie(OAUTH_STATE_COOKIE, nonce, max_age=OAUTH_STATE_TTL, httponly=True, secure=_is_https(request), samesite="lax", path="/")
     return resp
 
 
@@ -271,7 +351,7 @@ async def oauth_callback(provider: str, request: Request, code: str = "", state:
     token, exp = await asyncio.to_thread(store.create_session, user["id"], ip_hint=_client_ip(request), user_agent=request.headers.get("user-agent", ""))
     resp = RedirectResponse("/?auth_notice=oauth_ok", status_code=302)
     _set_session_cookie(resp, request, token, exp)
-    resp.delete_cookie(OAUTH_STATE_COOKIE, path="/api/auth/oauth")
+    resp.delete_cookie(OAUTH_STATE_COOKIE, path="/")
     return resp
 
 
@@ -325,3 +405,60 @@ async def workspace_reset(request: Request) -> Any:
         return JSONResponse({"ok": False, "message_tr": "Oturum açık değil."}, 401)
     await _ensure_local_user(uid)
     return {"ok": True, "message_tr": "Düzen sıfırlandı.", **(await asyncio.to_thread(store.reset_workspace, uid))}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Üye Yönetimi (admin only: the guard answers 403 for members on /api/admin/*, re-checked here)
+# ----------------------------------------------------------------------------------------------------------------
+class AdminUserPatch(BaseModel):
+    is_active: Optional[bool] = None
+    role: Optional[str] = Field(default=None, max_length=16)
+    plan_tier: Optional[str] = Field(default=None, max_length=16)
+
+
+def _admin_or_403(request: Request) -> Optional[dict[str, Any]]:
+    u = request_user(request)
+    if u and u.get("role") == "admin":
+        return u
+    if not auth_required():
+        return {"id": "local", "role": "admin"}
+    return None
+
+
+_FORBIDDEN = {"ok": False, "error": "forbidden", "message_tr": "Bu bölüm yalnızca yöneticilere açıktır."}
+
+
+@router.get("/api/admin/users")
+async def admin_users(request: Request) -> Any:
+    if _admin_or_403(request) is None:
+        return JSONResponse(_FORBIDDEN, 403)
+    users = await asyncio.to_thread(store.list_users)
+    return {"ok": True, "users": users, "count": len(users), "active": sum(1 for u in users if u["is_active"]),
+            "admins": sum(1 for u in users if u["role"] == "admin")}
+
+
+@router.patch("/api/admin/users/{user_id}")
+async def admin_user_patch(user_id: str, body: AdminUserPatch, request: Request) -> Any:
+    actor = _admin_or_403(request)
+    if actor is None:
+        return JSONResponse(_FORBIDDEN, 403)
+    try:
+        u = await asyncio.to_thread(store.update_user, str(actor["id"]), user_id, is_active=body.is_active, role=body.role,
+                                    plan_tier=body.plan_tier)
+    except store.AuthError as e:
+        return _err(e)
+    clear_cache()
+    return {"ok": True, "user": u, "message_tr": "Üye güncellendi."}
+
+
+@router.delete("/api/admin/users/{user_id}")
+async def admin_user_delete(user_id: str, request: Request) -> Any:
+    actor = _admin_or_403(request)
+    if actor is None:
+        return JSONResponse(_FORBIDDEN, 403)
+    try:
+        await asyncio.to_thread(store.delete_user, str(actor["id"]), user_id)
+    except store.AuthError as e:
+        return _err(e)
+    clear_cache()
+    return {"ok": True, "message_tr": "Üye silindi."}

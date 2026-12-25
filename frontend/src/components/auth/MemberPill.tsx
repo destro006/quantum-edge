@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { AdminPanel } from "@/components/auth/AdminPanel";
 import { WORKSPACE_SAVED_EVENT, resetWorkspace, subscribeUsage, type UsageStats } from "@/lib/workspaceSync";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -20,6 +21,7 @@ export function MemberPill() {
   const [open, setOpen] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [usage, setUsage] = useState<UsageStats>({});
+  const [adminTab, setAdminTab] = useState<"members" | "accuracy" | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const setSymbol = useTerminalStore((s) => s.setSelectedSymbol);
   const setTimeframe = useTerminalStore((s) => s.setTimeframe);
@@ -113,6 +115,26 @@ export function MemberPill() {
               </div>
             </div>
           )}
+          {user.is_admin && (
+            <div className="grid grid-cols-2 gap-1.5" data-testid="member-admin-tools">
+              <button
+                type="button"
+                data-testid="member-admin-users"
+                onClick={() => { setAdminTab("members"); setOpen(false); }}
+                className="h-8 rounded-lg border border-[#38BDF8]/50 text-[#38BDF8] hover:bg-[#38BDF8]/10"
+              >
+                Üye Yönetimi
+              </button>
+              <button
+                type="button"
+                data-testid="member-admin-accuracy"
+                onClick={() => { setAdminTab("accuracy"); setOpen(false); }}
+                className="h-8 rounded-lg border border-gold/50 text-gold hover:bg-gold/10"
+              >
+                Günlük İsabet
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -135,6 +157,7 @@ export function MemberPill() {
           </div>
         </div>
       )}
+      {adminTab && user.is_admin && <AdminPanel initialTab={adminTab} onClose={() => setAdminTab(null)} />}
     </div>
   );
 }

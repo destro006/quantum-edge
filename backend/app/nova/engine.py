@@ -58,6 +58,8 @@ from app.nova.simulator import (
     cost_rate_for_asset,
     describe_v2_exit_matrix_tr,
     V9_MAGNET_EXIT,
+    apply_exit_override,
+    exit_override_sl_floor,
     select_nova_exit_plan,
     simulate_nova_candidate_at,
     summarize_nova_signals,
@@ -1155,7 +1157,12 @@ def _resolve_dual_books(
     return long_b, short_b
 
 
-_SH_MODE_ALIAS = {"WICK_RETEST": "LIMIT_PULLBACK", "LIMIT_PULLBACK": "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM": "BODY_CLOSE_CONFIRM", "MARKET": "MARKET"}
+_SH_MODE_ALIAS = {
+    "WICK_RETEST": "LIMIT_PULLBACK", "LIMIT_PULLBACK": "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM": "BODY_CLOSE_CONFIRM", "MARKET": "MARKET",
+    # V10.1: strict plans (cancel / expire instead of a late market fill); short aliases resolve to the strict default
+    "BODY_CLOSE_STRICT": "BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT": "LIMIT_PULLBACK_STRICT",
+    "CONFIRM": "BODY_CLOSE_STRICT", "LIMIT": "LIMIT_PULLBACK_STRICT",
+}
 
 
 class EntryPolicyResolver:
@@ -1256,6 +1263,7 @@ def evaluate_nova_series_sync(
     btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
     omni_overrides: Optional[dict[str, bool]] = None,
     self_heal_timeline: Optional[list[tuple[int, dict[str, Any]]]] = None,
+    live_meta_gate: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -1271,6 +1279,8 @@ def evaluate_nova_series_sync(
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
     entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)
+    # V10.1 precision books: optional minimum number of independent clusters on the fast timeframes
+    min_confluence = int(slot.get("min_confluence") or 1) if nova_tf in ("1m", "5m", "10m", "15m") else 1
     warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
     raw_lb = slot.get("long_book")
@@ -1851,6 +1861,11 @@ def evaluate_nova_series_sync(
 
         dir_int = 1 if buy_pwr >= sell_pwr else -1
         winning_team = side_clusters[dir_int]
+        if min_confluence > 1 and len(winning_team) < min_confluence:
+            if i == n - 1:
+                last_veto_code = "MIN_CONFLUENCE"
+                last_veto_tr = f"Hassas mod: en az {min_confluence} bağımsız uzman teyidi bekleniyor"
+            continue
         is_consensus = len(winning_team) >= 2
         if is_fast_intraday:
             cur_bar_clusters = {
@@ -2306,11 +2321,9 @@ def evaluate_nova_series_sync(
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
         eff_sl_mult = raw_sl_mult * ai_sl_buffer
         e_plan = entry_resolver.resolve(fam_key, i, int(t_arr[i]) + tf_sec, x)
-        if e_plan["exit_override"] == "WIDE_RUNNER":
-            chosen_exit = replace(chosen_exit, tp1_r=max(chosen_exit.tp1_r, 1.0), tp1_part=0.5, tp2_r=max(chosen_exit.tp2_r, 3.0),
-                                  profile_code="V10_WIDE_RUNNER", profile_label_tr="Geniş Koşucu Çıkışı (TP1 ≥ 1R · %50 · koşucu ≥ 3R)")
-        elif e_plan["exit_override"] == "NO_EARLY_BE":
-            chosen_exit = replace(chosen_exit, be_trigger_r=0.0)
+        if e_plan["exit_override"]:
+            chosen_exit = apply_exit_override(chosen_exit, e_plan["exit_override"])
+            eff_sl_mult = max(eff_sl_mult, exit_override_sl_floor(e_plan["exit_override"], nova_tf))
 
         sim = simulate_nova_candidate_at(
             i,
@@ -2696,7 +2709,22 @@ def evaluate_nova_series_sync(
             "contributions": last_bar_contributions,
         }
 
+    meta_info: dict[str, Any] = {"active": False}
+    mg = slot.get("meta_gate") if isinstance(slot.get("meta_gate"), dict) else None
+    active_from = 0
+    if not mg and isinstance(live_meta_gate, dict) and float(live_meta_gate.get("p_min") or 0.0) > 0:
+        mg = live_meta_gate  # online promotion by the daily governor: applies from its activation time onward
+        active_from = int(live_meta_gate.get("activated_ts") or 0)
+    if mg and float(mg.get("p_min") or 0.0) > 0 and signals:
+        from app.nova.precision_meta_gate import apply_meta_gate
+
+        signals, meta_info = apply_meta_gate(
+            signals, x, tf_sec=tf_sec, p_min=float(mg["p_min"]), min_train=int(mg.get("min_train") or 24),
+            refit_every=int(mg.get("refit_every") or 4), active_from_ts=active_from,
+        )
+
     return {
+        "meta_gate": meta_info,
         "engine_id": NOVA_ENGINE_ID,
         "engine_version": NOVA_ENGINE_VERSION,
         "asset_group": asset_group,

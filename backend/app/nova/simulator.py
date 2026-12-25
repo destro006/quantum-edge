@@ -191,12 +191,31 @@ MEAN_REV_FAMILIES: frozenset[str] = frozenset(
 )
 
 # V10 entry plans (MARKET is the historical behaviour, bit-identical)
-ENTRY_MODES: tuple[str, ...] = ("MARKET", "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM")
+ENTRY_MODES: tuple[str, ...] = ("MARKET", "LIMIT_PULLBACK", "BODY_CLOSE_CONFIRM", "BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
+STRICT_ENTRY_MODES: frozenset[str] = frozenset({"BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"})
 ENTRY_MODE_LABELS_TR: dict[str, str] = {
     "MARKET": "Piyasa girişi",
     "LIMIT_PULLBACK": "Limit geri çekilme girişi",
     "BODY_CLOSE_CONFIRM": "Gövde kapanışı onaylı giriş",
+    "BODY_CLOSE_STRICT": "Kesin gövde kapanışı onaylı giriş (onay yoksa iptal)",
+    "LIMIT_PULLBACK_STRICT": "Kesin limit geri çekilme girişi (dolmazsa iptal)",
 }
+
+# V10.1 precision exits (balanced payoff: first target near 1R with a fee-covered lock, so a high hit rate can no
+# longer hide micro wins against full losses)
+PRECISION_BALANCED_EXIT = NovaExitPlan(
+    tp1_r=0.95, tp1_part=0.60, lock_r_after_tp1=0.18, tp2_r=2.20, trail_atr_mult=1.85, max_fee_to_tp1_ratio=0.19,
+    profile_code="PRECISION_BALANCED", profile_label_tr="Hassas Dengeli Çıkış (TP1 0.95R · %60 · maliyet+0.20R kilit)",
+    be_trigger_r=0.75, be_buffer_r=0.06, lock_cost_plus_r=0.20,
+)
+PRECISION_65_SCALP_EXIT = NovaExitPlan(
+    tp1_r=0.85, tp1_part=0.70, lock_r_after_tp1=0.20, tp2_r=1.90, trail_atr_mult=1.75, max_fee_to_tp1_ratio=0.20,
+    profile_code="PRECISION_65_SCALP", profile_label_tr="Hassas %65 Scalp Çıkışı (TP1 0.85R · %70 · maliyet+0.25R kilit)",
+    be_trigger_r=0.70, be_buffer_r=0.06, lock_cost_plus_r=0.25,
+)
+PRECISION_EXITS: dict[str, NovaExitPlan] = {"PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT}
+PRECISION_SCALP_MIN_SL_ATR = 1.35  # stop floor (x structural ATR) for PRECISION_65_SCALP on 1m / 5m / 10m
+PRECISION_SCALP_FLOOR_TFS = frozenset({"1m", "5m", "10m"})
 MAX_ENTRY_WAIT_BARS = 6
 
 
@@ -345,6 +364,14 @@ def simulate_nova_candidate_at(
                          open; none within the window -> market fallback at the next open.
       If the stop price trades while the plan is still waiting, the trade is booked as a full stop-out at the
       reference geometry (pessimistic, never skipped).
+    V10.1 strict plans (realistic order handling, the default for confirmation / pullback entries):
+      BODY_CLOSE_STRICT      fill at open[k+1] only when a bar k in idx+1 .. idx+wait closes beyond close[idx] in the
+                             trade direction before the planned stop trades; stop first, or no confirmation within the
+                             window -> the alert is cancelled (returns None, nothing booked).
+      LIMIT_PULLBACK_STRICT  fill only when price touches the limit within `wait` bars (the fill bar is checked
+                             stop-first, so a bar touching both books the loss); never touched -> expires unfilled
+                             (None). Never chases at market.
+      While the window is still open on the newest bars the signal stays OPEN (pending order).
     `sl_buffer_atr` pushes the structural stop out by that many structural ATRs (risk grows, R is recomputed).
     """
     t_arr, o, h, lo, c, atr = x["t"], x["o"], x["h"], x["lo"], x["c"], x["atr"]
@@ -391,7 +418,47 @@ def simulate_nova_candidate_at(
     entry_fill_kind = "MARKET"
     first_bar_no_fav = False
     ref_entry = entry_raw
-    if mode != "MARKET" and fill_idx < n:
+    if mode in STRICT_ENTRY_MODES and fill_idx < n:
+        wait = max(1, min(int(entry_wait_bars or 3), MAX_ENTRY_WAIT_BARS))
+        frac = min(max(float(entry_frac or 0.0), 0.05), 0.7) if mode == "LIMIT_PULLBACK_STRICT" else 0.0
+        sig_close = float(c[idx])
+        window_end = fill_idx + wait - 1
+        last_k = min(n - 1, window_end)
+        limit = ref_entry - d * frac * risk
+        strict_fill: tuple[int, float | None, bool] | None = None
+        for k in range(fill_idx, last_k + 1):
+            if mode == "LIMIT_PULLBACK_STRICT":
+                if (d == 1 and float(lo[k]) <= limit) or (d == -1 and float(h[k]) >= limit):
+                    px = min(float(o[k]), limit) if d == 1 else max(float(o[k]), limit)
+                    strict_fill = (k, px, True)
+                    break
+            else:
+                if (d == 1 and float(lo[k]) <= sl_initial) or (d == -1 and float(h[k]) >= sl_initial):
+                    return None  # the stop traded before any confirmation: alert cancelled, no position
+                if (float(c[k]) - sig_close) * d > 0:
+                    strict_fill = (k + 1, None, False)
+                    break
+        if strict_fill is None:
+            if window_end <= n - 1:
+                return None  # window exhausted: cancelled / expired unfilled
+            fill_idx = n  # still waiting on the newest bar: pending order, signal stays OPEN
+            entry_fill_kind = "PENDING"
+        else:
+            f_idx, px, is_limit = strict_fill
+            if f_idx >= n:
+                fill_idx = n
+                entry_fill_kind = "PENDING"
+            else:
+                fill_idx = f_idx
+                entry_raw = float(px) if px is not None else float(o[f_idx]) * (1.0 + d * slip_rate)
+                first_bar_no_fav = bool(is_limit)
+                risk = (entry_raw - sl_initial) * d
+                if risk <= 0:
+                    return None  # gapped through the stop before the order could rest: no fill
+                cost_px = eff_cost_rate * entry_raw
+                fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
+                entry_fill_kind = "LIMIT" if is_limit else "CONFIRM"
+    elif mode != "MARKET" and fill_idx < n:
         wait = max(1, min(int(entry_wait_bars or 3), MAX_ENTRY_WAIT_BARS))
         frac = min(max(float(entry_frac or 0.0), 0.0), 0.7)
         sig_close = float(c[idx])
@@ -442,7 +509,7 @@ def simulate_nova_candidate_at(
     if mode != "MARKET" or buf > 0:
         plan_fields = {"entry_mode": mode, "entry_fill": entry_fill_kind, "entry_ref_price": round(ref_entry, decimals),
                        "sl_buffer_atr": round(buf, 3)}
-        if mode == "LIMIT_PULLBACK":
+        if mode in ("LIMIT_PULLBACK", "LIMIT_PULLBACK_STRICT"):
             plan_fields["entry_limit_price"] = round(ref_entry - frac_px(entry_frac) * (ref_entry - sl_initial), decimals)
     if entry_fill_kind == "STOP_BEFORE_FILL":
         k_s = next((k for k in range(idx + 1 + delay, n) if (d == 1 and lo[k] <= sl_initial) or (d == -1 and h[k] >= sl_initial)), n - 1)
@@ -653,6 +720,26 @@ def simulate_nova_candidate_at(
         "net_r": round(net_r, 4),
         **plan_fields,
     }
+
+
+def apply_exit_override(plan: NovaExitPlan, override: Any) -> NovaExitPlan:
+    """Slot / evolution exit override on top of the selected plan (None -> unchanged)."""
+    ov = str(override or "").upper()
+    if ov == "WIDE_RUNNER":
+        return replace(plan, tp1_r=max(plan.tp1_r, 1.0), tp1_part=0.5, tp2_r=max(plan.tp2_r, 3.0),
+                       profile_code="V10_WIDE_RUNNER", profile_label_tr="Geniş Koşucu Çıkışı (TP1 ≥ 1R · %50 · koşucu ≥ 3R)")
+    if ov == "NO_EARLY_BE":
+        return replace(plan, be_trigger_r=0.0)
+    if ov in PRECISION_EXITS:
+        return PRECISION_EXITS[ov]
+    return plan
+
+
+def exit_override_sl_floor(override: Any, timeframe: str) -> float:
+    """PRECISION_65_SCALP keeps the stop at >= 1.35 structural ATR on 1m / 5m / 10m (no micro stops)."""
+    if str(override or "").upper() == "PRECISION_65_SCALP" and timeframe in PRECISION_SCALP_FLOOR_TFS:
+        return PRECISION_SCALP_MIN_SL_ATR
+    return 0.0
 
 
 def frac_px(entry_frac: float) -> float:

@@ -113,6 +113,9 @@ def test_microstructure_profile_routing_all_17_instruments() -> None:
                 list(slot["long_book"]), list(slot["short_book"]), micro_profile=prof, nova_tf=tf,
                 features=resolve_omni_features(prof),
             )
+            if str((slot.get("evidence") or {}).get("source", "")).startswith("NOVA_V10_1_PRECISION60") and len(slot["long_book"]) <= 4:
+                assert len(lb) >= 2 and len(sb) >= 2  # V10.1 compact asymmetric precision book
+                continue
             assert len(lb) == len(sb) and len(lb) >= 6
     # Additional vault / pool symbols route cleanly too
     assert resolve_microstructure_profile("SPX500", "INDICES") == "US_EQUITY_INDEX"
