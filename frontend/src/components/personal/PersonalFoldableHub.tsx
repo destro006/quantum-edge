@@ -50,6 +50,7 @@ import type {
   PersonalPaperSummary,
   PersonalSignalsResponse,
 } from "@/lib/personalApi";
+import { useBudgetPrefill } from "@/lib/memberPrefs";
 
 export type FoldableHubTab = "trade" | "autopilot" | "ai" | "pairs" | "quick";
 
@@ -140,6 +141,7 @@ export function PersonalFoldableHub({
   const isLotMode = sizeMode === "LOT";
   const lotSpec = getLotSpec(symbol);
   const [internalTradeUsd, setInternalTradeUsd] = useState<number>(DEFAULT_TRADE_USD);
+  useBudgetPrefill(setInternalTradeUsd); // pre-filled with the member's default budget
   const activeTradeUsd = Math.max(1, tradeAmountUsd ?? internalTradeUsd);
   const handleTradeUsdChange = (nextUsd: number) => {
     const clean = Math.max(1, Number(nextUsd.toFixed(2)));

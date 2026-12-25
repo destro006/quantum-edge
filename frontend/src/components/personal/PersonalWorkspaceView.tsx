@@ -43,6 +43,7 @@ import {
   type PersonalSignalsResponse,
   type PersonalStateResponse,
 } from "@/lib/personalApi";
+import { BUDGET_EVENT, useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 const FALLBACK_CONFIG: PersonalConfig = {
   enabled_pairs: ["XAUUSD", "ETH/USDT", "BTC/USDT"],
@@ -150,6 +151,12 @@ export function PersonalWorkspaceView() {
   const [levelSyncMode, setLevelSyncMode] = useState<"live" | "locked">("live");
   const [lotBySymbol, setLotBySymbol] = useState<Record<string, number>>({});
   const [usdBySymbol, setUsdBySymbol] = useState<Record<string, number>>({});
+  const defaultUsd = useDefaultBudgetUsd();
+  useEffect(() => {
+    const reset = () => setUsdBySymbol({}); // a new default budget re-fills the tickets
+    window.addEventListener(BUDGET_EVENT, reset);
+    return () => window.removeEventListener(BUDGET_EVENT, reset);
+  }, []);
   const [mt5MarginLeverage, setMt5MarginLeverage] = useState<Mt5MarginLeverage>(200);
   const [testRunning, setTestRunning] = useState(false);
   const [showTestMarkers, setShowTestMarkers] = useState(false);
@@ -744,7 +751,7 @@ export function PersonalWorkspaceView() {
   const curChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
   const dec = signalData?.decimals ?? 2;
   const activeLot = lotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot;
-  const activeTradeUsd = usdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD;
+  const activeTradeUsd = usdBySymbol[selectedSymbol] ?? defaultUsd;
   const setActiveLot = useCallback(
     (nextLot: number) => {
       const clean = normalizeLot(selectedSymbol, nextLot, true);

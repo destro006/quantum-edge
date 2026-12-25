@@ -75,6 +75,30 @@ NATIVE_LOADER_RANGE_FOR_TF: dict[str, str] = {
     "4h": "1Y",
 }
 
+# V11.2: spot FX / metals / indices load deeper native windows (Yahoo 60-day intraday, 730-day 60m -> 4h) so their
+# walk-forward and live accuracy windows are statistically sound; every window stays under the 6,000-bar cap
+MACRO_NATIVE_LOADER_RANGE_FOR_TF: dict[str, str] = {
+    "1m": "4G",
+    "5m": "20G",
+    "10m": "40G",
+    "15m": "2A",
+    "30m": "2A",
+    "1h": "8A",
+    "4h": "2Y",
+}
+_BG_DEEPEN_LAST: dict[tuple[str, str], float] = {}
+BG_DEEPEN_MIN_INTERVAL_SEC = 3600.0
+
+
+def native_loader_range(symbol: str, nova_tf: str) -> str:
+    try:
+        is_crypto = get_instrument(symbol).asset_class == "CRYPTO"
+    except Exception:
+        is_crypto = True
+    table = NATIVE_LOADER_RANGE_FOR_TF if is_crypto else MACRO_NATIVE_LOADER_RANGE_FOR_TF
+    return table.get(nova_tf, "3A")
+
+
 WATCH_SYMBOLS: tuple[str, ...] = (
     "XAUUSD",
     "BTC/USDT",
@@ -205,6 +229,16 @@ def _schedule_bg_network_history_refresh(symbol: str, nova_tf: str, loader_range
     _BG_HIST_REFRESH_TASKS[key] = asyncio.create_task(_refresh())
 
 
+def _needs_head_deepen(bars: list[dict[str, Any]], loader_range: str, now_ts: float) -> bool:
+    from app.market.history import RANGE_DAYS_MAP
+
+    days = RANGE_DAYS_MAP.get(str(loader_range).upper(), 0)
+    if not bars or days <= 0:
+        return False
+    span = now_ts - float(bars[0]["time"])
+    return span < 0.60 * days * 86400  # spot FX trades ~71 % of calendar days; below 60 % the head is missing
+
+
 async def load_native_closed_bars_for_nova(
     symbol: str,
     nova_tf: str,
@@ -218,7 +252,7 @@ async def load_native_closed_bars_for_nova(
     FIRST (`allow_network=False`, ~10ms, zero HTTP stall!), falling back to synchronous network fetch ONLY when
     local bars are below warmup threshold (`< NOVA_WARMUP_BARS + 10`), and refreshing stale tails asynchronously.
     """
-    loader_range = range_override or NATIVE_LOADER_RANGE_FOR_TF.get(nova_tf, "3A")
+    loader_range = range_override or native_loader_range(symbol, nova_tf)
     raw: list[dict[str, Any]] = []
     try:
         hist = await load_deep_chart_history(
@@ -239,6 +273,12 @@ async def load_native_closed_bars_for_nova(
     if len(closed_local) >= NOVA_WARMUP_BARS + 10:
         if (now_ts - float(closed_local[-1]["time"] + tf_sec)) > (tf_sec * 2):
             _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
+        elif range_override is None and _needs_head_deepen(closed_local, loader_range, now_ts):
+            # the cache holds a shorter window than the loader range: deepen it in the background (hourly at most)
+            key = (symbol, nova_tf)
+            if now_ts - _BG_DEEPEN_LAST.get(key, 0.0) >= BG_DEEPEN_MIN_INTERVAL_SEC:
+                _BG_DEEPEN_LAST[key] = now_ts
+                _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
         return closed_local
 
     if not allow_blocking_network_fallback:
@@ -939,9 +979,16 @@ async def background_daily_accuracy_loop() -> None:
     """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes (catch-up run ~10 min after boot if the last is > 26 h old)."""
     await asyncio.sleep(600.0)
     try:
-        last = await asyncio.to_thread(get_governor_store().last_finished_ts)
+        from app.nova.daily_accuracy_governor import registry_fingerprint
+
+        store = get_governor_store()
+        last = await asyncio.to_thread(store.last_finished_ts)
+        last_fp = ((await asyncio.to_thread(store.latest_report)).get("summary") or {}).get("registry_fp")
         if time.time() - last > 26 * 3600:
             await run_daily_accuracy("catch_up")
+        elif last_fp != await asyncio.to_thread(registry_fingerprint):
+            # V11.2: a walk-forward rewrote the slots -> re-measure at once so the report shows the active slots
+            await run_daily_accuracy("registry_update")
     except Exception as exc:
         logger.warning("[GOVERNOR] catch-up run: %s", exc)
     while True:

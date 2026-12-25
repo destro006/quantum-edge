@@ -153,3 +153,22 @@ def test_ledger_memory_does_not_wipe_to_zero_on_reboot_or_version_bump(tmp_path:
         assert fwd == 6  # every forward row of the lineage survives, the V8 one included
         assert rep == 5  # unchanged cells keep their replay rows (no boot-time wipe)
     assert "NOVA_STRUCTURAL_ALPHA_V8" in compatible_versions(NOVA_ENGINE_VERSION)
+
+
+def test_v11_1_e2e_accounts_are_purged_and_members_can_delete_themselves(env):
+    for u in ("qe_canli_dogrulama", "qe_e2e_45072", "v11_e2e_my2df60z", "v11_e2e_abc123", "qe_e2e_99"):
+        store.create_user(u, "GucluSifre123")
+    keep = store.create_user("gercek_uye", "GucluSifre123")
+    lookalike = store.create_user("v11xe2e_uye", "GucluSifre123")  # "_" is literal in the prefix, never a wildcard
+    assert store.purge_test_accounts() == 5
+    assert sorted(u["username"] for u in store.list_users()) == ["gercek_uye", "v11xe2e_uye"] and keep["id"] and lookalike["id"]
+    assert store.purge_test_accounts() == 0
+
+    c = TestClient(_app())
+    assert c.post("/api/auth/register", json={"username": "v11_e2e_selfclean", "password": "GucluSifre123"}).status_code == 200
+    assert c.request("DELETE", "/api/auth/me", json={"password": "yanlis"}).status_code == 401
+    r = c.request("DELETE", "/api/auth/me", json={"password": "GucluSifre123"})
+    assert r.status_code == 200 and "message_tr" in r.json()
+    assert c.get("/api/auth/me").status_code == 401
+    assert "v11_e2e_selfclean" not in {u["username"] for u in store.list_users()}
+    assert TestClient(_app()).request("DELETE", "/api/auth/me", json={"password": "x"}).status_code == 401  # guests

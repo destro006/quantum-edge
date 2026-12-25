@@ -31,6 +31,7 @@ import {
   usdBudgetToLotsAndUnits,
   type Mt5MarginLeverage,
 } from "@/lib/lots";
+import { useBudgetPrefill } from "@/lib/memberPrefs";
 
 export interface NormalizedAiOrderLevels {
   entry: number;
@@ -190,6 +191,7 @@ export function AiInstantExecutionBlock({
   const isLotMode = sizeMode === "LOT";
   const lotSpec = getLotSpec(symbol);
   const [internalTradeUsd, setInternalTradeUsd] = useState<number>(DEFAULT_TRADE_USD);
+  useBudgetPrefill(setInternalTradeUsd); // pre-filled with the member's default budget
   const activeTradeUsd = Math.max(
     1,
     Number.isFinite(tradeAmountUsd) && (tradeAmountUsd ?? 0) > 0

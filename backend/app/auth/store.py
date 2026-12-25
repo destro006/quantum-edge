@@ -378,7 +378,9 @@ def reset_workspace(user_id: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------------------------------------------------
 # Administration (admin role only; enforced by the guard and by the router)
 # ----------------------------------------------------------------------------------------------------------------
-PURGED_TEST_USERNAMES: tuple[str, ...] = ("qe_canli_dogrulama", "qe_e2e_45072")
+PURGED_TEST_USERNAMES: tuple[str, ...] = ("qe_canli_dogrulama", "qe_e2e_45072", "v11_e2e_my2df60z")
+# usernames reserved for automated live checks: any non-admin account with these prefixes is removed at boot
+PURGED_TEST_PREFIXES: tuple[str, ...] = ("qe_e2e_", "v11_e2e_")
 _ROLES = ("user", "admin")
 _PLANS = ("free", "pro", "vip")
 
@@ -390,17 +392,46 @@ def _delete_user_rows(c: sqlite3.Connection, uid: str) -> None:
     c.execute("DELETE FROM users WHERE id = ?", (uid,))
 
 
-def purge_test_accounts(usernames: tuple[str, ...] = PURGED_TEST_USERNAMES) -> int:
-    """Boot migration: removes the verification accounts created during the V10 live checks (never an admin)."""
+def purge_test_accounts(usernames: tuple[str, ...] = PURGED_TEST_USERNAMES,
+                        prefixes: tuple[str, ...] = PURGED_TEST_PREFIXES) -> int:
+    """Boot migration: removes the verification accounts of the live checks (exact names + reserved e2e prefixes),
+    never an admin."""
     n = 0
     with _lock:
         c = _db()
+        ids: dict[str, str] = {}
         for u in usernames:
             r = c.execute("SELECT id, role FROM users WHERE username = ?", (normalize_username(u),)).fetchone()
             if r is not None and r["role"] != "admin":
-                _delete_user_rows(c, r["id"])
-                n += 1
+                ids[r["id"]] = u
+        for pre in prefixes:
+            like = pre.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            for r in c.execute("SELECT id, role FROM users WHERE username LIKE ? ESCAPE '\\'", (like,)).fetchall():
+                if r["role"] != "admin":
+                    ids[r["id"]] = pre
+        for uid in ids:
+            _delete_user_rows(c, uid)
+            n += 1
     return n
+
+
+def delete_own_account(user_id: str, password: str) -> None:
+    """A member deletes their own account (password accounts confirm with the password). Admins cannot."""
+    with _lock:
+        c = _db()
+        r = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if r is None or user_id == "local":
+            raise AuthError("not_found", "Üye bulunamadı.", 404)
+        if r["role"] == "admin":
+            raise AuthError("admin_self_delete", "Yönetici hesabı buradan silinemez.", 400)
+        if r["password_hash"]:
+            try:
+                ok = _hasher.verify(r["password_hash"], password or "")
+            except (VerifyMismatchError, VerificationError, InvalidHashError):
+                ok = False
+            if not ok:
+                raise AuthError("bad_credentials", "Şifre hatalı.", 401)
+        _delete_user_rows(c, user_id)
 
 
 def _admin_row(c: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any]:

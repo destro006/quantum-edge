@@ -46,6 +46,9 @@ MAX_ROWS = 60_000
 MIN_N = 8
 WINDOWS: tuple[tuple[str, int], ...] = (("24s", 86400), ("7g", 7 * 86400), ("30g", 30 * 86400))
 META_GRID: tuple[float, ...] = (0.50, 0.55, 0.60)
+MAX_CORE_SEARCHES_PER_RUN = 6  # V11.2: compact Unified AI Core searches per sweep (CPU budget on the live server)
+ENGINE_TR = {"UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
+             "LEGACY": "Klasik konsey"}
 STATUS_TR = {
     "ACİL_İYİLEŞTİRME": "Acil iyileştirme (isabet %60 altı)",
     "HEDEF_70": "Hedef %70 (isabet %60–69.9)",
@@ -145,6 +148,34 @@ def signals_digest(signals: Sequence[dict[str, Any]], cutoff_ts: int) -> str:
     rows = sorted((int(s.get("bar_ts") or 0), str(s.get("direction")), str(s.get("outcome")), round(_r(s), 4))
                   for s in _resolved_oos(signals, cutoff_ts))
     return hashlib.sha1(json.dumps(rows).encode()).hexdigest()
+
+
+def active_slot_info(symbol: str, asset_class: str, tf: str) -> dict[str, Any]:
+    """Which decision path the cell runs right now (the report measures exactly this slot's full OOS window)."""
+    try:
+        from app.nova.core_override import active_engine_label, apply_core_override
+        from app.nova.engine import get_slot_config, resolve_asset_group
+
+        slot = apply_core_override(get_slot_config(symbol, resolve_asset_group(symbol, asset_class), tf), symbol, tf)
+        label = active_engine_label(slot)
+        src = str((slot.get("evidence") or {}).get("source") or (slot.get("core_override") or {}).get("source") or "")
+        return {"active_engine": label, "active_engine_tr": ENGINE_TR[label], "active_source": src[:80],
+                "one_open_per_side": bool(slot.get("one_open_per_side")) or label != "LEGACY"}
+    except Exception as exc:  # never blocks the sweep
+        return {"active_engine": "BİLİNMİYOR", "active_engine_tr": "Bilinmiyor", "active_source": str(exc)[:80]}
+
+
+def registry_fingerprint() -> str:
+    """Changes whenever a walk-forward rewrites the registry (new core slots / locks)."""
+    try:
+        from app.nova.engine import load_nova_registry
+
+        reg = load_nova_registry()
+        rows = sorted((k, str((v.get("core") or {}).get("id") or ""), str((v.get("evidence") or {}).get("source") or ""),
+                       bool(v.get("one_open_per_side"))) for k, v in (reg.get("pair_slots") or {}).items())
+        return hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
+    except Exception:
+        return ""
 
 
 def tsi_day(ts: float) -> str:
@@ -335,8 +366,11 @@ class DailyNovaAccuracyGovernor:
             specs = list_instruments()
         run_id = await asyncio.to_thread(self.store.start_run, trigger, now_ts)
         counts: dict[str, int] = {}
+        engine_counts: dict[str, int] = {}
+        engine_status: dict[str, dict[str, int]] = {}
         fed_cells: list[str] = []
         promoted: list[dict[str, Any]] = []
+        core_searches = 0
         try:
             for c0 in range(0, len(specs), CHUNK_PAIRS):
                 for spec in specs[c0 : c0 + CHUNK_PAIRS]:
@@ -355,12 +389,19 @@ class DailyNovaAccuracyGovernor:
                         sigs = ev.get("signals") or []
                         cut = int(ev.get("calibration_cutoff_ts") or 0)
                         stats = await asyncio.to_thread(measure_cell, sigs, cut, now_ts)
+                        stats.update(await asyncio.to_thread(active_slot_info, spec.symbol, str(getattr(spec, "asset_class", "") or ""), tf))
                         counts[stats["status"]] = counts.get(stats["status"], 0) + 1
+                        eng = str(stats.get("active_engine"))
+                        engine_counts[eng] = engine_counts.get(eng, 0) + 1
+                        engine_status.setdefault(eng, {})[stats["status"]] = engine_status.setdefault(eng, {}).get(stats["status"], 0) + 1
                         fed, feed_out = False, None
                         if feed and stats["status"] in ("ACİL_İYİLEŞTİRME", "HEDEF_70"):
                             digest = await asyncio.to_thread(signals_digest, sigs, cut)
                             if digest != await asyncio.to_thread(self.store.digest, cell):
-                                feed_out = await self._feed(spec, tf, sigs, cut, load_x)
+                                want_core = (stats["status"] == "ACİL_İYİLEŞTİRME" and stats.get("active_engine") == "LEGACY"
+                                             and core_searches < MAX_CORE_SEARCHES_PER_RUN)
+                                core_searches += 1 if want_core else 0
+                                feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core)
                                 await asyncio.to_thread(self.store.set_digest, cell, digest)
                                 fed = True
                                 fed_cells.append(cell)
@@ -368,13 +409,19 @@ class DailyNovaAccuracyGovernor:
                                     promoted.append({"cell": cell, "kind": "META_GATE", "p_min": feed_out["meta_gate"]["p_min"]})
                                 if feed_out and (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
                                     promoted.append({"cell": cell, "kind": "TIER1_RULE"})
+                                if feed_out and (feed_out.get("core_override") or {}).get("promote"):
+                                    promoted.append({"cell": cell, "kind": "UNIFIED_AI_CORE",
+                                                     "holdout": feed_out["core_override"].get("holdout")})
                             else:
                                 feed_out = {"skipped_tr": "sinyal kümesi değişmedi (SHA-1 aynı)"}
                         await asyncio.to_thread(self.store.put_cell, run_id, cell, spec.symbol, tf, stats, fed, feed_out)
                         await asyncio.sleep(0)
                 await asyncio.sleep(0.5)  # breathe between chunks
             summary = {"cells": sum(counts.values()), "status_counts": counts, "fed_cells": fed_cells, "promotions": promoted,
-                       "secs": round(time.time() - t0, 1), "pairs": len(specs), "timeframes": list(NOVA_TFS)}
+                       "secs": round(time.time() - t0, 1), "pairs": len(specs), "timeframes": list(NOVA_TFS),
+                       # V11.2: the report measures each cell's ACTIVE slot over its full OOS window
+                       "engine_counts": engine_counts, "engine_status_counts": engine_status,
+                       "core_searches": core_searches, "registry_fp": await asyncio.to_thread(registry_fingerprint)}
             await asyncio.to_thread(self.store.finish_run, run_id, summary)
             await asyncio.to_thread(self.store.prune, now_ts)
             return {"ok": True, "run_id": run_id, **summary}
@@ -382,7 +429,8 @@ class DailyNovaAccuracyGovernor:
             self.running = False
 
     async def _feed(self, spec: Any, tf: str, sigs: Sequence[dict[str, Any]], cut: int,
-                    load_x: Optional[Callable[[Any, str], Awaitable[Optional[dict[str, Any]]]]]) -> dict[str, Any]:
+                    load_x: Optional[Callable[[Any, str], Awaitable[Optional[dict[str, Any]]]]],
+                    core_search: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {"self_healing": "değerlendirme sırasında öz-iyileşme beyni beslendi"}
         if load_x is None:
             return out
@@ -410,7 +458,26 @@ class DailyNovaAccuracyGovernor:
             out["meta_gate"] = {k: mg.get(k) for k in ("promote", "p_min", "reason_tr", "holdout_base", "holdout_meta")}
         except Exception as exc:
             out["meta_gate"] = {"promote": False, "error": str(exc)[:200]}
+        if core_search:
+            out["core_override"] = await self._core_search(spec, tf, sigs, ctx)
         return out
+
+    async def _core_search(self, spec: Any, tf: str, sigs: Sequence[dict[str, Any]], ctx: dict[str, Any]) -> dict[str, Any]:
+        """V11.2: compact blind-validated Unified AI Core search for a < 60 % legacy cell; promoted into SQLite."""
+        from app.nova.core_override import get_core_override_store, locked_cells, search_core_override_sync
+
+        cell = f"{spec.symbol}|{tf}"
+        if cell in locked_cells():
+            return {"promote": False, "reason_tr": "kilitli kazanan"}
+        try:
+            res = await asyncio.to_thread(search_core_override_sync, ctx["x"], symbol=spec.symbol, asset_class=spec.asset_class,
+                                          tf=tf, decimals=int(ctx["decimals"]), base_signals=list(sigs))
+        except Exception as exc:
+            return {"promote": False, "error": str(exc)[:200]}
+        if res.get("promote"):
+            evidence = {k: res.get(k) for k in ("calibration", "holdout", "holdout_base", "cut_ts", "reason_tr", "lookahead_violations")}
+            await asyncio.to_thread(get_core_override_store().activate, cell, res["core"], evidence)
+        return {k: res.get(k) for k in ("promote", "reason_tr", "holdout", "holdout_base", "calibration", "secs")}
 
 
 GOVERNOR = DailyNovaAccuracyGovernor.__new__(DailyNovaAccuracyGovernor)

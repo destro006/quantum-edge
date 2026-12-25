@@ -35,6 +35,8 @@ import math
 from typing import Any, Callable
 
 import numpy as np
+
+from app.nova.volume_proxy import volume_or_range_rvol
 from numpy.lib.stride_tricks import sliding_window_view
 
 from app.quant.nfi_freqcore_v12 import (
@@ -556,7 +558,7 @@ def f_orderflow_divergence_rev(x: dict[str, np.ndarray], p: dict[str, Any]) -> t
     rng = np.maximum(h - lo, 1e-9)
     clv = (c - lo) / rng
     v_ma = np.maximum(_rolling_mean(v, 24), 1e-9)
-    rvol = v / v_ma
+    rvol = volume_or_range_rvol(x, v / v_ma, 24)
     delta_proxy = (2.0 * clv - 1.0) * rvol
     d_sum3 = delta_proxy + np.nan_to_num(_prev(delta_proxy, 1), nan=0.0) + np.nan_to_num(_prev(delta_proxy, 2), nan=0.0)
 
@@ -606,7 +608,7 @@ def f_crypto_squeeze_expansion(x: dict[str, np.ndarray], p: dict[str, Any]) -> t
         since_rel[i] = cnt
 
     mom = c - _prev(c, 5)
-    rvol = v / np.maximum(_rolling_mean(v, 20), 1e-9)
+    rvol = volume_or_range_rvol(x, v / np.maximum(_rolling_mean(v, 20), 1e-9), 20)
     rng = np.maximum(h - lo, 1e-12)
     clv = (c - lo) / rng
     with np.errstate(invalid="ignore"):
@@ -703,7 +705,7 @@ def f_nfi_dip_absorption(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[n
     rvol_min = float(p.get("rvol", 1.15))
     rng = np.maximum(h - lo, 1e-12)
     clv = (c - lo) / rng
-    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    rvol = volume_or_range_rvol(x, v / np.maximum(_rolling_mean(v, 30), 1e-9), 30)
     dip = (_prev(_rolling_max(h, 6), 1) - lo) / atr_f
     pop = (h - _prev(_rolling_min(lo, 6), 1)) / atr_f
     rsi = np.nan_to_num(x["rsi14"], nan=50.0)
@@ -785,7 +787,7 @@ def f_sfp_liquidity_raid(x: dict[str, np.ndarray], p: dict[str, Any]) -> tuple[n
     prev_lo = _prev(_rolling_min(lo, look), 1)
     rng = np.maximum(h - lo, 1e-12)
     clv = (c - lo) / rng
-    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    rvol = volume_or_range_rvol(x, v / np.maximum(_rolling_mean(v, 30), 1e-9), 30)
     low_wick = (np.minimum(o, c) - lo) / atr_f
     up_wick = (h - np.maximum(o, c)) / atr_f
     with np.errstate(invalid="ignore"):
@@ -812,7 +814,7 @@ def f_compression_rvol_impulse(x: dict[str, np.ndarray], p: dict[str, Any]) -> t
     with np.errstate(invalid="ignore"):
         sq = np.nan_to_num((x["bb_up"] < x["kc_up"]) & (x["bb_lo"] > x["kc_lo"]), nan=0.0).astype(np.float64)
     sq_cnt = _prev(_rolling_mean(sq, 10) * 10.0, 1)
-    rvol = v / np.maximum(_rolling_mean(v, 30), 1e-9)
+    rvol = volume_or_range_rvol(x, v / np.maximum(_rolling_mean(v, 30), 1e-9), 30)
     body = (c - o) / atr_f
     with np.errstate(invalid="ignore"):
         coiled = np.nan_to_num(sq_cnt, nan=0.0) >= min_sq

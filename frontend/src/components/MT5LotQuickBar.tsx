@@ -16,6 +16,7 @@ import {
   type Mt5MarginLeverage,
 } from "@/lib/lots";
 import { normalizeDecimalDraft, parseLocaleNumber } from "@/lib/num";
+import { useBudgetPrefill } from "@/lib/memberPrefs";
 
 export function MT5LotQuickBar({
   symbol,
@@ -67,6 +68,7 @@ export function MT5LotQuickBar({
   const [hoveredSide, setHoveredSide] = useState<"BUY" | "SELL">("BUY");
   const [rawLotText, setRawLotText] = useState(String(lotSize));
   const [internalUsd, setInternalUsd] = useState<number>(DEFAULT_TRADE_USD);
+  useBudgetPrefill(setInternalUsd); // pre-filled with the member's default budget
   const activeUsd = Math.max(1, tradeAmountUsd ?? internalUsd);
   const [rawUsdText, setRawUsdText] = useState(String(activeUsd));
   const [usdFocused, setUsdFocused] = useState(false);

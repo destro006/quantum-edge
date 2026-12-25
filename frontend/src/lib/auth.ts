@@ -178,7 +178,16 @@ export interface DailyAccuracyCell {
   timeframe: string;
   status: string;
   fed: boolean;
-  stats: { status_tr?: string; status_basis?: string; "24s"?: DailyWindowStats; "7g"?: DailyWindowStats; "30g"?: DailyWindowStats; oos_tum?: DailyWindowStats };
+  stats: {
+    status_tr?: string;
+    status_basis?: string;
+    "24s"?: DailyWindowStats;
+    "7g"?: DailyWindowStats;
+    "30g"?: DailyWindowStats;
+    oos_tum?: DailyWindowStats;
+    active_engine?: string;
+    active_engine_tr?: string;
+  };
 }
 
 export interface DailyAccuracyReport {
@@ -186,7 +195,14 @@ export interface DailyAccuracyReport {
   running?: boolean;
   next_run_ts?: number;
   run?: { run_id: number; started_ts: number; finished_ts: number | null; day_tsi: string; trigger: string } | null;
-  summary?: { cells?: number; status_counts?: Record<string, number>; fed_cells?: string[]; promotions?: { cell: string; kind: string }[]; secs?: number } | null;
+  summary?: {
+    cells?: number;
+    status_counts?: Record<string, number>;
+    fed_cells?: string[];
+    promotions?: { cell: string; kind: string }[];
+    secs?: number;
+    engine_counts?: Record<string, number>;
+  } | null;
   cells?: DailyAccuracyCell[];
   message_tr?: string;
 }

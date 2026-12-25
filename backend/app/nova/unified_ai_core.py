@@ -42,7 +42,18 @@ STRUCTURAL_FAMILIES: frozenset[str] = frozenset({
     "SMC_LIQ_SWEEP", "SFP_LIQUIDITY_RAID", "GOLD_STOP_HUNT_WICK", "SESSION_ORB_VWAP_IMPULSE", "MICRO_VWAP_PULLBACK",
     "WAVE_PULLBACK", "HZ1_ANCHORED_LIQUIDITY_SCALP", "HZ2_SESSION_DISPLACEMENT_COIL", "HZ3_STRUCTURAL_BOS_SWING",
     "COMPRESSION_RVOL_IMPULSE", "CRYPTO_SQUEEZE_EXPANSION", "NFI_DIP_ABSORPTION", "MEGALODON",
+    # V11.1: price-structure trend / pullback primitives (ATR trail and channel breaks), not oscillators
+    "CHANDELIER", "DONCHIAN_N",
+    # V11.2: trend-structure pullbacks (cloud / Keltner band / macro-trend RSI reset inside an established trend)
+    "ICHIMOKU_P", "KELTNER_P", "MACRO_RSI_PULLBACK",
 })
+# V11.1: structural pullback / wick primitives offered to every asset class on every timeframe
+PULLBACK_PRIMITIVES: tuple[str, ...] = (
+    "WAVE_PULLBACK", "MICRO_VWAP_PULLBACK", "CHANDELIER", "DONCHIAN_N", "GOLD_STOP_HUNT_WICK", "NFI_DIP_ABSORPTION",
+    # V11.2: ZSCORE band extremes join as a regime-gated mean-reversion member (leads on 30m+, confirms on 1m-15m)
+    "ICHIMOKU_P", "KELTNER_P", "MACRO_RSI_PULLBACK", "ZSCORE",
+)
+LIMIT_PULLBACK_FRAC = 0.25
 # lagging single-indicator triggers: confirmers at most, never a solo trade on the fast timeframes
 LOW_GRADE_PREFIXES: tuple[str, ...] = (
     "CCI", "THREE_BAR", "VORTEX", "PSAR", "HULL", "STOCHRSI", "ST_WAVE_FLIP", "FISHER", "ZLSMA", "KAMA", "ALPHATREND",
@@ -66,6 +77,7 @@ CORE_POOLS: dict[str, tuple[str, ...]] = {
                "NFI_DIP_ABSORPTION", "SFP_LIQUIDITY_RAID", "MEGALODON", "VWAP_BAND_REVERSION", "SR_SWING_BOUNCE",
                "HZ1_ANCHORED_LIQUIDITY_SCALP", "HZ3_STRUCTURAL_BOS_SWING"),
 }
+CORE_POOLS = {k: tuple(dict.fromkeys(v + PULLBACK_PRIMITIVES)) for k, v in CORE_POOLS.items()}
 SWEEP_FAMILIES = frozenset({"LIQUIDITY_SWEEP_RECLAIM", "SMC_LIQ_SWEEP", "SFP_LIQUIDITY_RAID", "GOLD_STOP_HUNT_WICK"})
 FX_FAST_SL_FLOOR = 1.35
 
@@ -227,6 +239,8 @@ def build_candidates(
     use_session = bool(core.get("session_gate", True))
     exit_ov = str(core.get("exit") or "")
     entry_mode = str(core.get("entry") or "MARKET")
+    scale_mode = str(core.get("scale_mode") or "LEGACY")
+    entry_frac = float(core.get("entry_frac") or (LIMIT_PULLBACK_FRAC if "LIMIT_PULLBACK" in entry_mode else 0.0))
     sl_floor = max(float(core.get("sl_floor") or 0.0), exit_override_sl_floor(exit_ov, tf) if exit_ov else 0.0)
     if cls == "FOREX" and tf in ("1m", "5m", "10m"):
         sl_floor = max(sl_floor, FX_FAST_SL_FLOOR)
@@ -275,7 +289,8 @@ def build_candidates(
             sl_raw = float(arrays[(lead["family"], lead.get("gate", "raw"))][1])
             sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult, sl_floor)
             sim = simulate_nova_candidate_at(i, d, sl_mult, x, timeframe=tf, cost_rate=cost, decimals=decimals,
-                                             exit_plan=plan, warmup_bars=warmup, entry_mode=entry_mode)
+                                             exit_plan=plan, warmup_bars=warmup, entry_mode=entry_mode,
+                                             entry_frac=entry_frac, scale_mode=scale_mode)
             if sim is None:
                 continue
             resolved_ts = (int(sim["exit_ts"]) + tf_sec) if sim.get("exit_ts") is not None and sim.get("resolved") else None

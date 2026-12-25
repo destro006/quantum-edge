@@ -22,6 +22,7 @@ import {
 } from "@/lib/lots";
 import type { SignalRecord, SignalStyle, TradingStyle } from "@/lib/types";
 import { useTerminalStore } from "@/store/useTerminalStore";
+import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 const METHOD_TABS: { id: TradingStyle; labelTr: string; labelEn: string; tfHint: string }[] = [
   { id: "ALL", labelTr: "Tümü", labelEn: "All", tfHint: "Tümü" },
@@ -108,6 +109,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
       dispatchSignalWhatsApp: s.dispatchSignalWhatsApp,
     }))
   );
+  const defaultUsd = useDefaultBudgetUsd();
 
   const [sizeMode] = useSizeDisplayMode();
   const [riskPctDraft, setRiskPctDraft] = useState<number>(
@@ -140,7 +142,7 @@ export function ConfluencePanel({ className = "w-80" }: { className?: string }) 
   const sig = analysis?.signal;
   const activeSym = sig?.symbol ?? analysis?.symbol ?? "XAUUSD";
   const activeLot = selectedLotBySymbol[activeSym] ?? getLotSpec(activeSym).minLot;
-  const activeTradeUsd = selectedUsdBySymbol[activeSym] ?? DEFAULT_TRADE_USD;
+  const activeTradeUsd = selectedUsdBySymbol[activeSym] ?? defaultUsd;
   const liveTk = latestTicks[activeSym] ?? analysis?.tick;
   const simEquity = execution?.balance?.equity ?? 100;
 

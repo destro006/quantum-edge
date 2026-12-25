@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { setSavedSizeDisplayMode } from "@/lib/lots";
+import { DEFAULT_TRADE_USD, setSavedSizeDisplayMode } from "@/lib/lots";
 
 /**
  * Member cockpit preferences. Every key lives in localStorage under a synced name (`qe:*` or an exact synced key),
@@ -10,6 +10,8 @@ import { setSavedSizeDisplayMode } from "@/lib/lots";
 export const FAVORITES_KEY = "qe_watchlist_favorites_v1";
 export const PREFS_KEY = "qe:member_prefs_v1";
 export const PREFS_EVENT = "qe-member-prefs";
+/** Fired when the default trade budget changes: order tickets drop per-symbol amounts and re-fill from it. */
+export const BUDGET_EVENT = "qe-member-budget";
 
 export type BudgetMode = "25" | "50" | "100" | "CUSTOM" | "LOT";
 
@@ -19,7 +21,7 @@ export interface MemberPrefs {
   soundAlerts: boolean;
 }
 
-export const DEFAULT_PREFS: MemberPrefs = { budget: "100", customBudgetUsd: 100, soundAlerts: true };
+export const DEFAULT_PREFS: MemberPrefs = { budget: "25", customBudgetUsd: 100, soundAlerts: true };
 
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -44,6 +46,9 @@ export function setMemberPrefs(patch: Partial<MemberPrefs>): MemberPrefs {
   }
   if (patch.budget) setSavedSizeDisplayMode(patch.budget === "LOT" ? "LOT" : "USD"); // LOT / USD everywhere
   window.dispatchEvent(new CustomEvent(PREFS_EVENT));
+  if (patch.budget !== undefined || patch.customBudgetUsd !== undefined) {
+    window.dispatchEvent(new CustomEvent(BUDGET_EVENT, { detail: { usd: defaultBudgetUsd(next) } }));
+  }
   return next;
 }
 
@@ -68,6 +73,26 @@ export function budgetUsd(p: MemberPrefs): number | null {
   if (p.budget === "LOT") return null;
   if (p.budget === "CUSTOM") return Math.max(1, Number(p.customBudgetUsd) || 100);
   return Number(p.budget);
+}
+
+/** The member's default order amount in USD: the saved budget, or the platform default in lot mode / for guests. */
+export function defaultBudgetUsd(p: MemberPrefs = getMemberPrefs()): number {
+  return budgetUsd(p) ?? DEFAULT_TRADE_USD;
+}
+
+/** React hook form of `defaultBudgetUsd` (SSR-safe: starts at the platform default, then follows the saved prefs). */
+export function useDefaultBudgetUsd(): number {
+  const [prefs] = useMemberPrefs();
+  return defaultBudgetUsd(prefs);
+}
+
+/** Keeps a component's own amount state pre-filled with the member's default budget (re-fills when it changes). */
+export function useBudgetPrefill(setUsd: (usd: number) => void): number {
+  const usd = useDefaultBudgetUsd();
+  useEffect(() => {
+    setUsd(usd);
+  }, [usd, setUsd]);
+  return usd;
 }
 
 export function getFavorites(): string[] {

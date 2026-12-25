@@ -33,6 +33,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.nova.volume_proxy import has_real_volume, range_rvol
+
 HORIZON_OF_TF: dict[str, str] = {
     "1m": "HZ1", "5m": "HZ1", "10m": "HZ2", "15m": "HZ2", "30m": "HZ3", "1h": "HZ3", "4h": "HZ4", "1d": "HZ4",
 }
@@ -197,9 +199,12 @@ def structural_context(x: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     clv = (c - lo) / rng
     vm = pd.Series(v).shift(1).rolling(30, min_periods=10).mean().to_numpy()
     rvol = np.where(vm > 0, v / np.maximum(vm, 1e-12), 1.0)
-    has_vol = float(np.nanmax(v)) > 0 if n else False
+    has_vol = has_real_volume(v) if n else False
+    rng_rvol = range_rvol(h, lo) if n else np.ones(0)
     if not has_vol:
-        rvol = np.ones(n)  # no volume feed (spot FX / metals CFD): volume conditions become neutral
+        # V11.2: no volume feed (spot FX / metals CFD / constant filler): volume gates read the causal candle-range
+        # expansion proxy; the old neutral 1.0 made every `rvol >= 1.2+` gate permanently false (zero trades)
+        rvol = rng_rvol
     sq = (x["bb_up"] < x["kc_up"]) & (x["bb_lo"] > x["kc_lo"])
     sq_cnt = pd.Series(np.nan_to_num(sq).astype(float)).shift(1).rolling(10, min_periods=3).sum().to_numpy()
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -211,7 +216,8 @@ def structural_context(x: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         "mi": macro_impulse(t, h, lo, c, hz),
         "vwap": vwap, "vsd": vsd, "pdh": pdh, "pdl": pdl,
         "pool_hi4": pool_hi4, "pool_lo4": pool_lo4, "pool_hi2": pool_hi2, "pool_lo2": pool_lo2,
-        "clv": clv, "rvol": np.nan_to_num(rvol, nan=1.0), "sq_cnt": np.nan_to_num(sq_cnt, nan=0.0),
+        "clv": clv, "rvol": np.nan_to_num(rvol, nan=1.0), "range_rvol": rng_rvol,
+        "has_vol": np.array([bool(has_vol)]), "sq_cnt": np.nan_to_num(sq_cnt, nan=0.0),
         "range_pct": np.nan_to_num(range_pct, nan=0.5), "week_open": week_open,
     }
     _CTX_CACHE[key] = ctx

@@ -55,6 +55,7 @@ import { readCachedCandles, writeCachedCandles } from "@/lib/candleCache";
 import type { Mt5MarginLeverage } from "@/lib/lots";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
 import type { ChartZoneOverlay } from "@/lib/types";
+import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 const TF_SEC: Record<string, number> = {
   "1m": 60,
@@ -174,6 +175,8 @@ export const PersonalChart = memo(function PersonalChart({
   const lastKeyRef = useRef<string>("");
   const tickRafRef = useRef<number | null>(null);
   // Heikin Ashi display: HA of the bar before the forming one (seeds the live update) and of the forming one
+  const defaultUsd = useDefaultBudgetUsd();
+  const stakeUsd = Math.max(1, tradeAmountUsd ?? defaultUsd);
   const [candleStyle, setCandleStyle] = useCandleStyle();
   const isHa = candleStyle === "HEIKIN_ASHI";
   const [showSupertrend, setShowSupertrend] = useShowSupertrend();
@@ -938,7 +941,7 @@ export const PersonalChart = memo(function PersonalChart({
   // Precision Single-Click (`AI TP/SL`) & Double-Click (`⚡ Hızlı Al-Sat Popover`) Handler
   const triggerAiLevelsAtPrice = useCallback(
     (clickedPx: number, preferredDir?: "BUY" | "SELL" | null) => {
-      const stake = Math.max(1, tradeAmountUsd ?? 25);
+      const stake = stakeUsd;
       const lev = config.max_leverage || 3;
       const instant = buildInstantClickedAiLevels({
         symbol: sym,
@@ -1419,7 +1422,7 @@ export const PersonalChart = memo(function PersonalChart({
             livePrice={curLivePrice}
             workspaceScope={workspaceScope}
             liveBrokerConnected={liveBrokerConnected}
-            initialStakeUsd={tradeAmountUsd ?? 25}
+            initialStakeUsd={stakeUsd}
             initialLeverage={config.max_leverage || 3}
             ordering={ordering}
             onClose={() => setQuickPopover((p) => ({ ...p, open: false }))}

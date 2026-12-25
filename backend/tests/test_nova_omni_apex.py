@@ -342,7 +342,12 @@ def _pre_v9_gold_registry(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("tf,step,seed", [("5m", 300, 11), ("15m", 900, 12), ("30m", 1800, 13), ("1h", 3600, 14)])
-def test_xauusd_zero_regression(tf: str, step: int, seed: int, _pre_v9_gold_registry: None) -> None:
+def test_xauusd_zero_regression(tf: str, step: int, seed: int, _pre_v9_gold_registry: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    # V11.2 lowered the gold round-trip cost to 0.00012; the golden hashes pin the ENGINE logic, so they run on the
+    # legacy 0.00045 gold cost (with it, V11.2's engine is still bit-identical to the pre-V6 output)
+    import app.nova.engine as _engine
+
+    monkeypatch.setattr(_engine, "cost_rate_for_asset", lambda symbol, asset_class: 0.00045)
     bars = _bars(900, step, 2650.0, seed)
     # With the only GOLD_SPOT V6 layer (pullback-reset stepping) disabled, output is bit-identical to pre-V6 NOVA.
     res = evaluate_nova_series_sync(

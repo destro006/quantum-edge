@@ -17,6 +17,7 @@ import {
 import { LeverageBadge, LeverageSelector, type LeverageChoice } from "@/components/LeverageBadge";
 import { useCanHover } from "@/components/sim/useCanHover";
 import { useTerminalStore } from "@/store/useTerminalStore";
+import { useBudgetPrefill } from "@/lib/memberPrefs";
 
 interface QuickTradeProps {
   opportunities: SimOpportunity[];
@@ -259,6 +260,7 @@ export function OpportunityQuickTrade({ opportunities, openSymbols, busySymbol, 
     useTerminalStore();
   const [sizeMode, setSizeMode] = useSizeDisplayMode();
   const [simUsd, setSimUsd] = useState<number>(DEFAULT_TRADE_USD);
+  useBudgetPrefill(setSimUsd); // pre-filled with the member's default budget
   const isTr = locale === "tr";
   const maxLev = execution?.guardrails.max_leverage ?? 20;
   const canHover = useCanHover();

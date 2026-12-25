@@ -50,12 +50,18 @@ RANGE_DAYS_MAP: dict[str, int] = {
     "4D": 4,
     "20G": 20,
     "20D": 20,
+    # V11.2: 40 days keeps 10m native (5,760 bars) from a 60-day 5m Yahoo pull
+    "40G": 40,
+    "40D": 40,
     "1H": 7,
     "1W": 7,
     "7D": 7,
     "1A": 30,
     "1M": 30,
     "30D": 30,
+    # V11.2: Yahoo's 60-day intraday window (15m native = 5,760 bars, 30m = 2,880)
+    "2A": 60,
+    "60D": 60,
     "3A": 90,
     "3M": 90,
     "90D": 90,
@@ -67,6 +73,12 @@ RANGE_DAYS_MAP: dict[str, int] = {
     "1Y": 365,
     "12A": 365,
     "365D": 365,
+    # V11.2: 8 months of native 1h (5,760 bars) and 2 years of 4h (4,380 bars) from Yahoo's 730-day 60m window
+    "8A": 240,
+    "240D": 240,
+    "2Y": 730,
+    "24A": 730,
+    "730D": 730,
 }
 
 MAX_CANDLES_CAP = 6000
@@ -339,13 +351,15 @@ async def _fetch_yahoo_deep(symbol: str, tf: str, days: int) -> list[dict[str, A
     elif tf == "30m":
         y_interval, y_range = "30m", ("1mo" if days <= 30 else "60d")
     elif tf in ("1h", "4h"):
-        y_interval, y_range = "60m", ("1mo" if days <= 25 else ("3mo" if days <= 90 else "6mo"))
+        y_interval, y_range = "60m", (
+            "1mo" if days <= 25 else ("3mo" if days <= 90 else ("6mo" if days <= 180 else ("1y" if days <= 365 else "730d")))
+        )
     else:
         y_interval, y_range = "1d", "6mo"
 
     try:
         async with httpx.AsyncClient(
-            timeout=3.0,
+            timeout=3.0 if days <= 90 else 8.0,  # multi-month 60m payloads are larger
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
         ) as client:
             resp = await client.get(

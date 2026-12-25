@@ -168,6 +168,27 @@ async def logout(request: Request) -> Any:
     return resp
 
 
+class DeleteAccountBody(BaseModel):
+    password: str = ""
+
+
+@router.delete("/api/auth/me")
+async def delete_me(body: DeleteAccountBody, request: Request) -> Any:
+    """Account deletion by the member (also used by the live checks to leave no test account behind)."""
+    tok = token_from_scope(request.scope)
+    user = await user_from_token(tok)
+    if user is None:
+        return JSONResponse({"ok": False, "auth_required": True, "message_tr": "Oturum açık değil."}, 401)
+    try:
+        await asyncio.to_thread(store.delete_own_account, str(user["id"]), body.password)
+    except store.AuthError as e:
+        return _err(e)
+    clear_cache()
+    resp = JSONResponse({"ok": True, "message_tr": "Hesabınız ve kayıtlı düzeniniz silindi."})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
 @router.get("/api/auth/me")
 async def me(request: Request) -> Any:
     if not auth_required():

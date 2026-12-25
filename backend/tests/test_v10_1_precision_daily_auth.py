@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import copy
 import time
+import zlib
 from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
 import numpy as np
 import pytest
 
@@ -178,7 +180,7 @@ def test_daily_governor_measures_classifies_feeds_and_dedupes(tmp_path):
 
     def series(sym, tf):
         wr = {"AAA/USDT": 0.45, "BBB/USDT": 0.75}[sym]
-        rng = np.random.default_rng(hash((sym, tf)) % 2**32)
+        rng = np.random.default_rng(zlib.crc32(f"{sym}|{tf}".encode()))  # deterministic (hash() is salted per process)
         return [_sig(int(now - 25 * 86400 + 3600 * k), bool(rng.random() < wr), cut) for k in range(60)] + [
             _sig(int(cut - 86400 * 3), True, cut)]  # pre-cutoff signal: in-sample, never counted
 

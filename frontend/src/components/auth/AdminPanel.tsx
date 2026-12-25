@@ -141,6 +141,8 @@ function AccuracyTab() {
   const symbols = Array.from(new Set(cells.map((c) => c.symbol)));
   const byKey = new Map<string, DailyAccuracyCell>(cells.map((c) => [`${c.symbol}|${c.timeframe}`, c]));
   const counts = rep?.summary?.status_counts || {};
+  const engines = rep?.summary?.engine_counts || {};
+  const coreCells = (engines.UNIFIED_AI_CORE || 0) + (engines.UNIFIED_AI_CORE_OVERRIDE || 0);
 
   return (
     <div className="space-y-2" data-testid="admin-accuracy">
@@ -153,6 +155,11 @@ function AccuracyTab() {
             {STATUS_SHORT[k] || k}: {v}
           </span>
         ))}
+        {Object.keys(engines).length > 0 && (
+          <span data-testid="admin-accuracy-core-count" className="px-1.5 py-0.5 rounded-full bg-[#38BDF8]/10 text-[#38BDF8]">
+            Birleşik AI Çekirdeği: {coreCells}/{rep?.summary?.cells ?? 0}
+          </span>
+        )}
         <button
           type="button"
           data-testid="admin-accuracy-run"
@@ -172,8 +179,8 @@ function AccuracyTab() {
       </div>
       {msg && <div className="text-[11px] text-[#38BDF8]">{msg}</div>}
       <div className="text-[10px] text-muted">
-        Hücre: 30 günlük OOS isabet % · sonuçlanmış sinyal sayısı (yetersizse tüm OOS). Kırmızı hücreler ve %60–69.9 hücreleri her gün AI beynine
-        beslenir; yalnızca kör testi geçen iyileştirmeler devreye alınır.
+        Hücre: aktif slotun 30 günlük OOS isabet % · sonuçlanmış sinyal sayısı (yetersizse aktif slotun tüm OOS penceresi). ◆ = Birleşik AI
+        Çekirdeği. Kırmızı hücreler ve %60–69.9 hücreleri her gün AI beynine beslenir; yalnızca kör testi geçen iyileştirmeler devreye alınır.
       </div>
       <div className="max-h-[55vh] overflow-auto rounded-lg border border-[#243044]">
         <table className="w-full text-[11px]">
@@ -196,8 +203,13 @@ function AccuracyTab() {
                   const basis = (c?.stats.status_basis || "30g") as "30g" | "oos_tum";
                   const st = c?.stats[basis];
                   return (
-                    <td key={t} className="px-1 py-1 text-center" title={c?.stats.status_tr || ""}>
+                    <td
+                      key={t}
+                      className="px-1 py-1 text-center"
+                      title={[c?.stats.status_tr, c?.stats.active_engine_tr].filter(Boolean).join(" · ")}
+                    >
                       <span className={`inline-block min-w-[64px] px-1 py-0.5 rounded ${STATUS_STYLE[c?.status || "VERİ_YOK"] || ""}`}>
+                        {c?.stats.active_engine?.startsWith("UNIFIED_AI_CORE") ? "◆ " : ""}
                         {cellText(st)}
                         {c?.fed ? " ⟳" : ""}
                       </span>

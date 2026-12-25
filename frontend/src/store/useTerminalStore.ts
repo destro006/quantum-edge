@@ -15,6 +15,7 @@ import {
 import type { LeverageChoice } from "@/components/LeverageBadge";
 import { saveSharedPairContext, type TestOrderDraftHandoff } from "@/components/WorkspaceSwitcher";
 import { hydrateEngineVersion } from "@/lib/version";
+import { BUDGET_EVENT, defaultBudgetUsd } from "@/lib/memberPrefs";
 import type {
   AlphaFilterConfig,
   AlphaScannerResponse,
@@ -1155,7 +1156,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set({ simBusy: symbol });
     const chosen = leverageOverride ?? get().selectedLeverage;
     const levPayload = chosen === "AUTO" ? null : chosen;
-    const fallbackUsd = get().selectedUsdBySymbol[symbol] ?? 25;
+    const fallbackUsd = get().selectedUsdBySymbol[symbol] ?? defaultBudgetUsd();
     const useLot = lotSizeOverride != null && lotSizeOverride > 0;
     try {
       const res = await api.post<{ position: SimPosition; state: SimStateResponse }>("/api/sim/quick-enter", {
@@ -1306,7 +1307,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   getSelectedUsd: (symbol) => {
     const saved = get().selectedUsdBySymbol[symbol];
     if (saved && saved >= 1) return saved;
-    return DEFAULT_TRADE_USD;
+    return defaultBudgetUsd();
   },
   setReceiptDrawerOpen: (receiptDrawerOpen) => set({ receiptDrawerOpen }),
 
@@ -1390,4 +1391,9 @@ if (typeof window !== "undefined") {
       void s.fetchAnalysis(s.selectedSymbol, s.timeframe, s.activeAnalysisStyle);
     }
   });
+}
+
+// A new default budget re-fills every order ticket: per-symbol amounts typed earlier are dropped.
+if (typeof window !== "undefined") {
+  window.addEventListener(BUDGET_EVENT, () => useTerminalStore.setState({ selectedUsdBySymbol: {} }));
 }

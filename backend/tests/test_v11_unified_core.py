@@ -142,3 +142,34 @@ def test_legacy_shadow_loops_run_coalesced_and_back_off_under_load():
     assert asyncio.run(S.run_due_jobs(jobs, now=2000.0, busy=False)) == 2 and ran == ["a", "b"]  # one at a time
     assert asyncio.run(S.run_due_jobs(jobs, now=2001.0, busy=False)) == 0  # not due again until the interval
     assert S.shadow_mode() in ("coalesced", "off", "legacy")
+
+
+def test_v11_1_core_search_space_strict_entries_and_pullback_primitives():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from app.nova import unified_ai_core as u
+
+    for fam in ("WAVE_PULLBACK", "MICRO_VWAP_PULLBACK", "CHANDELIER", "DONCHIAN_N", "GOLD_STOP_HUNT_WICK", "NFI_DIP_ABSORPTION"):
+        assert u.can_lead(fam, "5m"), fam
+        assert all(fam in pool for pool in u.CORE_POOLS.values()), fam
+    for noisy in ("CCI_REV", "STOCHRSI_X", "THREE_BAR_PLAY", "PSAR_FLIP"):
+        assert not u.can_lead(noisy, "5m") and u.is_low_grade(noisy), noisy
+
+    p = Path(__file__).resolve().parents[2] / "tools" / "nova_v11_unified_core.py"
+    spec = importlib.util.spec_from_file_location("nova_v11_unified_core_t", p)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    entries = {s["entry"] for s in mod._settings("CRYPTO", "5m")}
+    assert {s["scale_mode"] for s in mod._settings("FOREX", "15m")} == {"LEGACY", "NATURAL_STRUCTURAL"}
+    assert entries == {"MARKET", "BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"}
+    assert mod.DEV_MIN_N == {"1m": 20, "5m": 20, "10m": 16, "15m": 16, "30m": 12, "1h": 12, "4h": 8}
+    base = {"count": 400, "win_rate_pct": 40.0, "profit_factor": 0.7, "net_r": -30.0}
+    c4h = {"count": 5, "win_rate_pct": 80.0, "profit_factor": 3.0, "net_r": 3.0, "payoff": 0.75, "break_even_wr_pct": 57.1}
+    assert mod.gate_v4(c4h, base, "4h")[0]  # the OOS floor no longer scales with the legacy council's spam
+    assert not mod.gate_v4(c4h, base, "15m")[0]  # 5 < 8 on the fast timeframes
+    lp = mod._core({"1": [], "-1": []}, {"k": 2, "min_agree": 1, "agree_window": 0, "exit": "", "rvol_min": 0.0,
+                                          "entry": "LIMIT_PULLBACK_STRICT"}, 0.5)
+    assert lp["entry"] == "LIMIT_PULLBACK_STRICT" and lp["entry_frac"] == 0.25

@@ -299,18 +299,46 @@ TF_STRUCTURAL_ATR_SCALE: dict[str, float] = {
 }
 
 
+# V11.2 natural timeframe structural scale for Unified AI Core slots: a 1.5 ATR structural stop stays near the real
+# swing instead of the legacy 6-11 ATR on 1m-15m (where most winning intraday moves reversed before TP1). The fee guard
+# (`min_viable_risk`, `max_fee_to_tp1_ratio`) is enforced identically in both modes, so fees never become a trap.
+NATURAL_STRUCTURAL_ATR_SCALE: dict[str, float] = {
+    "1m": 2.40,
+    "3m": 2.10,
+    "5m": 1.85,
+    "10m": 1.55,
+    "15m": 1.35,
+    "30m": 1.15,
+    "1h": 1.05,
+    "2h": 1.02,
+    "4h": 1.00,
+}
+SCALE_MODES: tuple[str, ...] = ("LEGACY", "NATURAL_STRUCTURAL")
+
+# V11.2 round-trip costs (spread + commission) of institutional-grade retail CFD / ECN venues
+CRYPTO_MAJORS: frozenset[str] = frozenset({"BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT", "XRP/USDT"})
+FX_MAJORS: frozenset[str] = frozenset({"EURUSD", "USDJPY", "GBPUSD", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"})
+
+
+def structural_atr_scale(timeframe: str, scale_mode: str = "LEGACY") -> float:
+    table = NATURAL_STRUCTURAL_ATR_SCALE if str(scale_mode or "").upper() == "NATURAL_STRUCTURAL" else TF_STRUCTURAL_ATR_SCALE
+    return float(table.get(timeframe, 1.0))
+
+
 def cost_rate_for_asset(symbol: str, asset_class: str) -> float:
     sym_u = str(symbol or "").upper()
     ac_u = str(asset_class or "").upper()
     if sym_u == "XAUUSD":
-        return 0.00045
-    if sym_u == "XAGUSD" or ac_u == "COMMODITIES":
-        return 0.00055
+        return 0.00012  # ~$0.44 round trip at $3,650
+    if sym_u == "XAGUSD":
+        return 0.00025
+    if ac_u == "COMMODITIES":
+        return 0.00025
     if ac_u == "FOREX":
-        return 0.00012
+        return 0.00010 if sym_u in FX_MAJORS else 0.00014  # majors ~1.0-1.2 pip, crosses wider
     if ac_u in ("INDICES", "STOCKS", "EQUITIES"):
-        return 0.00028
-    return 0.00100
+        return 0.00008  # NAS100 ~1.5 pts, US30 ~3.5 pts
+    return 0.00080 if sym_u in CRYPTO_MAJORS else 0.00100
 
 
 # V9 structural-magnet geometry: TP1 at a high-probability first-passage magnet (0.80R) harvesting 67 %, stop locked to
@@ -349,9 +377,12 @@ def simulate_nova_candidate_at(
     entry_frac: float = 0.0,
     entry_wait_bars: int = 3,
     sl_buffer_atr: float = 0.0,
+    scale_mode: str = "LEGACY",
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
+    `scale_mode`: "LEGACY" (TF_STRUCTURAL_ATR_SCALE, the default: untouched legacy / locked slots stay bit-identical) or
+    "NATURAL_STRUCTURAL" (NATURAL_STRUCTURAL_ATR_SCALE, Unified AI Core slots); the fee guard is the same in both.
     If `idx + 1 + entry_delay_bars >= n` (the latest just-closed bar with no fill bar yet), emits an `OPEN` live signal
     anchored to `close[idx]` with causal `ATR[idx]` geometry.
 
@@ -392,7 +423,7 @@ def simulate_nova_candidate_at(
         return None
     entry_raw = base_entry * (1.0 + d * slip_rate)
 
-    tf_scale = TF_STRUCTURAL_ATR_SCALE.get(timeframe, 1.0)
+    tf_scale = structural_atr_scale(timeframe, scale_mode)
     struct_atr_px = atr_val * tf_scale
     raw_struct_risk = float(sl_atr_mult) * struct_atr_px
     eff_cost_rate = max(0.0, float(cost_rate)) + slip_rate

@@ -8,6 +8,7 @@ import type { ClickedChartAiLevelsResponse } from "@/lib/chartDeepApi";
 import { formatLotLabel, getLotSpec, normalizeLot, usdBudgetToLotsAndUnits } from "@/lib/lots";
 import { LocaleNumberInput } from "@/lib/num";
 import { testWorkspaceApi } from "@/lib/testWorkspaceApi";
+import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 export interface QuickChartOrderSubmission {
   direction: "BUY" | "SELL";
@@ -34,7 +35,7 @@ export function QuickChartTradePopover({
   livePrice,
   workspaceScope = "PERSONAL",
   liveBrokerConnected = false,
-  initialStakeUsd = 25,
+  initialStakeUsd,
   initialLeverage = 3,
   ordering = false,
   onClose,
@@ -72,7 +73,8 @@ export function QuickChartTradePopover({
   const [slPrice, setSlPrice] = useState<number>(aiPack.active.sl_price);
   const [tp1Price, setTp1Price] = useState<number>(aiPack.active.tp1_price);
   const [tp2Price, setTp2Price] = useState<number>(aiPack.active.tp2_price);
-  const [stakeUsd, setStakeUsd] = useState<number>(Math.max(1, initialStakeUsd || 25));
+  const defaultUsd = useDefaultBudgetUsd();
+  const [stakeUsd, setStakeUsd] = useState<number>(Math.max(1, initialStakeUsd || defaultUsd));
   const [lotInput, setLotInput] = useState<number>(lotSpec.minLot);
   const [leverage, setLeverage] = useState<number>(Math.max(1, Math.min(20, initialLeverage || 3)));
   const [testSubmitting, setTestSubmitting] = useState(false);

@@ -1276,7 +1276,10 @@ def evaluate_nova_series_sync(
     is_gold = str(symbol or "").upper() in ("XAUUSD", "XAGUSD") or asset_group == "GOLD_METALS"
     micro_profile = resolve_microstructure_profile(symbol, asset_class)
     slot = get_slot_config(symbol, asset_group, nova_tf)
+    from app.nova.core_override import apply_core_override
     from app.nova.unified_ai_core import evaluate_unified_core_sync, is_core_slot
+
+    slot = apply_core_override(slot, symbol, nova_tf)  # V11.2: blind-validated daily core override (never on locked winners)
 
     if is_core_slot(slot):
         # V11: the unified AI core is the single decision path for this cell (no stacked legacy layers)
@@ -1287,6 +1290,10 @@ def evaluate_nova_series_sync(
     entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)
     # V10.1 precision books: optional minimum number of independent clusters on the fast timeframes
     min_confluence = int(slot.get("min_confluence") or 1) if nova_tf in ("1m", "5m", "10m", "15m") else 1
+    # V11.2: one active trade per direction on recalibrated (non-locked) legacy slots: no machine-gun re-entries while
+    # the previous same-side trade is still open (5 consecutive -1R stops inside one chop box)
+    one_open_per_side = bool(slot.get("one_open_per_side"))
+    open_until: dict[int, int] = {1: -1, -1: -1}
     warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
     raw_lb = slot.get("long_book")
@@ -1911,6 +1918,12 @@ def evaluate_nova_series_sync(
             req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
             min_prog_override = 0.08
 
+        if one_open_per_side and i <= open_until[dir_int]:
+            if i == n - 1:
+                last_veto_code = "ONE_OPEN_PER_SIDE"
+                last_veto_tr = "Aynı yönde açık işlem sürüyor — yeni giriş için önceki işlemin kapanışı bekleniyor"
+            continue
+
         if is_fast_intraday and last_emit_dir != 0 and dir_int != last_emit_dir:
             opp_gap = 3 if nova_tf == "1m" else 2
             if (i - last_emit_idx) < opp_gap and not shield_consensus and dir_int != st_i:
@@ -2361,6 +2374,8 @@ def evaluate_nova_series_sync(
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
+        if one_open_per_side:
+            open_until[dir_int] = int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else n
 
         sig_pathology = ""
         sig_pathology_tr = ""

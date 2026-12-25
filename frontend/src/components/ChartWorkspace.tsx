@@ -51,6 +51,7 @@ import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore"
 import { ZonePrimitive } from "@/components/ZonePrimitive";
 import { FavoritesBar } from "@/components/auth/FavoritesBar";
 import { NovaSignalClarityCard } from "@/components/NovaSignalClarityCard";
+import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 const TIMEFRAMES = [
   { id: "1m", tr: "1dk", en: "1m" },
@@ -128,6 +129,7 @@ export function ChartWorkspace() {
       loadingAnalysis: s.loadingAnalysis,
     }))
   );
+  const defaultUsd = useDefaultBudgetUsd(); // member's saved default budget pre-fills every order ticket
 
   const selectedSpec = instruments.find((i) => i.symbol === selectedSymbol);
   const dec = selectedSpec?.decimals ?? 2;
@@ -725,7 +727,7 @@ export function ChartWorkspace() {
   }, [overlays.tradeLevels, analysis, sig, activeCandlesForOverlay]);
 
   const triggerProClickedPlan = (clickedPx: number, preferredDir?: "BUY" | "SELL" | null) => {
-    const stake = selectedUsdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD;
+    const stake = selectedUsdBySymbol[selectedSymbol] ?? defaultUsd;
     const lev = execution?.guardrails.max_leverage ?? 3;
     const instant = buildInstantClickedAiLevels({
       symbol: selectedSymbol,
@@ -1271,7 +1273,7 @@ export function ChartWorkspace() {
             price={tick?.price}
             decimals={dec}
             lotSize={selectedLotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot}
-            tradeAmountUsd={selectedUsdBySymbol[selectedSymbol] ?? DEFAULT_TRADE_USD}
+            tradeAmountUsd={selectedUsdBySymbol[selectedSymbol] ?? defaultUsd}
             balanceUsd={execution?.balance?.equity ?? 100}
             usedMarginUsd={(execution?.open_positions ?? []).reduce((a, p) => a + (p.margin_used ?? 0), 0)}
             cryptoLeverage={execution?.guardrails.max_leverage ?? 3}
