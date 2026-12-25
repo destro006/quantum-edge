@@ -173,3 +173,5 @@ def test_v11_1_core_search_space_strict_entries_and_pullback_primitives():
     lp = mod._core({"1": [], "-1": []}, {"k": 2, "min_agree": 1, "agree_window": 0, "exit": "", "rvol_min": 0.0,
                                           "entry": "LIMIT_PULLBACK_STRICT"}, 0.5)
     assert lp["entry"] == "LIMIT_PULLBACK_STRICT" and lp["entry_frac"] == 0.25
+    healthy = {"count": 19, "win_rate_pct": 63.2, "profit_factor": 1.29, "net_r": 2.16}
+    assert not mod.gate_v4(c4h, healthy, "4h")[0]  # a healthy slot is never swapped on a 5-trade sample

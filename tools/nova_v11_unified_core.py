@@ -237,9 +237,34 @@ def gate_v4(c: dict[str, Any], b: dict[str, Any], tf: str = "15m") -> tuple[bool
         if c["win_rate_pct"] >= 58.0 and c["profit_factor"] >= 1.18:
             return True, f"bozuk temel (%{bwr} · net {float(b.get('net_r') or 0.0):+.2f}R) yerine OOS %{c['win_rate_pct']} · PF {c['profit_factor']} · net {c['net_r']:+.2f}R"
         return False, f"bozuk temel için OOS %58 / PF 1.18 eşiği sağlanamadı (%{c['win_rate_pct']} · PF {c['profit_factor']})"
+    if c["count"] < 8:
+        # the 4h floor of 5 only replaces broken baselines; a healthy slot is never swapped on a 5-7 trade sample
+        return False, f"sağlıklı temeli değiştirmek için en az 8 OOS sinyal gerekir ({c['count']} < 8)"
     if c["win_rate_pct"] >= 60.0 and not (b["net_r"] > 0 and c["net_r"] < 0.75 * b["net_r"]):
         return True, f"OOS isabet %{c['win_rate_pct']} ≥ %60 · PF {c['profit_factor']} · net {c['net_r']:+.2f}R"
     return False, f"%55+ temel için %60 hedefi veya net R koruması sağlanamadı (%{c['win_rate_pct']})"
+
+
+def is_weak_baseline(b: dict[str, Any]) -> bool:
+    return (not b.get("count")) or float(b.get("win_rate_pct") or 0.0) < 55.0 or float(b.get("net_r") or 0.0) <= 0.0
+
+
+def reapply_weak_only_one_open(r: dict[str, Any]) -> dict[str, Any]:
+    """Result of the weak-only one-open rule from a run that flagged every legacy cell (candidates are independent of
+    the baseline, so this equals a fresh run): healthy cells go back to their raw baseline and are re-gated."""
+    raw = r.get("oos_baseline_raw")
+    if not raw or is_weak_baseline(raw):
+        return r
+    r = {**r, "oos_baseline": raw, "one_open_per_side": False}
+    r.pop("oos_baseline_raw", None)
+    return regate(r)
+
+
+def regate(r: dict[str, Any]) -> dict[str, Any]:
+    if r.get("status") in ("PROMOTED", "REJECTED") and r.get("oos_candidate"):
+        ok, why = gate_v4(r["oos_candidate"], r["oos_baseline"], r["key"].split("|")[1])
+        r = {**r, "status": "PROMOTED" if ok else "REJECTED", "reason_tr": why}
+    return r
 
 
 def _current_slot(lab: CellLab) -> dict[str, Any]:
@@ -284,9 +309,10 @@ def _cell(job: tuple[str, str, str]) -> dict[str, Any]:  # noqa: C901 - one line
         res.update({"status": "LOCKED", "reason_tr": "kilitli kazanan (yalnızca denetim)", "sec": round(time.time() - t0, 1)})
         return res
     cur_slot = _current_slot(lab)
-    if not _is_core(cur_slot):
-        # V11.2: a recalibrated legacy slot that stays on the legacy path runs one open trade per side; its honest
-        # baseline is re-measured that way (this is what goes live when the core is not promoted)
+    if not _is_core(cur_slot) and is_weak_baseline(base_oos):
+        # V11.2: a WEAK legacy slot (< 55 % or net R <= 0) that stays on the legacy path runs one open trade per side;
+        # its honest baseline is re-measured that way (this is what goes live when the core is not promoted). Healthy
+        # slots keep their re-entries: on them the rule cut net R (crypto 151R -> 93R, macro 45R -> 27R).
         base_sigs = lab.run({**copy.deepcopy(cur_slot), "one_open_per_side": True}, lab.last_ts + 1)
         base_oos = rstats([s for s in base_sigs if int(s["bar_ts"]) >= lab.cut_ts])
         base_dev = rstats([s for s in base_sigs if int(s["bar_ts"]) < lab.cut_ts])
