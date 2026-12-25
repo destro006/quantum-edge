@@ -1362,7 +1362,8 @@ export function AlphaScannerView() {
                               : "bg-elevated text-muted"
                         }`}
                       >
-                        {formatTrendRegime(opp.trend_regime, locale)} · ADX {opp.adx}
+                        {formatTrendRegime(opp.trend_regime, locale)}
+                        {typeof opp.adx === "number" ? ` · ADX ${opp.adx}` : ""}
                       </span>
                     </td>
                     <td className="py-2 px-2">

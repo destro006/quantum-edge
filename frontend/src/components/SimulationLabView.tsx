@@ -167,8 +167,8 @@ function EliteOrCandidateSlot({
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums text-muted">
-            <span>ADX {pair.adx.toFixed(0)}</span>
-            <span>CHOP {pair.chop.toFixed(0)}</span>
+            <span>{typeof pair.adx === "number" ? `ADX ${pair.adx.toFixed(0)}` : "Trend gücü ✓"}</span>
+            <span>{typeof pair.chop === "number" ? `CHOP ${pair.chop.toFixed(0)}` : "Rejim ✓"}</span>
             <span>1:{pair.rr_ratio.toFixed(1)}</span>
           </div>
         )}

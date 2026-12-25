@@ -40,8 +40,11 @@ _DROP_KEYS = frozenset({
 # removed (clients treat a missing field as "not measured")
 _REMOVE_KEYS = frozenset({
     "entry_snapshot_json", "entry_snapshot", "feature_vector", "hurst_proxy", "kaufman_er", "avg_kaufman_er",
-    "avg_hurst", "avg_hurst_proxy",
+    "avg_hurst", "avg_hurst_proxy", "adx", "chop", "rsi", "rsi4", "macd", "vwap_dev", "vwap_zscore", "squeeze_zscore",
 })
+# filter / veto explanations carry the rule itself ("HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters"): only the label
+# before ":" / "(" is public ("Üst Zaman Dilimi Uyumsuz")
+_RULE_TEXT_KEYS = frozenset({"htf_bias", "block_reason", "block_reason_tr", "veto_reason", "veto_reason_tr", "veto_tr"})
 _RENAME_KEYS = {
     "council_title_tr": COUNCIL_TITLE_TR,
     "specialist_label_tr": ENGINE_LABEL_TR,
@@ -51,7 +54,9 @@ _RENAME_KEYS = {
 }
 # V11.2: free-text fields of legacy setups name their indicators ("EMA50 vs EMA200, ADX 28.9", "EMA 50/200 + Fib 0.618")
 _TEXT_KEYS = frozenset({"reasoning", "reasoning_tr", "rationale", "rationale_tr", "pattern_name", "setup_name", "pattern_tr"})
-_CHEAP_MARKERS = tuple(sorted(_DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | {"self_healing", "reason_tr"}))
+_CHEAP_MARKERS = tuple(sorted(
+    _DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | _RULE_TEXT_KEYS | {"self_healing", "reason_tr"}
+))
 _INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
     r"PSAR|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|Fib(?:onacci)?|Hurst|Kaufman|Z-?score|"
@@ -141,6 +146,14 @@ def scrub_indicators(s: str) -> str:
     return scrub_text(out)
 
 
+def rule_label(s: str) -> str:
+    """Public label of a filter / veto explanation: the text before its rule details, without indicator names."""
+    if not s:
+        return s
+    head = re.split(r"[:(\[]", _PAREN_RE.sub("", s), maxsplit=1)[0]
+    return scrub_indicators(head) or "Quantum AI filtresi"
+
+
 def _signal_reasoning(d: dict[str, Any]) -> str:
     parts = ["Quantum AI çoklu zaman dilimi yapı ve momentum onayı"]
     try:
@@ -181,6 +194,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 out[k] = _signal_reason(obj)
             elif k in ("reasoning", "reasoning_tr", "rationale", "rationale_tr") and is_signal and isinstance(v, str) and v:
                 out[k] = _signal_reasoning(obj)
+            elif k in _RULE_TEXT_KEYS and isinstance(v, str):
+                out[k] = rule_label(v)
             elif k in _TEXT_KEYS and isinstance(v, str):
                 out[k] = scrub_indicators(v) or ("Quantum AI Kurulumu" if v else v)
             elif k == "entry_fill" and isinstance(v, str):

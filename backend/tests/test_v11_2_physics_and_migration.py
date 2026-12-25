@@ -178,3 +178,12 @@ def test_v11_2_redaction_strips_indicator_text_and_entry_feature_vectors() -> No
     assert "hurst_proxy" not in s and s["pillars"] == {"technical_score": 61}  # trading fields stay intact
     assert red["signal_sim_report"]["open_trades"][0] == {"symbol": "BTC/USDT"}
     assert scrub_indicators("Likidite Süpürmesi") == "Likidite Süpürmesi"
+    from app.auth.redaction import rule_label
+
+    blocked = redact({"direction": "NEUTRAL", "entry_low": 1.0, "stop_loss": 0.9,
+                      "htf_bias": "Üst Zaman Dilimi Uyumsuz: HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters",
+                      "block_reason": "RSI(4) / Aşırı Alım Koruması (RSI4=81.4, VWAP=+4.06 ATR)"})
+    assert blocked["htf_bias"] == "Üst Zaman Dilimi Uyumsuz" and blocked["block_reason"] == "Aşırı Alım Koruması"
+    assert rule_label("Piyasa kapalı") == "Piyasa kapalı"
+    lesson = redact({"lessons": [{"direction": "SELL", "pnl_r": -0.06, "adx": 30.8, "chop": 47.2, "utc_hour": 17}]})
+    assert lesson["lessons"][0] == {"direction": "SELL", "pnl_r": -0.06, "utc_hour": 17}
