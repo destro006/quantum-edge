@@ -10,6 +10,7 @@ never crash on a missing field. Any remaining string that mentions an internal f
 from __future__ import annotations
 
 import re
+import zlib
 from typing import Any, Optional
 
 COUNCIL_TITLE_TR = "Quantum AI · Adaptif Sinyal Motoru"
@@ -41,7 +42,16 @@ _DROP_KEYS = frozenset({
 _REMOVE_KEYS = frozenset({
     "entry_snapshot_json", "entry_snapshot", "feature_vector", "hurst_proxy", "kaufman_er", "avg_kaufman_er",
     "avg_hurst", "avg_hurst_proxy", "adx", "chop", "rsi4", "vwap_dev", "vwap_zscore", "squeeze_zscore",
+    # (the member's own oscillators are passed through before recursion, so these never touch their chart panes)
+    "rsi", "macd", "live_features", "delta_zscore", "taker_cvd_zscore", "cvd_zscore",
 })
+# enum codes that spell an indicator ("RSI_EXHAUSTION", gate key "ADX") become a neutral code
+_CODE_KEYS = frozenset({"veto_type", "veto_code", "gate_code", "filter_code"})
+_CODE_INDICATOR_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:EMA|SMA|WMA|HMA|RSI|STOCH(?:RSI)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|PSAR|VWAP|AVWAP|BB|BOLLINGER|"
+    r"KELTNER|DONCHIAN|ICHIMOKU|SUPERTREND|FIB(?:ONACCI)?|HURST|KAUFMAN|ZSCORE|CHOP|CHANDELIER)(?![A-Za-z])",
+    re.IGNORECASE,
+)
 # filter / veto explanations carry the rule itself ("HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters"): only the label
 # before ":" / "(" is public ("Üst Zaman Dilimi Uyumsuz")
 _RULE_TEXT_KEYS = frozenset({"htf_bias", "block_reason", "block_reason_tr", "veto_reason", "veto_reason_tr", "veto_tr"})
@@ -65,6 +75,7 @@ _INDICATOR_RE = re.compile(
 )
 # third-party news text is shown verbatim (titles, links, sources); every other free-text string loses indicator names
 _VERBATIM_KEYS = frozenset({"title", "title_tr", "url", "link", "source", "source_name", "author", "symbol", "display_name"})
+_WORD_RE = re.compile(r"[A-Za-zÇĞİÖŞÜçğıöşü]{3,}")
 _PAREN_RE = re.compile(r"\s*[(\[][^)\]]*[)\]]")
 
 _name_re: Optional[re.Pattern[str]] = None
@@ -156,6 +167,12 @@ def rule_label(s: str) -> str:
     return scrub_indicators(head) or "Quantum AI filtresi"
 
 
+def _neutral_code(code: str) -> str:
+    if not code or not _CODE_INDICATOR_RE.search(code):
+        return code
+    return "QAI_FILTER_" + format(zlib.crc32(code.encode()) & 0xFFFF, "04X")
+
+
 def _signal_reasoning(d: dict[str, Any]) -> str:
     parts = ["Quantum AI çoklu zaman dilimi yapı ve momentum onayı"]
     try:
@@ -183,6 +200,7 @@ def redact(obj: Any, _depth: int = 0) -> Any:
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         is_signal = "direction" in obj and any(k in obj for k in ("sl_price", "entry_price", "stop_loss", "entry_low"))
+        is_gate = "passed" in obj and isinstance(obj.get("key"), str)
         for k, v in obj.items():
             if k in _REMOVE_KEYS:
                 continue
@@ -200,6 +218,13 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 out[k] = _signal_reason(obj)
             elif k in ("reasoning", "reasoning_tr", "rationale", "rationale_tr") and is_signal and isinstance(v, str) and v:
                 out[k] = _signal_reasoning(obj)
+            elif isinstance(v, str) and (k in _CODE_KEYS or (is_gate and k == "key")):
+                out[k] = _neutral_code(v)
+            elif is_gate and k in ("label_tr", "detail_tr", "label") and isinstance(v, str):
+                lab = scrub_indicators(v) if _INDICATOR_RE.search(v) else scrub_text(v)
+                if not _WORD_RE.search(lab or ""):
+                    lab = ""  # only an operator / threshold was left ("ADX > 20" -> "> 20")
+                out[k] = lab or ("Quantum AI filtresi" if k != "detail_tr" else "")
             elif k in _RULE_TEXT_KEYS and isinstance(v, str):
                 out[k] = rule_label(v)
             elif k in _TEXT_KEYS and isinstance(v, str):

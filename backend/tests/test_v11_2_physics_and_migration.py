@@ -201,5 +201,13 @@ def test_v11_2_redaction_strips_indicator_text_and_entry_feature_vectors() -> No
                     "signal": {"direction": "BUY", "entry_low": 1.0, "stop_loss": 0.9, "hurst_proxy": 0.5}})
     assert chart["indicators"]["ema20"] == [{"time": 1, "value": 2.0}] and chart["custom_lines"][0]["label"] == "EMA 20"
     assert chart["oscillators"] == {"rsi": {"enabled": True}} and "hurst_proxy" not in chart["signal"]
+    em = redact({"engine_metrics": {"rsi": 63.2, "delta_zscore": 0.06, "veto_type": "RSI_EXHAUSTION", "engine_version": "v12.0",
+                                    "live_features": {"kaufman_er_20": 0.11, "rsi_centered": 0.26}},
+                 "gates": [{"key": "ADX", "label_tr": "ADX > 20", "passed": True, "detail_tr": ""},
+                           {"key": "HTF", "label_tr": "4S/1S Trend Onayı", "passed": False}]})
+    assert em["engine_metrics"]["engine_version"] == "v12.0" and em["engine_metrics"]["veto_type"].startswith("QAI_FILTER_")
+    assert not {"rsi", "delta_zscore", "live_features"} & set(em["engine_metrics"])
+    assert em["gates"][0]["key"].startswith("QAI_FILTER_") and em["gates"][0]["label_tr"] == "Quantum AI filtresi"
+    assert em["gates"][1] == {"key": "HTF", "label_tr": "4S/1S Trend Onayı", "passed": False}
     lesson = redact({"lessons": [{"direction": "SELL", "pnl_r": -0.06, "adx": 30.8, "chop": 47.2, "utc_hour": 17}]})
     assert lesson["lessons"][0] == {"direction": "SELL", "pnl_r": -0.06, "utc_hour": 17}
