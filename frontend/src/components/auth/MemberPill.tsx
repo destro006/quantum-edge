@@ -61,16 +61,18 @@ export function MemberPill() {
           onClick={() => openAuth("login")}
           className="h-8 px-2.5 rounded-lg border border-[#243044] bg-[#0B0F17] text-[11px] font-semibold text-ink hover:border-gold whitespace-nowrap"
         >
-          Giriş Yap
+          <span className="hidden 2xl:inline">Giriş Yap</span>
+          <span className="2xl:hidden">Giriş</span>
         </button>
         <button
           type="button"
           data-testid="topbar-signup"
+          title="Ücretsiz Kayıt Ol"
           onClick={() => openAuth("register")}
           className="h-8 px-2.5 rounded-lg bg-gold text-[#080B0F] text-[11px] font-bold whitespace-nowrap shadow-[0_0_16px_rgba(212,175,55,0.55)] animate-[pulse_2.4s_ease-in-out_infinite] hover:animate-none"
         >
-          <span className="hidden sm:inline">Ücretsiz Kayıt Ol</span>
-          <span className="sm:hidden">Kayıt Ol</span>
+          <span className="hidden 2xl:inline">Ücretsiz Kayıt Ol</span>
+          <span className="2xl:hidden">Kayıt Ol</span>
         </button>
       </div>
     );

@@ -309,14 +309,14 @@ export function TopBar({
             }
           >
             <span className="w-2 h-2 rounded-full bg-long animate-pulse motion-reduce:animate-none shrink-0" />
-            <span className="text-long font-bold hidden xl:inline">
+            <span className="text-long font-bold hidden 2xl:inline">
               {isTr ? "CANLI TARAMA AKTİF" : "LIVE AUTO-SCAN"}
             </span>
-            <span className="text-long font-bold xl:hidden">{isTr ? "CANLI" : "LIVE"}</span>
-            <span className="hidden xl:inline text-muted tabular-nums">
+            <span className="text-long font-bold 2xl:hidden">{isTr ? "CANLI" : "LIVE"}</span>
+            <span className="hidden 2xl:inline text-muted tabular-nums">
               · {isTr ? `Son: ${ageSec.toFixed(1)}sn` : `${ageSec.toFixed(1)}s`}
             </span>
-            <span className="xl:hidden text-muted tabular-nums">• {wsLatencyMs}ms</span>
+            <span className="2xl:hidden text-muted tabular-nums">• {wsLatencyMs}ms</span>
           </div>
 
           <div className="hidden xl:block">
