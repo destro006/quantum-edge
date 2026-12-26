@@ -474,6 +474,29 @@ def sync_and_read_nova_ledger_sync(
     now_rec = time.time()
     try:
         if needs_write and (computed_signals or closed_bars):
+            if computed_signals and slot_fp:
+                # V12.3: replayed history is what the CURRENT evaluation of this slot computes. A core decides with a
+                # path-dependent chain (one trade per side, post-loss cooldown, causal online learning), so an
+                # evaluation over a shorter window (e.g. right after boot, before the deep history loaded) emits a
+                # slightly shifted chain; INSERT OR IGNORE kept both chains and the badge mixed them. Replay rows of
+                # this slot inside the evaluated span that the current chain does not contain (or holds differently) are removed
+                # before the insert, so the insert below writes the current chain.
+                # Live-forward rows (is_live_forward = 1) are never touched.
+                lo_ts = min(int(s["bar_ts"]) for s in computed_signals)
+                hi_ts = max(int(s["bar_ts"]) for s in computed_signals)
+                cur = {int(s["bar_ts"]): (str(s["direction"]), round(float(s["entry_price"]), 6)) for s in computed_signals}
+                stale = [
+                    (row[0],)
+                    for row in conn.execute(
+                        "SELECT id, bar_ts, direction, entry_price FROM nova_signal_ledger WHERE symbol=? AND timeframe=? "
+                        "AND slot_fp=? AND is_live_forward=0 AND bar_ts BETWEEN ? AND ?",
+                        (symbol, timeframe, str(slot_fp), lo_ts, hi_ts),
+                    ).fetchall()
+                    if cur.get(int(row[1])) != (str(row[2]), round(float(row[3]), 6))
+                ]
+                if stale:
+                    conn.executemany("DELETE FROM nova_signal_ledger WHERE id=? AND is_live_forward=0", stale)
+
             if computed_signals:
                 conn.executemany(
                     """

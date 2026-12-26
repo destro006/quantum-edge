@@ -265,3 +265,27 @@ def test_sweep_reversal_allows_counter_macro_v_bottom_only_at_an_extreme():
     c2[-1] = 93.0  # same raid but closes near the low: no rejection, no reversal
     assert not U.gold_pro_sweep_reversal_ok({"t": t, "h": h, "lo": lo, "c": c2}, n - 1, 1)
     assert not U.gold_pro_sweep_reversal_ok(x, n - 2, 1)  # a quiet bar is not an extreme
+
+
+def test_ledger_replay_follows_the_current_chain_of_the_same_slot(tmp_path):
+    """A shorter-window evaluation (e.g. right after boot) emitted a shifted chain; the full evaluation replaces the
+    replay rows of the same slot inside its span instead of mixing both chains on the badge."""
+    import time as _t
+
+    from app.nova.ledger import sync_and_read_nova_ledger_sync
+
+    def sig(bar_ts: int, d: str, px: float, oc: str, r: float) -> dict:
+        return {"id": f"nova5-XAUUSD-5m-{bar_ts}", "symbol": "XAUUSD", "timeframe": "5m", "bar_ts": bar_ts,
+                "entry_ts": bar_ts + 300, "direction": d, "entry_price": px, "sl_price": px - 1 if d == "BUY" else px + 1,
+                "tp1_price": px + 1, "tp2_price": px + 2, "score": 0.7, "specialist": "X", "specialist_label_tr": "X",
+                "outcome": oc, "outcome_label_tr": oc, "realized_r": r, "resolved_ts": bar_ts + 900, "reason_tr": "t"}
+
+    db = tmp_path / "chain.db"
+    t0 = int(_t.time()) - 40 * 86400
+    t0 -= t0 % 300
+    short_chain = [sig(t0, "BUY", 100.0, "SL_HIT", -1.0), sig(t0 + 300, "BUY", 100.5, "SL_HIT", -1.0), sig(t0 + 600, "SELL", 99.0, "TP_HIT", 0.8)]
+    sync_and_read_nova_ledger_sync("XAUUSD", "5m", short_chain, db_path=db, slot_fp="GP")
+    full_chain = [sig(t0, "SELL", 100.2, "TP_HIT", 0.9), sig(t0 + 900, "BUY", 101.0, "TP_HIT", 0.7)]
+    rows = sync_and_read_nova_ledger_sync("XAUUSD", "5m", full_chain, db_path=db, slot_fp="GP")
+    mine = sorted((r["bar_ts"], r["direction"]) for r in rows if r.get("slot_fp") == "GP")
+    assert mine == [(t0, "SELL"), (t0 + 900, "BUY")]
