@@ -987,14 +987,30 @@ async def post_nova_config(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return {"ok": True, "config": cfg}
 
 
-_LEADERBOARD_CACHE: dict[str, tuple[float, int, dict[str, Any]]] = {}
-_LEADERBOARD_TTL_SEC = 8.0
+import concurrent.futures as _cf
+
+_LEADERBOARD_CACHE: dict[Any, tuple[float, int, dict[str, Any]]] = {}
+_LEADERBOARD_TTL_SEC = 15.0
+_LEADERBOARD_STALE_MAX_SEC = 600.0
 _LEADERBOARD_WARM_RUNNING: set[str] = set()
+_LEADERBOARD_REFRESHING_KEYS: set[Any] = set()
+_LEADERBOARD_EXECUTOR = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nova_lb")
+_FAST_FP_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def _fast_active_slot_fp(sym: str, asset_class: str, nova_tf: str) -> str:
+    now = time.time()
+    hit = _FAST_FP_CACHE.get((sym, nova_tf))
+    if hit is not None and (now - hit[0]) < 30.0:
+        return hit[1]
+    fp = active_slot_fingerprint(sym, asset_class, nova_tf)
+    _FAST_FP_CACHE[(sym, nova_tf)] = (now, fp)
+    return fp
 
 
 def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
     """
-    Fast (<10ms) single-pass read of `nova_signal_ledger` and latest `v101_daily_accuracy` for `nova_tf`.
+    Fast (<10ms) non-blocking read-only query of `nova_signal_ledger` and latest `v101_daily_accuracy` for `nova_tf`.
     Returns `(ledger_rows_by_symbol, governor_stats_by_symbol)`.
     """
     import json as _json
@@ -1007,16 +1023,22 @@ def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[d
     if not db_file.exists():
         return ledger_by_sym, gov_by_sym
 
-    conn = _sqlite3.connect(str(db_file), timeout=3.0)
+    try:
+        conn = _sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True, timeout=1.5)
+    except Exception:
+        conn = _sqlite3.connect(str(db_file), timeout=1.5)
     conn.row_factory = _sqlite3.Row
     try:
+        try:
+            conn.execute("PRAGMA query_only = ON")
+        except Exception:
+            pass
         try:
             rows = conn.execute(
                 """
                 SELECT symbol, bar_ts, direction, outcome, realized_r, is_live_forward, slot_fp
                 FROM nova_signal_ledger
                 WHERE timeframe = ?
-                ORDER BY bar_ts ASC
                 """,
                 (nova_tf,),
             ).fetchall()
@@ -1024,6 +1046,8 @@ def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[d
                 s_k = str(r["symbol"] or "").strip().upper()
                 if s_k:
                     ledger_by_sym.setdefault(s_k, []).append(dict(r))
+            for s_rows in ledger_by_sym.values():
+                s_rows.sort(key=lambda z: int(z.get("bar_ts") or 0))
         except Exception:
             pass
 
@@ -1194,7 +1218,7 @@ def _build_timeframe_leaderboard_sync(
 
         # 2. Active-slot `nova_signal_ledger` OOS rows (`slot_fp`-matched)
         if acc_pct is None and sym in ledger_by_sym:
-            active_fp = active_slot_fingerprint(sym, spec.asset_class, nova_tf)
+            active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf)
             l_rows = ledger_by_sym[sym]
             valid_oos: list[dict[str, Any]] = []
             for lr in l_rows:
@@ -1312,28 +1336,61 @@ async def get_nova_timeframe_leaderboard(
 ) -> dict[str, Any]:
     """
     Fast (<50ms) IP-safe NOVA Timeframe Signal Accuracy Leaderboard open to guests & members.
-    Returns strictly public per-symbol accuracy/PF/Net-R metrics for `timeframe` (`1m..4h`, `1d -> 4h` projected),
-    with ZERO internal specialist, indicator, weight, or formula fields.
+    Uses dedicated read-only threadpool + stale-while-revalidate so heavy background training/governor
+    sweeps NEVER delay watchlist accuracy sorting.
     """
     cfg = await get_nova_config()
     nova_tf, is_projected, projection_note_tr = resolve_nova_timeframe(timeframe)
     now_ts = time.time()
     cache_key = (nova_tf, range_key, bool(is_projected))
-    cache_hit = _LEADERBOARD_CACHE.get(cache_key)  # type: ignore[arg-type]
+    cache_hit = _LEADERBOARD_CACHE.get(cache_key)
     mem_len = len(_NOVA_EVAL_CACHE)
-    if cache_hit is not None and (now_ts - cache_hit[0]) <= _LEADERBOARD_TTL_SEC and cache_hit[1] == mem_len:
-        return cache_hit[2]
+    if cache_hit is not None:
+        age = now_ts - cache_hit[0]
+        if age <= _LEADERBOARD_TTL_SEC:
+            return cache_hit[2]
+        if age <= _LEADERBOARD_STALE_MAX_SEC:
+            if cache_key not in _LEADERBOARD_REFRESHING_KEYS:
+                _LEADERBOARD_REFRESHING_KEYS.add(cache_key)
 
-    payload = await asyncio.to_thread(
-        _build_timeframe_leaderboard_sync,
-        timeframe,
-        nova_tf,
-        cfg,
-        is_projected=is_projected,
-        projection_note_tr=projection_note_tr,
-        range_key=range_key,
+                async def _bg_refresh() -> None:
+                    try:
+                        loop = asyncio.get_running_loop()
+                        fresh = await loop.run_in_executor(
+                            _LEADERBOARD_EXECUTOR,
+                            lambda: _build_timeframe_leaderboard_sync(
+                                timeframe,
+                                nova_tf,
+                                cfg,
+                                is_projected=is_projected,
+                                projection_note_tr=projection_note_tr,
+                                range_key=range_key,
+                            ),
+                        )
+                        _LEADERBOARD_CACHE[cache_key] = (time.time(), len(_NOVA_EVAL_CACHE), fresh)
+                    finally:
+                        _LEADERBOARD_REFRESHING_KEYS.discard(cache_key)
+
+                t_ref = asyncio.create_task(_bg_refresh())
+                _BG_AI_TASKS.add(t_ref)
+                t_ref.add_done_callback(_BG_AI_TASKS.discard)
+            return cache_hit[2]
+
+    loop = asyncio.get_running_loop()
+    t0 = time.perf_counter()
+    payload = await loop.run_in_executor(
+        _LEADERBOARD_EXECUTOR,
+        lambda: _build_timeframe_leaderboard_sync(
+            timeframe,
+            nova_tf,
+            cfg,
+            is_projected=is_projected,
+            projection_note_tr=projection_note_tr,
+            range_key=range_key,
+        ),
     )
-    _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)  # type: ignore[index]
+    payload["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)
     if cfg.get("enabled", True):
         _schedule_leaderboard_bg_warm(nova_tf, cfg)
     return payload

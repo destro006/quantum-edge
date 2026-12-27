@@ -42,17 +42,25 @@ def nova_db_path() -> Path:
     return p
 
 
+_CONFIG_SCHEMA_READY: set[str] = set()
+_CONFIG_MEM_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_CONFIG_TTL_SEC = 30.0
+
+
 def _connect_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
     from app.core.volume_guard import is_sqlite_disk_full_error, resolve_tmp_fallback_db_path
 
     target = db_path or nova_db_path()
+    t_str = str(target)
     try:
-        conn = sqlite3.connect(str(target), timeout=12.0)
+        conn = sqlite3.connect(t_str, timeout=12.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        conn.executescript(DDL_CONFIG)
+        if t_str not in _CONFIG_SCHEMA_READY or not target.exists():
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.executescript(DDL_CONFIG)
+            _CONFIG_SCHEMA_READY.add(t_str)
         return conn
     except Exception as exc:
         if is_sqlite_disk_full_error(exc):
@@ -73,6 +81,14 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 
 
 def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
+    import time as _time
+
+    key = str(db_path or nova_db_path())
+    now_m = _time.monotonic()
+    hit = _CONFIG_MEM_CACHE.get(key)
+    if hit is not None and (now_m - hit[0]) < _CONFIG_TTL_SEC:
+        return dict(hit[1])
+
     conn = _connect_sync(db_path)
     try:
         rows = {
@@ -86,7 +102,7 @@ def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
         return _parse_bool(rows[k][0], d) if k in rows else d
 
     updated = max((v[1] for v in rows.values()), default="")
-    return {
+    out = {
         "enabled": _b("enabled", _DEFAULT_ENABLED),
         "chart_overlay_default": _b("chart_overlay_default", True),
         "test_trader_enabled": _b("test_trader_enabled", False),
@@ -100,9 +116,13 @@ def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
         "adaptive_weights_enabled": _b("adaptive_weights_enabled", True),
         "updated_at": updated or datetime.now(timezone.utc).isoformat(),
     }
+    _CONFIG_MEM_CACHE[key] = (now_m, dict(out))
+    return out
 
 
 def update_nova_config_sync(patch: dict[str, Any], db_path: Optional[Path] = None) -> dict[str, Any]:
+    key = str(db_path or nova_db_path())
+    _CONFIG_MEM_CACHE.pop(key, None)
     now = datetime.now(timezone.utc).isoformat()
     conn = _connect_sync(db_path)
     try:
@@ -117,10 +137,17 @@ def update_nova_config_sync(patch: dict[str, Any], db_path: Optional[Path] = Non
         conn.commit()
     finally:
         conn.close()
+    _CONFIG_MEM_CACHE.pop(key, None)
     return get_nova_config_sync(db_path)
 
 
 async def get_nova_config(db_path: Optional[Path] = None) -> dict[str, Any]:
+    import time as _time
+
+    key = str(db_path or nova_db_path())
+    hit = _CONFIG_MEM_CACHE.get(key)
+    if hit is not None and (_time.monotonic() - hit[0]) < _CONFIG_TTL_SEC:
+        return dict(hit[1])
     return await asyncio.to_thread(get_nova_config_sync, db_path)
 
 
