@@ -990,8 +990,8 @@ async def post_nova_config(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 import concurrent.futures as _cf
 
 _LEADERBOARD_CACHE: dict[Any, tuple[float, int, dict[str, Any]]] = {}
-_LEADERBOARD_TTL_SEC = 15.0
-_LEADERBOARD_STALE_MAX_SEC = 600.0
+_LEADERBOARD_TTL_SEC = 20.0
+_LEADERBOARD_STALE_MAX_SEC = 86400.0
 _LEADERBOARD_WARM_RUNNING: set[str] = set()
 _LEADERBOARD_REFRESHING_KEYS: set[Any] = set()
 _LEADERBOARD_EXECUTOR = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nova_lb")
@@ -1131,6 +1131,7 @@ def _build_timeframe_leaderboard_sync(
     is_projected: bool = False,
     projection_note_tr: Optional[str] = None,
     range_key: str = "1H",
+    ram_only: bool = False,
 ) -> dict[str, Any]:
     from app.market.feed import market_feed
     from app.market.instruments import (
@@ -1150,7 +1151,7 @@ def _build_timeframe_leaderboard_sync(
     days = RANGE_DAYS_MAP.get(range_key, 7)
     window_start_ts = int(time.time() - days * 86400)
 
-    ledger_by_sym, gov_by_sym = _query_fast_leaderboard_sources_sync(nova_tf)
+    ledger_by_sym, gov_by_sym = ({}, {}) if ram_only else _query_fast_leaderboard_sources_sync(nova_tf)
     core_ticks = {t.symbol: t for t in market_feed.latest_ticks()}
 
     all_specs: list[InstrumentSpec] = list(INSTRUMENTS.values()) + [
@@ -1378,19 +1379,69 @@ async def get_nova_timeframe_leaderboard(
 
     loop = asyncio.get_running_loop()
     t0 = time.perf_counter()
-    payload = await loop.run_in_executor(
-        _LEADERBOARD_EXECUTOR,
-        lambda: _build_timeframe_leaderboard_sync(
+
+    def _schedule_full_refresh() -> None:
+        if cache_key in _LEADERBOARD_REFRESHING_KEYS:
+            return
+        _LEADERBOARD_REFRESHING_KEYS.add(cache_key)
+
+        async def _full_bg() -> None:
+            try:
+                t_bg = time.perf_counter()
+                fresh = await loop.run_in_executor(
+                    _LEADERBOARD_EXECUTOR,
+                    lambda: _build_timeframe_leaderboard_sync(
+                        timeframe,
+                        nova_tf,
+                        cfg,
+                        is_projected=is_projected,
+                        projection_note_tr=projection_note_tr,
+                        range_key=range_key,
+                        ram_only=False,
+                    ),
+                )
+                fresh["compute_ms"] = round((time.perf_counter() - t_bg) * 1000.0, 2)
+                _LEADERBOARD_CACHE[cache_key] = (time.time(), len(_NOVA_EVAL_CACHE), fresh)
+            finally:
+                _LEADERBOARD_REFRESHING_KEYS.discard(cache_key)
+
+        t_task = asyncio.create_task(_full_bg())
+        _BG_AI_TASKS.add(t_task)
+        t_task.add_done_callback(_BG_AI_TASKS.discard)
+
+    try:
+        payload = await asyncio.wait_for(
+            loop.run_in_executor(
+                _LEADERBOARD_EXECUTOR,
+                lambda: _build_timeframe_leaderboard_sync(
+                    timeframe,
+                    nova_tf,
+                    cfg,
+                    is_projected=is_projected,
+                    projection_note_tr=projection_note_tr,
+                    range_key=range_key,
+                    ram_only=False,
+                ),
+            ),
+            timeout=0.045,
+        )
+        payload["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)
+    except asyncio.TimeoutError:
+        t_ram = time.perf_counter()
+        payload = _build_timeframe_leaderboard_sync(
             timeframe,
             nova_tf,
             cfg,
             is_projected=is_projected,
             projection_note_tr=projection_note_tr,
             range_key=range_key,
-        ),
-    )
-    payload["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-    _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)
+            ram_only=True,
+        )
+        payload["compute_ms"] = round((time.perf_counter() - t_ram) * 1000.0, 2)
+        _LEADERBOARD_CACHE[cache_key] = (now_ts - _LEADERBOARD_TTL_SEC + 2.0, mem_len, payload)
+        _schedule_full_refresh()
+
     if cfg.get("enabled", True):
         _schedule_leaderboard_bg_warm(nova_tf, cfg)
     return payload
@@ -1766,7 +1817,26 @@ async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h"
 
 async def background_nova_loop() -> None:
     """Periodic background refresher keeping core pairs' NOVA V5 cache, forward ledger & AI post-mortems hot."""
-    await asyncio.sleep(10.0)
+    await asyncio.sleep(2.0)
+    try:
+        cfg0 = await get_nova_config()
+        loop0 = asyncio.get_running_loop()
+        for req_tf in ("1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"):
+            n_tf0, is_p0, note_p0 = resolve_nova_timeframe(req_tf)
+            ck0 = (n_tf0, "1H", bool(is_p0))
+            if ck0 not in _LEADERBOARD_CACHE:
+                t_s = time.perf_counter()
+                p0 = await loop0.run_in_executor(
+                    _LEADERBOARD_EXECUTOR,
+                    lambda rt=req_tf, nt=n_tf0, ip=is_p0, np_=note_p0: _build_timeframe_leaderboard_sync(
+                        rt, nt, cfg0, is_projected=ip, projection_note_tr=np_, range_key="1H", ram_only=False
+                    ),
+                )
+                p0["compute_ms"] = round((time.perf_counter() - t_s) * 1000.0, 2)
+                _LEADERBOARD_CACHE[ck0] = (time.time(), len(_NOVA_EVAL_CACHE), p0)
+    except Exception:
+        pass
+    await asyncio.sleep(8.0)
     while True:
         try:
             deriv_task = asyncio.create_task(warm_crypto_derivatives_store(time.time()))
