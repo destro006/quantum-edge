@@ -633,7 +633,13 @@ async def get_feeds_parity(timeframe: str = Query("15m")) -> list[dict[str, Any]
 
 
 @app.get("/api/market/instruments")
-async def get_instruments_with_ticks() -> list[dict[str, Any]]:
+@app.get("/api/instruments")
+async def get_instruments_with_ticks(
+    sort_by: Literal["market_size_volume", "canonical"] = Query("market_size_volume"),
+) -> list[dict[str, Any]]:
+    from app.market.instruments import canonical_market_rank_key, market_cap_rank_for
+    from app.market.multi_exchange_collector import multi_exchange_collector
+
     out: list[dict[str, Any]] = []
     feed_symbols = market_feed.feed_status()["symbols"]
     for spec in list_instruments():
@@ -641,7 +647,31 @@ async def get_instruments_with_ticks() -> list[dict[str, Any]]:
             tick = (await market_feed.get_latest_tick(spec.symbol)).model_dump()
         except FeedUnavailableError:
             tick = None  # FEED DISCONNECTED — the UI shows no price rather than a fake one
-        out.append({**spec.model_dump(), "tick": tick, "feed": feed_symbols[spec.symbol]})
+        snap = multi_exchange_collector.tickers.get(spec.symbol)
+        vol_usd = float(
+            (tick.get("volume_24h") if isinstance(tick, dict) and float(tick.get("volume_24h") or 0.0) > 0 else 0.0)
+            or (snap.volume_24h_usd if snap and snap.volume_24h_usd > 0 else 0.0)
+        )
+        if isinstance(tick, dict) and float(tick.get("volume_24h") or 0.0) <= 0 and vol_usd > 0:
+            tick["volume_24h"] = round(vol_usd, 2)
+        out.append(
+            {
+                **spec.model_dump(),
+                "market_cap_rank": market_cap_rank_for(spec.symbol, spec.asset_class),
+                "volume_24h_usd": round(vol_usd, 2),
+                "tick": tick,
+                "feed": feed_symbols[spec.symbol],
+            }
+        )
+    if sort_by == "market_size_volume":
+        out.sort(
+            key=lambda it: canonical_market_rank_key(
+                str(it["symbol"]),
+                str(it.get("asset_class") or ""),
+                float(it.get("volume_24h_usd") or 0.0),
+                scope="MIXED",
+            )
+        )
     return out
 
 

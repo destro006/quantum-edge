@@ -74,7 +74,7 @@ async def live_quote(symbol: str) -> Any:
 
 
 def engine_tokens(value: Any) -> set[str]:
-    """Engines in an `autonomous_engine` setting ("HARMAN+APEX", "APEX", "BOTH", "NONE", ...)."""
+    """Engines in an `autonomous_engine` setting ("NOVA+HARMAN", "HARMAN+APEX", "APEX", "BOTH", "NONE", ...)."""
     raw = str(value or "").strip().upper()
     if raw == "NONE":
         return set()
@@ -145,9 +145,10 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        # Entry engines of the autonomous trader, "+"-joined: HARMAN (default: the weighted vote of every validated
-        # engine, tools/blend_study.py), SUPERTREND_4H, NFI_V12. "BOTH" = SUPERTREND_4H + NFI_V12 (older setting).
-        "autonomous_engine": HARMAN_ID,
+        # Entry engines of the autonomous trader, "+"-joined: NOVA (multi-timeframe 1m..4h) + HARMAN (default blend),
+        # SUPERTREND_4H, NFI_V12. "BOTH" = SUPERTREND_4H + NFI_V12 (older setting).
+        "autonomous_engine": f"{NOVA_ID}+{HARMAN_ID}",
+        "nova_active_timeframes": ["1m", "5m", "10m", "15m", "30m", "1h", "4h"],
         # HARMAN's final decision: DECIDE = Claude Fable 5.2 takes or skips each candidate and sizes it (0.5-1.5x);
         # SHADOW = HARMAN decides, Fable's verdict is only recorded; OFF = no Fable (app/ai/fable_decider.py).
         "fable_mode": "DECIDE",
@@ -176,6 +177,8 @@ class TestSimulationWorkspaceService:
         self._apex_done_slot: dict[str, int] = {}
         self._apex_taken: set[tuple[str, int]] = set()
         self._nova_taken: set[tuple[str, str, int]] = set()
+        self._nova_checked_bucket: dict[tuple[str, str], int] = {}
+        self._nova_tf_scan_cursor: int = 0
         self._fable_tasks: set[Any] = set()
         self._risk_logged: dict[tuple[str, str], float] = {}
         self._st_retry_at: dict[str, float] = {}
@@ -246,6 +249,13 @@ class TestSimulationWorkspaceService:
         base["risk_suspended"] = bool(base.get("risk_suspended", False))
         a_scope = str(base.get("autonomous_scope") or "ALL_LIVE").upper()
         base["autonomous_scope"] = a_scope if a_scope in ("ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS") else "ALL_LIVE"
+        valid_nova_tfs = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
+        raw_ntfs = base.get("nova_active_timeframes")
+        if isinstance(raw_ntfs, list):
+            cleaned_tfs = [str(t).strip().lower() for t in raw_ntfs if str(t).strip().lower() in valid_nova_tfs]
+            base["nova_active_timeframes"] = list(dict.fromkeys(cleaned_tfs)) or list(valid_nova_tfs)
+        else:
+            base["nova_active_timeframes"] = list(valid_nova_tfs)
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
         base["max_open_test_positions"] = max(1, min(50, int(base.get("max_open_test_positions") or 4)))
         return base
@@ -255,8 +265,21 @@ class TestSimulationWorkspaceService:
             return dict(self._config_cache)
         st = self._storage()
         saved = await st.load_test_workspace_config()
+        if isinstance(saved, dict) and not saved.get("nova_mtf_default_v1"):
+            toks = engine_tokens(saved.get("autonomous_engine")) | {NOVA_ID}
+            saved = {
+                **saved,
+                "autonomous_engine": normalize_engine_setting("+".join(toks)),
+                "nova_mtf_default_v1": True,
+            }
+            norm = self._normalize_config(saved)
+            norm["nova_mtf_default_v1"] = True
+            await st.save_test_workspace_config(norm)
+            self._config_cache = dict(norm)
+            return dict(norm)
         norm = self._normalize_config(saved)
         if saved is None:
+            norm["nova_mtf_default_v1"] = True
             await st.save_test_workspace_config(norm)
         self._config_cache = norm
         return dict(norm)
@@ -282,20 +305,29 @@ class TestSimulationWorkspaceService:
     async def _broadcast_positions_delta(self) -> None:
         try:
             from app.services.engine_loop import ws_hub
+            from app.simulation.ai_sim_analytics import build_ai_simulation_analytics
 
             st = self._storage()
+            cfg = await self.get_config()
             trades = await st.load_test_workspace_trades(limit=80)
             open_trades = [t for t in trades if t.get("status") == "OPEN"]
             closed_trades = [t for t in trades if t.get("status") == "CLOSED"][:40]
+            e_open, e_closed, ai_analytics = build_ai_simulation_analytics(
+                open_trades,
+                closed_trades,
+                active_timeframes=cfg.get("nova_active_timeframes"),
+                now_ts=time.time(),
+            )
             await ws_hub.broadcast(
                 "test_positions_delta",
                 {
-                    "open_trades": open_trades,
-                    "closed_trades": closed_trades,
+                    "open_trades": e_open,
+                    "closed_trades": e_closed,
+                    "ai_simulation_analytics": ai_analytics,
                     "trader_activity_log": self._trader_activity_log[:25],
                 },
             )
-            await ws_hub.broadcast("test_workspace_update", {"open_count": len(open_trades)})
+            await ws_hub.broadcast("test_workspace_update", {"open_count": len(e_open)})
         except Exception as exc:
             logger.warning("TestWorkspace position broadcast failed: %s", exc)
 
@@ -553,14 +585,31 @@ class TestSimulationWorkspaceService:
             )
         )
 
+        from app.simulation.ai_sim_analytics import build_ai_simulation_analytics
+
+        enriched_open, enriched_closed, ai_sim_analytics = build_ai_simulation_analytics(
+            combined_open,
+            combined_closed[:120],
+            active_timeframes=cfg.get("nova_active_timeframes"),
+            now_ts=time.time(),
+        )
+        enriched_day_rows = [
+            next((c for c in enriched_closed if c.get("id") == dr.get("id")), dr) for dr in day_rows[:100]
+        ]
+
         latest_backtest = await st.load_latest_personal_test_run()
         return {
             "config": cfg,
             "summary": summary,
-            "open_trades": combined_open,
-            "closed_trades": combined_closed[:60],
+            "open_trades": enriched_open,
+            "closed_trades": enriched_closed[:60],
             "daily_report": daily_report,
-            "daily_closed_trades": day_rows[:100],
+            "daily_closed_trades": enriched_day_rows,
+            "ai_simulation_analytics": ai_sim_analytics,
+            "timeframe_performance": ai_sim_analytics.get("timeframe_performance") or ai_sim_analytics.get("by_timeframe") or [],
+            "pair_timeframe_leaders": ai_sim_analytics.get("pair_timeframe_leaders") or ai_sim_analytics.get("by_pair") or [],
+            "highlights": ai_sim_analytics.get("highlights") or {},
+            "ai_coach_insights_tr": ai_sim_analytics.get("ai_coach_insights_tr") or [],
             "instruments": instruments_out,
             "focus_pairs": sorted(brain_service.pruner.focus_set),
             "latest_backtest": latest_backtest,
@@ -946,6 +995,7 @@ class TestSimulationWorkspaceService:
         trade = {
             "id": f"tst-{uuid.uuid4().hex[:12]}",
             "symbol": spec.symbol,
+            "timeframe": str(timeframe or "15m"),
             "direction": d,
             "broker": "TEST_SIM",
             "execution_mode": "TEST",
@@ -1701,10 +1751,14 @@ class TestSimulationWorkspaceService:
         stake_usd: float,
         now_ts: float,
     ) -> float:
-        """Isolated NOVA (`1m..4h`) autonomous paper trader pass when NOVA is toggled ON."""
+        """
+        Multi-Timeframe (`1m, 5m, 10m, 15m, 30m, 1h, 4h`) NOVA AI autonomous paper trader pass.
+        Uses closed-candle bucket deduplication + rotating evaluation budget so all 7 timeframes
+        are tracked continuously with near-zero CPU overhead.
+        """
         from app.nova import NOVA_ENGINE_VERSION
         from app.nova.config_state import get_nova_config
-        from app.nova.engine import TF_SEC_MAP, resolve_nova_timeframe
+        from app.nova.engine import TF_LABELS_TR, TF_SEC_MAP, resolve_nova_timeframe
         from app.nova.router import evaluate_latest_nova_for_autotrader
         from app.nova.simulator import DEFAULT_NOVA_EXIT, TIMEFRAME_MAX_HOLD
 
@@ -1712,19 +1766,71 @@ class TestSimulationWorkspaceService:
         if not nova_cfg.get("enabled", True):
             return used_margin
 
-        req_tf = str(cfg.get("default_timeframe") or "1h")
-        nova_tf, _, _ = resolve_nova_timeframe(req_tf)
-        tf_sec = TF_SEC_MAP.get(nova_tf, 3600)
+        raw_tfs = cfg.get("nova_active_timeframes")
+        if isinstance(raw_tfs, list) and raw_tfs:
+            active_tfs = []
+            for t_item in raw_tfs:
+                ntf, _, _ = resolve_nova_timeframe(str(t_item))
+                if ntf not in active_tfs:
+                    active_tfs.append(ntf)
+        else:
+            active_tfs = ["1m", "5m", "10m", "15m", "30m", "1h", "4h"]
+        if not active_tfs:
+            return used_margin
 
+        from app.simulation.ai_sim_analytics import _collect_fast_oos_lookup
+
+        oos_map = _collect_fast_oos_lookup()
+
+        # Build rotating (symbol, nova_tf) scan schedule, prioritizing verified OOS cells (`WR>=58%, PF>=1.15`)
+        # and skipping bleeding chop cells (`n>=10, WR<48%, PF<0.90`)
+        work_pairs_scored: list[tuple[int, float, str, str]] = []
         for sym in candidate_syms:
-            if len(ai_open) >= max_open or (budget_cap - used_margin) < 1.0:
-                break
             if sym in open_symbols:
                 continue
             if self._pair_chop_cooldown_until.get(sym, 0.0) > now_ts:
                 continue
             if not is_symbol_market_open(sym):
                 continue
+            for n_tf in active_tfs:
+                tf_sec_k = TF_SEC_MAP.get(n_tf, 900)
+                cur_bucket = int(now_ts) // tf_sec_k
+                if self._nova_checked_bucket.get((sym, n_tf)) == cur_bucket:
+                    continue
+                oos_hit = oos_map.get((sym, n_tf))
+                n_oos = int((oos_hit or {}).get("resolved_count") or 0)
+                wr_oos = float((oos_hit or {}).get("accuracy_pct") or 0.0) if (oos_hit and oos_hit.get("accuracy_pct") is not None) else None
+                pf_oos = float((oos_hit or {}).get("profit_factor") or 0.0) if (oos_hit and oos_hit.get("profit_factor") is not None) else 0.0
+                if wr_oos is not None and n_oos >= 10 and wr_oos < 48.0 and pf_oos < 0.90:
+                    self._nova_checked_bucket[(sym, n_tf)] = cur_bucket
+                    continue
+                if wr_oos is not None and n_oos >= 8 and wr_oos >= 58.0 and pf_oos >= 1.15:
+                    prio_tier, prio_score = 0, wr_oos + 5.0 * min(pf_oos, 4.0)
+                elif wr_oos is not None and n_oos >= 5 and wr_oos >= 52.0:
+                    prio_tier, prio_score = 1, wr_oos
+                else:
+                    prio_tier, prio_score = 2, 0.0
+                work_pairs_scored.append((prio_tier, -prio_score, sym, n_tf))
+
+        if not work_pairs_scored:
+            return used_margin
+
+        tier0 = [(s, t) for pt, _ps, s, t in sorted(work_pairs_scored) if pt == 0]
+        rest = [(s, t) for pt, _ps, s, t in work_pairs_scored if pt != 0]
+        if rest:
+            r_idx = self._nova_tf_scan_cursor % len(rest)
+            rest = rest[r_idx:] + rest[:r_idx]
+            self._nova_tf_scan_cursor = (r_idx + max(2, len(active_tfs) // 2)) % max(1, len(rest))
+        ordered_work = tier0 + rest
+        eval_budget = min(len(ordered_work), max(6, len(active_tfs)))
+
+        for sym, nova_tf in ordered_work[:eval_budget]:
+            if len(ai_open) >= max_open or (budget_cap - used_margin) < 1.0:
+                break
+            if sym in open_symbols:
+                continue
+            tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+            self._nova_checked_bucket[(sym, nova_tf)] = int(now_ts) // tf_sec
             try:
                 sig = await evaluate_latest_nova_for_autotrader(sym, nova_tf)
             except Exception:
@@ -1742,7 +1848,7 @@ class TestSimulationWorkspaceService:
                 self._append_trader_log(
                     sym,
                     "SKIP",
-                    f"🛡️ {sym} NOVA {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — "
+                    f"🛡️ {sym} NOVA ({TF_LABELS_TR.get(nova_tf, nova_tf)}) {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — "
                     + " · ".join(risk["reasons_tr"]),
                 )
                 continue
@@ -1774,7 +1880,7 @@ class TestSimulationWorkspaceService:
                 self._append_trader_log(
                     sym,
                     "SKIP",
-                    f"🛡️ {sym} NOVA ({nova_tf}) anlık spread yüksek ({spread_px:.4f}) — TP1 kâr oranı korundu",
+                    f"🛡️ {sym} NOVA ({TF_LABELS_TR.get(nova_tf, nova_tf)}) anlık spread yüksek ({spread_px:.4f}) — TP1 kâr oranı korundu",
                 )
                 continue
 
@@ -1784,6 +1890,18 @@ class TestSimulationWorkspaceService:
             max_hold_bars = TIMEFRAME_MAX_HOLD.get(nova_tf, 30)
             sig_ver = str(sig.get("engine_version") or NOVA_ENGINE_VERSION)
             exit_prof_code = str(sig.get("exit_profile") or DEFAULT_NOVA_EXIT.profile_code)
+
+            p_edge_raw = sig.get("p_edge")
+            raw_score_val = float(sig.get("score") or 72.0)
+            if p_edge_raw is not None and 0.0 < float(p_edge_raw) <= 1.0:
+                ai_conf_pct = round(max(raw_score_val, float(p_edge_raw) * 100.0), 1)
+            else:
+                ai_conf_pct = round(min(98.0, max(45.0, raw_score_val)), 1)
+            slot_oos_acc = (
+                round(float(sig["slot_oos_accuracy_pct"]), 1)
+                if sig.get("slot_oos_accuracy_pct") is not None
+                else None
+            )
 
             nova_plan = {
                 "name": f"NOVA_{exit_prof_code}",
@@ -1806,7 +1924,7 @@ class TestSimulationWorkspaceService:
                 "stake_usd": round(eff_stake, 2),
                 "max_leverage": int(cfg.get("max_leverage") or 3),
                 "mt5_margin_leverage": int(cfg.get("mt5_margin_leverage") or 200),
-                "requested_timeframe": req_tf,
+                "requested_timeframe": nova_tf,
                 "effective_timeframe": nova_tf,
                 "aplus_only": bool(nova_cfg.get("aplus_only", False)),
                 "consensus_only": bool(nova_cfg.get("consensus_only", False)),
@@ -1819,6 +1937,7 @@ class TestSimulationWorkspaceService:
                 conf_codes.insert(0, lead_spec_code)
 
             self._nova_taken.add((sym, nova_tf, bar_ts))
+            tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
             tr = await self.place_order(
                 symbol=sym,
                 direction=d,
@@ -1849,11 +1968,14 @@ class TestSimulationWorkspaceService:
                     "exit_plan": nova_plan,
                     "recorded_profile": recorded_profile,
                     "timeframe": nova_tf,
+                    "timeframe_label_tr": tf_tr,
+                    "ai_confidence_pct": ai_conf_pct,
+                    "slot_oos_accuracy_pct": slot_oos_acc,
                     "atr_val": struct_atr_px,
                     "signal_known_ts": bar_ts,
                     "signal_bar_ts": bar_ts,
-                    "confluence_score": float(sig.get("score") or 85.0),
-                    "reason_tr": str(sig.get("reason_tr") or "✦ NOVA uzman konseyi onayı"),
+                    "confluence_score": ai_conf_pct,
+                    "reason_tr": str(sig.get("reason_tr") or "✦ NOVA AI çoklu zaman dilimi onayı"),
                     "rr_ratio": tp2_r,
                     **risk["record"],
                 },
@@ -1861,11 +1983,12 @@ class TestSimulationWorkspaceService:
             if tr is None:
                 continue
             part_pct = int(round(tp1_part * 100))
+            oos_note = f" · OOS %{slot_oos_acc:.1f}" if slot_oos_acc is not None else ""
             self._append_trader_log(
                 sym,
                 "OPEN",
-                f"✦ {sym} NOVA ({nova_tf} · {sig_ver}) {'AL' if d == 'BUY' else 'SAT'} açıldı — "
-                f"{sig.get('specialist_label_tr')} · +{tp1_r:.2f}R (%{part_pct}) / +{tp2_r:.2f}R hedef",
+                f"✦ {sym} NOVA AI ({tf_tr}) {'AL' if d == 'BUY' else 'SAT'} açıldı — "
+                f"AI Güven %{ai_conf_pct:.1f}{oos_note} · +{tp1_r:.2f}R (%{part_pct}) / +{tp2_r:.2f}R hedef",
             )
             ai_open.append(tr)
             open_symbols.add(sym)

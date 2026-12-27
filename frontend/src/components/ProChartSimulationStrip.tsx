@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FlaskConical, ShieldAlert } from "lucide-react";
+import { ChevronDown, ChevronUp, FlaskConical, ShieldAlert, Trophy } from "lucide-react";
+import { AiSimulationPerformanceCenter } from "@/components/simulation/AiSimulationPerformanceCenter";
 import {
   TEST_WORKSPACE_DELTA_EVENT,
   testWorkspaceApi,
@@ -209,7 +210,7 @@ export function ProChartSimulationStrip({
 }) {
   const [state, setState] = useState<TestWorkspaceStateResponse | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
-  const [tab, setTab] = useState<"OPEN" | "HISTORY" | "PROFILES" | "CONSTRAINTS">("OPEN");
+  const [tab, setTab] = useState<"AI_CENTER" | "OPEN" | "HISTORY" | "PROFILES" | "CONSTRAINTS">("AI_CENTER");
   const [busyTf, setBusyTf] = useState<boolean>(false);
   const [loadErr, setLoadErr] = useState<boolean>(false);
 
@@ -359,10 +360,31 @@ export function ProChartSimulationStrip({
               >
                 ({fmtUsd(netSimUsd)})
               </span>
+              <span
+                data-testid="pro-sim-live-ai-pill"
+                className="px-1.5 py-0.5 rounded border border-emerald-400/50 bg-emerald-500/15 font-sans text-[10px] font-bold text-emerald-200 whitespace-nowrap"
+              >
+                {openTrades.length > 0
+                  ? `🟢 AI İşlemde: ${openTrades.length} Açık Pozisyon`
+                  : cfg?.autonomous_enabled !== false
+                    ? "🔍 AI 7 Zaman Dilimini Tarıyor"
+                    : "⏸ AI Duraklatıldı"}
+              </span>
               <span className="font-mono text-[10.5px] text-muted whitespace-nowrap">
                 Açık: <strong className="text-ink">{openTrades.length}</strong> · Kapanan:{" "}
-                <strong className="text-ink">{closedTrades.length}</strong>
+                <strong className="text-ink">{closedTrades.length}</strong> · İsabet:{" "}
+                <strong className="text-emerald-300">%{(sm.win_rate_pct ?? 0).toFixed(1)}</strong>
               </span>
+              {state?.ai_simulation_analytics?.highlights?.most_profitable_tf && (
+                <span className="hidden md:inline-flex items-center gap-1 font-mono text-[10px] text-gold font-semibold whitespace-nowrap">
+                  <Trophy className="w-3 h-3 shrink-0" />
+                  <span>
+                    En Kârlı Periyot:{" "}
+                    {state.ai_simulation_analytics.highlights.most_profitable_tf.timeframe_label_tr} (
+                    {fmtUsd(state.ai_simulation_analytics.highlights.most_profitable_tf.net_pnl_usd)})
+                  </span>
+                </span>
+              )}
               <span className="hidden lg:inline font-mono text-[10px] text-muted whitespace-nowrap">
                 Stop Özeti: <span className="text-short">{stopOutcomeCounts.hardSl} SL</span> ·{" "}
                 <span className="text-gold">{stopOutcomeCounts.trailOrBe} İz/Başabaş</span> ·{" "}
@@ -421,11 +443,12 @@ export function ProChartSimulationStrip({
 
       {/* Expandable Upper-Chart Simulation Drawer */}
       {expanded && (
-        <div className="mt-2 rounded-xl border border-hairline bg-canvas/90 p-2.5 space-y-2 max-h-64 overflow-y-auto">
+        <div className="mt-2 rounded-xl border border-hairline bg-canvas/90 p-2.5 space-y-2 max-h-[420px] overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-hairline pb-1.5">
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
+                  { id: "AI_CENTER", label: "🤖 AI İşlem & Periyot Analizi" },
                   { id: "OPEN", label: `Açık Simülasyonlar (${openTrades.length})` },
                   { id: "HISTORY", label: `Kapanan Geçmiş (${closedTrades.length})` },
                   { id: "PROFILES", label: "Profil Karşılaştırması" },
@@ -456,6 +479,23 @@ export function ProChartSimulationStrip({
               <strong className="text-emerald-300">{activeTestTf}</strong>
             </div>
           </div>
+
+          {tab === "AI_CENTER" && (
+            <AiSimulationPerformanceCenter
+              config={cfg}
+              openTrades={openTrades}
+              closedTrades={closedTrades}
+              analytics={state?.ai_simulation_analytics}
+              onJumpToChart={(sym, tf) => {
+                onSelectSymbol(sym);
+                onSelectChartTimeframe(tf);
+              }}
+              onUpdateConfig={async (patch) => {
+                const updated = await testWorkspaceApi.updateConfig(patch);
+                setState(updated.state);
+              }}
+            />
+          )}
 
           {tab === "OPEN" && (
             <div>

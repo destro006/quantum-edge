@@ -46,7 +46,7 @@ import {
 import { BUDGET_EVENT, useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
 const FALLBACK_CONFIG: PersonalConfig = {
-  enabled_pairs: ["XAUUSD", "ETH/USDT", "BTC/USDT"],
+  enabled_pairs: ["BTC/USDT", "ETH/USDT", "XAUUSD"],
   default_symbol: "XAUUSD",
   default_timeframe: "5m",
   autonomous_mode: false,
@@ -140,6 +140,14 @@ export function PersonalWorkspaceView() {
   const [buySellModalOpen, setBuySellModalOpen] = useState(false);
 
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
+  const [hasCustomPairOrder, setHasCustomPairOrder] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem("qe:personal-custom-pair-order") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [actionCollapsed, setActionCollapsed] = useState(false);
   const [foldableSplitOpen, setFoldableSplitOpen] = useState(true);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
@@ -498,9 +506,18 @@ export function PersonalWorkspaceView() {
     }
   };
 
-  const handleReorderPairs = async (nextOrder: string[]) => {
+  const handleReorderPairs = async (nextOrder: string[], markCustom = true) => {
     const cleanOrder = Array.from(new Set(nextOrder)).filter(Boolean);
     if (cleanOrder.length === 0) return;
+    if (markCustom) {
+      setHasCustomPairOrder(true);
+      try {
+        window.localStorage.setItem("qe:personal-custom-pair-order", "1");
+        window.localStorage.setItem("qe:personal-custom-pair-list", JSON.stringify(cleanOrder));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
     const reqId = ++configReqSeqRef.current;
 
     setState((prev) => {
@@ -934,7 +951,19 @@ export function PersonalWorkspaceView() {
             onSelectSymbol={setSelectedSymbol}
             onTogglePair={(sym) => void handleTogglePair(sym)}
             onRemovePair={(sym) => void handleRemovePair(sym)}
-            onReorderPairs={(next) => void handleReorderPairs(next)}
+            onReorderPairs={(next) => void handleReorderPairs(next, true)}
+            hasCustomOrder={hasCustomPairOrder}
+            onResetToVolumeOrder={(volOrder) => {
+              setHasCustomPairOrder(false);
+              try {
+                window.localStorage.removeItem("qe:personal-custom-pair-order");
+                window.localStorage.removeItem("qe:personal-custom-pair-list");
+              } catch {
+                // ignore
+              }
+              void handleReorderPairs(volOrder, false);
+              flashToast("İzleme listesi Piyasa Büyüklüğü & Hacim sırasına sıfırlandı");
+            }}
             onApplyAiLevelsFromScan={(lv) => {
               setLevelSyncMode("locked");
               setEditableLevels(lv);

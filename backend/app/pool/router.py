@@ -26,8 +26,11 @@ class ScanPoolRequest(BaseModel):
 
 
 @router.get("/overview")
-async def get_pool_overview() -> dict[str, Any]:
-    return await pool_engine.get_overview()
+@router.get("/scan")
+async def get_pool_overview(
+    sort_by: Literal["market_size_volume", "strategy_score"] = Query(default="market_size_volume"),
+) -> dict[str, Any]:
+    return await pool_engine.get_overview(sort_by=sort_by)
 
 
 @router.get("/trades")

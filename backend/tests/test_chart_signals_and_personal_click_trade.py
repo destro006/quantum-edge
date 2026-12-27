@@ -25,15 +25,19 @@ from app.market.signal_ledger import (
 )
 
 
-def test_deep_history_ranges_and_non_repainting_signal_invariance() -> None:
+def test_deep_history_ranges_and_non_repainting_signal_invariance(tmp_path, monkeypatch) -> None:
+    import app.market.history as history_mod
+
+    monkeypatch.setattr(history_mod, "_candles_db_path", lambda: tmp_path / "qe_candles.db")
+    monkeypatch.setattr(history_mod, "_cache_table_ready_path", None)
     app = FastAPI()
     app.include_router(market_history_router)
     app.include_router(signal_ledger_router)
     client = TestClient(app)
 
     # 1. Verify `1H` (7d), `1A` (30d), and `3A` (90d) return multi-week/multi-month OHLCV windows
-    #    (24/7 Crypto spans ~7d/30d/90d; 5-day/week Gold spans full 5-day trading week >=4.8d / >=27d / >=85d)
-    for rk, min_crypto_days, min_gold_days in (("1H", 6.8, 4.8), ("1A", 29.0, 27.0), ("3A", 88.0, 85.0)):
+    #    (24/7 Crypto spans ~7d/30d/90d; Gold spans >=3.5d on holiday weeks / >=26d / >=84d without inventing synthetic tails)
+    for rk, min_crypto_days, min_gold_days in (("1H", 6.8, 3.5), ("1A", 29.0, 26.0), ("3A", 88.0, 84.0)):
         r_btc = client.get(f"/api/market/history?symbol=BTC/USDT&timeframe=15m&range={rk}")
         assert r_btc.status_code == 200
         btc_bars = r_btc.json()["candles"]

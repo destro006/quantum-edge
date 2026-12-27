@@ -49,6 +49,7 @@ from app.market.instruments import (
     INSTRUMENTS,
     POOL_80_EXCHANGE_ROUTING,
     POOL_80_INSTRUMENTS,
+    canonical_market_rank_key,
     get_instrument,
     get_pool_routing,
 )
@@ -1351,7 +1352,9 @@ class PoolDiscoveryAndBlindEngine:
             await self._broadcast_pool_delta(overview)
         return changed
 
-    async def get_overview(self) -> dict[str, Any]:
+    async def get_overview(self, sort_by: str = "market_size_volume") -> dict[str, Any]:
+        from app.market.instruments import market_cap_rank_for
+
         await self.ensure_tables()
         multi_exchange_collector.sync_from_core_feed()
         conn = await aiosqlite.connect(str(self._brain_db_path()), timeout=15.0)
@@ -1457,15 +1460,38 @@ class PoolDiscoveryAndBlindEngine:
             )
 
         tier_rank = {"CHAMPION_ACTIVE": 0, "SHADOW_WATCH": 1, "SPREAD_OR_CHOP_REJECTED": 2}
-        items.sort(
+        by_perf = sorted(
+            items,
             key=lambda it: (
                 0 if it["market_open"] else 1,
                 tier_rank.get(it["pool_tier"], 1),
                 -float(it["net_r"]),
                 -float(it["net_profit_factor"]),
                 it["symbol"],
-            )
+            ),
         )
+        for bt_idx, it in enumerate(by_perf, start=1):
+            it["backtest_rank"] = bt_idx
+
+        # Compute canonical Market-Size & Live 24h USD Volume rank first (`BTC/USDT` #1, `ETH/USDT` #2, `XAUUSD` #3)
+        by_market = sorted(
+            items,
+            key=lambda it: canonical_market_rank_key(
+                str(it["symbol"]),
+                str(it["asset_class"]),
+                float(it.get("volume_24h_usd") or 0.0),
+                scope="MIXED",
+            ),
+        )
+        for m_idx, it in enumerate(by_market, start=1):
+            it["market_cap_rank"] = market_cap_rank_for(str(it["symbol"]), str(it["asset_class"]))
+            it["global_market_rank"] = m_idx
+
+        if str(sort_by or "market_size_volume").strip().lower() == "strategy_score":
+            items = by_perf
+        else:
+            items = by_market
+
         for rank_idx, it in enumerate(items, start=1):
             it["rank"] = rank_idx
 

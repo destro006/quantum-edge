@@ -1323,9 +1323,17 @@ def evaluate_nova_series_sync(
     entry_resolver = EntryPolicyResolver(slot.get("entry_policy"), self_heal_timeline)
     # V10.1 precision books: optional minimum number of independent clusters on the fast timeframes
     min_confluence = int(slot.get("min_confluence") or 1) if nova_tf in ("1m", "5m", "10m", "15m") else 1
-    # V11.2: one active trade per direction on recalibrated (non-locked) legacy slots: no machine-gun re-entries while
-    # the previous same-side trade is still open (5 consecutive -1R stops inside one chop box)
-    one_open_per_side = bool(slot.get("one_open_per_side"))
+    from app.nova.crypto_engine import (
+        CRYPTO_POST_SL_COOLDOWN,
+        compute_causal_crypto_chop_arrays,
+        evaluate_crypto_fast_chop_gate,
+        is_crypto_fast_chop_protected_cell,
+    )
+
+    crypto_fast_chop_guard = is_crypto_fast_chop_protected_cell(symbol, asset_group, nova_tf)
+    crypto_sl_cooldown_bars = int(CRYPTO_POST_SL_COOLDOWN.get(nova_tf, 0)) if crypto_fast_chop_guard else 0
+    # V11.2 + V12.4: one active trade per direction on recalibrated slots and all non-locked fast-TF crypto cells
+    one_open_per_side = bool(slot.get("one_open_per_side")) or crypto_fast_chop_guard
     open_until: dict[int, int] = {1: -1, -1: -1}
     warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
@@ -1607,6 +1615,9 @@ def evaluate_nova_series_sync(
         [] for _ in range(n)
     ]
     council_rebounds_at: list[list[tuple[int, int, float, float]]] = [[] for _ in range(n)]
+    sl_cooldown_events_at: list[list[int]] = [[] for _ in range(n)]
+    last_sl_exit_by_side: dict[int, int] = {1: -10**9, -1: -10**9}
+    crypto_chop_pack = compute_causal_crypto_chop_arrays(x, nova_tf) if crypto_fast_chop_guard else None
 
     giveback_heat = 0.0
     wick_sweep_heat = 0.0
@@ -1624,6 +1635,9 @@ def evaluate_nova_series_sync(
     signals: list[dict[str, Any]] = []
 
     for i in range(warmup_n, n):
+        for d_sl in sl_cooldown_events_at[i]:
+            last_sl_exit_by_side[d_sl] = i
+
         # A0) Time-decay cooling recovery for underused specialists + causal `/test` paper outcomes closing <= bar `i`
         brain.maybe_recover_cooled_arms(i, recovery_bars=36)
         for po_due in paper_events_at[i]:
@@ -1955,6 +1969,15 @@ def evaluate_nova_series_sync(
             if i == n - 1:
                 last_veto_code = "ONE_OPEN_PER_SIDE"
                 last_veto_tr = "Aynı yönde açık işlem sürüyor — yeni giriş için önceki işlemin kapanışı bekleniyor"
+            continue
+
+        if crypto_sl_cooldown_bars > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= crypto_sl_cooldown_bars:
+            if i == n - 1:
+                last_veto_code = "CRYPTO_POST_SL_COOLDOWN"
+                last_veto_tr = (
+                    f"Stop sonrası aynı yönde soğuma koruması aktif "
+                    f"({i - last_sl_exit_by_side[dir_int]}/{crypto_sl_cooldown_bars} mum)"
+                )
             continue
 
         if is_fast_intraday and last_emit_dir != 0 and dir_int != last_emit_dir:
@@ -2373,6 +2396,30 @@ def evaluate_nova_series_sync(
         raw_sl_mult = float(np.mean([sl_v[idx_s] for _, idx_s, _ in winning_team]))
         eff_sl_mult = raw_sl_mult * ai_sl_buffer
         e_plan = entry_resolver.resolve(fam_key, i, int(t_arr[i]) + tf_sec, x)
+        if crypto_chop_pack is not None:
+            sw_sc = (
+                float(crypto_pack["sweep_bull_score"][i] if dir_int == 1 else crypto_pack["sweep_bear_score"][i])
+                if crypto_pack is not None
+                else 0.0
+            )
+            mg_p_min = float((slot.get("meta_gate") or {}).get("p_min") or (live_meta_gate or {}).get("p_min") or 0.0)
+            chop_ok, chop_code, chop_reason_tr, e_plan = evaluate_crypto_fast_chop_gate(
+                crypto_chop_pack,
+                i=i,
+                dir_int=dir_int,
+                nova_tf=nova_tf,
+                fam_key=fam_key,
+                is_consensus=is_consensus,
+                p_edge=p_edge,
+                e_plan=e_plan,
+                sweep_score=sw_sc,
+                p_min_override=mg_p_min,
+            )
+            if not chop_ok:
+                if i == n - 1:
+                    last_veto_code = chop_code
+                    last_veto_tr = chop_reason_tr
+                continue
         if e_plan["exit_override"]:
             chosen_exit = apply_exit_override(chosen_exit, e_plan["exit_override"])
             eff_sl_mult = max(eff_sl_mult, exit_override_sl_floor(e_plan["exit_override"], nova_tf))
@@ -2428,6 +2475,9 @@ def evaluate_nova_series_sync(
                         entry_feat,
                     )
                 )
+            if sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0:
+                if crypto_sl_cooldown_bars > 0 and ex_i < n:
+                    sl_cooldown_events_at[ex_i].append(dir_int)
             if sim["outcome"] == "SL_HIT":
                 reb_ok = False
                 if ex_i + 4 < n:

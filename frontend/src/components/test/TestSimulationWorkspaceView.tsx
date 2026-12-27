@@ -40,6 +40,7 @@ import {
 } from "@/components/personal/PersonalActionDock";
 import { PersonalChart } from "@/components/personal/PersonalChart";
 import { SimulationLabView } from "@/components/SimulationLabView";
+import { AiSimulationPerformanceCenter } from "@/components/simulation/AiSimulationPerformanceCenter";
 import { AIAutopilotDock, AIAutopilotMasterButton } from "@/components/autopilot/AIAutopilotDock";
 import { PoolUniverseReportView } from "@/components/pool/PoolUniverseReportView";
 import { BacktestLabView } from "@/components/test/BacktestLabView";
@@ -238,7 +239,7 @@ export function TestSimulationWorkspaceView() {
   const [editBalOpen, setEditBalOpen] = useState<boolean>(false);
 
   const [ordering, setOrdering] = useState(false);
-  const [dockTab, setDockTab] = useState<"open" | "history">("open");
+  const [dockTab, setDockTab] = useState<"ai_center" | "open" | "history">("ai_center");
   const [dailyHistoryOnly, setDailyHistoryOnly] = useState(true);
   const [dockExpanded, setDockExpanded] = useState(true);
   const [foldableSplitOpen, setFoldableSplitOpen] = useState(true);
@@ -3061,6 +3062,21 @@ export function TestSimulationWorkspaceView() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      data-testid="test-dock-tab-ai-center"
+                      onClick={() => {
+                        setDockTab("ai_center");
+                        setDockExpanded(true);
+                      }}
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-bold whitespace-nowrap ${
+                        dockExpanded && dockTab === "ai_center"
+                          ? "bg-emerald-500/20 border border-emerald-400/60 text-emerald-300"
+                          : "text-emerald-300/80 hover:text-emerald-200"
+                      }`}
+                    >
+                      🤖 AI İşlem &amp; Periyot Analizi ({liveOpenTrades.length} Açık · {state?.closed_trades.length ?? 0} Kapanan)
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setDockTab("open");
                         setDockExpanded(true);
@@ -3114,8 +3130,30 @@ export function TestSimulationWorkspaceView() {
                 </div>
 
                 {dockExpanded && (
-                  <div className="max-h-[190px] border-t border-[#1E2636] overflow-y-auto p-2.5 bg-[#080B0F]">
-                    {renderPositionsList()}
+                  <div
+                    className={`${
+                      dockTab === "ai_center" ? "max-h-[300px]" : "max-h-[190px]"
+                    } border-t border-[#1E2636] overflow-y-auto p-2.5 bg-[#080B0F]`}
+                  >
+                    {dockTab === "ai_center" ? (
+                      <AiSimulationPerformanceCenter
+                        config={state?.config}
+                        openTrades={liveOpenTrades}
+                        closedTrades={state?.closed_trades ?? []}
+                        analytics={state?.ai_simulation_analytics}
+                        onJumpToChart={(sym, tf) => {
+                          hasExplicitSymbolRef.current = true;
+                          setSelectedSymbol(sym);
+                          setTimeframe(tf);
+                        }}
+                        onUpdateConfig={async (patch) => {
+                          const updated = await testWorkspaceApi.updateConfig(patch);
+                          setState(updated.state);
+                        }}
+                      />
+                    ) : (
+                      renderPositionsList()
+                    )}
                   </div>
                 )}
               </section>
@@ -3338,6 +3376,15 @@ export function TestSimulationWorkspaceView() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setDockTab("ai_center")}
+                      className={`h-7 px-2.5 rounded-lg text-xs font-bold ${
+                        dockTab === "ai_center" ? "bg-emerald-500/20 text-emerald-300" : "text-emerald-300/80"
+                      }`}
+                    >
+                      🤖 AI Analiz
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDockTab("open")}
                       className={`h-7 px-2.5 rounded-lg text-xs font-semibold ${
                         dockTab === "open" ? "bg-[#151C26] text-[#38BDF8]" : "text-muted"
@@ -3363,7 +3410,28 @@ export function TestSimulationWorkspaceView() {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="flex-1 overflow-y-auto p-3">{renderPositionsList()}</div>
+                <div className="flex-1 overflow-y-auto p-3">
+                  {dockTab === "ai_center" ? (
+                    <AiSimulationPerformanceCenter
+                      config={state?.config}
+                      openTrades={liveOpenTrades}
+                      closedTrades={state?.closed_trades ?? []}
+                      analytics={state?.ai_simulation_analytics}
+                      onJumpToChart={(sym, tf) => {
+                        hasExplicitSymbolRef.current = true;
+                        setSelectedSymbol(sym);
+                        setTimeframe(tf);
+                        setMobilePositionsOpen(false);
+                      }}
+                      onUpdateConfig={async (patch) => {
+                        const updated = await testWorkspaceApi.updateConfig(patch);
+                        setState(updated.state);
+                      }}
+                    />
+                  ) : (
+                    renderPositionsList()
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -222,7 +222,8 @@ def test_history_never_invents_a_synthetic_tail(monkeypatch: Any, tmp_path: Path
     from app.config import settings
     from app.market import history
 
-    now = time.time()
+    sched = history.evaluate_market_schedule("XAUUSD")
+    now = float(sched.closed_since_ts) if (not sched.market_open and sched.closed_since_ts > 0) else time.time()
     real = [{"time": int(now // 900) * 900 - 900 * (40 - k) - 900 * 12, "open": 100.0, "high": 101.0, "low": 99.0,
              "close": 100.5, "volume": 10.0} for k in range(40)]  # real bars stop 3 hours ago
 
@@ -230,6 +231,7 @@ def test_history_never_invents_a_synthetic_tail(monkeypatch: Any, tmp_path: Path
         return real
 
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    monkeypatch.setattr(history, "_candles_db_path", lambda: tmp_path / "qe_candles.db")
     monkeypatch.setattr(history, "_cache_table_ready_path", None)
     monkeypatch.setattr(history, "_fetch_yahoo_deep", _yahoo)
     from app.database import ring_store

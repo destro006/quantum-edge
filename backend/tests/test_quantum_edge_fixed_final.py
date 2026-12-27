@@ -244,14 +244,21 @@ async def test_one_time_purge_synthetic_ledger_v1_then_immutable_forever(
 
 # --------------------------------------------------------------------------- 6. Turkish user-facing errors
 def test_feed_disconnected_error_is_turkish() -> None:
+    from app.database import ring_store
     from app.market.feed import FeedUnavailableError, market_feed
 
     saved = market_feed.quotes.pop("GBPJPY", None)
+    saved_rings = {tf: list(ring_store.get_candles("GBPJPY", tf) or []) for tf in ("1m", "5m", "15m", "30m", "1h", "4h")}
+    for tf in saved_rings:
+        ring_store.set_candles("GBPJPY", tf, [])
     try:
         with pytest.raises(FeedUnavailableError) as exc:
             market_feed._tick("GBPJPY")
         assert "VERİ AKIŞI BAĞLI DEĞİL" in str(exc.value)
         assert "no real quote" not in str(exc.value)
     finally:
+        for tf, bars in saved_rings.items():
+            if bars:
+                ring_store.set_candles("GBPJPY", tf, bars)
         if saved is not None:
             market_feed.quotes["GBPJPY"] = saved

@@ -239,8 +239,8 @@ _CRYPTO_50_DEFS: list[tuple[str, str, int, float]] = [
     ("XRP/USDT", "XRP / Tether", 4, 0.0001),
     ("DOGE/USDT", "Dogecoin / Tether", 5, 0.00001),
     ("ADA/USDT", "Cardano / Tether", 4, 0.0001),
-    ("AVAX/USDT", "Avalanche / Tether", 3, 0.01),
     ("TRX/USDT", "TRON / Tether", 5, 0.0001),
+    ("AVAX/USDT", "Avalanche / Tether", 3, 0.01),
     ("TON/USDT", "Toncoin / Tether", 4, 0.001),
     ("LINK/USDT", "Chainlink / Tether", 3, 0.01),
     ("SUI/USDT", "Sui / Tether", 4, 0.0001),
@@ -484,3 +484,159 @@ def list_instruments() -> list[InstrumentSpec]:
 
 def list_pool_80_instruments() -> list[InstrumentSpec]:
     return list(POOL_80_INSTRUMENTS.values())
+
+
+# ============================================================================
+# CANONICAL LIQUIDITY, MARKET-SIZE & LIVE 24H USD VOLUME RANKING
+# ============================================================================
+
+CRYPTO_CANONICAL_ORDER: tuple[str, ...] = tuple(s for s, *_ in _CRYPTO_50_DEFS)
+COMMODITIES_CANONICAL_ORDER: tuple[str, ...] = tuple(s for s, *_ in _COMMODITIES_10_DEFS)
+FOREX_CANONICAL_ORDER: tuple[str, ...] = tuple(s for s, *_ in _FOREX_10_DEFS)
+INDICES_CANONICAL_ORDER: tuple[str, ...] = tuple(s for s, *_ in _INDICES_EQUITIES_10_DEFS)
+
+CRYPTO_BLUECHIP_MAJORS: frozenset[str] = frozenset(
+    {
+        "BTC/USDT",
+        "ETH/USDT",
+        "SOL/USDT",
+        "BNB/USDT",
+        "XRP/USDT",
+        "DOGE/USDT",
+        "ADA/USDT",
+        "TRX/USDT",
+        "AVAX/USDT",
+        "TON/USDT",
+        "LINK/USDT",
+        "SUI/USDT",
+        "DOT/USDT",
+        "NEAR/USDT",
+        "LTC/USDT",
+    }
+)
+
+_CRYPTO_RANK_MAP: dict[str, int] = {sym: idx for idx, sym in enumerate(CRYPTO_CANONICAL_ORDER)}
+_COMMODITIES_RANK_MAP: dict[str, int] = {sym: idx for idx, sym in enumerate(COMMODITIES_CANONICAL_ORDER)}
+_FOREX_RANK_MAP: dict[str, int] = {sym: idx for idx, sym in enumerate(FOREX_CANONICAL_ORDER)}
+_INDICES_RANK_MAP: dict[str, int] = {sym: idx for idx, sym in enumerate(INDICES_CANONICAL_ORDER)}
+
+MIXED_SHOWCASE_ANCHORS: dict[str, int] = {
+    "BTC/USDT": 0,
+    "ETH/USDT": 1,
+    "XAUUSD": 2,
+}
+
+MIXED_TIER1_BENCHMARKS: dict[str, int] = {
+    "SOL/USDT": 0,
+    "BNB/USDT": 1,
+    "XRP/USDT": 2,
+    "EURUSD": 3,
+    "NAS100": 4,
+    "XAGUSD": 5,
+    "GBPUSD": 6,
+    "USDJPY": 7,
+    "SPX500": 8,
+    "US30": 9,
+    "DOGE/USDT": 10,
+    "ADA/USDT": 11,
+    "TRX/USDT": 12,
+    "AVAX/USDT": 13,
+    "TON/USDT": 14,
+    "LINK/USDT": 15,
+}
+
+
+def market_cap_rank_for(symbol: str, asset_class: str | None = None) -> int:
+    """1-based canonical market-size / liquidity rank within its asset class (`BTC/USDT=1, ETH/USDT=2`, `XAUUSD=1`, `EURUSD=1`, `NAS100=1`)."""
+    sym = (symbol or "").strip().upper()
+    if sym in _CRYPTO_RANK_MAP:
+        return _CRYPTO_RANK_MAP[sym] + 1
+    if sym in _COMMODITIES_RANK_MAP:
+        return _COMMODITIES_RANK_MAP[sym] + 1
+    if sym in _FOREX_RANK_MAP:
+        return _FOREX_RANK_MAP[sym] + 1
+    if sym in _INDICES_RANK_MAP:
+        return _INDICES_RANK_MAP[sym] + 1
+    return canonical_asset_index(sym, asset_class) + 1
+
+
+def canonical_asset_index(symbol: str, asset_class: str | None = None) -> int:
+    sym = (symbol or "").strip().upper()
+    if sym in _CRYPTO_RANK_MAP:
+        return _CRYPTO_RANK_MAP[sym]
+    if sym in _COMMODITIES_RANK_MAP:
+        return 100 + _COMMODITIES_RANK_MAP[sym]
+    if sym in _FOREX_RANK_MAP:
+        return 200 + _FOREX_RANK_MAP[sym]
+    if sym in _INDICES_RANK_MAP:
+        return 300 + _INDICES_RANK_MAP[sym]
+    cls = (asset_class or "").strip().upper()
+    if cls == "CRYPTO":
+        return 99
+    if cls in ("COMMODITIES", "COMMODITY", "METAL", "METALS"):
+        return 199
+    if cls == "FOREX":
+        return 299
+    return 399
+
+
+def canonical_market_rank_key(
+    symbol: str,
+    asset_class: str | None = None,
+    volume_24h_usd: float | int | None = 0.0,
+    scope: str = "MIXED",
+) -> tuple[Any, ...]:
+    """
+    Deterministic Market-Cap / Liquidity & Live 24h USD Volume sort key:
+      - Crypto (`CRYPTO` / `CRYPTO_50`): `BTC/USDT` #1, `ETH/USDT` #2 always pinned;
+        then `CRYPTO_BLUECHIP_MAJORS` sorted by live `volume_24h_usd` DESC (fallback `_CRYPTO_50_DEFS` rank),
+        then remaining crypto sorted by live `volume_24h_usd` DESC (fallback `_CRYPTO_50_DEFS` rank).
+      - Commodities (`COMMODITIES_10`): `XAUUSD` #1, `XAGUSD` #2, then canonical `_COMMODITIES_10_DEFS`.
+      - Forex (`FOREX_10`): `EURUSD` #1, `GBPUSD` #2, `USDJPY` #3, then canonical `_FOREX_10_DEFS`.
+      - Indices (`INDICES_10`): `NAS100` #1, `US30` #2, `SPX500` #3, then canonical `_INDICES_EQUITIES_10_DEFS`.
+      - Mixed (`SHOWCASE`, `POOL_80`, `MIXED`): `BTC/USDT` #1, `ETH/USDT` #2, `XAUUSD` #3 anchored at top,
+        followed by Tier-1 liquid benchmarks and remaining pairs by live 24h USD volume + canonical index.
+    """
+    sym = (symbol or "").strip().upper()
+    spec = POOL_80_INSTRUMENTS.get(sym) or INSTRUMENTS.get(sym)
+    cls = (asset_class or (spec.asset_class if spec else "CRYPTO")).strip().upper()
+    try:
+        vol = max(0.0, float(volume_24h_usd or 0.0))
+    except (TypeError, ValueError):
+        vol = 0.0
+
+    sc = (scope or "MIXED").strip().upper()
+    if sc in ("CRYPTO", "CRYPTO_50") or (sc == "AUTO_ASSET" and cls == "CRYPTO"):
+        if sym == "BTC/USDT":
+            return (0, 0, 0.0, 0, sym)
+        if sym == "ETH/USDT":
+            return (0, 1, 0.0, 1, sym)
+        tier = 1 if sym in CRYPTO_BLUECHIP_MAJORS else 2
+        c_idx = _CRYPTO_RANK_MAP.get(sym, 999)
+        return (tier, 0 if vol > 0 else 1, -vol, c_idx, sym)
+
+    if sc in ("COMMODITIES", "COMMODITIES_10") or (sc == "AUTO_ASSET" and cls == "COMMODITIES"):
+        m_idx = _COMMODITIES_RANK_MAP.get(sym, 999)
+        return (0, m_idx, -vol, sym)
+
+    if sc in ("FOREX", "FOREX_10") or (sc == "AUTO_ASSET" and cls == "FOREX"):
+        f_idx = _FOREX_RANK_MAP.get(sym, 999)
+        return (0, f_idx, -vol, sym)
+
+    if sc in ("INDICES", "INDICES_10", "INDEX") or (sc == "AUTO_ASSET" and cls in ("INDICES", "INDEX")):
+        i_idx = _INDICES_RANK_MAP.get(sym, 999)
+        return (0, i_idx, -vol, sym)
+
+    # MIXED (`SHOWCASE`, `POOL_80`, `ALL`)
+    if sym in MIXED_SHOWCASE_ANCHORS:
+        return (0, MIXED_SHOWCASE_ANCHORS[sym], 0.0, 0, sym)
+    if sym in MIXED_TIER1_BENCHMARKS:
+        b_idx = MIXED_TIER1_BENCHMARKS[sym]
+        if cls == "CRYPTO" and vol > 0:
+            return (1, 0, -vol, b_idx, sym)
+        return (1, 1, float(b_idx), b_idx, sym)
+
+    base_idx = canonical_asset_index(sym, cls)
+    if cls == "CRYPTO":
+        return (2, 0 if vol > 0 else 1, -vol, base_idx, sym)
+    return (2, 1, float(base_idx), base_idx, sym)

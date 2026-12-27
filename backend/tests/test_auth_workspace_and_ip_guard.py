@@ -252,14 +252,15 @@ def test_production_app_is_guarded(auth_env):
     c = TestClient(app)
     for p in ("/api/workspace", "/api/autopilot/state", "/api/alerts/triggers", "/api/assistant/x", "/api/execution/state"):
         assert c.get(p).status_code == 401, p  # member areas need a (free) account
-    for p in ("/api/personal/trades", "/api/sim/quick-enter", "/api/simulation/x"):
-        assert c.post(p, json={}).status_code == 401, p  # guests cannot trade or run bots
+    assert c.get("/api/test-workspace/state").status_code == 200  # guests view live simulation proof (redacted)
+    for p in ("/api/personal/trades", "/api/sim/quick-enter", "/api/simulation/x", "/api/test-workspace/config"):
+        assert c.post(p, json={}).status_code == 401, p  # guests cannot trade, mutate sim config, or run bots
     assert c.get("/api/brain/state").status_code == 403
     u = store.create_user("uye_prod", "GucluSifre123")
     tok, _ = store.create_session(u["id"])
     h = {"Authorization": f"Bearer {tok}"}
     for p in ("/api/brain/state", "/api/system/ai-integrity-report", "/api/nova/self-healing", "/api/backtest/runs",
-              "/api/research/x", "/api/test-workspace/state", "/api/veteran/x", "/api/nova/ai-diagnose",
+              "/api/research/x", "/api/test-workspace/backtest", "/api/veteran/x", "/api/nova/ai-diagnose",
               "/api/nova/evolution-log", "/api/nova/self-healing/series"):
         assert c.get(p, headers=h).status_code == 403, p
     assert c.get("/api/auth/oauth/providers").status_code == 200

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -8,27 +8,51 @@ import {
   ChevronRight,
   GripVertical,
   Plus,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react";
 import { PersonalStrategyScannerPanel } from "@/components/personal/PersonalStrategyScannerPanel";
+import { NOVA_CONFIG_UPDATED_EVENT, novaApi, type NovaLeaderboardItem } from "@/lib/novaApi";
 import type { PersonalInstrument } from "@/lib/personalApi";
+import {
+  accuracyBadgeToneClass,
+  formatAccuracyBadgeLabelTr,
+  formatCompactUsdVolumeTr,
+  formatNovaTfLabelTr,
+  sortByMarketSizeAndVolume,
+  sortByTimeframeSignalAccuracy,
+  type WatchlistOrderScope,
+  type WatchlistSortMode,
+} from "@/lib/watchlistOrder";
 
 export interface WatchlistPairOption {
   symbol: string;
   display_name: string;
   asset_class: string;
+  volume_24h_usd?: number;
 }
 
-const PICKER_GROUPS: { key: string; title: string; match: (cls: string) => boolean }[] = [
-  { key: "CRYPTO", title: "Kripto", match: (c) => c === "CRYPTO" },
+const PICKER_GROUPS: {
+  key: string;
+  title: string;
+  scope: WatchlistOrderScope;
+  match: (cls: string) => boolean;
+}[] = [
+  { key: "CRYPTO", title: "Kripto (Hacim & Büyüklük)", scope: "CRYPTO", match: (c) => c === "CRYPTO" },
   {
     key: "METAL",
     title: "Emtia",
+    scope: "COMMODITIES",
     match: (c) => c === "COMMODITIES" || c === "COMMODITY" || c === "METALS" || c === "METAL",
   },
-  { key: "FOREX", title: "Forex", match: (c) => c === "FOREX" },
-  { key: "INDEX", title: "Endeks", match: (c) => c === "INDEX" || c === "INDICES" },
+  { key: "FOREX", title: "Forex", scope: "FOREX", match: (c) => c === "FOREX" },
+  {
+    key: "INDEX",
+    title: "Endeks & Hisse",
+    scope: "INDICES",
+    match: (c) => c === "INDEX" || c === "INDICES",
+  },
 ];
 
 export function PersonalWatchlistRail({
@@ -45,6 +69,8 @@ export function PersonalWatchlistRail({
   onTogglePair,
   onRemovePair,
   onReorderPairs,
+  hasCustomOrder = false,
+  onResetToVolumeOrder,
   timeframe = "15m",
   onApplyAiLevelsFromScan,
 }: {
@@ -57,6 +83,7 @@ export function PersonalWatchlistRail({
     {
       price: number;
       change_24h_pct?: number;
+      volume_24h?: number;
       status?: string;
       market_open?: boolean;
       reopens_at_tr?: string;
@@ -71,23 +98,87 @@ export function PersonalWatchlistRail({
   onTogglePair: (sym: string) => void;
   onRemovePair: (sym: string) => void;
   onReorderPairs: (nextOrder: string[]) => void;
+  hasCustomOrder?: boolean;
+  onResetToVolumeOrder?: (volumeSortedSymbols: string[]) => void;
   timeframe?: string;
   onApplyAiLevelsFromScan?: (lv: { entry: number; sl: number; tp1: number; tp2: number }) => void;
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortMode, setSortMode] = useState<WatchlistSortMode>(() => (hasCustomOrder ? "CUSTOM" : "VOLUME"));
+  const [includeLowSample, setIncludeLowSample] = useState(false);
+  const [leaderboardMap, setLeaderboardMap] = useState<Map<string, NovaLeaderboardItem>>(() => new Map());
   const [draggingSym, setDraggingSym] = useState<string | null>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
   const desktopListRef = useRef<HTMLDivElement | null>(null);
   const mobileListRef = useRef<HTMLDivElement | null>(null);
 
+  const tfLabelTr = useMemo(() => formatNovaTfLabelTr(timeframe), [timeframe]);
+
+  useEffect(() => {
+    if (hasCustomOrder && sortMode === "VOLUME") {
+      setSortMode("CUSTOM");
+    } else if (!hasCustomOrder && sortMode === "CUSTOM") {
+      setSortMode("VOLUME");
+    }
+    // Only sync when hasCustomOrder flips externally
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCustomOrder]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLb = (force = false) => {
+      void novaApi
+        .getLeaderboard(timeframe || "15m", force)
+        .then((res) => {
+          if (cancelled || !res?.items) return;
+          const next = new Map<string, NovaLeaderboardItem>();
+          for (const it of res.items) next.set(it.symbol, it);
+          setLeaderboardMap(next);
+        })
+        .catch(() => {});
+    };
+    loadLb(false);
+    const timer = window.setInterval(() => loadLb(true), 20000);
+    const onCfg = () => loadLb(true);
+    window.addEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
+    };
+  }, [timeframe]);
+
+  const volBySym = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of allPairs) {
+      if (p.volume_24h_usd && p.volume_24h_usd > 0) m.set(p.symbol, p.volume_24h_usd);
+    }
+    return m;
+  }, [allPairs]);
+
+  const sortedBaseInstruments = useMemo(() => {
+    const metaOf = (inst: PersonalInstrument) => ({
+      symbol: inst.symbol,
+      assetClass: inst.asset_class,
+      volume24hUsd: liveTicks[inst.symbol]?.volume_24h ?? volBySym.get(inst.symbol) ?? 0,
+    });
+    if (sortMode === "ACCURACY") {
+      return sortByTimeframeSignalAccuracy(instruments, metaOf, leaderboardMap, includeLowSample, "MIXED");
+    }
+    if (sortMode === "CUSTOM" && hasCustomOrder) {
+      return instruments;
+    }
+    return sortByMarketSizeAndVolume(instruments, metaOf, "MIXED");
+  }, [instruments, sortMode, hasCustomOrder, liveTicks, volBySym, leaderboardMap, includeLowSample]);
+
   const displayInstruments = useMemo(() => {
-    if (!draggingSym || !dragOrder) return instruments;
+    if (!draggingSym || !dragOrder) return sortedBaseInstruments;
     const bySym = new Map(instruments.map((inst) => [inst.symbol, inst]));
     return dragOrder
       .map((sym) => bySym.get(sym))
       .filter((item): item is PersonalInstrument => Boolean(item));
-  }, [instruments, draggingSym, dragOrder]);
+  }, [sortedBaseInstruments, instruments, draggingSym, dragOrder]);
 
   const groupedAllPairs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -98,30 +189,58 @@ export function PersonalWatchlistRail({
             String(p.display_name || "").toLowerCase().includes(q)
         )
       : allPairs;
-    const groups = PICKER_GROUPS.map((g) => ({
-      ...g,
-      items: filtered.filter((p) => g.match(String(p.asset_class || "").toUpperCase())),
-    })).filter((g) => g.items.length > 0);
+    const groups = PICKER_GROUPS.map((g) => {
+      const groupItems = filtered.filter((p) => g.match(String(p.asset_class || "").toUpperCase()));
+      const sortedGroupItems = sortByMarketSizeAndVolume(
+        groupItems,
+        (item) => ({
+          symbol: item.symbol,
+          assetClass: item.asset_class,
+          volume24hUsd: liveTicks[item.symbol]?.volume_24h ?? item.volume_24h_usd ?? 0,
+        }),
+        g.scope
+      );
+      return { ...g, items: sortedGroupItems };
+    }).filter((g) => g.items.length > 0);
     const matched = new Set(groups.flatMap((g) => g.items.map((i) => i.symbol)));
     const other = filtered.filter((p) => !matched.has(p.symbol));
     if (other.length > 0) {
-      groups.push({ key: "OTHER", title: "Diğer", match: () => true, items: other });
+      groups.push({ key: "OTHER", title: "Diğer", scope: "MIXED", match: () => true, items: other });
     }
     return groups;
-  }, [allPairs, searchQuery]);
+  }, [allPairs, searchQuery, liveTicks]);
+
+  const handleResetToVolume = useCallback(() => {
+    const volOrdered = sortByMarketSizeAndVolume(
+      instruments,
+      (inst) => ({
+        symbol: inst.symbol,
+        assetClass: inst.asset_class,
+        volume24hUsd: liveTicks[inst.symbol]?.volume_24h ?? volBySym.get(inst.symbol) ?? 0,
+      }),
+      "MIXED"
+    ).map((i) => i.symbol);
+    setSortMode("VOLUME");
+    if (onResetToVolumeOrder) {
+      onResetToVolumeOrder(volOrdered);
+    } else {
+      onReorderPairs(volOrdered);
+    }
+  }, [instruments, liveTicks, volBySym, onResetToVolumeOrder, onReorderPairs]);
 
   const moveByStep = useCallback(
     (sym: string, delta: -1 | 1) => {
-      const order = instruments.map((i) => i.symbol);
+      const order = displayInstruments.map((i) => i.symbol);
       const idx = order.indexOf(sym);
       const targetIdx = idx + delta;
       if (idx < 0 || targetIdx < 0 || targetIdx >= order.length) return;
       const next = [...order];
       const [moved] = next.splice(idx, 1);
       next.splice(targetIdx, 0, moved);
+      setSortMode("CUSTOM");
       onReorderPairs(next);
     },
-    [instruments, onReorderPairs]
+    [displayInstruments, onReorderPairs]
   );
 
   const handleCardPointerDown = useCallback(
@@ -137,7 +256,7 @@ export function PersonalWatchlistRail({
 
       const startX = e.clientX;
       const startY = e.clientY;
-      const baseOrder = instruments.map((i) => i.symbol);
+      const baseOrder = displayInstruments.map((i) => i.symbol);
       let curOrder = [...baseOrder];
       let isDragging = false;
 
@@ -189,6 +308,7 @@ export function PersonalWatchlistRail({
           return;
         }
         if (curOrder.some((s, i) => s !== baseOrder[i])) {
+          setSortMode("CUSTOM");
           onReorderPairs(curOrder);
         }
       };
@@ -197,7 +317,85 @@ export function PersonalWatchlistRail({
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
     },
-    [instruments, onCloseMobile, onReorderPairs, onSelectSymbol]
+    [displayInstruments, onCloseMobile, onReorderPairs, onSelectSymbol]
+  );
+
+  const renderSortBar = () => (
+    <div className="px-2 py-1.5 border-b border-[#1E2636] bg-[#080C13] space-y-1 shrink-0">
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          data-testid="personal-sort-volume"
+          onClick={() => setSortMode("VOLUME")}
+          className={`flex-1 px-1.5 py-1 rounded text-[9.5px] font-semibold truncate border transition-colors ${
+            sortMode === "VOLUME"
+              ? "bg-[#151D2B] text-gold border-gold/50"
+              : "bg-[#0B1018] text-muted hover:text-ink border-[#1B2434]"
+          }`}
+          title="Piyasa büyüklüğü ve canlı 24 saatlik USD işlem hacmine göre sırala (BTC #1, ETH #2)"
+        >
+          📊 Hacim &amp; Büyüklük
+        </button>
+        <button
+          type="button"
+          data-testid="personal-sort-accuracy"
+          onClick={() => setSortMode("ACCURACY")}
+          className={`flex-1 px-1.5 py-1 rounded text-[9.5px] font-semibold truncate border transition-colors ${
+            sortMode === "ACCURACY"
+              ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/55"
+              : "bg-[#0B1018] text-muted hover:text-ink border-[#1B2434]"
+          }`}
+          title={`Seçili ${tfLabelTr} periyodundaki doğrulanmış NOVA sinyal isabet yüzdesine göre sırala`}
+        >
+          🎯 Doğruluk % ({tfLabelTr})
+        </button>
+      </div>
+
+      {hasCustomOrder && (
+        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+          <button
+            type="button"
+            data-testid="personal-sort-custom"
+            onClick={() => setSortMode("CUSTOM")}
+            className={`px-1.5 py-0.5 rounded border truncate ${
+              sortMode === "CUSTOM"
+                ? "bg-sky-500/15 border-sky-400/50 text-sky-200 font-semibold"
+                : "bg-[#0B1018] border-[#1B2434] text-muted hover:text-ink"
+            }`}
+          >
+            ✋ Özel Sıram
+          </button>
+          <button
+            type="button"
+            data-testid="personal-reset-volume-order"
+            onClick={handleResetToVolume}
+            className="px-1.5 py-0.5 rounded border border-gold/40 bg-gold/10 hover:bg-gold/20 text-gold text-[9px] font-semibold inline-flex items-center gap-0.5 shrink-0"
+            title="Özel sıralamayı temizle ve otomatik Piyasa Büyüklüğü & Hacim sırasına sıfırla"
+          >
+            <RotateCcw className="w-2.5 h-2.5" />
+            <span>Hacim Sırasına Sıfırla</span>
+          </button>
+        </div>
+      )}
+
+      {sortMode === "ACCURACY" && (
+        <div className="flex items-center justify-between gap-1 text-[9px]">
+          <span className="text-muted truncate">{tfLabelTr} en yüksek isabet üstte</span>
+          <button
+            type="button"
+            data-testid="personal-include-low-sample"
+            onClick={() => setIncludeLowSample((v) => !v)}
+            className={`px-1.5 py-0.5 rounded border font-mono shrink-0 ${
+              includeLowSample
+                ? "bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold"
+                : "bg-[#0B1018] border-[#1B2434] text-muted hover:text-ink"
+            }`}
+          >
+            {includeLowSample ? "✓ Az Verili Dahil" : "Az Verili Dahil"}
+          </button>
+        </div>
+      )}
+    </div>
   );
 
   const renderInlinePicker = () => {
@@ -214,7 +412,7 @@ export function PersonalWatchlistRail({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             data-testid="watchlist-search-input"
-            placeholder="Parite ara... ör. XAG, GBP, SOL"
+            placeholder="Parite ara... ör. BTC, ETH, XAU, SOL"
             className="w-full h-7 pl-7 pr-6 rounded-md bg-[#0F141C] border border-[#243044] focus:border-gold outline-none text-[11px] text-ink placeholder:text-muted/70"
           />
           {searchQuery && (
@@ -294,13 +492,19 @@ export function PersonalWatchlistRail({
         const px = tick?.price ?? inst.price;
         const chg = tick?.change_24h_pct ?? inst.daily_change_pct ?? 0;
         const rawBias = inst.trend_bias ?? "İZLE";
-        const bias = rawBias === "AL" ? "BUY" : rawBias === "SAT" ? "SELL" : rawBias;
+        const biasTr = rawBias === "BUY" ? "AL" : rawBias === "SELL" ? "SAT" : rawBias;
         const badgeCls =
-          bias === "BUY"
+          biasTr === "AL"
             ? "bg-long/15 border-long/40 text-long"
-            : bias === "SELL"
+            : biasTr === "SAT"
               ? "bg-short/15 border-short/40 text-short"
               : "bg-[#151C26] border-[#253044] text-muted";
+        const accItem = leaderboardMap.get(inst.symbol);
+        const hasNovaAcc =
+          accItem !== undefined &&
+          accItem.accuracy_pct !== null &&
+          Number.isFinite(accItem.accuracy_pct) &&
+          accItem.resolved_count > 0;
 
         return (
           <div
@@ -340,7 +544,7 @@ export function PersonalWatchlistRail({
               <span
                 data-grip-handle="true"
                 data-testid={`watchlist-grip-${inst.symbol}`}
-                title="Sürükleyerek sırala"
+                title="Sürükleyerek özel sırala"
                 className="pt-0.5 text-muted/60 group-hover:text-gold cursor-grab active:cursor-grabbing shrink-0 touch-none"
               >
                 <GripVertical className="w-3.5 h-3.5" />
@@ -362,10 +566,9 @@ export function PersonalWatchlistRail({
                       </span>
                     )}
                     <span className={`px-1.5 py-0.2 rounded border text-[9px] font-mono font-bold ${badgeCls}`}>
-                      {bias}
+                      {biasTr}
                     </span>
 
-                    {/* Compact Up/Down Micro-Controls for Touch/Hover */}
                     <div
                       data-no-drag="true"
                       className={
@@ -408,7 +611,6 @@ export function PersonalWatchlistRail({
                       </button>
                     </div>
 
-                    {/* 1-Click Direct Remove (`×`) */}
                     <button
                       type="button"
                       data-no-drag="true"
@@ -426,6 +628,20 @@ export function PersonalWatchlistRail({
                     </button>
                   </div>
                 </div>
+
+                {hasNovaAcc && accItem && (
+                  <div className="mt-1 flex items-center justify-between gap-1">
+                    <span
+                      data-testid={`personal-acc-pill-${inst.symbol}`}
+                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-semibold tabular-nums truncate ${accuracyBadgeToneClass(
+                        accItem.accuracy_pct,
+                        accItem.low_sample
+                      )}`}
+                    >
+                      {formatAccuracyBadgeLabelTr(accItem, tfLabelTr)}
+                    </span>
+                  </div>
+                )}
 
                 <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
                   <span className="text-[11px] font-semibold text-ink">
@@ -459,9 +675,21 @@ export function PersonalWatchlistRail({
                       <span>CANLI</span>
                     </span>
                   )}
-                  {inst.latest_rsi != null && (
-                    <span className="font-mono shrink-0">RSI {inst.latest_rsi}</span>
-                  )}
+                  {(() => {
+                    const vLbl = formatCompactUsdVolumeTr(
+                      tick?.volume_24h ?? volBySym.get(inst.symbol) ?? accItem?.volume_24h_usd ?? 0
+                    );
+                    if (vLbl) {
+                      return (
+                        <span className="font-mono text-[9.5px] text-muted/90 shrink-0" title="24 Saatlik USD Hacmi">
+                          Hacim {vLbl}
+                        </span>
+                      );
+                    }
+                    return inst.latest_rsi != null ? (
+                      <span className="font-mono shrink-0">RSI {inst.latest_rsi}</span>
+                    ) : null;
+                  })()}
                 </div>
               </div>
             </div>
@@ -473,7 +701,7 @@ export function PersonalWatchlistRail({
 
   return (
     <>
-      {/* Desktop Collapsible Left Rail (220px) */}
+      {/* Desktop Collapsible Left Rail (228px) */}
       {collapsed ? (
         <div className="hidden lg:flex w-9 shrink-0 bg-[#0B0F17] border-r border-[#1E2636] flex-col items-center py-2">
           <button
@@ -488,7 +716,7 @@ export function PersonalWatchlistRail({
       ) : (
         <aside
           data-testid="personal-watchlist-rail"
-          className="hidden lg:flex w-[220px] shrink-0 bg-[#0B0F17] border-r border-[#1E2636] flex-col min-h-0"
+          className="hidden lg:flex w-[228px] shrink-0 bg-[#0B0F17] border-r border-[#1E2636] flex-col min-h-0"
         >
           <div className="h-9 px-2.5 border-b border-[#1E2636] flex items-center justify-between shrink-0">
             <span className="text-[11px] font-semibold text-ink">
@@ -518,6 +746,7 @@ export function PersonalWatchlistRail({
               </button>
             </div>
           </div>
+          {renderSortBar()}
           <div className="p-2 border-b border-[#1E2636] shrink-0">
             <PersonalStrategyScannerPanel
               timeframe={timeframe}
@@ -542,7 +771,7 @@ export function PersonalWatchlistRail({
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-[260px] h-full bg-[#0B0F17] border-r border-[#1E2636] flex flex-col shadow-2xl"
+            className="w-[268px] h-full bg-[#0B0F17] border-r border-[#1E2636] flex flex-col shadow-2xl"
           >
             <div className="h-11 px-3 border-b border-[#1E2636] flex items-center justify-between shrink-0">
               <span className="text-xs font-semibold text-gold">
@@ -570,6 +799,7 @@ export function PersonalWatchlistRail({
                 </button>
               </div>
             </div>
+            {renderSortBar()}
             <div className="p-2 border-b border-[#1E2636] shrink-0">
               <PersonalStrategyScannerPanel
                 timeframe={timeframe}

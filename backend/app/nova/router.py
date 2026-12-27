@@ -148,6 +148,7 @@ _PAPER_CACHE_EPOCH: int = 0
 def invalidate_nova_eval_cache() -> None:
     """Clears memoized closed-bar evaluations immediately when config or paper outcomes mutate."""
     _NOVA_EVAL_CACHE.clear()
+    _LEADERBOARD_CACHE.clear()
 
 
 def _config_eval_signature(cfg: dict[str, Any]) -> str:
@@ -752,6 +753,21 @@ def _format_nova_signals_payload(
     accuracy_pct: Optional[float] = float(display_stats["win_rate_pct"]) if display_stats else None
     profit_factor: Optional[float] = float(display_stats["profit_factor"]) if display_stats else None
     resolved_count = int(display_stats["count"]) if display_stats else int(oos_all_stats.get("count") or 0)
+    try:
+        from app.nova.daily_accuracy_governor import (
+            INTRADAY_BLEED_MAX_PF,
+            INTRADAY_BLEED_MAX_WR,
+            INTRADAY_FWD_MIN_TRADES,
+        )
+
+        if (
+            int(fwd_stats.get("count") or 0) >= INTRADAY_FWD_MIN_TRADES
+            and float(fwd_stats.get("win_rate_pct") or 100.0) < INTRADAY_BLEED_MAX_WR
+            and float(fwd_stats.get("profit_factor") or 99.0) < INTRADAY_BLEED_MAX_PF
+        ):
+            _schedule_intraday_bleeding_cell_heal(spec, nova_tf)
+    except Exception:
+        pass
     acc_txt = (
         f"İsabet %{round(accuracy_pct)} (PF {profit_factor:.2f}, {accuracy_scope_tr} n={display_stats['count']})"
         if display_stats is not None and accuracy_pct is not None and profit_factor is not None
@@ -971,6 +987,358 @@ async def post_nova_config(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return {"ok": True, "config": cfg}
 
 
+_LEADERBOARD_CACHE: dict[str, tuple[float, int, dict[str, Any]]] = {}
+_LEADERBOARD_TTL_SEC = 8.0
+_LEADERBOARD_WARM_RUNNING: set[str] = set()
+
+
+def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+    """
+    Fast (<10ms) single-pass read of `nova_signal_ledger` and latest `v101_daily_accuracy` for `nova_tf`.
+    Returns `(ledger_rows_by_symbol, governor_stats_by_symbol)`.
+    """
+    import json as _json
+    import sqlite3 as _sqlite3
+    from app.nova.config_state import nova_db_path
+
+    db_file = nova_db_path()
+    ledger_by_sym: dict[str, list[dict[str, Any]]] = {}
+    gov_by_sym: dict[str, dict[str, Any]] = {}
+    if not db_file.exists():
+        return ledger_by_sym, gov_by_sym
+
+    conn = _sqlite3.connect(str(db_file), timeout=3.0)
+    conn.row_factory = _sqlite3.Row
+    try:
+        try:
+            rows = conn.execute(
+                """
+                SELECT symbol, bar_ts, direction, outcome, realized_r, is_live_forward, slot_fp
+                FROM nova_signal_ledger
+                WHERE timeframe = ?
+                ORDER BY bar_ts ASC
+                """,
+                (nova_tf,),
+            ).fetchall()
+            for r in rows:
+                s_k = str(r["symbol"] or "").strip().upper()
+                if s_k:
+                    ledger_by_sym.setdefault(s_k, []).append(dict(r))
+        except Exception:
+            pass
+
+        try:
+            run_row = conn.execute(
+                "SELECT run_id FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1"
+            ).fetchone()
+            if run_row is not None:
+                g_rows = conn.execute(
+                    "SELECT symbol, stats_json FROM v101_daily_accuracy WHERE run_id = ? AND timeframe = ?",
+                    (int(run_row["run_id"]), nova_tf),
+                ).fetchall()
+                for gr in g_rows:
+                    s_k = str(gr["symbol"] or "").strip().upper()
+                    try:
+                        parsed = _json.loads(str(gr["stats_json"] or "{}"))
+                        if isinstance(parsed, dict):
+                            gov_by_sym[s_k] = parsed
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    return ledger_by_sym, gov_by_sym
+
+
+def _schedule_leaderboard_bg_warm(nova_tf: str, cfg: dict[str, Any]) -> None:
+    """Lazily warms core instruments missing from `_NOVA_EVAL_CACHE` for `nova_tf` without blocking HTTP response."""
+    if nova_tf in _LEADERBOARD_WARM_RUNNING:
+        return
+    cfg_sig = _config_eval_signature(cfg)
+    missing = [
+        sym
+        for sym in WATCH_SYMBOLS
+        if (sym, nova_tf) not in _NOVA_EVAL_CACHE
+        or _NOVA_EVAL_CACHE[(sym, nova_tf)].get("cfg_sig") != cfg_sig
+    ]
+    if not missing:
+        return
+    _LEADERBOARD_WARM_RUNNING.add(nova_tf)
+
+    async def _warm_tf() -> None:
+        try:
+            for sym in missing:
+                try:
+                    spec = get_instrument(sym)
+                    async with _bg_warm_semaphore():
+                        await _compute_full_nova_slot_async(
+                            spec, nova_tf, cfg, time.time(), allow_stale_while_revalidate=True
+                        )
+                    await asyncio.sleep(0.01)
+                except Exception:
+                    pass
+        finally:
+            _LEADERBOARD_WARM_RUNNING.discard(nova_tf)
+            for ck in list(_LEADERBOARD_CACHE.keys()):
+                if ck == nova_tf or (isinstance(ck, tuple) and ck[0] == nova_tf):
+                    _LEADERBOARD_CACHE.pop(ck, None)
+
+    t = asyncio.create_task(_warm_tf())
+    _BG_AI_TASKS.add(t)
+    t.add_done_callback(_BG_AI_TASKS.discard)
+
+
+def _confidence_tier_tr_for(resolved_cnt: int, acc_pct: Optional[float]) -> str:
+    if acc_pct is None or resolved_cnt <= 0:
+        return "Ölçülüyor"
+    if resolved_cnt >= 20:
+        return "Yüksek Güven"
+    if resolved_cnt >= 8:
+        return "Doğrulanmış"
+    return "Az Veri"
+
+
+def _build_timeframe_leaderboard_sync(
+    requested_timeframe: str,
+    nova_tf: str,
+    cfg: dict[str, Any],
+    *,
+    is_projected: bool = False,
+    projection_note_tr: Optional[str] = None,
+    range_key: str = "1H",
+) -> dict[str, Any]:
+    from app.market.feed import market_feed
+    from app.market.instruments import (
+        INSTRUMENTS,
+        POOL_80_INSTRUMENTS,
+        canonical_market_rank_key,
+        market_cap_rank_for,
+    )
+    from app.market.multi_exchange_collector import multi_exchange_collector
+
+    tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
+    aplus_only = bool(cfg.get("aplus_only", False))
+    cfg_sig = _config_eval_signature(cfg)
+    reg = load_nova_registry() or {}
+    reg_cutoff = int(reg.get("calibration_cutoff_ts") or 0)
+    pair_slots = reg.get("pair_slots") or {}
+    days = RANGE_DAYS_MAP.get(range_key, 7)
+    window_start_ts = int(time.time() - days * 86400)
+
+    ledger_by_sym, gov_by_sym = _query_fast_leaderboard_sources_sync(nova_tf)
+    core_ticks = {t.symbol: t for t in market_feed.latest_ticks()}
+
+    all_specs: list[InstrumentSpec] = list(INSTRUMENTS.values()) + [
+        sp for sym, sp in POOL_80_INSTRUMENTS.items() if sym not in INSTRUMENTS
+    ]
+
+    items: list[dict[str, Any]] = []
+    for spec in all_specs:
+        sym = spec.symbol
+        acc_pct: Optional[float] = None
+        pf_val: Optional[float] = None
+        net_r_val: Optional[float] = None
+        resolved_cnt: int = 0
+        open_cnt: int = 0
+        last_dir: Optional[str] = None
+        last_sig_ts: Optional[int] = None
+
+        c_tk = core_ticks.get(sym)
+        p_tk = multi_exchange_collector.tickers.get(sym)
+        vol_24h_usd = float(
+            (c_tk.volume_24h if c_tk and float(c_tk.volume_24h or 0.0) > 0 else 0.0)
+            or (p_tk.volume_24h_usd if p_tk and float(p_tk.volume_24h_usd or 0.0) > 0 else 0.0)
+        )
+        mcap_rank = market_cap_rank_for(sym, spec.asset_class)
+
+        p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
+        slot_cutoff = int((p_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
+
+        # 1. In-memory `_NOVA_EVAL_CACHE` (sub-millisecond, exact chart badge parity)
+        mem_hit = _NOVA_EVAL_CACHE.get((sym, nova_tf))
+        if mem_hit is not None and mem_hit.get("cfg_sig") == cfg_sig:
+            p_rows = mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or []
+            if aplus_only:
+                p_rows = [s for s in p_rows if s.get("quality_grade") == "A+"]
+            eff_cut = int(mem_hit.get("calibration_cutoff_ts") or slot_cutoff or 0)
+            open_cnt = sum(1 for s in p_rows if str(s.get("outcome") or "OPEN") == "OPEN")
+            fwd = [s for s in p_rows if s.get("is_live_forward")]
+            fwd_rng = [s for s in fwd if int(s.get("bar_ts") or 0) >= window_start_ts]
+            oos_rep = [
+                s
+                for s in p_rows
+                if not s.get("is_live_forward") and (eff_cut <= 0 or int(s.get("bar_ts") or 0) >= eff_cut)
+            ]
+            rng_st = summarize_nova_signals(fwd_rng)
+            fwd_st = summarize_nova_signals(fwd)
+            oos_st = summarize_nova_signals(fwd + oos_rep)
+            if int(rng_st.get("count") or 0) >= FORWARD_PRIMARY_MIN:
+                chosen = rng_st
+            elif int(fwd_st.get("count") or 0) >= FORWARD_PRIMARY_MIN:
+                chosen = fwd_st
+            else:
+                chosen = oos_st
+            resolved_cnt = int(chosen.get("count") or 0)
+            if resolved_cnt >= 1:
+                acc_pct = round(float(chosen.get("win_rate_pct") or 0.0), 1)
+                pf_val = round(float(chosen.get("profit_factor") or 0.0), 2)
+                net_r_val = round(float(chosen.get("net_r") or 0.0), 2)
+            if p_rows:
+                d_last = str(p_rows[-1].get("direction") or "").upper()
+                if d_last in ("BUY", "SELL"):
+                    last_dir = d_last
+                b_last = int(p_rows[-1].get("bar_ts") or 0)
+                if b_last > 0:
+                    last_sig_ts = b_last
+
+        # 2. Active-slot `nova_signal_ledger` OOS rows (`slot_fp`-matched)
+        if acc_pct is None and sym in ledger_by_sym:
+            active_fp = active_slot_fingerprint(sym, spec.asset_class, nova_tf)
+            l_rows = ledger_by_sym[sym]
+            valid_oos: list[dict[str, Any]] = []
+            for lr in l_rows:
+                is_fwd = bool(lr.get("is_live_forward"))
+                if is_fwd and active_fp and str(lr.get("slot_fp") or "") not in ("", active_fp):
+                    continue
+                b_ts = int(lr.get("bar_ts") or 0)
+                if is_fwd or slot_cutoff <= 0 or b_ts >= slot_cutoff:
+                    valid_oos.append(lr)
+            open_cnt = sum(1 for r in valid_oos if str(r.get("outcome") or "OPEN") == "OPEN")
+            if l_rows and last_dir is None:
+                d_last = str(l_rows[-1].get("direction") or "").upper()
+                if d_last in ("BUY", "SELL"):
+                    last_dir = d_last
+                b_last = int(l_rows[-1].get("bar_ts") or 0)
+                if b_last > 0:
+                    last_sig_ts = b_last
+            resolved_oos = [r for r in valid_oos if str(r.get("outcome") or "") in ("TP_HIT", "SL_HIT")]
+            if resolved_oos:
+                st_l = summarize_nova_signals(resolved_oos)
+                resolved_cnt = int(st_l.get("count") or 0)
+                if resolved_cnt >= 1:
+                    acc_pct = round(float(st_l.get("win_rate_pct") or 0.0), 1)
+                    pf_val = round(float(st_l.get("profit_factor") or 0.0), 2)
+                    net_r_val = round(float(st_l.get("net_r") or 0.0), 2)
+
+        # 3. `v101_daily_accuracy` latest governor snapshot
+        if acc_pct is None and sym in gov_by_sym:
+            g_pack = gov_by_sym[sym]
+            g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
+            g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
+            g_pick = g_30 if int(g_30.get("count") or 0) >= 8 else g_all
+            n_g = int((g_pick or {}).get("count") or 0)
+            if n_g >= 1:
+                resolved_cnt = n_g
+                acc_pct = round(float(g_pick.get("win_rate_pct") or 0.0), 1)
+                pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
+                net_r_val = round(float(g_pick.get("net_r") or 0.0), 2)
+
+        # 4. Pair-specific registry OOS evidence fallback (strictly pair-scoped, never generic group broadcast)
+        if acc_pct is None and isinstance(p_slot, dict):
+            ev_oos = ((p_slot.get("evidence") or {}).get("oos")) if isinstance(p_slot.get("evidence"), dict) else None
+            if not isinstance(ev_oos, dict):
+                ev_oos = p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None
+            if isinstance(ev_oos, dict):
+                n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
+                wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
+                if n_ev >= 1 and wr_raw is not None:
+                    wr_f = float(wr_raw)
+                    if 0.0 < wr_f <= 1.0:
+                        wr_f *= 100.0
+                    resolved_cnt = n_ev
+                    acc_pct = round(wr_f, 1)
+                    pf_val = round(float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0), 2)
+                    net_r_val = round(float(ev_oos.get("net_r", 0.0) or 0.0), 2)
+
+        low_s = bool(int(resolved_cnt) < 8)
+        items.append(
+            {
+                "symbol": sym,
+                "asset_class": spec.asset_class,
+                "timeframe": nova_tf,
+                "timeframe_label_tr": tf_tr,
+                "is_projected": bool(is_projected),
+                "accuracy_pct": acc_pct,
+                "profit_factor": pf_val,
+                "net_r": net_r_val,
+                "resolved_count": int(resolved_cnt),
+                "open_count": int(open_cnt),
+                "low_sample": low_s,
+                "confidence_tier_tr": _confidence_tier_tr_for(int(resolved_cnt), acc_pct),
+                "last_signal_direction": last_dir,
+                "last_direction": last_dir,
+                "last_signal_ts": last_sig_ts,
+                "market_cap_rank": mcap_rank,
+                "volume_24h_usd": round(vol_24h_usd, 2),
+            }
+        )
+
+    # Smart Statistical Ranking:
+    # Tier A (0) = Confident (`resolved_count >= 8`, `accuracy_pct != None`) -> accuracy_pct DESC, profit_factor DESC, resolved_count DESC, volume_24h_usd DESC
+    # Tier B (1) = Low-sample (`1 <= resolved_count < 8`, `accuracy_pct != None`) -> accuracy_pct DESC, profit_factor DESC, resolved_count DESC, volume_24h_usd DESC
+    # Tier C (2) = Unmeasured (`accuracy_pct == None` or `resolved_count == 0`) -> canonical Market-Cap & Liquidity rank
+    def _rank_key(it: dict[str, Any]) -> tuple[Any, ...]:
+        acc = it["accuracy_pct"]
+        n_c = int(it["resolved_count"] or 0)
+        pf_c = float(it["profit_factor"] or 0.0)
+        vol_c = float(it.get("volume_24h_usd") or 0.0)
+        m_key = canonical_market_rank_key(str(it["symbol"]), str(it.get("asset_class") or ""), vol_c, scope="MIXED")
+        if acc is not None and n_c >= 8:
+            return (0, -float(acc), -pf_c, -n_c, -vol_c, m_key)
+        if acc is not None and n_c >= 1:
+            return (1, -float(acc), -pf_c, -n_c, -vol_c, m_key)
+        return (2, 0.0, 0.0, 0, 0.0, m_key)
+
+    items.sort(key=_rank_key)
+    return {
+        "ok": True,
+        "timeframe": nova_tf,
+        "requested_timeframe": requested_timeframe,
+        "timeframe_label_tr": tf_tr,
+        "is_projected": bool(is_projected),
+        "projection_note_tr": projection_note_tr,
+        "range_key": range_key,
+        "confident_min_samples": 8,
+        "count": len(items),
+        "items": items,
+    }
+
+
+@router.get("/leaderboard")
+async def get_nova_timeframe_leaderboard(
+    timeframe: str = Query("15m"),
+    range_key: Literal["1G", "4G", "1H", "20G", "1A", "3A"] = Query("1H", alias="range"),
+) -> dict[str, Any]:
+    """
+    Fast (<50ms) IP-safe NOVA Timeframe Signal Accuracy Leaderboard open to guests & members.
+    Returns strictly public per-symbol accuracy/PF/Net-R metrics for `timeframe` (`1m..4h`, `1d -> 4h` projected),
+    with ZERO internal specialist, indicator, weight, or formula fields.
+    """
+    cfg = await get_nova_config()
+    nova_tf, is_projected, projection_note_tr = resolve_nova_timeframe(timeframe)
+    now_ts = time.time()
+    cache_key = (nova_tf, range_key, bool(is_projected))
+    cache_hit = _LEADERBOARD_CACHE.get(cache_key)  # type: ignore[arg-type]
+    mem_len = len(_NOVA_EVAL_CACHE)
+    if cache_hit is not None and (now_ts - cache_hit[0]) <= _LEADERBOARD_TTL_SEC and cache_hit[1] == mem_len:
+        return cache_hit[2]
+
+    payload = await asyncio.to_thread(
+        _build_timeframe_leaderboard_sync,
+        timeframe,
+        nova_tf,
+        cfg,
+        is_projected=is_projected,
+        projection_note_tr=projection_note_tr,
+        range_key=range_key,
+    )
+    _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)  # type: ignore[index]
+    if cfg.get("enabled", True):
+        _schedule_leaderboard_bg_warm(nova_tf, cfg)
+    return payload
+
+
 @router.get("/signals")
 async def get_nova_signals(
     symbol: str = Query("XAUUSD"),
@@ -1082,16 +1450,45 @@ async def run_daily_accuracy(trigger: str = "schedule", symbols: Optional[list[s
 
 
 GOVERNOR_BOOT_DELAY_SEC = 60.0
+_INTRADAY_HEAL_INFLIGHT: set[str] = set()
+
+
+def _schedule_intraday_bleeding_cell_heal(spec: InstrumentSpec, tf: str) -> None:
+    """Non-blocking background trigger for intraday bleeding cells (`n>=12, WR<48%, PF<0.85`)."""
+    from app.nova.core_override import locked_cells
+    from app.nova.evolution_v10 import LOCKED_CELLS
+
+    cell = f"{spec.symbol}|{tf}"
+    if spec.symbol.upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells() or cell in _INTRADAY_HEAL_INFLIGHT:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _INTRADAY_HEAL_INFLIGHT.add(cell)
+
+    async def _heal() -> None:
+        try:
+            res = await get_governor().heal_bleeding_cell_intraday(spec, tf, _governor_eval, _governor_load_x)
+            if res.get("promoted"):
+                _NOVA_EVAL_CACHE.pop((spec.symbol, tf), None)
+                _LEADERBOARD_CACHE.clear()
+        except Exception as exc:
+            logger.warning("[GOVERNOR-INTRADAY] live trigger %s failed: %s", cell, exc)
+        finally:
+            _INTRADAY_HEAL_INFLIGHT.discard(cell)
+
+    task = loop.create_task(_heal())
+    _BG_AI_TASKS.add(task)
+    task.add_done_callback(_BG_AI_TASKS.discard)
 
 
 async def background_daily_accuracy_loop() -> None:
-    """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes. V12.1: 60 s after boot a sweep runs at once when the
-    registry's slots changed since the last run (a deploy of new slots) or the last run is > 26 h old, so the admin
-    accuracy table measures the deployed slots without a manual trigger (it also warms every cell's evaluation)."""
+    """Daily 03:15 TSİ sweep of every pair x 7 NOVA timeframes + 4-hour intraday bleeding-cell self-correction."""
+    from app.nova.daily_accuracy_governor import INTRADAY_INTERVAL_SEC, registry_fingerprint
+
     await asyncio.sleep(GOVERNOR_BOOT_DELAY_SEC)
     try:
-        from app.nova.daily_accuracy_governor import registry_fingerprint
-
         store = get_governor_store()
         last = await asyncio.to_thread(store.last_finished_ts)
         last_fp = ((await asyncio.to_thread(store.latest_report)).get("summary") or {}).get("registry_fp")
@@ -1102,12 +1499,29 @@ async def background_daily_accuracy_loop() -> None:
             await run_daily_accuracy("registry_update")
     except Exception as exc:
         logger.warning("[GOVERNOR] catch-up run: %s", exc)
+    last_intraday_ts = time.time()
     while True:
-        await asyncio.sleep(max(30.0, next_run_ts(time.time()) - time.time()))
-        try:
-            await run_daily_accuracy("schedule")
-        except Exception as exc:
-            logger.warning("[GOVERNOR] daily run: %s", exc)
+        now_t = time.time()
+        until_daily = max(30.0, next_run_ts(now_t) - now_t)
+        until_intraday = max(30.0, (last_intraday_ts + INTRADAY_INTERVAL_SEC) - now_t)
+        await asyncio.sleep(min(until_daily, until_intraday))
+        now_after = time.time()
+        if now_after >= next_run_ts(now_t) - 5.0:
+            try:
+                await run_daily_accuracy("schedule")
+                _LEADERBOARD_CACHE.clear()
+            except Exception as exc:
+                logger.warning("[GOVERNOR] daily run: %s", exc)
+            last_intraday_ts = time.time()
+        elif now_after - last_intraday_ts >= INTRADAY_INTERVAL_SEC - 5.0:
+            last_intraday_ts = now_after
+            try:
+                sw = await get_governor().run_intraday_bleeding_sweep(_governor_eval, _governor_load_x)
+                if any(r.get("promoted") for r in (sw.get("results") or [])):
+                    _NOVA_EVAL_CACHE.clear()
+                    _LEADERBOARD_CACHE.clear()
+            except Exception as exc:
+                logger.warning("[GOVERNOR] intraday sweep: %s", exc)
 
 
 def _admin_denied(request: Request) -> Optional[JSONResponse]:
@@ -1272,9 +1686,23 @@ async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h"
         sigs = [s for s in sigs if s.get("quality_grade") == "A+"]
     if not sigs:
         return None
-    last = sigs[-1]
+    last = dict(sigs[-1])
     max_age = TF_SEC_MAP.get(nova_tf, 3600) * 2
     if now_ts - int(last["bar_ts"]) <= max_age:
+        try:
+            p_rows = eval_pack.get("persisted_active") or eval_pack.get("persisted_all") or sigs
+            cut = int(eval_pack.get("calibration_cutoff_ts") or 0)
+            fwd = [s for s in p_rows if s.get("is_live_forward")]
+            oos = [s for s in p_rows if not s.get("is_live_forward") and (cut <= 0 or int(s.get("bar_ts") or 0) >= cut)]
+            st_f = summarize_nova_signals(fwd)
+            st_o = summarize_nova_signals(fwd + oos)
+            pick = st_f if int(st_f.get("count") or 0) >= FORWARD_PRIMARY_MIN else st_o
+            if int(pick.get("count") or 0) >= 1:
+                last["slot_oos_accuracy_pct"] = round(float(pick.get("win_rate_pct") or 0.0), 1)
+                last["slot_oos_pf"] = round(float(pick.get("profit_factor") or 0.0), 2)
+                last["slot_oos_count"] = int(pick.get("count") or 0)
+        except Exception:
+            pass
         return last
     return None
 

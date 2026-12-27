@@ -395,7 +395,64 @@ export interface NovaStateResponse {
   recent_signals: NovaSignalRecord[];
 }
 
+export interface NovaLeaderboardItem {
+  symbol: string;
+  asset_class?: string;
+  timeframe: string;
+  timeframe_label_tr: string;
+  is_projected?: boolean;
+  accuracy_pct: number | null;
+  profit_factor: number | null;
+  net_r: number | null;
+  resolved_count: number;
+  open_count?: number;
+  low_sample: boolean;
+  confidence_tier_tr?: string;
+  last_signal_direction?: "BUY" | "SELL" | null;
+  last_direction: "BUY" | "SELL" | null;
+  last_signal_ts?: number | null;
+  market_cap_rank?: number;
+  volume_24h_usd?: number;
+}
+
+export interface NovaLeaderboardResponse {
+  ok: boolean;
+  timeframe: string;
+  requested_timeframe: string;
+  timeframe_label_tr: string;
+  is_projected?: boolean;
+  projection_note_tr?: string | null;
+  range_key?: string;
+  confident_min_samples: number;
+  count: number;
+  items: NovaLeaderboardItem[];
+}
+
+const _leaderboardClientCache = new Map<string, { ts: number; data: NovaLeaderboardResponse }>();
+const LEADERBOARD_CLIENT_TTL_MS = 6000;
+
 export const novaApi = {
+  async getLeaderboard(
+    timeframe: string,
+    force = false,
+    rangeKey: ChartHistoryRangeKey = "1H",
+  ): Promise<NovaLeaderboardResponse> {
+    const tfKey = String(timeframe || "15m").trim().toLowerCase();
+    const cKey = `${tfKey}:${rangeKey}`;
+    const now = Date.now();
+    const hit = _leaderboardClientCache.get(cKey);
+    if (!force && hit && now - hit.ts <= LEADERBOARD_CLIENT_TTL_MS) {
+      return hit.data;
+    }
+    const qs = new URLSearchParams({ timeframe: tfKey, range: rangeKey });
+    const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/leaderboard?${qs.toString()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`NOVA sıralama HTTP ${res.status}`);
+    const data = (await res.json()) as NovaLeaderboardResponse;
+    _leaderboardClientCache.set(cKey, { ts: now, data });
+    return data;
+  },
   async getSelfHealing(brain?: string): Promise<NovaSelfHealSnapshot> {
     const qs = brain ? `?${new URLSearchParams({ brain }).toString()}` : "";
     const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/self-healing${qs}`, { cache: "no-store" });

@@ -46,6 +46,7 @@ class TestWorkspaceConfigUpdate(BaseModel):
     risk_suspended: Optional[bool] = None
     risk_peak_reset_at: Optional[str] = None
     autonomous_scope: Optional[Literal["ALL_LIVE", "ACTIVE_PAIR", "FOCUS_PAIRS"]] = None
+    nova_active_timeframes: Optional[list[str]] = None
     buy_sell_ai_mode: Optional[bool] = None
     max_open_test_positions: Optional[int] = Field(default=None, ge=1, le=50)
 

@@ -415,6 +415,15 @@ def build_candidates(
     crypto_v12 = cls == "CRYPTO" and bool(core.get("crypto_v12"))
     if crypto_v12:
         from app.nova.crypto_engine import crypto_confirm_ok
+    from app.nova.crypto_engine import (
+        compute_causal_crypto_chop_arrays,
+        is_crypto_fast_chop_protected_cell,
+        upgrade_entry_plan_to_strict_in_chop,
+    )
+    from app.nova.simulator import MEAN_REV_FAMILIES
+
+    crypto_fast_guard = is_crypto_fast_chop_protected_cell(symbol, cls, tf)
+    crypto_chop_pack = compute_causal_crypto_chop_arrays(x, tf) if crypto_fast_guard else None
     vol = np.nan_to_num(x.get("v", np.zeros(n)), nan=0.0)
     vm30 = np.nan_to_num(x.get("vol_mean30", np.zeros(n)), nan=0.0)
     rvol = np.where(vm30 > 0, vol / np.maximum(vm30, 1e-12), 1.0)
@@ -482,6 +491,19 @@ def build_candidates(
             em, ef = entry_mode, entry_frac
             if (gold_pro or core.get("climax_guard")) and is_climax_chase(x, i, d, lead["family"]):
                 em, ef = "LIMIT_PULLBACK_STRICT", CLIMAX_PULLBACK_FRAC
+            elif crypto_chop_pack is not None and bool(crypto_chop_pack["is_range_chop"][i]):
+                is_mr_or_sw = is_sweep or any(book[k]["family"] in MEAN_REV_FAMILIES for k in members)
+                raid_ok = bool(crypto_chop_pack["raid_bull"][i]) if d == 1 else bool(crypto_chop_pack["raid_bear"][i])
+                box_pos = float(crypto_chop_pack["box_pos12"][i])
+                at_ext = (d == 1 and box_pos >= 0.80) or (d == -1 and box_pos <= 0.20)
+                if not (is_mr_or_sw or raid_ok):
+                    if tf in ("1m", "5m") and at_ext and float(crypto_chop_pack["rvol20"][i]) < 1.55:
+                        continue
+                    strict_p = upgrade_entry_plan_to_strict_in_chop({"mode": em, "frac": ef}, force_strict_for_market=True)
+                    em, ef = str(strict_p["mode"]), float(strict_p.get("frac") or ef)
+                else:
+                    strict_p = upgrade_entry_plan_to_strict_in_chop({"mode": em, "frac": ef}, force_strict_for_market=False)
+                    em, ef = str(strict_p["mode"]), float(strict_p.get("frac") or ef)
             sim = simulate_nova_candidate_at(i, d, sl_mult, x, timeframe=tf, cost_rate=cost, decimals=decimals,
                                              exit_plan=plan, warmup_bars=warmup, entry_mode=em,
                                              entry_frac=ef, scale_mode=scale_mode, max_hold_override=max_hold)
@@ -530,6 +552,8 @@ def decide(
     tf_sec: int,
     use_meta: bool = True,
     meta_p: Optional[list[Optional[float]]] = None,
+    symbol: str = "",
+    cls: str = "",
 ) -> list[dict[str, Any]]:
     """(d) causal P(win) per candidate, then gate + one open position per side. Returns the taken candidates
     (each with `p_win`). The decision at bar i reads only outcomes resolved by the close of bar i."""
@@ -552,7 +576,13 @@ def decide(
     # V12.3 GoldPro: after a losing exit the same side waits `cooldown` bars (one breakdown wave never books 5-7
     # stops). The loss is known only once that trade has exited (i > open_until), so the rule is causal.
     _tf_by_sec = {60: "1m", 300: "5m", 600: "10m", 900: "15m", 1800: "30m", 3600: "1h", 14400: "4h"}
-    cooldown = int(GOLD_PRO_SL_COOLDOWN.get(_tf_by_sec.get(int(tf_sec), ""), 0)) if core.get("gold_pro") else 0
+    _tf_name = _tf_by_sec.get(int(tf_sec), "")
+    cooldown = int(GOLD_PRO_SL_COOLDOWN.get(_tf_name, 0)) if core.get("gold_pro") else 0
+    if not cooldown and symbol and _tf_name:
+        from app.nova.crypto_engine import CRYPTO_POST_SL_COOLDOWN, is_crypto_fast_chop_protected_cell
+
+        if is_crypto_fast_chop_protected_cell(symbol, cls or "CRYPTO", _tf_name):
+            cooldown = int(CRYPTO_POST_SL_COOLDOWN.get(_tf_name, 0))
     last_loss_exit: dict[int, int] = {1: -10**9, -1: -10**9}
     taken: list[dict[str, Any]] = []
     for j, c in enumerate(cands):
@@ -692,8 +722,8 @@ def evaluate_core_signals(
     arrays = specialist_arrays(x, fams, tf)
     cands = build_candidates(x, arrays, core, symbol=symbol, asset_class=asset_class, tf=tf, decimals=decimals,
                              warmup=warmup, cost_rate=cost_rate)
-    taken = decide(cands, core, x=x, tf_sec=tf_sec, use_meta=use_meta)
     cls = asset_class_of(symbol, asset_class)
+    taken = decide(cands, core, x=x, tf_sec=tf_sec, use_meta=use_meta, symbol=symbol, cls=cls)
     prof = resolve_microstructure_profile(symbol, asset_class)
     tf_tr = TF_LABELS_TR.get(tf, tf)
     n = len(x["c"])

@@ -66,14 +66,20 @@ from app.market.indicators import (
     rsi,
     sma,
 )
-from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, InstrumentSpec, get_instrument
+from app.market.instruments import (
+    INSTRUMENTS,
+    POOL_80_INSTRUMENTS,
+    InstrumentSpec,
+    canonical_market_rank_key,
+    get_instrument,
+)
 from app.market.providers.base import ALL_TIMEFRAME_SECONDS, normalize_timeframe
 from app.models import TickSnapshot
 from app.veteran.models import PairStyleProfile
 
 logger = logging.getLogger("quantum_edge.personal")
 
-DEFAULT_PERSONAL_PAIRS = ["XAUUSD", "ETH/USDT", "BTC/USDT"]
+DEFAULT_PERSONAL_PAIRS = ["BTC/USDT", "ETH/USDT", "XAUUSD"]
 ALLOWED_TIMEFRAMES = ("1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d")
 ALLOWED_INDICATOR_TYPES = {
     "EMA",
@@ -1723,10 +1729,31 @@ class PersonalWorkspaceService:
                     "pair_tier": str(brain_service.pruner.tier_for(spec.symbol)),
                 }
             )
-        # Core instruments first, then the rest of the 80-pair pool (no duplicates)
+        # Canonical Market-Size & Live 24h USD Volume order within each asset class (`BTC/USDT` #1, `ETH/USDT` #2, `XAUUSD` #1...)
+        unique_specs = list(INSTRUMENTS.values()) + [p for k, p in POOL_80_INSTRUMENTS.items() if k not in INSTRUMENTS]
+
+        def _pair_vol_usd(sym_k: str) -> float:
+            tk_s = ticks.get(sym_k)
+            if tk_s is not None and float(getattr(tk_s, "volume_24h", 0.0) or 0.0) > 0:
+                return float(tk_s.volume_24h)
+            ps = pool_tickers.get(sym_k)
+            if ps is not None and float(getattr(ps, "volume_24h_usd", 0.0) or 0.0) > 0:
+                return float(ps.volume_24h_usd)
+            return 0.0
+
+        unique_specs.sort(
+            key=lambda s: canonical_market_rank_key(
+                s.symbol, s.asset_class, _pair_vol_usd(s.symbol), scope="MIXED"
+            )
+        )
         all_pairs = [
-            {"symbol": s.symbol, "display_name": s.display_name, "asset_class": s.asset_class}
-            for s in list(INSTRUMENTS.values()) + [p for k, p in POOL_80_INSTRUMENTS.items() if k not in INSTRUMENTS]
+            {
+                "symbol": s.symbol,
+                "display_name": s.display_name,
+                "asset_class": s.asset_class,
+                "volume_24h_usd": round(_pair_vol_usd(s.symbol), 2),
+            }
+            for s in unique_specs
         ]
         brokers_info = await self.broker_status()
         from app.execution.paper_broker import paper_broker

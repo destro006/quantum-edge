@@ -21,7 +21,7 @@ LEAK_CODES = [c for c in PREMIER_PROJECTS if len(c) >= 5]
 LEAK_NAMES = [spec[0] for spec in PREMIER_PROJECTS.values()]
 ADMIN_PATHS = ("/api/admin/users", "/api/brain/state", "/api/nova/daily-accuracy-report", "/api/nova/self-healing",
                "/api/nova/evolution-log", "/api/system/ai-integrity-report", "/api/research/x", "/api/backtest/runs",
-               "/api/test-workspace/state", "/api/veteran/x")
+               "/api/test-workspace/backtest", "/api/veteran/x")
 MEMBER_PATHS = ("/api/autopilot/state", "/api/assistant/state", "/api/alerts/triggers", "/api/workspace")
 
 
@@ -47,10 +47,12 @@ def _app() -> FastAPI:
 
     for p in ("/api/nova/signals", "/api/nova/signals/bundle", "/api/nova/state"):
         app.add_api_route(p, lambda: _internal_payload(), methods=["GET"])
+    app.add_api_route("/api/test-workspace/state", lambda: _internal_payload(), methods=["GET", "POST"])
     app.add_api_route("/api/market/candles", lambda: {"candles": [{"time": 1, "close": 1.0}]}, methods=["GET"])
     app.add_api_route("/api/market/instruments", lambda: {"instruments": ["BTC/USDT"]}, methods=["GET"])
-    for p in MEMBER_PATHS[:3]:
-        app.add_api_route(p, lambda: {"ok": True}, methods=["GET", "POST"])
+    for p in MEMBER_PATHS:
+        if p != "/api/workspace":
+            app.add_api_route(p, lambda: {"ok": True}, methods=["GET", "POST"])
     for p in ADMIN_PATHS:
         app.add_api_route(p, lambda: {"internal": True}, methods=["GET"])
 
@@ -96,10 +98,16 @@ def test_guest_gets_401_on_member_areas_and_members_get_200(env):
         assert r.status_code == 401, p
         assert r.json()["auth_required"] is True and "message_tr" in r.json()
     assert guest.post("/api/nova/signals").status_code == 401  # guests are read-only
+    guest_tw = guest.get("/api/test-workspace/state")
+    assert guest_tw.status_code == 200  # guests view live simulation proof, strictly redacted
+    _no_leak(guest_tw.text)
+    assert guest.post("/api/test-workspace/state").status_code == 401  # guest simulation writes require free membership
     member = TestClient(_app())
     assert member.post("/api/auth/register", json={"username": "uye_v11", "password": "GucluSifre123"}).status_code == 200
     for p in MEMBER_PATHS:
         assert member.get(p).status_code == 200, p
+    assert member.get("/api/test-workspace/state").status_code == 200
+    assert member.post("/api/test-workspace/state").status_code == 200
     _no_leak(member.get("/api/nova/signals").text)  # members get the same redaction
 
 

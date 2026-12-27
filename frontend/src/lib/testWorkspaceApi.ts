@@ -40,6 +40,7 @@ export interface TestWorkspaceConfig {
   risk_max_drawdown_pct?: number;
   risk_max_same_side_crypto?: number;
   autonomous_scope: "ALL_LIVE" | "ACTIVE_PAIR" | "FOCUS_PAIRS";
+  nova_active_timeframes?: string[];
   buy_sell_ai_mode: boolean;
   max_open_test_positions: number;
 }
@@ -126,6 +127,29 @@ export interface TestWorkspaceInstrument {
 }
 
 export interface TestWorkspaceTrade extends PersonalTrade {
+  engine?: string;
+  nova_signal_id?: string;
+  quality_grade?: string;
+  timeframe?: string;
+  timeframe_label_tr?: string;
+  direction_label_tr?: string;
+  ai_confidence_pct?: number;
+  slot_oos_accuracy_pct?: number | null;
+  current_or_exit_price?: number;
+  sl_price?: number;
+  tp1_price?: number;
+  tp2_price?: number;
+  duration_tr?: string;
+  hold_duration_tr?: string;
+  close_reason_tr?: string;
+  stake_usd?: number;
+  realized_pnl_usd?: number;
+  unrealized_pnl_usd?: number;
+  net_pnl_usd?: number;
+  realized_r?: number;
+  unrealized_r?: number;
+  net_r?: number;
+  engine_public_tr?: string;
   strategy_source?: "MANUAL" | "AI_TRADER" | "AUTO_PRO" | "AUTO_PERSONAL" | string;
   entry_context?: Record<string, unknown>;
   initial_risk_usd?: number;
@@ -140,6 +164,122 @@ export interface TestWorkspaceTrade extends PersonalTrade {
   sl_tightened_half?: boolean;
 }
 
+export interface AiSimulationTimeframeRow {
+  timeframe: string;
+  timeframe_label_tr: string;
+  open_count: number;
+  closed_count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  avg_ai_confidence_pct: number;
+  oos_benchmark_accuracy_pct?: number | null;
+  realized_pnl_usd: number;
+  unrealized_pnl_usd: number;
+  net_pnl_usd: number;
+  net_r: number;
+  profit_factor: number;
+  tp1_lock_hits: number;
+  sl_hits: number;
+  best_pair?: string | null;
+  best_pair_pnl_usd?: number;
+}
+
+export interface AiSimulationPairRow {
+  symbol: string;
+  open_count: number;
+  closed_count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  avg_ai_confidence_pct: number;
+  net_pnl_usd: number;
+  net_r: number;
+  profit_factor: number;
+  best_timeframe: string;
+  best_timeframe_label_tr: string;
+}
+
+export interface AiSimulationAnalytics {
+  active_timeframes: string[];
+  totals: {
+    open_count: number;
+    closed_count: number;
+    wins: number;
+    losses: number;
+    win_rate_pct: number;
+    avg_ai_confidence_pct: number;
+    realized_pnl_usd: number;
+    unrealized_pnl_usd: number;
+    net_pnl_usd: number;
+    net_r: number;
+    profit_factor: number;
+    tp1_lock_hits: number;
+    sl_hits: number;
+  };
+  by_timeframe: AiSimulationTimeframeRow[];
+  timeframe_performance?: AiSimulationTimeframeRow[];
+  by_pair: AiSimulationPairRow[];
+  pair_timeframe_leaders?: AiSimulationPairRow[];
+  highlights: {
+    most_profitable_tf?: {
+      timeframe: string;
+      timeframe_label_tr: string;
+      net_pnl_usd: number;
+      net_r: number;
+      win_rate_pct: number;
+      closed_count: number;
+      open_count?: number;
+    } | null;
+    most_profitable_timeframe?: {
+      timeframe: string;
+      timeframe_label_tr: string;
+      net_pnl_usd: number;
+      net_r: number;
+      win_rate_pct: number;
+      closed_count: number;
+      open_count?: number;
+    } | null;
+    most_accurate_tf?: {
+      timeframe: string;
+      timeframe_label_tr: string;
+      win_rate_pct: number;
+      profit_factor: number;
+      closed_count: number;
+      source_tr: string;
+    } | null;
+    highest_accuracy_timeframe?: {
+      timeframe: string;
+      timeframe_label_tr: string;
+      win_rate_pct: number;
+      profit_factor: number;
+      closed_count: number;
+      source_tr: string;
+    } | null;
+    most_profitable_pair?: Record<string, unknown> | null;
+    overall_hit_rate_pct?: number;
+    active_ai_positions_count?: number;
+    best_combo?: {
+      symbol: string;
+      timeframe: string;
+      timeframe_label_tr: string;
+      net_pnl_usd: number;
+      net_r: number;
+      win_rate_pct: number;
+      closed_count: number;
+    } | null;
+    weakest_tf?: {
+      timeframe: string;
+      timeframe_label_tr: string;
+      net_pnl_usd: number;
+      net_r: number;
+      win_rate_pct: number;
+      closed_count: number;
+    } | null;
+  };
+  ai_coach_insights_tr: string[];
+}
+
 export interface TestWorkspaceStateResponse {
   config: TestWorkspaceConfig;
   summary: TestWorkspaceSummary;
@@ -147,6 +287,7 @@ export interface TestWorkspaceStateResponse {
   closed_trades: TestWorkspaceTrade[];
   daily_closed_trades?: TestWorkspaceTrade[];
   daily_report?: TestWorkspaceDailyReport;
+  ai_simulation_analytics?: AiSimulationAnalytics;
   instruments: TestWorkspaceInstrument[];
   focus_pairs: string[];
   latest_backtest: PersonalTestRun | null;

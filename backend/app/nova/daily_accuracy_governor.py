@@ -47,6 +47,12 @@ MIN_N = 8
 WINDOWS: tuple[tuple[str, int], ...] = (("24s", 86400), ("7g", 7 * 86400), ("30g", 30 * 86400))
 META_GRID: tuple[float, ...] = (0.50, 0.55, 0.60)
 MAX_CORE_SEARCHES_PER_RUN = 6  # V11.2: compact Unified AI Core searches per sweep (CPU budget on the live server)
+INTRADAY_INTERVAL_SEC = 4 * 3600
+INTRADAY_FWD_MIN_TRADES = 12
+INTRADAY_BLEED_MAX_WR = 48.0
+INTRADAY_BLEED_MAX_PF = 0.85
+INTRADAY_CELL_COOLDOWN_SEC = 3 * 3600
+INTRADAY_MAX_CORE_SEARCHES = 4
 ENGINE_TR = {"ANTI_GRAVITY_V6": "Anti-Gravity V6 (1d31f59) parça motoru", "UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
              "LEGACY": "Klasik konsey"}
 STATUS_TR = {
@@ -482,6 +488,127 @@ class DailyNovaAccuracyGovernor:
             evidence = {k: res.get(k) for k in ("calibration", "holdout", "holdout_base", "cut_ts", "reason_tr", "lookahead_violations")}
             await asyncio.to_thread(get_core_override_store().activate, cell, res["core"], evidence)
         return {k: res.get(k) for k in ("promote", "reason_tr", "holdout", "holdout_base", "calibration", "secs")}
+
+    async def heal_bleeding_cell_intraday(
+        self,
+        spec: Any,
+        tf: str,
+        evaluate: EvalFn,
+        load_x: Optional[Callable[[Any, str], Awaitable[Optional[dict[str, Any]]]]],
+        *,
+        now: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """
+        Lightweight intraday circuit-breaker for a single non-locked cell whose active slot has accumulated
+        `>= 12` resolved live-forward signals with `WR < 48%` and `PF < 0.85`.
+        Runs Tier-1 evolution + causal meta-gate trial + (if still < 55% WR) compact Unified AI Core override search.
+        """
+        from app.nova.core_override import locked_cells
+        from app.nova.evolution_v10 import LOCKED_CELLS
+
+        cell = f"{spec.symbol}|{tf}"
+        if str(spec.symbol).upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells():
+            return {"ok": False, "cell": cell, "skipped": "locked_or_gold_isolated"}
+        now_ts = float(now or time.time())
+        last_map = getattr(self, "_intraday_last_check", None)
+        if last_map is None:
+            last_map = {}
+            self._intraday_last_check = last_map
+        if now_ts - float(last_map.get(cell, 0.0)) < INTRADAY_CELL_COOLDOWN_SEC:
+            return {"ok": False, "cell": cell, "skipped": "cooldown"}
+        last_map[cell] = now_ts
+
+        ev = await evaluate(spec, tf)
+        if not ev:
+            return {"ok": False, "cell": cell, "skipped": "no_eval"}
+        sigs = ev.get("signals") or []
+        cut = int(ev.get("calibration_cutoff_ts") or 0)
+        stats = await asyncio.to_thread(measure_cell, sigs, cut, now_ts)
+        stats.update(await asyncio.to_thread(active_slot_info, spec.symbol, str(getattr(spec, "asset_class", "") or ""), tf))
+        oos_st = stats.get("30g") if int((stats.get("30g") or {}).get("count") or 0) >= MIN_N else (stats.get("oos_tum") or {})
+        want_core = float(oos_st.get("win_rate_pct") or 0.0) < 55.0 and stats.get("active_engine") == "LEGACY"
+        feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core)
+        run_id = await asyncio.to_thread(self.store.start_run, f"intraday_heal:{cell}", now_ts)
+        await asyncio.to_thread(self.store.put_cell, run_id, cell, spec.symbol, tf, stats, True, feed_out)
+        promoted_kinds: list[str] = []
+        if (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
+            promoted_kinds.append("TIER1_RULE")
+        if (feed_out.get("meta_gate") or {}).get("promote"):
+            promoted_kinds.append("META_GATE")
+        if (feed_out.get("core_override") or {}).get("promote"):
+            promoted_kinds.append("UNIFIED_AI_CORE")
+        await asyncio.to_thread(
+            self.store.finish_run,
+            run_id,
+            {"trigger": "intraday_circuit_breaker", "cell": cell, "promoted": promoted_kinds},
+        )
+        return {"ok": True, "cell": cell, "promoted": promoted_kinds, "feed": feed_out}
+
+    async def run_intraday_bleeding_sweep(
+        self,
+        evaluate: EvalFn,
+        load_x: Optional[Callable[[Any, str], Awaitable[Optional[dict[str, Any]]]]],
+        *,
+        now: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Scans active-slot live-forward ledger every 4h for bleeding non-locked cells (`n>=12, WR<48%, PF<0.85`)."""
+        from app.market.instruments import get_instrument
+        from app.nova.core_override import locked_cells
+        from app.nova.evolution_v10 import LOCKED_CELLS
+        from app.nova.ledger import _connect_ledger_sync
+        from app.nova.slot_fingerprint import active_slot_fingerprint
+
+        if self.running:
+            return {"ok": False, "skipped": "daily_governor_running"}
+        now_ts = float(now or time.time())
+
+        def _find_bleeding_sync() -> list[tuple[str, str, int, float, float]]:
+            conn = _connect_ledger_sync()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT symbol, timeframe, slot_fp, realized_r
+                    FROM nova_signal_ledger
+                    WHERE is_live_forward = 1 AND outcome IN ('TP_HIT', 'SL_HIT')
+                    """
+                ).fetchall()
+            finally:
+                conn.close()
+            by_cell: dict[tuple[str, str], list[tuple[str, float]]] = {}
+            for r in rows:
+                by_cell.setdefault((str(r["symbol"]), str(r["timeframe"])), []).append(
+                    (str(r["slot_fp"] or ""), float(r["realized_r"] or 0.0))
+                )
+            bleeding: list[tuple[str, str, int, float, float, float]] = []
+            for (sym, tf), evs in by_cell.items():
+                cell = f"{sym}|{tf}"
+                if sym.upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells():
+                    continue
+                try:
+                    spec = get_instrument(sym)
+                except Exception:
+                    continue
+                act_fp = active_slot_fingerprint(spec.symbol, spec.asset_class, tf)
+                rs = [rv for fp, rv in evs if not act_fp or fp in ("", act_fp)]
+                if len(rs) < INTRADAY_FWD_MIN_TRADES:
+                    continue
+                st = window_stats(rs)
+                if float(st["win_rate_pct"]) < INTRADAY_BLEED_MAX_WR and float(st["profit_factor"]) < INTRADAY_BLEED_MAX_PF:
+                    bleeding.append((spec.symbol, tf, int(st["count"]), float(st["win_rate_pct"]), float(st["profit_factor"]), float(st["net_r"])))
+            bleeding.sort(key=lambda z: (z[5], z[3]))
+            return [(s, t, n, wr, pf) for s, t, n, wr, pf, _nr in bleeding[:INTRADAY_MAX_CORE_SEARCHES]]
+
+        targets = await asyncio.to_thread(_find_bleeding_sync)
+        healed: list[dict[str, Any]] = []
+        for sym, tf, n_f, wr_f, pf_f in targets:
+            try:
+                spec = get_instrument(sym)
+                res = await self.heal_bleeding_cell_intraday(spec, tf, evaluate, load_x, now=now_ts)
+                healed.append({"symbol": sym, "timeframe": tf, "fwd_n": n_f, "fwd_wr": wr_f, "fwd_pf": pf_f, **res})
+            except Exception as exc:
+                logger.warning("[GOVERNOR-INTRADAY] %s|%s failed: %s", sym, tf, exc)
+            await asyncio.sleep(0.1)
+        return {"ok": True, "checked": len(targets), "results": healed}
 
 
 GOVERNOR = DailyNovaAccuracyGovernor.__new__(DailyNovaAccuracyGovernor)

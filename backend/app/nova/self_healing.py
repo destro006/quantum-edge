@@ -81,6 +81,8 @@ ENTRY_MODE_TR: dict[str, str] = {
     "MARKET": "Piyasa girişi (sinyal sonrası ilk açılış)",
     "WICK_RETEST": "Fitil yeniden testi (limit, geri çekilmede)",
     "BODY_CLOSE_CONFIRM": "Gövde kapanışı onayı",
+    "BODY_CLOSE_STRICT": "Kesin gövde kapanışı onayı (onay yoksa iptal)",
+    "LIMIT_PULLBACK_STRICT": "Kesin limit geri çekilme (dolmazsa iptal)",
 }
 
 TF_SEC: dict[str, int] = {"1m": 60, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
@@ -339,6 +341,33 @@ def replay_signal(
         if fill_i is None and not stopped_before_fill:
             j = min(n - 1, e + WAIT_BARS - 1)
             fill_i, fill_px, start_i = j, float(a["c"][j]), j + 1
+    elif mode == "LIMIT_PULLBACK_STRICT" and frac > 0:
+        limit = entry0 - d * frac * risk0
+        fill_i = None
+        for j in range(e, min(n, e + WAIT_BARS)):
+            if (d == 1 and a["l"][j] <= sl) or (d == -1 and a["h"][j] >= sl):
+                if (d == 1 and a["l"][j] <= limit) or (d == -1 and a["h"][j] >= limit):
+                    fill_i, fill_px, start_i = j, limit, j
+                else:
+                    return None  # stop traded before limit fill: strict order cancelled
+                break
+            if (d == 1 and a["l"][j] <= limit) or (d == -1 and a["h"][j] >= limit):
+                fill_i, fill_px, start_i = j, limit, j
+                break
+        if fill_i is None:
+            return None  # expired unfilled — no late market chase fallback
+    elif mode == "BODY_CLOSE_STRICT":
+        fill_i = None
+        for j in range(e, min(n, e + WAIT_BARS)):
+            if (d == 1 and a["l"][j] <= sl) or (d == -1 and a["h"][j] >= sl):
+                return None  # stop traded before body confirmation: strict alert cancelled
+            if d * (a["c"][j] - sig_close) > 0:
+                if j + 1 >= n:
+                    return None
+                fill_i, fill_px, start_i = j, float(a["o"][j + 1]), j + 1
+                break
+        if fill_i is None:
+            return None  # expired unconfirmed — no late market chase fallback
     elif mode == "BODY_CLOSE_CONFIRM":
         fill_i = None
         for j in range(e, min(n, e + WAIT_BARS)):

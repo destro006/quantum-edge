@@ -512,6 +512,31 @@ class AIAutopilotController:
             else:
                 status_str = "ACTIVE"
 
+        ai_sim_analytics: dict[str, Any] | None = None
+        try:
+            from app.simulation.ai_sim_analytics import build_ai_simulation_analytics
+            from app.simulation.test_workspace import test_workspace_service
+
+            if sc == "TEST":
+                tw_st = test_workspace_service._storage()
+                tw_open = await tw_st.load_test_workspace_trades(status="OPEN", limit=80)
+                tw_closed = await tw_st.load_test_workspace_trades(status="CLOSED", limit=120)
+                tw_cfg = await test_workspace_service.get_config()
+                _, _, ai_sim_analytics = build_ai_simulation_analytics(
+                    tw_open,
+                    tw_closed,
+                    active_timeframes=tw_cfg.get("nova_active_timeframes"),
+                    now_ts=now,
+                )
+            else:
+                _, _, ai_sim_analytics = build_ai_simulation_analytics(
+                    telemetry.get("open_positions") or [],
+                    [],
+                    now_ts=now,
+                )
+        except Exception:
+            ai_sim_analytics = None
+
         return {
             "scope": sc,
             "status": status_str,
@@ -531,6 +556,7 @@ class AIAutopilotController:
                 "scanned_open_pairs": self._last_scanned_count.get(sc, 0),
                 "quant_v9": self._last_quant_telemetry.get(sc, {}),
             },
+            "ai_simulation_analytics": ai_sim_analytics,
             "brain_summary": self._build_brain_summary(sc),
             "decision_feed": list(self._decision_feeds.get(sc, [])),
         }
