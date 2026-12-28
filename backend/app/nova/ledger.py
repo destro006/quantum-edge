@@ -119,20 +119,66 @@ CREATE TABLE IF NOT EXISTS nova_cell_replay_fingerprint (
 _GROUP_CELL = "__group__"
 
 
+def _augment_runtime_gold_slot(symbol: str, timeframe: str, slot: dict[str, Any]) -> dict[str, Any]:
+    """Includes V12.5 runtime XAUUSD intraday non-overlap / stop-clamp geometry in the slot fingerprint
+    (leaving XAUUSD|5m GoldProEngine, XAUUSD|1h/4h, and all non-gold cells 100% unchanged)."""
+    if str(symbol or "").upper() != "XAUUSD" or not isinstance(slot, dict):
+        return slot
+    try:
+        from app.nova.gold_engine import (
+            GOLD_10M_15M_OWN_ATR_SL_BOUNDS,
+            GOLD_10M_15M_POST_SL_COOLDOWN_BARS,
+            GOLD_INTRADAY_ONE_OPEN_TFS,
+            GOLD_OWN_ATR_CLAMP_TFS,
+            is_v6_slot,
+        )
+
+        if not is_v6_slot(slot):
+            return slot
+        changed = False
+        out = dict(slot)
+        if timeframe in GOLD_INTRADAY_ONE_OPEN_TFS:
+            out["one_open_per_side"] = True
+            changed = True
+        if timeframe in GOLD_OWN_ATR_CLAMP_TFS:
+            out["post_sl_cooldown_bars"] = int(GOLD_10M_15M_POST_SL_COOLDOWN_BARS)
+            out["own_atr_sl_bounds"] = [float(x) for x in GOLD_10M_15M_OWN_ATR_SL_BOUNDS]
+            changed = True
+        return out if changed else slot
+    except Exception:
+        return slot
+
+
 def _replay_fingerprints() -> dict[str, str]:
     """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot), plus one for group councils."""
     try:
-        from app.nova.engine import load_nova_registry
+        from app.nova.engine import get_slot_config, load_nova_registry
 
         reg = load_nova_registry() or {}
     except Exception:
         reg = {}
+        get_slot_config = None  # type: ignore[assignment]
     base = f"{NOVA_ENGINE_VERSION}|{LEDGER_REPLAY_EPOCH}|"
 
     def _fp(obj: Any) -> str:
         return hashlib.sha1((base + json.dumps(obj, sort_keys=True, default=str)).encode()).hexdigest()[:20]
 
-    out = {k: _fp(v) for k, v in (reg.get("pair_slots") or {}).items()}
+    out: dict[str, str] = {}
+    for k, v in (reg.get("pair_slots") or {}).items():
+        if "|" in k and isinstance(v, dict):
+            sym_k, tf_k = k.split("|", 1)
+            out[k] = _fp(_augment_runtime_gold_slot(sym_k, tf_k, v))
+        else:
+            out[k] = _fp(v)
+    if get_slot_config is not None:
+        for tf_g in ("1m", "10m", "15m", "30m"):
+            gk = f"XAUUSD|{tf_g}"
+            if gk not in out:
+                try:
+                    g_slot = get_slot_config("XAUUSD", "GOLD_METALS", tf_g)
+                    out[gk] = _fp(_augment_runtime_gold_slot("XAUUSD", tf_g, g_slot))
+                except Exception:
+                    pass
     out[_GROUP_CELL] = _fp(reg.get("slots") or {})
     return out
 
@@ -154,7 +200,8 @@ def active_slot_fingerprint(symbol: str, asset_class: str, timeframe: str) -> st
         from app.nova.engine import get_slot_config, resolve_asset_group
 
         slot = get_slot_config(symbol, resolve_asset_group(symbol, asset_class), timeframe)
-        return slot_fingerprint(apply_core_override(slot, symbol, timeframe))
+        eff = _augment_runtime_gold_slot(symbol, timeframe, apply_core_override(slot, symbol, timeframe))
+        return slot_fingerprint(eff)
     except Exception:
         return ""
 
@@ -168,7 +215,11 @@ def _same_trade(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def split_active_slot_rows(
-    persisted: Sequence[dict[str, Any]], computed: Sequence[dict[str, Any]], active_fp: str
+    persisted: Sequence[dict[str, Any]],
+    computed: Sequence[dict[str, Any]],
+    active_fp: str,
+    *,
+    enforce_one_open_per_side: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Ledger rows as the ACTIVE slot sees them, plus how many superseded live rows were set aside.
 
@@ -181,6 +232,11 @@ def split_active_slot_rows(
     superseded = 0
     for r in persisted:
         if not r.get("is_live_forward"):
+            r_fp = str(r.get("slot_fp") or "")
+            if active_fp and r_fp and r_fp != active_fp:
+                continue
+            if computed and str(r.get("outcome") or "").upper() == "OPEN" and int(r.get("bar_ts") or 0) not in by_bar:
+                continue
             out.append(r)
             continue
         cur = by_bar.get(int(r["bar_ts"]))
@@ -190,6 +246,27 @@ def split_active_slot_rows(
         superseded += 1
         if cur is not None:
             out.append({**cur, "is_live_forward": False, "superseded_live_row": True})
+
+    if enforce_one_open_per_side and len(out) > 1:
+        ordered = sorted(out, key=lambda row: int(row.get("bar_ts") or 0))
+        causal_chain: list[dict[str, Any]] = []
+        side_busy_until: dict[str, int] = {"BUY": -1, "SELL": -1}
+        side_has_open: dict[str, bool] = {"BUY": False, "SELL": False}
+        for row in ordered:
+            d_side = "SELL" if str(row.get("direction") or "BUY").upper() == "SELL" else "BUY"
+            b_ts = int(row.get("bar_ts") or 0)
+            if side_has_open[d_side] or (side_busy_until[d_side] > 0 and b_ts < side_busy_until[d_side]):
+                if row.get("is_live_forward"):
+                    superseded += 1
+                continue
+            causal_chain.append(row)
+            res_ts = row.get("resolved_ts")
+            if str(row.get("outcome") or "").upper() == "OPEN" or not res_ts:
+                side_has_open[d_side] = True
+            else:
+                side_busy_until[d_side] = int(res_ts)
+        return causal_chain, superseded
+
     return out, superseded
 
 
@@ -464,7 +541,7 @@ def sync_and_read_nova_ledger_sync(
     last_bar_ts = int(computed_signals[-1]["bar_ts"]) if computed_signals else 0
     resolved_cnt = sum(1 for s in computed_signals if s.get("outcome") in ("TP_HIT", "SL_HIT"))
     last_closed_bar_ts = int(closed_bars[-1]["time"]) if closed_bars else 0
-    cur_sig = (len(computed_signals), last_bar_ts, resolved_cnt, last_closed_bar_ts)
+    cur_sig = (len(computed_signals), last_bar_ts, resolved_cnt, last_closed_bar_ts, str(slot_fp))
     sig_key = (db_key, symbol, timeframe)
     needs_write = _LAST_LEDGER_SYNC_SIG.get(sig_key) != cur_sig
 
@@ -473,17 +550,25 @@ def sync_and_read_nova_ledger_sync(
     fwd_start = forward_start_ts_sync(registered_forward_ts, db_path)
     now_rec = time.time()
     try:
-        if needs_write and (computed_signals or closed_bars):
-            if computed_signals and slot_fp:
-                # V12.3: replayed history is what the CURRENT evaluation of this slot computes. A core decides with a
-                # path-dependent chain (one trade per side, post-loss cooldown, causal online learning), so an
-                # evaluation over a shorter window (e.g. right after boot, before the deep history loaded) emits a
-                # slightly shifted chain; INSERT OR IGNORE kept both chains and the badge mixed them. Replay rows of
-                # this slot inside the evaluated span that the current chain does not contain (or holds differently) are removed
-                # before the insert, so the insert below writes the current chain.
+        if needs_write and (computed_signals or closed_bars or slot_fp):
+            if slot_fp:
+                conn.execute(
+                    "DELETE FROM nova_signal_ledger WHERE symbol=? AND timeframe=? AND is_live_forward=0 AND slot_fp<>?",
+                    (symbol, timeframe, str(slot_fp)),
+                )
+            if (computed_signals or closed_bars) and slot_fp:
+                # V12.3 + V12.5: replayed history is what the CURRENT evaluation of this slot computes.
+                # Replay rows of this slot inside the evaluated span that the current chain does not contain
+                # (including trailing ghost rows when computed_signals is empty or ends earlier) are removed.
                 # Live-forward rows (is_live_forward = 1) are never touched.
-                lo_ts = min(int(s["bar_ts"]) for s in computed_signals)
-                hi_ts = max(int(s["bar_ts"]) for s in computed_signals)
+                span_lo_candidates = [int(s["bar_ts"]) for s in computed_signals] + (
+                    [int(closed_bars[0]["time"])] if closed_bars else []
+                )
+                span_hi_candidates = [int(s["bar_ts"]) for s in computed_signals] + (
+                    [int(closed_bars[-1]["time"])] if closed_bars else []
+                )
+                lo_ts = min(span_lo_candidates)
+                hi_ts = max(span_hi_candidates)
                 cur = {int(s["bar_ts"]): (str(s["direction"]), round(float(s["entry_price"]), 6)) for s in computed_signals}
                 stale = [
                     (row[0],)

@@ -539,9 +539,24 @@ async def _compute_full_nova_slot_async(
             closed_bars=bars,
             slot_fp=active_fp,
         )
-        # V12.1: the chart / badge view of the ledger belongs to the ACTIVE slot only (superseded live rows are kept
-        # as learning memory in persisted_all, never mixed into the current slot's accuracy)
-        persisted_active, superseded_live = split_active_slot_rows(persisted_all, all_sigs, active_fp)
+        # V12.1 + V12.5: the chart / badge view of the ledger belongs to the ACTIVE slot only (superseded live rows are kept
+        # as learning memory in persisted_all, never mixed into the current slot's accuracy, and one_open_per_side cells never stack)
+        from app.nova.crypto_engine import is_crypto_fast_chop_protected_cell
+        from app.nova.unified_ai_core import is_core_slot
+
+        asset_grp = resolve_asset_group(spec.symbol, spec.asset_class)
+        cell_one_open = (
+            bool(run_slot.get("one_open_per_side"))
+            or is_core_slot(run_slot)
+            or (spec.symbol == "XAUUSD" and nova_tf in ("1m", "5m", "10m", "15m", "30m"))
+            or is_crypto_fast_chop_protected_cell(spec.symbol, asset_grp, nova_tf)
+        )
+        persisted_active, superseded_live = split_active_slot_rows(
+            persisted_all,
+            all_sigs,
+            active_fp,
+            enforce_one_open_per_side=cell_one_open,
+        )
 
         # Self-healing parity brain: instant post-mortem + blind-gated remediation, fire-and-forget (never awaited).
         try:

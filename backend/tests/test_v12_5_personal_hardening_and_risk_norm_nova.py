@@ -484,3 +484,121 @@ def test_xauusd_5m_gold_pro_and_locked_crypto_winners_untouched() -> None:
         oos = ev.get("oos_30pct") or ev.get("oos_15pct") or {}
         assert float(oos.get("profit_factor") or 0.0) >= 1.18, must_keep
     assert "ETH/USDT|10m" in LOCKED_CELLS and "BTC/USDT|1h" in LOCKED_CELLS
+
+
+def test_ledger_slot_fp_and_active_view_purge_legacy_stacked_xauusd_bubbles(tmp_path: Path) -> None:
+    from app.nova.ledger import (
+        active_slot_fingerprint,
+        slot_fingerprint,
+        split_active_slot_rows,
+        sync_and_read_nova_ledger_sync,
+    )
+
+    reg = load_nova_registry()
+    # XAUUSD|5m GoldProEngine fingerprint MUST remain 100% identical (not rotated)
+    raw_5m_fp = slot_fingerprint(reg["pair_slots"]["XAUUSD|5m"])
+    assert active_slot_fingerprint("XAUUSD", "COMMODITIES", "5m") == raw_5m_fp
+
+    # XAUUSD|10m & 15m & 1m active_slot_fingerprint MUST differ from raw pre-V12.5 V6 slot (due to one_open_per_side / clamp)
+    raw_10m_fp = slot_fingerprint(reg["pair_slots"]["XAUUSD|10m"])
+    v125_10m_fp = active_slot_fingerprint("XAUUSD", "COMMODITIES", "10m")
+    assert v125_10m_fp != raw_10m_fp
+
+    # Simulate persistent qe_nova_signals.db containing old stacked pre-V12.5 rows + orphaned OPEN replay row
+    db_file = tmp_path / "qe_nova_signals_legacy.db"
+    bars = _synth_gold_bars(900, 600, start_px=3020.0, seed=29)
+    old_stacked = [
+        {
+            "id": "legacy-stack-1",
+            "symbol": "XAUUSD",
+            "timeframe": "10m",
+            "bar_ts": int(bars[100]["time"]),
+            "entry_ts": int(bars[101]["time"]),
+            "direction": "SELL",
+            "entry_price": 3020.0,
+            "sl_price": 3060.0,
+            "tp1_price": 2980.0,
+            "tp2_price": 2940.0,
+            "score": 70.0,
+            "specialist": "LEGACY",
+            "specialist_label_tr": "Legacy",
+            "is_consensus": False,
+            "tp1_hit": False,
+            "outcome": "SL_HIT",
+            "outcome_label_tr": "Stop",
+            "realized_r": -1.0,
+            "exit_reason": "SL",
+            "resolved_ts": int(bars[130]["time"]),
+            "reason_tr": "Legacy stacked 1",
+        },
+        {
+            "id": "legacy-stack-2",
+            "symbol": "XAUUSD",
+            "timeframe": "10m",
+            "bar_ts": int(bars[108]["time"]),
+            "entry_ts": int(bars[109]["time"]),
+            "direction": "SELL",
+            "entry_price": 3025.0,
+            "sl_price": 3065.0,
+            "tp1_price": 2985.0,
+            "tp2_price": 2945.0,
+            "score": 70.0,
+            "specialist": "LEGACY",
+            "specialist_label_tr": "Legacy",
+            "is_consensus": False,
+            "tp1_hit": False,
+            "outcome": "SL_HIT",
+            "outcome_label_tr": "Stop",
+            "realized_r": -1.0,
+            "exit_reason": "SL",
+            "resolved_ts": int(bars[130]["time"]),
+            "reason_tr": "Legacy stacked 2",
+        },
+    ]
+    sync_and_read_nova_ledger_sync(
+        "XAUUSD",
+        "10m",
+        old_stacked,
+        registered_forward_ts=int(bars[90]["time"]),
+        closed_bars=bars,
+        db_path=db_file,
+        slot_fp=raw_10m_fp,
+    )
+
+    # Now evaluate under V12.5 active_fp: old stacked pre-V12.5 bubbles MUST NOT overlap on the active chart view!
+    v125_res = evaluate_nova_series_sync(
+        bars, symbol="XAUUSD", asset_class="COMMODITIES", nova_tf="10m", decimals=2, now_ts=int(bars[-1]["time"]) + 900
+    )
+    persisted_all = sync_and_read_nova_ledger_sync(
+        "XAUUSD",
+        "10m",
+        v125_res["signals"],
+        registered_forward_ts=int(bars[90]["time"]),
+        closed_bars=bars,
+        db_path=db_file,
+        slot_fp=v125_10m_fp,
+    )
+    # 1) Legacy `is_live_forward=0` stacked replay rows with old `slot_fp` were purged directly in SQLite
+    assert not any(str(s.get("id", "")).startswith("legacy-stack") for s in persisted_all)
+
+    # 2) Legacy `is_live_forward=1` stacked live rows with old `slot_fp` stay in learning memory but are superseded on active view
+    legacy_live_rows = [
+        {**old_stacked[0], "id": "legacy-live-1", "is_live_forward": True, "slot_fp": raw_10m_fp},
+        {**old_stacked[1], "id": "legacy-live-2", "is_live_forward": True, "slot_fp": raw_10m_fp},
+    ]
+    active_view, superseded = split_active_slot_rows(
+        list(persisted_all) + legacy_live_rows,
+        v125_res["signals"],
+        v125_10m_fp,
+        enforce_one_open_per_side=True,
+    )
+    assert superseded >= 2
+    assert not any(str(s.get("id", "")).startswith("legacy-live") for s in active_view)
+    for side in ("BUY", "SELL"):
+        ss = [s for s in active_view if s["direction"] == side]
+        prev_res = -1
+        for s in ss:
+            if prev_res > 0:
+                assert int(s["bar_ts"]) >= prev_res
+            if s.get("resolved_ts"):
+                prev_res = int(s["resolved_ts"])
