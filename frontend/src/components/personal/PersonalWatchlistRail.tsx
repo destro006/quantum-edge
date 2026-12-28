@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { PersonalStrategyScannerPanel } from "@/components/personal/PersonalStrategyScannerPanel";
 import { NOVA_CONFIG_UPDATED_EVENT, novaApi, type NovaLeaderboardItem } from "@/lib/novaApi";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import type { PersonalInstrument } from "@/lib/personalApi";
 import {
   accuracyBadgeToneClass,
@@ -105,7 +106,7 @@ export function PersonalWatchlistRail({
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortMode, setSortMode] = useState<WatchlistSortMode>(() => (hasCustomOrder ? "CUSTOM" : "VOLUME"));
+  const [sortMode, setSortMode] = useState<WatchlistSortMode>("VOLUME");
   const [includeLowSample, setIncludeLowSample] = useState(false);
   const [leaderboardMap, setLeaderboardMap] = useState<Map<string, NovaLeaderboardItem>>(() => new Map());
   const [draggingSym, setDraggingSym] = useState<string | null>(null);
@@ -645,11 +646,11 @@ export function PersonalWatchlistRail({
 
                 <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
                   <span className="text-[11px] font-semibold text-ink">
-                    {px != null ? px.toFixed(inst.decimals) : "—"}
+                    {isFiniteNum(px) ? fmtFixed(px, inst.decimals) : "—"}
                   </span>
-                  <span className={`text-[10px] ${chg >= 0 ? "text-long" : "text-short"}`}>
-                    {chg >= 0 ? "+" : ""}
-                    {chg.toFixed(2)}%
+                  <span className={`text-[10px] ${(isFiniteNum(chg) ? chg : 0) >= 0 ? "text-long" : "text-short"}`}>
+                    {(isFiniteNum(chg) ? chg : 0) >= 0 ? "+" : ""}
+                    {fmtFixed(chg, 2, "0.00")}%
                   </span>
                 </div>
 

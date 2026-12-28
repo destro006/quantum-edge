@@ -1,11 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Brain, CheckSquare, ExternalLink, Square, Target, Trophy } from "lucide-react";
-import type {
-  AiSimulationAnalytics,
-  TestWorkspaceConfig,
-  TestWorkspaceTrade,
+import { Brain, CheckSquare, ExternalLink, RotateCcw, Square, Target, Trophy } from "lucide-react";
+import {
+  testWorkspaceApi,
+  type AiSimulationAnalytics,
+  type TestWorkspaceConfig,
+  type TestWorkspaceTrade,
 } from "@/lib/testWorkspaceApi";
 
 const ALL_NOVA_TFS: { id: string; label: string }[] = [
@@ -44,6 +45,7 @@ export function AiSimulationPerformanceCenter({
   analytics,
   onJumpToChart,
   onUpdateConfig,
+  onResetAccount,
 }: {
   config?: TestWorkspaceConfig | null;
   openTrades: TestWorkspaceTrade[];
@@ -51,10 +53,12 @@ export function AiSimulationPerformanceCenter({
   analytics?: AiSimulationAnalytics | null;
   onJumpToChart?: (symbol: string, timeframe: string) => void;
   onUpdateConfig?: (patch: Partial<TestWorkspaceConfig>) => Promise<void> | void;
+  onResetAccount?: () => Promise<void> | void;
 }) {
   const [tfFilter, setTfFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "OPEN" | "CLOSED">("ALL");
   const [savingTf, setSavingTf] = useState<boolean>(false);
+  const [resettingSim, setResettingSim] = useState<boolean>(false);
   const [guestPromptTr, setGuestPromptTr] = useState<string | null>(null);
 
   const activeNovaTfs = useMemo(() => {
@@ -93,6 +97,26 @@ export function AiSimulationPerformanceCenter({
       }
     } finally {
       setSavingTf(false);
+    }
+  };
+
+  const handleResetHundredUsd = async () => {
+    if (resettingSim) return;
+    setResettingSim(true);
+    try {
+      if (onResetAccount) {
+        await onResetAccount();
+      } else {
+        await testWorkspaceApi.resetAccount(100);
+      }
+      setGuestPromptTr(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("401") || msg.toLowerCase().includes("üye") || msg.toLowerCase().includes("giriş")) {
+        setGuestPromptTr("Sanal $100 kasayı sıfırlamak için ücretsiz giriş yapın veya üye olun.");
+      }
+    } finally {
+      setResettingSim(false);
     }
   };
 
@@ -209,8 +233,21 @@ export function AiSimulationPerformanceCenter({
           )}
         </div>
 
-        {onUpdateConfig && (
-          <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+        <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+          <button
+            type="button"
+            data-testid="ai-sim-reset-100-btn"
+            disabled={resettingSim}
+            onClick={() => void handleResetHundredUsd()}
+            title="Sanal Test Simülasyonu bakiyesini $100.00 başlangıç seviyesine sıfırlar (AI Beyin öğrenme hafızası korunur)"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-gold/50 bg-gold/10 hover:bg-gold/20 font-sans font-bold text-gold disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw className={`w-2.5 h-2.5 ${resettingSim ? "animate-spin" : ""}`} />
+            <span>🔄 $100 Sıfırla</span>
+          </button>
+
+          {onUpdateConfig && (
+            <>
             <button
               type="button"
               data-testid="ai-sim-toggle-nova-btn"
@@ -246,8 +283,9 @@ export function AiSimulationPerformanceCenter({
                 </button>
               );
             })}
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* 2. HIGHLIGHT BADGES (MOST PROFITABLE TF / MOST ACCURATE TF / BEST COMBO / WEAKEST TF) */}

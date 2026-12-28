@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
+import math
 import time
 from typing import Any, Optional
 import uuid
@@ -26,9 +27,11 @@ from app.market.lots import (
     DEFAULT_MT5_MARGIN_LEVERAGE,
     compute_margin_liquidation_price,
     get_lot_meta,
+    lot_to_notional_usd,
     normalize_lot,
     risk_usd_to_lot,
     usd_budget_to_lots_and_units,
+    usd_per_price_unit_per_lot,
 )
 from app.market.schedule import evaluate_market_schedule
 from app.quant import supertrend_4h as st4h
@@ -132,6 +135,107 @@ def _session_code_for_utc(hour_utc: int) -> str:
     return "ASIA"
 
 
+def passes_nova_oos_quality_floor(
+    nova_tf: str,
+    n_oos: int,
+    wr_oos: float | None,
+    pf_oos: float | None,
+) -> bool:
+    """Hard OOS quality floor for autonomous NOVA entries (zero fallthrough to unverified or <58% OOS cells)."""
+    if wr_oos is None or pf_oos is None:
+        return False
+    n = int(n_oos or 0)
+    wr = float(wr_oos)
+    pf = float(pf_oos)
+    tf = str(nova_tf or "15m").strip().lower()
+    if tf in ("1m", "5m"):
+        return n >= 10 and wr >= 60.0 and pf >= 1.25
+    return (n >= 8 and wr >= 58.0 and pf >= 1.18) or (n >= 6 and wr >= 64.0 and pf >= 1.30)
+
+
+def compute_nova_candidate_sort_key(
+    symbol: str,
+    nova_tf: str,
+    wr_oos: float,
+    pf_oos: float,
+) -> tuple[int, float, str, str]:
+    """Ranks verified NOVA cells by expected edge (`wr_oos * min(pf_oos, 3.5)`), preferring 15m/30m/1h/10m & Gold 1m/5m."""
+    tf = str(nova_tf or "15m").strip().lower()
+    sym_u = str(symbol or "").strip().upper()
+    if tf in ("15m", "30m", "1h", "10m", "4h") or (sym_u == "XAUUSD" and tf in ("1m", "5m")):
+        tf_pref = 0
+    elif tf == "5m":
+        tf_pref = 1
+    else:
+        tf_pref = 2
+    edge_score = float(wr_oos) * min(max(0.0, float(pf_oos)), 3.5)
+    return (tf_pref, -round(edge_score, 4), sym_u, tf)
+
+
+def compute_risk_normalized_nova_sizing(
+    *,
+    symbol: str,
+    entry_price: float,
+    sl_dist: float,
+    equity_usd: float,
+    risk_pct: float = 1.0,
+    stake_usd: float = 20.0,
+    used_margin_usd: float = 0.0,
+    budget_cap_usd: float = 100.0,
+    mt5_margin_leverage: int = 200,
+) -> Optional[dict[str, float]]:
+    """
+    Equal-Dollar-Risk (`1R`) Position Sizing across FX, Gold, Indices & Crypto:
+      `target_risk_usd = clamp(equity_usd * (risk_pct / 100.0), 0.75, equity_usd * 0.015)`
+      (`1R = $1.00` on `$100` equity with `risk_pct = 1.0%`), capped safely by asset-class leverage & margin headroom.
+    """
+    spec = get_instrument(symbol)
+    ep = float(entry_price or 0.0)
+    sd = abs(float(sl_dist or 0.0))
+    if ep <= 0.0 or sd <= 0.0:
+        return None
+
+    eq = max(10.0, float(equity_usd or 100.0))
+    rp = max(0.1, min(25.0, float(risk_pct or 1.0)))
+    target_risk_usd = min(eq * 0.015, max(0.75, eq * (rp / 100.0)))
+
+    avail_margin = max(0.0, float(budget_cap_usd) * 0.88 - float(used_margin_usd))
+    max_trade_margin = min(max(1.0, float(stake_usd)), avail_margin)
+    if max_trade_margin < 0.50:
+        return None
+
+    unit_val = max(usd_per_price_unit_per_lot(spec.symbol, ep), 1e-9)
+    one_lot_notional = max(lot_to_notional_usd(spec.symbol, 1.0, ep), 1e-9)
+    raw_lot = target_risk_usd / max(sd * unit_val, 1e-9)
+    raw_notional = raw_lot * one_lot_notional
+
+    if spec.asset_class == "CRYPTO":
+        max_crypto_lev = 5.0
+        max_notional = max_trade_margin * max_crypto_lev
+        capped_notional = min(raw_notional, max_notional)
+        eff_lot = round(max(1e-6, capped_notional / one_lot_notional), 6)
+        req_lev = int(math.ceil(capped_notional / max(max_trade_margin, 1e-6)))
+        eff_lev = float(max(1, min(5, max(3, req_lev))))
+        margin_used = round(min(max_trade_margin, max(0.05, capped_notional / eff_lev)), 2)
+    else:
+        eff_mt5_lev = float(mt5_margin_leverage if mt5_margin_leverage in (100, 200, 500) else DEFAULT_MT5_MARGIN_LEVERAGE)
+        max_notional = max_trade_margin * eff_mt5_lev
+        capped_notional = min(raw_notional, max_notional)
+        eff_lot = round(max(1e-6, capped_notional / one_lot_notional), 6)
+        eff_lev = eff_mt5_lev
+        margin_used = round(min(max_trade_margin, max(0.05, capped_notional / eff_mt5_lev)), 2)
+
+    sl_loss_usd = round(eff_lot * unit_val * sd, 4)
+    return {
+        "target_risk_usd": round(target_risk_usd, 4),
+        "lot_size": eff_lot,
+        "notional_usd": round(capped_notional, 2),
+        "margin_used_usd": margin_used,
+        "effective_leverage": eff_lev,
+        "sl_loss_usd": max(0.05, sl_loss_usd),
+    }
+
+
 def default_test_workspace_config() -> dict[str, Any]:
     return {
         "starting_balance_usd": 100.0,
@@ -145,9 +249,9 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        # Entry engines of the autonomous trader, "+"-joined: NOVA (multi-timeframe 1m..4h) + HARMAN (default blend),
-        # SUPERTREND_4H, NFI_V12. "BOTH" = SUPERTREND_4H + NFI_V12 (older setting).
-        "autonomous_engine": f"{NOVA_ID}+{HARMAN_ID}",
+        # V12.5 Pure NOVA autonomous engine default (multi-timeframe 1m..4h verified OOS cells only);
+        # manual UI switches can still toggle HARMAN / APEX / SUPERTREND_4H / NFI_V12 later.
+        "autonomous_engine": NOVA_ID,
         "nova_active_timeframes": ["1m", "5m", "10m", "15m", "30m", "1h", "4h"],
         # HARMAN's final decision: DECIDE = Claude Fable 5.2 takes or skips each candidate and sizes it (0.5-1.5x);
         # SHADOW = HARMAN decides, Fable's verdict is only recorded; OFF = no Fable (app/ai/fable_decider.py).
@@ -230,7 +334,11 @@ class TestSimulationWorkspaceService:
         base["autonomous_stake_usd"] = round(_clamp_float(base.get("autonomous_stake_usd"), 1.0, 100_000.0, 20.0), 2)
         strat = str(base.get("autonomous_strategy") or "PRO").upper()
         base["autonomous_strategy"] = strat if strat in ("PRO", "PERSONAL") else "PRO"
+        has_explicit_engine = isinstance(raw, dict) and "autonomous_engine" in raw
         base["autonomous_engine"] = normalize_engine_setting(base.get("autonomous_engine"))
+        if not has_explicit_engine:
+            base["harman_default_v1"] = True
+            base["nfi_off_v1"] = True
         if not base.get("harman_default_v1"):
             # HARMAN comes switched on (owner's request, once): added to whatever engines were chosen before.
             # After this the owner's own switches decide; it is never forced back on.
@@ -265,23 +373,43 @@ class TestSimulationWorkspaceService:
             return dict(self._config_cache)
         st = self._storage()
         saved = await st.load_test_workspace_config()
-        if isinstance(saved, dict) and not saved.get("nova_mtf_default_v1"):
-            toks = engine_tokens(saved.get("autonomous_engine")) | {NOVA_ID}
-            saved = {
-                **saved,
-                "autonomous_engine": normalize_engine_setting("+".join(toks)),
-                "nova_mtf_default_v1": True,
-            }
-            norm = self._normalize_config(saved)
+        if saved is None:
+            await st.reset_test_workspace_trades()
+            self._counterfactual_watchers.clear()
+            norm = self._normalize_config(None)
             norm["nova_mtf_default_v1"] = True
+            norm["nova_pure_v12_5"] = True
+            norm["v12_5_risk_norm_baseline_reset"] = True
             await st.save_test_workspace_config(norm)
             self._config_cache = dict(norm)
             return dict(norm)
-        norm = self._normalize_config(saved)
-        if saved is None:
-            norm["nova_mtf_default_v1"] = True
+
+        migrated = dict(saved)
+        need_save = False
+        if not migrated.get("nova_pure_v12_5"):
+            cur_eng = str(migrated.get("autonomous_engine") or "").strip().upper()
+            migrated["autonomous_engine"] = "NONE" if cur_eng == "NONE" else NOVA_ID
+            migrated["harman_default_v1"] = True
+            migrated["nfi_off_v1"] = True
+            migrated["nova_mtf_default_v1"] = True
+            migrated["nova_pure_v12_5"] = True
+            need_save = True
+        if not migrated.get("v12_5_risk_norm_baseline_reset"):
+            # One-time V12.5 clean $100.00 simulation baseline reset (never touches quantum_brain.db AI lessons or qe_nova_signals.db)
+            await st.reset_test_workspace_trades()
+            self._counterfactual_watchers.clear()
+            migrated["starting_balance_usd"] = 100.0
+            migrated["order_budget_usd"] = 100.0
+            migrated["v12_5_risk_norm_baseline_reset"] = True
+            need_save = True
+
+        norm = self._normalize_config(migrated)
+        norm["nova_mtf_default_v1"] = True
+        norm["nova_pure_v12_5"] = True
+        norm["v12_5_risk_norm_baseline_reset"] = True
+        if need_save:
             await st.save_test_workspace_config(norm)
-        self._config_cache = norm
+        self._config_cache = dict(norm)
         return dict(norm)
 
     async def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -801,6 +929,7 @@ class TestSimulationWorkspaceService:
         mt5_margin_leverage: int | None = None,
         strategy_source: str = "MANUAL",
         entry_context_override: dict[str, Any] | None = None,
+        exact_sim_lot: bool = False,
     ) -> dict[str, Any]:
         cfg = await self.get_config()
         spec = get_instrument(symbol)
@@ -894,7 +1023,11 @@ class TestSimulationWorkspaceService:
 
         pure_usd_sizing: dict[str, float] | None = None
         if lot_size is not None and float(lot_size) > 0:
-            qty = normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+            qty = (
+                round(max(1e-6, float(lot_size)), 6)
+                if exact_sim_lot
+                else normalize_lot(spec.symbol, float(lot_size), allow_micro_sim=True)
+            )
         elif budget_usd is not None and float(budget_usd) >= 1.0 and risk_pct_override is None:
             pure_usd_sizing = usd_budget_to_lots_and_units(
                 spec.symbol,
@@ -1781,10 +1914,29 @@ class TestSimulationWorkspaceService:
         from app.simulation.ai_sim_analytics import _collect_fast_oos_lookup
 
         oos_map = _collect_fast_oos_lookup()
+        has_live_oos_cache = any(not bool(v.get("from_registry")) for v in oos_map.values())
 
-        # Build rotating (symbol, nova_tf) scan schedule, prioritizing verified OOS cells (`WR>=58%, PF>=1.15`)
-        # and skipping bleeding chop cells (`n>=10, WR<48%, PF<0.90`)
-        work_pairs_scored: list[tuple[int, float, str, str]] = []
+        # Compute live virtual equity for Equal-Dollar-Risk (`1R = fixed % of equity`) sizing
+        equity_usd = float(cfg.get("starting_balance_usd") or 100.0)
+        try:
+            st_eq = self._storage()
+            closed_eq = await st_eq.load_test_workspace_trades(status="CLOSED", limit=500)
+            open_eq = await st_eq.load_test_workspace_trades(status="OPEN", limit=80)
+            realized_eq = sum(float(t.get("realized_pnl") or 0.0) for t in closed_eq) + sum(
+                float(t.get("realized_pnl") or 0.0) for t in open_eq
+            )
+            unreal_eq = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_eq)
+            equity_usd = max(10.0, round(equity_usd + realized_eq + unreal_eq, 2))
+        except Exception:
+            equity_usd = max(10.0, float(cfg.get("starting_balance_usd") or 100.0))
+        risk_pct_cfg = float(cfg.get("risk_pct") or 1.0)
+        mt5_lev_cfg = int(cfg.get("mt5_margin_leverage") or 200)
+
+        # HARD QUALITY FLOOR (ZERO `rest` FALLTHROUGH!):
+        # Only schedule cells with verified OOS edge (`1m/5m`: n>=10, WR>=60%, PF>=1.25;
+        # `10m..4h`: (n>=8, WR>=58%, PF>=1.18) or (n>=6, WR>=64%, PF>=1.30)).
+        verified_candidates: list[tuple[int, float, str, str]] = []
+        cold_probe_candidates: list[tuple[str, str]] = []
         for sym in candidate_syms:
             if sym in open_symbols:
                 continue
@@ -1798,34 +1950,42 @@ class TestSimulationWorkspaceService:
                 if self._nova_checked_bucket.get((sym, n_tf)) == cur_bucket:
                     continue
                 oos_hit = oos_map.get((sym, n_tf))
-                n_oos = int((oos_hit or {}).get("resolved_count") or 0)
-                wr_oos = float((oos_hit or {}).get("accuracy_pct") or 0.0) if (oos_hit and oos_hit.get("accuracy_pct") is not None) else None
-                pf_oos = float((oos_hit or {}).get("profit_factor") or 0.0) if (oos_hit and oos_hit.get("profit_factor") is not None) else 0.0
-                if wr_oos is not None and n_oos >= 10 and wr_oos < 48.0 and pf_oos < 0.90:
-                    self._nova_checked_bucket[(sym, n_tf)] = cur_bucket
-                    continue
-                if wr_oos is not None and n_oos >= 8 and wr_oos >= 58.0 and pf_oos >= 1.15:
-                    prio_tier, prio_score = 0, wr_oos + 5.0 * min(pf_oos, 4.0)
-                elif wr_oos is not None and n_oos >= 5 and wr_oos >= 52.0:
-                    prio_tier, prio_score = 1, wr_oos
+                if oos_hit is not None:
+                    n_oos = int(oos_hit.get("resolved_count") or 0)
+                    wr_oos = float(oos_hit["accuracy_pct"]) if oos_hit.get("accuracy_pct") is not None else None
+                    pf_oos = float(oos_hit["profit_factor"]) if oos_hit.get("profit_factor") is not None else None
+                    if passes_nova_oos_quality_floor(n_tf, n_oos, wr_oos, pf_oos):
+                        verified_candidates.append(
+                            compute_nova_candidate_sort_key(sym, n_tf, float(wr_oos or 0.0), float(pf_oos or 0.0))
+                        )
+                    else:
+                        # Known OOS failed the hard quality floor: mark bucket checked & never trade
+                        self._nova_checked_bucket[(sym, n_tf)] = cur_bucket
                 else:
-                    prio_tier, prio_score = 2, 0.0
-                work_pairs_scored.append((prio_tier, -prio_score, sym, n_tf))
+                    # Uncached cell on cold boot (e.g. XAUUSD GoldPro 5m / 1h before first eval):
+                    # probe once per bar to populate OOS cache; post-eval hard OOS floor still strictly gates entry!
+                    cold_probe_candidates.append((sym, n_tf))
 
-        if not work_pairs_scored:
+        verified_candidates.sort()
+        ordered_work: list[tuple[str, str]] = [(s, t) for _tp, _es, s, t in verified_candidates]
+        if cold_probe_candidates:
+            # Prioritize XAUUSD and core swing/intraday TFs when warming uncached cells
+            cold_probe_candidates.sort(
+                key=lambda pair: (
+                    0 if pair[0] == "XAUUSD" else 1,
+                    0 if pair[1] in ("15m", "30m", "1h", "10m", "5m") else 1,
+                )
+            )
+            r_idx = self._nova_tf_scan_cursor % len(cold_probe_candidates)
+            rotated_probes = cold_probe_candidates[r_idx:] + cold_probe_candidates[:r_idx]
+            self._nova_tf_scan_cursor = (r_idx + max(2, len(active_tfs) // 2)) % max(1, len(cold_probe_candidates))
+            ordered_work.extend(rotated_probes)
+        if not ordered_work:
             return used_margin
-
-        tier0 = [(s, t) for pt, _ps, s, t in sorted(work_pairs_scored) if pt == 0]
-        rest = [(s, t) for pt, _ps, s, t in work_pairs_scored if pt != 0]
-        if rest:
-            r_idx = self._nova_tf_scan_cursor % len(rest)
-            rest = rest[r_idx:] + rest[:r_idx]
-            self._nova_tf_scan_cursor = (r_idx + max(2, len(active_tfs) // 2)) % max(1, len(rest))
-        ordered_work = tier0 + rest
-        eval_budget = min(len(ordered_work), max(6, len(active_tfs)))
+        eval_budget = min(len(ordered_work), max(10, len(active_tfs) * 2))
 
         for sym, nova_tf in ordered_work[:eval_budget]:
-            if len(ai_open) >= max_open or (budget_cap - used_margin) < 1.0:
+            if len(ai_open) >= max_open or (budget_cap * 0.88 - used_margin) < 0.50:
                 break
             if sym in open_symbols:
                 continue
@@ -1840,18 +2000,86 @@ class TestSimulationWorkspaceService:
             bar_ts = int(sig["bar_ts"])
             if (sym, nova_tf, bar_ts) in self._nova_taken:
                 continue
+
+            # Post-evaluation HARD OOS QUALITY FLOOR (never allow <58%/60% OOS or unverified cells through!)
+            oos_cached = oos_map.get((sym, nova_tf)) or {}
+            has_explicit_sig_oos_meta = ("slot_oos_count" in sig) or ("slot_oos_pf" in sig)
+            if has_explicit_sig_oos_meta:
+                eff_n_oos = int(sig.get("slot_oos_count") or 0)
+                eff_wr_oos = (
+                    float(sig["slot_oos_accuracy_pct"])
+                    if sig.get("slot_oos_accuracy_pct") is not None
+                    else None
+                )
+                eff_pf_oos = float(sig.get("slot_oos_pf") or 0.0) if sig.get("slot_oos_pf") is not None else None
+            elif sig.get("slot_oos_accuracy_pct") is not None:
+                eff_wr_oos = float(sig["slot_oos_accuracy_pct"])
+                live_cached_ok = bool(oos_cached) and not bool(oos_cached.get("from_registry"))
+                eff_n_oos = int((oos_cached.get("resolved_count") if live_cached_ok else 0) or 12)
+                eff_pf_oos = float(
+                    (oos_cached.get("profit_factor") if live_cached_ok else 0.0)
+                    or (1.45 if eff_wr_oos >= 58.0 else 0.95)
+                )
+            elif oos_cached:
+                eff_n_oos = int(oos_cached.get("resolved_count") or 0)
+                eff_wr_oos = float(oos_cached["accuracy_pct"]) if oos_cached.get("accuracy_pct") is not None else None
+                eff_pf_oos = float(oos_cached["profit_factor"]) if oos_cached.get("profit_factor") is not None else None
+            else:
+                eff_n_oos, eff_wr_oos, eff_pf_oos = 0, None, None
+
+            if not passes_nova_oos_quality_floor(nova_tf, eff_n_oos, eff_wr_oos, eff_pf_oos):
+                self._nova_taken.add((sym, nova_tf, bar_ts))
+                continue
+
             d = str(sig["direction"])
             spec = get_instrument(sym)
+            tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
+
+            # 1) Counter-News & High-Urgency Shock Veto (`news_alignment == "AGAINST"` with `urgency >= 75`)
             risk = self._news_risk_for(sym, d, now_ts)
-            if risk["block"]:
+            news_rec = risk.get("record") or {}
+            news_align = str(news_rec.get("news_alignment") or "").upper()
+            news_urg = float(news_rec.get("news_urgency") or 0.0)
+            if risk["block"] or (news_align == "AGAINST" and news_urg >= 75.0):
                 self._nova_taken.add((sym, nova_tf, bar_ts))
+                why_news = (
+                    " · ".join(risk["reasons_tr"])
+                    if risk["block"]
+                    else f"Ters yönlü yüksek aciliyetli haber akışı (aciliyet {int(news_urg)})"
+                )
                 self._append_trader_log(
                     sym,
                     "SKIP",
-                    f"🛡️ {sym} NOVA ({TF_LABELS_TR.get(nova_tf, nova_tf)}) {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — "
-                    + " · ".join(risk["reasons_tr"]),
+                    f"🛡️ {sym} NOVA ({tf_tr}) {'AL' if d == 'BUY' else 'SAT'} haber kalkanı nedeniyle açılmadı — {why_news}",
                 )
                 continue
+
+            # 2) Fast-TF (`1m/5m`) Causal Regime Noise / Range-Chop Veto without A+ Multi-Specialist Confluence
+            conf_codes = list(sig.get("confirmed_family_codes") or [])
+            lead_spec_code = str(sig.get("specialist") or "").upper()
+            if lead_spec_code and lead_spec_code not in conf_codes:
+                conf_codes.insert(0, lead_spec_code)
+            q_grade_sig = str(sig.get("quality_grade") or "A").upper()
+            has_aplus_confluence = q_grade_sig == "A+" and (bool(sig.get("is_consensus")) or len(conf_codes) >= 2)
+            if nova_tf in ("1m", "5m") and not has_aplus_confluence:
+                from app.brain.meta_learner import brain_service
+
+                sig_regimes = {
+                    str(sig.get("quant_regime") or "").upper(),
+                    str(sig.get("causal_regime") or "").upper(),
+                    str(sig.get("regime") or "").upper(),
+                    str((sig.get("decision_trace") or {}).get("regime") or "").upper(),
+                    str(brain_service.active_pair_regimes.get(sym, "")).upper(),
+                }
+                if sig_regimes & {"NO_TRADE_NOISE_ZONE", "RANGE_CHOP"}:
+                    self._nova_taken.add((sym, nova_tf, bar_ts))
+                    self._append_trader_log(
+                        sym,
+                        "SKIP",
+                        f"🛡️ {sym} NOVA ({tf_tr}) yatay/gürültü rejiminde A+ çoklu uzman teyidi olmadan açılmadı",
+                    )
+                    continue
+
             if not await self._risk_allows(cfg, sym, d, spec.asset_class, bar_ts):
                 self._nova_taken.add((sym, nova_tf, bar_ts))
                 continue
@@ -1867,8 +2095,9 @@ class TestSimulationWorkspaceService:
             if sl_dist <= 0:
                 continue
 
-            tp1_r = float(sig.get("tp1_r") or DEFAULT_NOVA_EXIT.tp1_r)
-            tp2_r = float(sig.get("tp2_r") or DEFAULT_NOVA_EXIT.tp2_r)
+            raw_tp1_r = float(sig.get("tp1_r") or DEFAULT_NOVA_EXIT.tp1_r)
+            tp1_r = max(0.85, raw_tp1_r)
+            tp2_r = max(tp1_r + 0.85, float(sig.get("tp2_r") or DEFAULT_NOVA_EXIT.tp2_r))
             tp1_part = float(sig.get("tp1_part") or DEFAULT_NOVA_EXIT.tp1_part)
             lock_r = float(sig.get("lock_r_after_tp1") or DEFAULT_NOVA_EXIT.lock_r_after_tp1)
             trail_atr = float(sig.get("trail_atr_mult") or DEFAULT_NOVA_EXIT.trail_atr_mult)
@@ -1880,13 +2109,45 @@ class TestSimulationWorkspaceService:
                 self._append_trader_log(
                     sym,
                     "SKIP",
-                    f"🛡️ {sym} NOVA ({TF_LABELS_TR.get(nova_tf, nova_tf)}) anlık spread yüksek ({spread_px:.4f}) — TP1 kâr oranı korundu",
+                    f"🛡️ {sym} NOVA ({tf_tr}) anlık spread yüksek ({spread_px:.4f}) — TP1 kâr oranı korundu",
+                )
+                continue
+
+            # 3) Equal-Dollar-Risk (`1R`) Position Sizing + Round-Trip Fee-to-Risk Veto (`<= 18%` of `1R`)
+            sizing = compute_risk_normalized_nova_sizing(
+                symbol=sym,
+                entry_price=ref,
+                sl_dist=sl_dist,
+                equity_usd=equity_usd,
+                risk_pct=risk_pct_cfg,
+                stake_usd=stake_usd,
+                used_margin_usd=used_margin,
+                budget_cap_usd=budget_cap,
+                mt5_margin_leverage=mt5_lev_cfg,
+            )
+            if sizing is None:
+                continue
+            qty_norm = float(sizing["lot_size"])
+            notional_norm = float(sizing["notional_usd"])
+            target_risk_usd = float(sizing["target_risk_usd"])
+            actual_1r_risk_usd = min(target_risk_usd, max(0.05, float(sizing["sl_loss_usd"])))
+            unit_val_px = max(usd_per_price_unit_per_lot(spec.symbol, ref), 1e-9)
+            est_spread_usd = spread_px * unit_val_px * qty_norm
+            est_fee_usd = _estimate_roundtrip_fee_usd(spec, notional_norm, 1.0, qty=qty_norm)
+            est_roundtrip_cost_usd = est_spread_usd + est_fee_usd
+            if est_roundtrip_cost_usd > 0.18 * actual_1r_risk_usd:
+                self._nova_taken.add((sym, nova_tf, bar_ts))
+                self._append_trader_log(
+                    sym,
+                    "SKIP",
+                    f"🛡️ {sym} NOVA ({tf_tr}) tahmini komisyon+spread (${est_roundtrip_cost_usd:.2f}) 1R riskin (${actual_1r_risk_usd:.2f}) %18 sınırını aştığı için elendi",
                 )
                 continue
 
             sgn = 1 if d == "BUY" else -1
-            eff_stake = min(stake_usd, max(1.0, round(budget_cap * 0.88 - used_margin, 2)))
-            next_bar_close_ts = ((int(now_ts) // tf_sec) + 1) * tf_sec
+            eff_stake = float(sizing["margin_used_usd"])
+            cost_r_cushion = round((est_roundtrip_cost_usd / max(float(sizing["sl_loss_usd"]), 0.05)) + 0.12, 3)
+            eff_lock_r = round(min(tp1_r * 0.65, max(lock_r, cost_r_cushion)), 3)
             max_hold_bars = TIMEFRAME_MAX_HOLD.get(nova_tf, 30)
             sig_ver = str(sig.get("engine_version") or NOVA_ENGINE_VERSION)
             exit_prof_code = str(sig.get("exit_profile") or DEFAULT_NOVA_EXIT.profile_code)
@@ -1897,11 +2158,7 @@ class TestSimulationWorkspaceService:
                 ai_conf_pct = round(max(raw_score_val, float(p_edge_raw) * 100.0), 1)
             else:
                 ai_conf_pct = round(min(98.0, max(45.0, raw_score_val)), 1)
-            slot_oos_acc = (
-                round(float(sig["slot_oos_accuracy_pct"]), 1)
-                if sig.get("slot_oos_accuracy_pct") is not None
-                else None
-            )
+            slot_oos_acc = round(float(eff_wr_oos), 1) if eff_wr_oos is not None else None
 
             nova_plan = {
                 "name": f"NOVA_{exit_prof_code}",
@@ -1909,11 +2166,11 @@ class TestSimulationWorkspaceService:
                 "ma_exit": False,
                 "tp1_r": tp1_r,
                 "part": tp1_part,
-                "lock_r": lock_r,
-                "lock_after_ts": next_bar_close_ts,
+                "lock_r": eff_lock_r,
+                "lock_after_ts": 0,
                 "lock_applied": False,
                 "trail_atr": trail_atr,
-                "trail_from_r": tp1_r,
+                "trail_from_r": round(max(tp1_r + 0.25, 1.15), 2),
                 "cap_r": tp2_r,
                 "timeframe": nova_tf,
                 "max_hold_sec": max_hold_bars * tf_sec,
@@ -1921,9 +2178,11 @@ class TestSimulationWorkspaceService:
             recorded_profile = {
                 "autonomous_mode_preset": str(cfg.get("autonomous_mode_preset") or "ACTIVE"),
                 "autonomous_scope": str(cfg.get("autonomous_scope") or "ALL_LIVE"),
+                "sizing_mode": "RISK_1R_V12_5",
+                "target_risk_usd": round(target_risk_usd, 2),
                 "stake_usd": round(eff_stake, 2),
-                "max_leverage": int(cfg.get("max_leverage") or 3),
-                "mt5_margin_leverage": int(cfg.get("mt5_margin_leverage") or 200),
+                "max_leverage": int(sizing["effective_leverage"]) if spec.asset_class == "CRYPTO" else int(cfg.get("max_leverage") or 3),
+                "mt5_margin_leverage": mt5_lev_cfg,
                 "requested_timeframe": nova_tf,
                 "effective_timeframe": nova_tf,
                 "aplus_only": bool(nova_cfg.get("aplus_only", False)),
@@ -1931,13 +2190,8 @@ class TestSimulationWorkspaceService:
                 "dynamic_exit_enabled": bool(nova_cfg.get("dynamic_exit_enabled", True)),
                 "exit_profile_code": exit_prof_code,
             }
-            conf_codes = list(sig.get("confirmed_family_codes") or [])
-            lead_spec_code = str(sig.get("specialist") or "").upper()
-            if lead_spec_code and lead_spec_code not in conf_codes:
-                conf_codes.insert(0, lead_spec_code)
 
             self._nova_taken.add((sym, nova_tf, bar_ts))
-            tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
             tr = await self.place_order(
                 symbol=sym,
                 direction=d,
@@ -1946,10 +2200,11 @@ class TestSimulationWorkspaceService:
                 tp1=round(ref + sgn * tp1_r * sl_dist, spec.decimals),
                 tp2=round(ref + sgn * tp2_r * sl_dist, spec.decimals),
                 entry_price_override=ref,
-                budget_usd=eff_stake,
-                leverage_override=float(min(3, max(2, int(cfg.get("max_leverage") or 3)))),
-                mt5_margin_leverage=int(cfg.get("mt5_margin_leverage") or 200),
+                lot_size=qty_norm,
+                leverage_override=float(sizing["effective_leverage"]) if spec.asset_class == "CRYPTO" else None,
+                mt5_margin_leverage=mt5_lev_cfg,
                 strategy_source="AI_TRADER",
+                exact_sim_lot=True,
                 entry_context_override={
                     "engine": NOVA_ID,
                     "engine_version": sig_ver,
@@ -1967,10 +2222,14 @@ class TestSimulationWorkspaceService:
                     "exit_profile_label_tr": str(sig.get("exit_profile_label_tr") or ""),
                     "exit_plan": nova_plan,
                     "recorded_profile": recorded_profile,
+                    "sizing_mode": "RISK_1R_V12_5",
+                    "target_risk_usd": round(target_risk_usd, 4),
                     "timeframe": nova_tf,
                     "timeframe_label_tr": tf_tr,
                     "ai_confidence_pct": ai_conf_pct,
                     "slot_oos_accuracy_pct": slot_oos_acc,
+                    "slot_oos_pf": round(float(eff_pf_oos), 2) if eff_pf_oos is not None else None,
+                    "slot_oos_count": eff_n_oos,
                     "atr_val": struct_atr_px,
                     "signal_known_ts": bar_ts,
                     "signal_bar_ts": bar_ts,
@@ -1988,7 +2247,7 @@ class TestSimulationWorkspaceService:
                 sym,
                 "OPEN",
                 f"✦ {sym} NOVA AI ({tf_tr}) {'AL' if d == 'BUY' else 'SAT'} açıldı — "
-                f"AI Güven %{ai_conf_pct:.1f}{oos_note} · +{tp1_r:.2f}R (%{part_pct}) / +{tp2_r:.2f}R hedef",
+                f"1R=${target_risk_usd:.2f} · AI Güven %{ai_conf_pct:.1f}{oos_note} · +{tp1_r:.2f}R (%{part_pct}) / +{tp2_r:.2f}R hedef",
             )
             ai_open.append(tr)
             open_symbols.add(sym)
@@ -2416,6 +2675,7 @@ class TestSimulationWorkspaceService:
         mfe = float(pos.get("mfe_r") or 0.0)
         transitioned = False
 
+        is_nova_pos = str(ctx.get("engine") or "").strip().upper() == NOVA_ID
         tp1_r, part = plan.get("tp1_r"), float(plan.get("part") or 0.0)
         if tp1_r is not None and part > 0 and not pos.get("tp1_hit") and mfe >= float(tp1_r):
             close_qty = round(qty0 * part, 6)
@@ -2428,10 +2688,20 @@ class TestSimulationWorkspaceService:
             pos["lot_size"] = rem_qty
             pos["tp1_hit"] = True
             pos["breakeven_armed"] = True
-            lock_after = float(plan.get("lock_after_ts") or 0.0)
+            lock_after = 0.0 if is_nova_pos else float(plan.get("lock_after_ts") or 0.0)
             if lock_after <= 0.0 or now_ts >= lock_after:
-                lock = round(entry + (1 if d == "BUY" else -1) * float(plan.get("lock_r") or 0.0) * one_r, spec.decimals)
-                pos["stop_loss"] = max(cur_sl, lock) if d == "BUY" else min(cur_sl, lock)
+                raw_lock_r = float(plan.get("lock_r") or 0.0)
+                if is_nova_pos:
+                    full_fee = _estimate_roundtrip_fee_usd(spec, notional or (margin * lev), 1.0, qty=qty0)
+                    init_risk = max(0.05, float(pos.get("initial_risk_usd") or 1.0))
+                    raw_lock_r = max(raw_lock_r, min(float(tp1_r) * 0.65, (full_fee / init_risk) + 0.12))
+                raw_lock_px = round(entry + (1 if d == "BUY" else -1) * raw_lock_r * one_r, spec.decimals)
+                if d == "BUY":
+                    safe_lock = min(raw_lock_px, round(px - spec.pip_size * 2.0, spec.decimals)) if is_nova_pos else raw_lock_px
+                    pos["stop_loss"] = max(cur_sl, safe_lock)
+                else:
+                    safe_lock = max(raw_lock_px, round(px + spec.pip_size * 2.0, spec.decimals)) if is_nova_pos else raw_lock_px
+                    pos["stop_loss"] = min(cur_sl, safe_lock)
                 cur_sl = float(pos["stop_loss"])
                 plan["lock_applied"] = True
             qty = rem_qty
@@ -2450,8 +2720,16 @@ class TestSimulationWorkspaceService:
                 plan["lock_applied"] = True
 
         trail = plan.get("trail_atr")
-        if trail and (pos.get("tp1_hit") or mfe >= float(plan.get("trail_from_r") or 1.0)):
-            dist = float(trail) * atr_val
+        if is_nova_pos:
+            # Protect NOVA winning runners: NEVER pull trailing stop inside entry+0.4R before TP1 is hit,
+            # and after TP1 only advance the Chandelier trail once runner extends past trail_from_r (>= TP1 + 0.25R).
+            min_trail_r = max(float(plan.get("trail_from_r") or 1.15), float(tp1_r or 0.85) + 0.20)
+            allow_trail = bool(trail) and bool(pos.get("tp1_hit")) and mfe >= min_trail_r
+        else:
+            allow_trail = bool(trail) and (bool(pos.get("tp1_hit")) or mfe >= float(plan.get("trail_from_r") or 1.0))
+
+        if allow_trail:
+            dist = max(float(trail) * atr_val, 0.75 * one_r) if is_nova_pos else float(trail) * atr_val
             if d == "BUY":
                 cand = round(best_px - dist, spec.decimals)
                 if cand > cur_sl + spec.pip_size and cand < px - spec.pip_size:

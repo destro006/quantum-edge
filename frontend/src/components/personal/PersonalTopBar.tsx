@@ -32,6 +32,7 @@ import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { PersonalViewMenu } from "@/components/personal/PersonalViewMenu";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
+import { fmtFixed, fmtLocaleUsd, isFiniteNum } from "@/lib/numFormat";
 import type { PersonalConfig } from "@/lib/personalApi";
 
 const TF_OPTIONS = [
@@ -296,7 +297,7 @@ export function PersonalTopBar({
                   <>
                     <PlugZap className="w-3 h-3 text-long shrink-0" />
                     <span>
-                      ${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      ${fmtLocaleUsd(liveBalanceUsd)}
                     </span>
                   </>
                 ) : (
@@ -408,13 +409,13 @@ export function PersonalTopBar({
 
             <div className="flex items-baseline gap-2 font-mono tabular-nums whitespace-nowrap pl-1">
               <span className="text-sm font-bold text-ink">
-                {curPrice !== undefined ? curPrice.toFixed(decimals) : "—"}
+                {isFiniteNum(curPrice) ? fmtFixed(curPrice, decimals) : "—"}
               </span>
-              <span className={`text-[11px] ${curChg >= 0 ? "text-long" : "text-short"}`}>
-                {curChg >= 0 ? "+" : ""}
-                {curChg.toFixed(2)}%
+              <span className={`text-[11px] ${(isFiniteNum(curChg) ? curChg : 0) >= 0 ? "text-long" : "text-short"}`}>
+                {(isFiniteNum(curChg) ? curChg : 0) >= 0 ? "+" : ""}
+                {fmtFixed(curChg, 2, "0.00")}%
               </span>
-              {spreadPips !== undefined && (
+              {isFiniteNum(spreadPips) && (
                 <span className="hidden 2xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#080B0F] border border-[#1E2636] text-muted">
                   Spread {spreadPips.toFixed(1)}p
                 </span>
@@ -559,7 +560,7 @@ export function PersonalTopBar({
                 <>
                   <PlugZap className="w-3.5 h-3.5 text-long shrink-0" />
                   <span>
-                    🟢 ${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    🟢 ${fmtLocaleUsd(liveBalanceUsd)}
                   </span>
                 </>
               ) : (
@@ -597,7 +598,7 @@ export function PersonalTopBar({
             <ListTree className="w-3.5 h-3.5 text-gold" />
           </button>
           <span className="md:hidden font-mono text-xs font-bold tabular-nums text-ink whitespace-nowrap">
-            {curPrice !== undefined ? curPrice.toFixed(decimals) : "—"}
+            {isFiniteNum(curPrice) ? fmtFixed(curPrice, decimals) : "—"}
           </span>
         </div>
 

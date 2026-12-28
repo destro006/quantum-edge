@@ -52,7 +52,7 @@ _REMOVE_KEYS = frozenset({
 _CODE_KEYS = frozenset({"veto_type", "veto_code", "gate_code", "filter_code"})
 _CODE_INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:EMA|SMA|WMA|HMA|RSI|STOCH(?:RSI)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|PSAR|VWAP|AVWAP|BB|BOLLINGER|"
-    r"KELTNER|DONCHIAN|ICHIMOKU|SUPERTREND|FIB(?:ONACCI)?|HURST|KAUFMAN|ZSCORE|CHOP|CHANDELIER)(?![A-Za-z])",
+    r"KELTNER|DONCHIAN|ICHIMOKU|SUPERTREND|HALFTREND|VORTEX|FIB(?:ONACCI)?|HURST|KAUFMAN|ZSCORE|CHOP|CHANDELIER)(?![A-Za-z])",
     re.IGNORECASE,
 )
 # filter / veto explanations carry the rule itself ("HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters"): only the label
@@ -72,7 +72,7 @@ _CHEAP_MARKERS = tuple(sorted(
 ))
 _INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
-    r"PSAR|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|Fib(?:onacci)?|Hurst|Kaufman|Z-?score|"
+    r"PSAR|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|HalfTrend|Vortex|Fib(?:onacci)?|Hurst|Kaufman|Z-?score|"
     r"Chandelier|Heikin[- ]?Ashi|Williams\s*%R)(?![A-Za-z_])[\s\d.,/:+\-–%=]*",
     re.IGNORECASE,
 )
@@ -219,13 +219,16 @@ def redact(obj: Any, _depth: int = 0) -> Any:
         out: dict[str, Any] = {}
         is_signal = "direction" in obj and any(k in obj for k in ("sl_price", "entry_price", "stop_loss", "entry_low"))
         is_gate = "passed" in obj and isinstance(obj.get("key"), str)
+        is_personal_cfg = "enabled_pairs" in obj or "indicators_config" in obj
         for k, v in obj.items():
             if k in _REMOVE_KEYS:
                 continue
             if k == "indicators" and isinstance(v, dict) and "ema20" in v:
                 out[k] = v  # public chart plotting series (EMA ribbon / VWAP line the member sees on the chart)
-            elif k in ("custom_lines", "oscillators", "indicators_config", "buy_sell_settings"):
-                out[k] = v  # the member's own chart tools (standard indicators they configured themselves)
+            elif k in ("custom_lines", "oscillators", "indicators_config", "buy_sell_settings") or (
+                k == "strategy_params" and is_personal_cfg
+            ):
+                out[k] = v  # the member's own chart tools & personal workspace strategy_params
             elif k in _DROP_KEYS:
                 out[k] = _empty_like(v)
             elif k in _RENAME_KEYS:
@@ -263,6 +266,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
     if isinstance(obj, str):
         if " " in obj and _INDICATOR_RE.search(obj):
             return scrub_indicators(obj)
+        if re.search(r"(?:halftrend|vortex)", obj, re.IGNORECASE):
+            return scrub_indicators(obj) or "Quantum AI"
         return scrub_text(obj)
     return obj
 

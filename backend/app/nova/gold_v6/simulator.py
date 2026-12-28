@@ -275,6 +275,7 @@ def simulate_nova_candidate_at(
     warmup_bars: int = 210,
     slippage_bps: float = 0.0,
     entry_delay_bars: int = 0,
+    own_atr_sl_bounds: tuple[float, float] | None = None,
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
@@ -302,6 +303,12 @@ def simulate_nova_candidate_at(
     tf_scale = TF_STRUCTURAL_ATR_SCALE.get(timeframe, 1.0)
     struct_atr_px = atr_val * tf_scale
     raw_struct_risk = float(sl_atr_mult) * struct_atr_px
+    if own_atr_sl_bounds is not None:
+        lo_m, hi_m = float(own_atr_sl_bounds[0]), float(own_atr_sl_bounds[1])
+        lo_px = max(1e-9, lo_m * atr_val)
+        hi_px = max(lo_px, hi_m * atr_val)
+        raw_struct_risk = min(hi_px, max(lo_px, raw_struct_risk))
+        struct_atr_px = min(struct_atr_px, raw_struct_risk)
     eff_cost_rate = max(0.0, float(cost_rate)) + slip_rate
     cost_px = eff_cost_rate * entry_raw
     min_viable_risk = cost_px / max(exit_plan.tp1_r * (exit_plan.max_fee_to_tp1_ratio - 0.005), 1e-9)
@@ -310,6 +317,12 @@ def simulate_nova_candidate_at(
         return None
 
     risk = max(raw_struct_risk, min_viable_risk)
+    if own_atr_sl_bounds is not None:
+        hi_px = max(1e-9, float(own_atr_sl_bounds[1]) * atr_val)
+        if min_viable_risk > hi_px:
+            return None
+        risk = min(risk, hi_px)
+    eff_trail_scale = min(tf_scale, risk / max(atr_val, 1e-9)) if own_atr_sl_bounds is not None else tf_scale
     fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
     if fee_ratio > exit_plan.max_fee_to_tp1_ratio:
         return None
@@ -413,7 +426,7 @@ def simulate_nova_candidate_at(
         if part_done and exit_plan.trail_atr_mult > 0:
             atr_k = float(atr[k]) if (math.isfinite(atr[k]) and atr[k] > 0) else atr_val
             best = max(best, fav) if d == 1 else min(best, fav)
-            tr_sl = best - d * exit_plan.trail_atr_mult * atr_k * tf_scale
+            tr_sl = best - d * exit_plan.trail_atr_mult * atr_k * eff_trail_scale
             sl = max(sl, tr_sl) if d == 1 else min(sl, tr_sl)
 
     resolved = True

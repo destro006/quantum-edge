@@ -53,6 +53,7 @@ import {
 } from "@/lib/chartDeepApi";
 import { readCachedCandles, writeCachedCandles } from "@/lib/candleCache";
 import type { Mt5MarginLeverage } from "@/lib/lots";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import type { PersonalChartMarker, PersonalConfig, PersonalSignalsResponse } from "@/lib/personalApi";
 import type { ChartZoneOverlay } from "@/lib/types";
 import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
@@ -87,6 +88,50 @@ const RANGE_PILLS: { key: ChartHistoryRangeKey; label: string; title: string }[]
 ];
 
 type OscKey = "rsi" | "macd" | "stoch_rsi" | "atr";
+
+export function sanitizeSeriesAsc<T extends { time: unknown }>(
+  rows: readonly T[] | null | undefined,
+  valueKeys: (keyof T)[],
+  allowOptionalValueKey?: keyof T,
+): T[] {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const valid: T[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const tNum = Number(row.time);
+    if (!Number.isFinite(tNum) || tNum <= 0) continue;
+    let ok = true;
+    for (const vk of valueKeys) {
+      if (!isFiniteNum(Number(row[vk]))) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    if (allowOptionalValueKey !== undefined && row[allowOptionalValueKey] !== undefined) {
+      if (!isFiniteNum(Number(row[allowOptionalValueKey]))) continue;
+    }
+    valid.push({ ...row, time: tNum as unknown as T["time"] });
+  }
+  valid.sort((a, b) => Number(a.time) - Number(b.time));
+  const dedup: T[] = [];
+  for (const item of valid) {
+    const tCur = Number(item.time);
+    if (dedup.length > 0 && Number(dedup[dedup.length - 1].time) === tCur) {
+      dedup[dedup.length - 1] = item;
+    } else {
+      dedup.push(item);
+    }
+  }
+  return dedup;
+}
+
+function sanitizeMarkersAsc(markers: SeriesMarker<Time>[]): SeriesMarker<Time>[] {
+  if (!Array.isArray(markers) || markers.length === 0) return [];
+  return sortMarkers(
+    markers.filter((m) => m && Number.isFinite(Number(m.time)) && Number(m.time) > 0)
+  );
+}
 
 function fmtSignalTsTr(sec: number): string {
   try {
@@ -555,7 +600,7 @@ export const PersonalChart = memo(function PersonalChart({
     if (!cs || !chart) return;
 
     if (!data || data.candles.length === 0) {
-      const cachedBars = readCachedCandles(sym, tf);
+      const cachedBars = sanitizeSeriesAsc(readCachedCandles(sym, tf), ["open", "high", "low", "close"]);
       if (cachedBars.length > 0) {
         cs.applyOptions({
           priceFormat: {
@@ -564,16 +609,27 @@ export const PersonalChart = memo(function PersonalChart({
             minMove: Number((1 / Math.pow(10, Math.min(dec, 5))).toFixed(Math.min(dec, 5))),
           },
         });
-        const cachedShown = isHa ? toHeikinAshi(cachedBars) : cachedBars;
-        cs.setData(
-          cachedShown.map((c) => ({
-            time: c.time as unknown as Time,
-            open: c.open,
-            high: c.high,
-            low: c.low,
-            close: c.close,
-          }))
+        const cachedShown = sanitizeSeriesAsc(
+          isHa ? toHeikinAshi(cachedBars) : cachedBars,
+          ["open", "high", "low", "close"]
         );
+        if (cachedShown.length === 0) {
+          setUsingCachedCandles(false);
+          return;
+        }
+        try {
+          cs.setData(
+            cachedShown.map((c) => ({
+              time: c.time as unknown as Time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+            }))
+          );
+        } catch {
+          // ignore malformed cache bar
+        }
         haPrevRef.current = isHa && cachedShown.length > 1 ? cachedShown[cachedShown.length - 2] : null;
         haLastRef.current = isHa ? cachedShown[cachedShown.length - 1] : null;
         const cTail = cachedBars[cachedBars.length - 1];
@@ -600,7 +656,9 @@ export const PersonalChart = memo(function PersonalChart({
     writeCachedCandles(data.symbol, data.timeframe, data.candles);
 
     const useDeep = rangeKey !== "1G" && deepHistory && deepHistory.symbol === data.symbol && deepHistory.candles.length > 0;
-    const sourceCandles = useDeep ? deepHistory.candles : data.candles;
+    const rawSourceCandles: readonly OhlcBar[] = useDeep ? deepHistory.candles : data.candles;
+    const sourceCandles = sanitizeSeriesAsc(rawSourceCandles, ["open", "high", "low", "close"]);
+    if (sourceCandles.length === 0) return;
 
     const key = `${data.symbol}:${data.timeframe}:${rangeKey}:${useDeep ? deepHistory.effective_timeframe : "live"}`;
     const isNew = lastKeyRef.current !== key;
@@ -613,7 +671,11 @@ export const PersonalChart = memo(function PersonalChart({
       },
     });
 
-    const shownCandles: OhlcBar[] = isHa ? toHeikinAshi(sourceCandles) : sourceCandles;
+    const shownCandles: OhlcBar[] = sanitizeSeriesAsc(
+      isHa ? toHeikinAshi(sourceCandles) : sourceCandles,
+      ["open", "high", "low", "close"]
+    );
+    if (shownCandles.length === 0) return;
     haPrevRef.current = isHa && shownCandles.length > 1 ? shownCandles[shownCandles.length - 2] : null;
     haLastRef.current = isHa ? shownCandles[shownCandles.length - 1] : null;
     const candleData = shownCandles.map((c) => ({
@@ -623,7 +685,11 @@ export const PersonalChart = memo(function PersonalChart({
       low: c.low,
       close: c.close,
     }));
-    cs.setData(candleData);
+    try {
+      cs.setData(candleData);
+    } catch {
+      return;
+    }
     const tail = sourceCandles[sourceCandles.length - 1];
     lastBarRef.current = { time: tail.time, open: tail.open, high: tail.high, low: tail.low, close: tail.close };
 
@@ -666,33 +732,59 @@ export const PersonalChart = memo(function PersonalChart({
     }
     // Every historical BUY / SELL signal is a native marker (glued to its bar, never culled on collision);
     // the overlay only draws the live / forming setup boxes.
-    cs.setMarkers(sortMarkers(markers));
+    try {
+      cs.setMarkers(sanitizeMarkersAsc(markers));
+    } catch {
+      // ignore invalid marker sequence
+    }
 
     // Overlays on 1G view (or when timeframe resolution was not coarsened)
     const overlaysCompatible = !useDeep || deepHistory.effective_timeframe === data.timeframe;
-    if (overlaysCompatible && config.show_supertrend && data.overlays?.supertrend?.length) {
-      const stPts = data.overlays.supertrend;
-      stUpRef.current?.setData(
-        stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
-          p.trend === "UP" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
-        )
-      );
-      stDownRef.current?.setData(
-        stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
-          p.trend === "DOWN" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
-        )
-      );
-    } else {
-      stUpRef.current?.setData([]);
-      stDownRef.current?.setData([]);
-    }
+    try {
+      if (overlaysCompatible && config.show_supertrend && data.overlays?.supertrend?.length) {
+        const stPts = sanitizeSeriesAsc(data.overlays.supertrend, ["value"]);
+        stUpRef.current?.setData(
+          sanitizeSeriesAsc(
+            stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
+              p.trend === "UP" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
+            ),
+            [],
+            "value" as never
+          )
+        );
+        stDownRef.current?.setData(
+          sanitizeSeriesAsc(
+            stPts.map((p): LineData<Time> | WhitespaceData<Time> =>
+              p.trend === "DOWN" ? { time: p.time as unknown as Time, value: p.value } : { time: p.time as unknown as Time }
+            ),
+            [],
+            "value" as never
+          )
+        );
+      } else {
+        stUpRef.current?.setData([]);
+        stDownRef.current?.setData([]);
+      }
 
-    if (overlaysCompatible && config.show_rsi_bands && data.overlays?.rsi_upper?.length) {
-      rsiUpRef.current?.setData(data.overlays.rsi_upper.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
-      rsiLoRef.current?.setData(data.overlays.rsi_lower.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
-    } else {
-      rsiUpRef.current?.setData([]);
-      rsiLoRef.current?.setData([]);
+      if (overlaysCompatible && config.show_rsi_bands && data.overlays?.rsi_upper?.length) {
+        rsiUpRef.current?.setData(
+          sanitizeSeriesAsc(
+            data.overlays.rsi_upper.map((p) => ({ time: p.time as unknown as Time, value: p.value })),
+            ["value"]
+          )
+        );
+        rsiLoRef.current?.setData(
+          sanitizeSeriesAsc(
+            (data.overlays.rsi_lower ?? []).map((p) => ({ time: p.time as unknown as Time, value: p.value })),
+            ["value"]
+          )
+        );
+      } else {
+        rsiUpRef.current?.setData([]);
+        rsiLoRef.current?.setData([]);
+      }
+    } catch {
+      // ignore malformed overlay series
     }
 
     const customLines = overlaysCompatible ? data.overlays?.custom_lines ?? [] : [];
@@ -727,7 +819,16 @@ export const PersonalChart = memo(function PersonalChart({
       } else {
         s.applyOptions({ color: line.color, lineStyle: lStyle });
       }
-      s.setData(line.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
+      try {
+        s.setData(
+          sanitizeSeriesAsc(
+            (line.points ?? []).map((p) => ({ time: p.time as unknown as Time, value: p.value })),
+            ["value"]
+          )
+        );
+      } catch {
+        // ignore malformed custom line points
+      }
     }
 
     const zones = (overlaysCompatible ? data.overlays?.smc_zones ?? [] : []) as unknown as ChartZoneOverlay[];
@@ -735,28 +836,44 @@ export const PersonalChart = memo(function PersonalChart({
 
     if (effectiveOsc && oscLineARef.current && oscLineBRef.current && oscHistRef.current) {
       const osc = data.overlays?.oscillators;
-      if (effectiveOsc === "rsi" && osc?.rsi?.points?.length) {
-        oscHistRef.current.setData([]);
-        oscLineARef.current.setData(osc.rsi.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
-        oscLineBRef.current.setData([]);
-      } else if (effectiveOsc === "macd" && osc?.macd?.points?.length) {
-        oscHistRef.current.setData(
-          osc.macd.points.map((p) => ({
-            time: p.time as unknown as Time,
-            value: p.hist,
-            color: p.hist >= 0 ? "rgba(0, 200, 150, 0.55)" : "rgba(242, 73, 92, 0.55)",
-          }))
-        );
-        oscLineARef.current.setData(osc.macd.points.map((p) => ({ time: p.time as unknown as Time, value: p.macd })));
-        oscLineBRef.current.setData(osc.macd.points.map((p) => ({ time: p.time as unknown as Time, value: p.signal })));
-      } else if (effectiveOsc === "atr" && osc?.atr?.points?.length) {
-        oscHistRef.current.setData([]);
-        oscLineARef.current.setData(osc.atr.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })));
-        oscLineBRef.current.setData([]);
-      } else if (data.overlays?.stoch_rsi?.length) {
-        oscHistRef.current.setData([]);
-        oscLineARef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.k })));
-        oscLineBRef.current.setData(data.overlays.stoch_rsi.map((p) => ({ time: p.time as unknown as Time, value: p.d })));
+      try {
+        if (effectiveOsc === "rsi" && osc?.rsi?.points?.length) {
+          oscHistRef.current.setData([]);
+          oscLineARef.current.setData(
+            sanitizeSeriesAsc(
+              osc.rsi.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })),
+              ["value"]
+            )
+          );
+          oscLineBRef.current.setData([]);
+        } else if (effectiveOsc === "macd" && osc?.macd?.points?.length) {
+          const macdValid = sanitizeSeriesAsc(osc.macd.points, ["hist", "macd", "signal"]);
+          oscHistRef.current.setData(
+            macdValid.map((p) => ({
+              time: p.time as unknown as Time,
+              value: p.hist,
+              color: p.hist >= 0 ? "rgba(0, 200, 150, 0.55)" : "rgba(242, 73, 92, 0.55)",
+            }))
+          );
+          oscLineARef.current.setData(macdValid.map((p) => ({ time: p.time as unknown as Time, value: p.macd })));
+          oscLineBRef.current.setData(macdValid.map((p) => ({ time: p.time as unknown as Time, value: p.signal })));
+        } else if (effectiveOsc === "atr" && osc?.atr?.points?.length) {
+          oscHistRef.current.setData([]);
+          oscLineARef.current.setData(
+            sanitizeSeriesAsc(
+              osc.atr.points.map((p) => ({ time: p.time as unknown as Time, value: p.value })),
+              ["value"]
+            )
+          );
+          oscLineBRef.current.setData([]);
+        } else if (data.overlays?.stoch_rsi?.length) {
+          const stochValid = sanitizeSeriesAsc(data.overlays.stoch_rsi, ["k", "d"]);
+          oscHistRef.current.setData([]);
+          oscLineARef.current.setData(stochValid.map((p) => ({ time: p.time as unknown as Time, value: p.k })));
+          oscLineBRef.current.setData(stochValid.map((p) => ({ time: p.time as unknown as Time, value: p.d })));
+        }
+      } catch {
+        // ignore malformed oscillator bars
       }
     }
 
@@ -843,47 +960,64 @@ export const PersonalChart = memo(function PersonalChart({
 
     if (!clickedAiPack) return;
     const act = clickedAiPack.active;
-    clickedLinesRef.current.push(
-      cs.createPriceLine({
-        price: act.entry_price,
-        color: "#38BDF8",
-        lineWidth: 2,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: `🎯 Giriş (${act.direction}): ${act.entry_price.toFixed(dec)}`,
-      }),
-      cs.createPriceLine({
-        price: act.sl_price,
-        color: "#F2495C",
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `🛑 AI SL (-$${act.risk_usd.toFixed(2)} · -1.0R)`,
-      }),
-      cs.createPriceLine({
-        price: act.tp1_price,
-        color: "#00C896",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: `🎯 AI TP1 (+$${act.tp1_profit_usd.toFixed(2)} · +${act.tp1_rr}R)`,
-      }),
-      cs.createPriceLine({
-        price: act.tp2_price,
-        color: "#10B981",
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `🚀 AI TP2 (+$${act.tp2_profit_usd.toFixed(2)} · +${act.net_rr}R)`,
-      })
-    );
+    if (!act || !isFiniteNum(act.entry_price) || act.entry_price <= 0) return;
+    try {
+      clickedLinesRef.current.push(
+        cs.createPriceLine({
+          price: act.entry_price,
+          color: "#38BDF8",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `🎯 Giriş (${act.direction}): ${fmtFixed(act.entry_price, dec)}`,
+        })
+      );
+      if (isFiniteNum(act.sl_price) && act.sl_price > 0) {
+        clickedLinesRef.current.push(
+          cs.createPriceLine({
+            price: act.sl_price,
+            color: "#F2495C",
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `🛑 AI SL (-$${fmtFixed(act.risk_usd, 2, "0.00")} · -1.0R)`,
+          })
+        );
+      }
+      if (isFiniteNum(act.tp1_price) && act.tp1_price > 0) {
+        clickedLinesRef.current.push(
+          cs.createPriceLine({
+            price: act.tp1_price,
+            color: "#00C896",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `🎯 AI TP1 (+$${fmtFixed(act.tp1_profit_usd, 2, "0.00")} · +${act.tp1_rr ?? 0}R)`,
+          })
+        );
+      }
+      if (isFiniteNum(act.tp2_price) && act.tp2_price > 0) {
+        clickedLinesRef.current.push(
+          cs.createPriceLine({
+            price: act.tp2_price,
+            color: "#10B981",
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `🚀 AI TP2 (+$${fmtFixed(act.tp2_profit_usd, 2, "0.00")} · +${act.net_rr ?? 0}R)`,
+          })
+        );
+      }
+    } catch {
+      // ignore unmount/priceLine errors
+    }
   }, [clickedAiPack, dec]);
 
   // 60fps imperative live candle update
   useEffect(() => {
     const cs = candleRef.current;
     const base = lastBarRef.current;
-    if (!cs || !base || !liveTick || !data) return;
+    if (!cs || !base || !liveTick || !isFiniteNum(liveTick.price) || liveTick.price <= 0 || !data) return;
     const effTf = rangeKey !== "1G" && deepHistory ? deepHistory.effective_timeframe : data.timeframe;
     const step = TF_SEC[effTf] ?? 300;
     const tickTs = Math.floor((liveTick.timestamp || Math.floor(Date.now() / 1000)) / step) * step;
@@ -1258,7 +1392,7 @@ export const PersonalChart = memo(function PersonalChart({
               📊 Dönem ({rangeKey}): <strong className="text-ink">{scorecard.total}</strong> Sinyal ·{" "}
               <strong className="text-long">{scorecard.wins} Doğru (✅)</strong> ·{" "}
               <strong className="text-amber-300">{scorecard.losses} Hatalı/Stop (❌)</strong> · Net İsabet:{" "}
-              <strong className="text-[#38BDF8]">%{scorecard.win_rate_pct.toFixed(1)}</strong>
+              <strong className="text-[#38BDF8]">%{fmtFixed(scorecard.win_rate_pct, 1, "0.0")}</strong>
               {immutablePack?.trend_filter?.applied && immutablePack.trend_filter.hidden > 0 && (
                 <span
                   data-testid="chart-trend-filter-note"
@@ -1377,7 +1511,7 @@ export const PersonalChart = memo(function PersonalChart({
           >
             <span className="font-mono font-bold text-[#38BDF8]">
               🎯 Seçilen Plan ({clickedAiPack.active.direction === "BUY" ? "AL" : "SAT"}):{" "}
-              {clickedAiPack.clicked_entry_price.toFixed(dec)}
+              {fmtFixed(clickedAiPack.clicked_entry_price, dec)}
             </span>
             <button
               type="button"
@@ -1456,12 +1590,12 @@ export const PersonalChart = memo(function PersonalChart({
 
         {/* Live Bid/Ask Price Pill + Candle Countdown */}
         <div className="pointer-events-none absolute top-2 sm:top-2.5 right-14 z-10 flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
-          {ask !== undefined && (
+          {isFiniteNum(ask) && (
             <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-long/15 border border-long/40 text-long">
               BUY {ask.toFixed(dec)}
             </span>
           )}
-          {bid !== undefined && (
+          {isFiniteNum(bid) && (
             <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-short/15 border border-short/40 text-short">
               SELL {bid.toFixed(dec)}
             </span>

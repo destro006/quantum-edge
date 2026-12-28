@@ -85,6 +85,15 @@ def evaluate_v6_cell_sync(
     ns = learning_namespace(symbol)
     sym_u = str(symbol).upper()
     is_crypto = v6_group(symbol, asset_class) == "CRYPTO"
+    if sym_u == "XAUUSD":
+        if nova_tf in ("1m", "5m", "10m", "15m", "30m"):
+            kwargs = {**kwargs, "one_open_per_side": bool(kwargs.get("one_open_per_side", True))}
+        if nova_tf in ("10m", "15m"):
+            kwargs = {
+                **kwargs,
+                "post_sl_cooldown_bars": int(kwargs.get("post_sl_cooldown_bars", 2)),
+                "own_atr_sl_bounds": kwargs.get("own_atr_sl_bounds", (0.80, 2.20)),
+            }
     accepted = set(inspect.signature(v6.evaluate_nova_series_sync).parameters)
     fwd = {k: v for k, v in kwargs.items() if k in accepted and k not in ("symbol", "nova_tf", "closed_bars", "asset_class")}
     fwd["adaptive_weights_pack"] = namespace_weights_pack_v6(kwargs.get("adaptive_weights_pack"), symbol, ns)

@@ -47,6 +47,7 @@ import {
 } from "@/lib/chartDeepApi";
 import { readCachedCandles, writeCachedCandles } from "@/lib/candleCache";
 import { formatFeedState, formatTrendLock } from "@/lib/i18n";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import { DEFAULT_TRADE_USD, getLotSpec, type Mt5MarginLeverage } from "@/lib/lots";
 import { useTerminalStore, type OverlayToggles } from "@/store/useTerminalStore";
 import { ZonePrimitive } from "@/components/ZonePrimitive";
@@ -844,11 +845,11 @@ export function ChartWorkspace() {
               </span>
             )}
             <span className="font-mono text-sm sm:text-base font-bold tabular-nums text-ink">
-              {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
+              {isFiniteNum(tick?.price) ? tick.price.toFixed(dec) : "—"}
             </span>
             <span
               className={`font-mono text-xs tabular-nums ${
-                (tick?.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"
+                (isFiniteNum(tick?.change_24h_pct) ? tick.change_24h_pct : 0) >= 0 ? "text-long" : "text-short"
               }`}
               title={
                 isTr
@@ -856,8 +857,8 @@ export function ChartWorkspace() {
                   : `Daily anchor: ${tick?.daily_change_anchor ?? "UTC 00:00"}`
               }
             >
-              {(tick?.change_24h_pct ?? 0) >= 0 ? "+" : ""}
-              {tick?.change_24h_pct.toFixed(2)}%
+              {(isFiniteNum(tick?.change_24h_pct) ? tick.change_24h_pct : 0) >= 0 ? "+" : ""}
+              {fmtFixed(tick?.change_24h_pct, 2, "0.00")}%
             </span>
             <span className="text-[11px] font-mono text-muted tabular-nums">
               {tick?.spread_pips}p
@@ -992,7 +993,7 @@ export function ChartWorkspace() {
             }`}
           >
             {showPastSignals ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>{immutableSignals ? `NFI ${immutableSignals.scorecard.total} sinyal · ${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%${immutableSignals.scorecard.win_rate_pct.toFixed(0)})` : "NFI Sinyalleri"}</span>
+            <span>{immutableSignals ? `NFI ${immutableSignals.scorecard.total} sinyal · ${immutableSignals.scorecard.wins}✅/${immutableSignals.scorecard.losses}❌ (%${fmtFixed(immutableSignals.scorecard.win_rate_pct, 0, "0")})` : "NFI Sinyalleri"}</span>
           </button>
 
           <button
@@ -1142,12 +1143,12 @@ export function ChartWorkspace() {
             ))}
           </select>
           <span className="font-mono text-[11px] font-bold tabular-nums text-ink shrink-0">
-            {tick?.price !== undefined ? tick.price.toFixed(dec) : "—"}
+            {isFiniteNum(tick?.price) ? tick.price.toFixed(dec) : "—"}
           </span>
-          {tick?.change_24h_pct !== undefined && (
-            <span className={`font-mono text-[10.5px] tabular-nums shrink-0 ${(tick.change_24h_pct ?? 0) >= 0 ? "text-long" : "text-short"}`}>
-              {(tick.change_24h_pct ?? 0) >= 0 ? "+" : ""}
-              {(tick.change_24h_pct ?? 0).toFixed(2)}%
+          {isFiniteNum(tick?.change_24h_pct) && (
+            <span className={`font-mono text-[10.5px] tabular-nums shrink-0 ${tick.change_24h_pct >= 0 ? "text-long" : "text-short"}`}>
+              {tick.change_24h_pct >= 0 ? "+" : ""}
+              {tick.change_24h_pct.toFixed(2)}%
             </span>
           )}
           <div

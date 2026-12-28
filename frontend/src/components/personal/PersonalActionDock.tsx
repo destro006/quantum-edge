@@ -35,8 +35,22 @@ import type {
   PersonalConfig,
   PersonalPaperSummary,
   PersonalSignalsResponse,
+  PersonalStrategyParams,
 } from "@/lib/personalApi";
 import { useBudgetPrefill } from "@/lib/memberPrefs";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
+
+const DEFAULT_DOCK_STRATEGY_PARAMS: PersonalStrategyParams = {
+  min_rr: 1.65,
+  sl_atr_mult: 1.35,
+  tp1_rr_mult: 1.65,
+  tp2_rr_mult: 2.75,
+  sensitivity: "BALANCED",
+  max_fee_erosion_pct: 15,
+  rsi_exhaust_period: 4,
+  rsi_overbought: 78,
+  rsi_oversold: 22,
+};
 
 export interface EditableOrderLevels {
   entry: number;
@@ -219,23 +233,25 @@ export function PersonalActionDock({
     }
   }, [paperSummary?.starting_balance_usd, config.paper_starting_balance_usd, config.order_budget_usd, editingSimBalance]);
 
-  const dec = signalData?.decimals ?? 2;
+  const dec = isFiniteNum(signalData?.decimals) ? signalData!.decimals : 2;
   const activeSig = signalData?.active_signal;
   const ai = signalData?.ai_insight;
-  const latestAtr = signalData?.overlays?.latest_atr ?? 0;
-  const basePrice = curPrice ?? signalData?.tick?.price ?? 0;
-  const liveMarketEntry =
+  const latestAtr = isFiniteNum(signalData?.overlays?.latest_atr) ? signalData!.overlays.latest_atr! : 0;
+  const rawBasePrice = curPrice ?? signalData?.tick?.price ?? 0;
+  const basePrice = isFiniteNum(rawBasePrice) ? rawBasePrice : 0;
+  const rawMarketEntry =
     activeSide === "BUY"
       ? ask ?? basePrice
       : bid ?? basePrice;
+  const liveMarketEntry = isFiniteNum(rawMarketEntry) ? rawMarketEntry : basePrice;
 
   // Compute dynamic live SL/TP offsets anchored to clamped ATR or active signal geometry
   const computeSyncedLevels = (side: "BUY" | "SELL", refPrice: number): EditableOrderLevels | null => {
-    if (refPrice <= 0) return null;
-    const sp = config.strategy_params;
-    const slMult = sp?.sl_atr_mult ?? 1.35;
-    const tp1Mult = sp?.tp1_rr_mult ?? 1.65;
-    const tp2Mult = Math.max(sp?.min_rr ?? 1.65, sp?.tp2_rr_mult ?? 2.75);
+    if (!isFiniteNum(refPrice) || refPrice <= 0) return null;
+    const sp = { ...DEFAULT_DOCK_STRATEGY_PARAMS, ...(config.strategy_params || {}) };
+    const slMult = Number(sp.sl_atr_mult) || 1.35;
+    const tp1Mult = Number(sp.tp1_rr_mult) || 1.65;
+    const tp2Mult = Math.max(Number(sp.min_rr) || 1.65, Number(sp.tp2_rr_mult) || 2.75);
 
     let slDist = latestAtr > 0 ? latestAtr * slMult : refPrice * 0.0022;
     if (activeSig && activeSig.entry_price > 0 && activeSig.sl_price > 0) {
@@ -361,41 +377,64 @@ export function PersonalActionDock({
 
   // Live-interpolated RSI & AI telemetry between 2.5s server polls so AI Card updates on every tick!
   const liveAiView = useMemo(() => {
-    if (!ai) return null;
-    const snapEntry = ai.recommended_entry || basePrice || 1;
+    if (!ai || typeof ai !== "object") return null;
+    const recEntry = Number(ai.recommended_entry) || basePrice || 1;
+    const recSl = Number(ai.recommended_sl) || recEntry * 0.995;
+    const recTp1 = Number(ai.recommended_tp1) || recEntry * 1.005;
+    const recTp2 = Number(ai.recommended_tp2) || recEntry * 1.01;
+    const supLv = Number(ai.support_level) || recEntry;
+    const resLv = Number(ai.resistance_level) || recEntry;
+    const pTech = Number(ai.pillars?.technical) || 50;
+    const pMom = Number(ai.pillars?.momentum) || 50;
+    const pNews = Number(ai.pillars?.news) || 50;
+    const pRisk = Number(ai.pillars?.risk_spread) || 50;
+
+    const snapEntry = recEntry;
     const tickRef = basePrice > 0 ? basePrice : snapEntry;
     const atrUnit = Math.max(latestAtr, snapEntry * 0.0018, 1e-6);
     const signedMoveAtr = (tickRef - snapEntry) / atrUnit;
 
-    const baseRsi = signalData?.overlays?.latest_rsi ?? 50;
+    const baseRsi = Number(signalData?.overlays?.latest_rsi) || 50;
     const liveRsi = Number(Math.max(4, Math.min(96, baseRsi + signedMoveAtr * 3.2)).toFixed(1));
 
     const aiDir = ai.bias === "BUY" || ai.bias === "AL" ? "BUY" : ai.bias === "SELL" || ai.bias === "SAT" ? "SELL" : null;
     const alignedDelta = aiDir === "BUY" ? signedMoveAtr * 2.4 : aiDir === "SELL" ? -signedMoveAtr * 2.4 : 0;
-    const liveMomentum = Number(Math.max(5, Math.min(99, ai.pillars.momentum + alignedDelta)).toFixed(1));
-    const liveTech = Number(Math.max(5, Math.min(99, ai.pillars.technical + alignedDelta * 0.6)).toFixed(1));
+    const liveMomentum = Number(Math.max(5, Math.min(99, pMom + alignedDelta)).toFixed(1));
+    const liveTech = Number(Math.max(5, Math.min(99, pTech + alignedDelta * 0.6)).toFixed(1));
     const liveConf = Math.round(
       Math.max(
         1,
         Math.min(
           99,
-          liveTech * 0.4 + liveMomentum * 0.25 + ai.pillars.news * 0.2 + ai.pillars.risk_spread * 0.15
+          liveTech * 0.4 + liveMomentum * 0.25 + pNews * 0.2 + pRisk * 0.15
         )
       )
     );
-    const slSpan = Math.max(Math.abs(tickRef - ai.recommended_sl), snapEntry * 0.0005);
-    const tp2Span = Math.abs(ai.recommended_tp2 - tickRef);
+    const slSpan = Math.max(Math.abs(tickRef - recSl), snapEntry * 0.0005);
+    const tp2Span = Math.abs(recTp2 - tickRef);
     const liveRr = Number((tp2Span / slSpan).toFixed(2));
 
     return {
       ...ai,
+      recommended_entry: recEntry,
+      recommended_sl: recSl,
+      recommended_tp1: recTp1,
+      recommended_tp2: recTp2,
+      support_level: supLv,
+      resistance_level: resLv,
+      pillars: {
+        technical: pTech,
+        momentum: pMom,
+        news: pNews,
+        risk_spread: pRisk,
+      },
       liveRsi,
       liveConf,
       liveMomentum,
       liveTech,
       liveRr,
-      distToSupportPct: Number((((tickRef - ai.support_level) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
-      distToResistancePct: Number((((ai.resistance_level - tickRef) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
+      distToSupportPct: Number((((tickRef - supLv) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
+      distToResistancePct: Number((((resLv - tickRef) / Math.max(tickRef, 1e-6)) * 100).toFixed(2)),
     };
   }, [ai, basePrice, latestAtr, signalData?.overlays?.latest_rsi]);
 
@@ -445,12 +484,17 @@ export function PersonalActionDock({
 
   const applyAiLevels = () => {
     if (!ai) return;
+    const eVal = Number(ai.recommended_entry) || basePrice;
+    const slVal = Number(ai.recommended_sl) || eVal;
+    const tp1Val = Number(ai.recommended_tp1) || eVal;
+    const tp2Val = Number(ai.recommended_tp2) || eVal;
+    if (eVal <= 0) return;
     onLevelSyncModeChange?.("locked");
     onLevelsChange({
-      entry: Number(ai.recommended_entry.toFixed(dec)),
-      sl: Number(ai.recommended_sl.toFixed(dec)),
-      tp1: Number(ai.recommended_tp1.toFixed(dec)),
-      tp2: Number(ai.recommended_tp2.toFixed(dec)),
+      entry: Number(eVal.toFixed(dec)),
+      sl: Number(slVal.toFixed(dec)),
+      tp1: Number(tp1Val.toFixed(dec)),
+      tp2: Number(tp2Val.toFixed(dec)),
     });
   };
 
@@ -547,7 +591,7 @@ export function PersonalActionDock({
                 className="p-2 rounded-lg bg-indigo-500/12 border border-indigo-400/45 text-indigo-200 text-[10.5px] leading-snug"
               >
                 🌙 Küresel Altın/Forex piyasası şu an hafta sonu tatilinde (Son Kapanış:{" "}
-                <span className="font-mono font-semibold text-ink">{basePrice.toFixed(dec)}</span>
+                <span className="font-mono font-semibold text-ink">{fmtFixed(basePrice, dec)}</span>
                 {signalData?.tick?.reopens_at_tr ? ` · Açılış: ${signalData.tick.reopens_at_tr}` : ""}). Kripto
                 paritelerde 7/24 canlı işlem yapabilir veya 🧪 Test &amp; Simülasyon alanında strateji testi
                 çalıştırabilirsiniz.
@@ -596,7 +640,7 @@ export function PersonalActionDock({
                   activeSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/60"
                 }`}
               >
-                <span>🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
+                <span>🟢 BUY {isFiniteNum(ask ?? basePrice) && (ask ?? basePrice) > 0 ? fmtFixed(ask ?? basePrice, dec, "") : ""}</span>
                 <span className="text-[9.5px] font-mono text-ink/90">
                   {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
@@ -635,7 +679,7 @@ export function PersonalActionDock({
                   activeSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/60"
                 }`}
               >
-                <span>🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
+                <span>🔴 SELL {isFiniteNum(bid ?? basePrice) && (bid ?? basePrice) > 0 ? fmtFixed(bid ?? basePrice, dec, "") : ""}</span>
                 <span className="text-[9.5px] font-mono text-ink/90">
                   {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
@@ -793,30 +837,30 @@ export function PersonalActionDock({
               <div>
                 <span className="text-muted block">Beklenen Kâr (TP2)</span>
                 <span className="text-long font-bold">
-                  {metrics.expectedProfitUsd >= 0 ? "+" : ""}${metrics.expectedProfitUsd.toFixed(2)}
+                  {(metrics.expectedProfitUsd ?? 0) >= 0 ? "+" : ""}${fmtFixed(metrics.expectedProfitUsd, 2, "0.00")}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">Maks. Zarar (SL)</span>
-                <span className="text-short font-bold">-${metrics.riskUsd.toFixed(2)}</span>
+                <span className="text-short font-bold">-${fmtFixed(metrics.riskUsd, 2, "0.00")}</span>
               </div>
               <div>
                 <span className="text-muted block">Gerekli Teminat</span>
                 <span className="text-ink font-semibold">
-                  ${metrics.marginUsedUsd.toFixed(2)} ({levBadgeStr})
+                  ${fmtFixed(metrics.marginUsedUsd, 2, "0.00")} ({levBadgeStr})
                 </span>
               </div>
               <div>
                 <span className="text-muted block">Tahmini Likidasyon</span>
                 <span className="text-ink">
-                  {metrics.estLiqPrice > 0 ? metrics.estLiqPrice.toFixed(dec) : "—"}
+                  {isFiniteNum(metrics.estLiqPrice) && metrics.estLiqPrice > 0 ? metrics.estLiqPrice.toFixed(dec) : "—"}
                 </span>
               </div>
               <div className="col-span-2 pt-1 border-t border-[#141C28] flex items-center justify-between">
                 <span className="text-muted">R:R · Net ROE</span>
                 <span className="text-gold font-bold">
-                  1:{metrics.rr.toFixed(2)} · {metrics.netRoePct >= 0 ? "+" : ""}
-                  {metrics.netRoePct.toFixed(1)}% ROE
+                  1:{fmtFixed(metrics.rr, 2, "0.00")} · {(metrics.netRoePct ?? 0) >= 0 ? "+" : ""}
+                  {fmtFixed(metrics.netRoePct, 1, "0.0")}% ROE
                 </span>
               </div>
             </div>

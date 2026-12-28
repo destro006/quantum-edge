@@ -410,7 +410,9 @@ export function NovaAndLegacyControls({
           </div>
 
           {/* LIVE AI FAILURE ANALYSIS & DYNAMIC SOLUTION CARD */}
-          {aiCortex && (
+          {aiCortex &&
+            typeof aiCortex.ai_diagnosis_tr === "string" &&
+            aiCortex.ai_diagnosis_tr.length > 0 && (
             <div
               data-testid="nova-ai-cortex-card"
               className="mb-2 rounded-lg border border-sky-400/40 bg-sky-950/25 p-2.5 text-[10.5px] space-y-1.5"
@@ -430,18 +432,20 @@ export function NovaAndLegacyControls({
                 </button>
               </div>
               <div className="text-ink/95 leading-snug">{aiCortex.ai_diagnosis_tr}</div>
-              <div className="pt-1 border-t border-hairline/70 text-[10px] text-muted space-y-0.5">
-                <div>
-                  <span className="font-semibold text-ink/85">Baskın Kök Neden:</span>{" "}
-                  {aiCortex.dominant_pathology_tr} ({aiCortex.losses_analyzed} stop incelendi)
-                </div>
-                {aiCortex.active_archetype_boost_tr && (
+              {typeof aiCortex.dominant_pathology_tr === "string" && aiCortex.dominant_pathology_tr.length > 0 && (
+                <div className="pt-1 border-t border-hairline/70 text-[10px] text-muted space-y-0.5">
                   <div>
-                    <span className="font-semibold text-ink/85">Aktif AI Motor Önceliği:</span>{" "}
-                    {aiCortex.active_archetype_boost_tr}
+                    <span className="font-semibold text-ink/85">Baskın Kök Neden:</span>{" "}
+                    {aiCortex.dominant_pathology_tr} ({aiCortex.losses_analyzed ?? 0} stop incelendi)
                   </div>
-                )}
-              </div>
+                  {aiCortex.active_archetype_boost_tr && (
+                    <div>
+                      <span className="font-semibold text-ink/85">Aktif AI Motor Önceliği:</span>{" "}
+                      {aiCortex.active_archetype_boost_tr}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -477,14 +481,19 @@ export function NovaAndLegacyControls({
             </div>
           )}
 
-          {matchedPack?.xray && Object.keys(matchedPack.xray).length > 0 && (
+          {matchedPack?.xray &&
+            typeof matchedPack.xray.badge_tr === "string" &&
+            matchedPack.xray.badge_tr.length > 0 && (
             <div className="mb-2 rounded-lg border border-hairline bg-canvas/80 p-2 text-[10.5px] space-y-1">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="font-semibold text-emerald-300">{matchedPack.xray.badge_tr}</span>
-                <span className="text-muted font-mono">
-                  {matchedPack.micro_profile ? `${matchedPack.micro_profile} · ` : ""}ADX {matchedPack.xray.adx14} · RSI{" "}
-                  {matchedPack.xray.rsi14}
-                </span>
+                {(matchedPack.xray.adx14 !== undefined || matchedPack.xray.rsi14 !== undefined) && (
+                  <span className="text-muted font-mono">
+                    {matchedPack.micro_profile ? `${matchedPack.micro_profile} · ` : ""}
+                    {matchedPack.xray.adx14 !== undefined ? `ADX ${matchedPack.xray.adx14}` : ""}
+                    {matchedPack.xray.rsi14 !== undefined ? ` · RSI ${matchedPack.xray.rsi14}` : ""}
+                  </span>
+                )}
               </div>
               {matchedPack.xray.last_decision_trace?.decision === "ABSTAIN" &&
                 matchedPack.xray.last_decision_trace.veto_code && (

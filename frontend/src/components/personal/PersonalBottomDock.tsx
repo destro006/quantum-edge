@@ -10,6 +10,7 @@ import { useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
 import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import type { PersonalChartMarker, PersonalTrade } from "@/lib/personalApi";
 
 type BottomTab = "open" | "signals" | "ai";
@@ -152,9 +153,9 @@ export function PersonalBottomDock({
                           </div>
 
                           <div className="flex items-center gap-2.5 ml-auto">
-                            <span className={t.unrealized_pnl >= 0 ? "text-long font-bold" : "text-short font-bold"}>
-                              {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)} ({t.roe_pct >= 0 ? "+" : ""}
-                              %{t.roe_pct.toFixed(1)})
+                            <span className={(isFiniteNum(t.unrealized_pnl) ? t.unrealized_pnl : 0) >= 0 ? "text-long font-bold" : "text-short font-bold"}>
+                              {(isFiniteNum(t.unrealized_pnl) ? t.unrealized_pnl : 0) >= 0 ? "+" : ""}${fmtFixed(t.unrealized_pnl, 2, "0.00")} ({(isFiniteNum(t.roe_pct) ? t.roe_pct : 0) >= 0 ? "+" : ""}
+                              %{fmtFixed(t.roe_pct, 1, "0.0")})
                             </span>
                             <button
                               type="button"
@@ -223,16 +224,16 @@ export function PersonalBottomDock({
                     </div>
                     <span
                       className={
-                        m.outcome_r > 0
+                        (isFiniteNum(m.outcome_r) ? m.outcome_r : 0) > 0
                           ? "text-long font-bold"
-                          : m.outcome_r < 0
+                          : (isFiniteNum(m.outcome_r) ? m.outcome_r : 0) < 0
                             ? "text-short font-bold"
                             : "text-gold"
                       }
                     >
                       {m.status === "ACTIVE"
                         ? "AKTİF"
-                        : `${m.outcome_r >= 0 ? "+" : ""}${m.outcome_r.toFixed(1)}R`}
+                        : `${(isFiniteNum(m.outcome_r) ? m.outcome_r : 0) >= 0 ? "+" : ""}${fmtFixed(m.outcome_r, 1, "0.0")}R`}
                     </span>
                   </div>
                 ))}

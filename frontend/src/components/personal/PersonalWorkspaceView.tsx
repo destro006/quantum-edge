@@ -44,6 +44,7 @@ import {
   type PersonalStateResponse,
 } from "@/lib/personalApi";
 import { BUDGET_EVENT, useDefaultBudgetUsd } from "@/lib/memberPrefs";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 
 const FALLBACK_CONFIG: PersonalConfig = {
   enabled_pairs: ["BTC/USDT", "ETH/USDT", "XAUUSD"],
@@ -140,14 +141,14 @@ export function PersonalWorkspaceView() {
   const [buySellModalOpen, setBuySellModalOpen] = useState(false);
 
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
-  const [hasCustomPairOrder, setHasCustomPairOrder] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
+  const [hasCustomPairOrder, setHasCustomPairOrder] = useState<boolean>(false);
+  useEffect(() => {
     try {
-      return window.localStorage.getItem("qe:personal-custom-pair-order") === "1";
+      setHasCustomPairOrder(window.localStorage.getItem("qe:personal-custom-pair-order") === "1");
     } catch {
-      return false;
+      setHasCustomPairOrder(false);
     }
-  });
+  }, []);
   const [actionCollapsed, setActionCollapsed] = useState(false);
   const [foldableSplitOpen, setFoldableSplitOpen] = useState(true);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
@@ -278,7 +279,17 @@ export function PersonalWorkspaceView() {
     void refreshState();
   }, [refreshState]);
 
-  const cfg = state?.config ?? FALLBACK_CONFIG;
+  const cfg = useMemo<PersonalConfig>(() => {
+    if (!state?.config) return FALLBACK_CONFIG;
+    return {
+      ...FALLBACK_CONFIG,
+      ...state.config,
+      strategy_params: {
+        ...FALLBACK_CONFIG.strategy_params,
+        ...(state.config.strategy_params || {}),
+      },
+    };
+  }, [state?.config]);
 
   // Reset level sync mode to live when symbol changes
   useEffect(() => {
@@ -499,7 +510,7 @@ export function PersonalWorkspaceView() {
       const freshState = await personalApi.resetPaperAccount(newBal);
       setState(freshState);
       flashToast(
-        `Simülasyon hesabı ve geçmiş sıfırlandı ($${(freshState.paper_summary?.starting_balance_usd ?? newBal ?? 100).toFixed(2)})`
+        `Simülasyon hesabı ve geçmiş sıfırlandı ($${fmtFixed(freshState.paper_summary?.starting_balance_usd ?? newBal ?? 100, 2, "100.00")})`
       );
     } catch {
       flashToast("Simülasyon hesabı sıfırlanamadı", "err");
@@ -762,11 +773,15 @@ export function PersonalWorkspaceView() {
   };
 
   const activeTick = liveTicks[selectedSymbol];
-  const curPrice = activeTick?.price ?? signalData?.tick?.price;
-  const curAsk = activeTick?.ask ?? signalData?.tick?.ask ?? curPrice;
-  const curBid = activeTick?.bid ?? signalData?.tick?.bid ?? curPrice;
-  const curChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
-  const dec = signalData?.decimals ?? 2;
+  const rawCurPrice = activeTick?.price ?? signalData?.tick?.price;
+  const curPrice = isFiniteNum(rawCurPrice) ? rawCurPrice : undefined;
+  const rawCurAsk = activeTick?.ask ?? signalData?.tick?.ask ?? curPrice;
+  const curAsk = isFiniteNum(rawCurAsk) ? rawCurAsk : curPrice;
+  const rawCurBid = activeTick?.bid ?? signalData?.tick?.bid ?? curPrice;
+  const curBid = isFiniteNum(rawCurBid) ? rawCurBid : curPrice;
+  const rawCurChg = activeTick?.change_24h_pct ?? signalData?.tick?.change_24h_pct ?? 0;
+  const curChg = isFiniteNum(rawCurChg) ? rawCurChg : 0;
+  const dec = isFiniteNum(signalData?.decimals) ? signalData!.decimals : 2;
   const activeLot = lotBySymbol[selectedSymbol] ?? getLotSpec(selectedSymbol).minLot;
   const activeTradeUsd = usdBySymbol[selectedSymbol] ?? defaultUsd;
   const setActiveLot = useCallback(
@@ -903,7 +918,7 @@ export function PersonalWorkspaceView() {
         timeframe={timeframe}
         curPrice={curPrice}
         curChg={curChg}
-        spreadPips={signalData?.tick?.spread_pips}
+        spreadPips={isFiniteNum(signalData?.tick?.spread_pips) ? signalData!.tick.spread_pips : undefined}
         decimals={dec}
         activeIndicatorCount={activeIndicatorCount}
         feedStatus={activeTick?.status ?? signalData?.tick?.status}
@@ -1163,7 +1178,7 @@ export function PersonalWorkspaceView() {
               🟢 BUY · {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
             </span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
-              {curAsk !== undefined ? curAsk.toFixed(dec) : "—"}
+              {isFiniteNum(curAsk) ? curAsk.toFixed(dec) : "—"}
             </span>
           </button>
 
@@ -1177,7 +1192,7 @@ export function PersonalWorkspaceView() {
               🔴 SELL · {isLotMode ? formatLotLabel(selectedSymbol, activeLot) : formatUsdAmount(activeTradeUsd)}
             </span>
             <span className="text-[10px] font-mono tabular-nums text-ink">
-              {curBid !== undefined ? curBid.toFixed(dec) : "—"}
+              {isFiniteNum(curBid) ? curBid.toFixed(dec) : "—"}
             </span>
           </button>
 

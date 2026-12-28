@@ -315,6 +315,36 @@ def _collect_fast_oos_lookup() -> dict[tuple[str, str], dict[str, Any]]:
                 }
     except Exception:
         pass
+    try:
+        from app.nova.engine import load_nova_registry
+
+        reg = load_nova_registry()
+        for cell_key, slot in (reg.get("pair_slots") or {}).items():
+            if "|" not in cell_key or not isinstance(slot, dict):
+                continue
+            sym_r, tf_r = cell_key.split("|", 1)
+            # XAUUSD non-5m runs dedicated ANTI_GRAVITY_V6 gold engine (not nova_registry council slots)
+            if sym_r == "XAUUSD" and tf_r != "5m":
+                continue
+            if (sym_r, tf_r) in out:
+                continue
+            ev = slot.get("evidence") if isinstance(slot.get("evidence"), dict) else {}
+            oos_ev = (
+                ev.get("oos_30pct")
+                or ev.get("oos_15pct")
+                or ((ev.get("v12_gold_tournament") or {}).get("oos_15pct") if isinstance(ev.get("v12_gold_tournament"), dict) else None)
+            )
+            if isinstance(oos_ev, dict) and int(oos_ev.get("count") or 0) > 0 and oos_ev.get("win_rate_pct") is not None:
+                out[(sym_r, tf_r)] = {
+                    "symbol": sym_r,
+                    "timeframe": tf_r,
+                    "accuracy_pct": round(float(oos_ev["win_rate_pct"]), 1),
+                    "profit_factor": round(float(oos_ev.get("profit_factor") or 0.0), 2),
+                    "resolved_count": int(oos_ev["count"]),
+                    "from_registry": True,
+                }
+    except Exception:
+        pass
     return out
 
 

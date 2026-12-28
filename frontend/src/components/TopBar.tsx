@@ -24,6 +24,7 @@ import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { openRightSideAiAutopilotTab } from "@/lib/autopilotApi";
 import { openQuantumSpecialist } from "@/lib/assistantApi";
 import { formatBroker, formatFeedBadge } from "@/lib/i18n";
+import { fmtFixed, fmtLocaleUsd, isFiniteNum } from "@/lib/numFormat";
 import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
 import { useTerminalStore } from "@/store/useTerminalStore";
 
@@ -150,7 +151,7 @@ export function TopBar({
               <PlugZap className="w-3 h-3 shrink-0" />
               <span>
                 {liveBrokerConnected
-                  ? `$${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  ? `$${fmtLocaleUsd(liveBalanceUsd)}`
                   : isTr
                     ? "Borsa Bağla"
                     : "Connect"}
@@ -201,7 +202,7 @@ export function TopBar({
               <ChevronDown className="w-3 h-3 text-muted shrink-0" />
             </button>
 
-            {liveTick?.price !== undefined && (
+            {isFiniteNum(liveTick?.price) && (
               <span className="hidden sm:inline font-mono text-xs font-bold tabular-nums text-ink truncate">
                 {liveTick.price.toFixed(dec)}
               </span>
@@ -257,7 +258,7 @@ export function TopBar({
             <div className="flex items-center gap-2 text-xs shrink-0">
               <span className="font-mono font-semibold text-ink whitespace-nowrap">{activeInst.symbol}</span>
               <span className="hidden 2xl:inline text-muted truncate max-w-[150px]">{activeInst.engine_label}</span>
-              {activeInst.tick?.price !== undefined && (
+              {isFiniteNum(activeInst.tick?.price) && (
                 <span className="font-mono text-xs tabular-nums text-gold whitespace-nowrap">
                   {activeInst.tick.price.toFixed(activeInst.decimals)}
                 </span>
@@ -314,7 +315,7 @@ export function TopBar({
             </span>
             <span className="text-long font-bold 2xl:hidden">{isTr ? "CANLI" : "LIVE"}</span>
             <span className="hidden 2xl:inline text-muted tabular-nums">
-              · {isTr ? `Son: ${ageSec.toFixed(1)}sn` : `${ageSec.toFixed(1)}s`}
+              · {isTr ? `Son: ${fmtFixed(ageSec, 1, "0.1")}sn` : `${fmtFixed(ageSec, 1, "0.1")}s`}
             </span>
             <span className="2xl:hidden text-muted tabular-nums">• {wsLatencyMs}ms</span>
           </div>
@@ -362,7 +363,7 @@ export function TopBar({
             <PlugZap className={`w-3 h-3 shrink-0 ${liveBrokerConnected ? "text-long" : "text-gold"}`} />
             <span className="font-medium">
               {liveBrokerConnected
-                ? `🟢 Gerçek Bakiye: $${liveBalanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                ? `🟢 Gerçek Bakiye: $${fmtLocaleUsd(liveBalanceUsd)}`
                 : isTr
                   ? "🔌 Gerçek Borsa Bağla"
                   : "🔌 Connect Live Broker"}

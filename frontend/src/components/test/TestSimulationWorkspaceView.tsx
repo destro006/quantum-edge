@@ -2636,7 +2636,7 @@ export function TestSimulationWorkspaceView() {
               </button>
               {renderPairPopover()}
 
-              {curPrice !== undefined && (
+              {typeof curPrice === "number" && Number.isFinite(curPrice) && (
                 <span className="hidden sm:inline font-mono text-xs font-bold tabular-nums text-ink truncate">
                   {curPrice.toFixed(dec)}
                 </span>
@@ -2694,11 +2694,11 @@ export function TestSimulationWorkspaceView() {
 
             <div className="flex items-baseline gap-1.5 font-mono tabular-nums whitespace-nowrap">
               <span className="text-sm font-bold text-ink">
-                {curPrice !== undefined ? curPrice.toFixed(dec) : "—"}
+                {typeof curPrice === "number" && Number.isFinite(curPrice) ? curPrice.toFixed(dec) : "—"}
               </span>
-              <span className={`text-[11px] ${curChg >= 0 ? "text-long" : "text-short"}`}>
-                {curChg >= 0 ? "+" : ""}
-                {curChg.toFixed(2)}%
+              <span className={`text-[11px] ${(Number(curChg) || 0) >= 0 ? "text-long" : "text-short"}`}>
+                {(Number(curChg) || 0) >= 0 ? "+" : ""}
+                {(Number(curChg) || 0).toFixed(2)}%
               </span>
               {(liveTicks[selectedSymbol]?.status ?? signalData?.tick?.status) === "MARKET_CLOSED" ? (
                 <span

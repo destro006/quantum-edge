@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FlaskConical, ShieldAlert, Trophy } from "lucide-react";
+import { ChevronDown, ChevronUp, FlaskConical, RotateCcw, ShieldAlert, Trophy } from "lucide-react";
 import { AiSimulationPerformanceCenter } from "@/components/simulation/AiSimulationPerformanceCenter";
 import {
   TEST_WORKSPACE_DELTA_EVENT,
@@ -212,6 +212,8 @@ export function ProChartSimulationStrip({
   const [expanded, setExpanded] = useState<boolean>(false);
   const [tab, setTab] = useState<"AI_CENTER" | "OPEN" | "HISTORY" | "PROFILES" | "CONSTRAINTS">("AI_CENTER");
   const [busyTf, setBusyTf] = useState<boolean>(false);
+  const [resettingSim, setResettingSim] = useState<boolean>(false);
+  const [resetNoticeTr, setResetNoticeTr] = useState<{ text: string; authNeeded?: boolean } | null>(null);
   const [loadErr, setLoadErr] = useState<boolean>(false);
 
   const refresh = useCallback(async () => {
@@ -236,6 +238,30 @@ export function ProChartSimulationStrip({
       window.removeEventListener(NOVA_CONFIG_UPDATED_EVENT, onDelta);
     };
   }, [refresh]);
+
+  const handleResetHundredUsd = async () => {
+    if (resettingSim) return;
+    setResettingSim(true);
+    try {
+      const fresh = await testWorkspaceApi.resetAccount(100);
+      setState(fresh);
+      setResetNoticeTr({ text: "✓ Sanal kasa $100.00 olarak sıfırlandı" });
+      window.setTimeout(() => setResetNoticeTr(null), 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("401") || msg.toLowerCase().includes("üye") || msg.toLowerCase().includes("giriş")) {
+        setResetNoticeTr({
+          text: "Sanal $100 kasayı sıfırlamak için ücretsiz giriş yapın.",
+          authNeeded: true,
+        });
+      } else {
+        setResetNoticeTr({ text: "Sanal kasa sıfırlanamadı, lütfen tekrar deneyin." });
+        window.setTimeout(() => setResetNoticeTr(null), 3500);
+      }
+    } finally {
+      setResettingSim(false);
+    }
+  };
 
   const handleSelectTestTimeframe = async (tfId: string) => {
     onSelectChartTimeframe(tfId);
@@ -431,6 +457,18 @@ export function ProChartSimulationStrip({
 
           <button
             type="button"
+            data-testid="pro-sim-reset-100-btn"
+            disabled={resettingSim}
+            onClick={() => void handleResetHundredUsd()}
+            title="Sanal Test Simülasyonu bakiyesini ve geçmişini $100.00 başlangıç seviyesine sıfırlar (AI öğrenme hafızası korunur)"
+            className="inline-flex items-center gap-1 rounded-lg border border-gold/45 bg-gold/10 hover:bg-gold/20 px-2 py-0.5 text-[10.5px] font-bold text-gold disabled:opacity-50 whitespace-nowrap transition-colors"
+          >
+            <RotateCcw className={`w-3 h-3 ${resettingSim ? "animate-spin" : ""}`} />
+            <span>🔄 $100 Sıfırla</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="pro-sim-expand-btn"
             onClick={() => setExpanded((v) => !v)}
             className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-elevated px-2 py-0.5 text-[10.5px] font-semibold text-ink hover:border-gold/40"
@@ -440,6 +478,27 @@ export function ProChartSimulationStrip({
           </button>
         </div>
       </div>
+
+      {resetNoticeTr && (
+        <div
+          data-testid="pro-sim-reset-notice"
+          className={`mt-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] flex items-center justify-between gap-2 ${
+            resetNoticeTr.authNeeded
+              ? "border-gold/50 bg-gold/10 text-gold"
+              : "border-emerald-400/45 bg-emerald-500/10 text-emerald-200"
+          }`}
+        >
+          <span>{resetNoticeTr.text}</span>
+          {resetNoticeTr.authNeeded && (
+            <a
+              href="/giris"
+              className="px-2 py-0.5 rounded bg-gold text-canvas font-bold hover:opacity-90 shrink-0"
+            >
+              Ücretsiz Giriş / Üyelik
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Expandable Upper-Chart Simulation Drawer */}
       {expanded && (
@@ -493,6 +552,10 @@ export function ProChartSimulationStrip({
               onUpdateConfig={async (patch) => {
                 const updated = await testWorkspaceApi.updateConfig(patch);
                 setState(updated.state);
+              }}
+              onResetAccount={async () => {
+                const fresh = await testWorkspaceApi.resetAccount(100);
+                setState(fresh);
               }}
             />
           )}

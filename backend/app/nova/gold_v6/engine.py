@@ -1068,6 +1068,9 @@ def evaluate_nova_series_sync(
     entry_delay_bars: int = 0,
     btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
     omni_overrides: Optional[dict[str, bool]] = None,
+    one_open_per_side: bool = False,
+    post_sl_cooldown_bars: int = 0,
+    own_atr_sl_bounds: Optional[tuple[float, float]] = None,
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -1334,6 +1337,7 @@ def evaluate_nova_series_sync(
                 warmup_bars=NOVA_WARMUP_BARS,
                 slippage_bps=slippage_bps,
                 entry_delay_bars=entry_delay_bars,
+                own_atr_sl_bounds=own_atr_sl_bounds,
             )
             if sim_p is None or not sim_p["resolved"] or sim_p["exit_bar_idx"] is None:
                 continue
@@ -1354,6 +1358,9 @@ def evaluate_nova_series_sync(
         [] for _ in range(n)
     ]
     council_rebounds_at: list[list[tuple[int, int, float, float]]] = [[] for _ in range(n)]
+    sl_cooldown_events_at: list[list[int]] = [[] for _ in range(n)]
+    last_sl_exit_by_side: dict[int, int] = {1: -10**9, -1: -10**9}
+    open_until: dict[int, int] = {1: -1, -1: -1}
 
     giveback_heat = 0.0
     wick_sweep_heat = 0.0
@@ -1371,6 +1378,8 @@ def evaluate_nova_series_sync(
     signals: list[dict[str, Any]] = []
 
     for i in range(NOVA_WARMUP_BARS, n):
+        for d_sl in sl_cooldown_events_at[i]:
+            last_sl_exit_by_side[d_sl] = i
         # A0) Time-decay cooling recovery for underused specialists + causal `/test` paper outcomes closing <= bar `i`
         brain.maybe_recover_cooled_arms(i, recovery_bars=36)
         for po_due in paper_events_at[i]:
@@ -1688,6 +1697,21 @@ def evaluate_nova_series_sync(
         ):
             req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
             min_prog_override = 0.08
+
+        if one_open_per_side and i <= open_until[dir_int]:
+            if i == n - 1:
+                last_veto_code = "ONE_OPEN_PER_SIDE"
+                last_veto_tr = "Aynı yönde açık işlem sürüyor — yeni giriş için önceki işlemin kapanışı bekleniyor"
+            continue
+
+        if post_sl_cooldown_bars > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= post_sl_cooldown_bars:
+            if i == n - 1:
+                last_veto_code = "POST_SL_COOLDOWN"
+                last_veto_tr = (
+                    f"Stop sonrası aynı yönde soğuma koruması aktif "
+                    f"({i - last_sl_exit_by_side[dir_int]}/{post_sl_cooldown_bars} mum)"
+                )
+            continue
 
         if is_fast_intraday and last_emit_dir != 0 and dir_int != last_emit_dir:
             opp_gap = 3 if nova_tf == "1m" else 2
@@ -2073,6 +2097,7 @@ def evaluate_nova_series_sync(
             warmup_bars=NOVA_WARMUP_BARS,
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
+            own_atr_sl_bounds=own_atr_sl_bounds,
         )
         if sim is None:
             if i == n - 1:
@@ -2083,11 +2108,15 @@ def evaluate_nova_series_sync(
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
+        if one_open_per_side:
+            open_until[dir_int] = int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else n
 
         sig_pathology = ""
         sig_pathology_tr = ""
         if sim["resolved"] and sim["exit_bar_idx"] is not None:
             ex_i = int(sim["exit_bar_idx"])
+            if (sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0) and post_sl_cooldown_bars > 0 and ex_i < n:
+                sl_cooldown_events_at[ex_i].append(dir_int)
             if ex_i < n:
                 council_resolutions_at[ex_i].append(
                     (

@@ -7,6 +7,7 @@ import { SizeDisplayToggle, useSizeDisplayMode } from "@/components/MT5LotPicker
 import type { ClickedChartAiLevelsResponse } from "@/lib/chartDeepApi";
 import { formatLotLabel, getLotSpec, normalizeLot, usdBudgetToLotsAndUnits } from "@/lib/lots";
 import { LocaleNumberInput } from "@/lib/num";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import { testWorkspaceApi } from "@/lib/testWorkspaceApi";
 import { useDefaultBudgetUsd } from "@/lib/memberPrefs";
 
@@ -105,8 +106,10 @@ export function QuickChartTradePopover({
   }, [open, onClose]);
 
   const activeEntry = useMemo(() => {
-    if (entryMode === "CLICKED") return aiPack.clicked_entry_price;
-    return Number((livePrice > 0 ? livePrice : aiPack.live_price).toFixed(decimals));
+    const clickedVal = isFiniteNum(aiPack.clicked_entry_price) ? aiPack.clicked_entry_price : 0;
+    if (entryMode === "CLICKED") return clickedVal;
+    const mktRef = isFiniteNum(livePrice) && livePrice > 0 ? livePrice : (Number(aiPack.live_price) || clickedVal);
+    return Number(mktRef.toFixed(decimals));
   }, [entryMode, aiPack.clicked_entry_price, aiPack.live_price, livePrice, decimals]);
 
   const switchSideLevels = (nextSide: "BUY" | "SELL") => {
@@ -275,7 +278,7 @@ export function QuickChartTradePopover({
               : "text-muted hover:text-ink"
           }`}
         >
-          🎯 Tıklanan: {aiPack.clicked_entry_price.toFixed(decimals)}
+          🎯 Tıklanan: {fmtFixed(aiPack.clicked_entry_price, decimals)}
         </button>
         <button
           type="button"
@@ -287,7 +290,7 @@ export function QuickChartTradePopover({
               : "text-muted hover:text-ink"
           }`}
         >
-          ⚡ Anlık: {(livePrice > 0 ? livePrice : aiPack.live_price).toFixed(decimals)}
+          ⚡ Anlık: {fmtFixed(isFiniteNum(livePrice) && livePrice > 0 ? livePrice : aiPack.live_price, decimals)}
         </button>
       </div>
 
@@ -305,13 +308,13 @@ export function QuickChartTradePopover({
             </button>
             )
           </span>
-          <span className="font-mono text-emerald-300 font-bold">Net R:R 1:{liveMetrics.rr.toFixed(2)}</span>
+          <span className="font-mono text-emerald-300 font-bold">Net R:R 1:{fmtFixed(liveMetrics.rr, 2, "0.00")}</span>
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 font-mono">
           <label className="space-y-0.5">
             <span className="text-[9.5px] text-short block font-sans">
-              🛑 SL (-${liveMetrics.riskUsd.toFixed(2)})
+              🛑 SL (-${fmtFixed(liveMetrics.riskUsd, 2, "0.00")})
             </span>
             <LocaleNumberInput
               data-testid="quick-popover-sl-input"
@@ -341,7 +344,7 @@ export function QuickChartTradePopover({
 
           <label className="space-y-0.5">
             <span className="text-[9.5px] text-emerald-300 block font-sans">
-              🚀 TP2 (+${liveMetrics.rewardUsd.toFixed(2)})
+              🚀 TP2 (+${fmtFixed(liveMetrics.rewardUsd, 2, "0.00")})
             </span>
             <LocaleNumberInput
               data-testid="quick-popover-tp2-input"
@@ -439,7 +442,7 @@ export function QuickChartTradePopover({
             </span>
           )}
           <span className="text-[11px] font-bold">🟢 HIZLI BUY</span>
-          <span className="text-[10px] font-mono text-ink">@ {activeEntry.toFixed(decimals)}</span>
+          <span className="text-[10px] font-mono text-ink">@ {fmtFixed(activeEntry, decimals)}</span>
         </button>
 
         <button
@@ -455,7 +458,7 @@ export function QuickChartTradePopover({
             </span>
           )}
           <span className="text-[11px] font-bold">🔴 HIZLI SELL</span>
-          <span className="text-[10px] font-mono text-ink">@ {activeEntry.toFixed(decimals)}</span>
+          <span className="text-[10px] font-mono text-ink">@ {fmtFixed(activeEntry, decimals)}</span>
         </button>
       </div>
 
@@ -470,7 +473,7 @@ export function QuickChartTradePopover({
         >
           <FlaskConical className="w-3.5 h-3.5" />
           <span>
-            🧪 Test Hesabında Hemen Aç (${stakeUsd.toFixed(0)} · {previewSide} @ {activeEntry.toFixed(decimals)})
+            🧪 Test Hesabında Hemen Aç (${fmtFixed(stakeUsd, 0, "25")} · {previewSide} @ {fmtFixed(activeEntry, decimals)})
           </span>
         </button>
       )}

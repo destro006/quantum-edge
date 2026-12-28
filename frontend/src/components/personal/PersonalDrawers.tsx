@@ -9,11 +9,25 @@ import { useSizeDisplayMode } from "@/components/MT5LotPicker";
 import { OpenPositionDistressBadge } from "@/components/TradeRiskWarningBanner";
 import { buildWorkspaceHref, saveSharedPairContext } from "@/components/WorkspaceSwitcher";
 import { evaluateOpenPositionDistress, formatSizeByDisplayMode } from "@/lib/lots";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import type {
   PersonalConfig,
   PersonalSignalsResponse,
   PersonalStateResponse,
+  PersonalStrategyParams,
 } from "@/lib/personalApi";
+
+const DEFAULT_DRAWER_STRATEGY_PARAMS: PersonalStrategyParams = {
+  min_rr: 1.65,
+  sl_atr_mult: 1.35,
+  tp1_rr_mult: 1.65,
+  tp2_rr_mult: 2.75,
+  sensitivity: "BALANCED",
+  max_fee_erosion_pct: 15,
+  rsi_exhaust_period: 4,
+  rsi_overbought: 78,
+  rsi_oversold: 22,
+};
 
 export type PersonalDrawerTab = "none" | "strategy" | "trades" | "settings";
 
@@ -122,8 +136,9 @@ export function PersonalDrawers({
 
   if (tab === "none") return null;
 
-  const cfg: PersonalConfig = state?.config ?? {
-    enabled_pairs: ["XAUUSD", "ETH/USDT", "BTC/USDT"],
+  const rawCfg = state?.config;
+  const cfg: PersonalConfig = {
+    enabled_pairs: ["BTC/USDT", "ETH/USDT", "XAUUSD"],
     default_symbol: "XAUUSD",
     default_timeframe: "5m",
     autonomous_mode: false,
@@ -142,16 +157,10 @@ export function PersonalDrawers({
     show_rsi_bands: true,
     show_stoch_rsi: false,
     indicators_config: [],
+    ...(rawCfg || {}),
     strategy_params: {
-      min_rr: 1.65,
-      sl_atr_mult: 1.35,
-      tp1_rr_mult: 1.65,
-      tp2_rr_mult: 2.75,
-      sensitivity: "BALANCED",
-      max_fee_erosion_pct: 15,
-      rsi_exhaust_period: 4,
-      rsi_overbought: 78,
-      rsi_oversold: 22,
+      ...DEFAULT_DRAWER_STRATEGY_PARAMS,
+      ...(rawCfg?.strategy_params || {}),
     },
   };
   const openTrades = state?.open_trades ?? [];
@@ -355,12 +364,12 @@ export function PersonalDrawers({
                         </div>
                         <div
                           className={`text-right font-bold ${
-                            t.unrealized_pnl >= 0 ? "text-long" : "text-short"
+                            (isFiniteNum(t.unrealized_pnl) ? t.unrealized_pnl : 0) >= 0 ? "text-long" : "text-short"
                           }`}
                         >
-                          {t.unrealized_pnl >= 0 ? "+" : ""}${t.unrealized_pnl.toFixed(2)}{" "}
+                          {(isFiniteNum(t.unrealized_pnl) ? t.unrealized_pnl : 0) >= 0 ? "+" : ""}${fmtFixed(t.unrealized_pnl, 2, "0.00")}{" "}
                           <span className="text-[10px] font-normal">
-                            ({t.roe_pct >= 0 ? "+" : ""}%{t.roe_pct.toFixed(2)} ROE)
+                            ({(isFiniteNum(t.roe_pct) ? t.roe_pct : 0) >= 0 ? "+" : ""}%{fmtFixed(t.roe_pct, 2, "0.00")} ROE)
                           </span>
                         </div>
                       </div>
@@ -376,7 +385,7 @@ export function PersonalDrawers({
                         <span>
                           Giriş <strong className="text-ink">{t.entry_price}</strong> → Güncel{" "}
                           <strong className="text-ink">{t.current_price}</strong> • Teminat{" "}
-                          <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong>
+                          <strong className="text-ink">${fmtFixed(t.margin_used, 2, "0.00")}</strong>
                         </span>
                         <button
                           onClick={() => onCloseTrade(t.id)}
@@ -442,12 +451,12 @@ export function PersonalDrawers({
                           </div>
                           <div
                             className={`text-right font-bold ${
-                              t.realized_pnl >= 0 ? "text-long" : "text-short"
+                              (isFiniteNum(t.realized_pnl) ? t.realized_pnl : 0) >= 0 ? "text-long" : "text-short"
                             }`}
                           >
-                            {t.realized_pnl >= 0 ? "+" : ""}${t.realized_pnl.toFixed(2)}{" "}
+                            {(isFiniteNum(t.realized_pnl) ? t.realized_pnl : 0) >= 0 ? "+" : ""}${fmtFixed(t.realized_pnl, 2, "0.00")}{" "}
                             <span className="text-[10px] font-normal">
-                              ({t.roe_pct >= 0 ? "+" : ""}%{(t.roe_pct ?? 0).toFixed(2)} ROE)
+                              ({(isFiniteNum(t.roe_pct) ? t.roe_pct : 0) >= 0 ? "+" : ""}%{fmtFixed(t.roe_pct, 2, "0.00")} ROE)
                             </span>
                           </div>
                         </div>
@@ -460,8 +469,8 @@ export function PersonalDrawers({
                             </strong>
                           </div>
                           <div>
-                            Teminat: <strong className="text-ink">${(t.margin_used ?? 0).toFixed(2)}</strong> • Kom:{" "}
-                            <strong className="text-ink">${(t.fee_usd ?? 0).toFixed(2)}</strong>
+                            Teminat: <strong className="text-ink">${fmtFixed(t.margin_used, 2, "0.00")}</strong> • Kom:{" "}
+                            <strong className="text-ink">${fmtFixed(t.fee_usd, 2, "0.00")}</strong>
                           </div>
                           <div className="col-span-2 sm:col-span-1 sm:text-right">
                             {formatShortTs(t.opened_at)} → {formatShortTs(t.closed_at)}

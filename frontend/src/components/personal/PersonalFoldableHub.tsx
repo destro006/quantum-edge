@@ -49,8 +49,22 @@ import type {
   PersonalInstrument,
   PersonalPaperSummary,
   PersonalSignalsResponse,
+  PersonalStrategyParams,
 } from "@/lib/personalApi";
 import { useBudgetPrefill } from "@/lib/memberPrefs";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
+
+const DEFAULT_HUB_STRATEGY_PARAMS: PersonalStrategyParams = {
+  min_rr: 1.65,
+  sl_atr_mult: 1.35,
+  tp1_rr_mult: 1.65,
+  tp2_rr_mult: 2.75,
+  sensitivity: "BALANCED",
+  max_fee_erosion_pct: 15,
+  rsi_exhaust_period: 4,
+  rsi_overbought: 78,
+  rsi_oversold: 22,
+};
 
 export type FoldableHubTab = "trade" | "autopilot" | "ai" | "pairs" | "quick";
 
@@ -200,25 +214,27 @@ export function PersonalFoldableHub({
     }
   }, []);
 
-  const dec = signalData?.decimals ?? 2;
-  const latestAtr = signalData?.overlays?.latest_atr ?? 0;
+  const dec = isFiniteNum(signalData?.decimals) ? signalData!.decimals : 2;
+  const latestAtr = isFiniteNum(signalData?.overlays?.latest_atr) ? signalData!.overlays.latest_atr! : 0;
   const activeSig = signalData?.active_signal;
-  const basePrice = curPrice ?? signalData?.tick?.price ?? 0;
-  const liveMarketEntry = activeSide === "BUY" ? ask ?? basePrice : bid ?? basePrice;
+  const rawBasePrice = curPrice ?? signalData?.tick?.price ?? 0;
+  const basePrice = isFiniteNum(rawBasePrice) ? rawBasePrice : 0;
+  const rawMarketEntry = activeSide === "BUY" ? ask ?? basePrice : bid ?? basePrice;
+  const liveMarketEntry = isFiniteNum(rawMarketEntry) ? rawMarketEntry : basePrice;
   const ai = signalData?.ai_insight;
   const aiMode = Boolean(config.buy_sell_ai_mode);
 
   const computeSyncedLevels = (side: "BUY" | "SELL", refPrice: number): EditableOrderLevels | null => {
-    if (refPrice <= 0) return null;
-    const sp = config.strategy_params;
-    let slDist = latestAtr > 0 ? latestAtr * (sp?.sl_atr_mult ?? 1.35) : refPrice * 0.0022;
+    if (!isFiniteNum(refPrice) || refPrice <= 0) return null;
+    const sp = { ...DEFAULT_HUB_STRATEGY_PARAMS, ...(config.strategy_params || {}) };
+    let slDist = latestAtr > 0 ? latestAtr * (Number(sp.sl_atr_mult) || 1.35) : refPrice * 0.0022;
     if (activeSig && activeSig.entry_price > 0 && activeSig.sl_price > 0) {
       const sigDist = Math.abs(activeSig.entry_price - activeSig.sl_price);
       const maxCap = latestAtr > 0 ? latestAtr * 3.0 : refPrice * 0.012;
       slDist = Math.min(Math.max(sigDist, refPrice * 0.0006), maxCap);
     }
-    const tp1Dist = slDist * (sp?.tp1_rr_mult ?? 1.65);
-    const tp2Dist = slDist * Math.max(sp?.min_rr ?? 1.65, sp?.tp2_rr_mult ?? 2.75);
+    const tp1Dist = slDist * (Number(sp.tp1_rr_mult) || 1.65);
+    const tp2Dist = slDist * Math.max(Number(sp.min_rr) || 1.65, Number(sp.tp2_rr_mult) || 2.75);
     const ep = Number(refPrice.toFixed(dec));
     return side === "BUY"
       ? {
@@ -475,7 +491,7 @@ export function PersonalFoldableHub({
                   activeSide === "BUY" ? "border-long ring-1 ring-long/60" : "border-long/65"
                 }`}
               >
-                <span className="text-xs">🟢 BUY {(ask ?? basePrice) > 0 ? (ask ?? basePrice).toFixed(dec) : ""}</span>
+                <span className="text-xs">🟢 BUY {isFiniteNum(ask ?? basePrice) && (ask ?? basePrice) > 0 ? fmtFixed(ask ?? basePrice, dec, "") : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
                   {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
@@ -514,7 +530,7 @@ export function PersonalFoldableHub({
                   activeSide === "SELL" ? "border-short ring-1 ring-short/60" : "border-short/65"
                 }`}
               >
-                <span className="text-xs">🔴 SELL {(bid ?? basePrice) > 0 ? (bid ?? basePrice).toFixed(dec) : ""}</span>
+                <span className="text-xs">🔴 SELL {isFiniteNum(bid ?? basePrice) && (bid ?? basePrice) > 0 ? fmtFixed(bid ?? basePrice, dec, "") : ""}</span>
                 <span className="text-[10px] font-mono text-ink">
                   {isLotMode ? formatLotLabel(symbol, lotSize) : formatUsdAmount(activeTradeUsd)} · {levBadgeStr}
                 </span>
@@ -730,23 +746,23 @@ export function PersonalFoldableHub({
                 <div>
                   <span className="text-muted block">Hedef / Risk</span>
                   <span className="text-long font-bold">
-                    {metrics.expectedProfitUsd >= 0 ? "+" : ""}${metrics.expectedProfitUsd.toFixed(2)}
+                    {(metrics.expectedProfitUsd ?? 0) >= 0 ? "+" : ""}${fmtFixed(metrics.expectedProfitUsd, 2, "0.00")}
                   </span>
-                  <span className="text-short block">-${metrics.riskUsd.toFixed(2)}</span>
+                  <span className="text-short block">-${fmtFixed(metrics.riskUsd, 2, "0.00")}</span>
                 </div>
                 <div>
                   <span className="text-muted block">Teminat</span>
-                  <span className="text-ink font-semibold">${metrics.marginUsedUsd.toFixed(2)}</span>
+                  <span className="text-ink font-semibold">${fmtFixed(metrics.marginUsedUsd, 2, "0.00")}</span>
                   <span className="text-muted block text-[9px]">Lik: {metrics.estLiqPrice}</span>
                 </div>
                 <div>
                   <span className="text-muted block">R:R · ROE</span>
                   <span className="text-gold font-bold">
-                    1:{metrics.rr.toFixed(2)}
+                    1:{fmtFixed(metrics.rr, 2, "0.00")}
                   </span>
                   <span className="text-long block">
-                    {metrics.netRoePct >= 0 ? "+" : ""}
-                    {metrics.netRoePct.toFixed(1)}%
+                    {(metrics.netRoePct ?? 0) >= 0 ? "+" : ""}
+                    {fmtFixed(metrics.netRoePct, 1, "0.0")}%
                   </span>
                 </div>
               </div>
@@ -895,10 +911,10 @@ export function PersonalFoldableHub({
                     decimals={dec}
                     aiBias={ai.bias}
                     aiConfidencePct={ai.confidence_pct}
-                    aiRefEntry={ai.recommended_entry}
-                    aiSl={ai.recommended_sl}
-                    aiTp1={ai.recommended_tp1}
-                    aiTp2={ai.recommended_tp2}
+                    aiRefEntry={Number(ai.recommended_entry) || basePrice}
+                    aiSl={Number(ai.recommended_sl) || basePrice}
+                    aiTp1={Number(ai.recommended_tp1) || basePrice}
+                    aiTp2={Number(ai.recommended_tp2) || basePrice}
                     askPrice={ask ?? basePrice}
                     bidPrice={bid ?? basePrice}
                     midPrice={basePrice}
@@ -910,7 +926,7 @@ export function PersonalFoldableHub({
                     riskPct={riskPct}
                     cryptoLeverage={leverage}
                     mt5MarginLeverage={mt5MarginLeverage}
-                    riskSpreadScore={ai.pillars.risk_spread}
+                    riskSpreadScore={Number(ai.pillars?.risk_spread) || 50}
                     costErosionPct={ai.cost_erosion_pct}
                     liveRsi={liveRsi}
                     pricedIn={Boolean(ai.priced_in)}
@@ -1076,10 +1092,10 @@ export function PersonalFoldableHub({
                         </span>
                       </div>
                       <div className="font-mono text-[11px] tabular-nums text-ink mt-0.5">
-                        {px != null ? px.toFixed(inst.decimals) : "—"}{" "}
-                        <span className={chg >= 0 ? "text-long text-[10px]" : "text-short text-[10px]"}>
-                          ({chg >= 0 ? "+" : ""}
-                          {chg.toFixed(2)}%)
+                        {isFiniteNum(px) ? fmtFixed(px, inst.decimals) : "—"}{" "}
+                        <span className={(isFiniteNum(chg) ? chg : 0) >= 0 ? "text-long text-[10px]" : "text-short text-[10px]"}>
+                          ({(isFiniteNum(chg) ? chg : 0) >= 0 ? "+" : ""}
+                          {fmtFixed(chg, 2, "0.00")}%)
                         </span>
                       </div>
                     </div>

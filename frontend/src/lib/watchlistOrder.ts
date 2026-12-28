@@ -4,6 +4,7 @@
  */
 
 import type { NovaLeaderboardItem } from "@/lib/novaApi";
+import { isFiniteNum } from "@/lib/numFormat";
 
 export type WatchlistSortMode = "VOLUME" | "ACCURACY" | "CUSTOM";
 
@@ -329,17 +330,18 @@ export function formatAccuracyBadgeLabelTr(
   accItem: NovaLeaderboardItem,
   fallbackTfLabelTr: string,
 ): string {
-  const accStr = `%${accItem.accuracy_pct!.toFixed(1)}`;
+  const accVal = isFiniteNum(accItem.accuracy_pct) ? accItem.accuracy_pct : 0;
+  const accStr = `%${accVal.toFixed(1)}`;
   const tfStr = accItem.timeframe_label_tr || fallbackTfLabelTr;
   if (accItem.low_sample) {
     return `${accStr} [${accItem.resolved_count} az veri · ${tfStr}]`;
   }
-  const pfPart = accItem.profit_factor !== null ? ` · PF ${accItem.profit_factor.toFixed(2)}` : "";
+  const pfPart = isFiniteNum(accItem.profit_factor) ? ` · PF ${accItem.profit_factor.toFixed(2)}` : "";
   return `🎯 ${accStr}${pfPart} (${tfStr})`;
 }
 
 export function accuracyBadgeToneClass(accuracyPct: number | null | undefined, lowSample?: boolean): string {
-  if (accuracyPct === null || accuracyPct === undefined || !Number.isFinite(accuracyPct)) {
+  if (!isFiniteNum(accuracyPct)) {
     return "bg-elevated/70 border-hairline text-muted";
   }
   if (lowSample) {

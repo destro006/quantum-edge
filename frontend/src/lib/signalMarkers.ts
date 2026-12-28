@@ -341,7 +341,10 @@ export function barExtremes(candles: { time: number; high: number; low: number }
 }
 
 export function sortMarkers(markers: SeriesMarker<Time>[]): SeriesMarker<Time>[] {
-  return [...markers].sort((a, b) => Number(a.time) - Number(b.time));
+  if (!Array.isArray(markers)) return [];
+  return markers
+    .filter((m) => m && Number.isFinite(Number(m.time)) && Number(m.time) > 0)
+    .sort((a, b) => Number(a.time) - Number(b.time));
 }
 
 const TF_SECONDS: Record<string, number> = {

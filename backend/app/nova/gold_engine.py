@@ -71,15 +71,28 @@ def v6_slot_for(nova_tf: str) -> dict[str, Any]:
     return v6.get_slot_config(GOLD_SYMBOL, "GOLD_METALS", nova_tf)
 
 
+GOLD_INTRADAY_ONE_OPEN_TFS: frozenset[str] = frozenset({"1m", "5m", "10m", "15m", "30m"})
+GOLD_OWN_ATR_CLAMP_TFS: frozenset[str] = frozenset({"10m", "15m"})
+GOLD_10M_15M_OWN_ATR_SL_BOUNDS: tuple[float, float] = (0.80, 2.20)
+GOLD_10M_15M_POST_SL_COOLDOWN_BARS: int = 2
+
+
 def evaluate_v6_sync(
     closed_bars: Sequence[dict[str, Any]], *, nova_tf: str, cost_parity: bool = True, **kwargs: Any
 ) -> dict[str, Any]:
     """Runs the frozen V6 engine on XAUUSD (V12.1: through the generic per-cell V6 runner, identical inputs for gold:
-    gold-only weights and paper outcomes, no crypto timelines, V6 0.00045 -> live 0.00012 cost)."""
+    gold-only weights and paper outcomes, no crypto timelines, V6 0.00045 -> live 0.00012 cost).
+    V12.5: enforces causal `one_open_per_side=True` across XAUUSD intraday timeframes (`1m..30m`) and
+    causal `[0.8, 2.2] * own_tf_atr14` stop clamping + 2-bar post-SL cooldown on `10m/15m`."""
     from app.nova.anti_gravity_v6 import evaluate_v6_cell_sync
 
     asset_class = str(kwargs.pop("asset_class", None) or "COMMODITIES")
     kwargs.pop("symbol", None)
+    if nova_tf in GOLD_INTRADAY_ONE_OPEN_TFS:
+        kwargs.setdefault("one_open_per_side", True)
+    if nova_tf in GOLD_OWN_ATR_CLAMP_TFS:
+        kwargs.setdefault("post_sl_cooldown_bars", GOLD_10M_15M_POST_SL_COOLDOWN_BARS)
+        kwargs.setdefault("own_atr_sl_bounds", GOLD_10M_15M_OWN_ATR_SL_BOUNDS)
     res = evaluate_v6_cell_sync(closed_bars, symbol=GOLD_SYMBOL, asset_class=asset_class, nova_tf=nova_tf,
                                 cost_parity=cost_parity, **kwargs)
     res["active_engine_tr"] = ENGINE_LABEL_TR[ANTI_GRAVITY_V6]

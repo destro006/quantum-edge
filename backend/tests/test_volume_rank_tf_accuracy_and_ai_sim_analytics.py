@@ -382,10 +382,10 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
 
     monkeypatch.setattr(nova_cfg_state, "nova_db_path", lambda: tmp_path / "nova_paper_test.db")
 
-    # 1. Default config enables NOVA + HARMAN and all 7 timeframes
+    # 1. Default config enables pure NOVA (V12.5) and all 7 timeframes
     def_cfg = default_test_workspace_config()
-    assert "NOVA" in engine_tokens(def_cfg["autonomous_engine"])
-    assert "HARMAN" in engine_tokens(def_cfg["autonomous_engine"])
+    assert def_cfg["autonomous_engine"] == "NOVA"
+    assert engine_tokens(def_cfg["autonomous_engine"]) == {"NOVA"}
     assert def_cfg["nova_active_timeframes"] == ["1m", "5m", "10m", "15m", "30m", "1h", "4h"]
 
     # 2. Multi-timeframe _nova_entries opens trades across different timeframes and bridges closed NOVA trades to paper_learning
@@ -408,7 +408,9 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
             "tp1_part": 0.4,
             "score": 76.4,
             "quality_grade": "A+",
+            "slot_oos_count": 24,
             "slot_oos_accuracy_pct": 74.2,
+            "slot_oos_pf": 1.65,
             "specialist": "PREMIER_INTERNAL_SECRET",
             "specialist_label_tr": "Internal Secret Label",
         },
@@ -424,7 +426,9 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
             "tp1_part": 0.4,
             "score": 81.5,
             "quality_grade": "A+",
+            "slot_oos_count": 32,
             "slot_oos_accuracy_pct": 78.6,
+            "slot_oos_pf": 1.82,
             "specialist": "GOLD_INTERNAL_SECRET",
             "specialist_label_tr": "Internal Gold Label",
         },
@@ -432,6 +436,11 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
 
     import app.nova.router as nova_router
     import app.simulation.test_workspace as tw_mod
+
+    saved_eval_cache = dict(nova_router._NOVA_EVAL_CACHE)
+    saved_lb_cache = dict(nova_router._LEADERBOARD_CACHE)
+    nova_router._NOVA_EVAL_CACHE.clear()
+    nova_router._LEADERBOARD_CACHE.clear()
 
     async def fake_eval_nova(sym: str, tf: str = "1h") -> dict[str, Any] | None:
         return fake_sigs.get((sym, tf))
@@ -446,17 +455,23 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
 
     ai_open: list[dict[str, Any]] = []
     open_syms: set[str] = set()
-    await svc._nova_entries(
-        {**cfg, "nova_active_timeframes": ["15m", "1h"]},
-        ["BTC/USDT", "XAUUSD"],
-        open_syms,
-        ai_open,
-        4,
-        0.0,
-        100.0,
-        20.0,
-        now,
-    )
+    try:
+        await svc._nova_entries(
+            {**cfg, "nova_active_timeframes": ["15m", "1h"]},
+            ["BTC/USDT", "XAUUSD"],
+            open_syms,
+            ai_open,
+            4,
+            0.0,
+            100.0,
+            20.0,
+            now,
+        )
+    finally:
+        nova_router._NOVA_EVAL_CACHE.clear()
+        nova_router._NOVA_EVAL_CACHE.update(saved_eval_cache)
+        nova_router._LEADERBOARD_CACHE.clear()
+        nova_router._LEADERBOARD_CACHE.update(saved_lb_cache)
     assert len(ai_open) == 2
 
     # Close XAUUSD 1h via _finalize_closed_test_trade -> verify paper_learning bridge increments total_paper_outcomes!

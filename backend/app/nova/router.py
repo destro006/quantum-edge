@@ -587,6 +587,7 @@ async def _compute_full_nova_slot_async(
             "cfg_sig": cfg_sig,
             "cached_at": time.time(),
             "res": res,
+            "bars_tail": list(bars[-96:]) if bars else [],
             "all_sigs": all_sigs,
             "persisted_all": persisted_all,
             "persisted_active": persisted_active,
@@ -1805,10 +1806,27 @@ async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h"
             st_f = summarize_nova_signals(fwd)
             st_o = summarize_nova_signals(fwd + oos)
             pick = st_f if int(st_f.get("count") or 0) >= FORWARD_PRIMARY_MIN else st_o
-            if int(pick.get("count") or 0) >= 1:
+            p_cnt = int(pick.get("count") or 0)
+            last["slot_oos_count"] = p_cnt
+            if p_cnt >= 1:
                 last["slot_oos_accuracy_pct"] = round(float(pick.get("win_rate_pct") or 0.0), 1)
                 last["slot_oos_pf"] = round(float(pick.get("profit_factor") or 0.0), 2)
-                last["slot_oos_count"] = int(pick.get("count") or 0)
+            else:
+                last["slot_oos_accuracy_pct"] = None
+                last["slot_oos_pf"] = 0.0
+        except Exception:
+            last.setdefault("slot_oos_count", 0)
+            last.setdefault("slot_oos_accuracy_pct", None)
+            last.setdefault("slot_oos_pf", 0.0)
+        try:
+            from app.nova import self_healing as _sh
+
+            tail_bars = eval_pack.get("bars_tail") or []
+            sig_ts = int(last.get("bar_ts") or 0)
+            causal_bars = [b for b in tail_bars if int(b.get("time") or 0) <= sig_ts]
+            if len(causal_bars) >= 30:
+                reg_code, _, _ = _sh.classify_regime(_sh._arrays(causal_bars), len(causal_bars))
+                last["causal_regime"] = str(reg_code)
         except Exception:
             pass
         return last

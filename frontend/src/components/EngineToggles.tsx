@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey } from "@/lib/chartDeepApi";
+import { fmtFixed, isFiniteNum } from "@/lib/numFormat";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
 
 function pct(v: number | null | undefined): string {
-  return v === null || v === undefined ? "—" : `%${Math.round(v)}`;
+  return !isFiniteNum(v) ? "—" : `%${Math.round(v)}`;
 }
 
 function fmtShortTsTr(ts: number | null | undefined): string {
@@ -27,7 +28,11 @@ function blendTitle(layer: SignalEngineLayer): string {
   const b = layer.blend;
   const ev = b?.evidence ?? {};
   const years = Object.entries(ev)
-    .map(([y, v]) => `${y}: ${pct(v.win)} isabet, PF ${v.pf.toFixed(2)}, günde ${v.per_day.toFixed(1)} işlem, en büyük düşüş ${v.dd.toFixed(0)}R`)
+    .filter(([, v]) => v && typeof v === "object")
+    .map(
+      ([y, v]) =>
+        `${y}: ${pct(v.win)} isabet, PF ${fmtFixed(v.pf, 2)}, günde ${fmtFixed(v.per_day, 1)} işlem, en büyük düşüş ${fmtFixed(v.dd, 0)}R`
+    )
     .join("\n");
   if (b && !b.enabled) return `HARMAN: ${b.note_tr ?? "bu varlıkta yok"}`;
   const live = b?.stats && b.stats.count > 0 ? `\nBu paritede: ${pct(b.stats.win_rate_pct)} isabet (${b.stats.count} işlem)` : "";
@@ -50,16 +55,21 @@ function apexTitle(layer: SignalEngineLayer): string {
   }
   const st = a?.stats;
   const liveLine =
-    st && st.count > 0
+    st && st.count > 0 && isFiniteNum(st.profit_factor) && isFiniteNum(st.net_r)
       ? `\nGeçmiş performans: ${pct(st.win_rate_pct)} isabet, PF ${st.profit_factor.toFixed(2)}, net ${st.net_r >= 0 ? "+" : ""}${st.net_r.toFixed(1)}R (${st.count} işlem)`
       : "";
   const lastSig = a?.last_signal
     ? `\nSon APEX sinyali: ${fmtShortTsTr(a.last_signal.entry_ts)} ${a.last_signal.direction === "BUY" ? "AL" : "SAT"} (${a.last_signal.outcome_label_tr})`
     : "";
-  const dualLine = a?.xray
+  const hasXray = Boolean(
+    a?.xray &&
+      typeof a.xray.regime_label_tr === "string" &&
+      a.xray.regime_label_tr.length > 0
+  );
+  const dualLine = hasXray && a?.xray
     ? `\nAL Defteri: ${a.xray.long_status_tr ?? (a.xray.long_ready ? "Hazır" : "Beklemede")}\nSAT Defteri: ${a.xray.short_status_tr ?? (a.xray.short_ready ? "Hazır" : "Beklemede")}`
     : "";
-  const xr = a?.xray ? `\nCanlı Rejim X-Ray: ${a.xray.regime_label_tr} — ${a.xray.summary_tr}` : "";
+  const xr = hasXray && a?.xray ? `\nCanlı Rejim X-Ray: ${a.xray.regime_label_tr} — ${a.xray.summary_tr ?? ""}` : "";
   const projLine = a?.projection_note_tr ? `\n${a.projection_note_tr}` : "";
   return `◈ APEX (APEX_TRUTH_V2 · ${a?.timeframe ?? "1h"}): Çift Yönlü AL+SAT · Sıkışma Kırılımı + Trend İçi Süpürme + Yapısal CHoCH · Kötümser SL-öncelikli +1.5R (%50) / +3.0R çıkış.\n${a?.status_tr ?? "Purged Walk-Forward (1.5x stresli maliyet) doğrulamalı."}${liveLine}${lastSig}${dualLine}${xr}${projLine}`;
 }

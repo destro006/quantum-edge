@@ -15,6 +15,7 @@ import {
   type PersonalSynthesizedPairItem,
   type PersonalSynthesizeScanResponse,
 } from "@/lib/chartDeepApi";
+import { fmtFixed } from "@/lib/numFormat";
 import { useEngineVersion } from "@/lib/version";
 
 export function PersonalStrategyScannerPanel({
@@ -175,9 +176,9 @@ export function PersonalStrategyScannerPanel({
 
                           <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums">
                             <div className="text-right">
-                              <div className="text-ink font-bold">{item.price.toFixed(item.decimals)}</div>
+                              <div className="text-ink font-bold">{fmtFixed(item.price, item.decimals)}</div>
                               <div className="text-[10px] text-emerald-300">
-                                Skor %{item.score_pct.toFixed(0)} · 30G %{item.win_rate_30d.toFixed(1)}
+                                Skor %{fmtFixed(item.score_pct, 0, "0")} · 30G %{fmtFixed(item.win_rate_30d, 1, "0.0")}
                               </div>
                             </div>
 
@@ -225,7 +226,7 @@ export function PersonalStrategyScannerPanel({
                               {hoveredItem.symbol} — {hoveredItem.display_name}
                             </span>
                             <span className="font-mono text-xs font-bold text-gold">
-                              Skor %{hoveredItem.score_pct.toFixed(1)}
+                              Skor %{fmtFixed(hoveredItem.score_pct, 1, "0.0")}
                             </span>
                           </div>
                           <div className="text-[11px] text-emerald-300 font-semibold">
@@ -256,15 +257,15 @@ export function PersonalStrategyScannerPanel({
                           <div className="grid grid-cols-3 gap-2">
                             <div className="p-2 rounded bg-[#080B0F] border border-[#1A2434]">
                               <span className="text-[9.5px] text-muted block font-sans">30G İsabet</span>
-                              <strong className="text-emerald-300">%{hoveredItem.win_rate_30d.toFixed(1)}</strong>
+                              <strong className="text-emerald-300">%{fmtFixed(hoveredItem.win_rate_30d, 1, "0.0")}</strong>
                             </div>
                             <div className="p-2 rounded bg-[#080B0F] border border-[#1A2434]">
                               <span className="text-[9.5px] text-muted block font-sans">Profit Factor</span>
-                              <strong className="text-gold">{hoveredItem.profit_factor_30d.toFixed(2)}</strong>
+                              <strong className="text-gold">{fmtFixed(hoveredItem.profit_factor_30d, 2, "0.00")}</strong>
                             </div>
                             <div className="p-2 rounded bg-[#080B0F] border border-[#1A2434]">
                               <span className="text-[9.5px] text-muted block font-sans">Hedef R:R</span>
-                              <strong className="text-[#38BDF8]">1 : {hoveredItem.rr_ratio.toFixed(2)}</strong>
+                              <strong className="text-[#38BDF8]">1 : {fmtFixed(hoveredItem.rr_ratio, 2, "0.00")}</strong>
                             </div>
                           </div>
 

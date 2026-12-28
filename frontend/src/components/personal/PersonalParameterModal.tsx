@@ -28,6 +28,18 @@ const INDICATOR_LABELS: Record<IndicatorType, string> = {
 
 const MA_COLORS = ["#38BDF8", "#D4A84B", "#A78BFA", "#00C896", "#F59E0B", "#FB7185"];
 
+const DEFAULT_PARAM_STRATEGY: PersonalStrategyParams = {
+  min_rr: 1.65,
+  sl_atr_mult: 1.35,
+  tp1_rr_mult: 1.65,
+  tp2_rr_mult: 2.75,
+  sensitivity: "BALANCED",
+  max_fee_erosion_pct: 15,
+  rsi_exhaust_period: 4,
+  rsi_overbought: 78,
+  rsi_oversold: 22,
+};
+
 export function PersonalParameterModal({
   open,
   config,
@@ -41,7 +53,10 @@ export function PersonalParameterModal({
 }) {
   const [tab, setTab] = useState<"indicators" | "strategy">("indicators");
   const [indicators, setIndicators] = useState<PersonalIndicatorInstance[]>(config.indicators_config || []);
-  const [strategy, setStrategy] = useState<PersonalStrategyParams>(config.strategy_params);
+  const [strategy, setStrategy] = useState<PersonalStrategyParams>({
+    ...DEFAULT_PARAM_STRATEGY,
+    ...(config.strategy_params || {}),
+  });
   const [newMaType, setNewMaType] = useState<"EMA" | "SMA">("EMA");
   const [newMaPeriod, setNewMaPeriod] = useState<number>(50);
   const [newMaColor, setNewMaColor] = useState<string>("#A78BFA");
@@ -51,7 +66,7 @@ export function PersonalParameterModal({
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       setIndicators(config.indicators_config || []);
-      setStrategy(config.strategy_params);
+      setStrategy({ ...DEFAULT_PARAM_STRATEGY, ...(config.strategy_params || {}) });
     }
     prevOpenRef.current = open;
   }, [open, config]);

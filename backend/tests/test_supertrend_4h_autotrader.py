@@ -167,7 +167,7 @@ async def test_entry_loop_opens_with_the_backtested_levels(tmp_path: Path, monke
     monkeypatch.setattr(svc, "place_order", fake_place)
 
     cfg = svc._normalize_config({})
-    assert "HARMAN" in tw.engine_tokens(cfg["autonomous_engine"]) and "NOVA" in tw.engine_tokens(cfg["autonomous_engine"])
+    assert cfg["autonomous_engine"] == "NOVA" and "NOVA" in tw.engine_tokens(cfg["autonomous_engine"])
     await svc._supertrend_entries(cfg, ["BTC/USDT", "XAUUSD"], set(), [], 3, 0.0, 100.0, 20.0, now)
 
     assert len(placed) == 1  # crypto only: XAUUSD is skipped
