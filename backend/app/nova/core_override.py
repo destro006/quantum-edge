@@ -285,8 +285,8 @@ def reset_for_tests(db_path: Optional[Path] = None) -> CoreOverrideStore:
         return _STORE
 
 
-def locked_cells() -> frozenset[str]:
-    """Genuine winners that no online override may replace (V10 locked list + the latest walk-forward lock list)."""
+def static_locked_cells() -> frozenset[str]:
+    """Static candidate winner list (V10 locked list + latest walk-forward lock list before live-forward health check)."""
     from app.nova.engine import load_nova_registry
     from app.nova.evolution_v10 import LOCKED_CELLS
 
@@ -299,10 +299,25 @@ def locked_cells() -> frozenset[str]:
     return frozenset(set(LOCKED_CELLS) | extra)
 
 
+def is_override_locked(cell: str) -> bool:
+    """True only when `cell` is in `static_locked_cells()` AND has not suffered a live-forward breakdown."""
+    from app.nova.evolution_v10 import is_cell_effectively_locked
+
+    return is_cell_effectively_locked(cell, extra_locked=static_locked_cells())
+
+
+def locked_cells() -> frozenset[str]:
+    """Effectively locked winners (healthy in live-forward; broken locks like ETH/USDT|10m are automatically unlocked)."""
+    from app.nova.evolution_v10 import is_cell_effectively_locked
+
+    all_static = static_locked_cells()
+    return frozenset(c for c in all_static if is_cell_effectively_locked(c, extra_locked=all_static))
+
+
 def live_core_override_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
     cell = f"{symbol}|{tf}"
     try:
-        if cell in locked_cells():
+        if is_override_locked(cell):
             return None
         return get_core_override_store().live(cell)
     except Exception:

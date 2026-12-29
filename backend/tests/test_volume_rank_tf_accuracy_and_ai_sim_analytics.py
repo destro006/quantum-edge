@@ -382,11 +382,11 @@ async def test_phase5_7tf_nova_simulation_paper_bridge_coach_guest_and_member_ac
 
     monkeypatch.setattr(nova_cfg_state, "nova_db_path", lambda: tmp_path / "nova_paper_test.db")
 
-    # 1. Default config enables pure NOVA (V12.5) and all 7 timeframes
+    # 1. Default config enables pure NOVA (V12.5/V12.6) focused on 5m..4h (1m remains manually toggleable)
     def_cfg = default_test_workspace_config()
     assert def_cfg["autonomous_engine"] == "NOVA"
     assert engine_tokens(def_cfg["autonomous_engine"]) == {"NOVA"}
-    assert def_cfg["nova_active_timeframes"] == ["1m", "5m", "10m", "15m", "30m", "1h", "4h"]
+    assert def_cfg["nova_active_timeframes"] == ["5m", "10m", "15m", "30m", "1h", "4h"]
 
     # 2. Multi-timeframe _nova_entries opens trades across different timeframes and bridges closed NOVA trades to paper_learning
     storage = BrainStorage(db_path=str(tmp_path / "sim_mtf.db"), database_url="")

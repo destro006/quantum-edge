@@ -44,6 +44,7 @@ CLOSE_REASON_PUBLIC_TR: dict[str, str] = {
     "TIME_STOP": "Süre/Yapı Çıkışı",
     "VERTICAL_STAGNATION": "Süre/Yapı Çıkışı",
     "STAGNATION_EXIT": "Süre/Yapı Çıkışı",
+    "STALE_SCRATCH_EXIT": "Yatay Zaman Koruması Çıkışı",
     "AI_REVERSAL_EXIT": "Süre/Yapı Çıkışı",
     "MA5_EXIT": "Süre/Yapı Çıkışı",
     "MANUAL": "Elle Kapatıldı",

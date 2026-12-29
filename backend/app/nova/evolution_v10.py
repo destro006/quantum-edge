@@ -39,6 +39,126 @@ LOCKED_CELLS = frozenset({
     "BTC/USDT|1h", "BTC/USDT|30m", "XRP/USDT|1h", "XRP/USDT|30m", "SOL/USDT|1h", "DOGE/USDT|30m",
     "ETH/USDT|1h", "ETH/USDT|10m", "ETH/USDT|30m", "DOGE/USDT|4h",
 })
+LIVE_LOCK_BREAK_MIN_TRADES = 14
+LIVE_LOCK_KEEP_MIN_WR = 53.0
+LIVE_LOCK_KEEP_MIN_PF = 1.05
+LIVE_LOCK_KEEP_MIN_NET_R = -5.0
+LIVE_LOCK_BREAK_WR = 50.0
+LIVE_LOCK_BREAK_PF = 0.88
+LIVE_LOCK_BREAK_NET_R = -6.0
+EFFECTIVE_LOCK_TTL_SEC = 60.0
+_EFFECTIVE_LOCK_CACHE: dict[tuple[str, str], tuple[float, bool]] = {}
+_EFFECTIVE_LOCK_MUTEX = threading.RLock()
+
+
+def clear_effective_lock_cache() -> None:
+    with _EFFECTIVE_LOCK_MUTEX:
+        _EFFECTIVE_LOCK_CACHE.clear()
+
+
+def live_forward_cell_health_sync(cell: str, db_path: Optional[Path] = None) -> dict[str, Any]:
+    """Reads active-slot `is_live_forward = 1` resolved trades for `SYMBOL|TF` from `nova_signal_ledger`."""
+    if "|" not in str(cell or ""):
+        return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+    sym, tf = str(cell).split("|", 1)
+    try:
+        from app.nova.config_state import nova_db_path
+
+        p = Path(db_path) if db_path is not None else nova_db_path()
+        if not p.exists():
+            return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+        try:
+            conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=2.0)
+        except Exception:
+            conn = sqlite3.connect(str(p), timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(
+                """
+                SELECT slot_fp, realized_r
+                FROM nova_signal_ledger
+                WHERE symbol = ? AND timeframe = ? AND is_live_forward = 1 AND outcome IN ('TP_HIT', 'SL_HIT')
+                """,
+                (sym, tf),
+            ).fetchall()
+        finally:
+            conn.close()
+        if not rows:
+            return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+        active_fp = ""
+        try:
+            from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
+            from app.nova.ledger import active_slot_fingerprint
+
+            sp = POOL_80_INSTRUMENTS.get(sym) or get_instrument(sym)
+            active_fp = active_slot_fingerprint(sp.symbol, sp.asset_class, tf)
+        except Exception:
+            active_fp = ""
+        rs = [
+            float(r["realized_r"] or 0.0)
+            for r in rows
+            if (not active_fp) or (str(r["slot_fp"] or "") in ("", active_fp))
+        ]
+        st = r_stats(rs)
+        return {
+            "count": int(st["n"]),
+            "win_rate_pct": float(st["win_rate_pct"]),
+            "profit_factor": float(st["profit_factor"]),
+            "net_r": float(st["net_r"]),
+        }
+    except Exception:
+        return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+
+
+def is_cell_effectively_locked(
+    cell: str,
+    *,
+    extra_locked: Optional[frozenset[str]] = None,
+    db_path: Optional[Path] = None,
+) -> bool:
+    """
+    Dynamic live-forward breakdown circuit breaker for `LOCKED_CELLS`:
+      - If `cell` is not in `LOCKED_CELLS` (or `extra_locked`): returns `False`.
+      - Keeps `cell` locked ONLY while active-slot live-forward resolved trades satisfy
+        `lf_count < 14` OR (`lf_wr_pct >= 53.0` AND `lf_pf >= 1.05` AND `lf_net_r > -5.0`).
+      - Trips open (`False`) as soon as live-forward trading breaks down (e.g. `ETH/USDT|10m`: 48 trades, 45.8% WR, -14.98R).
+    """
+    base = LOCKED_CELLS if extra_locked is None else (LOCKED_CELLS | extra_locked)
+    if cell not in base:
+        return False
+    try:
+        from app.nova.config_state import nova_db_path
+
+        db_key = str(Path(db_path) if db_path is not None else nova_db_path())
+    except Exception:
+        db_key = ""
+    cache_key = (db_key, cell)
+    now = time.time()
+    with _EFFECTIVE_LOCK_MUTEX:
+        hit = _EFFECTIVE_LOCK_CACHE.get(cache_key)
+        if hit is not None and (now - hit[0]) < EFFECTIVE_LOCK_TTL_SEC:
+            return hit[1]
+
+    lf = live_forward_cell_health_sync(cell, db_path=db_path)
+    lf_count = int(lf["count"])
+    lf_wr = float(lf["win_rate_pct"])
+    lf_pf = float(lf["profit_factor"])
+    lf_net_r = float(lf["net_r"])
+
+    if lf_count < LIVE_LOCK_BREAK_MIN_TRADES:
+        locked = True
+    elif lf_wr < LIVE_LOCK_BREAK_WR or lf_pf < LIVE_LOCK_BREAK_PF or lf_net_r <= LIVE_LOCK_BREAK_NET_R:
+        locked = False
+    else:
+        locked = bool(
+            lf_wr >= LIVE_LOCK_KEEP_MIN_WR
+            and lf_pf >= LIVE_LOCK_KEEP_MIN_PF
+            and lf_net_r > LIVE_LOCK_KEEP_MIN_NET_R
+        )
+
+    with _EFFECTIVE_LOCK_MUTEX:
+        _EFFECTIVE_LOCK_CACHE[cache_key] = (now, locked)
+    return locked
 TIER1_ARMS: dict[str, dict[str, Any]] = {
     # V10.1: confirmation / pullback arms use the strict plans (cancel / expire, never a late market chase)
     "ENTRY_CONFIRM": {"mode": "BODY_CLOSE_STRICT", "wait": 3},
@@ -342,8 +462,8 @@ def get_store() -> EvolutionStore:
 
 
 def combined_live_timeline(symbol: str, asset_class: str, tf: str) -> list[tuple[int, dict[str, Any]]]:
-    """Self-healing checkpoints (brain x TF) + V10 promoted cell plans, by activation time; none for locked winners."""
-    if f"{symbol}|{tf}" in LOCKED_CELLS:
+    """Self-healing checkpoints (brain x TF) + V10 promoted cell plans, by activation time; none for healthy locked winners."""
+    if is_cell_effectively_locked(f"{symbol}|{tf}"):
         return []
     out: list[tuple[int, dict[str, Any]]] = []
     try:
@@ -357,9 +477,9 @@ def combined_live_timeline(symbol: str, asset_class: str, tf: str) -> list[tuple
 
 
 def live_timeline(symbol: str, tf: str) -> list[tuple[int, dict[str, Any]]]:
-    """Promoted online plans for a cell as [(activated_ts, {regime: {sub_engine: plan}})], empty for locked winners."""
+    """Promoted online plans for a cell as [(activated_ts, {regime: {sub_engine: plan}})], empty for healthy locked winners."""
     cell = f"{symbol}|{tf}"
-    if cell in LOCKED_CELLS:
+    if is_cell_effectively_locked(cell):
         return []
     try:
         from app.nova.self_healing import REGIMES, SUB_ENGINES
@@ -382,7 +502,7 @@ def evolve_cell_sync(symbol: str, tf: str, signals: Sequence[dict[str, Any]], x:
     cell = f"{symbol}|{tf}"
     now_i = int(now or time.time())
     causes, stats = violation_causes(signals)
-    if cell in LOCKED_CELLS:
+    if is_cell_effectively_locked(cell):
         return {"cell": cell, "status": "LOCKED_MONITOR", "causes": causes, "stats": stats}
     if not causes:
         return {"cell": cell, "status": "HEALTHY", "causes": [], "stats": stats}
@@ -421,7 +541,7 @@ def schedule_evolution(symbol: str, tf: str, signals: Sequence[dict[str, Any]], 
     import asyncio
 
     cell = f"{symbol}|{tf}"
-    if cell in LOCKED_CELLS or len(bars) < 300:
+    if is_cell_effectively_locked(cell) or len(bars) < 300:
         return False
     now = time.time()
     if now - _last_sched.get(cell, 0.0) < 600:

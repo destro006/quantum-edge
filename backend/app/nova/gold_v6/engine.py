@@ -1071,6 +1071,8 @@ def evaluate_nova_series_sync(
     one_open_per_side: bool = False,
     post_sl_cooldown_bars: int = 0,
     own_atr_sl_bounds: Optional[tuple[float, float]] = None,
+    precision_shield: Optional[dict[str, Any]] = None,
+    tradfi_fast_domain: str = "",
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -1361,6 +1363,35 @@ def evaluate_nova_series_sync(
     sl_cooldown_events_at: list[list[int]] = [[] for _ in range(n)]
     last_sl_exit_by_side: dict[int, int] = {1: -10**9, -1: -10**9}
     open_until: dict[int, int] = {1: -1, -1: -1}
+    shield_cfg = (
+        precision_shield
+        if isinstance(precision_shield, dict)
+        and bool(precision_shield.get("active", True))
+        and str(symbol or "").upper() != "XAUUSD"
+        else None
+    )
+    shield_activated_ts = int(shield_cfg.get("activated_ts") or 0) if shield_cfg else 0
+    shield_min_conf = max(2, int(shield_cfg.get("min_confluence") or 2)) if shield_cfg else 2
+    shield_p_min = float(shield_cfg.get("p_min") or 0.64) if shield_cfg else 0.64
+    shield_strict_entry = bool(shield_cfg.get("strict_entry", True)) if shield_cfg else False
+    tf_dom = str(tradfi_fast_domain or "").upper() if str(symbol or "").upper() != "XAUUSD" else ""
+    er20_v6 = np.full(n, 0.35, dtype=np.float64)
+    box12_v6 = np.full(n, 0.5, dtype=np.float64)
+    disp20_v6 = np.ones(n, dtype=np.float64)
+    if tf_dom and n >= 22:
+        abs_dc_v6 = np.abs(np.diff(c, prepend=c[0]))
+        cs_dc_v6 = np.concatenate([[0.0], np.cumsum(abs_dc_v6)])
+        rng_v6 = np.maximum(h - lo, 0.0)
+        cs_rng_v6 = np.concatenate([[0.0], np.cumsum(rng_v6)])
+        for k_tf in range(20, n):
+            p_v6 = cs_dc_v6[k_tf + 1] - cs_dc_v6[k_tf - 19]
+            er20_v6[k_tf] = abs(float(c[k_tf] - c[k_tf - 20])) / p_v6 if p_v6 > 1e-12 else 0.0
+            m_r20 = (cs_rng_v6[k_tf] - cs_rng_v6[k_tf - 20]) / 20.0
+            disp20_v6[k_tf] = float(rng_v6[k_tf]) / m_r20 if m_r20 > 1e-12 else 1.0
+            hi12_v6 = float(np.max(h[max(0, k_tf - 11) : k_tf + 1]))
+            lo12_v6 = float(np.min(lo[max(0, k_tf - 11) : k_tf + 1]))
+            sp12_v6 = hi12_v6 - lo12_v6
+            box12_v6[k_tf] = (float(c[k_tf]) - lo12_v6) / sp12_v6 if sp12_v6 > 1e-12 else 0.5
 
     giveback_heat = 0.0
     wick_sweep_heat = 0.0
@@ -1698,18 +1729,25 @@ def evaluate_nova_series_sync(
             req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
             min_prog_override = 0.08
 
-        if one_open_per_side and i <= open_until[dir_int]:
+        shield_active_i = bool(shield_cfg is not None and bar_ts >= shield_activated_ts)
+        eff_one_open_i = one_open_per_side or shield_active_i
+        eff_sl_cd_i = max(
+            post_sl_cooldown_bars,
+            (4 if nova_tf in ("1m", "5m") else 2) if shield_active_i else 0,
+        )
+
+        if eff_one_open_i and i <= open_until[dir_int]:
             if i == n - 1:
                 last_veto_code = "ONE_OPEN_PER_SIDE"
                 last_veto_tr = "Aynı yönde açık işlem sürüyor — yeni giriş için önceki işlemin kapanışı bekleniyor"
             continue
 
-        if post_sl_cooldown_bars > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= post_sl_cooldown_bars:
+        if eff_sl_cd_i > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= eff_sl_cd_i:
             if i == n - 1:
                 last_veto_code = "POST_SL_COOLDOWN"
                 last_veto_tr = (
                     f"Stop sonrası aynı yönde soğuma koruması aktif "
-                    f"({i - last_sl_exit_by_side[dir_int]}/{post_sl_cooldown_bars} mum)"
+                    f"({i - last_sl_exit_by_side[dir_int]}/{eff_sl_cd_i} mum)"
                 )
             continue
 
@@ -2021,6 +2059,55 @@ def evaluate_nova_series_sync(
             adx_val=adx_val,
         )
         p_edge, p_unc = brain.predict_edge_with_uncertainty(entry_feat)
+        if shield_active_i:
+            if not (is_consensus or len(winning_team) >= shield_min_conf or float(p_edge) >= shield_p_min):
+                if i == n - 1:
+                    last_veto_code = "PRECISION_QUARANTINE_SHIELD"
+                    last_veto_tr = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"
+                continue
+        v6_entry_mode = "MARKET"
+        v6_entry_wait = 3
+        if tf_dom:
+            utc_m = (bar_ts // 60) % 1440
+            rng_i_v6 = max(float(h[i] - lo[i]), 1e-12)
+            wick_r_v6 = (
+                max(0.0, min(float(o[i]), float(c[i])) - float(lo[i])) / rng_i_v6
+                if dir_int == 1
+                else max(0.0, float(h[i]) - max(float(o[i]), float(c[i]))) / rng_i_v6
+            )
+            if nova_tf in ("1m", "5m"):
+                if tf_dom == "FOREX":
+                    if 1260 <= utc_m < 1380:
+                        if i == n - 1:
+                            last_veto_code = "FX_ROLLOVER_SPREAD_VETO"
+                            last_veto_tr = "Günlük NY seans devri (spread genişleme penceresi) — likidite dengelenmesi bekleniyor"
+                        continue
+                    sym_clean_v6 = str(symbol or "").upper().replace("/", "")
+                    if not any(ccy in sym_clean_v6 for ccy in ("JPY", "AUD", "NZD")) and 0 <= utc_m < 330:
+                        if not (is_consensus and wick_r_v6 >= 0.35):
+                            if i == n - 1:
+                                last_veto_code = "FX_DEAD_ASIA_DRIFT_VETO"
+                                last_veto_tr = "Düşük likiditeli Asya seansı — çoklu uzman konfluansı ve likidite süpürme reddi bekleniyor"
+                            continue
+                elif tf_dom == "INDICES":
+                    if utc_m >= 1275 or utc_m < 390:
+                        if not (is_consensus and float(disp20_v6[i]) > 1.30):
+                            if i == n - 1:
+                                last_veto_code = "INDEX_OVERNIGHT_ILLIQUID_VETO"
+                                last_veto_tr = "Endeks gece düşük likidite penceresi — çoklu uzman onayı ve güçlü mum genliği bekleniyor"
+                            continue
+            if float(er20_v6[i]) < 0.25 or adx_val < 18.0:
+                at_ext_v6 = (dir_int == 1 and float(box12_v6[i]) >= 0.80) or (dir_int == -1 and float(box12_v6[i]) <= 0.20)
+                if not is_mean_rev and wick_r_v6 < 0.35 and at_ext_v6 and float(disp20_v6[i]) < 1.35:
+                    if i == n - 1:
+                        last_veto_code = "TRADFI_FAST_CHOP_EXTREME_VETO"
+                        last_veto_tr = "Yatay/testere kutusu sınırında piyasa kırılım kovalaması engellendi — onaylı geri çekilme bekleniyor"
+                    continue
+                v6_entry_mode = "BODY_CLOSE_STRICT"
+                v6_entry_wait = 2
+        if shield_active_i and shield_strict_entry:
+            v6_entry_mode = "BODY_CLOSE_STRICT"
+            v6_entry_wait = 2
         if not shield_consensus and nova_tf != "4h":
             clim_solo_ok = is_mean_rev and flow_aligned and (
                 ((dir_int == 1 and rsi_val <= (26.5 if is_fast_intraday else 31.0)) or (dir_int == -1 and rsi_val >= (73.5 if is_fast_intraday else 69.0)))
@@ -2098,6 +2185,8 @@ def evaluate_nova_series_sync(
             slippage_bps=slippage_bps,
             entry_delay_bars=entry_delay_bars,
             own_atr_sl_bounds=own_atr_sl_bounds,
+            entry_mode=v6_entry_mode,
+            entry_wait_bars=v6_entry_wait,
         )
         if sim is None:
             if i == n - 1:
@@ -2108,14 +2197,14 @@ def evaluate_nova_series_sync(
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
-        if one_open_per_side:
+        if one_open_per_side or shield_cfg is not None:
             open_until[dir_int] = int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else n
 
         sig_pathology = ""
         sig_pathology_tr = ""
         if sim["resolved"] and sim["exit_bar_idx"] is not None:
             ex_i = int(sim["exit_bar_idx"])
-            if (sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0) and post_sl_cooldown_bars > 0 and ex_i < n:
+            if (sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0) and (post_sl_cooldown_bars > 0 or shield_cfg is not None) and ex_i < n:
                 sl_cooldown_events_at[ex_i].append(dir_int)
             if ex_i < n:
                 council_resolutions_at[ex_i].append(

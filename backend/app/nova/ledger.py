@@ -126,10 +126,10 @@ def _augment_runtime_gold_slot(symbol: str, timeframe: str, slot: dict[str, Any]
         return slot
     try:
         from app.nova.gold_engine import (
-            GOLD_10M_15M_OWN_ATR_SL_BOUNDS,
             GOLD_10M_15M_POST_SL_COOLDOWN_BARS,
             GOLD_INTRADAY_ONE_OPEN_TFS,
             GOLD_OWN_ATR_CLAMP_TFS,
+            gold_own_atr_sl_bounds_for,
             is_v6_slot,
         )
 
@@ -142,7 +142,9 @@ def _augment_runtime_gold_slot(symbol: str, timeframe: str, slot: dict[str, Any]
             changed = True
         if timeframe in GOLD_OWN_ATR_CLAMP_TFS:
             out["post_sl_cooldown_bars"] = int(GOLD_10M_15M_POST_SL_COOLDOWN_BARS)
-            out["own_atr_sl_bounds"] = [float(x) for x in GOLD_10M_15M_OWN_ATR_SL_BOUNDS]
+            bnds = gold_own_atr_sl_bounds_for(timeframe)
+            if bnds is not None:
+                out["own_atr_sl_bounds"] = [float(x) for x in bnds]
             changed = True
         return out if changed else slot
     except Exception:
@@ -171,7 +173,7 @@ def _replay_fingerprints() -> dict[str, str]:
         else:
             out[k] = _fp(v)
     if get_slot_config is not None:
-        for tf_g in ("1m", "10m", "15m", "30m"):
+        for tf_g in ("10m", "15m"):
             gk = f"XAUUSD|{tf_g}"
             if gk not in out:
                 try:

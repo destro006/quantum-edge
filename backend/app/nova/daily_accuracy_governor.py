@@ -38,7 +38,8 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
-CHUNK_PAIRS = 5
+CHUNK_PAIRS = 4
+POOL80_CHUNK_SLEEP_SEC = 1.2
 RUN_HOUR_UTC, RUN_MINUTE_UTC = 0, 15  # 03:15 TSİ (UTC+3)
 TSI_OFFSET_SEC = 3 * 3600
 RETENTION_DAYS = 60
@@ -46,13 +47,17 @@ MAX_ROWS = 60_000
 MIN_N = 8
 WINDOWS: tuple[tuple[str, int], ...] = (("24s", 86400), ("7g", 7 * 86400), ("30g", 30 * 86400))
 META_GRID: tuple[float, ...] = (0.50, 0.55, 0.60)
-MAX_CORE_SEARCHES_PER_RUN = 6  # V11.2: compact Unified AI Core searches per sweep (CPU budget on the live server)
+MAX_CORE_SEARCHES_PER_RUN = 16  # V12.6: raised from 6 -> 16 across 80-pair universe, prioritized by bleed volume
 INTRADAY_INTERVAL_SEC = 4 * 3600
 INTRADAY_FWD_MIN_TRADES = 12
 INTRADAY_BLEED_MAX_WR = 48.0
 INTRADAY_BLEED_MAX_PF = 0.85
 INTRADAY_CELL_COOLDOWN_SEC = 3 * 3600
-INTRADAY_MAX_CORE_SEARCHES = 4
+INTRADAY_MAX_CORE_SEARCHES = 8  # V12.6: raised from 4 -> 8
+SHIELD_MIN_TRADES = 12
+SHIELD_DEFAULT_MIN_CONFLUENCE = 2
+SHIELD_DEFAULT_P_MIN = 0.64
+PRECISION_SHIELD_PUBLIC_TR = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"
 ENGINE_TR = {"ANTI_GRAVITY_V6": "Anti-Gravity V6 (1d31f59) parça motoru", "UNIFIED_AI_CORE": "Birleşik AI Çekirdeği", "UNIFIED_AI_CORE_OVERRIDE": "Birleşik AI Çekirdeği (günlük kör test)",
              "LEGACY": "Klasik konsey"}
 STATUS_TR = {
@@ -95,6 +100,16 @@ CREATE TABLE IF NOT EXISTS v101_meta_gate (
     p_min REAL NOT NULL,
     evidence_json TEXT NOT NULL,
     PRIMARY KEY (cell, activated_ts)
+);
+CREATE TABLE IF NOT EXISTS v126_precision_shield (
+    cell TEXT PRIMARY KEY,
+    activated_ts INTEGER NOT NULL,
+    min_confluence INTEGER NOT NULL,
+    p_min REAL NOT NULL,
+    strict_entry INTEGER NOT NULL,
+    reason_tr TEXT NOT NULL,
+    stats_json TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
 );
 """
 
@@ -203,6 +218,7 @@ class GovernorStore:
         self._db_path = db_path
         self._lock = threading.RLock()
         self._ready = False
+        self._shield_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
 
     def _conn(self) -> sqlite3.Connection:
         if self._db_path is not None:
@@ -255,6 +271,101 @@ class GovernorStore:
             r = c.execute("SELECT activated_ts, p_min FROM v101_meta_gate WHERE cell = ? ORDER BY activated_ts DESC LIMIT 1", (cell,)).fetchone()
         return {"p_min": float(r["p_min"]), "activated_ts": int(r["activated_ts"])} if r else None
 
+    def activate_precision_shield(
+        self,
+        cell: str,
+        stats: dict[str, Any],
+        *,
+        ts: Optional[int] = None,
+        min_confluence: int = SHIELD_DEFAULT_MIN_CONFLUENCE,
+        p_min: float = SHIELD_DEFAULT_P_MIN,
+        strict_entry: bool = True,
+        reason_tr: str = PRECISION_SHIELD_PUBLIC_TR,
+    ) -> dict[str, Any]:
+        act_ts = int(ts if ts is not None else time.time())
+        with self._lock, self._conn() as c:
+            prev = c.execute(
+                "SELECT activated_ts, active FROM v126_precision_shield WHERE cell = ?",
+                (cell,),
+            ).fetchone()
+            if prev is not None and int(prev["active"] or 0) == 1 and int(prev["activated_ts"] or 0) > 0:
+                # Preserve original causal activation timestamp when already active so historical cut never shifts forward
+                act_ts = min(act_ts, int(prev["activated_ts"]))
+            c.execute(
+                """
+                INSERT INTO v126_precision_shield (
+                    cell, activated_ts, min_confluence, p_min, strict_entry, reason_tr, stats_json, active
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT(cell) DO UPDATE SET
+                    activated_ts = excluded.activated_ts,
+                    min_confluence = excluded.min_confluence,
+                    p_min = excluded.p_min,
+                    strict_entry = excluded.strict_entry,
+                    reason_tr = excluded.reason_tr,
+                    stats_json = excluded.stats_json,
+                    active = 1
+                """,
+                (
+                    cell,
+                    act_ts,
+                    int(min_confluence),
+                    float(p_min),
+                    1 if strict_entry else 0,
+                    str(reason_tr),
+                    json.dumps(stats or {}, ensure_ascii=False, default=str),
+                ),
+            )
+            val = {
+                "cell": cell,
+                "active": True,
+                "activated_ts": act_ts,
+                "min_confluence": int(min_confluence),
+                "p_min": float(p_min),
+                "strict_entry": bool(strict_entry),
+                "reason_tr": str(reason_tr),
+                "status_tr": PRECISION_SHIELD_PUBLIC_TR,
+            }
+            self._shield_cache[cell] = (time.time(), val)
+            return val
+
+    def deactivate_precision_shield(self, cell: str) -> bool:
+        with self._lock, self._conn() as c:
+            cur = c.execute("UPDATE v126_precision_shield SET active = 0 WHERE cell = ? AND active = 1", (cell,))
+            self._shield_cache[cell] = (time.time(), None)
+            return int(cur.rowcount or 0) > 0
+
+    def live_precision_shield(self, cell: str) -> Optional[dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            hit = self._shield_cache.get(cell)
+            if hit is not None and (now - hit[0]) < 30.0:
+                return hit[1]
+            with self._conn() as c:
+                r = c.execute(
+                    """
+                    SELECT activated_ts, min_confluence, p_min, strict_entry, reason_tr
+                    FROM v126_precision_shield
+                    WHERE cell = ? AND active = 1
+                    """,
+                    (cell,),
+                ).fetchone()
+            val = (
+                {
+                    "cell": cell,
+                    "active": True,
+                    "activated_ts": int(r["activated_ts"]),
+                    "min_confluence": int(r["min_confluence"]),
+                    "p_min": float(r["p_min"]),
+                    "strict_entry": bool(r["strict_entry"]),
+                    "reason_tr": str(r["reason_tr"]),
+                    "status_tr": PRECISION_SHIELD_PUBLIC_TR,
+                }
+                if r is not None
+                else None
+            )
+            self._shield_cache[cell] = (now, val)
+            return val
+
     def latest_report(self) -> dict[str, Any]:
         with self._lock, self._conn() as c:
             run = c.execute("SELECT * FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1").fetchone()
@@ -298,12 +409,82 @@ def get_governor_store() -> GovernorStore:
         return _STORE
 
 
+def reset_governor_store_for_tests(db_path: Optional[Path] = None) -> GovernorStore:
+    global _STORE
+    with _STORE_LOCK:
+        _STORE = GovernorStore(db_path)
+        return _STORE
+
+
+def all_80_governor_instruments() -> list[Any]:
+    """Tier-1 17 core `INSTRUMENTS` first, followed by the remaining 63 `POOL_80_INSTRUMENTS` (total 80 pairs)."""
+    from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS
+
+    return list(INSTRUMENTS.values()) + [sp for s, sp in POOL_80_INSTRUMENTS.items() if s not in INSTRUMENTS]
+
+
+def resolve_any_80_instrument(symbol: str) -> Any:
+    from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, get_instrument
+
+    sym_u = str(symbol or "").strip().upper()
+    return INSTRUMENTS.get(sym_u) or POOL_80_INSTRUMENTS.get(sym_u) or get_instrument(sym_u)
+
+
+def is_bleeding_for_precision_shield(st: Optional[dict[str, Any]]) -> bool:
+    """True when a cell has `n >= 12` resolved trades with `WR < 48.0%` or (`WR < 52.0%` and `PF < 0.85`)."""
+    if not isinstance(st, dict):
+        return False
+    n = int(st.get("count") or 0)
+    if n < SHIELD_MIN_TRADES:
+        return False
+    wr = float(st.get("win_rate_pct") or 0.0)
+    pf = float(st.get("profit_factor") or 0.0)
+    return bool(wr < 48.0 or (wr < 52.0 and pf < 0.85))
+
+
+def select_bleeding_shield_basis(stats: dict[str, Any], cell: str) -> Optional[dict[str, Any]]:
+    """Checks both the cell's active OOS window and active-slot live-forward ledger health."""
+    basis_key = str(stats.get("status_basis") or "oos_tum")
+    cand_oos = stats.get(basis_key) if isinstance(stats.get(basis_key), dict) else stats.get("oos_tum")
+    if is_bleeding_for_precision_shield(cand_oos):
+        return {"basis": basis_key, **(cand_oos or {})}
+    if is_bleeding_for_precision_shield(stats.get("oos_tum")):
+        return {"basis": "oos_tum", **(stats.get("oos_tum") or {})}
+    try:
+        from app.nova.evolution_v10 import live_forward_cell_health_sync
+
+        lf = live_forward_cell_health_sync(cell)
+        if is_bleeding_for_precision_shield(lf):
+            return {"basis": "live_forward", **lf}
+    except Exception:
+        pass
+    return None
+
+
+def live_precision_shield_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
+    """Active causal precision quarantine shield for `(symbol, tf)` (None on XAUUSD, healthy locked winners, or active core overrides)."""
+    sym_u = str(symbol or "").strip().upper()
+    if not sym_u or sym_u == "XAUUSD":
+        return None
+    cell = f"{sym_u}|{tf}"
+    try:
+        from app.nova.core_override import is_override_locked, live_core_override_for
+
+        if is_override_locked(cell):
+            return None
+        if live_core_override_for(sym_u, tf) is not None:
+            return None
+        return get_governor_store().live_precision_shield(cell)
+    except Exception:
+        return None
+
+
 def live_meta_gate_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
-    """Promoted online meta gate for a cell (None for locked winners or when none was promoted)."""
-    from app.nova.evolution_v10 import LOCKED_CELLS
+    """Promoted online meta gate for a cell (None for healthy locked winners or when none was promoted)."""
+    from app.nova.core_override import is_override_locked
 
     cell = f"{symbol}|{tf}"
-    if cell in LOCKED_CELLS:
+    if is_override_locked(cell):
         return None
     try:
         return get_governor_store().live_meta_gate(cell)
@@ -370,21 +551,37 @@ class DailyNovaAccuracyGovernor:
         self.running = True
         t0 = time.time()
         now_ts = float(now or t0)
+        using_default_80_universe = specs is None
         if specs is None:
-            from app.market.instruments import list_instruments
+            specs = all_80_governor_instruments()
+        from app.market.instruments import INSTRUMENTS
+        from app.nova.core_override import is_override_locked, live_core_override_for
 
-            specs = list_instruments()
+        async def _yield_to_foreground() -> None:
+            try:
+                from app.nova.router import wait_for_foreground_idle
+
+                await wait_for_foreground_idle()
+            except Exception:
+                await asyncio.sleep(0)
+
         run_id = await asyncio.to_thread(self.store.start_run, trigger, now_ts)
         counts: dict[str, int] = {}
         engine_counts: dict[str, int] = {}
         engine_status: dict[str, dict[str, int]] = {}
         fed_cells: list[str] = []
         promoted: list[dict[str, Any]] = []
+        shielded_cells: list[str] = []
         core_searches = 0
+        # Deferred core-search candidates across all 80 pairs ranked by `n * max(0, 55.0 - wr)` DESC
+        core_candidates: list[tuple[float, Any, str, str, list[dict[str, Any]], int, dict[str, Any], dict[str, Any]]] = []
         try:
             for c0 in range(0, len(specs), CHUNK_PAIRS):
-                for spec in specs[c0 : c0 + CHUNK_PAIRS]:
+                chunk_specs = specs[c0 : c0 + CHUNK_PAIRS]
+                is_pool80_tail_chunk = using_default_80_universe and any(sp.symbol not in INSTRUMENTS for sp in chunk_specs)
+                for spec in chunk_specs:
                     for tf in NOVA_TFS:
+                        await _yield_to_foreground()
                         cell = f"{spec.symbol}|{tf}"
                         try:
                             ev = await evaluate(spec, tf)
@@ -405,13 +602,16 @@ class DailyNovaAccuracyGovernor:
                         engine_counts[eng] = engine_counts.get(eng, 0) + 1
                         engine_status.setdefault(eng, {})[stats["status"]] = engine_status.setdefault(eng, {}).get(stats["status"], 0) + 1
                         fed, feed_out = False, None
+                        cell_locked = str(spec.symbol).upper() == "XAUUSD" or await asyncio.to_thread(is_override_locked, cell)
+                        basis_st = stats.get(str(stats.get("status_basis") or "oos_tum")) or {}
+                        n_basis = int(basis_st.get("count") or 0)
+                        wr_basis = float(basis_st.get("win_rate_pct") or 0.0)
+                        bleed_priority = float(n_basis) * max(0.0, 55.0 - wr_basis)
+
                         if feed and stats["status"] in ("ACİL_İYİLEŞTİRME", "HEDEF_70"):
                             digest = await asyncio.to_thread(signals_digest, sigs, cut)
                             if digest != await asyncio.to_thread(self.store.digest, cell):
-                                want_core = (stats["status"] == "ACİL_İYİLEŞTİRME" and stats.get("active_engine") == "LEGACY"
-                                             and core_searches < MAX_CORE_SEARCHES_PER_RUN)
-                                core_searches += 1 if want_core else 0
-                                feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core)
+                                feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=False)
                                 await asyncio.to_thread(self.store.set_digest, cell, digest)
                                 fed = True
                                 fed_cells.append(cell)
@@ -419,15 +619,77 @@ class DailyNovaAccuracyGovernor:
                                     promoted.append({"cell": cell, "kind": "META_GATE", "p_min": feed_out["meta_gate"]["p_min"]})
                                 if feed_out and (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
                                     promoted.append({"cell": cell, "kind": "TIER1_RULE"})
-                                if feed_out and (feed_out.get("core_override") or {}).get("promote"):
-                                    promoted.append({"cell": cell, "kind": "UNIFIED_AI_CORE",
-                                                     "holdout": feed_out["core_override"].get("holdout")})
+                                if (
+                                    not cell_locked
+                                    and stats["status"] == "ACİL_İYİLEŞTİRME"
+                                    and stats.get("active_engine") == "LEGACY"
+                                    and load_x is not None
+                                ):
+                                    core_candidates.append(
+                                        (bleed_priority, spec, tf, cell, list(sigs), cut, stats, dict(feed_out or {}))
+                                    )
                             else:
                                 feed_out = {"skipped_tr": "sinyal kümesi değişmedi (SHA-1 aynı)"}
+
+                        # If this cell already has a promoted core override, ensure any prior shield is auto-released
+                        if not cell_locked and await asyncio.to_thread(live_core_override_for, spec.symbol, tf) is not None:
+                            await asyncio.to_thread(self.store.deactivate_precision_shield, cell)
+                        elif not cell_locked and not any(c_item[3] == cell for c_item in core_candidates):
+                            bleed_st = await asyncio.to_thread(select_bleeding_shield_basis, stats, cell)
+                            if bleed_st is not None:
+                                sh_info = await asyncio.to_thread(
+                                    self.store.activate_precision_shield,
+                                    cell,
+                                    bleed_st,
+                                    ts=int(now_ts),
+                                )
+                                shielded_cells.append(cell)
+                                feed_out = {**(feed_out or {}), "precision_shield": sh_info}
+
                         await asyncio.to_thread(self.store.put_cell, run_id, cell, spec.symbol, tf, stats, fed, feed_out)
                         await asyncio.sleep(0)
-                await asyncio.sleep(0.5)  # breathe between chunks
+                if using_default_80_universe:
+                    await asyncio.sleep(POOL80_CHUNK_SLEEP_SEC if is_pool80_tail_chunk else 0.5)
+                else:
+                    await asyncio.sleep(0.05)
+
+            # Execute top `MAX_CORE_SEARCHES_PER_RUN` (16) Unified AI Core searches ordered by bleed volume `n * max(0, 55 - wr)` DESC,
+            # and activate `v126_precision_shield` on every unhealed `< 48%` bleeding cell!
+            if core_candidates:
+                core_candidates.sort(key=lambda item: -item[0])
+                for idx_cand, (_prio, c_spec, c_tf, c_cell, c_sigs, _c_cut, c_stats, c_feed) in enumerate(core_candidates):
+                    await _yield_to_foreground()
+                    core_res: Optional[dict[str, Any]] = None
+                    if idx_cand < MAX_CORE_SEARCHES_PER_RUN and load_x is not None:
+                        core_searches += 1
+                        ctx_c = await load_x(c_spec, c_tf)
+                        if ctx_c:
+                            core_res = await self._core_search(c_spec, c_tf, c_sigs, ctx_c)
+                            c_feed["core_override"] = core_res
+                    if core_res and core_res.get("promote"):
+                        await asyncio.to_thread(self.store.deactivate_precision_shield, c_cell)
+                        promoted.append(
+                            {
+                                "cell": c_cell,
+                                "kind": "UNIFIED_AI_CORE",
+                                "holdout": core_res.get("holdout"),
+                            }
+                        )
+                    else:
+                        bleed_st = await asyncio.to_thread(select_bleeding_shield_basis, c_stats, c_cell)
+                        if bleed_st is not None:
+                            sh_info = await asyncio.to_thread(
+                                self.store.activate_precision_shield,
+                                c_cell,
+                                bleed_st,
+                                ts=int(now_ts),
+                            )
+                            shielded_cells.append(c_cell)
+                            c_feed["precision_shield"] = sh_info
+                    await asyncio.to_thread(self.store.put_cell, run_id, c_cell, c_spec.symbol, c_tf, c_stats, True, c_feed)
+
             summary = {"cells": sum(counts.values()), "status_counts": counts, "fed_cells": fed_cells, "promotions": promoted,
+                       "shielded_cells": sorted(set(shielded_cells)),
                        "secs": round(time.time() - t0, 1), "pairs": len(specs), "timeframes": list(NOVA_TFS),
                        # V11.2: the report measures each cell's ACTIVE slot over its full OOS window
                        "engine_counts": engine_counts, "engine_status_counts": engine_status,
@@ -450,10 +712,11 @@ class DailyNovaAccuracyGovernor:
             return {**out, "error": str(exc)[:200]}
         if not ctx:
             return out
-        from app.nova.evolution_v10 import LOCKED_CELLS, evolve_cell_sync
+        from app.nova.core_override import is_override_locked
+        from app.nova.evolution_v10 import evolve_cell_sync
 
         cell = f"{spec.symbol}|{tf}"
-        if cell in LOCKED_CELLS:
+        if await asyncio.to_thread(is_override_locked, cell):
             return {**out, "locked": True}
         try:
             evo = await asyncio.to_thread(evolve_cell_sync, spec.symbol, tf, list(sigs), ctx["x"], tf_sec=int(ctx["tf_sec"]),
@@ -474,10 +737,10 @@ class DailyNovaAccuracyGovernor:
 
     async def _core_search(self, spec: Any, tf: str, sigs: Sequence[dict[str, Any]], ctx: dict[str, Any]) -> dict[str, Any]:
         """V11.2: compact blind-validated Unified AI Core search for a < 60 % legacy cell; promoted into SQLite."""
-        from app.nova.core_override import get_core_override_store, locked_cells, search_core_override_sync
+        from app.nova.core_override import get_core_override_store, is_override_locked, search_core_override_sync
 
         cell = f"{spec.symbol}|{tf}"
-        if cell in locked_cells():
+        if await asyncio.to_thread(is_override_locked, cell):
             return {"promote": False, "reason_tr": "kilitli kazanan"}
         try:
             res = await asyncio.to_thread(search_core_override_sync, ctx["x"], symbol=spec.symbol, asset_class=spec.asset_class,
@@ -487,6 +750,7 @@ class DailyNovaAccuracyGovernor:
         if res.get("promote"):
             evidence = {k: res.get(k) for k in ("calibration", "holdout", "holdout_base", "cut_ts", "reason_tr", "lookahead_violations")}
             await asyncio.to_thread(get_core_override_store().activate, cell, res["core"], evidence)
+            await asyncio.to_thread(self.store.deactivate_precision_shield, cell)
         return {k: res.get(k) for k in ("promote", "reason_tr", "holdout", "holdout_base", "calibration", "secs")}
 
     async def heal_bleeding_cell_intraday(
@@ -499,15 +763,15 @@ class DailyNovaAccuracyGovernor:
         now: Optional[float] = None,
     ) -> dict[str, Any]:
         """
-        Lightweight intraday circuit-breaker for a single non-locked cell whose active slot has accumulated
-        `>= 12` resolved live-forward signals with `WR < 48%` and `PF < 0.85`.
-        Runs Tier-1 evolution + causal meta-gate trial + (if still < 55% WR) compact Unified AI Core override search.
+        Lightweight intraday circuit-breaker for a single non-locked (or broken-lock) cell whose active slot has accumulated
+        `>= 12` resolved live-forward / OOS signals with `WR < 48%` or (`WR < 52%` and `PF < 0.85`).
+        Runs Tier-1 evolution + causal meta-gate trial + compact Unified AI Core override search, and activates
+        `v126_precision_shield` at `activated_ts = int(now_ts)` (`lookahead = 0`) if core promotion fails.
         """
-        from app.nova.core_override import locked_cells
-        from app.nova.evolution_v10 import LOCKED_CELLS
+        from app.nova.core_override import is_override_locked
 
         cell = f"{spec.symbol}|{tf}"
-        if str(spec.symbol).upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells():
+        if str(spec.symbol).upper() == "XAUUSD" or await asyncio.to_thread(is_override_locked, cell):
             return {"ok": False, "cell": cell, "skipped": "locked_or_gold_isolated"}
         now_ts = float(now or time.time())
         last_map = getattr(self, "_intraday_last_check", None)
@@ -527,9 +791,7 @@ class DailyNovaAccuracyGovernor:
         stats.update(await asyncio.to_thread(active_slot_info, spec.symbol, str(getattr(spec, "asset_class", "") or ""), tf))
         oos_st = stats.get("30g") if int((stats.get("30g") or {}).get("count") or 0) >= MIN_N else (stats.get("oos_tum") or {})
         want_core = float(oos_st.get("win_rate_pct") or 0.0) < 55.0 and stats.get("active_engine") == "LEGACY"
-        feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core)
-        run_id = await asyncio.to_thread(self.store.start_run, f"intraday_heal:{cell}", now_ts)
-        await asyncio.to_thread(self.store.put_cell, run_id, cell, spec.symbol, tf, stats, True, feed_out)
+        feed_out = dict(await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core) or {})
         promoted_kinds: list[str] = []
         if (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
             promoted_kinds.append("TIER1_RULE")
@@ -537,6 +799,21 @@ class DailyNovaAccuracyGovernor:
             promoted_kinds.append("META_GATE")
         if (feed_out.get("core_override") or {}).get("promote"):
             promoted_kinds.append("UNIFIED_AI_CORE")
+            await asyncio.to_thread(self.store.deactivate_precision_shield, cell)
+        else:
+            bleed_st = await asyncio.to_thread(select_bleeding_shield_basis, stats, cell)
+            if bleed_st is not None:
+                sh_info = await asyncio.to_thread(
+                    self.store.activate_precision_shield,
+                    cell,
+                    bleed_st,
+                    ts=int(now_ts),
+                )
+                feed_out["precision_shield"] = sh_info
+                promoted_kinds.append("PRECISION_QUARANTINE_SHIELD")
+
+        run_id = await asyncio.to_thread(self.store.start_run, f"intraday_heal:{cell}", now_ts)
+        await asyncio.to_thread(self.store.put_cell, run_id, cell, spec.symbol, tf, stats, True, feed_out)
         await asyncio.to_thread(
             self.store.finish_run,
             run_id,
@@ -551,12 +828,9 @@ class DailyNovaAccuracyGovernor:
         *,
         now: Optional[float] = None,
     ) -> dict[str, Any]:
-        """Scans active-slot live-forward ledger every 4h for bleeding non-locked cells (`n>=12, WR<48%, PF<0.85`)."""
-        from app.market.instruments import get_instrument
-        from app.nova.core_override import locked_cells
-        from app.nova.evolution_v10 import LOCKED_CELLS
-        from app.nova.ledger import _connect_ledger_sync
-        from app.nova.slot_fingerprint import active_slot_fingerprint
+        """Scans active-slot live-forward ledger every 4h across all 80 pairs for bleeding non-locked cells (`n>=12, WR<48%` or `WR<52% & PF<0.85`)."""
+        from app.nova.core_override import is_override_locked
+        from app.nova.ledger import _connect_ledger_sync, active_slot_fingerprint
 
         if self.running:
             return {"ok": False, "skipped": "daily_governor_running"}
@@ -579,13 +853,13 @@ class DailyNovaAccuracyGovernor:
                 by_cell.setdefault((str(r["symbol"]), str(r["timeframe"])), []).append(
                     (str(r["slot_fp"] or ""), float(r["realized_r"] or 0.0))
                 )
-            bleeding: list[tuple[str, str, int, float, float, float]] = []
+            bleeding: list[tuple[float, float, str, str, int, float, float]] = []
             for (sym, tf), evs in by_cell.items():
                 cell = f"{sym}|{tf}"
-                if sym.upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells():
+                if sym.upper() == "XAUUSD" or is_override_locked(cell):
                     continue
                 try:
-                    spec = get_instrument(sym)
+                    spec = resolve_any_80_instrument(sym)
                 except Exception:
                     continue
                 act_fp = active_slot_fingerprint(spec.symbol, spec.asset_class, tf)
@@ -593,16 +867,25 @@ class DailyNovaAccuracyGovernor:
                 if len(rs) < INTRADAY_FWD_MIN_TRADES:
                     continue
                 st = window_stats(rs)
-                if float(st["win_rate_pct"]) < INTRADAY_BLEED_MAX_WR and float(st["profit_factor"]) < INTRADAY_BLEED_MAX_PF:
-                    bleeding.append((spec.symbol, tf, int(st["count"]), float(st["win_rate_pct"]), float(st["profit_factor"]), float(st["net_r"])))
-            bleeding.sort(key=lambda z: (z[5], z[3]))
-            return [(s, t, n, wr, pf) for s, t, n, wr, pf, _nr in bleeding[:INTRADAY_MAX_CORE_SEARCHES]]
+                if is_bleeding_for_precision_shield(st):
+                    prio = float(st["count"]) * max(0.0, 55.0 - float(st["win_rate_pct"]))
+                    bleeding.append(
+                        (-prio, float(st["net_r"]), spec.symbol, tf, int(st["count"]), float(st["win_rate_pct"]), float(st["profit_factor"]))
+                    )
+            bleeding.sort(key=lambda z: (z[0], z[1]))
+            return [(s, t, n, wr, pf) for _pr, _nr, s, t, n, wr, pf in bleeding[:INTRADAY_MAX_CORE_SEARCHES]]
 
         targets = await asyncio.to_thread(_find_bleeding_sync)
         healed: list[dict[str, Any]] = []
         for sym, tf, n_f, wr_f, pf_f in targets:
             try:
-                spec = get_instrument(sym)
+                from app.nova.router import wait_for_foreground_idle
+
+                await wait_for_foreground_idle()
+            except Exception:
+                pass
+            try:
+                spec = resolve_any_80_instrument(sym)
                 res = await self.heal_bleeding_cell_intraday(spec, tf, evaluate, load_x, now=now_ts)
                 healed.append({"symbol": sym, "timeframe": tf, "fwd_n": n_f, "fwd_wr": wr_f, "fwd_pf": pf_f, **res})
             except Exception as exc:

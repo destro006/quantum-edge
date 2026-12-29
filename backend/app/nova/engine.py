@@ -1264,6 +1264,7 @@ def evaluate_nova_series_sync(
     omni_overrides: Optional[dict[str, bool]] = None,
     self_heal_timeline: Optional[list[tuple[int, dict[str, Any]]]] = None,
     live_meta_gate: Optional[dict[str, Any]] = None,
+    precision_shield: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
     Non-blocking causal evaluation of the independent `(symbol, nova_tf)` dynamic engine across `closed_bars`
@@ -1311,7 +1312,7 @@ def evaluate_nova_series_sync(
             adaptive_weights_pack=adaptive_weights_pack, use_stored_derivatives=use_stored_derivatives,
             live_news_check=live_news_check, now_ts=now_ts, paper_outcomes=paper_outcomes, cost_mult=cost_mult,
             slippage_bps=slippage_bps, entry_delay_bars=entry_delay_bars, btc_leader_timeline=btc_leader_timeline,
-            crypto_sector_timeline=crypto_sector_timeline,
+            crypto_sector_timeline=crypto_sector_timeline, precision_shield=precision_shield,
         )
     slot_dna = slot.get("dna_features") if isinstance(slot.get("dna_features"), dict) else {}
     feats = resolve_omni_features(micro_profile, {**slot_dna, **(omni_overrides or {})})
@@ -1329,11 +1330,34 @@ def evaluate_nova_series_sync(
         evaluate_crypto_fast_chop_gate,
         is_crypto_fast_chop_protected_cell,
     )
+    from app.nova.fx_index_fast_gate import (
+        FX_INDEX_POST_SL_COOLDOWN,
+        classify_tradfi_fast_domain,
+        compute_causal_tradfi_fast_arrays,
+        evaluate_tradfi_fast_session_and_chop_gate,
+        is_fx_index_silver_fast_protected_cell,
+        upgrade_tradfi_entry_to_strict,
+    )
 
     crypto_fast_chop_guard = is_crypto_fast_chop_protected_cell(symbol, asset_group, nova_tf)
-    crypto_sl_cooldown_bars = int(CRYPTO_POST_SL_COOLDOWN.get(nova_tf, 0)) if crypto_fast_chop_guard else 0
-    # V11.2 + V12.4: one active trade per direction on recalibrated slots and all non-locked fast-TF crypto cells
-    one_open_per_side = bool(slot.get("one_open_per_side")) or crypto_fast_chop_guard
+    tradfi_fast_guard = is_fx_index_silver_fast_protected_cell(symbol, asset_class or asset_group, nova_tf)
+    tradfi_fast_domain = classify_tradfi_fast_domain(symbol, asset_class or asset_group) if tradfi_fast_guard else ""
+    crypto_sl_cooldown_bars = (
+        int(CRYPTO_POST_SL_COOLDOWN.get(nova_tf, 0))
+        if crypto_fast_chop_guard
+        else (int(FX_INDEX_POST_SL_COOLDOWN.get(nova_tf, 0)) if tradfi_fast_guard else 0)
+    )
+    # V11.2 + V12.4 + V12.6: one active trade per direction on recalibrated slots, non-locked fast-TF crypto, and non-locked fast-TF FX/Indices/Silver
+    one_open_per_side = bool(slot.get("one_open_per_side")) or crypto_fast_chop_guard or tradfi_fast_guard
+    shield_cfg = (
+        precision_shield
+        if isinstance(precision_shield, dict) and bool(precision_shield.get("active", True)) and not is_gold(symbol)
+        else None
+    )
+    shield_activated_ts = int(shield_cfg.get("activated_ts") or 0) if shield_cfg else 0
+    shield_min_conf = max(2, int(shield_cfg.get("min_confluence") or 2)) if shield_cfg else 2
+    shield_p_min = float(shield_cfg.get("p_min") or 0.64) if shield_cfg else 0.64
+    shield_strict_entry = bool(shield_cfg.get("strict_entry", True)) if shield_cfg else False
     open_until: dict[int, int] = {1: -1, -1: -1}
     warmup_n = NOVA_WARMUP_BARS_MACRO if (nova_tf in ("4h", "1d") and feats["v9_macro_gate"]) else NOVA_WARMUP_BARS
     is_crypto_alt = micro_profile == "CRYPTO_ALT"
@@ -1618,6 +1642,7 @@ def evaluate_nova_series_sync(
     sl_cooldown_events_at: list[list[int]] = [[] for _ in range(n)]
     last_sl_exit_by_side: dict[int, int] = {1: -10**9, -1: -10**9}
     crypto_chop_pack = compute_causal_crypto_chop_arrays(x, nova_tf) if crypto_fast_chop_guard else None
+    tradfi_fast_pack = compute_causal_tradfi_fast_arrays(x) if tradfi_fast_guard else None
 
     giveback_heat = 0.0
     wick_sweep_heat = 0.0
@@ -1965,18 +1990,25 @@ def evaluate_nova_series_sync(
             req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
             min_prog_override = 0.08
 
-        if one_open_per_side and i <= open_until[dir_int]:
+        shield_active_i = bool(shield_cfg is not None and bar_ts >= shield_activated_ts)
+        eff_one_open_i = one_open_per_side or shield_active_i
+        eff_sl_cooldown_i = max(
+            crypto_sl_cooldown_bars,
+            (4 if nova_tf in ("1m", "5m") else 2) if shield_active_i else 0,
+        )
+
+        if eff_one_open_i and i <= open_until[dir_int]:
             if i == n - 1:
                 last_veto_code = "ONE_OPEN_PER_SIDE"
                 last_veto_tr = "Aynı yönde açık işlem sürüyor — yeni giriş için önceki işlemin kapanışı bekleniyor"
             continue
 
-        if crypto_sl_cooldown_bars > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= crypto_sl_cooldown_bars:
+        if eff_sl_cooldown_i > 0 and 0 < (i - last_sl_exit_by_side[dir_int]) <= eff_sl_cooldown_i:
             if i == n - 1:
-                last_veto_code = "CRYPTO_POST_SL_COOLDOWN"
+                last_veto_code = "POST_SL_COOLDOWN"
                 last_veto_tr = (
                     f"Stop sonrası aynı yönde soğuma koruması aktif "
-                    f"({i - last_sl_exit_by_side[dir_int]}/{crypto_sl_cooldown_bars} mum)"
+                    f"({i - last_sl_exit_by_side[dir_int]}/{eff_sl_cooldown_i} mum)"
                 )
             continue
 
@@ -2288,6 +2320,12 @@ def evaluate_nova_series_sync(
             adx_val=adx_val,
         )
         p_edge, p_unc = brain.predict_edge_with_uncertainty(entry_feat)
+        if shield_active_i:
+            if not (is_consensus or len(winning_team) >= shield_min_conf or float(p_edge) >= shield_p_min):
+                if i == n - 1:
+                    last_veto_code = "PRECISION_QUARANTINE_SHIELD"
+                    last_veto_tr = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"
+                continue
         if not shield_consensus and nova_tf != "4h":
             clim_solo_ok = is_mean_rev and flow_aligned and (
                 ((dir_int == 1 and rsi_val <= (26.5 if is_fast_intraday else 31.0)) or (dir_int == -1 and rsi_val >= (73.5 if is_fast_intraday else 69.0)))
@@ -2420,6 +2458,26 @@ def evaluate_nova_series_sync(
                     last_veto_code = chop_code
                     last_veto_tr = chop_reason_tr
                 continue
+        if tradfi_fast_pack is not None:
+            tf_ok, tf_code, tf_reason_tr, e_plan = evaluate_tradfi_fast_session_and_chop_gate(
+                tradfi_fast_pack,
+                symbol=symbol,
+                domain=tradfi_fast_domain,
+                nova_tf=nova_tf,
+                bar_ts=bar_ts,
+                i=i,
+                dir_int=dir_int,
+                fam_key=fam_key,
+                is_consensus=is_consensus,
+                e_plan=e_plan,
+            )
+            if not tf_ok:
+                if i == n - 1:
+                    last_veto_code = tf_code
+                    last_veto_tr = tf_reason_tr
+                continue
+        if shield_active_i and shield_strict_entry:
+            e_plan = upgrade_tradfi_entry_to_strict(e_plan, source="PRECISION_QUARANTINE_SHIELD")
         if e_plan["exit_override"]:
             chosen_exit = apply_exit_override(chosen_exit, e_plan["exit_override"])
             eff_sl_mult = max(eff_sl_mult, exit_override_sl_floor(e_plan["exit_override"], nova_tf))
@@ -2454,7 +2512,7 @@ def evaluate_nova_series_sync(
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
-        if one_open_per_side:
+        if one_open_per_side or shield_cfg is not None:
             open_until[dir_int] = int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else n
 
         sig_pathology = ""
@@ -2476,7 +2534,7 @@ def evaluate_nova_series_sync(
                     )
                 )
             if sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0:
-                if crypto_sl_cooldown_bars > 0 and ex_i < n:
+                if (crypto_sl_cooldown_bars > 0 or shield_cfg is not None) and ex_i < n:
                     sl_cooldown_events_at[ex_i].append(dir_int)
             if sim["outcome"] == "SL_HIT":
                 reb_ok = False
@@ -2829,6 +2887,7 @@ def evaluate_nova_series_sync(
 
     return {
         "meta_gate": meta_info,
+        "precision_shield": shield_cfg,
         "engine_id": NOVA_ENGINE_ID,
         "engine_version": NOVA_ENGINE_VERSION,
         "asset_group": asset_group,

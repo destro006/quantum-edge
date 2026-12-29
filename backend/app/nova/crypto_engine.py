@@ -49,8 +49,8 @@ PROTECTED_CRYPTO_WINNERS: frozenset[str] = frozenset({
 
 
 def is_crypto_fast_chop_protected_cell(symbol: str, asset_group_or_class: str, tf: str) -> bool:
-    """True strictly for non-locked CRYPTO 1m/5m/10m cells (never touches XAUUSD, TradFi, or LOCKED_CELLS)."""
-    from app.nova.evolution_v10 import LOCKED_CELLS
+    """True strictly for non-locked (or broken-lock) CRYPTO 1m/5m/10m cells (never touches XAUUSD or healthy locked winners)."""
+    from app.nova.evolution_v10 import LOCKED_CELLS, is_cell_effectively_locked
 
     sym_u = str(symbol or "").strip().upper()
     if not sym_u or sym_u == "XAUUSD":
@@ -62,7 +62,11 @@ def is_crypto_fast_chop_protected_cell(symbol: str, asset_group_or_class: str, t
     if tf_s not in CRYPTO_FAST_CHOP_BRAKE_TFS:
         return False
     cell = f"{sym_u}|{tf_s}"
-    return cell not in LOCKED_CELLS and cell not in PROTECTED_CRYPTO_WINNERS
+    if is_cell_effectively_locked(cell):
+        return False
+    if cell in PROTECTED_CRYPTO_WINNERS and cell not in LOCKED_CELLS:
+        return False
+    return True
 
 
 def compute_causal_crypto_chop_arrays(x: dict[str, np.ndarray], tf: str) -> dict[str, np.ndarray]:

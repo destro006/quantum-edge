@@ -236,6 +236,18 @@ def compute_risk_normalized_nova_sizing(
     }
 
 
+SIM_MAX_HOLD_BARS: dict[str, int] = {
+    "1m": 45,
+    "5m": 36,
+    "10m": 30,
+    "15m": 28,
+    "30m": 44,
+    "1h": 30,
+    "4h": 24,
+}
+DEFAULT_NOVA_ACTIVE_TIMEFRAMES: tuple[str, ...] = ("5m", "10m", "15m", "30m", "1h", "4h")
+
+
 def default_test_workspace_config() -> dict[str, Any]:
     return {
         "starting_balance_usd": 100.0,
@@ -249,10 +261,10 @@ def default_test_workspace_config() -> dict[str, Any]:
         "autonomous_mode_preset": "ACTIVE",
         "autonomous_stake_usd": 20.0,
         "autonomous_strategy": "PRO",
-        # V12.5 Pure NOVA autonomous engine default (multi-timeframe 1m..4h verified OOS cells only);
-        # manual UI switches can still toggle HARMAN / APEX / SUPERTREND_4H / NFI_V12 later.
+        # V12.5 + V12.6 Pure NOVA autonomous engine default focused on positive-expectancy 5m..4h cells
+        # (`1m` remains 100% interactive via UI toggle whenever manually enabled).
         "autonomous_engine": NOVA_ID,
-        "nova_active_timeframes": ["1m", "5m", "10m", "15m", "30m", "1h", "4h"],
+        "nova_active_timeframes": list(DEFAULT_NOVA_ACTIVE_TIMEFRAMES),
         # HARMAN's final decision: DECIDE = Claude Fable 5.2 takes or skips each candidate and sizes it (0.5-1.5x);
         # SHADOW = HARMAN decides, Fable's verdict is only recorded; OFF = no Fable (app/ai/fable_decider.py).
         "fable_mode": "DECIDE",
@@ -361,9 +373,9 @@ class TestSimulationWorkspaceService:
         raw_ntfs = base.get("nova_active_timeframes")
         if isinstance(raw_ntfs, list):
             cleaned_tfs = [str(t).strip().lower() for t in raw_ntfs if str(t).strip().lower() in valid_nova_tfs]
-            base["nova_active_timeframes"] = list(dict.fromkeys(cleaned_tfs)) or list(valid_nova_tfs)
+            base["nova_active_timeframes"] = list(dict.fromkeys(cleaned_tfs)) or list(DEFAULT_NOVA_ACTIVE_TIMEFRAMES)
         else:
-            base["nova_active_timeframes"] = list(valid_nova_tfs)
+            base["nova_active_timeframes"] = list(DEFAULT_NOVA_ACTIVE_TIMEFRAMES)
         base["buy_sell_ai_mode"] = bool(base.get("buy_sell_ai_mode", True))
         base["max_open_test_positions"] = max(1, min(50, int(base.get("max_open_test_positions") or 4)))
         return base
@@ -380,6 +392,7 @@ class TestSimulationWorkspaceService:
             norm["nova_mtf_default_v1"] = True
             norm["nova_pure_v12_5"] = True
             norm["v12_5_risk_norm_baseline_reset"] = True
+            norm["v12_6_focus_5m_4h_default"] = True
             await st.save_test_workspace_config(norm)
             self._config_cache = dict(norm)
             return dict(norm)
@@ -402,11 +415,22 @@ class TestSimulationWorkspaceService:
             migrated["order_budget_usd"] = 100.0
             migrated["v12_5_risk_norm_baseline_reset"] = True
             need_save = True
+        if not migrated.get("v12_6_focus_5m_4h_default"):
+            # One-time V12.6 default scan focus on positive-expectancy 5m..4h cells (1m remains manually toggleable in UI)
+            cur_tfs = migrated.get("nova_active_timeframes")
+            if isinstance(cur_tfs, list):
+                filtered_tfs = [str(t).strip().lower() for t in cur_tfs if str(t).strip().lower() != "1m"]
+                migrated["nova_active_timeframes"] = filtered_tfs or list(DEFAULT_NOVA_ACTIVE_TIMEFRAMES)
+            else:
+                migrated["nova_active_timeframes"] = list(DEFAULT_NOVA_ACTIVE_TIMEFRAMES)
+            migrated["v12_6_focus_5m_4h_default"] = True
+            need_save = True
 
         norm = self._normalize_config(migrated)
         norm["nova_mtf_default_v1"] = True
         norm["nova_pure_v12_5"] = True
         norm["v12_5_risk_norm_baseline_reset"] = True
+        norm["v12_6_focus_5m_4h_default"] = True
         if need_save:
             await st.save_test_workspace_config(norm)
         self._config_cache = dict(norm)
@@ -2148,7 +2172,7 @@ class TestSimulationWorkspaceService:
             eff_stake = float(sizing["margin_used_usd"])
             cost_r_cushion = round((est_roundtrip_cost_usd / max(float(sizing["sl_loss_usd"]), 0.05)) + 0.12, 3)
             eff_lock_r = round(min(tp1_r * 0.65, max(lock_r, cost_r_cushion)), 3)
-            max_hold_bars = TIMEFRAME_MAX_HOLD.get(nova_tf, 30)
+            max_hold_bars = SIM_MAX_HOLD_BARS.get(nova_tf, TIMEFRAME_MAX_HOLD.get(nova_tf, 30))
             sig_ver = str(sig.get("engine_version") or NOVA_ENGINE_VERSION)
             exit_prof_code = str(sig.get("exit_profile") or DEFAULT_NOVA_EXIT.profile_code)
 
@@ -2742,9 +2766,35 @@ class TestSimulationWorkspaceService:
                     transitioned = True
 
         reason = None
-        if float(pos.get("hold_seconds") or 0.0) >= float(plan.get("max_hold_sec") or 30 * 14400):
+        hold_sec_now = float(pos.get("hold_seconds") or 0.0)
+        tf_plan = str(plan.get("timeframe") or ctx.get("timeframe") or pos.get("timeframe") or "15m").strip().lower()
+        tf_sec_map_local = {"1m": 60, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
+        eff_max_hold_sec = float(plan.get("max_hold_sec") or 30 * 14400)
+        if is_nova_pos and tf_plan in SIM_MAX_HOLD_BARS:
+            eff_max_hold_sec = min(
+                eff_max_hold_sec,
+                float(SIM_MAX_HOLD_BARS[tf_plan] * tf_sec_map_local.get(tf_plan, 900)),
+            )
+
+        # V12.6 Causal Stale-Trade De-Risking on fast/intraday NOVA positions (1m, 5m, 10m, 15m):
+        # Prevents dead non-trending setups from rotting for hours into full TIME_STOP / -1R bleed.
+        if (
+            is_nova_pos
+            and tf_plan in ("1m", "5m", "10m", "15m")
+            and not pos.get("tp1_hit")
+            and mfe < 0.40
+            and eff_max_hold_sec > 0.0
+        ):
+            cur_unreal_r = ((px - entry) if d == "BUY" else (entry - px)) / max(one_r, 1e-9)
+            hold_frac = hold_sec_now / eff_max_hold_sec
+            if hold_frac >= 0.65 and cur_unreal_r >= -0.08:
+                reason = ("STALE_SCRATCH_EXIT", f"🛡️ {sym} Yatay Zaman Koruması Çıkışı (başabaş korundu)")
+            elif hold_frac >= 0.75 and cur_unreal_r <= -0.35:
+                reason = ("STALE_SCRATCH_EXIT", f"🛡️ {sym} Yatay Zaman Koruması Çıkışı (ivme kaybı sınırlandı)")
+
+        if reason is None and hold_sec_now >= eff_max_hold_sec:
             reason = ("TIME_STOP", f"⏱️ {sym} süre doldu")
-        elif plan.get("ma_exit"):
+        elif reason is None and plan.get("ma_exit"):
             reason = await self._ma5_exit_reason(pos, ctx, plan, sym, d, now_ts)
         if reason:
             rem_frac = min(1.0, qty / max(qty0, 1e-9))

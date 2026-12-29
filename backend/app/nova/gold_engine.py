@@ -71,10 +71,18 @@ def v6_slot_for(nova_tf: str) -> dict[str, Any]:
     return v6.get_slot_config(GOLD_SYMBOL, "GOLD_METALS", nova_tf)
 
 
-GOLD_INTRADAY_ONE_OPEN_TFS: frozenset[str] = frozenset({"1m", "5m", "10m", "15m", "30m"})
+GOLD_INTRADAY_ONE_OPEN_TFS: frozenset[str] = frozenset({"10m", "15m"})
 GOLD_OWN_ATR_CLAMP_TFS: frozenset[str] = frozenset({"10m", "15m"})
 GOLD_10M_15M_OWN_ATR_SL_BOUNDS: tuple[float, float] = (0.80, 2.20)
+GOLD_OWN_ATR_SL_BOUNDS_BY_TF: dict[str, tuple[float, float]] = {
+    "10m": (1.15, 2.60),
+    "15m": (0.80, 2.20),
+}
 GOLD_10M_15M_POST_SL_COOLDOWN_BARS: int = 2
+
+
+def gold_own_atr_sl_bounds_for(nova_tf: str) -> Optional[tuple[float, float]]:
+    return GOLD_OWN_ATR_SL_BOUNDS_BY_TF.get(nova_tf)
 
 
 def evaluate_v6_sync(
@@ -82,8 +90,8 @@ def evaluate_v6_sync(
 ) -> dict[str, Any]:
     """Runs the frozen V6 engine on XAUUSD (V12.1: through the generic per-cell V6 runner, identical inputs for gold:
     gold-only weights and paper outcomes, no crypto timelines, V6 0.00045 -> live 0.00012 cost).
-    V12.5: enforces causal `one_open_per_side=True` across XAUUSD intraday timeframes (`1m..30m`) and
-    causal `[0.8, 2.2] * own_tf_atr14` stop clamping + 2-bar post-SL cooldown on `10m/15m`."""
+    V12.6: `1m` and `30m` run pure unrestricted Anti-Gravity V6 (`~72.7%` & `~55.6%` OOS WR restored);
+    `10m` and `15m` enforce causal `one_open_per_side=True`, 2-bar post-SL cooldown, and per-TF own-ATR stop bounds."""
     from app.nova.anti_gravity_v6 import evaluate_v6_cell_sync
 
     asset_class = str(kwargs.pop("asset_class", None) or "COMMODITIES")
@@ -92,7 +100,9 @@ def evaluate_v6_sync(
         kwargs.setdefault("one_open_per_side", True)
     if nova_tf in GOLD_OWN_ATR_CLAMP_TFS:
         kwargs.setdefault("post_sl_cooldown_bars", GOLD_10M_15M_POST_SL_COOLDOWN_BARS)
-        kwargs.setdefault("own_atr_sl_bounds", GOLD_10M_15M_OWN_ATR_SL_BOUNDS)
+        bounds = gold_own_atr_sl_bounds_for(nova_tf)
+        if bounds is not None:
+            kwargs.setdefault("own_atr_sl_bounds", bounds)
     res = evaluate_v6_cell_sync(closed_bars, symbol=GOLD_SYMBOL, asset_class=asset_class, nova_tf=nova_tf,
                                 cost_parity=cost_parity, **kwargs)
     res["active_engine_tr"] = ENGINE_LABEL_TR[ANTI_GRAVITY_V6]

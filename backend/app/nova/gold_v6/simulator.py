@@ -276,6 +276,9 @@ def simulate_nova_candidate_at(
     slippage_bps: float = 0.0,
     entry_delay_bars: int = 0,
     own_atr_sl_bounds: tuple[float, float] | None = None,
+    entry_mode: str = "MARKET",
+    entry_frac: float = 0.0,
+    entry_wait_bars: int = 3,
 ) -> dict[str, Any] | None:
     """
     Simulate one trade signaled at closed bar `idx` (`0` .. `n - 1`).
@@ -328,6 +331,49 @@ def simulate_nova_candidate_at(
         return None
 
     sl_initial = entry_raw - d * risk
+    mode_u = str(entry_mode or "MARKET").upper()
+    first_bar_no_fav = False
+    ref_entry = entry_raw
+    if mode_u in ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT") and fill_idx < n:
+        wait = max(1, min(int(entry_wait_bars or 3), 6))
+        frac = min(max(float(entry_frac or 0.0), 0.05), 0.7) if mode_u == "LIMIT_PULLBACK_STRICT" else 0.0
+        sig_close = float(c[idx])
+        window_end = fill_idx + wait - 1
+        last_k = min(n - 1, window_end)
+        limit = ref_entry - d * frac * risk
+        strict_fill: tuple[int, float | None, bool] | None = None
+        for k_w in range(fill_idx, last_k + 1):
+            if mode_u == "LIMIT_PULLBACK_STRICT":
+                if (d == 1 and float(lo[k_w]) <= limit) or (d == -1 and float(h[k_w]) >= limit):
+                    px_f = min(float(o[k_w]), limit) if d == 1 else max(float(o[k_w]), limit)
+                    strict_fill = (k_w, px_f, True)
+                    break
+            else:
+                if (d == 1 and float(lo[k_w]) <= sl_initial) or (d == -1 and float(h[k_w]) >= sl_initial):
+                    return None
+                if (float(c[k_w]) - sig_close) * d > 0:
+                    strict_fill = (k_w + 1, None, False)
+                    break
+        if strict_fill is None:
+            if window_end <= n - 1:
+                return None
+            fill_idx = n
+        else:
+            f_idx, px_f, is_lim = strict_fill
+            if f_idx >= n:
+                fill_idx = n
+            else:
+                fill_idx = f_idx
+                entry_raw = float(px_f) if px_f is not None else float(o[f_idx]) * (1.0 + d * slip_rate)
+                first_bar_no_fav = bool(is_lim)
+                risk = (entry_raw - sl_initial) * d
+                if risk <= 0:
+                    return None
+                cost_px = eff_cost_rate * entry_raw
+                fee_ratio = cost_px / max(exit_plan.tp1_r * risk, 1e-12)
+                if fee_ratio > exit_plan.max_fee_to_tp1_ratio:
+                    return None
+
     tp1_price = entry_raw + d * exit_plan.tp1_r * risk
     tp2_price = entry_raw + d * exit_plan.tp2_r * risk
     cost_r = cost_px / risk
@@ -396,6 +442,8 @@ def simulate_nova_candidate_at(
             mfe_before_sl_r = max_mfe_r
             break
 
+        if first_bar_no_fav and k == fill_idx:
+            continue
         fav = hk if d == 1 else lk
         mfe = max(0.0, (fav - entry_raw) * d / risk)
         if mfe > max_mfe_r:

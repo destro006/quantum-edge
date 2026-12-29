@@ -64,7 +64,7 @@ export function AiSimulationPerformanceCenter({
   const activeNovaTfs = useMemo(() => {
     const raw = config?.nova_active_timeframes ?? analytics?.active_timeframes;
     if (Array.isArray(raw) && raw.length > 0) return raw;
-    return ALL_NOVA_TFS.map((t) => t.id);
+    return ALL_NOVA_TFS.filter((t) => t.id !== "1m").map((t) => t.id);
   }, [config?.nova_active_timeframes, analytics?.active_timeframes]);
 
   const novaEngineActive = useMemo(() => {

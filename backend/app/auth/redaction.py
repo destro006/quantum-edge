@@ -16,11 +16,14 @@ from typing import Any, Optional
 COUNCIL_TITLE_TR = "Quantum AI · Adaptif Sinyal Motoru"
 ENGINE_LABEL_TR = "Quantum AI Adaptif Motor"
 SELF_HEAL_STATUS_TR = "Yapay Zekâ Adaptif Koruma Aktif"
+PRECISION_SHIELD_STATUS_TR = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"
 ENTRY_MODE_TR = {
     "MARKET": "Piyasa girişi",
     "LIMIT_PULLBACK": "Limit geri çekilme girişi",
+    "LIMIT_PULLBACK_STRICT": "Kesin limit geri çekilme girişi",
     "WICK_RETEST": "Limit geri çekilme girişi",
     "BODY_CLOSE_CONFIRM": "Gövde kapanışı onaylı giriş",
+    "BODY_CLOSE_STRICT": "Kesin gövde kapanışı onaylı giriş",
 }
 
 # keys whose whole value is internal
@@ -68,7 +71,12 @@ _RENAME_KEYS = {
 # V11.2: free-text fields of legacy setups name their indicators ("EMA50 vs EMA200, ADX 28.9", "EMA 50/200 + Fib 0.618")
 _TEXT_KEYS = frozenset({"reasoning", "reasoning_tr", "rationale", "rationale_tr", "pattern_name", "setup_name", "pattern_tr"})
 _CHEAP_MARKERS = tuple(sorted(
-    _DROP_KEYS | _REMOVE_KEYS | set(_RENAME_KEYS) | _TEXT_KEYS | _RULE_TEXT_KEYS | {"self_healing", "reason_tr", "status_tr"}
+    _DROP_KEYS
+    | _REMOVE_KEYS
+    | set(_RENAME_KEYS)
+    | _TEXT_KEYS
+    | _RULE_TEXT_KEYS
+    | {"self_healing", "precision_shield", "reason_tr", "status_tr"}
 ))
 _INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
@@ -135,6 +143,14 @@ def _self_heal_public(v: Any) -> dict[str, Any]:
             top = max(set(vals), key=vals.count)
             mode_tr = ENTRY_MODE_TR.get(top, mode_tr)
     return {"active": True, "status_tr": SELF_HEAL_STATUS_TR, "regime_tr": regime_tr, "entry_mode_tr": mode_tr}
+
+
+def _precision_shield_public(v: Any) -> Optional[dict[str, Any]]:
+    if not v:
+        return None
+    if isinstance(v, dict) and not bool(v.get("active", True)):
+        return {"active": False, "status_tr": ""}
+    return {"active": True, "status_tr": PRECISION_SHIELD_STATUS_TR}
 
 
 def _signal_reason(d: dict[str, Any]) -> str:
@@ -235,6 +251,8 @@ def redact(obj: Any, _depth: int = 0) -> Any:
                 out[k] = _RENAME_KEYS[k] if v not in (None, "") else v
             elif k == "self_healing":
                 out[k] = _self_heal_public(v) if v else v
+            elif k == "precision_shield":
+                out[k] = _precision_shield_public(v) if v else v
             elif k == "reason_tr" and is_signal:
                 out[k] = _signal_reason(obj)
             elif k in ("reasoning", "reasoning_tr", "rationale", "rationale_tr") and is_signal and isinstance(v, str) and v:

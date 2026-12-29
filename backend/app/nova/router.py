@@ -139,10 +139,49 @@ _LAST_DERIV_WARM_TS: float = 0.0
 DERIV_WARM_SYMBOLS: tuple[str, ...] = ("BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT", "DOGE/USDT")
 _ADAPTIVE_WEIGHTS_CACHE: tuple[float, Optional[dict[str, Any]]] = (0.0, None)
 _NOVA_EVAL_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
-_NOVA_INFLIGHT_EVALS: dict[tuple[str, str, str, int], asyncio.Task[dict[str, Any]]] = {}
+_INFLIGHT_SLOT_FUTURES: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = {}
+_NOVA_INFLIGHT_EVALS = _INFLIGHT_SLOT_FUTURES
+_ACTIVE_FOREGROUND_REQUESTS: int = 0
+_FOREGROUND_SIGNAL_EXECUTOR: Optional[Any] = None
 _MAX_NOVA_EVAL_CACHE = 224
 _LAST_PAPER_BACKFILL_TS: float = 0.0
 _PAPER_CACHE_EPOCH: int = 0
+
+
+def active_foreground_requests() -> int:
+    return max(0, int(_ACTIVE_FOREGROUND_REQUESTS))
+
+
+def _get_foreground_signal_executor() -> Any:
+    global _FOREGROUND_SIGNAL_EXECUTOR
+    if _FOREGROUND_SIGNAL_EXECUTOR is None:
+        import concurrent.futures as _cf_fg
+
+        _FOREGROUND_SIGNAL_EXECUTOR = _cf_fg.ThreadPoolExecutor(max_workers=4, thread_name_prefix="nova_fg")
+    return _FOREGROUND_SIGNAL_EXECUTOR
+
+
+class _ForegroundRequestScope:
+    async def __aenter__(self) -> "_ForegroundRequestScope":
+        global _ACTIVE_FOREGROUND_REQUESTS
+        _ACTIVE_FOREGROUND_REQUESTS += 1
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        global _ACTIVE_FOREGROUND_REQUESTS
+        _ACTIVE_FOREGROUND_REQUESTS = max(0, _ACTIVE_FOREGROUND_REQUESTS - 1)
+
+
+def _foreground_request_scope() -> _ForegroundRequestScope:
+    return _ForegroundRequestScope()
+
+
+async def wait_for_foreground_idle(pause_sec: float = 0.25, max_wait_sec: float = 3.0) -> None:
+    """Background loops yield briefly while foreground HTTP `/api/nova/signals*` requests are active."""
+    waited = 0.0
+    while _ACTIVE_FOREGROUND_REQUESTS > 0 and waited < max_wait_sec:
+        await asyncio.sleep(pause_sec)
+        waited += pause_sec
 
 
 def invalidate_nova_eval_cache() -> None:
@@ -426,6 +465,7 @@ async def _compute_full_nova_slot_async(
     now_ts: float,
     *,
     allow_stale_while_revalidate: bool = True,
+    foreground_priority: bool = False,
 ) -> dict[str, Any]:
     tf_sec = TF_SEC_MAP.get(nova_tf, 900)
     bucket_id = int(now_ts) // tf_sec
@@ -439,20 +479,26 @@ async def _compute_full_nova_slot_async(
             return hit
         # Stale-while-revalidate across candle rollover: serve instant <1ms cached pack while refreshing new candle!
         if allow_stale_while_revalidate and age <= max(420.0, float(tf_sec) * 2.5):
-            inflight_key_bg = (spec.symbol, nova_tf, cfg_sig, bucket_id)
-            if inflight_key_bg not in _NOVA_INFLIGHT_EVALS:
+            if cache_key not in _INFLIGHT_SLOT_FUTURES:
                 asyncio.create_task(
                     _compute_full_nova_slot_async(
-                        spec, nova_tf, cfg, now_ts, allow_stale_while_revalidate=False
+                        spec, nova_tf, cfg, now_ts, allow_stale_while_revalidate=False, foreground_priority=False
                     )
                 )
             _NOVA_EVAL_CACHE.move_to_end(cache_key)
             return hit
 
-    inflight_key = (spec.symbol, nova_tf, cfg_sig, bucket_id)
-    existing_task = _NOVA_INFLIGHT_EVALS.get(inflight_key)
+    existing_task = _INFLIGHT_SLOT_FUTURES.get(cache_key)
     if existing_task is not None and not existing_task.done():
-        return await existing_task
+        return await asyncio.shield(existing_task)
+
+    use_fg_pool = bool(foreground_priority or _ACTIVE_FOREGROUND_REQUESTS > 0)
+
+    async def _run_cpu(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if use_fg_pool:
+            loop_fg = asyncio.get_running_loop()
+            return await loop_fg.run_in_executor(_get_foreground_signal_executor(), lambda: fn(*args, **kwargs))
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     async def _run_eval() -> dict[str, Any]:
         _schedule_paper_backfill(now_ts)
@@ -468,7 +514,7 @@ async def _compute_full_nova_slot_async(
             else asyncio.sleep(0.0, result=None)
         )
         paper_coro = (
-            asyncio.to_thread(
+            _run_cpu(
                 load_causal_paper_outcomes_sync,
                 symbol=spec.symbol,
                 timeframe=nova_tf,
@@ -485,15 +531,21 @@ async def _compute_full_nova_slot_async(
         )
         btc_tl = await get_live_btc_leader_timeline_async(nova_tf, now_ts) if spec.asset_class == "CRYPTO" else None
         try:
-            entry_tl = await asyncio.to_thread(combined_live_timeline, spec.symbol, spec.asset_class, nova_tf)
+            entry_tl = await _run_cpu(combined_live_timeline, spec.symbol, spec.asset_class, nova_tf)
         except Exception:
             entry_tl = []
         try:
-            live_mg = await asyncio.to_thread(live_meta_gate_for, spec.symbol, nova_tf)
+            live_mg = await _run_cpu(live_meta_gate_for, spec.symbol, nova_tf)
         except Exception:
             live_mg = None
+        try:
+            from app.nova.daily_accuracy_governor import live_precision_shield_for
 
-        res = await asyncio.to_thread(
+            live_ps = await _run_cpu(live_precision_shield_for, spec.symbol, nova_tf)
+        except Exception:
+            live_ps = None
+
+        res = await _run_cpu(
             evaluate_nova_series_sync,
             bars,
             symbol=spec.symbol,
@@ -516,6 +568,7 @@ async def _compute_full_nova_slot_async(
             btc_leader_timeline=btc_tl,
             self_heal_timeline=entry_tl or None,
             live_meta_gate=live_mg,
+            precision_shield=live_ps,
         )
 
         reg = load_nova_registry()
@@ -542,14 +595,16 @@ async def _compute_full_nova_slot_async(
         # V12.1 + V12.5: the chart / badge view of the ledger belongs to the ACTIVE slot only (superseded live rows are kept
         # as learning memory in persisted_all, never mixed into the current slot's accuracy, and one_open_per_side cells never stack)
         from app.nova.crypto_engine import is_crypto_fast_chop_protected_cell
+        from app.nova.fx_index_fast_gate import is_fx_index_silver_fast_protected_cell
         from app.nova.unified_ai_core import is_core_slot
 
         asset_grp = resolve_asset_group(spec.symbol, spec.asset_class)
         cell_one_open = (
             bool(run_slot.get("one_open_per_side"))
             or is_core_slot(run_slot)
-            or (spec.symbol == "XAUUSD" and nova_tf in ("1m", "5m", "10m", "15m", "30m"))
+            or (spec.symbol == "XAUUSD" and nova_tf in ("5m", "10m", "15m"))
             or is_crypto_fast_chop_protected_cell(spec.symbol, asset_grp, nova_tf)
+            or is_fx_index_silver_fast_protected_cell(spec.symbol, spec.asset_class, nova_tf)
         )
         persisted_active, superseded_live = split_active_slot_rows(
             persisted_all,
@@ -608,6 +663,7 @@ async def _compute_full_nova_slot_async(
             "persisted_active": persisted_active,
             "superseded_live_rows": superseded_live,
             "slot_fp": active_fp,
+            "precision_shield": live_ps,
             "ai_cortex": ai_cortex,
             "paper_outcomes_applied": len(paper_rows),
             "forward_start_ts": forward_start_ts,
@@ -620,11 +676,12 @@ async def _compute_full_nova_slot_async(
         return entry
 
     task = asyncio.create_task(_run_eval())
-    _NOVA_INFLIGHT_EVALS[inflight_key] = task
+    _INFLIGHT_SLOT_FUTURES[cache_key] = task
     try:
-        return await task
+        return await asyncio.shield(task)
     finally:
-        _NOVA_INFLIGHT_EVALS.pop(inflight_key, None)
+        if _INFLIGHT_SLOT_FUTURES.get(cache_key) is task:
+            _INFLIGHT_SLOT_FUTURES.pop(cache_key, None)
 
 
 # V12.1: background warms (sibling timeframes of every opened symbol) run at most two evaluations at a time, so a burst
@@ -667,6 +724,7 @@ def _schedule_sibling_timeframes_warm(spec: InstrumentSpec, active_nova_tf: str,
                 else 99,
             )
             for tf_w in priority:
+                await wait_for_foreground_idle()
                 async with _bg_warm_semaphore():
                     await _compute_full_nova_slot_async(
                         spec, tf_w, cfg, time.time(), allow_stale_while_revalidate=False
@@ -842,6 +900,7 @@ def _format_nova_signals_payload(
         "last_signal": last_sig,
         "signals": persisted_in_range,
         "self_healing": self_heal,
+        "precision_shield": res.get("precision_shield") or eval_pack.get("precision_shield"),
     }
 
 
@@ -1110,6 +1169,7 @@ def _schedule_leaderboard_bg_warm(nova_tf: str, cfg: dict[str, Any]) -> None:
         try:
             for sym in missing:
                 try:
+                    await wait_for_foreground_idle()
                     spec = get_instrument(sym)
                     async with _bg_warm_semaphore():
                         await _compute_full_nova_slot_async(
@@ -1497,7 +1557,8 @@ async def get_nova_signals(
             _schedule_snapshot_refresh(spec, nova_tf, cfg, now_ts)
             return snap
 
-    eval_pack = await _compute_full_nova_slot_async(spec, nova_tf, cfg, now_ts)
+    async with _foreground_request_scope():
+        eval_pack = await _compute_full_nova_slot_async(spec, nova_tf, cfg, now_ts, foreground_priority=True)
     _schedule_sibling_timeframes_warm(spec, nova_tf, cfg)
 
     payload = _format_nova_signals_payload(
@@ -1538,6 +1599,7 @@ def _schedule_snapshot_refresh(spec: InstrumentSpec, tf: str, cfg: dict[str, Any
 
     async def _refresh() -> None:
         try:
+            await wait_for_foreground_idle()
             async with _bg_warm_semaphore():
                 await _compute_full_nova_slot_async(spec, tf, cfg, now_ts)
         except Exception as exc:  # pragma: no cover
@@ -1569,7 +1631,9 @@ async def _governor_load_x(spec: InstrumentSpec, tf: str) -> Optional[dict[str, 
 
 
 async def run_daily_accuracy(trigger: str = "schedule", symbols: Optional[list[str]] = None) -> dict[str, Any]:
-    specs = [get_instrument(s) for s in symbols] if symbols else None
+    from app.nova.daily_accuracy_governor import resolve_any_80_instrument
+
+    specs = [resolve_any_80_instrument(s) for s in symbols] if symbols else None
     return await get_governor().run_once(_governor_eval, specs=specs, trigger=trigger, load_x=_governor_load_x)
 
 
@@ -1579,11 +1643,10 @@ _INTRADAY_HEAL_INFLIGHT: set[str] = set()
 
 def _schedule_intraday_bleeding_cell_heal(spec: InstrumentSpec, tf: str) -> None:
     """Non-blocking background trigger for intraday bleeding cells (`n>=12, WR<48%, PF<0.85`)."""
-    from app.nova.core_override import locked_cells
-    from app.nova.evolution_v10 import LOCKED_CELLS
+    from app.nova.core_override import is_override_locked
 
     cell = f"{spec.symbol}|{tf}"
-    if spec.symbol.upper() == "XAUUSD" or cell in LOCKED_CELLS or cell in locked_cells() or cell in _INTRADAY_HEAL_INFLIGHT:
+    if spec.symbol.upper() == "XAUUSD" or is_override_locked(cell) or cell in _INTRADAY_HEAL_INFLIGHT:
         return
     try:
         loop = asyncio.get_running_loop()
@@ -1729,11 +1792,12 @@ async def get_nova_signals_bundle(
 
     async def _one(n_tf: str) -> tuple[str, dict[str, Any]]:
         async with sem:
-            return n_tf, await _compute_full_nova_slot_async(spec, n_tf, cfg, time.time())
+            return n_tf, await _compute_full_nova_slot_async(spec, n_tf, cfg, time.time(), foreground_priority=True)
 
-    eval_by_tf: dict[str, dict[str, Any]] = dict(
-        await asyncio.gather(*(_one(t) for t in ("15m", "10m", "5m", "1m", "30m", "1h", "4h")))
-    )
+    async with _foreground_request_scope():
+        eval_by_tf: dict[str, dict[str, Any]] = dict(
+            await asyncio.gather(*(_one(t) for t in ("15m", "10m", "5m", "1m", "30m", "1h", "4h")))
+        )
 
     packs_out: dict[str, dict[str, Any]] = {}
     for req_tf in chart_tfs:
@@ -1883,6 +1947,7 @@ async def background_nova_loop() -> None:
                 for sym in WATCH_SYMBOLS:
                     spec = get_instrument(sym)
                     for tf in NOVA_SUPPORTED_TFS:
+                        await wait_for_foreground_idle()
                         await _compute_full_nova_slot_async(
                             spec, tf, cfg, time.time(), allow_stale_while_revalidate=False
                         )

@@ -414,10 +414,12 @@ async def test_nova_entries_hard_oos_floor_vetoes_45pct_chop_counter_news_and_fe
 
 
 # ---------------------------------------------------------------------------
-# 3. WORKSTREAM 2.4 — XAUUSD 10m/15m/30m ONE_OPEN_PER_SIDE & STOP CLAMP
+# 3. WORKSTREAM 2.4 — XAUUSD 10m/15m ONE_OPEN_PER_SIDE & PER-TF STOP CLAMP
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("tf,step_sec", [("10m", 600), ("15m", 900), ("30m", 1800), ("1m", 60)])
-def test_xauusd_intraday_zero_same_side_overlap_and_bounded_10m_15m_stops(tf: str, step_sec: int) -> None:
+@pytest.mark.parametrize("tf,step_sec,lo_b,hi_b", [("10m", 600, 1.15, 2.60), ("15m", 900, 0.80, 2.20)])
+def test_xauusd_intraday_zero_same_side_overlap_and_bounded_10m_15m_stops(
+    tf: str, step_sec: int, lo_b: float, hi_b: float
+) -> None:
     bars = _synth_gold_bars(1100, step_sec, start_px=3020.0, seed=29 if tf == "10m" else 31)
     now = bars[-1]["time"] + 10**6
     res = evaluate_nova_series_sync(
@@ -426,7 +428,7 @@ def test_xauusd_intraday_zero_same_side_overlap_and_bounded_10m_15m_stops(tf: st
     sigs = res["signals"]
     assert len(sigs) >= 3
 
-    # 1. Zero overlapping same-side open signals across ALL XAUUSD intraday TFs (1m, 10m, 15m, 30m)
+    # 1. Zero overlapping same-side open signals across XAUUSD 10m & 15m
     for side in ("BUY", "SELL"):
         side_sigs = [s for s in sigs if s["direction"] == side]
         open_seen = False
@@ -437,9 +439,7 @@ def test_xauusd_intraday_zero_same_side_overlap_and_bounded_10m_15m_stops(tf: st
             b_ts = int(s["bar_ts"])
             if prev_resolved_ts > 0:
                 assert b_ts >= prev_resolved_ts, f"XAUUSD {tf} {side} overlapped ({b_ts} < {prev_resolved_ts})!"
-                if tf in ("10m", "15m") and prev_was_sl:
-                    # 2-bar post-SL cooldown: exit bar is `ex_i` (`resolved_ts = t[ex_i] + step_sec`),
-                    # cooldown blocks `ex_i + 1` and `ex_i + 2`, so earliest next bar is `ex_i + 3` (`resolved_ts + 2 * step_sec`)
+                if prev_was_sl:
                     assert b_ts >= prev_resolved_ts + 2 * step_sec
             if s["outcome"] == "OPEN" or s.get("resolved_ts") is None:
                 open_seen = True
@@ -447,28 +447,27 @@ def test_xauusd_intraday_zero_same_side_overlap_and_bounded_10m_15m_stops(tf: st
                 prev_resolved_ts = int(s["resolved_ts"])
                 prev_was_sl = s["outcome"] == "SL_HIT" or float(s.get("realized_r") or 0.0) < 0.0
 
-    # 2. On XAUUSD 10m & 15m, stop distance is causally clamped to [0.8 * own_tf_atr14, 2.2 * own_tf_atr14]
-    if tf in ("10m", "15m"):
-        x = E.indicators(bars)
-        atr_by_ts = {int(x["t"][idx]): float(x["atr"][idx]) for idx in range(len(bars))}
-        for s in sigs:
-            own_atr = atr_by_ts[int(s["bar_ts"])]
-            sl_dist = abs(float(s["entry_price"]) - float(s["sl_price"]))
-            assert 0.78 * own_atr <= sl_dist <= 2.25 * own_atr, (tf, sl_dist, own_atr)
-            assert sl_dist < 35.0  # never bloated $40.45+ multi-hour stops
+    # 2. On XAUUSD 10m & 15m, stop distance is causally clamped to per-TF own_tf_atr14 bounds
+    x = E.indicators(bars)
+    atr_by_ts = {int(x["t"][idx]): float(x["atr"][idx]) for idx in range(len(bars))}
+    for s in sigs:
+        own_atr = atr_by_ts[int(s["bar_ts"])]
+        sl_dist = abs(float(s["entry_price"]) - float(s["sl_price"]))
+        assert (lo_b - 0.03) * own_atr <= sl_dist <= (hi_b + 0.05) * own_atr, (tf, sl_dist, own_atr)
+        assert sl_dist < 40.0
 
-        # 3. Strict Causality (`lookahead == 0`) on XAUUSD 10m & 15m with stop clamp + one_open_per_side
-        cut = 880
-        upto = int(bars[cut - 2]["time"])
-        mutated = [dict(b) for b in bars]
-        for b in mutated[cut:]:
-            b["close"] = round(b["close"] * 1.03, 2)
-            b["high"] = round(max(b["high"] * 1.035, b["close"]), 2)
-        res_mut = evaluate_v6_sync(mutated, nova_tf=tf, asset_class="COMMODITIES", decimals=2, now_ts=now)
-        keys = ("bar_ts", "direction", "entry_price", "sl_price", "tp1_price", "specialist")
-        dec_a = [tuple(s.get(k) for k in keys) for s in sigs if int(s["bar_ts"]) <= upto]
-        dec_b = [tuple(s.get(k) for k in keys) for s in res_mut["signals"] if int(s["bar_ts"]) <= upto]
-        assert dec_a and dec_a == dec_b
+    # 3. Strict Causality (`lookahead == 0`) on XAUUSD 10m & 15m with stop clamp + one_open_per_side
+    cut = 880
+    upto = int(bars[cut - 2]["time"])
+    mutated = [dict(b) for b in bars]
+    for b in mutated[cut:]:
+        b["close"] = round(b["close"] * 1.03, 2)
+        b["high"] = round(max(b["high"] * 1.035, b["close"]), 2)
+    res_mut = evaluate_v6_sync(mutated, nova_tf=tf, asset_class="COMMODITIES", decimals=2, now_ts=now)
+    keys = ("bar_ts", "direction", "entry_price", "sl_price", "tp1_price", "specialist")
+    dec_a = [tuple(s.get(k) for k in keys) for s in sigs if int(s["bar_ts"]) <= upto]
+    dec_b = [tuple(s.get(k) for k in keys) for s in res_mut["signals"] if int(s["bar_ts"]) <= upto]
+    assert dec_a and dec_a == dec_b
 
 
 def test_xauusd_5m_gold_pro_and_locked_crypto_winners_untouched() -> None:

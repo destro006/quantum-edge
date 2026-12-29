@@ -86,13 +86,38 @@ def evaluate_v6_cell_sync(
     sym_u = str(symbol).upper()
     is_crypto = v6_group(symbol, asset_class) == "CRYPTO"
     if sym_u == "XAUUSD":
-        if nova_tf in ("1m", "5m", "10m", "15m", "30m"):
+        from app.nova.gold_engine import (
+            GOLD_10M_15M_POST_SL_COOLDOWN_BARS,
+            GOLD_INTRADAY_ONE_OPEN_TFS,
+            GOLD_OWN_ATR_CLAMP_TFS,
+            gold_own_atr_sl_bounds_for,
+        )
+
+        if nova_tf in GOLD_INTRADAY_ONE_OPEN_TFS:
             kwargs = {**kwargs, "one_open_per_side": bool(kwargs.get("one_open_per_side", True))}
-        if nova_tf in ("10m", "15m"):
+        if nova_tf in GOLD_OWN_ATR_CLAMP_TFS:
+            bnds = gold_own_atr_sl_bounds_for(nova_tf)
             kwargs = {
                 **kwargs,
-                "post_sl_cooldown_bars": int(kwargs.get("post_sl_cooldown_bars", 2)),
-                "own_atr_sl_bounds": kwargs.get("own_atr_sl_bounds", (0.80, 2.20)),
+                "post_sl_cooldown_bars": int(kwargs.get("post_sl_cooldown_bars", GOLD_10M_15M_POST_SL_COOLDOWN_BARS)),
+                **({"own_atr_sl_bounds": kwargs.get("own_atr_sl_bounds", bnds)} if bnds is not None else {}),
+            }
+    else:
+        from app.nova.fx_index_fast_gate import (
+            FX_INDEX_POST_SL_COOLDOWN,
+            classify_tradfi_fast_domain,
+            is_fx_index_silver_fast_protected_cell,
+        )
+
+        if is_fx_index_silver_fast_protected_cell(symbol, asset_class, nova_tf):
+            kwargs = {
+                **kwargs,
+                "one_open_per_side": True,
+                "post_sl_cooldown_bars": max(
+                    int(kwargs.get("post_sl_cooldown_bars", 0) or 0),
+                    int(FX_INDEX_POST_SL_COOLDOWN.get(nova_tf, 0)),
+                ),
+                "tradfi_fast_domain": classify_tradfi_fast_domain(symbol, asset_class),
             }
     accepted = set(inspect.signature(v6.evaluate_nova_series_sync).parameters)
     fwd = {k: v for k, v in kwargs.items() if k in accepted and k not in ("symbol", "nova_tf", "closed_bars", "asset_class")}
