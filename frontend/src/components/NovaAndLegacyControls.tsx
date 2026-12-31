@@ -4,6 +4,7 @@ import { useIsAdmin } from "@/components/auth/AuthProvider";
 import { useEffect, useRef, useState } from "react";
 import type { ChartHistoryRangeKey, EliminatedSignalsResponse, SupertrendSignalsResponse } from "@/lib/chartDeepApi";
 import { novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
+import { NovaDailyBrainReportButton } from "@/components/NovaDailyBrainReportModal";
 import { NovaSelfHealingCard } from "@/components/NovaSelfHealingCard";
 import { resolveClientEffectiveNovaTf } from "@/lib/useNovaSignals";
 import type { SignalEngineLayer } from "@/lib/useSignalEngineLayer";
@@ -290,6 +291,9 @@ export function NovaAndLegacyControls({
         </button>
       </div>
 
+      {/* V13 Daily AI Brain Self-Training Report Modal Trigger */}
+      <NovaDailyBrainReportButton size={size} />
+
       {/* Compact inline helper if NOVA is ON and 0 signals fell inside a narrow 1G zoom */}
       {novaOn && matchedPack?.enabled && sigCountInRange === 0 && matchedPack.total_signals_available > 0 && (
         <span
@@ -390,6 +394,11 @@ export function NovaAndLegacyControls({
             >
               {novaOn ? "Açık" : "Kapalı"}
             </button>
+          </div>
+
+          <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-hairline bg-elevated/45 px-2.5 py-1.5">
+            <span className="text-[10.5px] text-ink/90 font-semibold">7/24 Öz-Eğitim Günlüğü:</span>
+            <NovaDailyBrainReportButton size="xs" />
           </div>
 
           <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-hairline bg-elevated/45 px-2.5 py-1.5">

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, FlaskConical, RotateCcw, ShieldAlert, Trophy } from "lucide-react";
 import { AiSimulationPerformanceCenter } from "@/components/simulation/AiSimulationPerformanceCenter";
+import { NovaDailyBrainReportButton } from "@/components/NovaDailyBrainReportModal";
 import {
   TEST_WORKSPACE_DELTA_EVENT,
   testWorkspaceApi,
@@ -454,6 +455,8 @@ export function ProChartSimulationStrip({
               );
             })}
           </div>
+
+          <NovaDailyBrainReportButton size="xs" />
 
           <button
             type="button"

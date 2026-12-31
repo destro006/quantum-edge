@@ -317,6 +317,27 @@ def _collect_fast_oos_lookup() -> dict[tuple[str, str], dict[str, Any]]:
     except Exception:
         pass
     try:
+        from app.nova.core_override import all_live_overrides_map
+
+        for cell_k, ov_r in all_live_overrides_map().items():
+            if "|" not in cell_k:
+                continue
+            sym_o, tf_o = cell_k.split("|", 1)
+            if (sym_o, tf_o) in out:
+                continue
+            h_ov = ((ov_r.get("evidence") or {}).get("holdout")) if isinstance(ov_r.get("evidence"), dict) else None
+            if isinstance(h_ov, dict) and int(h_ov.get("count") or 0) > 0 and h_ov.get("win_rate_pct") is not None:
+                out[(sym_o, tf_o)] = {
+                    "symbol": sym_o,
+                    "timeframe": tf_o,
+                    "accuracy_pct": round(float(h_ov["win_rate_pct"]), 1),
+                    "profit_factor": round(float(h_ov.get("profit_factor") or 0.0), 2),
+                    "resolved_count": int(h_ov["count"]),
+                    "from_registry": False,
+                }
+    except Exception:
+        pass
+    try:
         from app.nova.engine import load_nova_registry
 
         reg = load_nova_registry()

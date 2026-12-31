@@ -388,26 +388,37 @@ def build_candidates(
     )
 
     cls = asset_class_of(symbol, asset_class)
+    is_xau = str(symbol or "").upper() == "XAUUSD"
     prof = resolve_microstructure_profile(symbol, asset_class)
     cost = cost_rate_for_asset(symbol, asset_class) if cost_rate is None else float(cost_rate)
     tf_sec = int(TF_SEC_MAP.get(tf, 900))
     n = len(x["c"])
-    min_agree = max(1, int(core.get("min_agree") or 1))
+    min_agree = max(1, int(core.get("min_votes") or core.get("min_agree") or 1))
     win = max(0, int(core.get("agree_window") or 0))
-    rvol_min = float(core.get("rvol_min") or 0.0)
+    rvol_min = 0.0 if is_xau else float(core.get("rvol_min") or 0.0)
     use_session = bool(core.get("session_gate", True))
     exit_ov = str(core.get("exit") or "")
     entry_mode = str(core.get("entry") or "MARKET")
     scale_mode = str(core.get("scale_mode") or "LEGACY")
     entry_frac = float(core.get("entry_frac") or (LIMIT_PULLBACK_FRAC if "LIMIT_PULLBACK" in entry_mode else 0.0))
+    sl_mult_scale = max(0.5, float(core.get("sl_mult") or 1.0))
+    chop_er_min = max(0.0, float(core.get("chop_er_min") or 0.0))
+    adx_min_gate = max(0.0, float(core.get("adx_min") or 0.0))
+    htf_ema_align = bool(core.get("htf_ema_align", False))
+    raw_allowed = core.get("allowed_sides")
+    allowed_sides: set[int] = (
+        {int(s) for s in raw_allowed if int(s) in (1, -1)}
+        if isinstance(raw_allowed, (list, tuple, set)) and len(raw_allowed) > 0
+        else {1, -1}
+    )
     sl_floor = max(float(core.get("sl_floor") or 0.0), exit_override_sl_floor(exit_ov, tf) if exit_ov else 0.0)
     if cls == "FOREX" and tf in ("1m", "5m", "10m"):
         sl_floor = max(sl_floor, FX_FAST_SL_FLOOR)
     base_mult = _base_sl_mult(symbol, tf, cls)
     # V12 gold displacement confirmation (zero-volume feed: range / body displacement + rejection CLV, never tick rvol)
     gold_disp = float(core.get("gold_displacement") or 0.0) if cls == "GOLD" else 0.0
-    gold_v12 = str(symbol or "").upper() == "XAUUSD" and bool(core.get("gold_v12"))
-    gold_pro = str(symbol or "").upper() == "XAUUSD" and bool(core.get("gold_pro"))
+    gold_v12 = is_xau and bool(core.get("gold_v12"))
+    gold_pro = is_xau and bool(core.get("gold_pro"))
     if gold_pro:
         from app.nova.simulator import GOLD_MAX_HOLD, GOLD_PRO_EXITS
 
@@ -427,10 +438,21 @@ def build_candidates(
     vol = np.nan_to_num(x.get("v", np.zeros(n)), nan=0.0)
     vm30 = np.nan_to_num(x.get("vol_mean30", np.zeros(n)), nan=0.0)
     rvol = np.where(vm30 > 0, vol / np.maximum(vm30, 1e-12), 1.0)
+    er20: Optional[np.ndarray] = None
+    if chop_er_min > 0 and n > 21:
+        c_arr = np.asarray(x["c"], dtype=np.float64)
+        er20 = np.ones(n, dtype=np.float64)
+        abs_dc = np.abs(np.diff(c_arr, prepend=c_arr[0]))
+        csum = np.cumsum(abs_dc)
+        net20 = np.abs(c_arr[20:] - c_arr[:-20])
+        path20 = np.maximum(csum[20:] - csum[:-20], 1e-12)
+        er20[20:] = net20 / path20
 
     books = core.get("books") or {}
     cands: list[dict[str, Any]] = []
     for d in (1, -1):
+        if d not in allowed_sides:
+            continue
         book = [m for m in (books.get(str(d)) or books.get(d) or []) if (m["family"], m.get("gate", "raw")) in arrays]
         if not book:
             continue
@@ -470,11 +492,23 @@ def build_candidates(
             elif use_session and not sess_ok:
                 continue
             is_sweep = any(book[k]["family"] in SWEEP_FAMILIES for k in members)
+            is_mr_member = is_sweep or any(book[k]["family"] in MEAN_REV_FAMILIES for k in members)
             if gold_disp > 0 and not _gold_displacement_ok(x, i, d, gold_disp):
+                continue
+            if htf_ema_align and not gold_pro:
+                c_i, e50_i, e200_i = float(x["c"][i]), float(x["ema50"][i]), float(x["ema200"][i])
+                if not (math.isfinite(e50_i) and math.isfinite(e200_i)):
+                    continue
+                trend_ok = (c_i > e200_i and e50_i >= e200_i * 0.9985) if d == 1 else (c_i < e200_i and e50_i <= e200_i * 1.0015)
+                if not trend_ok and not (is_sweep and bool(core.get("allow_sweep_counter_htf", False))):
+                    continue
+            if er20 is not None and not is_mr_member and float(er20[i]) < chop_er_min:
+                continue
+            if adx_min_gate > 0 and not is_mr_member and float(np.nan_to_num(x["adx"][i], nan=0.0)) < adx_min_gate:
                 continue
             if crypto_v12 and not crypto_confirm_ok(x, i, d, core, [book[k]["family"] for k in members]):
                 continue
-            if cls == "CRYPTO" and rvol_min > 0 and not (rvol[i] >= rvol_min or is_sweep):
+            if not is_xau and rvol_min > 0 and float(vm30[i]) > 0 and not (rvol[i] >= rvol_min or is_sweep):
                 continue
             plan = select_nova_exit_plan(lead["family"], quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
             if exit_ov:
@@ -482,12 +516,12 @@ def build_candidates(
             if gold_v12 and plan.be_trigger_r > 0 and not gold_pro:
                 plan = _dc_replace(plan, be_trigger_r=0.0)  # V12: no premature break-even scratch on XAUUSD
             sl_raw = float(arrays[(lead["family"], lead.get("gate", "raw"))][1])
-            sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult, sl_floor)
-            max_hold = 0
+            sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult * sl_mult_scale, sl_floor)
+            max_hold = int(core.get("max_hold_bars") or 0)
             if gold_pro:
-                plan = GOLD_PRO_EXITS.get(tf, plan)
-                sl_mult = float(core.get("sl_atr_mult") or GOLD_PRO_SL_ATR)
-                max_hold = int(GOLD_MAX_HOLD.get(tf, 0))
+                plan = apply_exit_override(GOLD_PRO_EXITS.get(tf, plan), exit_ov) if exit_ov else GOLD_PRO_EXITS.get(tf, plan)
+                sl_mult = max(float(core.get("sl_atr_mult") or GOLD_PRO_SL_ATR) * sl_mult_scale, sl_floor)
+                max_hold = int(core.get("max_hold_bars") or GOLD_MAX_HOLD.get(tf, 0))
             em, ef = entry_mode, entry_frac
             if (gold_pro or core.get("climax_guard")) and is_climax_chase(x, i, d, lead["family"]):
                 em, ef = "LIMIT_PULLBACK_STRICT", CLIMAX_PULLBACK_FRAC
@@ -583,6 +617,9 @@ def decide(
 
         if is_crypto_fast_chop_protected_cell(symbol, cls or "CRYPTO", _tf_name):
             cooldown = int(CRYPTO_POST_SL_COOLDOWN.get(_tf_name, 0))
+    if core.get("cooldown_bars") is not None:
+        cooldown = max(cooldown, int(core.get("cooldown_bars") or 0))
+    p_min_by_side = core.get("p_min_by_side") if isinstance(core.get("p_min_by_side"), dict) else None
     last_loss_exit: dict[int, int] = {1: -10**9, -1: -10**9}
     taken: list[dict[str, Any]] = []
     for j, c in enumerate(cands):
@@ -610,7 +647,8 @@ def decide(
             p = p_bayes
         c["p_win"] = round(float(p), 4)
         c["p_bayes"] = round(float(p_bayes), 4)
-        if p < p_min:
+        eff_p_min = float(p_min_by_side.get(str(c["d"]), p_min)) if p_min_by_side else p_min
+        if p < eff_p_min:
             continue
         if c["i"] <= open_until[c["d"]]:
             continue  # one position per side

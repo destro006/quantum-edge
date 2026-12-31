@@ -152,7 +152,12 @@ def _augment_runtime_gold_slot(symbol: str, timeframe: str, slot: dict[str, Any]
 
 
 def _replay_fingerprints() -> dict[str, str]:
-    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot), plus one for group councils."""
+    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot + active core override), plus group councils."""
+    try:
+        from app.nova.core_override import all_live_overrides_map, apply_core_override
+    except Exception:
+        apply_core_override = None  # type: ignore[assignment]
+        all_live_overrides_map = None  # type: ignore[assignment]
     try:
         from app.nova.engine import get_slot_config, load_nova_registry
 
@@ -169,7 +174,8 @@ def _replay_fingerprints() -> dict[str, str]:
     for k, v in (reg.get("pair_slots") or {}).items():
         if "|" in k and isinstance(v, dict):
             sym_k, tf_k = k.split("|", 1)
-            out[k] = _fp(_augment_runtime_gold_slot(sym_k, tf_k, v))
+            eff_v = apply_core_override(v, sym_k, tf_k) if apply_core_override is not None else v
+            out[k] = _fp(_augment_runtime_gold_slot(sym_k, tf_k, eff_v))
         else:
             out[k] = _fp(v)
     if get_slot_config is not None:
@@ -178,9 +184,28 @@ def _replay_fingerprints() -> dict[str, str]:
             if gk not in out:
                 try:
                     g_slot = get_slot_config("XAUUSD", "GOLD_METALS", tf_g)
-                    out[gk] = _fp(_augment_runtime_gold_slot("XAUUSD", tf_g, g_slot))
+                    eff_g = apply_core_override(g_slot, "XAUUSD", tf_g) if apply_core_override is not None else g_slot
+                    out[gk] = _fp(_augment_runtime_gold_slot("XAUUSD", tf_g, eff_g))
                 except Exception:
                     pass
+    if all_live_overrides_map is not None and get_slot_config is not None:
+        try:
+            from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
+            from app.nova.engine import resolve_asset_group
+
+            for cell_k in all_live_overrides_map():
+                if cell_k not in out and "|" in cell_k:
+                    sym_o, tf_o = cell_k.split("|", 1)
+                    try:
+                        sp_o = POOL_80_INSTRUMENTS.get(sym_o) or get_instrument(sym_o)
+                        grp_o = resolve_asset_group(sp_o.symbol, sp_o.asset_class)
+                    except Exception:
+                        grp_o = "CRYPTO" if "/USDT" in sym_o else "FOREX"
+                    base_o = get_slot_config(sym_o, grp_o, tf_o)
+                    eff_o = apply_core_override(base_o, sym_o, tf_o) if apply_core_override is not None else base_o
+                    out[cell_k] = _fp(_augment_runtime_gold_slot(sym_o, tf_o, eff_o))
+        except Exception:
+            pass
     out[_GROUP_CELL] = _fp(reg.get("slots") or {})
     return out
 
@@ -351,10 +376,11 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
 
     target = db_path or nova_db_path()
     try:
-        conn = sqlite3.connect(str(target), timeout=12.0)
+        conn = sqlite3.connect(str(target), timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=15000")
         conn.execute("PRAGMA temp_store=MEMORY")
         if str(target) not in _SCHEMA_VERIFIED_PATHS:
             with _SCHEMA_LOCK:
@@ -734,6 +760,17 @@ def sync_and_read_nova_ledger_sync(
         conn.close()
 
     out = [_row_to_signal_dict(r) for r in rows]
+    if needs_write and out:
+        try:
+            from app.nova.reactive_brain import get_reactive_brain_trainer
+
+            active_scoped = [
+                s for s in out if (not slot_fp) or (not s.get("is_live_forward")) or (str(s.get("slot_fp") or "") in ("", str(slot_fp)))
+            ]
+            if active_scoped:
+                get_reactive_brain_trainer().notify_signals_evaluated(symbol, timeframe, active_scoped)
+        except Exception:
+            pass
     if aplus_only:
         out = [s for s in out if s.get("quality_grade") == "A+"]
     return out

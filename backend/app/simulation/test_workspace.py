@@ -1959,6 +1959,8 @@ class TestSimulationWorkspaceService:
         # HARD QUALITY FLOOR (ZERO `rest` FALLTHROUGH!):
         # Only schedule cells with verified OOS edge (`1m/5m`: n>=10, WR>=60%, PF>=1.25;
         # `10m..4h`: (n>=8, WR>=58%, PF>=1.18) or (n>=6, WR>=64%, PF>=1.30)).
+        from app.nova.daily_accuracy_governor import live_precision_shield_for
+
         verified_candidates: list[tuple[int, float, str, str]] = []
         cold_probe_candidates: list[tuple[str, str]] = []
         for sym in candidate_syms:
@@ -1972,6 +1974,11 @@ class TestSimulationWorkspaceService:
                 tf_sec_k = TF_SEC_MAP.get(n_tf, 900)
                 cur_bucket = int(now_ts) // tf_sec_k
                 if self._nova_checked_bucket.get((sym, n_tf)) == cur_bucket:
+                    continue
+                sh_cell = live_precision_shield_for(sym, n_tf)
+                if isinstance(sh_cell, dict) and bool(sh_cell.get("active", True)) and bool(sh_cell.get("exclude_from_sim", True)):
+                    # V13 DEFENSIVE_SELECTIVE_SHIELD: noisy <55% cell excluded from autonomous Test Simulation auto-entries
+                    self._nova_checked_bucket[(sym, n_tf)] = cur_bucket
                     continue
                 oos_hit = oos_map.get((sym, n_tf))
                 if oos_hit is not None:

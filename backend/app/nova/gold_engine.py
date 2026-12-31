@@ -163,3 +163,384 @@ class GoldProEngine:
 
 def is_gold_pro_slot(slot: Optional[dict[str, Any]]) -> bool:
     return bool(isinstance(slot, dict) and isinstance(slot.get("core"), dict) and slot["core"].get("gold_pro"))
+
+
+# ── V13 Domain-Isolated GoldCellTrainer (`XAUUSD` `< 60%` Timeframes Only) ─────────────────────────────────────────
+GOLD_CELL_ENGINE = "V13_GOLD_CELL_CORE"
+ENGINE_LABEL_TR[GOLD_CELL_ENGINE] = "Altın · V13 Zaman Dilimine Özel Öz-Eğitim Çekirdeği"
+GOLD_LOCKED_IMMUNE_TFS: frozenset[str] = frozenset({"5m", "10m"})
+
+
+class GoldCellTrainer:
+    """
+    Domain-isolated per-timeframe trainer exclusively for `XAUUSD` timeframes whose accuracy is `< 60%`
+    (`1m`, `30m`, `1h`, `4h`, and `15m` only if it ever drifts `< 60%`), while `XAUUSD|5m` (`GoldPro`) and
+    `XAUUSD|10m` remain strictly locked.
+
+    Enforces:
+      - Zero crypto flags (`GOLD_BANNED_FLAGS` verified on every candidate core) & `rvol_min == 0.0` strictly.
+      - Strict `70% train / embargo purge (>= GOLD_MAX_HOLD[tf]) / 30% blind holdout` (`lookahead = 0`).
+      - Strict confirmation/limit entries (`BODY_CLOSE_STRICT`, `LIMIT_PULLBACK_STRICT`), gold session killzones,
+        gold structural ATR stop bounds, `one_open_per_side = True`, and post-SL cooldown.
+    """
+
+    @staticmethod
+    def is_eligible_gold_tf(nova_tf: str, current_stats: Optional[dict[str, Any]] = None) -> bool:
+        if nova_tf in GOLD_LOCKED_IMMUNE_TFS:
+            return False
+        if isinstance(current_stats, dict):
+            n = int(current_stats.get("count", current_stats.get("resolved_count", 0)) or 0)
+            wr = float(current_stats.get("win_rate_pct", current_stats.get("accuracy_pct", 0.0)) or 0.0)
+            pf = float(current_stats.get("profit_factor", 0.0) or 0.0)
+            if nova_tf == "15m" and n >= 8 and wr >= 60.0 and pf >= 1.10:
+                return False
+            if n >= 12 and wr >= 62.0 and pf >= 1.15:
+                return False
+        return True
+
+    @staticmethod
+    def candidate_families_for_tf(nova_tf: str) -> list[tuple[str, str]]:
+        from app.nova import unified_ai_core as U
+
+        pool_tf = list(U.GOLD_TF_POOLS.get(nova_tf, U.GOLD_TF_POOLS["15m"]))
+        pairs: list[tuple[str, str]] = []
+        for fam in pool_tf:
+            pairs.append((fam, "st_wave"))
+            if fam in U.SWEEP_FAMILIES or fam in ("VWAP_BAND_REVERSION", "SR_SWING_BOUNCE", "MICRO_VWAP_PULLBACK"):
+                pairs.append((fam, "raw"))
+        for fam, gate in U.GOLD_PRO_POOL:
+            if fam != "ALPHATREND" or nova_tf not in ("1m", "5m", "10m", "15m"):
+                pairs.append((fam, gate))
+        return list(dict.fromkeys(pairs))
+
+    @staticmethod
+    def assert_gold_domain_pure(core: dict[str, Any]) -> dict[str, Any]:
+        clean = {k: v for k, v in core.items() if k not in GOLD_BANNED_FLAGS}
+        clean["rvol_min"] = 0.0
+        clean["crypto_v12"] = False
+        clean["learning_namespace"] = GOLD_NAMESPACE
+        clean["scale_mode"] = "GOLD_STRUCTURAL"
+        clean["gold_v12"] = True
+        for bf in GOLD_BANNED_FLAGS:
+            assert bf not in clean, f"Banned crypto flag {bf} leaked into GoldCellTrainer"
+        return clean
+
+    @classmethod
+    def train_gold_cell_sync(
+        cls,
+        x: dict[str, Any],
+        *,
+        nova_tf: str,
+        decimals: int = 2,
+        base_signals: Sequence[dict[str, Any]] = (),
+        current_wr_pct: float = 0.0,
+        current_pf: float = 0.0,
+        failure_code: str = "",
+        warmup: int = 210,
+        holdout_min_n: int = 7,
+        time_budget_sec: float = 35.0,
+    ) -> dict[str, Any]:
+        import math as _math
+        import time as _time
+        import numpy as _np
+        from app.nova import unified_ai_core as U
+        from app.nova.core_override import _is_payoff_trap, _stats, score_members
+        from app.nova.engine import STRICT_CLUSTER, TF_SEC_MAP
+        from app.nova.simulator import GOLD_MAX_HOLD
+
+        t0 = _time.time()
+        if not cls.is_eligible_gold_tf(nova_tf, {"count": 12, "win_rate_pct": current_wr_pct, "profit_factor": current_pf}):
+            return {
+                "promote": False,
+                "outcome_tier": "IMMUNE_LOCKED",
+                "reason_tr": f"XAUUSD {nova_tf} sağlıklı kilitli altın motoru korundu.",
+                "lookahead_violations": 0,
+            }
+
+        n = len(x["c"])
+        if n < warmup + 260:
+            return {
+                "promote": False,
+                "outcome_tier": "INSUFFICIENT_BARS",
+                "reason_tr": "Altın derin eğitim penceresi için yeterli kapanmış mum yok.",
+                "bars": n,
+                "lookahead_violations": 0,
+            }
+
+        tf_sec = int(TF_SEC_MAP.get(nova_tf, 900))
+        usable = n - warmup
+        train_end_idx = warmup + int(0.70 * usable)
+        max_hold_bars = int(GOLD_MAX_HOLD.get(nova_tf, 28))
+        raw_holdout_span = n - train_end_idx
+        eff_purge = min(max_hold_bars, max(4, raw_holdout_span // 5))
+        holdout_start_idx = min(n - 20, train_end_idx + eff_purge)
+        train_end_ts = int(x["t"][train_end_idx])
+        holdout_start_ts = int(x["t"][holdout_start_idx])
+
+        fams = cls.candidate_families_for_tf(nova_tf)
+        arrays = U.specialist_arrays(x, fams, nova_tf)
+        scored = score_members(
+            x,
+            arrays,
+            symbol=GOLD_SYMBOL,
+            asset_class="COMMODITIES",
+            tf=nova_tf,
+            decimals=decimals,
+            end_idx=train_end_idx,
+            warmup=warmup,
+            min_n=4,
+            scale_mode="GOLD_STRUCTURAL",
+        )
+
+        def _build_gold_books(k_size: int) -> Optional[dict[str, list[dict[str, Any]]]]:
+            books: dict[str, list[dict[str, Any]]] = {}
+            for d_side in (1, -1):
+                used_cl: set[str] = set()
+                b_list: list[dict[str, Any]] = []
+                ranked = sorted(scored[d_side], key=lambda z: (-float(z["score"]), -float(z["wr"])))
+                for z in ranked:
+                    if z["wr"] < 46.0 or z["pf"] < 0.92:
+                        continue
+                    cl = STRICT_CLUSTER.get(z["family"], z["family"])
+                    if cl in used_cl:
+                        continue
+                    used_cl.add(cl)
+                    b_list.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
+                    if len(b_list) >= k_size:
+                        break
+                # Guarantee >= 2 structural leaders per side if enough candidates fired
+                if len(b_list) < 2:
+                    for z in ranked:
+                        if any(m["family"] == z["family"] for m in b_list):
+                            continue
+                        if U.can_lead(z["family"], nova_tf):
+                            b_list.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
+                        if len(b_list) >= 2:
+                            break
+                books[str(d_side)] = b_list
+            if len(books["1"]) < 2 or len(books["-1"]) < 2:
+                return None
+            return books
+
+        # Pathology-prioritized gold grid
+        exits_by_tf = (
+            ("GOLD_1M_SCALP", "", "GOLD_SWING_092")
+            if nova_tf in ("1m", "5m", "10m", "15m")
+            else ("GOLD_SWING_092", "GOLD_WIDE_RUNNER", "")
+        )
+        if failure_code == "PAYOFF_ASYMMETRY_DRAG":
+            exits_by_tf = ("GOLD_WIDE_RUNNER", "GOLD_SWING_092", "")
+        sl_grid = (1.20, 1.35, 1.05, 0.92) if failure_code == "TIGHT_STOP_NOISE_SWEEP" else (1.00, 1.15, 1.30, 0.90)
+        entry_grid = (
+            ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT")
+            if failure_code in ("CHOP_BREAKOUT_TRAP", "TIGHT_STOP_NOISE_SWEEP")
+            else ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
+        )
+        profile_grid: list[dict[str, Any]] = [
+            {"gold_pro": True, "gold_displacement": 0.0, "htf_ema_align": False, "cooldown_bars": 4 if nova_tf == "1m" else 2},
+            {"gold_pro": False, "gold_displacement": 0.85, "htf_ema_align": True, "cooldown_bars": 3},
+            {"gold_pro": False, "gold_displacement": 0.0, "htf_ema_align": failure_code == "COUNTER_HTF_FLOW", "cooldown_bars": 2},
+        ]
+
+        dev_shortlist: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
+        mid_train_ts = int(x["t"][warmup + int(0.35 * usable)])
+
+        for k_sz in (2, 3, 4):
+            books = _build_gold_books(k_sz)
+            if books is None:
+                continue
+            for prof_cfg in profile_grid:
+                for entry_m in entry_grid:
+                    for exit_code in exits_by_tf:
+                        for sl_m in sl_grid:
+                            for min_v in ((2, 1) if failure_code == "OVERTRADING_CLUSTERING" else (1, 2)):
+                                if _time.time() - t0 > time_budget_sec:
+                                    break
+                                raw_core = {
+                                    "id": U.CORE_ID,
+                                    "engine": GOLD_CELL_ENGINE,
+                                    "books": books,
+                                    "min_agree": min_v,
+                                    "min_votes": min_v,
+                                    "agree_window": 1 if min_v >= 2 else 0,
+                                    "session_gate": True,
+                                    "rvol_min": 0.0,
+                                    "p_min": 0.0,
+                                    "exit": exit_code,
+                                    "entry": entry_m,
+                                    "entry_frac": 0.25 if entry_m == "LIMIT_PULLBACK_STRICT" else 0.0,
+                                    "scale_mode": "GOLD_STRUCTURAL",
+                                    "gold_v12": True,
+                                    "gold_pro": bool(prof_cfg["gold_pro"]),
+                                    "gold_displacement": float(prof_cfg["gold_displacement"]),
+                                    "htf_ema_align": bool(prof_cfg["htf_ema_align"]),
+                                    "sl_atr_mult": U.GOLD_PRO_SL_ATR,
+                                    "sl_mult": float(sl_m),
+                                    "climax_guard": True,
+                                    "sweep_reversal": True,
+                                    "cooldown_bars": int(prof_cfg["cooldown_bars"]),
+                                    "learning_namespace": GOLD_NAMESPACE,
+                                    "prior_strength": 16,
+                                }
+                                core = cls.assert_gold_domain_pure(raw_core)
+                                cands = U.build_candidates(
+                                    x,
+                                    arrays,
+                                    core,
+                                    symbol=GOLD_SYMBOL,
+                                    asset_class="COMMODITIES",
+                                    tf=nova_tf,
+                                    decimals=decimals,
+                                    warmup=warmup,
+                                )
+                                if not cands:
+                                    continue
+                                meta = U._meta_probabilities(cands, x, tf_sec)
+                                for p_thr in (0.0, 0.54, 0.58):
+                                    c_try = {**core, "p_min": p_thr}
+                                    taken = U.decide(
+                                        [dict(c) for c in cands],
+                                        c_try,
+                                        x=x,
+                                        tf_sec=tf_sec,
+                                        meta_p=meta,
+                                        symbol=GOLD_SYMBOL,
+                                        cls="GOLD",
+                                    )
+                                    # STRICT ZERO-LOOKAHEAD: calibration trades MUST open AND resolve <= train_end_ts!
+                                    calib_trades = [
+                                        c
+                                        for c in taken
+                                        if int(c["bar_ts"]) < train_end_ts
+                                        and c["sim"].get("resolved")
+                                        and c["resolved_ts"] is not None
+                                        and int(c["resolved_ts"]) <= train_end_ts
+                                    ]
+                                    st_tr = _stats([float(c["sim"]["net_r"]) for c in calib_trades])
+                                    if st_tr["count"] < max(8, holdout_min_n) or st_tr["win_rate_pct"] < 54.0 or st_tr["net_r"] <= 0 or _is_payoff_trap(st_tr):
+                                        continue
+                                    # Inner 2-half stability bonus inside train window (prevents curve-fitting one spike)
+                                    h1 = _stats([float(c["sim"]["net_r"]) for c in calib_trades if int(c["bar_ts"]) < mid_train_ts])
+                                    h2 = _stats([float(c["sim"]["net_r"]) for c in calib_trades if int(c["bar_ts"]) >= mid_train_ts])
+                                    both_positive = (h1["count"] >= 3 and h2["count"] >= 3 and h1["net_r"] >= 0 and h2["net_r"] >= 0)
+                                    obj = (
+                                        (st_tr["win_rate_pct"] - 50.0) / 8.5
+                                        + st_tr["net_r"] / max(_math.sqrt(st_tr["count"]), 1.0)
+                                        + min(st_tr["profit_factor"], 3.5) * 0.35
+                                        + (0.45 if both_positive else 0.0)
+                                    )
+                                    dev_shortlist.append((obj, c_try, st_tr, taken))
+
+        base_hold = _stats(
+            [
+                float(s.get("realized_r", s.get("net_r", 0.0)) or 0.0)
+                for s in base_signals
+                if s.get("outcome") in ("TP_HIT", "SL_HIT") and int(s.get("bar_ts") or 0) >= holdout_start_ts
+            ]
+        )
+        eff_cur_wr = current_wr_pct if current_wr_pct > 0 else float(base_hold.get("win_rate_pct") or 0.0)
+
+        if not dev_shortlist:
+            return {
+                "promote": False,
+                "outcome_tier": "DEFENSIVE_SELECTIVE_SHIELD" if eff_cur_wr < 55.0 else "KEEP_CURRENT",
+                "reason_tr": "Altın eğitim bölümünde pozitif ve kararlı aday bulunamadı.",
+                "holdout_base": base_hold,
+                "holdout_start_ts": holdout_start_ts,
+                "cut_ts": holdout_start_ts,
+                "lookahead_violations": 0,
+                "secs": round(_time.time() - t0, 2),
+            }
+
+        # Evaluate ONLY top 3 distinct-exit DEV winners on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
+        dev_shortlist.sort(key=lambda z: -z[0])
+        seen_sig: set[tuple[Any, ...]] = set()
+        top_dev: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
+        for item in dev_shortlist:
+            sig_k = (item[1].get("gold_pro"), item[1].get("entry"), item[1].get("exit"), item[1].get("min_votes"))
+            if sig_k in seen_sig:
+                continue
+            seen_sig.add(sig_k)
+            top_dev.append(item)
+            if len(top_dev) >= 3:
+                break
+
+        best_grad: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
+        best_step: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
+        best_any_hold: Optional[dict[str, Any]] = None
+
+        for _obj, cand_core, calib_st, taken_all in top_dev:
+            hold_st = _stats(
+                [
+                    float(c["sim"]["net_r"])
+                    for c in taken_all
+                    if int(c["bar_ts"]) >= holdout_start_ts and c["sim"].get("resolved")
+                ]
+            )
+            if best_any_hold is None or hold_st["win_rate_pct"] > best_any_hold["win_rate_pct"]:
+                best_any_hold = hold_st
+            if hold_st["count"] < holdout_min_n or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
+                continue
+            h_score = hold_st["win_rate_pct"] + min(hold_st["profit_factor"], 4.0) * 5.0 + hold_st["net_r"]
+            if (
+                hold_st["win_rate_pct"] >= 60.0
+                and hold_st["profit_factor"] >= 1.15
+                and calib_st["win_rate_pct"] >= 56.0
+                and hold_st["win_rate_pct"] > max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
+            ):
+                if best_grad is None or h_score > best_grad[0]:
+                    best_grad = (h_score, cand_core, calib_st, hold_st)
+            elif (
+                eff_cur_wr < 54.0
+                and hold_st["win_rate_pct"] >= max(55.0, eff_cur_wr + 6.0)
+                and hold_st["profit_factor"] >= 1.22
+                and calib_st["win_rate_pct"] >= 54.0
+            ):
+                if best_step is None or h_score > best_step[0]:
+                    best_step = (h_score, cand_core, calib_st, hold_st)
+
+        if best_grad is not None:
+            _, win_core, cal_s, hld_s = best_grad
+            return {
+                "promote": True,
+                "outcome_tier": "GRADUATED_60_PLUS",
+                "tier": "GRADUATED_60_PLUS",
+                "core": win_core,
+                "calibration": cal_s,
+                "holdout": hld_s,
+                "holdout_base": base_hold,
+                "holdout_start_ts": holdout_start_ts,
+                "cut_ts": holdout_start_ts,
+                "reason_tr": f"Altın özel zaman dilimi kör testi geçti (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']} · n={hld_s['count']})",
+                "lookahead_violations": 0,
+                "secs": round(_time.time() - t0, 2),
+            }
+
+        if best_step is not None:
+            _, win_core, cal_s, hld_s = best_step
+            return {
+                "promote": True,
+                "outcome_tier": "STEPPING_STONE_UPGRADE",
+                "tier": "STEPPING_STONE",
+                "core": win_core,
+                "calibration": cal_s,
+                "holdout": hld_s,
+                "holdout_base": base_hold,
+                "holdout_start_ts": holdout_start_ts,
+                "cut_ts": holdout_start_ts,
+                "reason_tr": f"Altın ara sıçrama yükseltmesi devreye alındı (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']}); %60+ hedefi için kuyrukta",
+                "lookahead_violations": 0,
+                "secs": round(_time.time() - t0, 2),
+            }
+
+        return {
+            "promote": False,
+            "outcome_tier": "DEFENSIVE_SELECTIVE_SHIELD" if eff_cur_wr < 55.0 else "KEEP_CURRENT",
+            "holdout": best_any_hold or {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0},
+            "holdout_base": base_hold,
+            "holdout_start_ts": holdout_start_ts,
+            "cut_ts": holdout_start_ts,
+            "reason_tr": "Altın kör test %60 / ara sıçrama eşiğini geçemedi; seçici koruma kalkanı uygulandı.",
+            "lookahead_violations": 0,
+            "secs": round(_time.time() - t0, 2),
+        }

@@ -229,18 +229,47 @@ class CoreOverrideStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("PRAGMA synchronous=NORMAL;")
+        c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
             c.executescript(SCHEMA)
             self._ready = True
         return c
 
-    def activate(self, cell: str, core: dict[str, Any], evidence: dict[str, Any], ts: Optional[int] = None) -> None:
+    def activate(self, cell: str, core: dict[str, Any], evidence: dict[str, Any], ts: Optional[int] = None) -> dict[str, Any]:
+        import hashlib as _hl
+
+        act_ts = int(ts or time.time())
+        ev_copy = dict(evidence or {})
+        holdout_cut_ts = int(ev_copy.get("holdout_start_ts") or ev_copy.get("cut_ts") or 0)
+        if holdout_cut_ts > 0:
+            ev_copy["holdout_start_ts"] = holdout_cut_ts
+        tier = str(ev_copy.get("tier") or "GRADUATED_60_PLUS")
+        ev_copy["tier"] = tier
+        core_copy = dict(core or {})
+        ov_fp = _hl.sha1(
+            json.dumps(
+                {"core": core_copy, "holdout_start_ts": holdout_cut_ts, "tier": tier},
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()[:16]
+        core_copy["override_fp"] = ov_fp
         with self._lock, self._conn() as c:
             c.execute("UPDATE v112_core_override SET active = 0 WHERE cell = ?", (cell,))
-            c.execute("INSERT OR REPLACE INTO v112_core_override (cell, activated_ts, core_json, evidence_json, active) VALUES (?,?,?,?,1)",
-                      (cell, int(ts or time.time()), json.dumps(core, ensure_ascii=False, default=str),
-                       json.dumps(evidence, ensure_ascii=False, default=str)))
+            c.execute(
+                "INSERT OR REPLACE INTO v112_core_override (cell, activated_ts, core_json, evidence_json, active) VALUES (?,?,?,?,1)",
+                (
+                    cell,
+                    act_ts,
+                    json.dumps(core_copy, ensure_ascii=False, default=str),
+                    json.dumps(ev_copy, ensure_ascii=False, default=str),
+                ),
+            )
             self._cache.pop(cell, None)
+        return {"cell": cell, "activated_ts": act_ts, "holdout_start_ts": holdout_cut_ts, "tier": tier, "override_fp": ov_fp}
 
     def deactivate(self, cell: str) -> None:
         with self._lock, self._conn() as c:
@@ -285,25 +314,71 @@ def reset_for_tests(db_path: Optional[Path] = None) -> CoreOverrideStore:
         return _STORE
 
 
+GOLD_PROTECTED_LOCKED_CELLS: frozenset[str] = frozenset({"XAUUSD|5m", "XAUUSD|10m"})
+
+
 def static_locked_cells() -> frozenset[str]:
-    """Static candidate winner list (V10 locked list + latest walk-forward lock list before live-forward health check)."""
+    """Static candidate winner list (V10 locked list + walk-forward lock list + protected XAUUSD 5m/10m winners)."""
     from app.nova.engine import load_nova_registry
     from app.nova.evolution_v10 import LOCKED_CELLS
 
     summ = (load_nova_registry().get("summary") or {})
-    extra: set[str] = set()
+    extra: set[str] = set(GOLD_PROTECTED_LOCKED_CELLS)
     for key in ("v11_2_unified_core", "v11_unified_core"):
         extra.update((summ.get(key) or {}).get("locked") or [])
-        if extra:
+        if len(extra) > len(GOLD_PROTECTED_LOCKED_CELLS):
             break
     return frozenset(set(LOCKED_CELLS) | extra)
 
 
 def is_override_locked(cell: str) -> bool:
-    """True only when `cell` is in `static_locked_cells()` AND has not suffered a live-forward breakdown."""
+    """True when `cell` is a protected XAUUSD 5m/10m winner OR in `static_locked_cells()` without live-forward breakdown."""
+    if str(cell or "").upper() in {c.upper() for c in GOLD_PROTECTED_LOCKED_CELLS}:
+        return True
     from app.nova.evolution_v10 import is_cell_effectively_locked
 
     return is_cell_effectively_locked(cell, extra_locked=static_locked_cells())
+
+
+def is_healthy_winner_immune(
+    symbol: str,
+    tf: str,
+    *,
+    stats: Optional[dict[str, Any]] = None,
+    min_n: int = 12,
+    min_wr: float = 62.0,
+    min_pf: float = 1.15,
+) -> bool:
+    """
+    Healthy Winner Immunity Invariant:
+      1. Protected `XAUUSD|5m` & `XAUUSD|10m` and effectively locked `LOCKED_CELLS` winners are always immune.
+      2. `XAUUSD|15m` is also immune whenever its accuracy is `>= 60.0%`.
+      3. Any cell with `live+OOS n >= 12`, `win_rate_pct >= 62.0`, and `profit_factor >= 1.15` (and NOT failing
+         live-forward breakdown) remains 100% untouched.
+    """
+    sym_u = str(symbol or "").strip().upper()
+    cell = f"{sym_u}|{tf}"
+    if is_override_locked(cell):
+        return True
+    if isinstance(stats, dict):
+        n = int(stats.get("count", stats.get("resolved_count", 0)) or 0)
+        wr = float(stats.get("win_rate_pct", stats.get("accuracy_pct", 0.0)) or 0.0)
+        pf = float(stats.get("profit_factor", 0.0) or 0.0)
+        if sym_u == "XAUUSD" and tf == "15m" and n >= 8 and wr >= 60.0 and pf >= 1.10:
+            return True
+        if n >= min_n and wr >= min_wr and pf >= min_pf:
+            from app.nova.evolution_v10 import LIVE_LOCK_BREAK_MIN_TRADES, LIVE_LOCK_BREAK_NET_R, LIVE_LOCK_BREAK_PF, LIVE_LOCK_BREAK_WR, live_forward_cell_health_sync
+
+            lf = live_forward_cell_health_sync(cell)
+            lf_n = int(lf.get("count") or 0)
+            if lf_n >= LIVE_LOCK_BREAK_MIN_TRADES and (
+                float(lf.get("win_rate_pct") or 0.0) < LIVE_LOCK_BREAK_WR
+                or float(lf.get("profit_factor") or 0.0) < LIVE_LOCK_BREAK_PF
+                or float(lf.get("net_r") or 0.0) <= LIVE_LOCK_BREAK_NET_R
+            ):
+                return False
+            return True
+    return False
 
 
 def locked_cells() -> frozenset[str]:
@@ -311,7 +386,7 @@ def locked_cells() -> frozenset[str]:
     from app.nova.evolution_v10 import is_cell_effectively_locked
 
     all_static = static_locked_cells()
-    return frozenset(c for c in all_static if is_cell_effectively_locked(c, extra_locked=all_static))
+    return frozenset(c for c in all_static if c in GOLD_PROTECTED_LOCKED_CELLS or is_cell_effectively_locked(c, extra_locked=all_static))
 
 
 def live_core_override_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
@@ -319,35 +394,66 @@ def live_core_override_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
     try:
         if is_override_locked(cell):
             return None
-        return get_core_override_store().live(cell)
+        ov = get_core_override_store().live(cell)
+        if ov is not None and str(symbol or "").upper() == "XAUUSD":
+            core_d = ov.get("core") or {}
+            # Domain isolation guard: XAUUSD may ONLY run domain-isolated gold overrides (GoldCellTrainer / GoldPro)
+            if not (core_d.get("gold_v12") or core_d.get("gold_pro")):
+                return None
+        return ov
     except Exception:
         return None
 
 
+def all_live_overrides_map() -> dict[str, dict[str, Any]]:
+    """Returns `{cell: row}` for all active unlocked per-cell overrides in `v112_core_override`."""
+    try:
+        rows = get_core_override_store().all_live()
+        return {str(r["cell"]): r for r in rows if not is_override_locked(str(r["cell"]))}
+    except Exception:
+        return {}
+
+
 def apply_core_override(slot: dict[str, Any], symbol: str, tf: str) -> dict[str, Any]:
-    """The slot the engine runs: a registry core slot as is; otherwise a live daily override, else the legacy slot."""
-    from app.nova.unified_ai_core import is_core_slot
-
-    if is_core_slot(slot):
-        return slot
-    from app.nova.gold_engine import is_v6_slot
-
-    if is_v6_slot(slot):
-        # V12: an XAUUSD timeframe restored to Anti-Gravity V6 is replaced only by the gold tournament (beats-V6 gate)
-        return slot
+    """
+    V13 Per-Cell Override Resolution:
+      - Healthy locked winners (`is_override_locked`) return `slot` untouched.
+      - Any unlocked cell with an active validated override in `v112_core_override` (whether base slot was generic group,
+        `LEGACY`, underperforming `ANTI_GRAVITY_V6`, drifted `UNIFIED_AI_CORE`, or `<60%` `XAUUSD` timeframe promoted via
+        `GoldCellTrainer`) runs its promoted per-cell `core`, carries `calibration_cutoff_ts = holdout_start_ts`, and
+        exposes `override_fp` so `active_slot_fingerprint` isolates pre-promotion zombie losses cleanly.
+    """
     ov = live_core_override_for(symbol, tf)
-    if not ov:
+    if not ov or not isinstance(ov.get("core"), dict):
         return slot
-    return {**slot, "core": ov["core"], "core_override": {"source": SOURCE, "activated_ts": ov["activated_ts"]}}
+    ov_core = dict(ov["core"])
+    if str(symbol or "").upper() == "XAUUSD" and not (ov_core.get("gold_v12") or ov_core.get("gold_pro")):
+        return slot
+    ev_ov = ov.get("evidence") if isinstance(ov.get("evidence"), dict) else {}
+    holdout_cut_ts = int(ev_ov.get("holdout_start_ts") or ev_ov.get("cut_ts") or 0)
+    out = {k: v for k, v in (slot or {}).items() if k != "engine"}
+    if ov_core.get("engine"):
+        out["engine"] = ov_core["engine"]
+    out["core"] = ov_core
+    out["one_open_per_side"] = True
+    if holdout_cut_ts > 0:
+        out["calibration_cutoff_ts"] = holdout_cut_ts
+    out["core_override"] = {
+        "source": str(ev_ov.get("source") or SOURCE),
+        "activated_ts": int(ov["activated_ts"]),
+        "holdout_start_ts": holdout_cut_ts,
+        "tier": str(ev_ov.get("tier") or "GRADUATED_60_PLUS"),
+        "override_fp": str(ov_core.get("override_fp") or ""),
+    }
+    return out
 
 
 def active_engine_label(slot: dict[str, Any]) -> str:
+    from app.nova.gold_engine import is_v6_slot
     from app.nova.unified_ai_core import is_core_slot
 
-    from app.nova.gold_engine import is_v6_slot
-
+    if is_core_slot(slot):
+        return "UNIFIED_AI_CORE_OVERRIDE" if slot.get("core_override") else "UNIFIED_AI_CORE"
     if is_v6_slot(slot):
         return "ANTI_GRAVITY_V6"
-    if not is_core_slot(slot):
-        return "LEGACY"
-    return "UNIFIED_AI_CORE_OVERRIDE" if slot.get("core_override") else "UNIFIED_AI_CORE"
+    return "LEGACY"

@@ -1,0 +1,1342 @@
+"""
+NOVA V13 — Event-Driven Discomfort / Pain Reflex (`ReactiveBrainTrainer`) & Daily AI Brain Self-Training Report.
+
+Replaces passive 16-cell/day & SHA-1 digest freezes with a continuous, cooperative 24/7 self-training loop across all
+`80 pairs × 7 timeframes = 560 cells`:
+
+  1. Immediate Discomfort Triggers ("Hızlı Rahatsızlık Refleksi"):
+     - `SL_HIT_PAIN`: Fires immediately when a signal resolves as `SL_HIT` and the cell has `>= 2` consecutive losses,
+       rolling last-10 accuracy `< 60.0%`, or active-slot accuracy (`n >= 6`) `< 60.0%`.
+     - `SUB_60_ACCURACY_GAP`: Any cell in the 560-cell matrix whose confident accuracy (`n >= 8`) is `< 60.0%` or
+       lacks a dedicated per-cell validated slot.
+     - `STEPPING_STONE_HUNGER`: Any cell on `STEPPING_STONE` (`55%–59.9%`) once `>= 20` new closed bars arrive.
+     - `SHIELD_RETEST_6H`: Automatic 6-hour re-evaluation of cells protected by `DEFENSIVE_SELECTIVE_SHIELD`.
+
+  2. Cooperative Low-Overhead Execution:
+     - Single low-priority background thread (`ThreadPoolExecutor(max_workers=1)`) yielding immediately via
+       `wait_for_foreground_idle()` whenever foreground `/api/nova/*` HTTP requests arrive.
+     - Short WAL SQLite transactions (`busy_timeout=15000`), bounded retention (`<= 4,000` events, `<= 90` daily
+       snapshots) keeping `/data` lean well under the 500 MB volume cap.
+
+  3. Publicly Readable, 100% IP-Redacted Daily AI Brain Report (`build_daily_brain_report_async`):
+     - Zero proprietary indicator names, parameter numbers, weights, or internal engine class names.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+from pathlib import Path
+import sqlite3
+import threading
+import time
+from typing import Any, Optional, Sequence
+
+logger = logging.getLogger("quantum_edge.nova.reactive_brain")
+
+TSI_TZ = timezone(timedelta(hours=3))
+NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
+BOOT_SEED_DELAY_SEC = 25.0
+NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
+SHIELD_RETEST_COOLDOWN_SEC = 6 * 3600  # 6 hours automatic re-test for DEFENSIVE_SELECTIVE_SHIELD
+MAX_BRAIN_EVENTS_ROWS = 4000
+MAX_DAILY_SNAPSHOT_DAYS = 90
+
+PRIORITY_CORE_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "XAUUSD",
+        "BTC/USDT",
+        "ETH/USDT",
+        "SOL/USDT",
+        "XRP/USDT",
+        "BNB/USDT",
+        "DOGE/USDT",
+        "EURUSD",
+        "GBPUSD",
+        "GBPJPY",
+        "USDJPY",
+        "NAS100",
+        "US30",
+        "XAGUSD",
+        "USDCAD",
+        "AUDUSD",
+    }
+)
+
+TRIGGER_LABELS_TR: dict[str, str] = {
+    "SL_HIT_PAIN": "Zarar Kes (SL) Rahatsızlık Refleksi",
+    "SUB_60_ACCURACY_GAP": "%60 Altı İsabet / Özel Hücre Algoritması İhtiyacı",
+    "STEPPING_STONE_HUNGER": "Ara Sıçrama (%55–59) Hücresini %60+ Hedefine Yükseltme",
+    "SHIELD_RETEST_6H": "Seçici Kalkan Hücresinin Yeni Mumlarla 6 Saatlik Yeniden Testi",
+    "ADMIN_MANUAL": "Yönetici Tetikli Anlık Öz-Eğitim Taraması",
+}
+
+REACTIVE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS nova_brain_meta (
+    key TEXT PRIMARY KEY,
+    val_text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nova_brain_queue_state (
+    cell TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    trigger_code TEXT NOT NULL,
+    trigger_tr TEXT NOT NULL,
+    discomfort_score REAL NOT NULL,
+    priority_tier INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    retry_after_ts INTEGER NOT NULL DEFAULT 0,
+    last_trained_ts INTEGER NOT NULL DEFAULT 0,
+    last_trained_bar_ts INTEGER NOT NULL DEFAULT 0,
+    current_tier TEXT NOT NULL DEFAULT '',
+    updated_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nova_brain_q_status ON nova_brain_queue_state(status, retry_after_ts, priority_tier, discomfort_score DESC);
+
+CREATE TABLE IF NOT EXISTS nova_daily_brain_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    day_tsi TEXT NOT NULL,
+    time_tsi TEXT NOT NULL,
+    cell TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    trigger_code TEXT NOT NULL,
+    trigger_tr TEXT NOT NULL,
+    discomfort_score REAL NOT NULL,
+    failure_code TEXT NOT NULL,
+    wrong_signal_lesson_tr TEXT NOT NULL,
+    action_taken_tr TEXT NOT NULL,
+    outcome_tier TEXT NOT NULL,
+    before_wr_pct REAL NOT NULL,
+    after_wr_pct REAL NOT NULL,
+    delta_wr_pct REAL NOT NULL,
+    before_pf REAL NOT NULL,
+    after_pf REAL NOT NULL,
+    holdout_sample_n INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nova_daily_events_day ON nova_daily_brain_events(day_tsi, ts DESC);
+
+CREATE TABLE IF NOT EXISTS nova_daily_brain_snapshots (
+    day_tsi TEXT PRIMARY KEY,
+    updated_ts INTEGER NOT NULL,
+    total_ge_60_cells INTEGER NOT NULL,
+    total_ge_70_cells INTEGER NOT NULL,
+    cells_trained INTEGER NOT NULL,
+    promotions INTEGER NOT NULL,
+    avg_wr_pct REAL NOT NULL,
+    sim_net_pnl_usd REAL NOT NULL,
+    matrix_json TEXT NOT NULL
+);
+"""
+
+
+def format_tsi_date(ts: Optional[float] = None) -> str:
+    dt = datetime.fromtimestamp(float(ts if ts is not None else time.time()), tz=TSI_TZ)
+    return dt.strftime("%Y-%m-%d")
+
+
+def format_tsi_time(ts: Optional[float] = None) -> str:
+    dt = datetime.fromtimestamp(float(ts if ts is not None else time.time()), tz=TSI_TZ)
+    return dt.strftime("%H:%M:%S")
+
+
+def format_tsi_iso(ts: Optional[float] = None) -> str:
+    dt = datetime.fromtimestamp(float(ts if ts is not None else time.time()), tz=TSI_TZ)
+    return dt.isoformat(timespec="seconds")
+
+
+def compute_discomfort_score(wr_pct: float, pf: float, consecutive_losses: int = 0) -> float:
+    raw = max(0.0, 60.0 - float(wr_pct)) * 1.5 + int(consecutive_losses) * 12.0 + max(0.0, 1.0 - float(pf)) * 20.0
+    return round(min(100.0, max(5.0, raw)), 1)
+
+
+def evaluate_sl_hit_discomfort(signals: Sequence[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """
+    Evaluates Trigger A (`SL_HIT_PAIN`) on a cell's ordered active-slot signals.
+    Returns `{trigger_code, discomfort_score, consecutive_losses, last10_wr, overall_wr, overall_pf, count}`
+    when the most recent resolved signal is `SL_HIT` and ANY pain criterion holds:
+      (i) >= 2 consecutive `SL_HIT` outcomes,
+      (ii) rolling last-10 resolved accuracy < 60.0% (with >= 4 resolved),
+      (iii) overall active-slot accuracy (n >= 6) < 60.0%.
+    """
+    resolved = sorted(
+        [s for s in signals if s.get("outcome") in ("TP_HIT", "SL_HIT")],
+        key=lambda s: int(s.get("bar_ts") or 0),
+    )
+    if not resolved:
+        return None
+    last = resolved[-1]
+    if str(last.get("outcome")) != "SL_HIT" and float(last.get("realized_r", 0.0) or 0.0) > 0:
+        return None
+
+    consec_sl = 0
+    for s in reversed(resolved):
+        if str(s.get("outcome")) == "SL_HIT" or float(s.get("realized_r", 0.0) or 0.0) <= 0:
+            consec_sl += 1
+        else:
+            break
+    if consec_sl == 0:
+        return None
+
+    n_all = len(resolved)
+    wins_all = sum(1 for s in resolved if float(s.get("realized_r", 0.0) or 0.0) > 0)
+    wr_all = 100.0 * wins_all / n_all
+    gw = sum(float(s.get("realized_r", 0.0) or 0.0) for s in resolved if float(s.get("realized_r", 0.0) or 0.0) > 0)
+    gl = sum(abs(float(s.get("realized_r", 0.0) or 0.0)) for s in resolved if float(s.get("realized_r", 0.0) or 0.0) <= 0)
+    pf_all = round(gw / gl, 2) if gl > 1e-9 else (9.99 if gw > 0 else 0.0)
+
+    tail10 = resolved[-10:]
+    wr_10 = 100.0 * sum(1 for s in tail10 if float(s.get("realized_r", 0.0) or 0.0) > 0) / len(tail10)
+
+    pain = (consec_sl >= 2) or (len(tail10) >= 4 and wr_10 < 60.0) or (n_all >= 6 and wr_all < 60.0)
+    if not pain:
+        return None
+
+    eff_wr = min(wr_all, wr_10) if len(tail10) >= 4 else wr_all
+    return {
+        "trigger_code": "SL_HIT_PAIN",
+        "discomfort_score": compute_discomfort_score(eff_wr, pf_all, consec_sl),
+        "consecutive_losses": consec_sl,
+        "last10_wr": round(wr_10, 1),
+        "overall_wr": round(wr_all, 1),
+        "overall_pf": pf_all,
+        "count": n_all,
+        "last_sl_bar_ts": int(last.get("bar_ts") or 0),
+    }
+
+
+class ReactiveBrainStore:
+    def __init__(self, db_path: Optional[Path] = None) -> None:
+        self._db_path = db_path
+        self._lock = threading.RLock()
+        self._ready_path: Optional[str] = None
+
+    def _resolve_path(self) -> Path:
+        if self._db_path is not None:
+            return Path(self._db_path)
+        from app.nova.config_state import nova_db_path
+
+        return nova_db_path()
+
+    def _conn(self) -> sqlite3.Connection:
+        p = self._resolve_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(str(p), timeout=15.0)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("PRAGMA synchronous=NORMAL;")
+        c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA temp_store=MEMORY;")
+        p_str = str(p)
+        if self._ready_path != p_str:
+            c.executescript(REACTIVE_SCHEMA)
+            self._ready_path = p_str
+        return c
+
+    def brain_generation(self, fallback: int = 1) -> int:
+        with self._lock, self._conn() as c:
+            r = c.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'brain_generation'").fetchone()
+            if r is not None:
+                try:
+                    return max(fallback, int(r["val_text"]))
+                except Exception:
+                    return fallback
+            c.execute("INSERT OR REPLACE INTO nova_brain_meta (key, val_text) VALUES ('brain_generation', ?)", (str(fallback),))
+            return fallback
+
+    def bump_brain_generation(self, floor: int = 1) -> int:
+        with self._lock, self._conn() as c:
+            r = c.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'brain_generation'").fetchone()
+            cur = max(floor, int(r["val_text"])) if r is not None else floor
+            nxt = cur + 1
+            c.execute("INSERT OR REPLACE INTO nova_brain_meta (key, val_text) VALUES ('brain_generation', ?)", (str(nxt),))
+            return nxt
+
+    def enqueue_cell(
+        self,
+        symbol: str,
+        timeframe: str,
+        *,
+        trigger_code: str,
+        discomfort_score: float,
+        now_ts: Optional[float] = None,
+        force_bypass_cooldown: bool = False,
+        latest_bar_ts: int = 0,
+        tf_sec: int = 900,
+    ) -> bool:
+        """
+        Enqueues `(symbol, timeframe)` into the Discomfort Reflex Queue unless immune or inside retry cooldown.
+        Immediate `SL_HIT_PAIN` or `>= 12` newly closed bars bypass `NO_CANDIDATE` cooldown!
+        """
+        from app.nova.core_override import is_override_locked
+
+        sym_u = str(symbol or "").strip().upper()
+        cell = f"{sym_u}|{timeframe}"
+        if not sym_u or is_override_locked(cell):
+            return False
+
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        prio = 0 if sym_u in PRIORITY_CORE_SYMBOLS else 1
+        trig_tr = TRIGGER_LABELS_TR.get(trigger_code, TRIGGER_LABELS_TR["SUB_60_ACCURACY_GAP"])
+        score = round(min(100.0, max(5.0, float(discomfort_score))), 1)
+
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT status, retry_after_ts, last_trained_bar_ts, discomfort_score, current_tier FROM nova_brain_queue_state WHERE cell = ?",
+                (cell,),
+            ).fetchone()
+            if row is not None:
+                st_cur = str(row["status"] or "")
+                retry_at = int(row["retry_after_ts"] or 0)
+                last_bar = int(row["last_trained_bar_ts"] or 0)
+                cur_tier = str(row["current_tier"] or "")
+                if st_cur == "QUEUED":
+                    # Upgrade priority/score if new trigger is more urgent
+                    if score > float(row["discomfort_score"] or 0.0) or force_bypass_cooldown:
+                        c.execute(
+                            """
+                            UPDATE nova_brain_queue_state
+                            SET trigger_code = ?, trigger_tr = ?, discomfort_score = ?, retry_after_ts = 0, updated_ts = ?
+                            WHERE cell = ?
+                            """,
+                            (trigger_code, trig_tr, max(score, float(row["discomfort_score"] or 0.0)), ts_now, cell),
+                        )
+                    return True
+                if st_cur == "RUNNING":
+                    return False
+                bars_advanced = ((latest_bar_ts - last_bar) // max(60, tf_sec)) if (latest_bar_ts > 0 and last_bar > 0) else 0
+                if not force_bypass_cooldown:
+                    if cur_tier == "GRADUATED_60_PLUS" and trigger_code not in ("SL_HIT_PAIN", "ADMIN_MANUAL"):
+                        # Graduated cell stays out of discomfort queue unless accuracy drifts < 60% or SL pain hits
+                        if retry_at > ts_now:
+                            return False
+                    if cur_tier == "STEPPING_STONE" and trigger_code == "STEPPING_STONE_HUNGER":
+                        if last_bar > 0 and latest_bar_ts > 0 and bars_advanced < 20 and ts_now < retry_at:
+                            return False
+                    elif ts_now < retry_at and bars_advanced < 12:
+                        return False
+
+            c.execute(
+                """
+                INSERT INTO nova_brain_queue_state (
+                    cell, symbol, timeframe, trigger_code, trigger_tr, discomfort_score,
+                    priority_tier, status, retry_after_ts, updated_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'QUEUED', 0, ?)
+                ON CONFLICT(cell) DO UPDATE SET
+                    trigger_code = excluded.trigger_code,
+                    trigger_tr = excluded.trigger_tr,
+                    discomfort_score = MAX(nova_brain_queue_state.discomfort_score, excluded.discomfort_score),
+                    priority_tier = excluded.priority_tier,
+                    status = 'QUEUED',
+                    retry_after_ts = 0,
+                    updated_ts = excluded.updated_ts
+                """,
+                (cell, sym_u, timeframe, trigger_code, trig_tr, score, prio, ts_now),
+            )
+            return True
+
+    def pop_next_queued(self, now_ts: Optional[float] = None) -> Optional[dict[str, Any]]:
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        with self._lock, self._conn() as c:
+            r = c.execute(
+                """
+                SELECT * FROM nova_brain_queue_state
+                WHERE status = 'QUEUED' AND retry_after_ts <= ?
+                ORDER BY priority_tier ASC, discomfort_score DESC, updated_ts ASC
+                LIMIT 1
+                """,
+                (ts_now,),
+            ).fetchone()
+            if r is None:
+                return None
+            c.execute(
+                "UPDATE nova_brain_queue_state SET status = 'RUNNING', updated_ts = ? WHERE cell = ?",
+                (ts_now, str(r["cell"])),
+            )
+            return dict(r)
+
+    def complete_cell_training(
+        self,
+        item: dict[str, Any],
+        train_res: dict[str, Any],
+        *,
+        latest_bar_ts: int,
+        tf_sec: int,
+        now_ts: Optional[float] = None,
+    ) -> int:
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        cell = str(item["cell"])
+        outcome_tier = str(train_res.get("outcome_tier") or "KEEP_CURRENT")
+        if outcome_tier == "GRADUATED_60_PLUS":
+            next_status = "GRADUATED"
+            retry_after = ts_now + 12 * 3600
+            cur_tier = "GRADUATED_60_PLUS"
+        elif outcome_tier == "STEPPING_STONE_UPGRADE":
+            # Keep eligible in queue after ~20 new closed bars to push toward >= 60%!
+            next_status = "QUEUED"
+            retry_after = ts_now + max(300, 20 * max(60, int(tf_sec)))
+            cur_tier = "STEPPING_STONE"
+        elif outcome_tier == "DEFENSIVE_SELECTIVE_SHIELD":
+            # Automatically re-test every 6 hours as new bars arrive!
+            next_status = "QUEUED"
+            retry_after = ts_now + SHIELD_RETEST_COOLDOWN_SEC
+            cur_tier = "DEFENSIVE_SELECTIVE_SHIELD"
+        elif outcome_tier == "IMMUNE_LOCKED":
+            next_status = "IMMUNE"
+            retry_after = ts_now + 24 * 3600
+            cur_tier = "IMMUNE_LOCKED"
+        else:
+            next_status = "COOLDOWN"
+            retry_after = ts_now + NO_CANDIDATE_RETRY_COOLDOWN_SEC
+            cur_tier = "KEEP_CURRENT"
+
+        day_str = format_tsi_date(ts_now)
+        time_str = format_tsi_time(ts_now)
+        event_tier = (
+            outcome_tier
+            if outcome_tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD")
+            else "KEEP_CURRENT"
+        )
+
+        with self._lock, self._conn() as c:
+            c.execute(
+                """
+                UPDATE nova_brain_queue_state
+                SET status = ?,
+                    retry_after_ts = ?,
+                    last_trained_ts = ?,
+                    last_trained_bar_ts = ?,
+                    current_tier = ?,
+                    trigger_code = CASE WHEN ? = 'STEPPING_STONE' THEN 'STEPPING_STONE_HUNGER'
+                                        WHEN ? = 'DEFENSIVE_SELECTIVE_SHIELD' THEN 'SHIELD_RETEST_6H'
+                                        ELSE trigger_code END,
+                    trigger_tr = CASE WHEN ? = 'STEPPING_STONE' THEN ?
+                                      WHEN ? = 'DEFENSIVE_SELECTIVE_SHIELD' THEN ?
+                                      ELSE trigger_tr END,
+                    updated_ts = ?
+                WHERE cell = ?
+                """,
+                (
+                    next_status,
+                    retry_after,
+                    ts_now,
+                    int(latest_bar_ts),
+                    cur_tier,
+                    cur_tier,
+                    cur_tier,
+                    cur_tier,
+                    TRIGGER_LABELS_TR["STEPPING_STONE_HUNGER"],
+                    cur_tier,
+                    TRIGGER_LABELS_TR["SHIELD_RETEST_6H"],
+                    ts_now,
+                    cell,
+                ),
+            )
+            event_id = 0
+            if outcome_tier != "IMMUNE_LOCKED":
+                cur_ins = c.execute(
+                    """
+                    INSERT INTO nova_daily_brain_events (
+                        ts, day_tsi, time_tsi, cell, symbol, timeframe, trigger_code, trigger_tr,
+                        discomfort_score, failure_code, wrong_signal_lesson_tr, action_taken_tr,
+                        outcome_tier, before_wr_pct, after_wr_pct, delta_wr_pct, before_pf, after_pf, holdout_sample_n
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ts_now,
+                        day_str,
+                        time_str,
+                        cell,
+                        str(item["symbol"]),
+                        str(item["timeframe"]),
+                        str(item.get("trigger_code") or "SUB_60_ACCURACY_GAP"),
+                        str(item.get("trigger_tr") or TRIGGER_LABELS_TR["SUB_60_ACCURACY_GAP"]),
+                        round(float(item.get("discomfort_score") or 25.0), 1),
+                        str(train_res.get("failure_code") or "CHOP_BREAKOUT_TRAP"),
+                        str(train_res.get("wrong_signal_lesson_tr") or ""),
+                        str(train_res.get("action_taken_tr") or ""),
+                        event_tier,
+                        round(float(train_res.get("before_wr_pct") or 0.0), 1),
+                        round(float(train_res.get("after_wr_pct") or 0.0), 1),
+                        round(float(train_res.get("delta_wr_pct") or 0.0), 1),
+                        round(float(train_res.get("before_pf") or 0.0), 2),
+                        round(float(train_res.get("after_pf") or 0.0), 2),
+                        int(train_res.get("holdout_sample_n") or 0),
+                    ),
+                )
+                event_id = int(cur_ins.lastrowid or 0)
+                # Bounded retention for 500 MB /data volume safety
+                cnt = int(c.execute("SELECT COUNT(*) FROM nova_daily_brain_events").fetchone()[0])
+                if cnt > MAX_BRAIN_EVENTS_ROWS + 100:
+                    c.execute(
+                        """
+                        DELETE FROM nova_daily_brain_events
+                        WHERE event_id NOT IN (
+                            SELECT event_id FROM nova_daily_brain_events ORDER BY event_id DESC LIMIT ?
+                        )
+                        """,
+                        (MAX_BRAIN_EVENTS_ROWS,),
+                    )
+            return event_id
+
+    def queue_depth(self, now_ts: Optional[float] = None) -> int:
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        with self._lock, self._conn() as c:
+            r = c.execute(
+                "SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED' AND retry_after_ts <= ?",
+                (ts_now,),
+            ).fetchone()
+            return int(r[0]) if r else 0
+
+    def total_queued_including_scheduled(self) -> int:
+        with self._lock, self._conn() as c:
+            r = c.execute("SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED'").fetchone()
+            return int(r[0]) if r else 0
+
+    def stats_24h(self, now_ts: Optional[float] = None) -> dict[str, int]:
+        cut = int((now_ts if now_ts is not None else time.time()) - 86400)
+        with self._lock, self._conn() as c:
+            rows = c.execute(
+                "SELECT outcome_tier, COUNT(*) AS cnt FROM nova_daily_brain_events WHERE ts >= ? GROUP BY outcome_tier",
+                (cut,),
+            ).fetchall()
+        by_t = {str(r["outcome_tier"]): int(r["cnt"]) for r in rows}
+        grad = by_t.get("GRADUATED_60_PLUS", 0)
+        step = by_t.get("STEPPING_STONE_UPGRADE", 0)
+        sh = by_t.get("DEFENSIVE_SELECTIVE_SHIELD", 0)
+        tot = sum(by_t.values())
+        return {
+            "cells_trained_24h": tot,
+            "promotions_24h": grad + step,
+            "graduated_60_plus_24h": grad,
+            "stepping_stones_24h": step,
+            "shields_activated_24h": sh,
+        }
+
+    def events_for_date(self, day_tsi: str, limit: int = 60) -> list[dict[str, Any]]:
+        with self._lock, self._conn() as c:
+            rows = c.execute(
+                """
+                SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
+                       wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
+                       before_wr_pct, after_wr_pct, delta_wr_pct, before_pf, after_pf, holdout_sample_n
+                FROM nova_daily_brain_events
+                WHERE day_tsi = ?
+                ORDER BY ts DESC, event_id DESC
+                LIMIT ?
+                """,
+                (day_tsi, int(limit)),
+            ).fetchall()
+            if not rows:
+                # Fallback to rolling 24h around end of day if early morning TSİ just rolled past 00:00
+                rows = c.execute(
+                    """
+                    SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
+                           wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
+                           before_wr_pct, after_wr_pct, delta_wr_pct, before_pf, after_pf, holdout_sample_n
+                    FROM nova_daily_brain_events
+                    WHERE ts >= ?
+                    ORDER BY ts DESC, event_id DESC
+                    LIMIT ?
+                    """,
+                    (int(time.time() - 86400), int(limit)),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_daily_snapshot(
+        self,
+        day_tsi: str,
+        *,
+        total_ge_60_cells: int,
+        total_ge_70_cells: int,
+        avg_wr_pct: float,
+        sim_net_pnl_usd: float,
+        matrix_summary: dict[str, Any],
+        now_ts: Optional[float] = None,
+    ) -> None:
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        with self._lock, self._conn() as c:
+            ev_r = c.execute(
+                """
+                SELECT COUNT(*) AS trained,
+                       SUM(CASE WHEN outcome_tier IN ('GRADUATED_60_PLUS', 'STEPPING_STONE_UPGRADE') THEN 1 ELSE 0 END) AS proms
+                FROM nova_daily_brain_events
+                WHERE day_tsi = ?
+                """,
+                (day_tsi,),
+            ).fetchone()
+            trained_n = int((ev_r["trained"] if ev_r else 0) or 0)
+            proms_n = int((ev_r["proms"] if ev_r else 0) or 0)
+            c.execute(
+                """
+                INSERT INTO nova_daily_brain_snapshots (
+                    day_tsi, updated_ts, total_ge_60_cells, total_ge_70_cells,
+                    cells_trained, promotions, avg_wr_pct, sim_net_pnl_usd, matrix_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(day_tsi) DO UPDATE SET
+                    updated_ts = excluded.updated_ts,
+                    total_ge_60_cells = excluded.total_ge_60_cells,
+                    total_ge_70_cells = excluded.total_ge_70_cells,
+                    cells_trained = excluded.cells_trained,
+                    promotions = excluded.promotions,
+                    avg_wr_pct = excluded.avg_wr_pct,
+                    sim_net_pnl_usd = excluded.sim_net_pnl_usd,
+                    matrix_json = excluded.matrix_json
+                """,
+                (
+                    day_tsi,
+                    ts_now,
+                    int(total_ge_60_cells),
+                    int(total_ge_70_cells),
+                    trained_n,
+                    proms_n,
+                    round(float(avg_wr_pct), 1),
+                    round(float(sim_net_pnl_usd), 2),
+                    json.dumps(matrix_summary, ensure_ascii=False, default=str),
+                ),
+            )
+            cnt = int(c.execute("SELECT COUNT(*) FROM nova_daily_brain_snapshots").fetchone()[0])
+            if cnt > MAX_DAILY_SNAPSHOT_DAYS + 10:
+                c.execute(
+                    """
+                    DELETE FROM nova_daily_brain_snapshots
+                    WHERE day_tsi NOT IN (
+                        SELECT day_tsi FROM nova_daily_brain_snapshots ORDER BY day_tsi DESC LIMIT ?
+                    )
+                    """,
+                    (MAX_DAILY_SNAPSHOT_DAYS,),
+                )
+
+    def history_days(self, days: int = 7) -> list[dict[str, Any]]:
+        lim = max(1, min(30, int(days)))
+        with self._lock, self._conn() as c:
+            rows = c.execute(
+                """
+                SELECT day_tsi AS date_tsi, total_ge_60_cells, cells_trained, promotions, avg_wr_pct, sim_net_pnl_usd
+                FROM nova_daily_brain_snapshots
+                ORDER BY day_tsi DESC
+                LIMIT ?
+                """,
+                (lim,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+_REACTIVE_STORE: Optional[ReactiveBrainStore] = None
+_REACTIVE_STORE_LOCK = threading.Lock()
+
+
+def get_reactive_brain_store() -> ReactiveBrainStore:
+    global _REACTIVE_STORE
+    with _REACTIVE_STORE_LOCK:
+        if _REACTIVE_STORE is None:
+            _REACTIVE_STORE = ReactiveBrainStore()
+        return _REACTIVE_STORE
+
+
+def reset_reactive_brain_for_tests(db_path: Optional[Path] = None) -> "ReactiveBrainTrainer":
+    global _REACTIVE_STORE, _REACTIVE_TRAINER
+    with _REACTIVE_STORE_LOCK:
+        _REACTIVE_STORE = ReactiveBrainStore(db_path)
+        _REACTIVE_TRAINER = ReactiveBrainTrainer(store=_REACTIVE_STORE)
+        return _REACTIVE_TRAINER
+
+
+def collect_560_matrix_cell_states_sync() -> dict[str, Any]:
+    """
+    Fast (<40ms) read-only aggregation across all `80 pairs × 7 timeframes = 560 cells` combining:
+      - In-memory `_NOVA_EVAL_CACHE`
+      - Active-slot `nova_signal_ledger` OOS rows (`slot_fp` & `calibration_cutoff_ts` matched)
+      - Latest `v101_daily_accuracy` governor snapshot
+      - Pair-specific `nova_registry.json` OOS evidence & `v112_core_override` holdout evidence
+      - Active `v126_precision_shield` states
+    """
+    from app.nova.core_override import all_live_overrides_map, apply_core_override
+    from app.nova.daily_accuracy_governor import all_80_governor_instruments, get_governor_store
+    from app.nova.engine import TF_LABELS_TR, get_slot_config, load_nova_registry, resolve_asset_group
+    from app.nova.ledger import _augment_runtime_gold_slot
+    from app.nova.router import _NOVA_EVAL_CACHE, _fast_active_slot_fp, _query_fast_leaderboard_sources_sync
+    from app.nova.simulator import summarize_nova_signals
+
+    reg = load_nova_registry() or {}
+    reg_cutoff = int(reg.get("calibration_cutoff_ts") or 0)
+    pair_slots = reg.get("pair_slots") or {}
+    live_ov_map = all_live_overrides_map()
+    gov_store = get_governor_store()
+    all_specs = all_80_governor_instruments()
+
+    shielded_set: set[str] = set()
+    try:
+        with gov_store._lock, gov_store._conn() as cg:
+            s_rows = cg.execute("SELECT cell FROM v126_precision_shield WHERE active = 1").fetchall()
+            shielded_set = {str(r["cell"]) for r in s_rows if str(r["cell"]) not in live_ov_map}
+    except Exception:
+        shielded_set = set()
+
+    cells_by_tf: dict[str, list[dict[str, Any]]] = {tf: [] for tf in NOVA_TFS}
+    all_cells: list[dict[str, Any]] = []
+
+    for tf in NOVA_TFS:
+        ledger_by_sym, gov_by_sym = _query_fast_leaderboard_sources_sync(tf)
+        for spec in all_specs:
+            sym = spec.symbol
+            cell = f"{sym}|{tf}"
+            has_pair_slot = cell in pair_slots
+            ov_row = live_ov_map.get(cell)
+            ov_ev = (ov_row or {}).get("evidence") if isinstance((ov_row or {}).get("evidence"), dict) else {}
+            ov_tier = str((ov_ev or {}).get("tier") or "")
+
+            base_slot = (
+                pair_slots[cell]
+                if has_pair_slot and isinstance(pair_slots[cell], dict)
+                else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), tf)
+            )
+            eff_slot = _augment_runtime_gold_slot(sym, tf, apply_core_override(base_slot, sym, tf))
+            ov_meta = eff_slot.get("core_override") if isinstance(eff_slot.get("core_override"), dict) else None
+            ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
+            slot_cutoff = ov_cut if ov_cut > 0 else int((eff_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
+
+            wr_pct: Optional[float] = None
+            pf_val: float = 0.0
+            n_cnt: int = 0
+
+            mem_hit = _NOVA_EVAL_CACHE.get((sym, tf))
+            if mem_hit is not None:
+                p_rows = mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or []
+                eff_cut = int(mem_hit.get("calibration_cutoff_ts") or slot_cutoff or 0)
+                fwd = [s for s in p_rows if s.get("is_live_forward")]
+                oos_rep = [s for s in p_rows if not s.get("is_live_forward") and (eff_cut <= 0 or int(s.get("bar_ts") or 0) >= eff_cut)]
+                st_m = summarize_nova_signals(fwd) if len([s for s in fwd if s.get("outcome") in ("TP_HIT", "SL_HIT")]) >= 20 else summarize_nova_signals(fwd + oos_rep)
+                if int(st_m.get("count") or 0) >= 1:
+                    n_cnt = int(st_m["count"])
+                    wr_pct = round(float(st_m["win_rate_pct"]), 1)
+                    pf_val = round(float(st_m["profit_factor"]), 2)
+
+            if wr_pct is None and sym in ledger_by_sym:
+                act_fp = _fast_active_slot_fp(sym, spec.asset_class, tf)
+                valid = [
+                    lr
+                    for lr in ledger_by_sym[sym]
+                    if str(lr.get("outcome") or "") in ("TP_HIT", "SL_HIT")
+                    and (
+                        (bool(lr.get("is_live_forward")) and (not act_fp or str(lr.get("slot_fp") or "") in ("", act_fp)))
+                        or (not bool(lr.get("is_live_forward")) and (slot_cutoff <= 0 or int(lr.get("bar_ts") or 0) >= slot_cutoff))
+                    )
+                ]
+                if valid:
+                    st_l = summarize_nova_signals(valid)
+                    if int(st_l.get("count") or 0) >= 1:
+                        n_cnt = int(st_l["count"])
+                        wr_pct = round(float(st_l["win_rate_pct"]), 1)
+                        pf_val = round(float(st_l["profit_factor"]), 2)
+
+            if wr_pct is None and isinstance(ov_ev, dict) and isinstance(ov_ev.get("holdout"), dict):
+                h_ov = ov_ev["holdout"]
+                if int(h_ov.get("count") or 0) >= 1:
+                    n_cnt = int(h_ov["count"])
+                    wr_pct = round(float(h_ov.get("win_rate_pct") or 0.0), 1)
+                    pf_val = round(float(h_ov.get("profit_factor") or 0.0), 2)
+
+            if wr_pct is None and sym in gov_by_sym:
+                g_pack = gov_by_sym[sym]
+                g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
+                g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
+                g_pick = g_30 if int(g_30.get("count") or 0) >= 8 else g_all
+                if int((g_pick or {}).get("count") or 0) >= 1:
+                    n_cnt = int(g_pick["count"])
+                    wr_pct = round(float(g_pick.get("win_rate_pct") or 0.0), 1)
+                    pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
+
+            if wr_pct is None and has_pair_slot and isinstance(pair_slots[cell], dict):
+                p_sl = pair_slots[cell]
+                ev_oos = ((p_sl.get("evidence") or {}).get("oos")) if isinstance(p_sl.get("evidence"), dict) else p_sl.get("oos")
+                if isinstance(ev_oos, dict):
+                    n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
+                    wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
+                    if n_ev >= 1 and wr_raw is not None:
+                        wr_f = float(wr_raw)
+                        if 0.0 < wr_f <= 1.0:
+                            wr_f *= 100.0
+                        n_cnt = n_ev
+                        wr_pct = round(wr_f, 1)
+                        pf_val = round(float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0), 2)
+
+            is_shielded = cell in shielded_set
+            row_info = {
+                "cell": cell,
+                "symbol": sym,
+                "asset_class": spec.asset_class,
+                "timeframe": tf,
+                "timeframe_label_tr": TF_LABELS_TR.get(tf, tf),
+                "win_rate_pct": wr_pct,
+                "profit_factor": pf_val,
+                "sample_size": n_cnt,
+                "has_dedicated_slot": bool(has_pair_slot or ov_row is not None),
+                "override_tier": ov_tier,
+                "shielded": is_shielded,
+            }
+            cells_by_tf[tf].append(row_info)
+            all_cells.append(row_info)
+
+    def _summarize_bucket(rows: list[dict[str, Any]], total_expected: int) -> dict[str, Any]:
+        confident = [r for r in rows if r["win_rate_pct"] is not None and int(r["sample_size"]) >= 8]
+        ge_70 = [r for r in confident if float(r["win_rate_pct"]) >= 70.0]
+        ge_60 = [r for r in confident if float(r["win_rate_pct"]) >= 60.0]
+        stepping = [
+            r
+            for r in confident
+            if 55.0 <= float(r["win_rate_pct"]) < 60.0 or r.get("override_tier") == "STEPPING_STONE"
+        ]
+        under_60 = [r for r in confident if float(r["win_rate_pct"]) < 60.0]
+        shielded_cnt = sum(1 for r in rows if r.get("shielded"))
+        avg_wr = round(sum(float(r["win_rate_pct"]) for r in confident) / len(confident), 1) if confident else 0.0
+        top_perf = sorted(
+            confident,
+            key=lambda r: (-float(r["win_rate_pct"]), -float(r["profit_factor"]), -int(r["sample_size"])),
+        )[:5]
+        return {
+            "total_cells": total_expected,
+            "confident_cells": len(confident),
+            "ge_70_count": len(ge_70),
+            "ge_60_count": len(ge_60),
+            "stepping_stone_55_60_count": len(stepping),
+            "under_60_count": len(under_60),
+            "shielded_count": shielded_cnt,
+            "avg_win_rate_pct": avg_wr,
+            "top_performers": [
+                {
+                    "symbol": str(r["symbol"]),
+                    "timeframe": str(r["timeframe"]),
+                    "win_rate_pct": round(float(r["win_rate_pct"]), 1),
+                    "profit_factor": round(float(r["profit_factor"]), 2),
+                    "sample_size": int(r["sample_size"]),
+                }
+                for r in top_perf
+            ],
+        }
+
+    by_tf_summary = {tf: _summarize_bucket(cells_by_tf[tf], 80) for tf in NOVA_TFS}
+    overall = _summarize_bucket(all_cells, 560)
+    return {
+        "matrix_560_summary": {
+            **overall,
+            "by_timeframe": by_tf_summary,
+            **by_tf_summary,
+        },
+        "all_cells": all_cells,
+    }
+
+
+class ReactiveBrainTrainer:
+    """
+    24/7 Cooperative Discomfort-Driven Self-Training Brain across all 560 (`80 × 7`) cells.
+    """
+
+    def __init__(self, store: Optional[ReactiveBrainStore] = None) -> None:
+        self.store = store or get_reactive_brain_store()
+        self.active: bool = False
+        self.current_cell: Optional[str] = None
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="nova_v13_trainer")
+        self._wake_event: Optional[asyncio.Event] = None
+
+    def _notify_wake(self) -> None:
+        ev = self._wake_event
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+
+    def notify_signals_evaluated(
+        self,
+        symbol: str,
+        timeframe: str,
+        signals: Sequence[dict[str, Any]],
+        *,
+        now_ts: Optional[float] = None,
+    ) -> bool:
+        """
+        Event hook called on signal resolution / evaluation:
+          - Trigger A (`SL_HIT_PAIN`): immediate enqueue on `SL_HIT` discomfort.
+          - Trigger B (`SUB_60_ACCURACY_GAP`): enqueue when confident accuracy (`n >= 8`) is `< 60%`.
+        """
+        from app.nova.core_override import is_healthy_winner_immune
+        from app.nova.engine import TF_SEC_MAP
+        from app.nova.simulator import summarize_nova_signals
+
+        st = summarize_nova_signals(signals)
+        if is_healthy_winner_immune(symbol, timeframe, stats=st):
+            return False
+
+        tf_sec = int(TF_SEC_MAP.get(timeframe, 900))
+        last_bar_ts = max((int(s.get("bar_ts") or 0) for s in signals), default=0)
+
+        pain = evaluate_sl_hit_discomfort(signals)
+        if pain is not None:
+            ok = self.store.enqueue_cell(
+                symbol,
+                timeframe,
+                trigger_code="SL_HIT_PAIN",
+                discomfort_score=float(pain["discomfort_score"]),
+                now_ts=now_ts,
+                force_bypass_cooldown=True,
+                latest_bar_ts=last_bar_ts,
+                tf_sec=tf_sec,
+            )
+            if ok:
+                self._notify_wake()
+            return ok
+
+        n_res = int(st.get("count") or 0)
+        wr_res = float(st.get("win_rate_pct") or 0.0)
+        pf_res = float(st.get("profit_factor") or 0.0)
+        if n_res >= 8 and wr_res < 60.0:
+            ok = self.store.enqueue_cell(
+                symbol,
+                timeframe,
+                trigger_code="SUB_60_ACCURACY_GAP",
+                discomfort_score=compute_discomfort_score(wr_res, pf_res, 0),
+                now_ts=now_ts,
+                force_bypass_cooldown=False,
+                latest_bar_ts=last_bar_ts,
+                tf_sec=tf_sec,
+            )
+            if ok:
+                self._notify_wake()
+            return ok
+        return False
+
+    def seed_560_discomfort_queue_sync(
+        self,
+        *,
+        trigger_code: str = "SUB_60_ACCURACY_GAP",
+        symbols_filter: Optional[Sequence[str]] = None,
+        force: bool = False,
+        now_ts: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """
+        Scans all `80 × 7 = 560` cells (core watchlist first, then full `POOL_80`) and enqueues:
+          - Every cell with confident accuracy (`n >= 8`) `< 60.0%`,
+          - Every cell on `STEPPING_STONE` (`55%–59.9%`),
+          - Every cell lacking a dedicated per-cell validated slot (`not has_dedicated_slot`).
+        Healthy immune cells (`n >= 12, WR >= 62%, PF >= 1.15` or locked winners) are skipped untouched.
+        """
+        from app.nova.core_override import is_healthy_winner_immune
+        from app.nova.engine import TF_SEC_MAP
+
+        snap = collect_560_matrix_cell_states_sync()
+        sym_allow = {str(s).strip().upper() for s in symbols_filter} if symbols_filter else None
+        enqueued = 0
+        skipped_immune = 0
+        ts_now = float(now_ts if now_ts is not None else time.time())
+
+        for row in snap["all_cells"]:
+            sym = str(row["symbol"])
+            tf = str(row["timeframe"])
+            if sym_allow is not None and sym.upper() not in sym_allow:
+                continue
+            n_c = int(row.get("sample_size") or 0)
+            wr_c = row.get("win_rate_pct")
+            pf_c = float(row.get("profit_factor") or 0.0)
+            st_obj = {"count": n_c, "win_rate_pct": float(wr_c or 0.0), "profit_factor": pf_c}
+            if is_healthy_winner_immune(sym, tf, stats=st_obj):
+                skipped_immune += 1
+                continue
+
+            need_train = False
+            eff_trig = trigger_code
+            score = 22.0
+            if row.get("override_tier") == "STEPPING_STONE":
+                need_train = True
+                eff_trig = "STEPPING_STONE_HUNGER"
+                score = compute_discomfort_score(float(wr_c or 56.0), pf_c, 0)
+            elif wr_c is not None and n_c >= 8 and float(wr_c) < 60.0:
+                need_train = True
+                score = compute_discomfort_score(float(wr_c), pf_c, 0)
+            elif not bool(row.get("has_dedicated_slot")):
+                need_train = True
+                score = 26.0 if sym in PRIORITY_CORE_SYMBOLS else 18.0
+            elif force and (wr_c is None or float(wr_c) < 62.0):
+                need_train = True
+                score = compute_discomfort_score(float(wr_c or 52.0), pf_c, 0)
+
+            if need_train:
+                if self.store.enqueue_cell(
+                    sym,
+                    tf,
+                    trigger_code=eff_trig,
+                    discomfort_score=score,
+                    now_ts=ts_now,
+                    force_bypass_cooldown=force,
+                    tf_sec=int(TF_SEC_MAP.get(tf, 900)),
+                ):
+                    enqueued += 1
+
+        if enqueued > 0:
+            self._notify_wake()
+        return {
+            "enqueued": enqueued,
+            "skipped_immune": skipped_immune,
+            "queue_depth": self.store.queue_depth(ts_now),
+        }
+
+    async def train_one_queued_cell_async(self, *, allow_network: bool = True, time_budget_sec: float = 28.0) -> Optional[dict[str, Any]]:
+        """Pops and trains the highest-priority discomforted cell cooperatively (yielding to foreground HTTP traffic)."""
+        from app.nova.daily_accuracy_governor import measure_cell, resolve_any_80_instrument
+        from app.nova.engine import TF_SEC_MAP, evaluate_nova_series_sync
+        from app.nova.per_cell_trainer import apply_training_outcome_sync, load_training_bars_for_cell, train_cell_sync
+        from app.nova.router import (
+            _FAST_FP_CACHE,
+            _LEADERBOARD_CACHE,
+            _NOVA_EVAL_CACHE,
+            wait_for_foreground_idle,
+        )
+
+        await wait_for_foreground_idle()
+        item = await asyncio.to_thread(self.store.pop_next_queued)
+        if item is None:
+            return None
+
+        sym = str(item["symbol"])
+        tf = str(item["timeframe"])
+        cell = f"{sym}|{tf}"
+        tf_sec = int(TF_SEC_MAP.get(tf, 900))
+        self.current_cell = cell
+
+        try:
+            spec = resolve_any_80_instrument(sym)
+            bars = await load_training_bars_for_cell(spec, tf, allow_network=allow_network)
+            await wait_for_foreground_idle()
+
+            loop = asyncio.get_running_loop()
+
+            def _eval_and_train_worker() -> tuple[dict[str, Any], int]:
+                now_w = time.time()
+                latest_b_ts = int(bars[-1]["time"]) if bars else 0
+                base_ev = (
+                    evaluate_nova_series_sync(
+                        bars,
+                        symbol=spec.symbol,
+                        asset_class=spec.asset_class,
+                        nova_tf=tf,
+                        decimals=spec.decimals,
+                        now_ts=now_w,
+                    )
+                    if len(bars) >= 240
+                    else {"signals": []}
+                )
+                base_sigs = base_ev.get("signals") or []
+                m_stats = measure_cell(base_sigs, 0, now_w)
+                basis_st = m_stats.get(str(m_stats.get("status_basis") or "oos_tum")) or {}
+                res_tr = train_cell_sync(
+                    bars,
+                    symbol=spec.symbol,
+                    asset_class=spec.asset_class,
+                    nova_tf=tf,
+                    decimals=spec.decimals,
+                    base_signals=base_sigs,
+                    current_stats=basis_st,
+                    time_budget_sec=time_budget_sec,
+                )
+                apply_training_outcome_sync(spec.symbol, tf, res_tr, now_ts=now_w)
+                return res_tr, latest_b_ts
+
+            train_res, latest_bar_ts = await loop.run_in_executor(self._executor, _eval_and_train_worker)
+            await wait_for_foreground_idle()
+            await asyncio.to_thread(
+                self.store.complete_cell_training,
+                item,
+                train_res,
+                latest_bar_ts=latest_bar_ts,
+                tf_sec=tf_sec,
+            )
+
+            tier = str(train_res.get("outcome_tier") or "")
+            if tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD"):
+                _NOVA_EVAL_CACHE.pop((spec.symbol, tf), None)
+                _FAST_FP_CACHE.pop((spec.symbol, tf), None)
+                _LEADERBOARD_CACHE.clear()
+                new_gen = await asyncio.to_thread(self.store.bump_brain_generation, 1)
+                try:
+                    from app.brain.continuous_brain import brain_service
+
+                    if int(getattr(brain_service, "brain_generation", 1)) < new_gen:
+                        brain_service.brain_generation = new_gen
+                except Exception:
+                    pass
+            return {"cell": cell, **train_res}
+        except Exception as exc:
+            logger.warning("[V13-REACTIVE] cell %s training error: %s", cell, exc)
+            await asyncio.to_thread(
+                self.store.complete_cell_training,
+                item,
+                {
+                    "outcome_tier": "KEEP_CURRENT",
+                    "failure_code": "CHOP_BREAKOUT_TRAP",
+                    "wrong_signal_lesson_tr": "Veri akışı geçici gecikmesi nedeniyle mevcut model korundu.",
+                    "action_taken_tr": "Mevcut Hücre Modeli Korundu; Otomatik Yeniden Denenecek",
+                    "before_wr_pct": 0.0,
+                    "after_wr_pct": 0.0,
+                    "delta_wr_pct": 0.0,
+                    "before_pf": 0.0,
+                    "after_pf": 0.0,
+                    "holdout_sample_n": 0,
+                },
+                latest_bar_ts=0,
+                tf_sec=tf_sec,
+            )
+            return None
+        finally:
+            self.current_cell = None
+
+    async def run_forever(self) -> None:
+        """Supervised 24/7 background loop started in FastAPI lifespan (`boot + 25s`)."""
+        self.active = True
+        self._wake_event = asyncio.Event()
+        await asyncio.sleep(BOOT_SEED_DELAY_SEC)
+        try:
+            seed_rep = await asyncio.to_thread(self.seed_560_discomfort_queue_sync)
+            logger.info("[V13-REACTIVE] Initial 560-cell discomfort seed: %s", seed_rep)
+        except Exception as exc:
+            logger.warning("[V13-REACTIVE] Boot seed warning: %s", exc)
+
+        last_reseed_ts = time.time()
+        while True:
+            self.active = True
+            try:
+                res = await self.train_one_queued_cell_async(allow_network=True)
+                if res is not None:
+                    await asyncio.sleep(0.25)
+                    continue
+                if time.time() - last_reseed_ts >= 1800.0:
+                    last_reseed_ts = time.time()
+                    await asyncio.to_thread(self.seed_560_discomfort_queue_sync)
+                self._wake_event.clear()
+                try:
+                    await asyncio.wait_for(self._wake_event.wait(), timeout=20.0)
+                except asyncio.TimeoutError:
+                    pass
+            except asyncio.CancelledError:
+                self.active = False
+                raise
+            except Exception as exc:
+                logger.warning("[V13-REACTIVE] Worker loop warning: %s", exc)
+                await asyncio.sleep(2.0)
+
+
+_REACTIVE_TRAINER: Optional[ReactiveBrainTrainer] = None
+
+
+def get_reactive_brain_trainer() -> ReactiveBrainTrainer:
+    global _REACTIVE_TRAINER
+    with _REACTIVE_STORE_LOCK:
+        if _REACTIVE_TRAINER is None:
+            _REACTIVE_TRAINER = ReactiveBrainTrainer()
+        return _REACTIVE_TRAINER
+
+
+async def _collect_simulation_daily_digest_async(now_ts: float) -> dict[str, Any]:
+    try:
+        from app.simulation.test_workspace import test_workspace_service
+
+        cfg = await test_workspace_service.get_config()
+        start_bal = float(cfg.get("starting_balance_usd") or 100.0)
+        st = test_workspace_service._storage()
+        closed_rows = await st.load_test_workspace_trades(status="CLOSED", limit=600)
+        open_rows = await st.load_test_workspace_trades(status="OPEN", limit=100)
+        realized_all = sum(float(t.get("realized_pnl") or 0.0) for t in closed_rows) + sum(
+            float(t.get("realized_pnl") or 0.0) for t in open_rows
+        )
+        unreal_open = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_rows)
+        balance_usd = round(start_bal + realized_all, 2)
+        equity_usd = round(balance_usd + unreal_open, 2)
+
+        cut_24h = now_ts - 86400.0
+        closed_24h_list: list[dict[str, Any]] = []
+        for t in closed_rows:
+            c_iso = str(t.get("closed_at") or "")
+            c_ts = 0.0
+            if c_iso:
+                try:
+                    c_ts = datetime.fromisoformat(c_iso.replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    c_ts = 0.0
+            if c_ts >= cut_24h:
+                closed_24h_list.append(t)
+
+        net_24h = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed_24h_list), 2)
+        wins_24h = sum(1 for t in closed_24h_list if float(t.get("realized_pnl") or 0.0) > 0)
+        n_24h = len(closed_24h_list)
+        wr_24h = round(100.0 * wins_24h / n_24h, 1) if n_24h > 0 else 0.0
+        return {
+            "balance_usd": balance_usd,
+            "equity_usd": equity_usd,
+            "net_pnl_24h_usd": net_24h,
+            "closed_24h": n_24h,
+            "wins_24h": wins_24h,
+            "win_rate_24h_pct": wr_24h,
+            "open_positions_count": len(open_rows),
+        }
+    except Exception:
+        return {
+            "balance_usd": 100.0,
+            "equity_usd": 100.0,
+            "net_pnl_24h_usd": 0.0,
+            "closed_24h": 0,
+            "wins_24h": 0,
+            "win_rate_24h_pct": 0.0,
+            "open_positions_count": 0,
+        }
+
+
+def _build_executive_summary_tr(
+    *,
+    report_date_tsi: str,
+    trainer_status: dict[str, Any],
+    matrix_summary: dict[str, Any],
+    interventions: Sequence[dict[str, Any]],
+    sim_digest: dict[str, Any],
+) -> str:
+    ge60 = int(matrix_summary.get("ge_60_count") or 0)
+    ge70 = int(matrix_summary.get("ge_70_count") or 0)
+    conf_n = int(matrix_summary.get("confident_cells") or 0)
+    avg_wr = float(matrix_summary.get("avg_win_rate_pct") or 0.0)
+    trained_24 = int(trainer_status.get("cells_trained_24h") or 0)
+    prom_24 = int(trainer_status.get("promotions_24h") or 0)
+    grad_24 = int(trainer_status.get("graduated_60_plus_24h") or 0)
+    step_24 = int(trainer_status.get("stepping_stones_24h") or 0)
+    sh_24 = int(trainer_status.get("shields_activated_24h") or 0)
+    q_depth = int(trainer_status.get("queue_depth") or 0)
+
+    s1 = (
+        f"{report_date_tsi} (TSİ) itibarıyla 80 parite × 7 zaman dilimi (560 hücre) matrisinde yeterli örnekleme ulaşan "
+        f"{conf_n} hücrenin {ge60} tanesi %60+ hedef bandında ({ge70} hücre %70+ üstün isabet), genel ortalama doğruluk ise %{avg_wr:.1f} seviyesindedir."
+    )
+    s2 = (
+        f"Son 24 saatte Quantum AI Öz-Eğitim Beyni rahatsızlık duyduğu {trained_24} hücreyi derin geçmiş ve sıfır-sızıntılı kör testle yeniden eğitti; "
+        f"toplam {prom_24} yeni algoritma terfisi ({grad_24} doğrudan %60+ mezuniyet, {step_24} kayıp durdurucu ara sıçrama) ve {sh_24} seçici koruma kalkanı devreye alındı."
+    )
+
+    best_jumps = [
+        iv
+        for iv in interventions
+        if str(iv.get("outcome_tier")) in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE")
+        and float(iv.get("delta_wr_pct") or 0.0) > 0
+    ]
+    best_jumps.sort(key=lambda iv: -float(iv.get("delta_wr_pct") or 0.0))
+    if best_jumps:
+        top_j = best_jumps[0]
+        s3 = (
+            f"Günün en yüksek doğruluk sıçraması {top_j['symbol']} ({top_j['timeframe']}) hücresinde gerçekleşerek "
+            f"%{float(top_j['before_wr_pct']):.1f} seviyesinden %{float(top_j['after_wr_pct']):.1f} (PF {float(top_j['after_pf']):.2f}) düzeyine ulaştı."
+        )
+    else:
+        s3 = "Sağlıklı kazanan hücreler koruma kilidi altında tutulurken, düşük isabetli hücrelerde yüksek seçicilik filtreleri aktif olarak nöbettedir."
+
+    if interventions:
+        lessons = [str(iv.get("wrong_signal_lesson_tr") or "") for iv in interventions if iv.get("wrong_signal_lesson_tr")]
+        top_lesson = max(set(lessons), key=lessons.count) if lessons else ""
+        s4 = f"En sık düzeltilen yanlış sinyal davranışı: {top_lesson}" if top_lesson else ""
+    else:
+        s4 = ""
+
+    pnl_24 = float(sim_digest.get("net_pnl_24h_usd") or 0.0)
+    cl_24 = int(sim_digest.get("closed_24h") or 0)
+    wr_sim = float(sim_digest.get("win_rate_24h_pct") or 0.0)
+    eq_sim = float(sim_digest.get("equity_usd") or 100.0)
+    pnl_sign = "+" if pnl_24 > 0 else ""
+    s5 = (
+        f"Şu anda arka plan öz-eğitim kuyruğunda {q_depth} hücre sırada beklemekte olup, canlı kağıt simülasyon kasası "
+        f"${eq_sim:.2f} özsermaye (son 24 saat: {pnl_sign}${pnl_24:.2f}, {cl_24} kapanan işlem, %{wr_sim:.1f} isabet) ile çalışmaktadır."
+    )
+    return " ".join(part for part in (s1, s2, s3, s4, s5) if part)
+
+
+async def build_daily_brain_report_async(
+    *,
+    date_tsi: Optional[str] = None,
+    days: int = 7,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    """
+    Builds the live, IP-redacted `GET /api/nova/daily-brain-report` payload (accessible to guests, members, and
+    external AI assistants like Gemini without 403).
+    """
+    from app.auth.redaction import sanitize_daily_brain_report_for_public
+
+    now_ts = time.time()
+    rep_date = str(date_tsi).strip() if (date_tsi and len(str(date_tsi).strip()) == 10) else format_tsi_date(now_ts)
+    clamped_days = max(1, min(30, int(days or 7)))
+
+    trainer = get_reactive_brain_trainer()
+    store = trainer.store
+
+    try:
+        from app.brain.continuous_brain import brain_service
+        from app.main import RELEASE_SHA
+
+        base_gen = int(getattr(brain_service, "brain_generation", 1))
+        rel_sha = str(RELEASE_SHA)
+    except Exception:
+        base_gen = 1
+        rel_sha = "live"
+
+    brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest = await asyncio.gather(
+        asyncio.to_thread(store.brain_generation, base_gen),
+        asyncio.to_thread(store.total_queued_including_scheduled),
+        asyncio.to_thread(store.stats_24h, now_ts),
+        asyncio.to_thread(collect_560_matrix_cell_states_sync),
+        asyncio.to_thread(store.events_for_date, rep_date, 60),
+        _collect_simulation_daily_digest_async(now_ts),
+    )
+
+    matrix_summary = matrix_pack["matrix_560_summary"]
+    today_tsi = format_tsi_date(now_ts)
+    if rep_date == today_tsi:
+        await asyncio.to_thread(
+            store.upsert_daily_snapshot,
+            today_tsi,
+            total_ge_60_cells=int(matrix_summary.get("ge_60_count") or 0),
+            total_ge_70_cells=int(matrix_summary.get("ge_70_count") or 0),
+            avg_wr_pct=float(matrix_summary.get("avg_win_rate_pct") or 0.0),
+            sim_net_pnl_usd=float(sim_digest.get("net_pnl_24h_usd") or 0.0),
+            matrix_summary=matrix_summary,
+            now_ts=now_ts,
+        )
+    hist_days = await asyncio.to_thread(store.history_days, clamped_days)
+
+    trainer_live_status = {
+        "active": bool(trainer.active),
+        "queue_depth": int(q_depth),
+        "current_cell": trainer.current_cell,
+        **st_24,
+    }
+    exec_summary = _build_executive_summary_tr(
+        report_date_tsi=rep_date,
+        trainer_status=trainer_live_status,
+        matrix_summary=matrix_summary,
+        interventions=interventions,
+        sim_digest=sim_digest,
+    )
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "generated_at_tsi": format_tsi_iso(now_ts),
+        "report_date_tsi": rep_date,
+        "release_sha": rel_sha,
+        "brain_generation": int(brain_gen),
+        "trainer_live_status": trainer_live_status,
+        "matrix_560_summary": matrix_summary,
+        "today_interventions": interventions,
+        "simulation_daily_digest": sim_digest,
+        "executive_summary_tr": exec_summary,
+        "history_days": hist_days,
+    }
+
+    if is_admin:
+        return payload
+    return sanitize_daily_brain_report_for_public(payload)

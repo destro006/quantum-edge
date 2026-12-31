@@ -428,10 +428,140 @@ export interface NovaLeaderboardResponse {
   items: NovaLeaderboardItem[];
 }
 
+export interface NovaTrainerLiveStatus {
+  active: boolean;
+  queue_depth: number;
+  current_cell: string | null;
+  cells_trained_24h: number;
+  promotions_24h: number;
+  graduated_60_plus_24h: number;
+  stepping_stones_24h: number;
+  shields_activated_24h: number;
+}
+
+export interface NovaMatrixTopPerformer {
+  symbol: string;
+  timeframe: string;
+  win_rate_pct: number;
+  profit_factor: number;
+  sample_size: number;
+}
+
+export interface NovaMatrixTimeframeSummary {
+  total_cells: number;
+  confident_cells: number;
+  ge_70_count: number;
+  ge_60_count: number;
+  stepping_stone_55_60_count: number;
+  under_60_count: number;
+  shielded_count: number;
+  avg_win_rate_pct: number;
+  top_performers: NovaMatrixTopPerformer[];
+}
+
+export interface NovaMatrix560Summary extends NovaMatrixTimeframeSummary {
+  by_timeframe?: Record<string, NovaMatrixTimeframeSummary>;
+}
+
+export interface NovaBrainInterventionRow {
+  ts: number;
+  time_tsi: string;
+  symbol: string;
+  timeframe: string;
+  trigger_tr: string;
+  discomfort_score: number;
+  wrong_signal_lesson_tr: string;
+  action_taken_tr: string;
+  outcome_tier: "GRADUATED_60_PLUS" | "STEPPING_STONE_UPGRADE" | "DEFENSIVE_SELECTIVE_SHIELD" | "KEEP_CURRENT" | string;
+  before_wr_pct: number;
+  after_wr_pct: number;
+  delta_wr_pct: number;
+  before_pf: number;
+  after_pf: number;
+  holdout_sample_n: number;
+}
+
+export interface NovaSimulationDailyDigest {
+  balance_usd: number;
+  equity_usd: number;
+  net_pnl_24h_usd: number;
+  closed_24h: number;
+  wins_24h: number;
+  win_rate_24h_pct: number;
+  open_positions_count: number;
+}
+
+export interface NovaBrainHistoryDay {
+  date_tsi: string;
+  total_ge_60_cells: number;
+  cells_trained: number;
+  promotions: number;
+  avg_wr_pct: number;
+  sim_net_pnl_usd: number;
+}
+
+export interface NovaDailyBrainReportResponse {
+  ok?: boolean;
+  generated_at_tsi: string;
+  report_date_tsi: string;
+  release_sha: string;
+  brain_generation: number;
+  trainer_live_status: NovaTrainerLiveStatus;
+  matrix_560_summary: NovaMatrix560Summary;
+  today_interventions: NovaBrainInterventionRow[];
+  simulation_daily_digest: NovaSimulationDailyDigest;
+  executive_summary_tr: string;
+  history_days: NovaBrainHistoryDay[];
+}
+
 const _leaderboardClientCache = new Map<string, { ts: number; data: NovaLeaderboardResponse }>();
 const LEADERBOARD_CLIENT_TTL_MS = 6000;
+let _dailyBrainReportMemo: { ts: number; key: string; data: NovaDailyBrainReportResponse } | null = null;
+let _dailyBrainReportInflight: Promise<NovaDailyBrainReportResponse> | null = null;
 
 export const novaApi = {
+  async getDailyBrainReport(
+    opts?: { date?: string; days?: number; force?: boolean },
+  ): Promise<NovaDailyBrainReportResponse> {
+    const days = Math.max(1, Math.min(30, Number(opts?.days ?? 7) || 7));
+    const dateKey = opts?.date ? String(opts.date).trim() : "";
+    const cacheKey = `${dateKey}:${days}`;
+    const now = Date.now();
+    if (!opts?.force && _dailyBrainReportMemo && _dailyBrainReportMemo.key === cacheKey && now - _dailyBrainReportMemo.ts <= 12_000) {
+      return _dailyBrainReportMemo.data;
+    }
+    if (!opts?.force && _dailyBrainReportInflight) {
+      return _dailyBrainReportInflight;
+    }
+    const qs = new URLSearchParams({ days: String(days) });
+    if (dateKey) qs.set("date", dateKey);
+    const p = (async () => {
+      try {
+        const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/daily-brain-report?${qs.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`AI Beyin raporu HTTP ${res.status}`);
+        const data = (await res.json()) as NovaDailyBrainReportResponse;
+        _dailyBrainReportMemo = { ts: Date.now(), key: cacheKey, data };
+        return data;
+      } finally {
+        _dailyBrainReportInflight = null;
+      }
+    })();
+    _dailyBrainReportInflight = p;
+    return p;
+  },
+
+  async triggerBrainRetrain(symbols?: string[]): Promise<{ ok: boolean; enqueued: number; queue_depth: number; message_tr?: string }> {
+    const res = await fetchWithSilentRetry(`${getApiBase()}/api/nova/brain-retrain-run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(symbols && symbols.length > 0 ? { symbols } : {}),
+    });
+    if (!res.ok) throw new Error(`Öz-eğitim tetikleme HTTP ${res.status}`);
+    _dailyBrainReportMemo = null;
+    return (await res.json()) as { ok: boolean; enqueued: number; queue_depth: number; message_tr?: string };
+  },
   async getLeaderboard(
     timeframe: string,
     force = false,

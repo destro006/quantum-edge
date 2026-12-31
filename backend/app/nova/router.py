@@ -574,12 +574,22 @@ async def _compute_full_nova_slot_async(
         reg = load_nova_registry()
         reg_ts = int(reg.get("registered_forward_ts") or 0)
         forward_start_ts = await asyncio.to_thread(forward_start_ts_sync, reg_ts)
-        # The slot that actually ran decides what is out-of-sample: a V7 DNA slot's holdout gated its deploy,
-        # so its own cutoff (last bar it saw) is later than the registry-wide one.
-        run_slot = get_slot_config(spec.symbol, resolve_asset_group(spec.symbol, spec.asset_class), nova_tf)
-        calibration_cutoff_ts = max(
-            int(reg.get("calibration_cutoff_ts") or reg_ts or 0), int(run_slot.get("calibration_cutoff_ts") or 0)
+        from app.nova.core_override import apply_core_override
+        from app.nova.ledger import _augment_runtime_gold_slot
+
+        base_slot = get_slot_config(spec.symbol, resolve_asset_group(spec.symbol, spec.asset_class), nova_tf)
+        run_slot = _augment_runtime_gold_slot(
+            spec.symbol, nova_tf, apply_core_override(base_slot, spec.symbol, nova_tf)
         )
+        ov_meta = run_slot.get("core_override") if isinstance(run_slot.get("core_override"), dict) else None
+        ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
+        if ov_cut > 0:
+            calibration_cutoff_ts = ov_cut
+        else:
+            calibration_cutoff_ts = max(
+                int(reg.get("calibration_cutoff_ts") or reg_ts or 0),
+                int(run_slot.get("calibration_cutoff_ts") or 0),
+            )
         all_sigs = res.get("signals") or []
         active_fp = await asyncio.to_thread(active_slot_fingerprint, spec.symbol, spec.asset_class, nova_tf)
         persisted_all = await sync_and_read_nova_ledger(
@@ -612,6 +622,14 @@ async def _compute_full_nova_slot_async(
             active_fp,
             enforce_one_open_per_side=cell_one_open,
         )
+
+        # V13 Discomfort / Pain Reflex hook: immediately enqueue on SL_HIT pain or < 60% accuracy gap
+        try:
+            from app.nova.reactive_brain import get_reactive_brain_trainer
+
+            get_reactive_brain_trainer().notify_signals_evaluated(spec.symbol, nova_tf, persisted_active, now_ts=now_ts)
+        except Exception as exc:
+            logger.debug("[V13-REACTIVE] notify %s %s: %s", spec.symbol, nova_tf, exc)
 
         # Self-healing parity brain: instant post-mortem + blind-gated remediation, fire-and-forget (never awaited).
         try:
@@ -1253,8 +1271,15 @@ def _build_timeframe_leaderboard_sync(
         )
         mcap_rank = market_cap_rank_for(sym, spec.asset_class)
 
-        p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
-        slot_cutoff = int((p_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
+        from app.nova.core_override import apply_core_override
+        from app.nova.ledger import _augment_runtime_gold_slot
+
+        raw_p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
+        base_p_slot = raw_p_slot if isinstance(raw_p_slot, dict) else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), nova_tf)
+        p_slot = _augment_runtime_gold_slot(sym, nova_tf, apply_core_override(base_p_slot, sym, nova_tf))
+        ov_meta_lb = p_slot.get("core_override") if isinstance(p_slot.get("core_override"), dict) else None
+        ov_cut_lb = int((ov_meta_lb or {}).get("holdout_start_ts") or 0)
+        slot_cutoff = ov_cut_lb if ov_cut_lb > 0 else int((p_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
 
         # 1. In-memory `_NOVA_EVAL_CACHE` (sub-millisecond, exact chart badge parity)
         mem_hit = _NOVA_EVAL_CACHE.get((sym, nova_tf))
@@ -1618,15 +1643,16 @@ async def _governor_eval(spec: InstrumentSpec, tf: str) -> Optional[dict[str, An
 
 
 async def _governor_load_x(spec: InstrumentSpec, tf: str) -> Optional[dict[str, Any]]:
+    from app.nova.per_cell_trainer import load_training_bars_for_cell
     from app.nova.self_healing import classify_regime
     from app.quant import engine_lab as _E
 
-    bars, _htf = await _load_bars_and_parent_htf(spec.symbol, tf, time.time())
+    bars = await load_training_bars_for_cell(spec, tf, allow_network=True, now_ts=time.time())
     if len(bars) < 300:
         return None
     x = await asyncio.to_thread(_E.indicators, bars)
     regime = classify_regime({"c": x["c"], "h": x["h"], "l": x["lo"]}, len(x["c"]))[0]
-    return {"x": x, "tf_sec": TF_SEC_MAP.get(tf, 900), "cost_rate": _v10_cost_rate(spec.symbol, spec.asset_class),
+    return {"x": x, "bars": bars, "tf_sec": TF_SEC_MAP.get(tf, 900), "cost_rate": _v10_cost_rate(spec.symbol, spec.asset_class),
             "decimals": spec.decimals, "regime": regime}
 
 
@@ -1718,6 +1744,54 @@ def _admin_denied(request: Request) -> Optional[JSONResponse]:
     if (u and u.get("role") == "admin") or not auth_required():
         return None
     return JSONResponse({"ok": False, "error": "forbidden", "message_tr": "Bu bölüm yalnızca yöneticilere açıktır."}, 403)
+
+
+@router.get("/daily-brain-report")
+async def nova_daily_brain_report(
+    request: Request,
+    date: Optional[str] = Query(None, description="TSİ tarih (YYYY-MM-DD); boşsa bugün"),
+    days: int = Query(7, ge=1, le=30, description="Geçmiş günlük trend penceresi (1-30 gün)"),
+) -> dict[str, Any]:
+    """
+    Open, IP-redacted Daily AI Brain Self-Training Report (`200 OK` for guests, members, and external AI assistants).
+    Zero proprietary indicator names, raw parameter numbers, weights, or internal engine class names are ever exposed.
+    """
+    from app.nova.reactive_brain import build_daily_brain_report_async
+
+    # Always emit the strictly redacted public schema (safe for guest, member, and external assistant ingestion)
+    return await build_daily_brain_report_async(date_tsi=date, days=days, is_admin=False)
+
+
+@router.post("/brain-retrain-run")
+async def nova_brain_retrain_run(
+    request: Request,
+    body: Optional[dict[str, Any]] = Body(None),
+) -> Any:
+    """Admin-only (`403` for guests/members): triggers immediate V13 Discomfort Reflex Queue seeding & retraining."""
+    if (den := _admin_denied(request)) is not None:
+        return den
+    from app.nova.reactive_brain import get_reactive_brain_trainer
+
+    trainer = get_reactive_brain_trainer()
+    symbols = (body or {}).get("symbols") if isinstance((body or {}).get("symbols"), list) else None
+    rep = await asyncio.to_thread(
+        trainer.seed_560_discomfort_queue_sync,
+        trigger_code="ADMIN_MANUAL",
+        symbols_filter=symbols,
+        force=True,
+    )
+    return {
+        "ok": True,
+        "message_tr": f"AI Beyin öz-eğitim kuyruğu tetiklendi ({rep['enqueued']} hücre sıraya alındı).",
+        **rep,
+    }
+
+
+async def background_reactive_brain_loop() -> None:
+    """24/7 cooperative V13 Discomfort Reflex per-cell self-training worker."""
+    from app.nova.reactive_brain import get_reactive_brain_trainer
+
+    await get_reactive_brain_trainer().run_forever()
 
 
 @router.get("/daily-accuracy-report")

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { NovaDailyBrainReportButton } from "@/components/NovaDailyBrainReportModal";
 import { novaApi, type NovaRuntimeConfig, type NovaStateResponse } from "@/lib/novaApi";
 
 export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => void }) {
@@ -80,6 +81,7 @@ export function NovaTruthPanel({ onConfigChanged }: { onConfigChanged?: () => vo
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <NovaDailyBrainReportButton size="sm" />
           <button
             type="button"
             disabled={busy}

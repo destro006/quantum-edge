@@ -241,6 +241,16 @@ BALANCED_NO_EARLY_BE_EXIT = NovaExitPlan(
     profile_code="BALANCED_NO_EARLY_BE", profile_label_tr="Dengeli Çıkış (TP1 0.95R · %60 · erken BE yok)",
     be_trigger_r=0.0, lock_cost_plus_r=0.20,
 )
+STRUCTURAL_RUNNER_EXIT = NovaExitPlan(
+    tp1_r=1.02, tp1_part=0.50, lock_r_after_tp1=0.22, tp2_r=2.85, trail_atr_mult=2.05, max_fee_to_tp1_ratio=0.18,
+    profile_code="STRUCTURAL_RUNNER", profile_label_tr="Yapısal Koşucu Çıkışı (TP1 1.02R · %50 · koşucu 2.85R)",
+    be_trigger_r=0.0, lock_cost_plus_r=0.20,
+)
+MEAN_REV_HARVEST_EXIT = NovaExitPlan(
+    tp1_r=0.82, tp1_part=0.68, lock_r_after_tp1=0.20, tp2_r=1.95, trail_atr_mult=1.75, max_fee_to_tp1_ratio=0.20,
+    profile_code="MEAN_REV_HARVEST", profile_label_tr="Ortalamaya Dönüş Hızlı Hasat Çıkışı (TP1 0.82R · %68)",
+    be_trigger_r=0.66, be_buffer_r=0.06, lock_cost_plus_r=0.20,
+)
 # V12.3 GoldPro first-passage harvest exits (XAUUSD only): TP1 near the gold MFE distribution, a fee-covered lock from
 # be_trigger_r so +0.6R..+0.9R moves stop turning into -1R reversals, runner to 2.3R
 _GOLD_PRO_TP1_BE = {"1m": (0.75, 0.59), "5m": (0.75, 0.59), "10m": (0.78, 0.62), "15m": (0.80, 0.64),
@@ -256,6 +266,7 @@ GOLD_PRO_EXITS: dict[str, NovaExitPlan] = {
 GOLD_MAX_HOLD: dict[str, int] = {"1m": 45, "5m": 36, "10m": 32, "15m": 28, "30m": 24, "1h": 22, "4h": 18}
 PRECISION_EXITS: dict[str, NovaExitPlan] = {
     "PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT,
+    "STRUCTURAL_RUNNER": STRUCTURAL_RUNNER_EXIT, "MEAN_REV_HARVEST": MEAN_REV_HARVEST_EXIT,
     "GOLD_1M_SCALP": GOLD_1M_SCALP_EXIT, "GOLD_SWING_092": GOLD_SWING_092_EXIT, "GOLD_WIDE_RUNNER": GOLD_WIDE_RUNNER_EXIT,
     "WIDE_RUNNER_NO_EARLY_BE": WIDE_RUNNER_NO_EARLY_BE_EXIT, "BALANCED_NO_EARLY_BE": BALANCED_NO_EARLY_BE_EXIT,
 }

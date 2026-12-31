@@ -25,6 +25,7 @@ import { LeverageBadge } from "@/components/LeverageBadge";
 import { TxtReportViewerModal, type ReportModalKind } from "@/components/mobile/TxtReportViewerModal";
 import { SignalSimulatorReportPanel } from "@/components/SignalSimulatorReportPanel";
 import { AiIntegrityBadge } from "@/components/AiIntegrityBadge";
+import { NovaDailyBrainReportButton } from "@/components/NovaDailyBrainReportModal";
 import { formatEngineCycleBadgeTr, useEngineVersion } from "@/lib/version";
 
 export function VeteranMasterView() {
@@ -222,6 +223,7 @@ export function VeteranMasterView() {
         {/* Mobile Compact Action Bar + Tools Drawer */}
         <div className="md:hidden w-full space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
+            <NovaDailyBrainReportButton size="md" />
             <button
               type="button"
               data-testid="veteran-retrain-quant-v9-mobile-btn"
@@ -338,6 +340,7 @@ export function VeteranMasterView() {
         </div>
 
         <div className="hidden md:flex flex-wrap items-center gap-2">
+          <NovaDailyBrainReportButton size="md" />
           <button
             type="button"
             data-testid="veteran-retrain-quant-v9-btn"

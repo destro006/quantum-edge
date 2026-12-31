@@ -121,7 +121,12 @@ from app.ai.claude_reviewer import background_claude_review_outcome_loop
 from app.ai.agent_desk import background_agent_desk_loop
 from app.apex import apex_router, background_apex_loop, init_apex_db
 from app.nova import init_nova_db
-from app.nova.router import background_daily_accuracy_loop, background_nova_loop, router as nova_router
+from app.nova.router import (
+    background_daily_accuracy_loop,
+    background_nova_loop,
+    background_reactive_brain_loop,
+    router as nova_router,
+)
 from app.notifications.release_notice import background_release_notice
 from app.market.meta_shadow import background_meta_shadow_loop
 from app.services.legacy_shadow_scheduler import background_legacy_shadow_scheduler, shadow_mode
@@ -388,6 +393,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_supervised_loop("hourly_blind_trainer", background_hourly_blind_trainer_loop)),
         asyncio.create_task(_supervised_loop("live_arena_3mode", background_live_arena_loop)),
         asyncio.create_task(_supervised_loop("nova_daily_accuracy_governor", background_daily_accuracy_loop)),
+        asyncio.create_task(_supervised_loop("nova_reactive_brain_v13", background_reactive_brain_loop)),
         asyncio.create_task(_supervised_loop("x_stream_loop", background_x_stream_loop)),
         asyncio.create_task(_supervised_loop("impact_learner_loop", background_impact_learner_loop)),
         # V11: the five legacy shadow loops (NFI meta-label, HARMAN shadow, fable / tradingagents / claude-review
@@ -538,7 +544,29 @@ async def _global_unhandled_exception_handler(request: Request, exc: Exception) 
 async def health() -> dict[str, Any]:
     db_ok = True
     try:
+        def _ping_readonly_wal_sync() -> bool:
+            db_p = Path(settings.database_path)
+            if db_p.exists():
+                try:
+                    c_ro = sqlite3.connect(
+                        f"file:{db_p.as_posix()}?mode=ro",
+                        uri=True,
+                        timeout=3.2,
+                        isolation_level=None,
+                    )
+                except Exception:
+                    c_ro = sqlite3.connect(str(db_p), timeout=3.2, isolation_level=None)
+                try:
+                    c_ro.execute("PRAGMA busy_timeout=3200;")
+                    row = c_ro.execute("SELECT 1").fetchone()
+                    return bool(row and row[0] == 1)
+                finally:
+                    c_ro.close()
+            return False
+
         async def _ping_sqlite() -> bool:
+            if await asyncio.to_thread(_ping_readonly_wal_sync):
+                return True
             conn = await get_db()
             try:
                 cur = await conn.execute("SELECT 1")
@@ -547,7 +575,7 @@ async def health() -> dict[str, Any]:
             finally:
                 await conn.close()
 
-        db_ok = await asyncio.wait_for(_ping_sqlite(), timeout=1.5)
+        db_ok = await asyncio.wait_for(_ping_sqlite(), timeout=3.5)
     except Exception:
         db_ok = False
 

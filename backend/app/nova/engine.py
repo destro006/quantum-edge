@@ -1292,14 +1292,19 @@ def evaluate_nova_series_sync(
 
     if is_gold(symbol) and is_v6_slot(slot):
         # V12: this XAUUSD timeframe runs the frozen Anti-Gravity V6 engine (commit 1d31f59), gold-only learning data
+        gold_shield = (
+            precision_shield
+            if isinstance(precision_shield, dict) and bool(precision_shield.get("active", True)) and nova_tf not in ("5m", "10m")
+            else None
+        )
         return evaluate_v6_sync(
             closed_bars, nova_tf=nova_tf, asset_class=asset_class, decimals=decimals, consensus_only=consensus_only,
-            aplus_only=aplus_only, htf_closed_bars=htf_closed_bars, htf_filter_enabled=htf_filter_enabled,
+            aplus_only=aplus_only or bool((gold_shield or {}).get("aplus_only")), htf_closed_bars=htf_closed_bars, htf_filter_enabled=htf_filter_enabled,
             orderflow_filter_enabled=orderflow_filter_enabled, session_news_shield_enabled=session_news_shield_enabled,
             dynamic_exit_enabled=dynamic_exit_enabled, adaptive_weights_pack=adaptive_weights_pack,
             use_stored_derivatives=use_stored_derivatives, live_news_check=live_news_check, now_ts=now_ts,
             paper_outcomes=paper_outcomes, cost_mult=cost_mult, slippage_bps=slippage_bps,
-            entry_delay_bars=entry_delay_bars,
+            entry_delay_bars=entry_delay_bars, precision_shield=gold_shield,
         )
     if is_v6_slot(slot):
         # V12.1: any other cell (crypto / FX / indices / silver) may run the frozen Anti-Gravity V6 engine as its piece,

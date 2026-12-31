@@ -55,7 +55,7 @@ _REMOVE_KEYS = frozenset({
 _CODE_KEYS = frozenset({"veto_type", "veto_code", "gate_code", "filter_code"})
 _CODE_INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:EMA|SMA|WMA|HMA|RSI|STOCH(?:RSI)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|PSAR|VWAP|AVWAP|BB|BOLLINGER|"
-    r"KELTNER|DONCHIAN|ICHIMOKU|SUPERTREND|HALFTREND|VORTEX|FIB(?:ONACCI)?|HURST|KAUFMAN|ZSCORE|CHOP|CHANDELIER)(?![A-Za-z])",
+    r"KELTNER|DONCHIAN|ICHIMOKU|SUPERTREND|HALFTREND|VORTEX|FIB(?:ONACCI)?|HURST|KAUFMAN|KALMAN|ZSCORE|CHOP|CHANDELIER)(?![A-Za-z])",
     re.IGNORECASE,
 )
 # filter / veto explanations carry the rule itself ("HTF uyumu -0.77 < +0.20 veya EMA100 eğimi ters"): only the label
@@ -80,7 +80,7 @@ _CHEAP_MARKERS = tuple(sorted(
 ))
 _INDICATOR_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:EMA|SMA|WMA|HMA|DEMA|TEMA|VWAP|AVWAP|RSI|StochRSI|Stoch(?:astic)?|MACD|ADX|DMI|ATR|CCI|MFI|OBV|"
-    r"PSAR|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|HalfTrend|Vortex|Fib(?:onacci)?|Hurst|Kaufman|Z-?score|"
+    r"PSAR|BB|Bollinger|Keltner|Donchian|Ichimoku|Kijun|Tenkan|Senkou|Supertrend|HalfTrend|Vortex|Fib(?:onacci)?|Hurst|Kaufman|Kalman|Z-?score|"
     r"Chandelier|Heikin[- ]?Ashi|Williams\s*%R)(?![A-Za-z_])[\s\d.,/:+\-–%=]*",
     re.IGNORECASE,
 )
@@ -120,6 +120,23 @@ def _internal_name_regex() -> re.Pattern[str]:
             names.update(SUB_ENGINES)
         except Exception:
             pass
+        names.update(
+            {
+                "ANTI_GRAVITY_V6",
+                "ANTI_GRAVITY_V6_1d31f59",
+                "GoldProEngine",
+                "GoldCellTrainer",
+                "V12_3_GOLD_PRO",
+                "V13_GOLD_CELL_CORE",
+                "UNIFIED_AI_CORE",
+                "UNIFIED_AI_CORE_V11",
+                "UNIFIED_AI_CORE_OVERRIDE",
+                "ReactiveBrainTrainer",
+                "PerCellTrainer",
+                "NOVA_V11_2_DAILY_CORE_OVERRIDE",
+                "NOVA_V13_PER_CELL_BRAIN",
+            }
+        )
         toks = sorted((n for n in names if len(n) >= 5 and not n.isdigit()), key=len, reverse=True)
         body = "|".join(re.escape(t) for t in toks)
         _name_re = re.compile(rf"(?<![A-Za-z0-9_])(?:{body})(?![A-Za-z0-9_])") if toks else re.compile(r"(?!x)x")
@@ -295,3 +312,11 @@ def needs_redaction(raw: str) -> bool:
     if any(f'"{m}"' in raw for m in _CHEAP_MARKERS):
         return True
     return bool(_internal_name_regex().search(raw) or _INDICATOR_RE.search(raw))
+
+
+def sanitize_daily_brain_report_for_public(payload: dict[str, Any]) -> dict[str, Any]:
+    """Guarantees zero proprietary indicator names, internal engine class names, raw weights, or formula numbers in the public Daily Brain Report."""
+    cleaned = redact(payload)
+    if not isinstance(cleaned, dict):
+        return {}
+    return cleaned

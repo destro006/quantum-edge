@@ -32,7 +32,7 @@ PUBLIC_PREFIXES = (
 ADMIN_PREFIXES = (
     "/api/system/ai-integrity-report", "/api/brain", "/api/nova/self-healing", "/api/nova/evolution-log", "/api/nova/ai-diagnose", "/api/research",
     "/api/backtest", "/api/test-workspace/backtest", "/api/veteran", "/api/admin", "/api/nova/daily-accuracy-report",
-    "/api/nova/daily-accuracy-run",
+    "/api/nova/daily-accuracy-run", "/api/nova/brain-retrain-run",
 )
 # member-only whatever the method (AI bot, personal workspace sync, alerts, broker / notification settings, Pro simulation strip);
 # `/api/personal/*` and `/api/sim*` are read-only for guests (their trade / bot actions are writes -> 401)

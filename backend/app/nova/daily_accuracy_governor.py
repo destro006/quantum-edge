@@ -230,6 +230,10 @@ class GovernorStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL;")
+        c.execute("PRAGMA synchronous=NORMAL;")
+        c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
             c.executescript(SCHEMA)
             self._ready = True
@@ -322,6 +326,9 @@ class GovernorStore:
                 "min_confluence": int(min_confluence),
                 "p_min": float(p_min),
                 "strict_entry": bool(strict_entry),
+                "aplus_only": bool((stats or {}).get("aplus_only", True)),
+                "exclude_from_sim": bool((stats or {}).get("exclude_from_sim", True)),
+                "retest_after_ts": int((stats or {}).get("retest_after_ts") or 0),
                 "reason_tr": str(reason_tr),
                 "status_tr": PRECISION_SHIELD_PUBLIC_TR,
             }
@@ -343,12 +350,13 @@ class GovernorStore:
             with self._conn() as c:
                 r = c.execute(
                     """
-                    SELECT activated_ts, min_confluence, p_min, strict_entry, reason_tr
+                    SELECT activated_ts, min_confluence, p_min, strict_entry, reason_tr, stats_json
                     FROM v126_precision_shield
                     WHERE cell = ? AND active = 1
                     """,
                     (cell,),
                 ).fetchone()
+            st_meta = json.loads(r["stats_json"] or "{}") if (r is not None and r["stats_json"]) else {}
             val = (
                 {
                     "cell": cell,
@@ -357,6 +365,9 @@ class GovernorStore:
                     "min_confluence": int(r["min_confluence"]),
                     "p_min": float(r["p_min"]),
                     "strict_entry": bool(r["strict_entry"]),
+                    "aplus_only": bool(st_meta.get("aplus_only", True)),
+                    "exclude_from_sim": bool(st_meta.get("exclude_from_sim", True)),
+                    "retest_after_ts": int(st_meta.get("retest_after_ts") or 0),
                     "reason_tr": str(r["reason_tr"]),
                     "status_tr": PRECISION_SHIELD_PUBLIC_TR,
                 }
@@ -462,9 +473,9 @@ def select_bleeding_shield_basis(stats: dict[str, Any], cell: str) -> Optional[d
 
 
 def live_precision_shield_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
-    """Active causal precision quarantine shield for `(symbol, tf)` (None on XAUUSD, healthy locked winners, or active core overrides)."""
+    """Active causal precision quarantine shield for `(symbol, tf)` (None on XAUUSD 5m/10m, healthy locked winners, or active core overrides)."""
     sym_u = str(symbol or "").strip().upper()
-    if not sym_u or sym_u == "XAUUSD":
+    if not sym_u or (sym_u == "XAUUSD" and tf in ("5m", "10m")):
         return None
     cell = f"{sym_u}|{tf}"
     try:
@@ -602,13 +613,31 @@ class DailyNovaAccuracyGovernor:
                         engine_counts[eng] = engine_counts.get(eng, 0) + 1
                         engine_status.setdefault(eng, {})[stats["status"]] = engine_status.setdefault(eng, {}).get(stats["status"], 0) + 1
                         fed, feed_out = False, None
-                        cell_locked = str(spec.symbol).upper() == "XAUUSD" or await asyncio.to_thread(is_override_locked, cell)
+                        from app.nova.core_override import is_healthy_winner_immune
+
                         basis_st = stats.get(str(stats.get("status_basis") or "oos_tum")) or {}
                         n_basis = int(basis_st.get("count") or 0)
                         wr_basis = float(basis_st.get("win_rate_pct") or 0.0)
-                        bleed_priority = float(n_basis) * max(0.0, 55.0 - wr_basis)
+                        pf_basis = float(basis_st.get("profit_factor") or 0.0)
+                        cell_locked = await asyncio.to_thread(is_healthy_winner_immune, spec.symbol, tf, stats=basis_st)
+                        bleed_priority = float(n_basis) * max(0.0, 60.0 - wr_basis)
 
                         if feed and stats["status"] in ("ACİL_İYİLEŞTİRME", "HEDEF_70"):
+                            # V13: Always enqueue `< 60%` (`ACİL_İYİLEŞTİRME`) non-immune cells into ReactiveBrainTrainer
+                            # (zero SHA-1 freeze, zero 16/day cap; ReactiveBrainTrainer uses deep 1800-3000 bar synthesis).
+                            if not cell_locked and stats["status"] == "ACİL_İYİLEŞTİRME":
+                                try:
+                                    from app.nova.reactive_brain import compute_discomfort_score, get_reactive_brain_trainer
+
+                                    get_reactive_brain_trainer().store.enqueue_cell(
+                                        spec.symbol,
+                                        tf,
+                                        trigger_code="SUB_60_ACCURACY_GAP",
+                                        discomfort_score=compute_discomfort_score(wr_basis, pf_basis, 0),
+                                        now_ts=now_ts,
+                                    )
+                                except Exception:
+                                    pass
                             digest = await asyncio.to_thread(signals_digest, sigs, cut)
                             if digest != await asyncio.to_thread(self.store.digest, cell):
                                 feed_out = await self._feed(spec, tf, sigs, cut, load_x, core_search=False)
@@ -619,17 +648,12 @@ class DailyNovaAccuracyGovernor:
                                     promoted.append({"cell": cell, "kind": "META_GATE", "p_min": feed_out["meta_gate"]["p_min"]})
                                 if feed_out and (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
                                     promoted.append({"cell": cell, "kind": "TIER1_RULE"})
-                                if (
-                                    not cell_locked
-                                    and stats["status"] == "ACİL_İYİLEŞTİRME"
-                                    and stats.get("active_engine") == "LEGACY"
-                                    and load_x is not None
-                                ):
+                                if not cell_locked and stats["status"] == "ACİL_İYİLEŞTİRME" and load_x is not None:
                                     core_candidates.append(
                                         (bleed_priority, spec, tf, cell, list(sigs), cut, stats, dict(feed_out or {}))
                                     )
                             else:
-                                feed_out = {"skipped_tr": "sinyal kümesi değişmedi (SHA-1 aynı)"}
+                                feed_out = {"skipped_tr": "sinyal kümesi değişmedi; V13 öz-eğitim kuyruğu aktif"}
 
                         # If this cell already has a promoted core override, ensure any prior shield is auto-released
                         if not cell_locked and await asyncio.to_thread(live_core_override_for, spec.symbol, tf) is not None:
@@ -653,14 +677,14 @@ class DailyNovaAccuracyGovernor:
                 else:
                     await asyncio.sleep(0.05)
 
-            # Execute top `MAX_CORE_SEARCHES_PER_RUN` (16) Unified AI Core searches ordered by bleed volume `n * max(0, 55 - wr)` DESC,
-            # and activate `v126_precision_shield` on every unhealed `< 48%` bleeding cell!
+            # V13: No artificial 16/day cap — evaluate core_candidates cooperatively (yielding to foreground HTTP traffic)
+            # across all eligible `< 60%` cells (Legacy, V6, drifted Core, and non-locked `< 60%` XAUUSD via GoldCellTrainer).
             if core_candidates:
                 core_candidates.sort(key=lambda item: -item[0])
-                for idx_cand, (_prio, c_spec, c_tf, c_cell, c_sigs, _c_cut, c_stats, c_feed) in enumerate(core_candidates):
+                for _prio, c_spec, c_tf, c_cell, c_sigs, _c_cut, c_stats, c_feed in core_candidates:
                     await _yield_to_foreground()
                     core_res: Optional[dict[str, Any]] = None
-                    if idx_cand < MAX_CORE_SEARCHES_PER_RUN and load_x is not None:
+                    if load_x is not None:
                         core_searches += 1
                         ctx_c = await load_x(c_spec, c_tf)
                         if ctx_c:
@@ -736,12 +760,32 @@ class DailyNovaAccuracyGovernor:
         return out
 
     async def _core_search(self, spec: Any, tf: str, sigs: Sequence[dict[str, Any]], ctx: dict[str, Any]) -> dict[str, Any]:
-        """V11.2: compact blind-validated Unified AI Core search for a < 60 % legacy cell; promoted into SQLite."""
+        """V13: per-(pair x timeframe) blind-validated algorithm synthesis (`GRADUATED_60_PLUS` + `STEPPING_STONE_UPGRADE`)."""
         from app.nova.core_override import get_core_override_store, is_override_locked, search_core_override_sync
 
         cell = f"{spec.symbol}|{tf}"
         if await asyncio.to_thread(is_override_locked, cell):
             return {"promote": False, "reason_tr": "kilitli kazanan"}
+        if isinstance(ctx.get("bars"), list) and len(ctx["bars"]) >= 300:
+            try:
+                from app.nova.per_cell_trainer import apply_training_outcome_sync, train_cell_sync
+
+                res_v13 = await asyncio.to_thread(
+                    train_cell_sync,
+                    ctx["bars"],
+                    symbol=spec.symbol,
+                    asset_class=spec.asset_class,
+                    nova_tf=tf,
+                    decimals=int(ctx["decimals"]),
+                    base_signals=list(sigs),
+                )
+                await asyncio.to_thread(apply_training_outcome_sync, spec.symbol, tf, res_v13)
+                return {
+                    k: res_v13.get(k)
+                    for k in ("promote", "outcome_tier", "reason_tr", "holdout", "holdout_base", "calibration", "secs")
+                }
+            except Exception as exc:
+                return {"promote": False, "error": str(exc)[:200]}
         try:
             res = await asyncio.to_thread(search_core_override_sync, ctx["x"], symbol=spec.symbol, asset_class=spec.asset_class,
                                           tf=tf, decimals=int(ctx["decimals"]), base_signals=list(sigs))
@@ -771,7 +815,7 @@ class DailyNovaAccuracyGovernor:
         from app.nova.core_override import is_override_locked
 
         cell = f"{spec.symbol}|{tf}"
-        if str(spec.symbol).upper() == "XAUUSD" or await asyncio.to_thread(is_override_locked, cell):
+        if (str(spec.symbol).upper() == "XAUUSD" and tf in ("5m", "10m")) or await asyncio.to_thread(is_override_locked, cell):
             return {"ok": False, "cell": cell, "skipped": "locked_or_gold_isolated"}
         now_ts = float(now or time.time())
         last_map = getattr(self, "_intraday_last_check", None)
@@ -790,7 +834,7 @@ class DailyNovaAccuracyGovernor:
         stats = await asyncio.to_thread(measure_cell, sigs, cut, now_ts)
         stats.update(await asyncio.to_thread(active_slot_info, spec.symbol, str(getattr(spec, "asset_class", "") or ""), tf))
         oos_st = stats.get("30g") if int((stats.get("30g") or {}).get("count") or 0) >= MIN_N else (stats.get("oos_tum") or {})
-        want_core = float(oos_st.get("win_rate_pct") or 0.0) < 55.0 and stats.get("active_engine") == "LEGACY"
+        want_core = float(oos_st.get("win_rate_pct") or 0.0) < 60.0
         feed_out = dict(await self._feed(spec, tf, sigs, cut, load_x, core_search=want_core) or {})
         promoted_kinds: list[str] = []
         if (feed_out.get("evolution") or {}).get("status") == "PROMOTED":
