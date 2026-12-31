@@ -151,13 +151,69 @@ def _augment_runtime_gold_slot(symbol: str, timeframe: str, slot: dict[str, Any]
         return slot
 
 
-def _replay_fingerprints() -> dict[str, str]:
-    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot + active core override), plus group councils."""
+def _merge_override_dict_pure(slot: dict[str, Any], symbol: str, ov: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not ov or not isinstance(ov.get("core"), dict):
+        return slot
+    ov_core = dict(ov["core"])
+    if str(symbol or "").upper() == "XAUUSD" and not (ov_core.get("gold_v12") or ov_core.get("gold_pro")):
+        return slot
+    ev_ov = ov.get("evidence") if isinstance(ov.get("evidence"), dict) else {}
+    holdout_cut_ts = int(ev_ov.get("holdout_start_ts") or ev_ov.get("cut_ts") or 0)
+    out = {k: v for k, v in (slot or {}).items() if k != "engine"}
+    if ov_core.get("engine"):
+        out["engine"] = ov_core["engine"]
+    out["core"] = ov_core
+    out["one_open_per_side"] = True
+    if holdout_cut_ts > 0:
+        out["calibration_cutoff_ts"] = holdout_cut_ts
+    out["core_override"] = {
+        "source": str(ev_ov.get("source") or "NOVA_V11_2_DAILY_CORE_OVERRIDE"),
+        "activated_ts": int(ov.get("activated_ts") or 0),
+        "holdout_start_ts": holdout_cut_ts,
+        "tier": str(ev_ov.get("tier") or "GRADUATED_60_PLUS"),
+        "override_fp": str(ov_core.get("override_fp") or ""),
+    }
+    return out
+
+
+def _read_active_overrides_on_conn(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Reads active `v112_core_override` rows directly on an already-open `conn` (zero nested connection / zero lock!)."""
+    out: dict[str, dict[str, Any]] = {}
     try:
-        from app.nova.core_override import all_live_overrides_map, apply_core_override
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v112_core_override'"
+        ).fetchone()
+        if not has_tbl:
+            return out
+        rows = conn.execute(
+            "SELECT cell, activated_ts, core_json, evidence_json FROM v112_core_override WHERE active = 1 ORDER BY activated_ts ASC"
+        ).fetchall()
+        for r in rows:
+            out[str(r[0])] = {
+                "activated_ts": int(r[1] or 0),
+                "core": json.loads(r[2] or "{}"),
+                "evidence": json.loads(r[3] or "{}"),
+            }
     except Exception:
-        apply_core_override = None  # type: ignore[assignment]
-        all_live_overrides_map = None  # type: ignore[assignment]
+        return {}
+    return out
+
+
+def _replay_fingerprints(conn: Optional[sqlite3.Connection] = None) -> dict[str, str]:
+    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot + active core override), plus group councils."""
+    ov_map: dict[str, dict[str, Any]] = _read_active_overrides_on_conn(conn) if conn is not None else {}
+    if conn is None:
+        try:
+            from app.nova.core_override import all_live_overrides_map, live_core_override_for
+
+            for ck in all_live_overrides_map():
+                if "|" in ck:
+                    s_c, t_c = ck.split("|", 1)
+                    lv = live_core_override_for(s_c, t_c)
+                    if lv is not None:
+                        ov_map[ck] = lv
+        except Exception:
+            ov_map = {}
     try:
         from app.nova.engine import get_slot_config, load_nova_registry
 
@@ -174,7 +230,7 @@ def _replay_fingerprints() -> dict[str, str]:
     for k, v in (reg.get("pair_slots") or {}).items():
         if "|" in k and isinstance(v, dict):
             sym_k, tf_k = k.split("|", 1)
-            eff_v = apply_core_override(v, sym_k, tf_k) if apply_core_override is not None else v
+            eff_v = _merge_override_dict_pure(v, sym_k, ov_map.get(k))
             out[k] = _fp(_augment_runtime_gold_slot(sym_k, tf_k, eff_v))
         else:
             out[k] = _fp(v)
@@ -184,28 +240,28 @@ def _replay_fingerprints() -> dict[str, str]:
             if gk not in out:
                 try:
                     g_slot = get_slot_config("XAUUSD", "GOLD_METALS", tf_g)
-                    eff_g = apply_core_override(g_slot, "XAUUSD", tf_g) if apply_core_override is not None else g_slot
+                    eff_g = _merge_override_dict_pure(g_slot, "XAUUSD", ov_map.get(gk))
                     out[gk] = _fp(_augment_runtime_gold_slot("XAUUSD", tf_g, eff_g))
                 except Exception:
                     pass
-    if all_live_overrides_map is not None and get_slot_config is not None:
-        try:
-            from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
-            from app.nova.engine import resolve_asset_group
+        if ov_map:
+            try:
+                from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
+                from app.nova.engine import resolve_asset_group
 
-            for cell_k in all_live_overrides_map():
-                if cell_k not in out and "|" in cell_k:
-                    sym_o, tf_o = cell_k.split("|", 1)
-                    try:
-                        sp_o = POOL_80_INSTRUMENTS.get(sym_o) or get_instrument(sym_o)
-                        grp_o = resolve_asset_group(sp_o.symbol, sp_o.asset_class)
-                    except Exception:
-                        grp_o = "CRYPTO" if "/USDT" in sym_o else "FOREX"
-                    base_o = get_slot_config(sym_o, grp_o, tf_o)
-                    eff_o = apply_core_override(base_o, sym_o, tf_o) if apply_core_override is not None else base_o
-                    out[cell_k] = _fp(_augment_runtime_gold_slot(sym_o, tf_o, eff_o))
-        except Exception:
-            pass
+                for cell_k, ov_val in ov_map.items():
+                    if cell_k not in out and "|" in cell_k:
+                        sym_o, tf_o = cell_k.split("|", 1)
+                        try:
+                            sp_o = POOL_80_INSTRUMENTS.get(sym_o) or get_instrument(sym_o)
+                            grp_o = resolve_asset_group(sp_o.symbol, sp_o.asset_class)
+                        except Exception:
+                            grp_o = "CRYPTO" if "/USDT" in sym_o else "FOREX"
+                        base_o = get_slot_config(sym_o, grp_o, tf_o)
+                        eff_o = _merge_override_dict_pure(base_o, sym_o, ov_val)
+                        out[cell_k] = _fp(_augment_runtime_gold_slot(sym_o, tf_o, eff_o))
+            except Exception:
+                pass
     out[_GROUP_CELL] = _fp(reg.get("slots") or {})
     return out
 
@@ -300,7 +356,7 @@ def split_active_slot_rows(
 def _refresh_changed_cell_replays(conn: sqlite3.Connection) -> int:
     """Deletes replayed history rows only for cells whose council / replay fingerprint changed. Returns rows deleted."""
     conn.executescript(DDL_REPLAY_FP)
-    fps = _replay_fingerprints()
+    fps = _replay_fingerprints(conn)
     stored = {str(r[0]): str(r[1]) for r in conn.execute("SELECT cell, fp FROM nova_cell_replay_fingerprint").fetchall()}
     cells = conn.execute(
         "SELECT DISTINCT symbol, timeframe FROM nova_signal_ledger WHERE is_live_forward = 0"

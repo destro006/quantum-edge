@@ -235,7 +235,11 @@ class GovernorStore:
         c.execute("PRAGMA busy_timeout=15000;")
         c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
-            c.executescript(SCHEMA)
+            has_sh = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v126_precision_shield'"
+            ).fetchone()
+            if not has_sh:
+                c.executescript(SCHEMA)
             self._ready = True
         return c
 

@@ -234,7 +234,11 @@ class CoreOverrideStore:
         c.execute("PRAGMA busy_timeout=15000;")
         c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
-            c.executescript(SCHEMA)
+            has_tbl = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v112_core_override'"
+            ).fetchone()
+            if not has_tbl:
+                c.executescript(SCHEMA)
             self._ready = True
         return c
 

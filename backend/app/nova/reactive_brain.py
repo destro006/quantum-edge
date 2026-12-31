@@ -233,7 +233,11 @@ class ReactiveBrainStore:
         c.execute("PRAGMA temp_store=MEMORY;")
         p_str = str(p)
         if self._ready_path != p_str:
-            c.executescript(REACTIVE_SCHEMA)
+            has_ev = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nova_daily_brain_events'"
+            ).fetchone()
+            if not has_ev:
+                c.executescript(REACTIVE_SCHEMA)
             self._ready_path = p_str
         return c
 

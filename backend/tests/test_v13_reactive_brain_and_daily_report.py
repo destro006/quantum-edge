@@ -514,3 +514,24 @@ def test_phase4_daily_brain_report_guest_member_200_zero_ip_leak_and_admin_403(
         assert guest_client.post(admin_post, headers=guest_headers).status_code == 403
         assert client.post(admin_post, headers=member_headers).status_code == 403
     assert guest_client.get("/api/health", headers=guest_headers).json()["db_ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_cold_boot_init_nova_db_zero_nested_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression guard: cold-boot `init_nova_db()` before `CoreOverrideStore` is ready completes in < 1.0s with 0 self-locks."""
+    import time as _t
+    import app.nova.config_state as nova_cfg_state
+    import app.nova.core_override as co_mod
+    import app.nova.ledger as ledger_mod
+    from app.nova import init_nova_db
+
+    cold_db = tmp_path / "cold_boot_nova.db"
+    monkeypatch.setattr(nova_cfg_state, "nova_db_path", lambda: cold_db)
+    monkeypatch.setattr(ledger_mod, "nova_db_path", lambda: cold_db)
+    ledger_mod._SCHEMA_VERIFIED_PATHS.discard(str(cold_db))
+    co_mod.reset_for_tests(cold_db)  # _ready is False before init_nova_db()!
+
+    t_start = _t.perf_counter()
+    await init_nova_db()
+    elapsed = _t.perf_counter() - t_start
+    assert elapsed < 1.0, f"init_nova_db took too long ({elapsed:.2f}s)"
