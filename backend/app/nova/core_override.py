@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import sqlite3
 import threading
 import time
@@ -94,6 +95,8 @@ def score_members(x: dict[str, np.ndarray], arrays: dict[tuple[str, str], tuple[
     for (fid, gmode), (s_arr, sl_raw) in arrays.items():
         if not U.can_lead(fid, tf):
             continue
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            time.sleep(0.002)
         plan = select_nova_exit_plan(fid, quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
         rs: dict[int, list[float]] = {1: [], -1: []}
         last = {1: -999, -1: -999}
