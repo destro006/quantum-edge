@@ -330,11 +330,12 @@ async def get_db() -> aiosqlite.Connection:
     return await _connect_raw(db_path)
 
 
-async def init_db() -> None:
-    from app.brain.disk_guard import rescue_data_volume_via_tmp
+async def init_db(*, fast_boot: bool = False) -> None:
+    if not fast_boot:
+        from app.brain.disk_guard import rescue_data_volume_via_tmp
 
-    rescue_data_volume_via_tmp(apply_runtime_overrides=True)
-    _reclaim_volume_headroom_sync(Path(settings.database_path))
+        rescue_data_volume_via_tmp(apply_runtime_overrides=True)
+        _reclaim_volume_headroom_sync(Path(settings.database_path))
     await _create_core_schema(Path(settings.database_path))
 
 
@@ -454,18 +455,25 @@ async def _create_core_schema(db_path: Path) -> None:
 
         # Idempotent backfill for TP1 scale-out & lot_size state on legacy rows
         # (initial_quantity <- quantity, initial_stop_loss <- stop_loss, best_price <- entry_price, lot_size <- quantity)
-        await conn.execute(
-            "UPDATE trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0"
+        cur_bf = await conn.execute(
+            "SELECT 1 FROM trades WHERE initial_quantity IS NULL OR initial_quantity <= 0 "
+            "OR initial_stop_loss IS NULL OR initial_stop_loss <= 0 "
+            "OR best_price IS NULL OR best_price <= 0 "
+            "OR lot_size IS NULL OR lot_size <= 0 LIMIT 1"
         )
-        await conn.execute(
-            "UPDATE trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL OR initial_stop_loss <= 0"
-        )
-        await conn.execute(
-            "UPDATE trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0"
-        )
-        await conn.execute(
-            "UPDATE trades SET lot_size = quantity WHERE lot_size IS NULL OR lot_size <= 0"
-        )
+        if await cur_bf.fetchone():
+            await conn.execute(
+                "UPDATE trades SET initial_quantity = quantity WHERE initial_quantity IS NULL OR initial_quantity <= 0"
+            )
+            await conn.execute(
+                "UPDATE trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL OR initial_stop_loss <= 0"
+            )
+            await conn.execute(
+                "UPDATE trades SET best_price = entry_price WHERE best_price IS NULL OR best_price <= 0"
+            )
+            await conn.execute(
+                "UPDATE trades SET lot_size = quantity WHERE lot_size IS NULL OR lot_size <= 0"
+            )
 
         # Seed default recipients if empty so WhatsApp Alerts UI is ready out-of-the-box
         cur = await conn.execute("SELECT COUNT(*) AS cnt FROM recipients")

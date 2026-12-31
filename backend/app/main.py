@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import time
 from typing import Any
@@ -213,9 +214,23 @@ async def _deferred_startup_warmup() -> None:
     """
     _WARMUP_STATE["started_ts"] = time.time()
     _WARMUP_STATE["ready"] = False
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        await asyncio.sleep(0.35)
+    from app.auth.store import purge_test_accounts
+    from app.database import _reclaim_volume_headroom_sync
+
+    await _run_guarded_step("init_apex_db.ensure", init_apex_db())
+    await _run_guarded_step("init_nova_db.ensure", init_nova_db())
+    await _run_guarded_step("auth.purge_test_accounts", asyncio.to_thread(purge_test_accounts))
     await _run_guarded_step("quant_pool.start", quant_pool.start())
     await _run_guarded_step("brain_service.initialize", brain_service.initialize())
+    await _run_guarded_step("brain_service.ensure_v9_startup_ready", brain_service.ensure_v9_startup_ready())
     await _run_guarded_step("signal_learner.initialize", signal_learner.initialize())
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        await _run_guarded_step(
+            "volume_guard.reclaim_headroom",
+            asyncio.to_thread(_reclaim_volume_headroom_sync, Path(settings.database_path)),
+        )
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         from app.market.priority_hydrator import hydrate_priority_live_candles
 
@@ -337,41 +352,32 @@ async def _supervised_loop(name: str, loop_fn: Any) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    try:
-        await asyncio.to_thread(rescue_data_volume_via_tmp, apply_runtime_overrides=True)
-    except Exception:
-        _startup_logger.exception("Pre-lifespan disk_guard warning; continuing")
-    try:
-        await init_db()
-    except Exception:
-        _startup_logger.exception("Primary init_db warning during boot; continuing with degraded guard")
-    try:
-        await init_apex_db()
-    except Exception:
-        _startup_logger.exception("APEX init_apex_db warning during boot; continuing")
-    try:
-        from app.auth.store import bootstrap_admin_from_env, purge_test_accounts
+    t_boot0 = time.monotonic()
 
-        _adm = await asyncio.to_thread(bootstrap_admin_from_env)
-        if _adm:
-            _startup_logger.info("Admin account bootstrap from environment: %s", _adm)
-        _purged = await asyncio.to_thread(purge_test_accounts)
-        if _purged:
-            _startup_logger.info("Removed %d verification member accounts", _purged)
+    async def _timed_pre_yield(label: str, coro: Any, timeout_sec: float = 4.0) -> None:
+        t_s = time.monotonic()
+        try:
+            await asyncio.wait_for(coro, timeout=timeout_sec)
+            print(f"[BOOT] {label} ok in {(time.monotonic() - t_s) * 1000.0:.0f}ms", flush=True)
+        except asyncio.TimeoutError:
+            print(f"[BOOT] {label} exceeded {timeout_sec:.1f}s pre-yield cap; continuing in background warmup", flush=True)
+        except Exception as exc:
+            _startup_logger.warning("[BOOT] %s non-fatal warning: %s", label, exc)
+
+    await _timed_pre_yield("init_db(fast_boot)", init_db(fast_boot=True), timeout_sec=4.0)
+    await _timed_pre_yield("init_apex_db", init_apex_db(), timeout_sec=3.0)
+    try:
+        from app.auth.store import bootstrap_admin_from_env
+
+        await _timed_pre_yield("bootstrap_admin_from_env", asyncio.to_thread(bootstrap_admin_from_env), timeout_sec=3.0)
     except Exception:
         _startup_logger.exception("Admin bootstrap warning; continuing")
-    try:
-        await init_nova_db()
-    except Exception:
-        _startup_logger.exception("NOVA init_nova_db warning during boot; continuing")
-    try:
-        await brain_service.ensure_v9_startup_ready()
-    except Exception:
-        _startup_logger.exception("brain_service.ensure_v9_startup_ready warning during boot")
+    await _timed_pre_yield("init_nova_db", init_nova_db(), timeout_sec=4.0)
     try:
         market_feed.start()
     except Exception:
         _startup_logger.exception("market_feed.start warning during boot")
+    print(f"[BOOT] FastAPI lifespan pre-yield complete in {(time.monotonic() - t_boot0) * 1000.0:.0f}ms — binding :8000", flush=True)
 
     tasks = [
         asyncio.create_task(_deferred_startup_warmup()),
@@ -551,13 +557,13 @@ async def health() -> dict[str, Any]:
                     c_ro = sqlite3.connect(
                         f"file:{db_p.as_posix()}?mode=ro",
                         uri=True,
-                        timeout=3.2,
+                        timeout=1.0,
                         isolation_level=None,
                     )
                 except Exception:
-                    c_ro = sqlite3.connect(str(db_p), timeout=3.2, isolation_level=None)
+                    c_ro = sqlite3.connect(str(db_p), timeout=1.0, isolation_level=None)
                 try:
-                    c_ro.execute("PRAGMA busy_timeout=3200;")
+                    c_ro.execute("PRAGMA busy_timeout=1000;")
                     row = c_ro.execute("SELECT 1").fetchone()
                     return bool(row and row[0] == 1)
                 finally:
@@ -575,7 +581,7 @@ async def health() -> dict[str, Any]:
             finally:
                 await conn.close()
 
-        db_ok = await asyncio.wait_for(_ping_sqlite(), timeout=3.5)
+        db_ok = await asyncio.wait_for(_ping_sqlite(), timeout=1.4)
     except Exception:
         db_ok = False
 

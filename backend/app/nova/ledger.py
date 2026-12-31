@@ -403,25 +403,33 @@ def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS nova_signal_ledger_archive AS SELECT * FROM nova_signal_ledger WHERE 0"
     )
-    cols_live = [str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()]
-    cols_arch = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger_archive)").fetchall()}
-    common = [c for c in cols_live if c in cols_arch]
-    if common and "engine_version" in common:
-        lineage = json.dumps(list(compatible_versions(NOVA_ENGINE_VERSION)))
-        arch_where = "a.is_live_forward = 1 AND a.engine_version IN (SELECT value FROM json_each(?))"
-        # a real forward record outranks a replayed history row at the same bar
-        conn.execute(
-            "DELETE FROM nova_signal_ledger WHERE is_live_forward = 0 AND EXISTS (SELECT 1 FROM nova_signal_ledger_archive a"
-            f" WHERE {arch_where} AND a.symbol = nova_signal_ledger.symbol AND a.timeframe = nova_signal_ledger.timeframe"
-            " AND a.bar_ts = nova_signal_ledger.bar_ts)",
-            (lineage,),
-        )
-        col_list = ", ".join(common)
-        conn.execute(
-            f"INSERT OR IGNORE INTO nova_signal_ledger ({col_list}) SELECT {', '.join('a.' + c for c in common)}"
-            f" FROM nova_signal_ledger_archive a WHERE {arch_where}",
-            (lineage,),
-        )
+    has_arch_fwd = conn.execute(
+        "SELECT 1 FROM nova_signal_ledger_archive WHERE is_live_forward = 1 LIMIT 1"
+    ).fetchone()
+    if has_arch_fwd:
+        cols_live = [str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger)").fetchall()]
+        cols_arch = {str(r[1]) for r in conn.execute("PRAGMA table_info(nova_signal_ledger_archive)").fetchall()}
+        common = [c for c in cols_live if c in cols_arch]
+        if common and "engine_version" in common:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_nova_arch_sym_tf_ts "
+                "ON nova_signal_ledger_archive(symbol, timeframe, bar_ts)"
+            )
+            lineage = json.dumps(list(compatible_versions(NOVA_ENGINE_VERSION)))
+            arch_where = "a.is_live_forward = 1 AND a.engine_version IN (SELECT value FROM json_each(?))"
+            # a real forward record outranks a replayed history row at the same bar
+            conn.execute(
+                "DELETE FROM nova_signal_ledger WHERE is_live_forward = 0 AND EXISTS (SELECT 1 FROM nova_signal_ledger_archive a"
+                f" WHERE {arch_where} AND a.symbol = nova_signal_ledger.symbol AND a.timeframe = nova_signal_ledger.timeframe"
+                " AND a.bar_ts = nova_signal_ledger.bar_ts)",
+                (lineage,),
+            )
+            col_list = ", ".join(common)
+            conn.execute(
+                f"INSERT OR IGNORE INTO nova_signal_ledger ({col_list}) SELECT {', '.join('a.' + c for c in common)}"
+                f" FROM nova_signal_ledger_archive a WHERE {arch_where}",
+                (lineage,),
+            )
     _refresh_changed_cell_replays(conn)
     conn.commit()
     _SCHEMA_VERIFIED_PATHS.add(db_key)
