@@ -727,9 +727,17 @@ export function VeteranMasterView() {
                   </span>
                 </div>
                 <div className="flex items-center gap-3 text-muted shrink-0">
-                  <span>PF <strong className={item.post_fee_pf >= 1.15 ? "text-long" : item.post_fee_pf >= 0.85 ? "text-gold" : "text-short"}>{item.post_fee_pf.toFixed(2)}</strong></span>
-                  <span>WR %{item.win_rate_pct.toFixed(0)}</span>
-                  <span>R:R {item.avg_rr.toFixed(1)}</span>
+                  {item.quarantined || item.tier === "QUARANTINED" ? (
+                    <span className="text-sky-200/90 font-sans font-semibold">🛡️ Eğitiliyor</span>
+                  ) : item.trades < 8 ? (
+                    <span className="text-muted font-sans">⏳ Kalibre ({item.trades}/8)</span>
+                  ) : (
+                    <>
+                      <span>PF <strong className={item.post_fee_pf >= 1.15 ? "text-long" : item.post_fee_pf >= 0.85 ? "text-gold" : "text-short"}>{item.post_fee_pf.toFixed(2)}</strong></span>
+                      <span>WR %{item.win_rate_pct.toFixed(0)}</span>
+                      <span>R:R {item.avg_rr.toFixed(1)}</span>
+                    </>
+                  )}
                 </div>
               </div>
             ))}

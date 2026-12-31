@@ -279,7 +279,12 @@ def test_phase2_per_cell_trainer_blind_holdout_ladder_and_gold_domain_isolation(
         time_budget_sec=20.0,
     )
     assert res_cell["lookahead_violations"] == 0
-    assert res_cell["outcome_tier"] in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD")
+    assert res_cell["outcome_tier"] in (
+        "GRADUATED_60_PLUS",
+        "SELECTIVE_SNIPER_60_PLUS",
+        "STEPPING_STONE_UPGRADE",
+        "DEFENSIVE_SELECTIVE_SHIELD",
+    )
     assert res_cell["failure_code"] in FAILURE_LESSONS_TR
     assert not FORBIDDEN_PUBLIC_TOKENS_RE.search(res_cell["wrong_signal_lesson_tr"])
     assert not FORBIDDEN_PUBLIC_TOKENS_RE.search(res_cell["action_taken_tr"])

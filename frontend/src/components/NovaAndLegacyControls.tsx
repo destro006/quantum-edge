@@ -200,20 +200,29 @@ export function NovaAndLegacyControls({
 
   const h = size === "xs" ? "h-6 text-[10.5px]" : "py-0.5 text-[10px] sm:text-[11px]";
   const tfChip = TF_TR_SHORT[timeframe] ?? matchedPack?.timeframe_label_tr ?? timeframe;
-  // Out-of-sample only: the server sends accuracy_pct = null until 3 OOS signals have resolved. No fallback to the
-  // in-sample replay or to the registry's calibration evidence (those flatter the chart on its training bars).
-  const wrVal: number | undefined =
-    matchedPack?.accuracy_pct !== undefined && matchedPack.accuracy_pct !== null
+  const minDisplaySample =
+    matchedPack?.min_display_sample ??
+    ((matchedPack?.effective_timeframe ?? timeframe).trim().toLowerCase() === "4h" ? 6 : 8);
+  const badgeSampleCount = Number(matchedPack?.resolved_count ?? 0);
+  const isShieldedCell = Boolean(matchedPack?.shield_active || matchedPack?.precision_shield?.active);
+  const rawWrVal: number | undefined =
+    matchedPack?.accuracy_pct !== undefined &&
+    matchedPack.accuracy_pct !== null &&
+    Number.isFinite(Number(matchedPack.accuracy_pct))
       ? Number(matchedPack.accuracy_pct)
       : undefined;
+  const isBelowMinDisplaySample = badgeSampleCount < minDisplaySample || rawWrVal === undefined;
+  const wrVal: number | undefined = isBelowMinDisplaySample ? undefined : rawWrVal;
   const pfVal: number | undefined =
     wrVal !== undefined && matchedPack?.profit_factor !== undefined && matchedPack.profit_factor !== null
       ? Number(matchedPack.profit_factor)
       : undefined;
-  const badgeSampleCount = Number(matchedPack?.resolved_count ?? 0);
   const sigCountInRange = matchedPack?.signals?.length ?? 0;
   const resolvedCount = badgeSampleCount;
-  const oosMeasuring = Boolean(matchedPack) && wrVal === undefined;
+  const oosMeasuring = Boolean(matchedPack) && isBelowMinDisplaySample;
+  const calibratingBadgeTr = isShieldedCell
+    ? "🛡️ Eğitiliyor"
+    : `⏳ Kalibre (${badgeSampleCount}/${minDisplaySample})`;
   const aplusOnly = Boolean(matchedPack?.aplus_only);
   const aiCortex = matchedPack?.ai_cortex;
 
@@ -259,16 +268,14 @@ export function NovaAndLegacyControls({
               · {pct(wrVal)}
               {pfVal !== undefined && Number.isFinite(pfVal) && pfVal > 0 ? ` (PF ${Number(pfVal).toFixed(2)})` : ""}
               {badgeSampleCount > 0 ? ` [${badgeSampleCount}]` : ""}
-              {matchedPack?.low_sample ? (
-                <span data-testid="nova-accuracy-low-sample" title="10'dan az sonuç: oran henüz güvenilir değil" className="ml-1 text-amber-300">
-                  ⚠ az veri
-                </span>
-              ) : null}
             </span>
           )}
           {novaOn && oosMeasuring && (
-            <span data-testid="nova-accuracy-pill-measuring" className="text-emerald-300/70 font-mono">
-              · OOS ölçülüyor{badgeSampleCount > 0 ? ` [${badgeSampleCount}/3]` : ""}
+            <span
+              data-testid="nova-accuracy-pill-measuring"
+              className={`font-mono ${isShieldedCell ? "text-sky-200/90" : "text-muted"}`}
+            >
+              · {calibratingBadgeTr}
             </span>
           )}
         </button>
@@ -544,7 +551,9 @@ export function NovaAndLegacyControls({
           <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
             <div className="rounded-lg bg-elevated/60 p-1.5">
               <div className="text-muted">{tfChip} İsabet</div>
-              <div className="font-bold text-ink">{pct(wrVal)}</div>
+              <div className={`font-bold ${wrVal !== undefined ? "text-ink" : isShieldedCell ? "text-sky-200" : "text-muted"}`}>
+                {wrVal !== undefined ? pct(wrVal) : calibratingBadgeTr}
+              </div>
               {matchedPack?.accuracy_scope_tr && (
                 <div className="text-[9.5px] text-muted">{matchedPack.accuracy_scope_tr}</div>
               )}

@@ -45,7 +45,8 @@ logger = logging.getLogger("quantum_edge.nova.reactive_brain")
 
 TSI_TZ = timezone(timedelta(hours=3))
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
-BOOT_SEED_DELAY_SEC = 25.0
+TRAINER_ALGO_EPOCH = "V13_3"
+BOOT_SEED_DELAY_SEC = 15.0
 SNAPSHOT_UPSERT_INTERVAL_SEC = 300.0
 NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
 SHIELD_RETEST_COOLDOWN_SEC = 6 * 3600  # 6 hours automatic re-test for DEFENSIVE_SELECTIVE_SHIELD
@@ -440,6 +441,11 @@ class ReactiveBrainStore:
             next_status = "GRADUATED"
             retry_after = ts_now + 12 * 3600
             cur_tier = "GRADUATED_60_PLUS"
+        elif outcome_tier == "SELECTIVE_SNIPER_60_PLUS":
+            # Promoted >=62.5% selective sniper override: keep eligible after ~20 new closed bars to expand holdout n >= 8!
+            next_status = "QUEUED"
+            retry_after = ts_now + max(300, 20 * max(60, int(tf_sec)))
+            cur_tier = "SELECTIVE_SNIPER_60_PLUS"
         elif outcome_tier == "STEPPING_STONE_UPGRADE":
             # Keep eligible in queue after ~20 new closed bars to push toward >= 60%!
             next_status = "QUEUED"
@@ -463,7 +469,12 @@ class ReactiveBrainStore:
         time_str = format_tsi_time(ts_now)
         event_tier = (
             outcome_tier
-            if outcome_tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD")
+            if outcome_tier in (
+                "GRADUATED_60_PLUS",
+                "SELECTIVE_SNIPER_60_PLUS",
+                "STEPPING_STONE_UPGRADE",
+                "DEFENSIVE_SELECTIVE_SHIELD",
+            )
             else "KEEP_CURRENT"
         )
 
@@ -477,10 +488,10 @@ class ReactiveBrainStore:
                     last_trained_bar_ts = ?,
                     last_pain_sl_bar_ts = MAX(last_pain_sl_bar_ts, ?),
                     current_tier = ?,
-                    trigger_code = CASE WHEN ? = 'STEPPING_STONE' THEN 'STEPPING_STONE_HUNGER'
+                    trigger_code = CASE WHEN ? IN ('STEPPING_STONE', 'SELECTIVE_SNIPER_60_PLUS') THEN 'STEPPING_STONE_HUNGER'
                                         WHEN ? = 'DEFENSIVE_SELECTIVE_SHIELD' THEN 'SHIELD_RETEST_6H'
                                         ELSE trigger_code END,
-                    trigger_tr = CASE WHEN ? = 'STEPPING_STONE' THEN ?
+                    trigger_tr = CASE WHEN ? IN ('STEPPING_STONE', 'SELECTIVE_SNIPER_60_PLUS') THEN ?
                                       WHEN ? = 'DEFENSIVE_SELECTIVE_SHIELD' THEN ?
                                       ELSE trigger_tr END,
                     updated_ts = ?
@@ -578,6 +589,44 @@ class ReactiveBrainStore:
         finally:
             ro.close()
 
+    def apply_algo_epoch_reset_if_needed_sync(self, now_ts: Optional[float] = None) -> dict[str, Any]:
+        """
+        One-time algorithm epoch reset (`TRAINER_ALGO_EPOCH = 'V13_3'`):
+        Automatically resets `retry_after_ts = 0` and `status = 'QUEUED'` for all cells currently in
+        `DEFENSIVE_SELECTIVE_SHIELD`, `COOLDOWN`, `STEPPING_STONE`, or `< 60%` so `ReactiveBrainTrainer`
+        immediately re-trains them with the fixed V13.3 archetype `score_members` engine without waiting 6 hours!
+        """
+        ts_now = int(now_ts if now_ts is not None else time.time())
+        with self._lock, self._conn() as c:
+            row = c.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'trainer_algo_epoch'").fetchone()
+            cur_ep = str(row["val_text"]) if row else ""
+            if cur_ep == TRAINER_ALGO_EPOCH:
+                return {"epoch": TRAINER_ALGO_EPOCH, "reset": False, "rows_reset": 0}
+            cur_upd = c.execute(
+                """
+                UPDATE nova_brain_queue_state
+                SET retry_after_ts = 0,
+                    status = 'QUEUED',
+                    updated_ts = ?
+                WHERE status NOT IN ('IMMUNE', 'GRADUATED')
+                   OR current_tier IN ('DEFENSIVE_SELECTIVE_SHIELD', 'STEPPING_STONE', 'KEEP_CURRENT', '')
+                """,
+                (ts_now,),
+            )
+            c.execute(
+                """
+                INSERT INTO nova_brain_meta (key, val_text) VALUES ('trainer_algo_epoch', ?)
+                ON CONFLICT(key) DO UPDATE SET val_text = excluded.val_text
+                """,
+                (TRAINER_ALGO_EPOCH,),
+            )
+            return {
+                "epoch": TRAINER_ALGO_EPOCH,
+                "previous_epoch": cur_ep,
+                "reset": True,
+                "rows_reset": int(cur_upd.rowcount or 0),
+            }
+
     def stats_24h(self, now_ts: Optional[float] = None) -> dict[str, int]:
         cut = int((now_ts if now_ts is not None else time.time()) - 86400)
         default_out = {
@@ -600,7 +649,7 @@ class ReactiveBrainStore:
         finally:
             ro.close()
         by_t = {str(r["outcome_tier"]): int(r["cnt"]) for r in rows}
-        grad = by_t.get("GRADUATED_60_PLUS", 0)
+        grad = by_t.get("GRADUATED_60_PLUS", 0) + by_t.get("SELECTIVE_SNIPER_60_PLUS", 0)
         step = by_t.get("STEPPING_STONE_UPGRADE", 0)
         sh = by_t.get("DEFENSIVE_SELECTIVE_SHIELD", 0)
         tot = sum(by_t.values())
@@ -664,7 +713,7 @@ class ReactiveBrainStore:
             ev_r = c.execute(
                 """
                 SELECT COUNT(*) AS trained,
-                       SUM(CASE WHEN outcome_tier IN ('GRADUATED_60_PLUS', 'STEPPING_STONE_UPGRADE') THEN 1 ELSE 0 END) AS proms
+                       SUM(CASE WHEN outcome_tier IN ('GRADUATED_60_PLUS', 'SELECTIVE_SNIPER_60_PLUS', 'STEPPING_STONE_UPGRADE') THEN 1 ELSE 0 END) AS proms
                 FROM nova_daily_brain_events
                 WHERE day_tsi = ?
                 """,
@@ -902,6 +951,8 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
             ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
             slot_cutoff = ov_cut if ov_cut > 0 else int((eff_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
 
+            min_n_tf = 6 if tf == "4h" else 8
+            is_shielded = bool((cell in shielded_set) and (ov_row is None))
             wr_pct: Optional[float] = None
             pf_val: float = 0.0
             n_cnt: int = 0
@@ -919,13 +970,34 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                     pf_val = round(float(st_m["profit_factor"]), 2)
 
             tup_rows = ledger_map.get((sym_u, tf))
-            act_fp = slot_fingerprint(eff_slot) if tup_rows else ""
+            if tup_rows:
+                if is_shielded:
+                    from app.nova.ledger import active_slot_fingerprint as _act_fp_fn
+
+                    act_fp = _act_fp_fn(sym, spec.asset_class, tf)
+                else:
+                    act_fp = slot_fingerprint(eff_slot)
+            else:
+                act_fp = ""
             if wr_pct is None and tup_rows:
                 valid_tups = [
                     tr
                     for tr in tup_rows
-                    if (tr[3] == 1 and (not act_fp or tr[4] in ("", act_fp)))
-                    or (tr[3] == 0 and (slot_cutoff <= 0 or tr[0] >= slot_cutoff) and (not act_fp or tr[4] in ("", act_fp)))
+                    if (
+                        tr[3] == 1
+                        and (
+                            not act_fp
+                            or (tr[4] == act_fp if is_shielded else tr[4] in ("", act_fp))
+                        )
+                    )
+                    or (
+                        tr[3] == 0
+                        and (slot_cutoff <= 0 or tr[0] >= slot_cutoff)
+                        and (
+                            not act_fp
+                            or (tr[4] == act_fp if is_shielded else tr[4] in ("", act_fp))
+                        )
+                    )
                 ]
                 if valid_tups:
                     n_l, wr_l, pf_l = _fast_stats_from_tuples(valid_tups)
@@ -934,7 +1006,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                         wr_pct = wr_l
                         pf_val = pf_l
 
-            if ov_row is not None and n_cnt < 8:
+            if ov_row is not None and n_cnt < min_n_tf:
                 from app.nova.core_override import blend_override_holdout_with_live_stats
 
                 act_ts_ov = int(ov_row.get("activated_ts") or 0)
@@ -951,31 +1023,44 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                     wr_pct = float(blended["win_rate_pct"])
                     pf_val = float(blended["profit_factor"])
 
-            g_pack = gov_map.get((sym_u, tf))
-            if wr_pct is None and ov_row is None and g_pack is not None:
-                g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
-                g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
-                g_pick = g_30 if int(g_30.get("count") or 0) >= 8 else g_all
-                if int((g_pick or {}).get("count") or 0) >= 1:
-                    n_cnt = int(g_pick["count"])
-                    wr_pct = round(float(g_pick.get("win_rate_pct") or 0.0), 1)
-                    pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
+            # V13.3: NEVER fall back to dead pre-shield `20%–34%` governor/registry stats when a cell is quarantined under precision_shield!
+            if not is_shielded:
+                g_pack = gov_map.get((sym_u, tf))
+                if wr_pct is None and ov_row is None and g_pack is not None:
+                    g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
+                    g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
+                    g_pick = g_30 if int(g_30.get("count") or 0) >= min_n_tf else g_all
+                    if int((g_pick or {}).get("count") or 0) >= min_n_tf:
+                        n_cnt = int(g_pick["count"])
+                        wr_pct = round(float(g_pick.get("win_rate_pct") or 0.0), 1)
+                        pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
 
-            if wr_pct is None and has_pair_slot and isinstance(pair_slots[cell], dict):
-                p_sl = pair_slots[cell]
-                ev_oos = ((p_sl.get("evidence") or {}).get("oos")) if isinstance(p_sl.get("evidence"), dict) else p_sl.get("oos")
-                if isinstance(ev_oos, dict):
-                    n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
-                    wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
-                    if n_ev >= 1 and wr_raw is not None:
-                        wr_f = float(wr_raw)
-                        if 0.0 < wr_f <= 1.0:
-                            wr_f *= 100.0
-                        n_cnt = n_ev
-                        wr_pct = round(wr_f, 1)
-                        pf_val = round(float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0), 2)
+                if n_cnt < min_n_tf and ov_row is None and has_pair_slot and isinstance(pair_slots[cell], dict):
+                    p_sl = pair_slots[cell]
+                    ev_oos = ((p_sl.get("evidence") or {}).get("oos")) if isinstance(p_sl.get("evidence"), dict) else p_sl.get("oos")
+                    if isinstance(ev_oos, dict):
+                        n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
+                        wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
+                        if n_ev >= min_n_tf and wr_raw is not None:
+                            wr_f = float(wr_raw)
+                            if 0.0 < wr_f <= 1.0:
+                                wr_f *= 100.0
+                            pf_ev = float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0)
+                            if 1 <= n_cnt < min_n_tf and wr_pct is not None:
+                                tot_n = n_ev + n_cnt
+                                wins_tot = n_ev * (wr_f / 100.0) + n_cnt * (float(wr_pct) / 100.0)
+                                wr_pct = round(100.0 * wins_tot / tot_n, 1)
+                                pf_val = round((pf_ev * n_ev + pf_val * n_cnt) / tot_n, 2)
+                                n_cnt = tot_n
+                            else:
+                                n_cnt = n_ev
+                                wr_pct = round(wr_f, 1)
+                                pf_val = round(pf_ev, 2)
 
-            is_shielded = cell in shielded_set
+            if n_cnt < min_n_tf:
+                wr_pct = None
+                pf_val = 0.0
+
             row_info = {
                 "cell": cell,
                 "symbol": sym,
@@ -993,7 +1078,12 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
             all_cells.append(row_info)
 
     def _summarize_bucket(rows: list[dict[str, Any]], total_expected: int) -> dict[str, Any]:
-        confident = [r for r in rows if r["win_rate_pct"] is not None and int(r["sample_size"]) >= 8]
+        confident = [
+            r
+            for r in rows
+            if r["win_rate_pct"] is not None
+            and int(r["sample_size"]) >= (6 if r.get("timeframe") == "4h" else 8)
+        ]
         ge_70 = [r for r in confident if float(r["win_rate_pct"]) >= 70.0]
         ge_60 = [r for r in confident if float(r["win_rate_pct"]) >= 60.0]
         stepping = [
@@ -1163,10 +1253,14 @@ class ReactiveBrainTrainer:
             need_train = False
             eff_trig = trigger_code
             score = 22.0
-            if row.get("override_tier") == "STEPPING_STONE":
+            if row.get("override_tier") in ("STEPPING_STONE", "SELECTIVE_SNIPER_60_PLUS"):
                 need_train = True
                 eff_trig = "STEPPING_STONE_HUNGER"
                 score = compute_discomfort_score(float(wr_c or 56.0), pf_c, 0)
+            elif bool(row.get("shielded")):
+                need_train = True
+                eff_trig = "SHIELD_RETEST_6H"
+                score = 38.0 if sym in PRIORITY_CORE_SYMBOLS else 28.0
             elif wr_c is not None and n_c >= 8 and float(wr_c) < 60.0:
                 need_train = True
                 score = compute_discomfort_score(float(wr_c), pf_c, 0)
@@ -1341,7 +1435,12 @@ class ReactiveBrainTrainer:
             invalidate_daily_report_cache(clear_warm_snapshot=False)
 
             tier = str(train_res.get("outcome_tier") or "")
-            if tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD"):
+            if tier in (
+                "GRADUATED_60_PLUS",
+                "SELECTIVE_SNIPER_60_PLUS",
+                "STEPPING_STONE_UPGRADE",
+                "DEFENSIVE_SELECTIVE_SHIELD",
+            ):
                 from app.nova.evolution_v10 import clear_effective_lock_cache
 
                 clear_effective_lock_cache()
@@ -1393,7 +1492,9 @@ class ReactiveBrainTrainer:
             pass
         await asyncio.sleep(BOOT_SEED_DELAY_SEC)
         try:
-            seed_rep = await asyncio.to_thread(self.seed_560_discomfort_queue_sync)
+            ep_rep = await asyncio.to_thread(self.store.apply_algo_epoch_reset_if_needed_sync)
+            logger.info("[V13-REACTIVE] Algo epoch check: %s", ep_rep)
+            seed_rep = await asyncio.to_thread(self.seed_560_discomfort_queue_sync, force=bool(ep_rep.get("reset")))
             logger.info("[V13-REACTIVE] Initial 560-cell discomfort seed: %s", seed_rep)
             await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
         except Exception as exc:
@@ -1560,7 +1661,7 @@ def _build_executive_summary_tr(
     best_jumps = [
         iv
         for iv in interventions
-        if str(iv.get("outcome_tier")) in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE")
+        if str(iv.get("outcome_tier")) in ("GRADUATED_60_PLUS", "SELECTIVE_SNIPER_60_PLUS", "STEPPING_STONE_UPGRADE")
         and float(iv.get("delta_wr_pct") or 0.0) > 0
     ]
     best_jumps.sort(key=lambda iv: -float(iv.get("delta_wr_pct") or 0.0))

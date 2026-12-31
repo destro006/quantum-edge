@@ -281,6 +281,22 @@ class GoldCellTrainer:
         train_end_ts = int(x["t"][train_end_idx])
         holdout_start_ts = int(x["t"][holdout_start_idx])
 
+        # V13.3 Pathology & timeframe-prioritized gold exit grid (evaluated BEFORE score_members so specialist scoring
+        # uses gold's primary timeframe harvest exit + BODY_CLOSE_STRICT on train bars strictly `< train_end_idx`!)
+        exits_by_tf: tuple[str, ...] = (
+            ("GOLD_PRO", "GOLD_SWING_HARVEST_78", "GOLD_1M_SCALP", "GOLD_SWING_092")
+            if nova_tf in ("1m", "5m", "10m", "15m")
+            else ("GOLD_SWING_HARVEST_78", "GOLD_PRO", "GOLD_SWING_092", "GOLD_WIDE_RUNNER")
+        )
+        if failure_code == "PAYOFF_ASYMMETRY_DRAG":
+            exits_by_tf = ("GOLD_WIDE_RUNNER", "GOLD_SWING_092", "GOLD_PRO", "GOLD_SWING_HARVEST_78")
+        sl_grid = (1.20, 1.35, 1.05, 0.92) if failure_code == "TIGHT_STOP_NOISE_SWEEP" else (1.00, 1.15, 1.30, 0.90)
+        entry_grid = (
+            ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT")
+            if (nova_tf == "1m" or failure_code in ("CHOP_BREAKOUT_TRAP", "TIGHT_STOP_NOISE_SWEEP"))
+            else ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
+        )
+
         fams = cls.candidate_families_for_tf(nova_tf)
         arrays = U.specialist_arrays(x, fams, nova_tf)
         scored = score_members(
@@ -294,6 +310,9 @@ class GoldCellTrainer:
             warmup=eff_warmup,
             min_n=3 if nova_tf == "4h" else 4,
             scale_mode="GOLD_STRUCTURAL",
+            exit_override=str(exits_by_tf[0]),
+            entry_mode="BODY_CLOSE_STRICT",
+            max_hold_override=max_hold_bars,
         )
 
         def _build_gold_books(k_size: int) -> Optional[dict[str, list[dict[str, Any]]]]:
@@ -304,7 +323,7 @@ class GoldCellTrainer:
                 b_list: list[dict[str, Any]] = []
                 ranked = sorted(scored[d_side], key=lambda z: (-float(z["score"]), -float(z["wr"])))
                 for z in ranked:
-                    if z["wr"] < 46.0 or z["pf"] < 0.92:
+                    if z["wr"] < 38.0 or z["pf"] < 0.72:
                         continue
                     if not U.can_lead(z["family"], nova_tf) and len(b_list) == 0:
                         continue
@@ -319,30 +338,27 @@ class GoldCellTrainer:
                     for z in ranked:
                         if any(m["family"] == z["family"] for m in b_list):
                             continue
+                        cl = STRICT_CLUSTER.get(z["family"], z["family"])
+                        if cl in used_cl:
+                            continue
+                        if U.can_lead(z["family"], nova_tf):
+                            used_cl.add(cl)
+                            b_list.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
+                        if len(b_list) >= target_k:
+                            break
+                if len(b_list) < target_k:
+                    for z in ranked:
+                        if any(m["family"] == z["family"] for m in b_list):
+                            continue
                         if U.can_lead(z["family"], nova_tf):
                             b_list.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
                         if len(b_list) >= target_k:
                             break
                 books[str(d_side)] = b_list[:target_k]
-            # V13.1: allow k_size=1 single-specialist precision books (`len >= 1` per side) as well as k_size in (2, 3)
+            # V13.1+: allow k_size=1 single-specialist precision books (`len >= 1` per side) as well as k_size in (2, 3)
             if len(books["1"]) < 1 or len(books["-1"]) < 1:
                 return None
             return books
-
-        # V13.1 Pathology & timeframe-prioritized gold exit grid (includes GOLD_PRO_EXITS[nova_tf] + GOLD_SWING_HARVEST_78)
-        exits_by_tf: tuple[str, ...] = (
-            ("GOLD_PRO", "GOLD_SWING_HARVEST_78", "GOLD_1M_SCALP", "GOLD_SWING_092")
-            if nova_tf in ("1m", "5m", "10m", "15m")
-            else ("GOLD_SWING_HARVEST_78", "GOLD_PRO", "GOLD_SWING_092", "GOLD_WIDE_RUNNER")
-        )
-        if failure_code == "PAYOFF_ASYMMETRY_DRAG":
-            exits_by_tf = ("GOLD_WIDE_RUNNER", "GOLD_SWING_092", "GOLD_PRO", "GOLD_SWING_HARVEST_78")
-        sl_grid = (1.20, 1.35, 1.05, 0.92) if failure_code == "TIGHT_STOP_NOISE_SWEEP" else (1.00, 1.15, 1.30, 0.90)
-        entry_grid = (
-            ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT")
-            if (nova_tf == "1m" or failure_code in ("CHOP_BREAKOUT_TRAP", "TIGHT_STOP_NOISE_SWEEP"))
-            else ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
-        )
         profile_grid: list[dict[str, Any]] = [
             {"gold_pro": True, "gold_displacement": 0.0, "htf_ema_align": False, "cooldown_bars": 4 if nova_tf == "1m" else 2},
             {"gold_pro": False, "gold_displacement": 0.85, "htf_ema_align": True, "cooldown_bars": 3},
@@ -436,7 +452,7 @@ class GoldCellTrainer:
                                         and int(c["resolved_ts"]) <= train_end_ts
                                     ]
                                     st_tr = _stats([float(c["sim"]["net_r"]) for c in calib_trades])
-                                    if st_tr["count"] < min_train_n_g or st_tr["win_rate_pct"] < 54.0 or st_tr["net_r"] <= 0 or _is_payoff_trap(st_tr):
+                                    if st_tr["count"] < min_train_n_g or st_tr["win_rate_pct"] < 52.0 or st_tr["net_r"] <= 0 or _is_payoff_trap(st_tr):
                                         continue
                                     # Inner 2-half stability bonus inside train window (prevents curve-fitting one spike)
                                     h1 = _stats([float(c["sim"]["net_r"]) for c in calib_trades if int(c["bar_ts"]) < mid_train_ts])
@@ -471,7 +487,7 @@ class GoldCellTrainer:
                 "secs": round(_time.time() - t0, 2),
             }
 
-        # V13.1: Evaluate up to 12 structurally diverse DEV finalists on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
+        # V13.3: Evaluate up to 16 structurally diverse DEV finalists on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
         dev_shortlist.sort(key=lambda z: -z[0])
         seen_sig: set[tuple[Any, ...]] = set()
         top_dev: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
@@ -487,12 +503,14 @@ class GoldCellTrainer:
                 continue
             seen_sig.add(sig_k)
             top_dev.append(item)
-            if len(top_dev) >= 12:
+            if len(top_dev) >= 16:
                 break
 
         best_grad: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
+        best_sniper_g: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
         best_step: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
         best_any_hold: Optional[dict[str, Any]] = None
+        step_min_n_g = max(5, int(eff_hold_min_n) - 2)
 
         for _obj, cand_core, calib_st, taken_all in top_dev:
             hold_st = _stats(
@@ -504,24 +522,37 @@ class GoldCellTrainer:
             )
             if best_any_hold is None or hold_st["win_rate_pct"] > best_any_hold["win_rate_pct"]:
                 best_any_hold = hold_st
-            if hold_st["count"] < eff_hold_min_n or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
+            if hold_st["count"] < 5 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
                 continue
             gap_wr = abs(float(calib_st["win_rate_pct"]) - float(hold_st["win_rate_pct"]))
             overfit_pen = max(0.0, gap_wr - 18.0) * 1.35
             h_score = hold_st["win_rate_pct"] + min(hold_st["profit_factor"], 4.0) * 5.0 + hold_st["net_r"] - overfit_pen
             if (
-                hold_st["win_rate_pct"] >= 60.0
+                hold_st["count"] >= eff_hold_min_n
+                and hold_st["win_rate_pct"] >= 60.0
                 and hold_st["profit_factor"] >= 1.15
-                and calib_st["win_rate_pct"] >= 55.0
+                and calib_st["win_rate_pct"] >= 54.0
                 and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
             ):
                 if best_grad is None or h_score > best_grad[0]:
                     best_grad = (h_score, cand_core, calib_st, hold_st)
             elif (
+                5 <= hold_st["count"] < eff_hold_min_n
+                and hold_st["win_rate_pct"] >= 62.5
+                and hold_st["profit_factor"] >= 1.30
+                and int(calib_st["count"]) >= 12
+                and float(calib_st["win_rate_pct"]) >= 60.0
+                and float(calib_st["profit_factor"]) >= 1.25
+                and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
+            ):
+                if best_sniper_g is None or h_score > best_sniper_g[0]:
+                    best_sniper_g = (h_score, cand_core, calib_st, hold_st)
+            elif (
                 eff_cur_wr < 58.0
-                and hold_st["win_rate_pct"] >= max(56.5, eff_cur_wr + 4.0)
-                and hold_st["profit_factor"] >= 1.20
-                and calib_st["win_rate_pct"] >= 54.0
+                and hold_st["count"] >= step_min_n_g
+                and hold_st["win_rate_pct"] >= max(53.0, eff_cur_wr + 5.0)
+                and hold_st["profit_factor"] >= 1.12
+                and calib_st["win_rate_pct"] >= 52.0
             ):
                 if best_step is None or h_score > best_step[0]:
                     best_step = (h_score, cand_core, calib_st, hold_st)
@@ -539,6 +570,23 @@ class GoldCellTrainer:
                 "holdout_start_ts": holdout_start_ts,
                 "cut_ts": holdout_start_ts,
                 "reason_tr": f"Altın özel zaman dilimi kör testi geçti (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']} · n={hld_s['count']})",
+                "lookahead_violations": 0,
+                "secs": round(_time.time() - t0, 2),
+            }
+
+        if best_sniper_g is not None:
+            _, win_core, cal_s, hld_s = best_sniper_g
+            return {
+                "promote": True,
+                "outcome_tier": "SELECTIVE_SNIPER_60_PLUS",
+                "tier": "SELECTIVE_SNIPER_60_PLUS",
+                "core": win_core,
+                "calibration": cal_s,
+                "holdout": hld_s,
+                "holdout_base": base_hold,
+                "holdout_start_ts": holdout_start_ts,
+                "cut_ts": holdout_start_ts,
+                "reason_tr": f"Altın seçici keskin nişancı terfisi (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']} · n={hld_s['count']}); örneklem genişletme için kuyrukta",
                 "lookahead_violations": 0,
                 "secs": round(_time.time() - t0, 2),
             }

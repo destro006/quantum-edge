@@ -4,6 +4,7 @@ import { fetchWithSilentRetry, getApiBase } from "@/lib/api";
 import type { ChartHistoryRangeKey } from "@/lib/chartDeepApi";
 
 export const NOVA_CONFIG_UPDATED_EVENT = "nova-config-updated";
+export const NOVA_BRAIN_GENERATION_EVENT = "nova-brain-generation-changed";
 
 export interface NovaRuntimeConfig {
   enabled: boolean;
@@ -298,11 +299,17 @@ export interface NovaSignalsResponse {
   ai_cortex?: NovaAiCortex | null;
   xray: NovaXray;
   paper_outcomes_applied?: number;
-  /** out-of-sample win rate; null while fewer than 3 OOS signals have resolved (never the in-sample replay) */
+  /** out-of-sample win rate; null while fewer than min_display_sample OOS signals have resolved (never the in-sample replay) */
   accuracy_pct?: number | null;
+  raw_sample_accuracy_pct?: number | null;
   profit_factor?: number | null;
   resolved_count?: number;
+  min_display_sample?: number;
   low_sample?: boolean;
+  shield_active?: boolean;
+  display_badge_tr?: string;
+  brain_generation?: number;
+  precision_shield?: { active: boolean; status_tr?: string } | null;
   visible_window_start_ts?: number;
   accuracy_scope_tr?: string;
   stats: NovaScorecard;
@@ -402,11 +409,15 @@ export interface NovaLeaderboardItem {
   timeframe_label_tr: string;
   is_projected?: boolean;
   accuracy_pct: number | null;
+  raw_sample_accuracy_pct?: number | null;
   profit_factor: number | null;
   net_r: number | null;
   resolved_count: number;
+  min_display_sample?: number;
   open_count?: number;
   low_sample: boolean;
+  shield_active?: boolean;
+  display_badge_tr?: string;
   confidence_tier_tr?: string;
   last_signal_direction?: "BUY" | "SELL" | null;
   last_direction: "BUY" | "SELL" | null;
@@ -424,6 +435,7 @@ export interface NovaLeaderboardResponse {
   projection_note_tr?: string | null;
   range_key?: string;
   confident_min_samples: number;
+  brain_generation?: number;
   count: number;
   items: NovaLeaderboardItem[];
 }
@@ -472,7 +484,13 @@ export interface NovaBrainInterventionRow {
   discomfort_score: number;
   wrong_signal_lesson_tr: string;
   action_taken_tr: string;
-  outcome_tier: "GRADUATED_60_PLUS" | "STEPPING_STONE_UPGRADE" | "DEFENSIVE_SELECTIVE_SHIELD" | "KEEP_CURRENT" | string;
+  outcome_tier:
+    | "GRADUATED_60_PLUS"
+    | "SELECTIVE_SNIPER_60_PLUS"
+    | "STEPPING_STONE_UPGRADE"
+    | "DEFENSIVE_SELECTIVE_SHIELD"
+    | "KEEP_CURRENT"
+    | string;
   before_wr_pct: number;
   after_wr_pct: number;
   delta_wr_pct: number;
@@ -518,6 +536,20 @@ const _leaderboardClientCache = new Map<string, { ts: number; data: NovaLeaderbo
 const LEADERBOARD_CLIENT_TTL_MS = 6000;
 let _dailyBrainReportMemo: { ts: number; key: string; data: NovaDailyBrainReportResponse } | null = null;
 let _dailyBrainReportInflight: Promise<NovaDailyBrainReportResponse> | null = null;
+let _observedBrainGeneration = 0;
+
+function noteObservedBrainGeneration(gen?: number | null): void {
+  const g = Number(gen || 0);
+  if (!Number.isFinite(g) || g <= 0) return;
+  if (_observedBrainGeneration > 0 && g !== _observedBrainGeneration) {
+    _leaderboardClientCache.clear();
+    _dailyBrainReportMemo = null;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NOVA_BRAIN_GENERATION_EVENT));
+    }
+  }
+  _observedBrainGeneration = g;
+}
 
 export const novaApi = {
   async getDailyBrainReport(
@@ -542,6 +574,7 @@ export const novaApi = {
         });
         if (!res.ok) throw new Error(`AI Beyin raporu HTTP ${res.status}`);
         const data = (await res.json()) as NovaDailyBrainReportResponse;
+        noteObservedBrainGeneration(data.brain_generation);
         _dailyBrainReportMemo = { ts: Date.now(), key: cacheKey, data };
         return data;
       } finally {
@@ -580,6 +613,7 @@ export const novaApi = {
     });
     if (!res.ok) throw new Error(`NOVA sıralama HTTP ${res.status}`);
     const data = (await res.json()) as NovaLeaderboardResponse;
+    noteObservedBrainGeneration(data.brain_generation);
     _leaderboardClientCache.set(cKey, { ts: now, data });
     return data;
   },
@@ -624,7 +658,9 @@ export const novaApi = {
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`NOVA sinyal HTTP ${res.status}`);
-    return (await res.json()) as NovaSignalsResponse;
+    const data = (await res.json()) as NovaSignalsResponse;
+    noteObservedBrainGeneration(data.brain_generation);
+    return data;
   },
 
   async getSignalsBundle(
@@ -639,7 +675,16 @@ export const novaApi = {
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`NOVA paket HTTP ${res.status}`);
-    return (await res.json()) as NovaSignalsBundleResponse;
+    const bundle = (await res.json()) as NovaSignalsBundleResponse;
+    if (bundle?.packs) {
+      for (const pk of Object.values(bundle.packs)) {
+        if (pk?.brain_generation) {
+          noteObservedBrainGeneration(pk.brain_generation);
+          break;
+        }
+      }
+    }
+    return bundle;
   },
 
   async diagnoseFailures(

@@ -310,7 +310,12 @@ def test_phase4_nova_timeframe_leaderboard_fast_statistical_sort_and_zero_ip_lea
         nova_router._NOVA_EVAL_CACHE.clear()
         nova_router._NOVA_EVAL_CACHE[("DOGE/USDT", "1m")] = {
             "cfg_sig": cfg_sig,
-            "persisted_active": _mk_sigs(2, 0, "BUY"),  # 100% on 2 trades -> Tier B low_sample!
+            "persisted_active": _mk_sigs(2, 0, "BUY"),  # 2 live trades + validated pair_slots OOS blend!
+            "calibration_cutoff_ts": 0,
+        }
+        nova_router._NOVA_EVAL_CACHE[("PEPE/USDT", "1m")] = {
+            "cfg_sig": cfg_sig,
+            "persisted_active": _mk_sigs(2, 0, "BUY"),  # 2 live trades without pair_slots OOS -> calibrating Tier C!
             "calibration_cutoff_ts": 0,
         }
         nova_router._NOVA_EVAL_CACHE[("SOL/USDT", "1m")] = {
@@ -353,15 +358,22 @@ def test_phase4_nova_timeframe_leaderboard_fast_statistical_sort_and_zero_ip_lea
         assert by_sym["XAUUSD"]["confidence_tier_tr"] == "Doğrulanmış"
         assert by_sym["XAUUSD"]["last_signal_direction"] == "SELL"
         assert by_sym["SOL/USDT"]["confidence_tier_tr"] == "Yüksek Güven"
-        assert by_sym["DOGE/USDT"]["accuracy_pct"] == 100.0
-        assert by_sym["DOGE/USDT"]["low_sample"] is True
-        assert by_sym["DOGE/USDT"]["confidence_tier_tr"] == "Az Veri"
+        # V13.3 sample hygiene: DOGE/USDT (2 live trades) blends with its validated pair_slots OOS (>=8 trades, never fake 100%),
+        # while PEPE/USDT (2 live trades, no pair_slots OOS) withholds accuracy_pct (`None`, `⏳ Kalibre (2/8)`) in Tier C!
+        assert by_sym["DOGE/USDT"]["resolved_count"] >= 8
+        assert by_sym["DOGE/USDT"]["accuracy_pct"] is not None and by_sym["DOGE/USDT"]["accuracy_pct"] < 100.0
+        assert by_sym["PEPE/USDT"]["accuracy_pct"] is None
+        assert by_sym["PEPE/USDT"]["raw_sample_accuracy_pct"] == 100.0
+        assert by_sym["PEPE/USDT"]["low_sample"] is True
+        assert by_sym["PEPE/USDT"]["confidence_tier_tr"] == "Kalibre Ediliyor"
+        assert by_sym["PEPE/USDT"]["display_badge_tr"] == "⏳ Kalibre (2/8)"
         assert by_sym["BTC/USDT"]["market_cap_rank"] == 1
 
         idx_xau = next(i for i, it in enumerate(items) if it["symbol"] == "XAUUSD")
         idx_sol = next(i for i, it in enumerate(items) if it["symbol"] == "SOL/USDT")
         idx_doge = next(i for i, it in enumerate(items) if it["symbol"] == "DOGE/USDT")
-        assert idx_xau < idx_sol < idx_doge
+        idx_pepe = next(i for i, it in enumerate(items) if it["symbol"] == "PEPE/USDT")
+        assert idx_xau < idx_sol < idx_doge < idx_pepe
 
         # Check `1d` -> `4h` projection + all 7 timeframes
         r_1d = client.get("/api/nova/leaderboard?timeframe=1d")

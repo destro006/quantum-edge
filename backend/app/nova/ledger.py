@@ -204,9 +204,56 @@ def _read_active_overrides_on_conn(conn: sqlite3.Connection) -> dict[str, dict[s
     return out
 
 
+def _read_active_quarantine_shields_on_conn(conn: Optional[sqlite3.Connection]) -> dict[str, dict[str, Any]]:
+    """Reads active `full_window_quarantine` precision shields from `v126_precision_shield` on `conn` (or via GovernorStore)."""
+    out: dict[str, dict[str, Any]] = {}
+    if conn is not None:
+        try:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v126_precision_shield'"
+            ).fetchone()
+            if not has_tbl:
+                return {}
+            rows = conn.execute(
+                "SELECT cell, min_confluence, p_min, strict_entry, stats_json FROM v126_precision_shield WHERE active = 1"
+            ).fetchall()
+            for r in rows:
+                st_j = json.loads(r[4] or "{}") if r[4] else {}
+                if isinstance(st_j, dict) and bool(st_j.get("full_window_quarantine", False)):
+                    out[str(r[0])] = {
+                        "quarantine": True,
+                        "min_confluence": int(r[1] or 2),
+                        "p_min": round(float(r[2] or 0.64), 3),
+                        "strict_entry": bool(r[3]),
+                        "aplus_only": bool(st_j.get("aplus_only", True)),
+                    }
+        except Exception:
+            return {}
+        return out
+    try:
+        from app.nova.config_state import nova_db_path, open_ro_conn_sync
+
+        ro = open_ro_conn_sync(nova_db_path())
+        if ro is None:
+            return {}
+        try:
+            return _read_active_quarantine_shields_on_conn(ro)
+        finally:
+            ro.close()
+    except Exception:
+        return {}
+
+
+def _attach_quarantine_shield_fp(slot: dict[str, Any], shield_meta: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not shield_meta or not isinstance(slot, dict):
+        return slot
+    return {**slot, "precision_shield_quarantine": shield_meta}
+
+
 def _replay_fingerprints(conn: Optional[sqlite3.Connection] = None) -> dict[str, str]:
-    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot + active core override), plus group councils."""
+    """`SYMBOL|TF -> fingerprint` of the council that replays that cell (pair slot + active core override + quarantine shield), plus group councils."""
     ov_map: dict[str, dict[str, Any]] = _read_active_overrides_on_conn(conn) if conn is not None else {}
+    sh_map: dict[str, dict[str, Any]] = _read_active_quarantine_shields_on_conn(conn)
     if conn is None:
         try:
             from app.nova.core_override import all_live_overrides_map, live_core_override_for
@@ -235,8 +282,10 @@ def _replay_fingerprints(conn: Optional[sqlite3.Connection] = None) -> dict[str,
     for k, v in (reg.get("pair_slots") or {}).items():
         if "|" in k and isinstance(v, dict):
             sym_k, tf_k = k.split("|", 1)
-            eff_v = _merge_override_dict_pure(v, sym_k, ov_map.get(k))
-            out[k] = _fp(_augment_runtime_gold_slot(sym_k, tf_k, eff_v))
+            eff_v = _augment_runtime_gold_slot(sym_k, tf_k, _merge_override_dict_pure(v, sym_k, ov_map.get(k)))
+            if k not in ov_map and k in sh_map:
+                eff_v = _attach_quarantine_shield_fp(eff_v, sh_map[k])
+            out[k] = _fp(eff_v)
         else:
             out[k] = _fp(v)
     if get_slot_config is not None:
@@ -245,16 +294,19 @@ def _replay_fingerprints(conn: Optional[sqlite3.Connection] = None) -> dict[str,
             if gk not in out:
                 try:
                     g_slot = get_slot_config("XAUUSD", "GOLD_METALS", tf_g)
-                    eff_g = _merge_override_dict_pure(g_slot, "XAUUSD", ov_map.get(gk))
-                    out[gk] = _fp(_augment_runtime_gold_slot("XAUUSD", tf_g, eff_g))
+                    eff_g = _augment_runtime_gold_slot("XAUUSD", tf_g, _merge_override_dict_pure(g_slot, "XAUUSD", ov_map.get(gk)))
+                    if gk not in ov_map and gk in sh_map:
+                        eff_g = _attach_quarantine_shield_fp(eff_g, sh_map[gk])
+                    out[gk] = _fp(eff_g)
                 except Exception:
                     pass
-        if ov_map:
+        extra_cells = set(ov_map.keys()) | set(sh_map.keys())
+        if extra_cells:
             try:
                 from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
                 from app.nova.engine import resolve_asset_group
 
-                for cell_k, ov_val in ov_map.items():
+                for cell_k in extra_cells:
                     if cell_k not in out and "|" in cell_k:
                         sym_o, tf_o = cell_k.split("|", 1)
                         try:
@@ -263,8 +315,10 @@ def _replay_fingerprints(conn: Optional[sqlite3.Connection] = None) -> dict[str,
                         except Exception:
                             grp_o = "CRYPTO" if "/USDT" in sym_o else "FOREX"
                         base_o = get_slot_config(sym_o, grp_o, tf_o)
-                        eff_o = _merge_override_dict_pure(base_o, sym_o, ov_val)
-                        out[cell_k] = _fp(_augment_runtime_gold_slot(sym_o, tf_o, eff_o))
+                        eff_o = _augment_runtime_gold_slot(sym_o, tf_o, _merge_override_dict_pure(base_o, sym_o, ov_map.get(cell_k)))
+                        if cell_k not in ov_map and cell_k in sh_map:
+                            eff_o = _attach_quarantine_shield_fp(eff_o, sh_map[cell_k])
+                        out[cell_k] = _fp(eff_o)
             except Exception:
                 pass
     out[_GROUP_CELL] = _fp(reg.get("slots") or {})
@@ -282,13 +336,27 @@ def slot_fingerprint(slot: dict[str, Any]) -> str:
 
 
 def active_slot_fingerprint(symbol: str, asset_class: str, timeframe: str) -> str:
-    """Fingerprint of the slot that actually runs the cell now (pair / group slot plus a governor core override)."""
+    """Fingerprint of the slot that actually runs the cell now (pair / group slot plus a governor core override or quarantine shield)."""
     try:
         from app.nova.core_override import apply_core_override
+        from app.nova.daily_accuracy_governor import live_precision_shield_for
         from app.nova.engine import get_slot_config, resolve_asset_group
 
         slot = get_slot_config(symbol, resolve_asset_group(symbol, asset_class), timeframe)
         eff = _augment_runtime_gold_slot(symbol, timeframe, apply_core_override(slot, symbol, timeframe))
+        if "core_override" not in eff:
+            sh = live_precision_shield_for(symbol, timeframe)
+            if isinstance(sh, dict) and bool(sh.get("active", True)) and bool(sh.get("full_window_quarantine", False)):
+                eff = _attach_quarantine_shield_fp(
+                    eff,
+                    {
+                        "quarantine": True,
+                        "min_confluence": int(sh.get("min_confluence") or 2),
+                        "p_min": round(float(sh.get("p_min") or 0.64), 3),
+                        "strict_entry": bool(sh.get("strict_entry", True)),
+                        "aplus_only": bool(sh.get("aplus_only", True)),
+                    },
+                )
         return slot_fingerprint(eff)
     except Exception:
         return ""

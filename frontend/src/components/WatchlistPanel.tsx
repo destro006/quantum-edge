@@ -79,9 +79,9 @@ const WatchlistRow = memo(function WatchlistRow({
 
   const hasNovaAcc =
     accItem !== undefined &&
-    accItem.accuracy_pct !== null &&
-    Number.isFinite(accItem.accuracy_pct) &&
-    accItem.resolved_count > 0;
+    (Boolean(accItem.shield_active) ||
+      accItem.resolved_count > 0 ||
+      (accItem.accuracy_pct !== null && Number.isFinite(accItem.accuracy_pct)));
 
   return (
     <button
@@ -141,7 +141,8 @@ const WatchlistRow = memo(function WatchlistRow({
             title={`NOVA ${accItem.timeframe_label_tr || tfLabelTr} doğrulanmış sinyal isabeti (${accItem.resolved_count} sonuçlanmış sinyal)`}
             className={`px-1.5 py-0.5 rounded border font-mono text-[9.5px] font-semibold tabular-nums truncate ${accuracyBadgeToneClass(
               accItem.accuracy_pct,
-              accItem.low_sample
+              accItem.low_sample,
+              accItem.shield_active
             )}`}
           >
             {formatAccuracyBadgeLabelTr(accItem, tfLabelTr)}

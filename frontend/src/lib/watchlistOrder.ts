@@ -277,6 +277,13 @@ export function sortByMarketSizeAndVolume<T>(
   return [...items].sort((a, b) => compareMarketSizeAndVolume(getMeta(a), getMeta(b), scope));
 }
 
+export function minDisplaySampleForTf(tf?: string | null, itemMin?: number | null): number {
+  if (typeof itemMin === "number" && Number.isFinite(itemMin) && itemMin > 0) {
+    return itemMin;
+  }
+  return String(tf || "").trim().toLowerCase() === "4h" ? 6 : 8;
+}
+
 export function sortByTimeframeSignalAccuracy<T>(
   items: readonly T[],
   getMeta: (item: T) => WatchlistSortableMeta,
@@ -287,16 +294,24 @@ export function sortByTimeframeSignalAccuracy<T>(
   const bucketFor = (sym: string): { tier: number; acc: number; pf: number; n: number } => {
     const row = leaderboardBySymbol.get(sym);
     const n = row ? Number(row.resolved_count || 0) : 0;
+    const minN = minDisplaySampleForTf(row?.timeframe, row?.min_display_sample);
     const acc = row && row.accuracy_pct !== null && Number.isFinite(Number(row.accuracy_pct)) ? Number(row.accuracy_pct) : null;
+    const rawAcc =
+      row && row.raw_sample_accuracy_pct != null && Number.isFinite(Number(row.raw_sample_accuracy_pct))
+        ? Number(row.raw_sample_accuracy_pct)
+        : null;
     const pf = row && row.profit_factor !== null && Number.isFinite(Number(row.profit_factor)) ? Number(row.profit_factor) : 0;
 
-    if (acc === null || n <= 0) {
+    if (row?.shield_active && (acc === null || n < minN)) {
       return { tier: 2, acc: -1, pf: 0, n: 0 };
     }
-    if (includeLowSampleInTop || n >= 8) {
+    if (acc !== null && n >= minN) {
       return { tier: 0, acc, pf, n };
     }
-    return { tier: 1, acc, pf, n };
+    if (includeLowSampleInTop && !row?.shield_active && rawAcc !== null && n >= 1) {
+      return { tier: 1, acc: rawAcc, pf, n };
+    }
+    return { tier: 2, acc: -1, pf: 0, n: 0 };
   };
 
   return [...items].sort((a, b) => {
@@ -330,22 +345,30 @@ export function formatAccuracyBadgeLabelTr(
   accItem: NovaLeaderboardItem,
   fallbackTfLabelTr: string,
 ): string {
-  const accVal = isFiniteNum(accItem.accuracy_pct) ? accItem.accuracy_pct : 0;
-  const accStr = `%${accVal.toFixed(1)}`;
-  const tfStr = accItem.timeframe_label_tr || fallbackTfLabelTr;
-  if (accItem.low_sample) {
-    return `${accStr} [${accItem.resolved_count} az veri · ${tfStr}]`;
+  const minN = minDisplaySampleForTf(accItem.timeframe, accItem.min_display_sample);
+  const n = Number(accItem.resolved_count || 0);
+  if (accItem.shield_active && (!isFiniteNum(accItem.accuracy_pct) || n < minN)) {
+    return "🛡️ Eğitiliyor";
   }
+  if (accItem.low_sample || !isFiniteNum(accItem.accuracy_pct) || n < minN) {
+    return n > 0 ? `⏳ Kalibre (${n}/${minN})` : "⏳ Ölçülüyor";
+  }
+  const accStr = `%${accItem.accuracy_pct.toFixed(1)}`;
+  const tfStr = accItem.timeframe_label_tr || fallbackTfLabelTr;
   const pfPart = isFiniteNum(accItem.profit_factor) ? ` · PF ${accItem.profit_factor.toFixed(2)}` : "";
   return `🎯 ${accStr}${pfPart} (${tfStr})`;
 }
 
-export function accuracyBadgeToneClass(accuracyPct: number | null | undefined, lowSample?: boolean): string {
-  if (!isFiniteNum(accuracyPct)) {
-    return "bg-elevated/70 border-hairline text-muted";
+export function accuracyBadgeToneClass(
+  accuracyPct: number | null | undefined,
+  lowSample?: boolean,
+  shieldActive?: boolean,
+): string {
+  if (shieldActive && (!isFiniteNum(accuracyPct) || lowSample)) {
+    return "bg-sky-500/10 border-sky-400/35 text-sky-200/90";
   }
-  if (lowSample) {
-    return "bg-amber-500/10 border-dashed border-amber-400/45 text-amber-200";
+  if (lowSample || !isFiniteNum(accuracyPct)) {
+    return "bg-elevated/70 border-hairline text-muted";
   }
   if (accuracyPct >= 60) {
     return "bg-emerald-500/15 border-emerald-400/45 text-emerald-300";

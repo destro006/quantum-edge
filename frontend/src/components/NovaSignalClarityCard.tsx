@@ -38,6 +38,14 @@ export function NovaSignalClarityCard({ pack, decimals }: { pack: NovaSignalsRes
   const acc = pack.accuracy_pct;
   const pf = pack.profit_factor;
   const n = pack.resolved_count ?? 0;
+  const minSample = pack.min_display_sample ?? (String(pack.effective_timeframe || "").toLowerCase() === "4h" ? 6 : 8);
+  const isShielded = Boolean(pack.shield_active || pack.precision_shield?.active);
+  const isBelowMin = acc == null || !Number.isFinite(Number(acc)) || n < minSample;
+  const oosBadgeText = isBelowMin
+    ? isShielded
+      ? "🛡️ Eğitiliyor"
+      : `⏳ Kalibre (${n}/${minSample})`
+    : `%${Number(acc).toFixed(1)}`;
   const rr = live ? Math.max(sig!.tp2_r || 0, sig!.tp1_r || 0) : null;
   const tone = dir === "AL" ? "text-long border-long/50 bg-long/10" : dir === "SAT" ? "text-short border-short/50 bg-short/10" : "text-gold border-gold/40 bg-gold/10";
 
@@ -73,8 +81,12 @@ export function NovaSignalClarityCard({ pack, decimals }: { pack: NovaSignalsRes
             <div className="font-sans text-muted leading-snug">Şu an açık AI sinyali yok; yapısal tetik ve teyit bekleniyor.</div>
           )}
           <div className="pt-1 mt-1 border-t border-hairline space-y-1" data-testid="nova-signal-card-oos">
-            <Row k="OOS İsabet" v={acc == null ? "örnek az" : `%${acc.toFixed(1)}`} cls={acc != null && acc >= 60 ? "text-long" : ""} />
-            <Row k="PF" v={pf == null ? "—" : pf.toFixed(2)} />
+            <Row
+              k="OOS İsabet"
+              v={oosBadgeText}
+              cls={!isBelowMin && acc != null && acc >= 60 ? "text-long" : isShielded ? "text-sky-200" : "text-muted"}
+            />
+            <Row k="PF" v={isBelowMin || pf == null ? "—" : pf.toFixed(2)} />
             <div className="font-sans text-[10px] text-muted">{n} sonuçlanmış örneklem dışı sinyal</div>
           </div>
         </div>

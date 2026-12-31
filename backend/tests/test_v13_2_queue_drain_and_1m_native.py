@@ -340,12 +340,14 @@ def test_fix3_sample_healthy_min_votes_1_evaluated_first_24s_budget_and_shield_l
 
     gov_store.activate_precision_shield(
         "GBPJPY|5m",
-        {"before_wr_pct": 66.7, "before_pf": 1.54, "sample_n": 12, "aplus_only": True, "exclude_from_sim": True},
+        {"before_wr_pct": 23.1, "before_pf": 0.48, "sample_n": 12, "aplus_only": True, "exclude_from_sim": True, "full_window_quarantine": True},
         ts=1_798_600_000,
     )
     cfg = cfg_mod.get_nova_config_sync(db)
     lb_5m = R._build_timeframe_leaderboard_sync("5m", "5m", cfg, range_key="1H")
     gbpjpy_row = next(it for it in lb_5m["items"] if it["symbol"] == "GBPJPY")
-    assert gbpjpy_row["accuracy_pct"] == pytest.approx(66.7)
-    assert gbpjpy_row["resolved_count"] == 12
-    assert gbpjpy_row["confidence_tier_tr"] != "Ölçülüyor"
+    # V13.3: shielded cells NEVER copy dead pre-shield `before_wr_pct` onto `accuracy_pct`!
+    assert gbpjpy_row["accuracy_pct"] is None
+    assert gbpjpy_row["shield_active"] is True
+    assert gbpjpy_row["display_badge_tr"] == "🛡️ Eğitiliyor"
+    assert gbpjpy_row["confidence_tier_tr"] == "Kalkan · Yeniden Eğitiliyor"

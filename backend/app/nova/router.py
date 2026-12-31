@@ -102,6 +102,11 @@ GOLD_DEEP_LOADER: dict[str, tuple[str, int]] = {"5m": ("2A", 18000), "10m": ("2A
 GOLD_DEEP_MAX_EVAL_BARS = 12000
 _BG_DEEPEN_LAST: dict[tuple[str, str], float] = {}
 BG_DEEPEN_MIN_INTERVAL_SEC = 3600.0
+MIN_DISPLAY_ACCURACY_SAMPLE = 8
+
+
+def min_display_accuracy_sample(nova_tf: str) -> int:
+    return 6 if str(nova_tf or "").strip().lower() == "4h" else MIN_DISPLAY_ACCURACY_SAMPLE
 
 
 def gold_deep_loader(symbol: str, nova_tf: str) -> tuple[str, int] | None:
@@ -822,7 +827,11 @@ def _format_nova_signals_payload(
     ev = res.get("slot_evidence") or {}
     from app.nova.core_override import blend_override_holdout_with_live_stats, live_core_override_for
 
+    min_disp_n = min_display_accuracy_sample(nova_tf)
     live_ov_row = live_core_override_for(spec.symbol, nova_tf)
+    ps_obj = res.get("precision_shield") or eval_pack.get("precision_shield")
+    is_shielded_sig = bool(isinstance(ps_obj, dict) and bool(ps_obj.get("active", True)) and live_ov_row is None)
+
     ov_blended: Optional[dict[str, Any]] = None
     if live_ov_row is not None and int(oos_all_stats.get("count") or 0) < OOS_CONFIDENT_MIN:
         ov_act_ts = int(live_ov_row.get("activated_ts") or 0)
@@ -839,8 +848,9 @@ def _format_nova_signals_payload(
     display_stats: Optional[dict[str, Any]]
     # Badge: live-forward alone only once it is statistically meaningful (>= FORWARD_PRIMARY_MIN); until then the
     # pooled post-cutoff sample (live-forward + post-cutoff replay) so 3 fresh live trades never hide 20-45 OOS
-    # results (the old "0% [3]" distortion). For newly promoted per-cell overrides with < 8 post-promotion ledger
+    # results (the old "0% [3]" distortion). For newly promoted per-cell overrides with < min_disp_n post-promotion ledger
     # rows so far, blend post-promotion live-forward rows with the override's untouched blind holdout OOS stats.
+    # Standing Phase-2A honesty invariant: NEVER fall back to static `nova_registry.json` calibration evidence on `/api/nova/signals`.
     if range_stats["count"] >= FORWARD_PRIMARY_MIN:
         display_stats = range_stats
         accuracy_scope_tr = f"Canlı İleri Test · {range_key}"
@@ -859,14 +869,39 @@ def _format_nova_signals_payload(
         )
     else:
         display_stats = None
-        accuracy_scope_tr = f"OOS Ölçülüyor ({oos_all_stats['count']}/{MIN_FORWARD_RESOLVED} sonuç)"
-    low_sample = display_stats is not None and int(display_stats["count"]) < OOS_CONFIDENT_MIN
-    if low_sample:
+        accuracy_scope_tr = f"OOS Ölçülüyor ({oos_all_stats['count']}/{min_disp_n} sonuç)"
+
+    raw_sample_accuracy_pct: Optional[float] = float(display_stats["win_rate_pct"]) if display_stats else None
+    resolved_count = int(display_stats["count"]) if display_stats else int(oos_all_stats.get("count") or 0)
+    low_sample = bool(resolved_count < OOS_CONFIDENT_MIN)
+    if display_stats is not None and low_sample and "düşük örneklem" not in accuracy_scope_tr:
         accuracy_scope_tr += " · düşük örneklem"
 
-    accuracy_pct: Optional[float] = float(display_stats["win_rate_pct"]) if display_stats else None
-    profit_factor: Optional[float] = float(display_stats["profit_factor"]) if display_stats else None
-    resolved_count = int(display_stats["count"]) if display_stats else int(oos_all_stats.get("count") or 0)
+    if is_shielded_sig and resolved_count < min_disp_n:
+        accuracy_pct: Optional[float] = None
+        profit_factor: Optional[float] = None
+        low_sample = True
+        display_badge_tr = "🛡️ Eğitiliyor"
+        accuracy_scope_tr = "Kalkan · Yeniden Eğitiliyor"
+    elif resolved_count < min_disp_n:
+        accuracy_pct = None
+        profit_factor = None
+        low_sample = True
+        display_badge_tr = f"⏳ Kalibre ({resolved_count}/{min_disp_n})" if resolved_count >= 1 else "⏳ Ölçülüyor"
+    else:
+        accuracy_pct = float(display_stats["win_rate_pct"]) if display_stats else None
+        profit_factor = float(display_stats["profit_factor"]) if display_stats else None
+        display_badge_tr = (
+            f"%{round(accuracy_pct)} · PF {profit_factor:.2f}"
+            if (accuracy_pct is not None and profit_factor is not None)
+            else (f"%{round(accuracy_pct)}" if accuracy_pct is not None else "⏳ Ölçülüyor")
+        )
+    try:
+        from app.nova.reactive_brain import get_reactive_brain_store
+
+        cur_brain_gen = int(get_reactive_brain_store().brain_generation())
+    except Exception:
+        cur_brain_gen = 1
     try:
         from app.nova.daily_accuracy_governor import (
             INTRADAY_BLEED_MAX_PF,
@@ -917,9 +952,14 @@ def _format_nova_signals_payload(
         "xray": res.get("xray"),
         "paper_outcomes_applied": eval_pack["paper_outcomes_applied"],
         "accuracy_pct": accuracy_pct,
+        "raw_sample_accuracy_pct": raw_sample_accuracy_pct,
         "profit_factor": profit_factor,
         "resolved_count": resolved_count,
+        "min_display_sample": min_disp_n,
         "low_sample": low_sample,
+        "shield_active": is_shielded_sig,
+        "display_badge_tr": display_badge_tr,
+        "brain_generation": cur_brain_gen,
         "visible_window_start_ts": marker_start_ts,
         "range_window_start_ts": window_start_ts,
         "accuracy_scope_tr": accuracy_scope_tr,
@@ -1189,7 +1229,7 @@ def _query_fast_leaderboard_sources_sync(
         try:
             suffix = f"|{nova_tf}"
             sh_rows = conn.execute(
-                "SELECT cell, stats_json FROM v126_precision_shield WHERE active = 1 AND cell LIKE ?",
+                "SELECT cell, activated_ts, stats_json FROM v126_precision_shield WHERE active = 1 AND cell LIKE ?",
                 (f"%{suffix}",),
             ).fetchall()
             for sr in sh_rows:
@@ -1198,35 +1238,12 @@ def _query_fast_leaderboard_sources_sync(
                     s_k = ck[: -len(suffix)].strip().upper()
                     try:
                         st_p = _json.loads(str(sr["stats_json"] or "{}"))
-                        if isinstance(st_p, dict):
-                            shield_by_sym[s_k] = st_p
                     except Exception:
-                        pass
-        except Exception:
-            pass
-
-        try:
-            ev_rows = conn.execute(
-                """
-                SELECT symbol, after_wr_pct, after_pf, before_wr_pct, before_pf, holdout_sample_n
-                FROM nova_daily_brain_events
-                WHERE timeframe = ?
-                ORDER BY event_id ASC
-                """,
-                (nova_tf,),
-            ).fetchall()
-            for er in ev_rows:
-                s_k = str(er["symbol"] or "").strip().upper()
-                wr_e = float(er["after_wr_pct"] or er["before_wr_pct"] or 0.0)
-                pf_e = float(er["after_pf"] or er["before_pf"] or 0.0)
-                n_e = int(er["holdout_sample_n"] or 0)
-                if s_k and wr_e > 0:
-                    prev = shield_by_sym.get(s_k) or {}
+                        st_p = {}
                     shield_by_sym[s_k] = {
-                        **prev,
-                        "event_wr_pct": wr_e,
-                        "event_pf": pf_e,
-                        "event_sample_n": n_e,
+                        "active": True,
+                        "activated_ts": int(sr["activated_ts"] or 0),
+                        **(st_p if isinstance(st_p, dict) else {}),
                     }
         except Exception:
             pass
@@ -1274,14 +1291,20 @@ def _schedule_leaderboard_bg_warm(nova_tf: str, cfg: dict[str, Any]) -> None:
     t.add_done_callback(_BG_AI_TASKS.discard)
 
 
-def _confidence_tier_tr_for(resolved_cnt: int, acc_pct: Optional[float]) -> str:
-    if acc_pct is None or resolved_cnt <= 0:
-        return "Ölçülüyor"
+def _confidence_tier_tr_for(
+    resolved_cnt: int,
+    acc_pct: Optional[float],
+    *,
+    min_n: int = MIN_DISPLAY_ACCURACY_SAMPLE,
+    shield_active: bool = False,
+) -> str:
+    if shield_active and (acc_pct is None or resolved_cnt < min_n):
+        return "Kalkan · Yeniden Eğitiliyor"
+    if acc_pct is None or resolved_cnt < min_n:
+        return "Kalibre Ediliyor" if resolved_cnt >= 1 else "Ölçülüyor"
     if resolved_cnt >= 20:
         return "Yüksek Güven"
-    if resolved_cnt >= 8:
-        return "Doğrulanmış"
-    return "Az Veri"
+    return "Doğrulanmış"
 
 
 def _build_timeframe_leaderboard_sync(
@@ -1312,7 +1335,19 @@ def _build_timeframe_leaderboard_sync(
     days = RANGE_DAYS_MAP.get(range_key, 7)
     window_start_ts = int(time.time() - days * 86400)
 
-    ledger_by_sym, gov_by_sym, shield_by_sym = ({}, {}, {}) if ram_only else _query_fast_leaderboard_sources_sync(nova_tf)
+    if ram_only:
+        ledger_by_sym, gov_by_sym, shield_by_sym = {}, {}, {}
+        try:
+            from app.nova.daily_accuracy_governor import get_governor_store
+
+            suffix = f"|{nova_tf}"
+            for ck_m, (_ts_m, sh_m) in list(get_governor_store()._shield_cache.items()):
+                if ck_m.endswith(suffix) and isinstance(sh_m, dict) and bool(sh_m.get("active", True)):
+                    shield_by_sym[ck_m[: -len(suffix)].strip().upper()] = dict(sh_m)
+        except Exception:
+            pass
+    else:
+        ledger_by_sym, gov_by_sym, shield_by_sym = _query_fast_leaderboard_sources_sync(nova_tf)
     core_ticks = {t.symbol: t for t in market_feed.latest_ticks()}
 
     all_specs: list[InstrumentSpec] = list(INSTRUMENTS.values()) + [
@@ -1326,11 +1361,19 @@ def _build_timeframe_leaderboard_sync(
     )
     from app.nova.ledger import _augment_runtime_gold_slot, _merge_override_dict_pure
 
+    min_n = min_display_accuracy_sample(nova_tf)
     live_ov_map_lb = all_live_overrides_map()
+    try:
+        from app.nova.reactive_brain import get_reactive_brain_store
+
+        cur_brain_gen = int(get_reactive_brain_store().brain_generation())
+    except Exception:
+        cur_brain_gen = 1
 
     items: list[dict[str, Any]] = []
     for spec in all_specs:
         sym = spec.symbol
+        sym_u = sym.strip().upper()
         acc_pct: Optional[float] = None
         pf_val: Optional[float] = None
         net_r_val: Optional[float] = None
@@ -1348,6 +1391,11 @@ def _build_timeframe_leaderboard_sync(
         mcap_rank = market_cap_rank_for(sym, spec.asset_class)
 
         ov_row_lb = live_ov_map_lb.get(f"{sym}|{nova_tf}")
+        sh_meta_lb = shield_by_sym.get(sym_u)
+        is_shielded = bool((sh_meta_lb is not None) and (ov_row_lb is None))
+        sh_act_ts = int((sh_meta_lb or {}).get("activated_ts") or 0) if is_shielded else 0
+        sh_full_q = bool((sh_meta_lb or {}).get("full_window_quarantine", False)) if is_shielded else False
+
         raw_p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
         base_p_slot = raw_p_slot if isinstance(raw_p_slot, dict) else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), nova_tf)
         p_slot = _augment_runtime_gold_slot(sym, nova_tf, _merge_override_dict_pure(base_p_slot, sym, ov_row_lb) if ov_row_lb is not None else apply_core_override(base_p_slot, sym, nova_tf))
@@ -1361,6 +1409,8 @@ def _build_timeframe_leaderboard_sync(
             p_rows = mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or []
             if aplus_only:
                 p_rows = [s for s in p_rows if s.get("quality_grade") == "A+"]
+            if is_shielded and not sh_full_q and sh_act_ts > 0:
+                p_rows = [s for s in p_rows if int(s.get("bar_ts") or 0) >= sh_act_ts]
             eff_cut = int(mem_hit.get("calibration_cutoff_ts") or slot_cutoff or 0)
             open_cnt = sum(1 for s in p_rows if str(s.get("outcome") or "OPEN") == "OPEN")
             fwd = [s for s in p_rows if s.get("is_live_forward")]
@@ -1393,18 +1443,25 @@ def _build_timeframe_leaderboard_sync(
                     last_sig_ts = b_last
 
         # 2. Active-slot `nova_signal_ledger` OOS rows (`slot_fp`-matched)
-        active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf) if (sym in ledger_by_sym or ov_row_lb is not None) else ""
-        if acc_pct is None and sym in ledger_by_sym:
-            l_rows = ledger_by_sym[sym]
+        active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf) if (sym_u in ledger_by_sym or ov_row_lb is not None or is_shielded) else ""
+        if acc_pct is None and sym_u in ledger_by_sym:
+            l_rows = ledger_by_sym[sym_u]
             valid_oos: list[dict[str, Any]] = []
             for lr in l_rows:
                 is_fwd = bool(lr.get("is_live_forward"))
                 r_fp = str(lr.get("slot_fp") or "")
-                if active_fp and r_fp and r_fp != active_fp:
-                    continue
-                if ov_row_lb is not None and is_fwd and active_fp and r_fp != active_fp:
-                    continue
                 b_ts = int(lr.get("bar_ts") or 0)
+                if is_shielded:
+                    if sh_full_q:
+                        if active_fp and r_fp != active_fp:
+                            continue
+                    elif sh_act_ts > 0 and b_ts < sh_act_ts:
+                        continue
+                else:
+                    if active_fp and r_fp and r_fp != active_fp:
+                        continue
+                    if ov_row_lb is not None and is_fwd and active_fp and r_fp != active_fp:
+                        continue
                 if is_fwd or slot_cutoff <= 0 or b_ts >= slot_cutoff:
                     valid_oos.append(lr)
             open_cnt = sum(1 for r in valid_oos if str(r.get("outcome") or "OPEN") == "OPEN")
@@ -1424,11 +1481,11 @@ def _build_timeframe_leaderboard_sync(
                     pf_val = round(float(st_l.get("profit_factor") or 0.0), 2)
                     net_r_val = round(float(st_l.get("net_r") or 0.0), 2)
 
-        # 2b. Newly promoted per-cell `core_override` with < 8 post-promotion ledger rows:
+        # 2b. Promoted per-cell `core_override` with < min_n post-promotion ledger rows:
         #     blend post-promotion live-forward rows with untouched blind `evidence["holdout"]` immediately!
-        if ov_row_lb is not None and resolved_cnt < OOS_CONFIDENT_MIN:
+        if ov_row_lb is not None and resolved_cnt < max(OOS_CONFIDENT_MIN, min_n):
             ov_act_ts = int(ov_row_lb.get("activated_ts") or 0)
-            l_rows_ov = ledger_by_sym.get(sym, [])
+            l_rows_ov = ledger_by_sym.get(sym_u, [])
             post_promo_rs = [
                 float(lr.get("realized_r") or 0.0)
                 for lr in l_rows_ov
@@ -1444,71 +1501,86 @@ def _build_timeframe_leaderboard_sync(
                 pf_val = float(blended_lb["profit_factor"])
                 net_r_val = float(blended_lb["net_r"])
 
-        # 3. `v101_daily_accuracy` latest governor snapshot (skipped when an active override replaced the old slot)
-        if acc_pct is None and ov_row_lb is None and sym in gov_by_sym:
-            g_pack = gov_by_sym[sym]
-            g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
-            g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
-            g_pick = g_30 if int(g_30.get("count") or 0) >= 8 else g_all
-            n_g = int((g_pick or {}).get("count") or 0)
-            if n_g >= 1:
-                resolved_cnt = n_g
-                acc_pct = round(float(g_pick.get("win_rate_pct") or 0.0), 1)
-                pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
-                net_r_val = round(float(g_pick.get("net_r") or 0.0), 2)
+        # 3 & 4. Validated pair_slots OOS + governor OOS blending/fallback when live sample is `0 <= resolved_cnt < min_n`
+        #        (STRICTLY SKIPPED when `is_shielded` is True so dead pre-shield `20%–34%` numbers NEVER appear!)
+        if not is_shielded and ov_row_lb is None and resolved_cnt < min_n:
+            if isinstance(p_slot, dict) and isinstance(raw_p_slot, dict):
+                ev_dict = p_slot.get("evidence") if isinstance(p_slot.get("evidence"), dict) else {}
+                ev_oos = (
+                    ev_dict.get("oos")
+                    or ev_dict.get("oos_15pct")
+                    or ev_dict.get("oos_30pct")
+                    or ev_dict.get("dev_validation")
+                    or (p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None)
+                )
+                if isinstance(ev_oos, dict):
+                    n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
+                    wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
+                    if n_ev >= min_n and wr_raw is not None:
+                        wr_f = float(wr_raw)
+                        if 0.0 < wr_f <= 1.0:
+                            wr_f *= 100.0
+                        pf_ev = float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0)
+                        net_ev = float(ev_oos.get("net_r", 0.0) or 0.0)
+                        if 1 <= resolved_cnt < min_n and acc_pct is not None:
+                            tot_n = n_ev + resolved_cnt
+                            wins_tot = n_ev * (wr_f / 100.0) + resolved_cnt * (float(acc_pct) / 100.0)
+                            acc_pct = round(100.0 * wins_tot / tot_n, 1)
+                            pf_val = round((pf_ev * n_ev + float(pf_val or pf_ev) * resolved_cnt) / tot_n, 2)
+                            net_r_val = round(net_ev + float(net_r_val or 0.0), 2)
+                            resolved_cnt = tot_n
+                        else:
+                            resolved_cnt = n_ev
+                            acc_pct = round(wr_f, 1)
+                            pf_val = round(pf_ev, 2)
+                            net_r_val = round(net_ev, 2)
 
-        # 4. Pair-specific registry OOS evidence fallback (STRICTLY pair-scoped or active override; NEVER generic group broadcast!)
-        if acc_pct is None and isinstance(p_slot, dict) and (isinstance(raw_p_slot, dict) or ov_meta_lb is not None):
-            ev_dict = p_slot.get("evidence") if isinstance(p_slot.get("evidence"), dict) else {}
-            ev_oos = (
-                ev_dict.get("oos")
-                or ev_dict.get("oos_15pct")
-                or ev_dict.get("oos_30pct")
-                or ev_dict.get("dev_validation")
-                or (p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None)
+            if resolved_cnt < min_n and sym_u in gov_by_sym:
+                g_pack = gov_by_sym[sym_u]
+                g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
+                g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
+                g_pick = g_30 if int(g_30.get("count") or 0) >= min_n else g_all
+                n_g = int((g_pick or {}).get("count") or 0)
+                if n_g >= min_n:
+                    wr_g = float(g_pick.get("win_rate_pct") or 0.0)
+                    pf_g = float(g_pick.get("profit_factor") or 0.0)
+                    net_g = float(g_pick.get("net_r") or 0.0)
+                    if 1 <= resolved_cnt < min_n and acc_pct is not None:
+                        tot_n = n_g + resolved_cnt
+                        wins_tot = n_g * (wr_g / 100.0) + resolved_cnt * (float(acc_pct) / 100.0)
+                        acc_pct = round(100.0 * wins_tot / tot_n, 1)
+                        pf_val = round((pf_g * n_g + float(pf_val or pf_g) * resolved_cnt) / tot_n, 2)
+                        net_r_val = round(net_g + float(net_r_val or 0.0), 2)
+                        resolved_cnt = tot_n
+                    else:
+                        resolved_cnt = n_g
+                        acc_pct = round(wr_g, 1)
+                        pf_val = round(pf_g, 2)
+                        net_r_val = round(net_g, 2)
+
+        # V13.3 Sample Hygiene & Shield Quarantine Gate:
+        # NEVER emit `before_wr_pct` (`20%`, `30%`) for shielded cells, and NEVER emit `0%`/`100%` on `n < min_n` flukes!
+        raw_sample_acc: Optional[float] = acc_pct
+        if is_shielded and int(resolved_cnt) < min_n:
+            acc_pct = None
+            pf_val = None
+            net_r_val = None
+            low_s = True
+            badge_tr = "🛡️ Eğitiliyor"
+        elif int(resolved_cnt) < min_n:
+            acc_pct = None
+            pf_val = None
+            net_r_val = None
+            low_s = True
+            badge_tr = f"⏳ Kalibre ({int(resolved_cnt)}/{min_n})" if int(resolved_cnt) >= 1 else "⏳ Ölçülüyor"
+        else:
+            low_s = False
+            badge_tr = (
+                f"%{round(acc_pct)} · PF {float(pf_val):.2f}"
+                if (acc_pct is not None and pf_val is not None and float(pf_val) > 0)
+                else (f"%{round(acc_pct)}" if acc_pct is not None else "⏳ Ölçülüyor")
             )
-            if isinstance(ev_oos, dict):
-                n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
-                wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
-                if n_ev >= 1 and wr_raw is not None:
-                    wr_f = float(wr_raw)
-                    if 0.0 < wr_f <= 1.0:
-                        wr_f *= 100.0
-                    resolved_cnt = n_ev
-                    acc_pct = round(wr_f, 1)
-                    pf_val = round(float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0), 2)
-                    net_r_val = round(float(ev_oos.get("net_r", 0.0) or 0.0), 2)
 
-        # 5. Anti-blanking guard when `v126_precision_shield` is active on a dedicated `raw_p_slot` / governor / override cell
-        #    (e.g. `GBPJPY|5m/10m/15m/30m` whose `OMNI_V6` evidence stores `val_pf` without an `oos` subdict):
-        if acc_pct is None and (isinstance(raw_p_slot, dict) or ov_row_lb is not None or sym in gov_by_sym):
-            if sym in ledger_by_sym:
-                any_res = [
-                    r
-                    for r in ledger_by_sym[sym]
-                    if str(r.get("outcome") or "") in ("TP_HIT", "SL_HIT")
-                    and ((not active_fp) or str(r.get("slot_fp") or "") in ("", active_fp))
-                ]
-                if any_res:
-                    st_any = summarize_nova_signals(any_res)
-                    n_any = int(st_any.get("count") or 0)
-                    if n_any >= 1:
-                        resolved_cnt = n_any
-                        acc_pct = round(float(st_any.get("win_rate_pct") or 0.0), 1)
-                        pf_val = round(float(st_any.get("profit_factor") or 0.0), 2)
-                        net_r_val = round(float(st_any.get("net_r") or 0.0), 2)
-            if acc_pct is None and sym in shield_by_sym:
-                sh_st = shield_by_sym[sym]
-                sh_wr = float(sh_st.get("before_wr_pct") or sh_st.get("win_rate_pct") or sh_st.get("event_wr_pct") or 0.0)
-                sh_pf = float(sh_st.get("before_pf") or sh_st.get("profit_factor") or sh_st.get("event_pf") or 0.0)
-                sh_n = int(sh_st.get("sample_n") or sh_st.get("count") or sh_st.get("event_sample_n") or 8)
-                if sh_wr > 0:
-                    resolved_cnt = max(1, sh_n)
-                    acc_pct = round(sh_wr, 1)
-                    pf_val = round(sh_pf, 2)
-                    net_r_val = 0.0
-
-        low_s = bool(int(resolved_cnt) < 8)
         items.append(
             {
                 "symbol": sym,
@@ -1517,12 +1589,18 @@ def _build_timeframe_leaderboard_sync(
                 "timeframe_label_tr": tf_tr,
                 "is_projected": bool(is_projected),
                 "accuracy_pct": acc_pct,
+                "raw_sample_accuracy_pct": raw_sample_acc,
                 "profit_factor": pf_val,
                 "net_r": net_r_val,
                 "resolved_count": int(resolved_cnt),
+                "min_display_sample": min_n,
                 "open_count": int(open_cnt),
                 "low_sample": low_s,
-                "confidence_tier_tr": _confidence_tier_tr_for(int(resolved_cnt), acc_pct),
+                "shield_active": is_shielded,
+                "display_badge_tr": badge_tr,
+                "confidence_tier_tr": _confidence_tier_tr_for(
+                    int(resolved_cnt), acc_pct, min_n=min_n, shield_active=is_shielded
+                ),
                 "last_signal_direction": last_dir,
                 "last_direction": last_dir,
                 "last_signal_ts": last_sig_ts,
@@ -1532,19 +1610,16 @@ def _build_timeframe_leaderboard_sync(
         )
 
     # Smart Statistical Ranking:
-    # Tier A (0) = Confident (`resolved_count >= 8`, `accuracy_pct != None`) -> accuracy_pct DESC, profit_factor DESC, resolved_count DESC, volume_24h_usd DESC
-    # Tier B (1) = Low-sample (`1 <= resolved_count < 8`, `accuracy_pct != None`) -> accuracy_pct DESC, profit_factor DESC, resolved_count DESC, volume_24h_usd DESC
-    # Tier C (2) = Unmeasured (`accuracy_pct == None` or `resolved_count == 0`) -> canonical Market-Cap & Liquidity rank
+    # Tier A (0) = Confident (`resolved_count >= min_n`, `accuracy_pct != None`) -> accuracy_pct DESC, profit_factor DESC, resolved_count DESC, volume_24h_usd DESC
+    # Tier C (2) = Calibrating / Shielded / Unmeasured (`accuracy_pct == None` or `resolved_count < min_n`) -> canonical Market-Cap & Liquidity rank
     def _rank_key(it: dict[str, Any]) -> tuple[Any, ...]:
         acc = it["accuracy_pct"]
         n_c = int(it["resolved_count"] or 0)
         pf_c = float(it["profit_factor"] or 0.0)
         vol_c = float(it.get("volume_24h_usd") or 0.0)
         m_key = canonical_market_rank_key(str(it["symbol"]), str(it.get("asset_class") or ""), vol_c, scope="MIXED")
-        if acc is not None and n_c >= 8:
+        if acc is not None and n_c >= min_n:
             return (0, -float(acc), -pf_c, -n_c, -vol_c, m_key)
-        if acc is not None and n_c >= 1:
-            return (1, -float(acc), -pf_c, -n_c, -vol_c, m_key)
         return (2, 0.0, 0.0, 0, 0.0, m_key)
 
     items.sort(key=_rank_key)
@@ -1556,7 +1631,8 @@ def _build_timeframe_leaderboard_sync(
         "is_projected": bool(is_projected),
         "projection_note_tr": projection_note_tr,
         "range_key": range_key,
-        "confident_min_samples": 8,
+        "confident_min_samples": min_n,
+        "brain_generation": cur_brain_gen,
         "count": len(items),
         "items": items,
     }
@@ -1655,7 +1731,7 @@ async def get_nova_timeframe_leaderboard(
                     ram_only=False,
                 ),
             ),
-            timeout=0.045,
+            timeout=0.25,
         )
         payload["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         _LEADERBOARD_CACHE[cache_key] = (now_ts, mem_len, payload)

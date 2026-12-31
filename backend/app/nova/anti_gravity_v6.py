@@ -119,6 +119,19 @@ def evaluate_v6_cell_sync(
                 ),
                 "tradfi_fast_domain": classify_tradfi_fast_domain(symbol, asset_class),
             }
+    p_shield = kwargs.get("precision_shield")
+    if (
+        isinstance(p_shield, dict)
+        and bool(p_shield.get("active", True))
+        and bool(p_shield.get("full_window_quarantine", False))
+        and f"{sym_u}|{nova_tf}" not in ("XAUUSD|5m", "XAUUSD|10m")
+    ):
+        kwargs = {
+            **kwargs,
+            "consensus_only": True,
+            "aplus_only": bool(p_shield.get("aplus_only", True)),
+            "one_open_per_side": True,
+        }
     accepted = set(inspect.signature(v6.evaluate_nova_series_sync).parameters)
     fwd = {k: v for k, v in kwargs.items() if k in accepted and k not in ("symbol", "nova_tf", "closed_bars", "asset_class")}
     fwd["adaptive_weights_pack"] = namespace_weights_pack_v6(kwargs.get("adaptive_weights_pack"), symbol, ns)

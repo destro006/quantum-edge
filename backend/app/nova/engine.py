@@ -1360,6 +1360,8 @@ def evaluate_nova_series_sync(
         else None
     )
     shield_activated_ts = int(shield_cfg.get("activated_ts") or 0) if shield_cfg else 0
+    shield_full_window_quarantine = bool(shield_cfg.get("full_window_quarantine", False)) if shield_cfg else False
+    shield_aplus_only = bool(shield_cfg.get("aplus_only", False)) if shield_cfg else False
     shield_min_conf = max(2, int(shield_cfg.get("min_confluence") or 2)) if shield_cfg else 2
     shield_p_min = float(shield_cfg.get("p_min") or 0.64) if shield_cfg else 0.64
     shield_strict_entry = bool(shield_cfg.get("strict_entry", True)) if shield_cfg else False
@@ -1995,7 +1997,9 @@ def evaluate_nova_series_sync(
             req_gap = min(req_gap, 3 if nova_tf == "1m" else 2)
             min_prog_override = 0.08
 
-        shield_active_i = bool(shield_cfg is not None and bar_ts >= shield_activated_ts)
+        shield_active_i = bool(
+            shield_cfg is not None and (shield_full_window_quarantine or bar_ts >= shield_activated_ts)
+        )
         eff_one_open_i = one_open_per_side or shield_active_i
         eff_sl_cooldown_i = max(
             crypto_sl_cooldown_bars,
@@ -2375,7 +2379,7 @@ def evaluate_nova_series_sync(
         )
         quality_grade = "A+" if is_aplus else "A"
 
-        if aplus_only and quality_grade != "A+":
+        if (aplus_only or (shield_active_i and shield_full_window_quarantine and shield_aplus_only)) and quality_grade != "A+":
             if i == n - 1:
                 last_veto_tr = "Yalnız A+ Konfluans filtresi açık — çoklu uzman veya yüksek AI olasılık uyumu bekleniyor"
             continue

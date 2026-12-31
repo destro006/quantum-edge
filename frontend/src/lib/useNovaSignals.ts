@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ChartHistoryRangeKey, ImmutableSignalRecord } from "@/lib/chartDeepApi";
-import { NOVA_CONFIG_UPDATED_EVENT, novaApi, type NovaSignalsResponse } from "@/lib/novaApi";
+import {
+  NOVA_BRAIN_GENERATION_EVENT,
+  NOVA_CONFIG_UPDATED_EVENT,
+  novaApi,
+  type NovaSignalsResponse,
+} from "@/lib/novaApi";
 import { novaHoverRecords, novaSignalItems, type SignalItem } from "@/lib/signalMarkers";
 
 const ALL_CHART_TFS = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"] as const;
@@ -34,7 +39,26 @@ function makeCacheKey(symbol: string, timeframe: string, rangeKey: ChartHistoryR
 
 function writeCacheEntry(symbol: string, timeframe: string, rangeKey: ChartHistoryRangeKey, pack: NovaSignalsResponse): void {
   const key = makeCacheKey(symbol, timeframe, rangeKey);
-  if (_novaPackCache.has(key)) {
+  const prev = _novaPackCache.get(key);
+  if (prev) {
+    const genChanged =
+      Boolean(pack.brain_generation) &&
+      Boolean(prev.pack.brain_generation) &&
+      pack.brain_generation !== prev.pack.brain_generation;
+    const slotChanged =
+      prev.pack.council_title_tr !== pack.council_title_tr ||
+      prev.pack.calibration_cutoff_ts !== pack.calibration_cutoff_ts ||
+      Boolean(prev.pack.shield_active) !== Boolean(pack.shield_active);
+    if (genChanged || slotChanged) {
+      _bundleWarmTs.delete(`${symbol}|${rangeKey}`);
+      if (genChanged) {
+        for (const [ck, cv] of Array.from(_novaPackCache.entries())) {
+          if (cv.pack.brain_generation && cv.pack.brain_generation !== pack.brain_generation) {
+            _novaPackCache.delete(ck);
+          }
+        }
+      }
+    }
     _novaPackCache.delete(key);
   } else if (_novaPackCache.size >= MAX_NOVA_CLIENT_CACHE) {
     const oldest = _novaPackCache.keys().next().value;
@@ -154,13 +178,17 @@ export function useNovaSignals(
   const [rev, setRev] = useState<number>(0);
 
   useEffect(() => {
-    const onCfg = () => {
+    const onInvalidate = () => {
       _novaPackCache.clear();
       _bundleWarmTs.clear();
       setRev((v) => v + 1);
     };
-    window.addEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
-    return () => window.removeEventListener(NOVA_CONFIG_UPDATED_EVENT, onCfg);
+    window.addEventListener(NOVA_CONFIG_UPDATED_EVENT, onInvalidate);
+    window.addEventListener(NOVA_BRAIN_GENERATION_EVENT, onInvalidate);
+    return () => {
+      window.removeEventListener(NOVA_CONFIG_UPDATED_EVENT, onInvalidate);
+      window.removeEventListener(NOVA_BRAIN_GENERATION_EVENT, onInvalidate);
+    };
   }, []);
 
 

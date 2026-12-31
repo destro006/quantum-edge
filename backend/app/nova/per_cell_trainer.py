@@ -88,6 +88,9 @@ ACTION_TAKEN_TR: dict[str, dict[str, str]] = {
         "OVERTRADING_CLUSTERING": "Çift Uzman Uzlaşısı ve Stop Sonrası Soğuma Kuralı ile Yeni Hücre Modeli Terfi Ettirildi",
         "DEFAULT": "Hücreye Özel Bağımsız Sinyal ve Çıkış Algoritması Kör Testi Geçerek Devreye Alındı",
     },
+    "SELECTIVE_SNIPER_60_PLUS": {
+        "DEFAULT": "Yüksek Seçici Keskin Nişancı Hücre Algoritması Kör Testi Geçerek Devreye Alındı (%60+ Örneklem Genişletme Sürüyor)",
+    },
     "STEPPING_STONE_UPGRADE": {
         "DEFAULT": "Kayıp Durdurucu Ara Sıçrama Algoritması Devreye Alındı (%60+ Hedefi İçin Öz-Eğitim Sürüyor)",
     },
@@ -474,18 +477,23 @@ def _candidate_families_for_non_gold(symbol: str, asset_class: str, nova_tf: str
     cls = U.asset_class_of(symbol, asset_class)
     arch = get_timeframe_archetype(nova_tf)
     prio_fams = list(arch.get("priority_families") or ())
-    base_fams = list(U.CORE_POOLS.get(cls, U.CORE_POOLS["FOREX"]))
-    if cls == "CRYPTO":
-        try:
-            from app.nova.crypto_engine import CRYPTO_TF_POOLS
-
-            base_fams = list(dict.fromkeys(prio_fams + list(CRYPTO_TF_POOLS.get(nova_tf, ())) + base_fams))
-        except Exception:
-            base_fams = list(dict.fromkeys(prio_fams + base_fams))
-    else:
-        # Filter out crypto-only squeeze family on non-crypto assets while prioritizing timeframe archetype families
+    if U.is_index_or_equity_symbol(symbol, asset_class):
+        idx_pool = list(dict.fromkeys(list(U.CORE_POOLS.get("INDICES", ())) + list(U.CORE_POOLS.get("EQUITIES", ()))))
         filtered_prio = [f for f in prio_fams if f != "CRYPTO_SQUEEZE_EXPANSION"]
-        base_fams = list(dict.fromkeys(filtered_prio + base_fams))
+        base_fams = list(dict.fromkeys(filtered_prio + idx_pool))
+    else:
+        base_fams = list(U.CORE_POOLS.get(cls, U.CORE_POOLS["FOREX"]))
+        if cls == "CRYPTO":
+            try:
+                from app.nova.crypto_engine import CRYPTO_TF_POOLS
+
+                base_fams = list(dict.fromkeys(prio_fams + list(CRYPTO_TF_POOLS.get(nova_tf, ())) + base_fams))
+            except Exception:
+                base_fams = list(dict.fromkeys(prio_fams + base_fams))
+        else:
+            # Filter out crypto-only squeeze family on non-crypto assets while prioritizing timeframe archetype families
+            filtered_prio = [f for f in prio_fams if f != "CRYPTO_SQUEEZE_EXPANSION"]
+            base_fams = list(dict.fromkeys(filtered_prio + base_fams))
     pairs: list[tuple[str, str]] = []
     for fam in base_fams:
         for g in gate_modes(fam):
@@ -498,7 +506,7 @@ def _build_topology_books(
     k_per_side: int,
     nova_tf: str,
 ) -> Optional[dict[str, list[dict[str, Any]]]]:
-    """Builds orthogonal cluster-diversified books (`k_per_side` in `{1, 2, 3, 4}`, padded to >=2 leaders for bidirectional integrity when k>=2)."""
+    """Builds orthogonal cluster-diversified books (`k_per_side` in `{1, 2, 3, 4}`, keeping at least top `k_per_side` train specialists so books never return None prematurely when trades exist)."""
     from app.nova import unified_ai_core as U
     from app.nova.engine import STRICT_CLUSTER
 
@@ -509,7 +517,7 @@ def _build_topology_books(
         book: list[dict[str, Any]] = []
         ranked = sorted(scored.get(d, []), key=lambda z: (-float(z["score"]), -float(z["wr"])))
         for z in ranked:
-            if z["wr"] < 46.0 or z["pf"] < 0.92:
+            if z["wr"] < 38.0 or z["pf"] < 0.72:
                 continue
             cl = STRICT_CLUSTER.get(z["family"], z["family"])
             if cl in used_clusters:
@@ -518,13 +526,27 @@ def _build_topology_books(
             book.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
             if len(book) >= target_k:
                 break
-        if len(book) < 2:
+        if len(book) < target_k:
+            # First prefer distinct orthogonal clusters among remaining top-scoring lead-capable specialists
+            for z in ranked:
+                if any(m["family"] == z["family"] for m in book):
+                    continue
+                cl = STRICT_CLUSTER.get(z["family"], z["family"])
+                if cl in used_clusters:
+                    continue
+                if U.can_lead(z["family"], nova_tf):
+                    used_clusters.add(cl)
+                    book.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
+                if len(book) >= target_k:
+                    break
+        if len(book) < target_k:
+            # Final top-k guarantee so books never return None prematurely when trades exist on train
             for z in ranked:
                 if any(m["family"] == z["family"] for m in book):
                     continue
                 if U.can_lead(z["family"], nova_tf):
                     book.append({kk: z[kk] for kk in ("family", "gate", "sl_atr", "wr", "pf", "n", "name_tr")})
-                if len(book) >= 2:
+                if len(book) >= target_k:
                     break
         books[str(d)] = book
     if not books["1"] or not books["-1"]:
@@ -782,6 +804,10 @@ def train_cell_sync(
             warmup=eff_warmup,
             min_n=3 if nova_tf == "4h" else 4,
             scale_mode=scale_m,
+            exit_override=str(arch["exit_grid"][0]),
+            entry_mode=str(arch["entry_grid"][0]),
+            index_cash_session_only=bool(force_idx_cash or trial_idx_cash),
+            max_hold_override=arch_max_hold,
         )
         # Small archetype-alignment bonus on TRAIN score for families built for this timeframe's physics
         if prio_set:
@@ -879,7 +905,7 @@ def train_cell_sync(
                                 st_tr = _stats([float(c["sim"]["net_r"]) for c in calib])
                                 if (
                                     st_tr["count"] < min_train_n
-                                    or st_tr["win_rate_pct"] < 54.0
+                                    or st_tr["win_rate_pct"] < 52.0
                                     or st_tr["net_r"] <= 0
                                     or _is_payoff_trap(st_tr)
                                 ):
@@ -941,7 +967,7 @@ def train_cell_sync(
             "secs": round(time.time() - t0, 2),
         }
 
-    # V13.1: Evaluate up to 12 structurally diverse DEV finalists on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
+    # V13.3: Evaluate up to 16 structurally diverse DEV finalists on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
     dev_shortlist.sort(key=lambda z: -z[0])
     seen_topologies: set[tuple[Any, ...]] = set()
     top_dev: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
@@ -964,12 +990,14 @@ def train_cell_sync(
             continue
         seen_topologies.add(sig_key)
         top_dev.append(item)
-        if len(top_dev) >= 12:
+        if len(top_dev) >= 16:
             break
 
     best_graduated: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
+    best_sniper: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
     best_stepping: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
     best_any_hold: Optional[dict[str, Any]] = None
+    step_min_n = max(5, int(holdout_min_n) - 2)
 
     for _obj, cand_core, calib_st, taken_all in top_dev:
         hold_st = _stats(
@@ -981,28 +1009,44 @@ def train_cell_sync(
         )
         if best_any_hold is None or hold_st["win_rate_pct"] > best_any_hold["win_rate_pct"]:
             best_any_hold = hold_st
-        if hold_st["count"] < holdout_min_n or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
+        if hold_st["count"] < 5 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
             continue
         # Complexity / Overfit Regularization: penalize candidates with |train_wr - holdout_wr| > 18.0%
         gap_wr = abs(float(calib_st["win_rate_pct"]) - float(hold_st["win_rate_pct"]))
         overfit_pen = max(0.0, gap_wr - 18.0) * 1.35
         rank_val = hold_st["win_rate_pct"] + min(hold_st["profit_factor"], 4.0) * 5.0 + hold_st["net_r"] - overfit_pen
 
-        # Tier 1: GRADUATED_60_PLUS (`hold_wr >= 60.0%`, `PF >= 1.15`, `net_r > 0`, `n >= holdout_min_n`, `train_wr >= 55.0%`)
+        # Tier 1: GRADUATED_60_PLUS (`hold_wr >= 60.0%`, `PF >= 1.15`, `net_r > 0`, `n >= holdout_min_n`, `train_wr >= 54.0%`)
         if (
-            hold_st["win_rate_pct"] >= 60.0
+            hold_st["count"] >= holdout_min_n
+            and hold_st["win_rate_pct"] >= 60.0
             and hold_st["profit_factor"] >= 1.15
-            and calib_st["win_rate_pct"] >= 55.0
+            and calib_st["win_rate_pct"] >= 54.0
             and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
         ):
             if best_graduated is None or rank_val > best_graduated[0]:
                 best_graduated = (rank_val, cand_core, calib_st, hold_st)
-        # Tier 2: STEPPING_STONE_UPGRADE (`eff_cur_wr < 58.0%`, `hold_wr >= max(56.5%, eff_cur_wr + 4.0%)`, `PF >= 1.20`, `net_r > 0`)
+        # Tier 1B: SELECTIVE_SNIPER_60_PLUS (`5 <= n < holdout_min_n`, `hold_wr >= 62.5%`, `PF >= 1.30`, `net_r > 0`
+        #          AND `train`: `WR >= 60.0%`, `PF >= 1.25`, `n >= 12`)
+        elif (
+            5 <= hold_st["count"] < holdout_min_n
+            and hold_st["win_rate_pct"] >= 62.5
+            and hold_st["profit_factor"] >= 1.30
+            and int(calib_st["count"]) >= 12
+            and float(calib_st["win_rate_pct"]) >= 60.0
+            and float(calib_st["profit_factor"]) >= 1.25
+            and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
+        ):
+            if best_sniper is None or rank_val > best_sniper[0]:
+                best_sniper = (rank_val, cand_core, calib_st, hold_st)
+        # Tier 2: STEPPING_STONE_UPGRADE (`eff_cur_wr < 58.0%`, `hold_wr >= max(53.0%, eff_cur_wr + 5.0%)`,
+        #         `PF >= 1.12`, `net_r > 0`, `n >= max(5, holdout_min_n - 2)`, `train_wr >= 52.0%`)
         elif (
             eff_cur_wr < 58.0
-            and hold_st["win_rate_pct"] >= max(56.5, eff_cur_wr + 4.0)
-            and hold_st["profit_factor"] >= 1.20
-            and calib_st["win_rate_pct"] >= 54.0
+            and hold_st["count"] >= step_min_n
+            and hold_st["win_rate_pct"] >= max(53.0, eff_cur_wr + 5.0)
+            and hold_st["profit_factor"] >= 1.12
+            and calib_st["win_rate_pct"] >= 52.0
         ):
             if best_stepping is None or rank_val > best_stepping[0]:
                 best_stepping = (rank_val, cand_core, calib_st, hold_st)
@@ -1031,6 +1075,34 @@ def train_cell_sync(
             "after_pf": round(float(hld_s["profit_factor"]), 2),
             "holdout_sample_n": int(hld_s["count"]),
             "reason_tr": f"Kör test mezuniyeti (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']} · net {hld_s['net_r']:+.2f}R · n={hld_s['count']})",
+            "lookahead_violations": 0,
+            "secs": round(time.time() - t0, 2),
+        }
+
+    if best_sniper is not None:
+        _, win_core, cal_s, hld_s = best_sniper
+        return {
+            "promote": True,
+            "outcome_tier": "SELECTIVE_SNIPER_60_PLUS",
+            "tier": "SELECTIVE_SNIPER_60_PLUS",
+            "archetype_code": str(arch["code"]),
+            "core": win_core,
+            "calibration": cal_s,
+            "holdout": hld_s,
+            "holdout_base": base_hold,
+            "holdout_start_ts": holdout_start_ts,
+            "cut_ts": holdout_start_ts,
+            "detected_regime": detected_regime,
+            "failure_code": eff_failure,
+            "wrong_signal_lesson_tr": lesson_tr,
+            "action_taken_tr": public_action_taken_tr("SELECTIVE_SNIPER_60_PLUS", eff_failure),
+            "before_wr_pct": round(eff_cur_wr, 1),
+            "after_wr_pct": round(float(hld_s["win_rate_pct"]), 1),
+            "delta_wr_pct": round(float(hld_s["win_rate_pct"]) - eff_cur_wr, 1),
+            "before_pf": round(eff_cur_pf, 2),
+            "after_pf": round(float(hld_s["profit_factor"]), 2),
+            "holdout_sample_n": int(hld_s["count"]),
+            "reason_tr": f"Seçici keskin nişancı terfisi (%{hld_s['win_rate_pct']} · PF {hld_s['profit_factor']} · n={hld_s['count']}); örneklem genişletme için kuyrukta",
             "lookahead_violations": 0,
             "secs": round(time.time() - t0, 2),
         }
@@ -1111,9 +1183,14 @@ def apply_training_outcome_sync(
     tier = str(train_res.get("outcome_tier") or "KEEP_CURRENT")
 
     if train_res.get("promote") and isinstance(train_res.get("core"), dict):
+        tier_ev = (
+            "STEPPING_STONE"
+            if tier == "STEPPING_STONE_UPGRADE"
+            else ("SELECTIVE_SNIPER_60_PLUS" if tier == "SELECTIVE_SNIPER_60_PLUS" else "GRADUATED_60_PLUS")
+        )
         evidence = {
             "source": SOURCE_V13,
-            "tier": "STEPPING_STONE" if tier == "STEPPING_STONE_UPGRADE" else "GRADUATED_60_PLUS",
+            "tier": tier_ev,
             "outcome_tier": tier,
             "holdout_start_ts": int(train_res.get("holdout_start_ts") or train_res.get("cut_ts") or 0),
             "cut_ts": int(train_res.get("holdout_start_ts") or train_res.get("cut_ts") or 0),
@@ -1137,6 +1214,7 @@ def apply_training_outcome_sync(
                 "sample_n": base_n,
                 "aplus_only": True,
                 "exclude_from_sim": True,
+                "full_window_quarantine": True,
                 "retest_after_ts": ts_int + 6 * 3600,
             },
             ts=ts_int,

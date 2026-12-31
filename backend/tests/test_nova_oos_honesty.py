@@ -157,7 +157,10 @@ def test_badge_prefers_live_forward_then_post_cutoff_replay() -> None:
     replay = [{**_sig(cut + 300 * k, "TP_HIT" if k % 2 else "SL_HIT", 1.5 if k % 2 else -1.0), "is_live_forward": False}
               for k in range(6)]
     p = _payload(replay, cutoff_ts=cut)
-    assert p["accuracy_scope_tr"].startswith("Kalibrasyon Sonrası (OOS") and p["accuracy_pct"] == 50.0
+    # V13.3 sample hygiene: n=6 (< MIN_DISPLAY_ACCURACY_SAMPLE=8 on 5m) withholds `accuracy_pct` while exposing `raw_sample_accuracy_pct`
+    assert p["accuracy_scope_tr"].startswith("Kalibrasyon Sonrası (OOS")
+    assert p["accuracy_pct"] is None and p["raw_sample_accuracy_pct"] == 50.0
+    assert p["display_badge_tr"] == "⏳ Kalibre (6/8)"
     assert p["low_sample"] is True and "düşük örneklem" in p["accuracy_scope_tr"]
     assert all(s["is_oos"] for s in p["signals"])
     # V8: 3 fresh live trades no longer replace the post-cutoff sample (the old "100% [3]" / "0% [3]" distortion);

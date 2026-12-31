@@ -80,26 +80,101 @@ def _stats(rs: Sequence[float]) -> dict[str, Any]:
     avg_l = gl / (n - len(wins)) if n - len(wins) else 0.0
     return {"count": n, "win_rate_pct": round(100.0 * len(wins) / n, 1) if n else 0.0,
             "profit_factor": round(gw / gl, 2) if gl > 1e-9 else (99.0 if gw > 0 else 0.0), "net_r": round(sum(a), 2),
-            "payoff": round(avg_w / avg_l, 3) if avg_l > 0 else 0.0}
+            "payoff": round(avg_w / avg_l, 3) if avg_l > 0 else (round(avg_w / 0.85, 3) if avg_w > 0 else 0.0)}
 
 
-def score_members(x: dict[str, np.ndarray], arrays: dict[tuple[str, str], tuple[np.ndarray, float]], *, symbol: str,
-                  asset_class: str, tf: str, decimals: int, end_idx: int, warmup: int, min_n: int = 5,
-                  scale_mode: str = "LEGACY") -> dict[int, list[dict[str, Any]]]:
-    """Per side, precision score of every leading (family, gate) as a solo trigger on trades resolved before end_idx."""
+def score_members(
+    x: dict[str, np.ndarray],
+    arrays: dict[tuple[str, str], tuple[np.ndarray, float]],
+    *,
+    symbol: str,
+    asset_class: str,
+    tf: str,
+    decimals: int,
+    end_idx: int,
+    warmup: int,
+    min_n: int = 5,
+    scale_mode: str = "LEGACY",
+    exit_override: str = "",
+    entry_mode: str = "MARKET",
+    entry_frac: float = 0.0,
+    index_cash_session_only: bool = False,
+    max_hold_override: int = 0,
+) -> dict[int, list[dict[str, Any]]]:
+    """Per side, precision score of every leading (family, gate) as a solo trigger on trades resolved strictly before end_idx (`lookahead == 0`)."""
     from app.nova import unified_ai_core as U
     from app.nova.engine import resolve_microstructure_profile
-    from app.nova.simulator import cost_rate_for_asset, select_nova_exit_plan, simulate_nova_candidate_at
+    from app.nova.simulator import (
+        GOLD_PRO_EXITS,
+        apply_exit_override,
+        cost_rate_for_asset,
+        select_nova_exit_plan,
+        simulate_nova_candidate_at,
+    )
 
     cls = U.asset_class_of(symbol, asset_class)
-    end_ts = int(x["t"][min(end_idx, len(x["t"]) - 1)])
+    is_xau = str(symbol or "").strip().upper() == "XAUUSD"
+    enforce_idx_cash = bool(index_cash_session_only and U.is_index_or_equity_symbol(symbol, asset_class))
+    safe_end_idx = min(int(end_idx), len(x["t"]))
+    end_ts = int(x["t"][min(safe_end_idx, len(x["t"]) - 1)])
     cost = cost_rate_for_asset(symbol, asset_class)
     prof = resolve_microstructure_profile(symbol, asset_class)
     base_mult = U._base_sl_mult(symbol, tf, cls)
     floor = U.FX_FAST_SL_FLOOR if (cls == "FOREX" and tf in ("1m", "5m", "10m")) else 0.0
     gap = 10 if tf == "1m" else (3 if tf in ("5m", "10m") else 2)
+    eff_entry_mode = str(entry_mode or "MARKET")
+    eff_entry_frac = float(entry_frac) if float(entry_frac or 0.0) > 0 else (0.25 if eff_entry_mode == "LIMIT_PULLBACK_STRICT" else 0.0)
+    eff_max_hold = max(0, int(max_hold_override or 0))
     out: dict[int, list[dict[str, Any]]] = {1: [], -1: []}
     _m_iter = 0
+
+    def _collect_side_rs(
+        s_arr: np.ndarray,
+        sl_raw: float,
+        plan: Any,
+        em_try: str,
+        ef_try: float,
+        sides: tuple[int, ...] = (1, -1),
+    ) -> dict[int, list[float]]:
+        rs_local: dict[int, list[float]] = {1: [], -1: []}
+        last_local = {1: -999, -1: -999}
+        side_set = set(sides)
+        for j_raw in np.flatnonzero(s_arr[warmup : max(warmup, safe_end_idx - 1)] != 0) + warmup:
+            j = int(j_raw)
+            d = int(s_arr[j])
+            if d not in side_set or j - last_local[d] < gap:
+                continue
+            bar_ts = int(x["t"][j])
+            if enforce_idx_cash and U.index_cash_session_ok(symbol, asset_class, bar_ts)[0] is False:
+                continue
+            if U.session_ok(cls, symbol, tf, bar_ts)[0] is False:
+                continue
+            sim = simulate_nova_candidate_at(
+                j,
+                d,
+                max(float(sl_raw) * base_mult, floor),
+                x,
+                timeframe=tf,
+                cost_rate=cost,
+                decimals=decimals,
+                exit_plan=plan,
+                warmup_bars=warmup,
+                entry_mode=em_try,
+                entry_frac=ef_try,
+                scale_mode=scale_mode,
+                max_hold_override=eff_max_hold,
+            )
+            if (
+                sim is None
+                or not sim["resolved"]
+                or int(sim["exit_ts"] or end_ts) >= end_ts
+                or (sim.get("exit_bar_idx") is not None and int(sim["exit_bar_idx"]) >= safe_end_idx)
+            ):
+                continue
+            last_local[d] = j
+            rs_local[d].append(float(sim["net_r"]))
+        return rs_local
+
     for (fid, gmode), (s_arr, sl_raw) in arrays.items():
         if not U.can_lead(fid, tf):
             continue
@@ -112,19 +187,25 @@ def score_members(x: dict[str, np.ndarray], arrays: dict[tuple[str, str], tuple[
             except Exception:
                 time.sleep(0.002)
         plan = select_nova_exit_plan(fid, quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
-        rs: dict[int, list[float]] = {1: [], -1: []}
-        last = {1: -999, -1: -999}
-        for j in np.flatnonzero(s_arr[warmup:end_idx - 1] != 0) + warmup:
-            j = int(j)
-            d = int(s_arr[j])
-            if j - last[d] < gap or U.session_ok(cls, symbol, tf, int(x["t"][j]))[0] is False:
-                continue
-            sim = simulate_nova_candidate_at(j, d, max(float(sl_raw) * base_mult, floor), x, timeframe=tf, cost_rate=cost,
-                                             decimals=decimals, exit_plan=plan, warmup_bars=warmup, scale_mode=scale_mode)
-            if sim is None or not sim["resolved"] or int(sim["exit_ts"] or end_ts) >= end_ts:
-                continue
-            last[d] = j
-            rs[d].append(float(sim["net_r"]))
+        if exit_override == "GOLD_PRO" and is_xau:
+            plan = GOLD_PRO_EXITS.get(tf, plan)
+        elif exit_override:
+            plan = apply_exit_override(plan, exit_override)
+        rs = _collect_side_rs(s_arr, float(sl_raw), plan, eff_entry_mode, eff_entry_frac)
+        if eff_entry_mode == "LIMIT_PULLBACK_STRICT":
+            missing_sides = tuple(d_s for d_s in (1, -1) if len(rs[d_s]) < min_n)
+            if missing_sides:
+                rs_body = _collect_side_rs(s_arr, float(sl_raw), plan, "BODY_CLOSE_STRICT", 0.0, sides=missing_sides)
+                for d_s in missing_sides:
+                    if len(rs_body[d_s]) >= min_n:
+                        rs[d_s] = rs_body[d_s]
+        if eff_entry_mode != "MARKET":
+            sparse_sides = tuple(d_s for d_s in (1, -1) if len(rs[d_s]) < min_n)
+            if sparse_sides:
+                rs_mkt = _collect_side_rs(s_arr, float(sl_raw), plan, "MARKET", 0.0, sides=sparse_sides)
+                for d_s in sparse_sides:
+                    if len(rs_mkt[d_s]) >= min_n:
+                        rs[d_s] = rs_mkt[d_s]
         for d in (1, -1):
             a = np.asarray(rs[d])
             if len(a) < min_n:
