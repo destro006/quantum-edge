@@ -29,6 +29,12 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 
+from app.nova.config_state import (
+    _INITIALIZED_WAL_PATHS,
+    ensure_wal_once_sync,
+    open_ro_conn_sync,
+)
+
 logger = logging.getLogger("quantum_edge.nova.core_override")
 
 CALIB_FRAC = 0.70
@@ -41,6 +47,7 @@ SCALE_GRID = ("NATURAL_STRUCTURAL", "LEGACY")
 AGREE_GRID = ((1, 0), (2, 2))
 P_GRID = (0.0, 0.56, 0.60)
 OVERRIDE_CACHE_TTL = 60.0
+ALL_LIVE_CACHE_TTL = 15.0
 SOURCE = "NOVA_V11_2_DAILY_CORE_OVERRIDE"
 
 SCHEMA = """
@@ -96,7 +103,12 @@ def score_members(x: dict[str, np.ndarray], arrays: dict[tuple[str, str], tuple[
         if not U.can_lead(fid, tf):
             continue
         if not os.environ.get("PYTEST_CURRENT_TEST"):
-            time.sleep(0.002)
+            try:
+                from app.nova.router import active_foreground_requests
+
+                time.sleep(0.05 if active_foreground_requests() > 0 else 0.002)
+            except Exception:
+                time.sleep(0.002)
         plan = select_nova_exit_plan(fid, quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
         rs: dict[int, list[float]] = {1: [], -1: []}
         last = {1: -999, -1: -999}
@@ -223,21 +235,26 @@ class CoreOverrideStore:
         self._cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
         self._all_live_cache: Optional[tuple[float, list[dict[str, Any]]]] = None
 
-    def _conn(self) -> sqlite3.Connection:
+    def _resolve_path(self) -> Path:
         if self._db_path is not None:
-            p = Path(self._db_path)
-        else:
-            from app.nova.config_state import nova_db_path
+            return Path(self._db_path)
+        from app.nova.config_state import nova_db_path
 
-            p = nova_db_path()
+        return nova_db_path()
+
+    def _ro_conn(self) -> Optional[sqlite3.Connection]:
+        return open_ro_conn_sync(self._resolve_path())
+
+    def _conn(self) -> sqlite3.Connection:
+        p = self._resolve_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA busy_timeout=15000;")
         c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA temp_store=MEMORY;")
+        ensure_wal_once_sync(c, p)
         if not self._ready:
-            c.execute("PRAGMA journal_mode=WAL;")
             has_tbl = c.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v112_core_override'"
             ).fetchone()
@@ -264,7 +281,7 @@ class CoreOverrideStore:
                 default=str,
             ).encode()
         ).hexdigest()[:16]
-        core_copy["override_fp"] = ov_fp
+        ev_copy["override_fp"] = ov_fp
         with self._lock, self._conn() as c:
             c.execute("UPDATE v112_core_override SET active = 0 WHERE cell = ?", (cell,))
             c.execute(
@@ -276,38 +293,62 @@ class CoreOverrideStore:
                     json.dumps(ev_copy, ensure_ascii=False, default=str),
                 ),
             )
-            self._cache.pop(cell, None)
-            self._all_live_cache = None
+        self._cache.pop(cell, None)
+        self._all_live_cache = None
         return {"cell": cell, "activated_ts": act_ts, "holdout_start_ts": holdout_cut_ts, "tier": tier, "override_fp": ov_fp}
 
     def deactivate(self, cell: str) -> None:
         with self._lock, self._conn() as c:
             c.execute("UPDATE v112_core_override SET active = 0 WHERE cell = ?", (cell,))
-            self._cache.pop(cell, None)
-            self._all_live_cache = None
+        self._cache.pop(cell, None)
+        self._all_live_cache = None
 
     def live(self, cell: str) -> Optional[dict[str, Any]]:
         now = time.time()
         hit = self._cache.get(cell)
         if hit is not None and now - hit[0] < OVERRIDE_CACHE_TTL:
             return hit[1]
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT activated_ts, core_json, evidence_json FROM v112_core_override WHERE cell = ? AND active = 1 "
-                          "ORDER BY activated_ts DESC LIMIT 1", (cell,)).fetchone()
-        val = ({"activated_ts": int(r["activated_ts"]), "core": json.loads(r["core_json"]),
-                "evidence": json.loads(r["evidence_json"])} if r else None)
+        ro = self._ro_conn()
+        if ro is None:
+            return None
+        try:
+            r = ro.execute(
+                "SELECT activated_ts, core_json, evidence_json FROM v112_core_override WHERE cell = ? AND active = 1 "
+                "ORDER BY activated_ts DESC LIMIT 1",
+                (cell,),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            ro.close()
+        val = (
+            {
+                "activated_ts": int(r["activated_ts"]),
+                "core": json.loads(r["core_json"] or "{}"),
+                "evidence": json.loads(r["evidence_json"] or "{}"),
+            }
+            if r
+            else None
+        )
         self._cache[cell] = (now, val)
         return val
 
     def all_live(self) -> list[dict[str, Any]]:
         now = time.time()
         hit = self._all_live_cache
-        if hit is not None and (now - hit[0]) < OVERRIDE_CACHE_TTL:
+        if hit is not None and (now - hit[0]) < ALL_LIVE_CACHE_TTL:
             return hit[1]
-        with self._lock, self._conn() as c:
-            rows = c.execute(
+        ro = self._ro_conn()
+        if ro is None:
+            return []
+        try:
+            rows = ro.execute(
                 "SELECT cell, activated_ts, core_json, evidence_json FROM v112_core_override WHERE active = 1 ORDER BY cell"
             ).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            ro.close()
         out = [
             {
                 "cell": str(r["cell"]),
@@ -323,6 +364,7 @@ class CoreOverrideStore:
 
 _STORE: Optional[CoreOverrideStore] = None
 _STORE_LOCK = threading.Lock()
+_STATIC_LOCKED_CACHE: Optional[tuple[int, frozenset[str]]] = None
 
 
 def get_core_override_store() -> CoreOverrideStore:
@@ -344,9 +386,17 @@ GOLD_PROTECTED_LOCKED_CELLS: frozenset[str] = frozenset({"XAUUSD|5m", "XAUUSD|10
 
 
 def static_locked_cells() -> frozenset[str]:
-    """Static candidate winner list (V10 locked list + walk-forward lock list + protected XAUUSD 5m/10m winners)."""
-    from app.nova.engine import load_nova_registry
+    """Static candidate winner list cached in memory (reloaded ONLY if `nova_registry.json` mtime changes)."""
+    global _STATIC_LOCKED_CACHE
+    from app.nova.engine import REGISTRY_PATH, load_nova_registry
     from app.nova.evolution_v10 import LOCKED_CELLS
+
+    try:
+        mtime_ns = int(REGISTRY_PATH.stat().st_mtime_ns) if REGISTRY_PATH.exists() else 0
+    except Exception:
+        mtime_ns = -1
+    if _STATIC_LOCKED_CACHE is not None and _STATIC_LOCKED_CACHE[0] == mtime_ns:
+        return _STATIC_LOCKED_CACHE[1]
 
     summ = (load_nova_registry().get("summary") or {})
     extra: set[str] = set(GOLD_PROTECTED_LOCKED_CELLS)
@@ -354,16 +404,47 @@ def static_locked_cells() -> frozenset[str]:
         extra.update((summ.get(key) or {}).get("locked") or [])
         if len(extra) > len(GOLD_PROTECTED_LOCKED_CELLS):
             break
-    return frozenset(set(LOCKED_CELLS) | extra)
+    res = frozenset(set(LOCKED_CELLS) | extra)
+    _STATIC_LOCKED_CACHE = (mtime_ns, res)
+    return res
 
 
-def is_override_locked(cell: str) -> bool:
-    """True when `cell` is a protected XAUUSD 5m/10m winner OR in `static_locked_cells()` without live-forward breakdown."""
-    if str(cell or "").upper() in {c.upper() for c in GOLD_PROTECTED_LOCKED_CELLS}:
-        return True
+def _resolve_active_override_db_path(explicit_db_path: Optional[Path] = None) -> Path:
+    """Resolves the active NOVA SQLite path, honoring both `reset_for_tests(db)` and `monkeypatch.setattr(config_state, 'nova_db_path', ...)`."""
+    if explicit_db_path is not None:
+        return Path(explicit_db_path)
+    from app.config import settings
+    from app.nova.config_state import nova_db_path
+
+    cfg_p = Path(nova_db_path())
+    default_p = Path(settings.resolved_data_dir) / "qe_nova_signals.db"
+    st_p = get_core_override_store()._db_path
+    if st_p is None:
+        return cfg_p
+    # If `nova_db_path` was monkeypatched away from `default_p`, honor `cfg_p`
+    if cfg_p != default_p:
+        return cfg_p
+    return Path(st_p)
+
+
+def is_override_locked(
+    cell: str,
+    *,
+    stats: Optional[dict[str, Any]] = None,
+    db_path: Optional[Path] = None,
+) -> bool:
+    """
+    True when `cell` is effectively locked:
+      - `GOLD_PROTECTED_LOCKED_CELLS` (`XAUUSD|5m`, `XAUUSD|10m`) stay protected while combined active accuracy >= 60.0%.
+      - Non-gold `static_locked_cells()` stay locked ONLY IF measured OOS+live (`n >= 8`) is `>= 60.5%` AND `PF >= 1.10`
+        without live-forward breakdown. Any `< 60.5%` stale lock unlocks automatically (`False`).
+    """
+    if stats is None and db_path is None:
+        return cell in locked_cells()
     from app.nova.evolution_v10 import is_cell_effectively_locked
 
-    return is_cell_effectively_locked(cell, extra_locked=static_locked_cells())
+    eff_db = _resolve_active_override_db_path(db_path)
+    return is_cell_effectively_locked(cell, extra_locked=static_locked_cells(), db_path=eff_db, stats=stats)
 
 
 def is_healthy_winner_immune(
@@ -377,14 +458,14 @@ def is_healthy_winner_immune(
 ) -> bool:
     """
     Healthy Winner Immunity Invariant:
-      1. Protected `XAUUSD|5m` & `XAUUSD|10m` and effectively locked `LOCKED_CELLS` winners are always immune.
-      2. `XAUUSD|15m` is also immune whenever its accuracy is `>= 60.0%`.
+      1. Protected `XAUUSD|5m` & `XAUUSD|10m` (while `>= 60.0%`) and effectively locked `>= 60.5%` winners are immune.
+      2. `XAUUSD|15m` is also immune whenever its accuracy (`n >= 8`) is `>= 60.0%` (`PF >= 1.10`).
       3. Any cell with `live+OOS n >= 12`, `win_rate_pct >= 62.0`, and `profit_factor >= 1.15` (and NOT failing
          live-forward breakdown) remains 100% untouched.
     """
     sym_u = str(symbol or "").strip().upper()
     cell = f"{sym_u}|{tf}"
-    if is_override_locked(cell):
+    if is_override_locked(cell, stats=stats):
         return True
     if isinstance(stats, dict):
         n = int(stats.get("count", stats.get("resolved_count", 0)) or 0)
@@ -408,11 +489,10 @@ def is_healthy_winner_immune(
 
 
 def locked_cells() -> frozenset[str]:
-    """Effectively locked winners (healthy in live-forward; broken locks like ETH/USDT|10m are automatically unlocked)."""
-    from app.nova.evolution_v10 import is_cell_effectively_locked
+    """Effectively locked winners evaluated in `O(1)` batch SQLite read."""
+    from app.nova.evolution_v10 import batch_effective_locked_cells_sync
 
-    all_static = static_locked_cells()
-    return frozenset(c for c in all_static if c in GOLD_PROTECTED_LOCKED_CELLS or is_cell_effectively_locked(c, extra_locked=all_static))
+    return batch_effective_locked_cells_sync(static_locked_cells(), db_path=_resolve_active_override_db_path())
 
 
 def live_core_override_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
@@ -432,16 +512,24 @@ def live_core_override_for(symbol: str, tf: str) -> Optional[dict[str, Any]]:
 
 
 def all_live_overrides_map() -> dict[str, dict[str, Any]]:
-    """Returns `{cell: row}` for all active unlocked per-cell overrides in `v112_core_override`."""
+    """Returns `{cell: row}` for all active unlocked per-cell overrides in `O(1)` DB queries (batch lock check!)."""
     try:
-        rows = get_core_override_store().all_live()
-        st_locks = static_locked_cells()
-        return {
-            str(r["cell"]): r
-            for r in rows
-            if str(r["cell"]) not in GOLD_PROTECTED_LOCKED_CELLS
-            and (str(r["cell"]) not in st_locks or not is_override_locked(str(r["cell"])))
-        }
+        store = get_core_override_store()
+        rows = store.all_live()
+        if not rows:
+            return {}
+        eff_locked = locked_cells()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            ck = str(r["cell"])
+            if ck in eff_locked:
+                continue
+            if ck.upper().startswith("XAUUSD|"):
+                cd = r.get("core") or {}
+                if not (cd.get("gold_v12") or cd.get("gold_pro")):
+                    continue
+            out[ck] = r
+        return out
     except Exception:
         return {}
 
@@ -475,9 +563,77 @@ def apply_core_override(slot: dict[str, Any], symbol: str, tf: str) -> dict[str,
         "activated_ts": int(ov["activated_ts"]),
         "holdout_start_ts": holdout_cut_ts,
         "tier": str(ev_ov.get("tier") or "GRADUATED_60_PLUS"),
-        "override_fp": str(ov_core.get("override_fp") or ""),
+        "override_fp": str(ev_ov.get("override_fp") or ov_core.get("override_fp") or ""),
     }
     return out
+
+
+def blend_override_holdout_with_live_stats(
+    post_promo_live_rs: Sequence[float],
+    ov_row: Optional[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """
+    Combines post-promotion live-forward trade R outcomes (`< 8` rows so far) with a promoted per-cell override's
+    untouched blind `evidence["holdout"]` stats (`count`, `win_rate_pct`, `profit_factor`, `net_r`) so newly promoted
+    cells immediately surface their honest blind-holdout OOS accuracy instead of `None% · Ölçülüyor`.
+    """
+    if not isinstance(ov_row, dict):
+        return None
+    ev = ov_row.get("evidence") if isinstance(ov_row.get("evidence"), dict) else {}
+    h_ov = ev.get("holdout") if isinstance(ev.get("holdout"), dict) else None
+    if not isinstance(h_ov, dict):
+        return None
+    n_h = int(h_ov.get("count", h_ov.get("n", 0)) or 0)
+    if n_h <= 0:
+        return None
+    wr_h = float(h_ov.get("win_rate_pct", h_ov.get("wr", 0.0)) or 0.0)
+    if 0.0 < wr_h <= 1.0:
+        wr_h *= 100.0
+    pf_h = float(h_ov.get("profit_factor", h_ov.get("pf", 1.0)) or 0.0)
+    net_r_h = float(h_ov.get("net_r", 0.0) or 0.0)
+
+    live_a = [float(r) for r in post_promo_live_rs]
+    n_l = len(live_a)
+    if n_l == 0:
+        return {
+            "count": n_h,
+            "win_rate_pct": round(wr_h, 1),
+            "profit_factor": round(pf_h, 2),
+            "net_r": round(net_r_h, 2),
+            "holdout_count": n_h,
+            "live_count": 0,
+        }
+
+    h_wins = int(round(n_h * (wr_h / 100.0)))
+    if pf_h > 1.0001 and net_r_h > 0:
+        gl_h = net_r_h / (pf_h - 1.0)
+        gw_h = pf_h * gl_h
+    elif 0.0 < pf_h < 0.9999 and net_r_h < 0:
+        gl_h = (-net_r_h) / (1.0 - pf_h)
+        gw_h = pf_h * gl_h
+    else:
+        gl_h = max(0.0, float(n_h - h_wins) * 0.90)
+        gw_h = max(0.0, gl_h + net_r_h)
+
+    l_wins = sum(1 for r in live_a if r > 0)
+    gw_l = sum(r for r in live_a if r > 0)
+    gl_l = sum(-r for r in live_a if r <= 0)
+    net_l = sum(live_a)
+
+    tot_n = n_h + n_l
+    tot_wr = round(100.0 * (h_wins + l_wins) / tot_n, 1)
+    tot_gw = gw_h + gw_l
+    tot_gl = gl_h + gl_l
+    tot_pf = round(tot_gw / tot_gl, 2) if tot_gl > 1e-9 else (round(min(9.99, max(pf_h, tot_gw)), 2) if tot_gw > 0 else round(pf_h, 2))
+    tot_net_r = round(net_r_h + net_l, 2)
+    return {
+        "count": tot_n,
+        "win_rate_pct": tot_wr,
+        "profit_factor": tot_pf,
+        "net_r": tot_net_r,
+        "holdout_count": n_h,
+        "live_count": n_l,
+    }
 
 
 def active_engine_label(slot: dict[str, Any]) -> str:

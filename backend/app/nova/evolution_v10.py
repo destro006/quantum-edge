@@ -30,6 +30,11 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from app.nova.adaptive_weights import AdwinDetector
+from app.nova.config_state import (
+    _INITIALIZED_WAL_PATHS,
+    ensure_wal_once_sync,
+    open_ro_conn_sync,
+)
 
 TARGET_WR = 70.0
 TARGET_PF = 1.30
@@ -46,68 +51,333 @@ LIVE_LOCK_KEEP_MIN_NET_R = -5.0
 LIVE_LOCK_BREAK_WR = 50.0
 LIVE_LOCK_BREAK_PF = 0.88
 LIVE_LOCK_BREAK_NET_R = -6.0
+LOCK_MIN_MEASURED_N = 8
+LOCK_KEEP_OOS_MIN_WR = 60.5
+LOCK_KEEP_OOS_MIN_PF = 1.10
+GOLD_LOCK_KEEP_MIN_WR = 60.0
 EFFECTIVE_LOCK_TTL_SEC = 60.0
 _EFFECTIVE_LOCK_CACHE: dict[tuple[str, str], tuple[float, bool]] = {}
+_BATCH_LOCK_HEALTH_CACHE: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
+_REGISTRY_OOS_LOCK_CACHE: Optional[tuple[int, dict[str, tuple[int, float, float]], int]] = None
 _EFFECTIVE_LOCK_MUTEX = threading.RLock()
 
 
 def clear_effective_lock_cache() -> None:
     with _EFFECTIVE_LOCK_MUTEX:
         _EFFECTIVE_LOCK_CACHE.clear()
+        _BATCH_LOCK_HEALTH_CACHE.clear()
+
+
+def _registry_pair_slot_oos_map() -> tuple[dict[str, tuple[int, float, float]], int]:
+    """Cached map `{cell: (n, wr_pct, pf)}` + `reg_cutoff` from `nova_registry.json` pair_slots (invalidated only on mtime change)."""
+    global _REGISTRY_OOS_LOCK_CACHE
+    try:
+        from app.nova.engine import REGISTRY_PATH, load_nova_registry
+
+        mtime_ns = int(REGISTRY_PATH.stat().st_mtime_ns) if REGISTRY_PATH.exists() else 0
+    except Exception:
+        mtime_ns = -1
+    if _REGISTRY_OOS_LOCK_CACHE is not None and _REGISTRY_OOS_LOCK_CACHE[0] == mtime_ns:
+        return _REGISTRY_OOS_LOCK_CACHE[1], _REGISTRY_OOS_LOCK_CACHE[2]
+    out: dict[str, tuple[int, float, float]] = {}
+    reg_cutoff = 0
+    try:
+        from app.nova.engine import load_nova_registry
+
+        reg = load_nova_registry() or {}
+        reg_cutoff = int(reg.get("calibration_cutoff_ts") or 0)
+        for cell_k, sl in (reg.get("pair_slots") or {}).items():
+            if not isinstance(sl, dict):
+                continue
+            ev = sl.get("evidence") if isinstance(sl.get("evidence"), dict) else {}
+            ev_oos = (
+                ev.get("oos")
+                or ev.get("oos_15pct")
+                or ev.get("oos_30pct")
+                or (sl.get("oos") if isinstance(sl.get("oos"), dict) else None)
+            )
+            if isinstance(ev_oos, dict):
+                n_ev = int(ev_oos.get("n", ev_oos.get("count", 0)) or 0)
+                wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
+                if n_ev >= 1 and wr_raw is not None:
+                    wr_f = float(wr_raw)
+                    if 0.0 < wr_f <= 1.0:
+                        wr_f *= 100.0
+                    pf_f = float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0)
+                    out[str(cell_k)] = (n_ev, round(wr_f, 1), round(pf_f, 2))
+    except Exception:
+        pass
+    _REGISTRY_OOS_LOCK_CACHE = (mtime_ns, out, reg_cutoff)
+    return out, reg_cutoff
+
+
+def _batch_read_lock_health_sync(
+    candidate_cells: frozenset[str],
+    db_path: Optional[Path] = None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Batch-reads live-forward AND combined post-cutoff OOS+live health across ALL `candidate_cells` in ONE single
+    read-only SQLite query cached for `60s` (`O(1)` DB queries even when 300+ overrides exist!).
+    """
+    from app.nova.config_state import nova_db_path
+
+    p = Path(db_path) if db_path is not None else nova_db_path()
+    try:
+        db_key = str(p.resolve())
+    except Exception:
+        db_key = str(p)
+    now = time.time()
+    with _EFFECTIVE_LOCK_MUTEX:
+        hit = _BATCH_LOCK_HEALTH_CACHE.get(db_key)
+        if hit is not None and (now - hit[0]) < EFFECTIVE_LOCK_TTL_SEC:
+            cached_map = hit[1]
+            if candidate_cells.issubset(cached_map.keys()):
+                return cached_map
+
+    empty_entry = {
+        "lf": {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0},
+        "oos": {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0},
+    }
+    health_map: dict[str, dict[str, Any]] = {
+        c: {"lf": dict(empty_entry["lf"]), "oos": dict(empty_entry["oos"])} for c in candidate_cells
+    }
+    ro = open_ro_conn_sync(p)
+    if ro is None:
+        with _EFFECTIVE_LOCK_MUTEX:
+            _BATCH_LOCK_HEALTH_CACHE[db_key] = (now, health_map)
+        return health_map
+
+    _, reg_cutoff = _registry_pair_slot_oos_map()
+    slot_cut_by_cell: dict[str, int] = {}
+    slot_fp_by_cell: dict[str, str] = {}
+    try:
+        from app.nova.engine import load_nova_registry
+        from app.nova.ledger import _augment_runtime_gold_slot, slot_fingerprint
+
+        reg = load_nova_registry() or {}
+        pair_slots = reg.get("pair_slots") or {}
+        for ck in candidate_cells:
+            if "|" not in ck:
+                continue
+            s_c, t_c = ck.split("|", 1)
+            sl = pair_slots.get(ck)
+            if isinstance(sl, dict):
+                eff_sl = _augment_runtime_gold_slot(s_c, t_c, sl)
+                slot_cut_by_cell[ck] = int(eff_sl.get("calibration_cutoff_ts") or reg_cutoff or 0)
+                slot_fp_by_cell[ck] = slot_fingerprint(eff_sl)
+            else:
+                slot_cut_by_cell[ck] = reg_cutoff
+    except Exception:
+        pass
+
+    syms = sorted({c.split("|", 1)[0] for c in candidate_cells if "|" in c})
+    lf_rs_by_cell: dict[str, list[float]] = {}
+    oos_rs_by_cell: dict[str, list[float]] = {}
+    try:
+        if syms:
+            ph = ",".join("?" for _ in syms)
+            try:
+                rows = ro.execute(
+                    f"""
+                    SELECT symbol, timeframe, bar_ts, slot_fp, is_live_forward, realized_r
+                    FROM nova_signal_ledger
+                    WHERE symbol IN ({ph}) AND outcome IN ('TP_HIT', 'SL_HIT')
+                    """,
+                    tuple(syms),
+                ).fetchall()
+            except sqlite3.Error:
+                rows = []
+            for r in rows:
+                ck = f"{r['symbol']}|{r['timeframe']}"
+                if ck not in health_map:
+                    continue
+                act_fp = slot_fp_by_cell.get(ck, "")
+                r_fp = str(r["slot_fp"] or "")
+                is_lf = int(r["is_live_forward"] or 0) == 1
+                rv = float(r["realized_r"] or 0.0)
+                if is_lf:
+                    if (not act_fp) or (r_fp in ("", act_fp)):
+                        lf_rs_by_cell.setdefault(ck, []).append(rv)
+                        oos_rs_by_cell.setdefault(ck, []).append(rv)
+                else:
+                    cut_c = slot_cut_by_cell.get(ck, reg_cutoff)
+                    if ((not act_fp) or (r_fp in ("", act_fp))) and (cut_c <= 0 or int(r["bar_ts"] or 0) >= cut_c):
+                        oos_rs_by_cell.setdefault(ck, []).append(rv)
+
+            # Fallback to latest governor snapshot (`v101_daily_accuracy`) for cells where ledger OOS count < 8
+            try:
+                run_row = ro.execute(
+                    "SELECT run_id FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1"
+                ).fetchone()
+                if run_row is not None:
+                    c_ph = ",".join("?" for _ in candidate_cells)
+                    g_rows = ro.execute(
+                        f"SELECT cell, stats_json FROM v101_daily_accuracy WHERE run_id = ? AND cell IN ({c_ph})",
+                        (int(run_row[0]), *sorted(candidate_cells)),
+                    ).fetchall()
+                    for gr in g_rows:
+                        ck = str(gr["cell"])
+                        if len(oos_rs_by_cell.get(ck, ())) >= LOCK_MIN_MEASURED_N:
+                            continue
+                        st_j = json.loads(gr["stats_json"] or "{}") if gr["stats_json"] else {}
+                        g30 = st_j.get("30g") if isinstance(st_j.get("30g"), dict) else {}
+                        gall = st_j.get("oos_tum") if isinstance(st_j.get("oos_tum"), dict) else {}
+                        gpick = g30 if int(g30.get("count") or 0) >= LOCK_MIN_MEASURED_N else gall
+                        if isinstance(gpick, dict) and int(gpick.get("count") or 0) >= 1:
+                            health_map[ck]["oos"] = {
+                                "count": int(gpick.get("count") or 0),
+                                "win_rate_pct": float(gpick.get("win_rate_pct") or 0.0),
+                                "profit_factor": float(gpick.get("profit_factor") or 0.0),
+                                "net_r": float(gpick.get("net_r") or 0.0),
+                            }
+            except sqlite3.Error:
+                pass
+    finally:
+        ro.close()
+
+    for ck, rs_lf in lf_rs_by_cell.items():
+        st = r_stats(rs_lf)
+        health_map[ck]["lf"] = {
+            "count": int(st["n"]),
+            "win_rate_pct": float(st["win_rate_pct"]),
+            "profit_factor": float(st["profit_factor"]),
+            "net_r": float(st["net_r"]),
+        }
+    for ck, rs_oos in oos_rs_by_cell.items():
+        st = r_stats(rs_oos)
+        health_map[ck]["oos"] = {
+            "count": int(st["n"]),
+            "win_rate_pct": float(st["win_rate_pct"]),
+            "profit_factor": float(st["profit_factor"]),
+            "net_r": float(st["net_r"]),
+        }
+
+    # Also merge warm in-memory `_NOVA_EVAL_CACHE` if DB hasn't persisted replay rows yet
+    if db_path is None:
+        try:
+            from app.nova.router import _NOVA_EVAL_CACHE
+            from app.nova.simulator import summarize_nova_signals
+
+            for ck in candidate_cells:
+                if int(health_map[ck]["oos"]["count"]) >= LOCK_MIN_MEASURED_N or "|" not in ck:
+                    continue
+                s_c, t_c = ck.split("|", 1)
+                m_hit = _NOVA_EVAL_CACHE.get((s_c, t_c))
+                if m_hit is not None:
+                    p_rows = m_hit.get("persisted_active") or m_hit.get("persisted_all") or m_hit.get("all_sigs") or []
+                    eff_c = int(m_hit.get("calibration_cutoff_ts") or slot_cut_by_cell.get(ck, reg_cutoff) or 0)
+                    oos_r = [
+                        s
+                        for s in p_rows
+                        if s.get("is_live_forward") or (eff_c <= 0 or int(s.get("bar_ts") or 0) >= eff_c)
+                    ]
+                    st_m = summarize_nova_signals(oos_r)
+                    if int(st_m.get("count") or 0) > int(health_map[ck]["oos"]["count"]):
+                        health_map[ck]["oos"] = {
+                            "count": int(st_m["count"]),
+                            "win_rate_pct": float(st_m["win_rate_pct"]),
+                            "profit_factor": float(st_m["profit_factor"]),
+                            "net_r": float(st_m["net_r"]),
+                        }
+        except Exception:
+            pass
+
+    with _EFFECTIVE_LOCK_MUTEX:
+        _BATCH_LOCK_HEALTH_CACHE[db_key] = (now, health_map)
+    return health_map
 
 
 def live_forward_cell_health_sync(cell: str, db_path: Optional[Path] = None) -> dict[str, Any]:
     """Reads active-slot `is_live_forward = 1` resolved trades for `SYMBOL|TF` from `nova_signal_ledger`."""
     if "|" not in str(cell or ""):
         return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
-    sym, tf = str(cell).split("|", 1)
     try:
-        from app.nova.config_state import nova_db_path
+        from app.nova.core_override import static_locked_cells
 
-        p = Path(db_path) if db_path is not None else nova_db_path()
-        if not p.exists():
-            return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
-        try:
-            conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=2.0)
-        except Exception:
-            conn = sqlite3.connect(str(p), timeout=2.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            rows = conn.execute(
-                """
-                SELECT slot_fp, realized_r
-                FROM nova_signal_ledger
-                WHERE symbol = ? AND timeframe = ? AND is_live_forward = 1 AND outcome IN ('TP_HIT', 'SL_HIT')
-                """,
-                (sym, tf),
-            ).fetchall()
-        finally:
-            conn.close()
-        if not rows:
-            return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
-        active_fp = ""
-        try:
-            from app.market.instruments import POOL_80_INSTRUMENTS, get_instrument
-            from app.nova.ledger import active_slot_fingerprint
-
-            sp = POOL_80_INSTRUMENTS.get(sym) or get_instrument(sym)
-            active_fp = active_slot_fingerprint(sp.symbol, sp.asset_class, tf)
-        except Exception:
-            active_fp = ""
-        rs = [
-            float(r["realized_r"] or 0.0)
-            for r in rows
-            if (not active_fp) or (str(r["slot_fp"] or "") in ("", active_fp))
-        ]
-        st = r_stats(rs)
-        return {
-            "count": int(st["n"]),
-            "win_rate_pct": float(st["win_rate_pct"]),
-            "profit_factor": float(st["profit_factor"]),
-            "net_r": float(st["net_r"]),
-        }
+        cands = static_locked_cells() | frozenset({str(cell)})
     except Exception:
-        return {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+        cands = LOCKED_CELLS | frozenset({str(cell)})
+    h_map = _batch_read_lock_health_sync(cands, db_path=db_path)
+    return dict((h_map.get(str(cell)) or {}).get("lf") or {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0})
+
+
+def _decide_cell_lock_from_health(
+    cell: str,
+    entry: Optional[dict[str, Any]],
+    reg_oos_map: dict[str, tuple[int, float, float]],
+    *,
+    stats: Optional[dict[str, Any]] = None,
+) -> bool:
+    from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
+    is_gold_protected = cell in GOLD_PROTECTED_LOCKED_CELLS
+    lf = (entry or {}).get("lf") or {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+    db_oos = (entry or {}).get("oos") or {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0}
+
+    # Explicit caller `stats` (if `n >= 8`) takes highest priority, followed by DB OOS+live (`n >= 8`), then registry OOS
+    st_n = int((stats or {}).get("count", (stats or {}).get("resolved_count", 0)) or 0) if isinstance(stats, dict) else 0
+    if st_n >= LOCK_MIN_MEASURED_N:
+        m_n = st_n
+        m_wr = float((stats or {}).get("win_rate_pct", (stats or {}).get("accuracy_pct", 0.0)) or 0.0)
+        m_pf = float((stats or {}).get("profit_factor", 1.15) or 0.0)
+    elif int(db_oos.get("count") or 0) >= LOCK_MIN_MEASURED_N:
+        m_n = int(db_oos["count"])
+        m_wr = float(db_oos["win_rate_pct"])
+        m_pf = float(db_oos["profit_factor"])
+    elif (not is_gold_protected) and cell in reg_oos_map and reg_oos_map[cell][0] >= LOCK_MIN_MEASURED_N:
+        m_n, m_wr, m_pf = reg_oos_map[cell]
+    else:
+        m_n, m_wr, m_pf = 0, 0.0, 0.0
+
+    # 1. Protected Gold cells (`XAUUSD|5m`, `XAUUSD|10m`) stay protected while combined active accuracy >= 60.0% (or unmeasured)
+    if is_gold_protected:
+        if m_n >= LOCK_MIN_MEASURED_N and m_wr < GOLD_LOCK_KEEP_MIN_WR:
+            return False
+        return True
+
+    # 2. Live-forward breakdown circuit breaker (`ETH/USDT|10m` regime-shift protection)
+    lf_count = int(lf.get("count") or 0)
+    lf_wr = float(lf.get("win_rate_pct") or 0.0)
+    lf_pf = float(lf.get("profit_factor") or 0.0)
+    lf_net_r = float(lf.get("net_r") or 0.0)
+    if lf_count >= LIVE_LOCK_BREAK_MIN_TRADES:
+        if lf_wr < LIVE_LOCK_BREAK_WR or lf_pf < LIVE_LOCK_BREAK_PF or lf_net_r <= LIVE_LOCK_BREAK_NET_R:
+            return False
+        if not (
+            lf_wr >= LIVE_LOCK_KEEP_MIN_WR
+            and lf_pf >= LIVE_LOCK_KEEP_MIN_PF
+            and lf_net_r > LIVE_LOCK_KEEP_MIN_NET_R
+        ):
+            return False
+
+    # 3. V13.1 Sub-60% Stale Lock Auto-Unlock: non-gold locked cells stay locked ONLY IF measured OOS+live (`n >= 8`)
+    #    achieves `WR >= 60.5%` AND `PF >= 1.10`. Any `< 60.5%` cell unlocks immediately for ReactiveBrainTrainer!
+    if m_n >= LOCK_MIN_MEASURED_N:
+        return bool(m_wr >= LOCK_KEEP_OOS_MIN_WR and m_pf >= LOCK_KEEP_OOS_MIN_PF)
+
+    return True
+
+
+def batch_effective_locked_cells_sync(
+    candidate_cells: Optional[frozenset[str]] = None,
+    *,
+    db_path: Optional[Path] = None,
+) -> frozenset[str]:
+    """Evaluates effective locks for all `candidate_cells` in `O(1)` DB queries (single batch WAL read)."""
+    if candidate_cells is None:
+        try:
+            from app.nova.core_override import static_locked_cells
+
+            cands = static_locked_cells()
+        except Exception:
+            cands = LOCKED_CELLS
+    else:
+        cands = LOCKED_CELLS | candidate_cells
+    h_map = _batch_read_lock_health_sync(cands, db_path=db_path)
+    reg_oos_map, _ = _registry_pair_slot_oos_map()
+    return frozenset(
+        c for c in cands if _decide_cell_lock_from_health(c, h_map.get(c), reg_oos_map)
+    )
 
 
 def is_cell_effectively_locked(
@@ -115,23 +385,29 @@ def is_cell_effectively_locked(
     *,
     extra_locked: Optional[frozenset[str]] = None,
     db_path: Optional[Path] = None,
+    stats: Optional[dict[str, Any]] = None,
 ) -> bool:
     """
-    Dynamic live-forward breakdown circuit breaker for `LOCKED_CELLS`:
-      - If `cell` is not in `LOCKED_CELLS` (or `extra_locked`): returns `False`.
-      - Keeps `cell` locked ONLY while active-slot live-forward resolved trades satisfy
-        `lf_count < 14` OR (`lf_wr_pct >= 53.0` AND `lf_pf >= 1.05` AND `lf_net_r > -5.0`).
-      - Trips open (`False`) as soon as live-forward trading breaks down (e.g. `ETH/USDT|10m`: 48 trades, 45.8% WR, -14.98R).
+    Dynamic OOS + live-forward accuracy gate for `LOCKED_CELLS` / `static_locked_cells()`:
+      - `GOLD_PROTECTED_LOCKED_CELLS` (`XAUUSD|5m`, `XAUUSD|10m`) remain protected while combined active accuracy >= 60.0%.
+      - All other cells remain locked ONLY IF measured OOS+live accuracy (`n >= 8`) is `>= 60.5%` AND `PF >= 1.10`
+        and live-forward trading has not broken down. Sub-60% stale locks unlock automatically!
     """
     base = LOCKED_CELLS if extra_locked is None else (LOCKED_CELLS | extra_locked)
     if cell not in base:
         return False
+    if stats is not None:
+        h_map = _batch_read_lock_health_sync(base, db_path=db_path)
+        reg_oos_map, _ = _registry_pair_slot_oos_map()
+        return _decide_cell_lock_from_health(cell, h_map.get(cell), reg_oos_map, stats=stats)
+
     try:
         from app.nova.config_state import nova_db_path
 
-        db_key = str(Path(db_path) if db_path is not None else nova_db_path())
+        p = Path(db_path) if db_path is not None else nova_db_path()
+        db_key = str(p.resolve())
     except Exception:
-        db_key = ""
+        db_key = str(db_path or "")
     cache_key = (db_key, cell)
     now = time.time()
     with _EFFECTIVE_LOCK_MUTEX:
@@ -139,22 +415,9 @@ def is_cell_effectively_locked(
         if hit is not None and (now - hit[0]) < EFFECTIVE_LOCK_TTL_SEC:
             return hit[1]
 
-    lf = live_forward_cell_health_sync(cell, db_path=db_path)
-    lf_count = int(lf["count"])
-    lf_wr = float(lf["win_rate_pct"])
-    lf_pf = float(lf["profit_factor"])
-    lf_net_r = float(lf["net_r"])
-
-    if lf_count < LIVE_LOCK_BREAK_MIN_TRADES:
-        locked = True
-    elif lf_wr < LIVE_LOCK_BREAK_WR or lf_pf < LIVE_LOCK_BREAK_PF or lf_net_r <= LIVE_LOCK_BREAK_NET_R:
-        locked = False
-    else:
-        locked = bool(
-            lf_wr >= LIVE_LOCK_KEEP_MIN_WR
-            and lf_pf >= LIVE_LOCK_KEEP_MIN_PF
-            and lf_net_r > LIVE_LOCK_KEEP_MIN_NET_R
-        )
+    h_map = _batch_read_lock_health_sync(base, db_path=db_path)
+    reg_oos_map, _ = _registry_pair_slot_oos_map()
+    locked = _decide_cell_lock_from_health(cell, h_map.get(cell), reg_oos_map)
 
     with _EFFECTIVE_LOCK_MUTEX:
         _EFFECTIVE_LOCK_CACHE[cache_key] = (now, locked)
@@ -395,20 +658,32 @@ class EvolutionStore:
         self._lock = threading.RLock()
         self._ready: Optional[str] = None
 
-    def _conn(self) -> sqlite3.Connection:
+    def _resolve_path(self) -> Path:
         if self._db_path is not None:
-            p = Path(self._db_path)
-        else:
-            from app.nova.config_state import nova_db_path
+            return Path(self._db_path)
+        from app.nova.config_state import nova_db_path
 
-            p = nova_db_path()
+        return nova_db_path()
+
+    def _ro_conn(self) -> Optional[sqlite3.Connection]:
+        return open_ro_conn_sync(self._resolve_path())
+
+    def _conn(self) -> sqlite3.Connection:
+        p = self._resolve_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA synchronous=NORMAL;")
+        c.execute("PRAGMA temp_store=MEMORY;")
+        ensure_wal_once_sync(c, p)
         if self._ready != str(p):
-            c.execute("PRAGMA journal_mode=WAL")
-            c.executescript(DDL)
-            c.commit()
+            has_tbl = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v10_evolution_log'"
+            ).fetchone()
+            if not has_tbl:
+                c.executescript(DDL)
+                c.commit()
             self._ready = str(p)
         return c
 
@@ -418,11 +693,18 @@ class EvolutionStore:
                       (cell, tier, arm, decision, json.dumps(causes), json.dumps(result, ensure_ascii=False, default=str), int(time.time())))
 
     def recent_log(self, cell: Optional[str] = None, limit: int = 30) -> list[dict[str, Any]]:
+        ro = self._ro_conn()
+        if ro is None:
+            return []
         q, a = "SELECT * FROM v10_evolution_log", []
         if cell:
             q, a = q + " WHERE cell=?", [cell]
-        with self._lock, self._conn() as c:
-            rows = c.execute(q + " ORDER BY id DESC LIMIT ?", (*a, int(limit))).fetchall()
+        try:
+            rows = ro.execute(q + " ORDER BY id DESC LIMIT ?", (*a, int(limit))).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            ro.close()
         return [{"cell": r["cell"], "tier": r["tier"], "arm": r["arm"], "decision": r["decision"], "causes": json.loads(r["causes_json"]),
                  "result": json.loads(r["result_json"]), "created_ts": int(r["created_ts"])} for r in rows]
 
@@ -432,13 +714,27 @@ class EvolutionStore:
                       (cell, int(ts or time.time()), json.dumps(plan)))
 
     def timeline(self, cell: str) -> list[tuple[int, dict[str, Any]]]:
-        with self._lock, self._conn() as c:
-            rows = c.execute("SELECT activated_ts, plan_json FROM v10_cell_policy WHERE cell=? ORDER BY activated_ts", (cell,)).fetchall()
+        ro = self._ro_conn()
+        if ro is None:
+            return []
+        try:
+            rows = ro.execute("SELECT activated_ts, plan_json FROM v10_cell_policy WHERE cell=? ORDER BY activated_ts", (cell,)).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            ro.close()
         return [(int(r["activated_ts"]), json.loads(r["plan_json"])) for r in rows]
 
     def bandit(self, cell: str) -> tuple[ContextualThompson, int]:
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT post_json, last_attempt_ts FROM v10_bandit WHERE cell=?", (cell,)).fetchone()
+        ro = self._ro_conn()
+        if ro is None:
+            return ContextualThompson(), 0
+        try:
+            r = ro.execute("SELECT post_json, last_attempt_ts FROM v10_bandit WHERE cell=?", (cell,)).fetchone()
+        except sqlite3.Error:
+            return ContextualThompson(), 0
+        finally:
+            ro.close()
         if r is None:
             return ContextualThompson(), 0
         return ContextualThompson.from_json(r["post_json"]), int(r["last_attempt_ts"])

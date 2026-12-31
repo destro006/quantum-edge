@@ -442,8 +442,8 @@ def test_phase4_daily_brain_report_guest_member_200_zero_ip_leak_and_admin_403(
     reset_governor_store_for_tests(db)
     trainer = reset_reactive_brain_for_tests(db)
 
-    # Healthy locked winner (`GBPUSD|5m` in static_locked_cells) is rejected from enqueue; unlocked `EURUSD|5m` enqueues cleanly
-    assert trainer.store.enqueue_cell("GBPUSD", "5m", trigger_code="SL_HIT_PAIN", discomfort_score=74.0) is False
+    # Healthy locked winner (`GBPUSD|1h` 63.0% OOS in static_locked_cells) is rejected from enqueue; unlocked `EURUSD|5m` enqueues cleanly
+    assert trainer.store.enqueue_cell("GBPUSD", "1h", trigger_code="SL_HIT_PAIN", discomfort_score=74.0) is False
     assert trainer.store.enqueue_cell("EURUSD", "5m", trigger_code="SL_HIT_PAIN", discomfort_score=74.0) is True
     item = trainer.store.pop_next_queued()
     assert item is not None

@@ -19,7 +19,12 @@ import threading
 from typing import Any, Optional, Sequence
 
 from app.nova import NOVA_ENGINE_VERSION, compatible_versions
-from app.nova.config_state import nova_db_path
+from app.nova.config_state import (
+    _INITIALIZED_WAL_PATHS,
+    ensure_wal_once_sync,
+    nova_db_path,
+    open_ro_conn_sync,
+)
 
 MAX_NOVA_LEDGER_ROWS = 5000  # legacy name (kept for imports); pruning is per cell since V12.2
 MAX_NOVA_REPLAY_ROWS_PER_CELL = 1200
@@ -171,7 +176,7 @@ def _merge_override_dict_pure(slot: dict[str, Any], symbol: str, ov: Optional[di
         "activated_ts": int(ov.get("activated_ts") or 0),
         "holdout_start_ts": holdout_cut_ts,
         "tier": str(ev_ov.get("tier") or "GRADUATED_60_PLUS"),
-        "override_fp": str(ov_core.get("override_fp") or ""),
+        "override_fp": str(ev_ov.get("override_fp") or ov_core.get("override_fp") or ""),
     }
     return out
 
@@ -435,6 +440,10 @@ def _ensure_schema_and_version_isolation(conn: sqlite3.Connection, db_key: str) 
     _SCHEMA_VERIFIED_PATHS.add(db_key)
 
 
+def _ro_conn(db_path: Optional[Path] = None) -> Optional[sqlite3.Connection]:
+    return open_ro_conn_sync(db_path or nova_db_path())
+
+
 def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
     from app.core.volume_guard import is_sqlite_disk_full_error, resolve_tmp_fallback_db_path
 
@@ -445,10 +454,10 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
         conn.execute("PRAGMA busy_timeout=15000")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
+        ensure_wal_once_sync(conn, target)
         if str(target) not in _SCHEMA_VERIFIED_PATHS:
             with _SCHEMA_LOCK:
                 if str(target) not in _SCHEMA_VERIFIED_PATHS:
-                    conn.execute("PRAGMA journal_mode=WAL")
                     conn.executescript(DDL_LEDGER)
                     _ensure_schema_and_version_isolation(conn, str(target))
         return conn
@@ -457,6 +466,7 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
             tmp_p = resolve_tmp_fallback_db_path("qe_nova_signals_fallback.db")
             conn = sqlite3.connect(str(tmp_p), timeout=12.0)
             conn.row_factory = sqlite3.Row
+            ensure_wal_once_sync(conn, tmp_p)
             with _SCHEMA_LOCK:
                 conn.executescript(DDL_LEDGER)
                 _ensure_schema_and_version_isolation(conn, str(tmp_p))
@@ -843,18 +853,23 @@ def sync_and_read_nova_ledger_sync(
 def forward_ledger_summary_sync(db_path: Optional[Path] = None, limit: int = 25) -> dict[str, Any]:
     from app.nova.simulator import summarize_nova_signals
 
-    conn = _connect_ledger_sync(db_path)
+    ro = _ro_conn(db_path)
+    if ro is None:
+        empty = summarize_nova_signals([])
+        return {"forward_stats": empty, "all_recorded_stats": empty, "recent_signals": []}
     try:
-        # Light columns only, oldest first (drawdown is path dependent); full rows only for the recent list.
-        light = conn.execute(
+        light = ro.execute(
             "SELECT outcome, realized_r, quality_grade, direction, tp1_hit, is_live_forward"
             " FROM nova_signal_ledger ORDER BY bar_ts ASC"
         ).fetchall()
-        recent = [_row_to_signal_dict(r) for r in conn.execute(
+        recent = [_row_to_signal_dict(r) for r in ro.execute(
             "SELECT * FROM nova_signal_ledger ORDER BY bar_ts DESC LIMIT ?", (int(limit),)
         ).fetchall()]
+    except sqlite3.Error:
+        empty = summarize_nova_signals([])
+        return {"forward_stats": empty, "all_recorded_stats": empty, "recent_signals": []}
     finally:
-        conn.close()
+        ro.close()
 
     rows = [
         {"outcome": r[0], "realized_r": float(r[1] or 0.0), "quality_grade": r[2], "direction": r[3],
@@ -874,12 +889,14 @@ def resolved_live_forward_rows_sync(since_ts: int, db_path: Optional[Path] = Non
     Resolved NOVA signals that were live-forward (first seen after registration, never replayed), from the current
     ledger and the archive of earlier engine versions, oldest first. Feeds the brain's 14-day forward scorecard.
     """
-    conn = _connect_ledger_sync(db_path)
+    ro = _ro_conn(db_path)
+    if ro is None:
+        return []
     out: list[dict[str, Any]] = []
     try:
         for table in ("nova_signal_ledger", "nova_signal_ledger_archive"):
             try:
-                rows = conn.execute(
+                rows = ro.execute(
                     f"SELECT symbol, timeframe, bar_ts, direction, outcome, realized_r, resolved_ts, engine_version, cost_r "
                     f"FROM {table} WHERE is_live_forward = 1 AND outcome IN ('TP_HIT', 'SL_HIT') "
                     f"AND resolved_ts IS NOT NULL AND resolved_ts >= ? ORDER BY resolved_ts ASC LIMIT ?",
@@ -889,7 +906,7 @@ def resolved_live_forward_rows_sync(since_ts: int, db_path: Optional[Path] = Non
                 continue
             out.extend(dict(r) for r in rows)
     finally:
-        conn.close()
+        ro.close()
     seen: set[tuple[str, str, int]] = set()
     uniq = []
     for r in sorted(out, key=lambda z: int(z["resolved_ts"])):

@@ -63,3 +63,4 @@ tools/.bt_cache/
 
 # Claude reviewer write token (local only; same value as Railway CLAUDE_REVIEW_TOKEN)
 .reviewer_token
+PROGRESS.md

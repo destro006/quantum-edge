@@ -7,7 +7,60 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Optional
+
+# Process-wide WAL initialization registry: `PRAGMA journal_mode=WAL` acquires an exclusive lock in SQLite,
+# so it MUST execute at most ONCE per DB file path per process across all NOVA stores.
+_INITIALIZED_WAL_PATHS: set[str] = set()
+_WAL_INIT_LOCK = threading.Lock()
+
+
+def _norm_db_key(db_path: Path) -> str:
+    try:
+        return str(Path(db_path).resolve())
+    except Exception:
+        return str(db_path)
+
+
+def ensure_wal_once_sync(conn: sqlite3.Connection, db_path: Path) -> None:
+    key = _norm_db_key(db_path)
+    if key in _INITIALIZED_WAL_PATHS:
+        return
+    with _WAL_INIT_LOCK:
+        if key in _INITIALIZED_WAL_PATHS:
+            return
+        conn.execute("PRAGMA journal_mode=WAL;")
+        _INITIALIZED_WAL_PATHS.add(key)
+
+
+def open_ro_conn_sync(db_path: Optional[Path] = None, *, timeout: float = 2.0) -> Optional[sqlite3.Connection]:
+    """
+    Opens a zero-lock read-only SQLite connection (`?mode=ro`, `isolation_level=None`, `query_only=ON`).
+    Never acquires store mutexes and never runs `PRAGMA journal_mode=WAL`, so readers never stall behind active writers.
+    Returns `None` if the database file does not exist yet.
+    """
+    target = Path(db_path) if db_path is not None else nova_db_path()
+    if not target.exists():
+        return None
+    try:
+        conn = sqlite3.connect(
+            f"file:{target.as_posix()}?mode=ro",
+            uri=True,
+            timeout=float(timeout),
+            isolation_level=None,
+        )
+    except sqlite3.OperationalError:
+        if not target.exists():
+            return None
+        conn = sqlite3.connect(str(target), timeout=float(timeout), isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout=1500;")
+        conn.execute("PRAGMA query_only=ON;")
+    except sqlite3.Error:
+        pass
+    return conn
 
 DDL_CONFIG = """
 CREATE TABLE IF NOT EXISTS nova_runtime_config (
@@ -51,14 +104,15 @@ def _connect_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
     from app.core.volume_guard import is_sqlite_disk_full_error, resolve_tmp_fallback_db_path
 
     target = db_path or nova_db_path()
-    t_str = str(target)
+    t_str = _norm_db_key(target)
     try:
-        conn = sqlite3.connect(t_str, timeout=12.0)
+        conn = sqlite3.connect(str(target), timeout=12.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=12000")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        ensure_wal_once_sync(conn, target)
         if t_str not in _CONFIG_SCHEMA_READY or not target.exists():
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA temp_store=MEMORY")
             conn.executescript(DDL_CONFIG)
             _CONFIG_SCHEMA_READY.add(t_str)
         return conn
@@ -67,6 +121,7 @@ def _connect_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
             tmp_p = resolve_tmp_fallback_db_path("qe_nova_signals_fallback.db")
             conn = sqlite3.connect(str(tmp_p), timeout=12.0)
             conn.row_factory = sqlite3.Row
+            ensure_wal_once_sync(conn, tmp_p)
             conn.executescript(DDL_CONFIG)
             return conn
         raise
@@ -83,20 +138,25 @@ def _parse_bool(raw: Any, default: bool) -> bool:
 def get_nova_config_sync(db_path: Optional[Path] = None) -> dict[str, Any]:
     import time as _time
 
-    key = str(db_path or nova_db_path())
+    target = db_path or nova_db_path()
+    key = _norm_db_key(target)
     now_m = _time.monotonic()
     hit = _CONFIG_MEM_CACHE.get(key)
     if hit is not None and (now_m - hit[0]) < _CONFIG_TTL_SEC:
         return dict(hit[1])
 
-    conn = _connect_sync(db_path)
-    try:
-        rows = {
-            str(r["key"]): (str(r["val"]), str(r["updated_at"]))
-            for r in conn.execute("SELECT key, val, updated_at FROM nova_runtime_config")
-        }
-    finally:
-        conn.close()
+    rows: dict[str, tuple[str, str]] = {}
+    ro = open_ro_conn_sync(target)
+    if ro is not None:
+        try:
+            rows = {
+                str(r["key"]): (str(r["val"]), str(r["updated_at"]))
+                for r in ro.execute("SELECT key, val, updated_at FROM nova_runtime_config")
+            }
+        except sqlite3.Error:
+            rows = {}
+        finally:
+            ro.close()
 
     def _b(k: str, d: bool) -> bool:
         return _parse_bool(rows[k][0], d) if k in rows else d

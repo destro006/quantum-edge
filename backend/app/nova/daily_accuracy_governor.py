@@ -35,6 +35,12 @@ from typing import Any, Awaitable, Callable, Optional, Sequence
 
 import numpy as np
 
+from app.nova.config_state import (
+    _INITIALIZED_WAL_PATHS,
+    ensure_wal_once_sync,
+    open_ro_conn_sync,
+)
+
 logger = logging.getLogger(__name__)
 
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
@@ -220,21 +226,26 @@ class GovernorStore:
         self._ready = False
         self._shield_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
 
-    def _conn(self) -> sqlite3.Connection:
+    def _resolve_path(self) -> Path:
         if self._db_path is not None:
-            p = Path(self._db_path)
-        else:
-            from app.nova.config_state import nova_db_path
+            return Path(self._db_path)
+        from app.nova.config_state import nova_db_path
 
-            p = nova_db_path()
+        return nova_db_path()
+
+    def _ro_conn(self) -> Optional[sqlite3.Connection]:
+        return open_ro_conn_sync(self._resolve_path())
+
+    def _conn(self) -> sqlite3.Connection:
+        p = self._resolve_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA busy_timeout=15000;")
         c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA temp_store=MEMORY;")
+        ensure_wal_once_sync(c, p)
         if not self._ready:
-            c.execute("PRAGMA journal_mode=WAL;")
             has_sh = c.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v126_precision_shield'"
             ).fetchone()
@@ -261,8 +272,15 @@ class GovernorStore:
                                                     json.dumps(feed, ensure_ascii=False, default=str) if feed else None, int(time.time())))
 
     def digest(self, cell: str) -> Optional[str]:
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT digest FROM v101_feed_digest WHERE cell = ?", (cell,)).fetchone()
+        ro = self._ro_conn()
+        if ro is None:
+            return None
+        try:
+            r = ro.execute("SELECT digest FROM v101_feed_digest WHERE cell = ?", (cell,)).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            ro.close()
         return str(r["digest"]) if r else None
 
     def set_digest(self, cell: str, digest: str) -> None:
@@ -275,8 +293,15 @@ class GovernorStore:
                       (cell, int(ts or time.time()), float(p_min), json.dumps(evidence, ensure_ascii=False, default=str)))
 
     def live_meta_gate(self, cell: str) -> Optional[dict[str, Any]]:
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT activated_ts, p_min FROM v101_meta_gate WHERE cell = ? ORDER BY activated_ts DESC LIMIT 1", (cell,)).fetchone()
+        ro = self._ro_conn()
+        if ro is None:
+            return None
+        try:
+            r = ro.execute("SELECT activated_ts, p_min FROM v101_meta_gate WHERE cell = ? ORDER BY activated_ts DESC LIMIT 1", (cell,)).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            ro.close()
         return {"p_min": float(r["p_min"]), "activated_ts": int(r["activated_ts"])} if r else None
 
     def activate_precision_shield(
@@ -347,47 +372,60 @@ class GovernorStore:
 
     def live_precision_shield(self, cell: str) -> Optional[dict[str, Any]]:
         now = time.time()
-        with self._lock:
-            hit = self._shield_cache.get(cell)
-            if hit is not None and (now - hit[0]) < 30.0:
-                return hit[1]
-            with self._conn() as c:
-                r = c.execute(
-                    """
-                    SELECT activated_ts, min_confluence, p_min, strict_entry, reason_tr, stats_json
-                    FROM v126_precision_shield
-                    WHERE cell = ? AND active = 1
-                    """,
-                    (cell,),
-                ).fetchone()
-            st_meta = json.loads(r["stats_json"] or "{}") if (r is not None and r["stats_json"]) else {}
-            val = (
-                {
-                    "cell": cell,
-                    "active": True,
-                    "activated_ts": int(r["activated_ts"]),
-                    "min_confluence": int(r["min_confluence"]),
-                    "p_min": float(r["p_min"]),
-                    "strict_entry": bool(r["strict_entry"]),
-                    "aplus_only": bool(st_meta.get("aplus_only", True)),
-                    "exclude_from_sim": bool(st_meta.get("exclude_from_sim", True)),
-                    "retest_after_ts": int(st_meta.get("retest_after_ts") or 0),
-                    "reason_tr": str(r["reason_tr"]),
-                    "status_tr": PRECISION_SHIELD_PUBLIC_TR,
-                }
-                if r is not None
-                else None
-            )
-            self._shield_cache[cell] = (now, val)
-            return val
+        hit = self._shield_cache.get(cell)
+        if hit is not None and (now - hit[0]) < 30.0:
+            return hit[1]
+        ro = self._ro_conn()
+        if ro is None:
+            return None
+        try:
+            r = ro.execute(
+                """
+                SELECT activated_ts, min_confluence, p_min, strict_entry, reason_tr, stats_json
+                FROM v126_precision_shield
+                WHERE cell = ? AND active = 1
+                """,
+                (cell,),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            ro.close()
+        st_meta = json.loads(r["stats_json"] or "{}") if (r is not None and r["stats_json"]) else {}
+        val = (
+            {
+                "cell": cell,
+                "active": True,
+                "activated_ts": int(r["activated_ts"]),
+                "min_confluence": int(r["min_confluence"]),
+                "p_min": float(r["p_min"]),
+                "strict_entry": bool(r["strict_entry"]),
+                "aplus_only": bool(st_meta.get("aplus_only", True)),
+                "exclude_from_sim": bool(st_meta.get("exclude_from_sim", True)),
+                "retest_after_ts": int(st_meta.get("retest_after_ts") or 0),
+                "reason_tr": str(r["reason_tr"]),
+                "status_tr": PRECISION_SHIELD_PUBLIC_TR,
+            }
+            if r is not None
+            else None
+        )
+        self._shield_cache[cell] = (now, val)
+        return val
 
     def latest_report(self) -> dict[str, Any]:
-        with self._lock, self._conn() as c:
-            run = c.execute("SELECT * FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1").fetchone()
+        ro = self._ro_conn()
+        if ro is None:
+            return {"run": None, "cells": [], "summary": None}
+        try:
+            run = ro.execute("SELECT * FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1").fetchone()
             if run is None:
-                running = c.execute("SELECT * FROM v101_daily_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+                running = ro.execute("SELECT * FROM v101_daily_runs ORDER BY run_id DESC LIMIT 1").fetchone()
                 return {"run": dict(running) if running else None, "cells": [], "summary": None}
-            rows = c.execute("SELECT * FROM v101_daily_accuracy WHERE run_id = ? ORDER BY symbol, timeframe", (run["run_id"],)).fetchall()
+            rows = ro.execute("SELECT * FROM v101_daily_accuracy WHERE run_id = ? ORDER BY symbol, timeframe", (run["run_id"],)).fetchall()
+        except sqlite3.Error:
+            return {"run": None, "cells": [], "summary": None}
+        finally:
+            ro.close()
         cells = [{"cell": r["cell"], "symbol": r["symbol"], "timeframe": r["timeframe"], "status": r["status"],
                   "stats": json.loads(r["stats_json"]), "fed": bool(r["fed"]), "feed": json.loads(r["feed_json"]) if r["feed_json"] else None}
                  for r in rows]

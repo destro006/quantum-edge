@@ -230,8 +230,13 @@ async def load_training_bars_for_cell(
         nova_tf, ("2A", 6000, 1800, 3000)
     )
     if str(spec.symbol).upper() == "XAUUSD" and nova_tf in ("1m", "5m", "10m", "15m"):
-        range_key = "1H" if nova_tf == "1m" else "2A"
-        max_fetch = 18000 if nova_tf in ("5m", "10m") else 8000
+        if nova_tf == "1m":
+            range_key = "1A"
+            max_fetch = 10000
+            eval_cap = 3500
+        else:
+            range_key = "2A"
+            max_fetch = 18000 if nova_tf in ("5m", "10m") else 8000
 
     local_closed: list[dict[str, Any]] = []
     try:
@@ -283,19 +288,208 @@ async def load_training_bars_for_cell(
     return local_closed[-eval_cap:] if len(local_closed) > eval_cap else local_closed
 
 
+# V13.1 Dedicated Per-Timeframe Algorithm Archetypes (`1m`, `5m`, `10m`, `15m`, `30m`, `1h`, `4h`)
+TIMEFRAME_ARCHETYPES: dict[str, dict[str, Any]] = {
+    "1m": {
+        "code": "MICRO_LIQUIDITY_SWEEP_1M",
+        "priority_families": (
+            "LIQUIDITY_SWEEP_RECLAIM",
+            "VWAP_BAND_REVERSION",
+            "KELTNER_P",
+            "MACRO_RSI_PULLBACK",
+            "SR_SWING_BOUNCE",
+            "MICRO_VWAP_PULLBACK",
+            "SFP_LIQUIDITY_RAID",
+            "SMC_LIQ_SWEEP",
+            "NFI_DIP_ABSORPTION",
+        ),
+        "entry_grid": ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT"),
+        "exit_grid": ("ULTRA_FAST_HARVEST_1M", "MEAN_REV_HARVEST", "PRECISION_65_SCALP"),
+        "sl_mult_grid": (1.15, 1.30, 1.00),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 4,
+        "max_hold_bars": 40,
+        "warmup": 180,
+        "min_train_n": 10,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": False,
+        "enforce_index_cash_session": True,
+    },
+    "5m": {
+        "code": "SQUEEZE_PULLBACK_CHOP_MR_5M",
+        "priority_families": (
+            "LIQUIDITY_SWEEP_RECLAIM",
+            "SFP_LIQUIDITY_RAID",
+            "SQUEEZE_RVOL_IMPULSE",
+            "CRYPTO_SQUEEZE_EXPANSION",
+            "COMPRESSION_RVOL_IMPULSE",
+            "MICRO_VWAP_PULLBACK",
+            "VWAP_BAND_REVERSION",
+            "OB_MITIGATION",
+            "SR_SWING_BOUNCE",
+        ),
+        "entry_grid": ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT"),
+        "exit_grid": ("ULTRA_FAST_HARVEST_1M", "INTRADAY_HIGH_PROB_78", "MEAN_REV_HARVEST", "PRECISION_65_SCALP"),
+        "sl_mult_grid": (1.10, 1.25, 0.95),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 3,
+        "max_hold_bars": 36,
+        "warmup": 180,
+        "min_train_n": 10,
+        "chop_er_default": 0.22,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": False,
+        "enforce_index_cash_session": True,
+    },
+    "10m": {
+        "code": "HTF_PULLBACK_DUAL_CLUSTER_10M",
+        "priority_families": (
+            "BOS_RETEST",
+            "OB_MITIGATION",
+            "WAVE_PULLBACK",
+            "MICRO_VWAP_PULLBACK",
+            "HZ2_SESSION_DISPLACEMENT_COIL",
+            "SQUEEZE_RVOL_IMPULSE",
+            "LIQUIDITY_SWEEP_RECLAIM",
+            "SR_SWING_BOUNCE",
+        ),
+        "entry_grid": ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"),
+        "exit_grid": ("INTRADAY_HIGH_PROB_78", "PRECISION_65_SCALP", "MEAN_REV_HARVEST", "PRECISION_BALANCED"),
+        "sl_mult_grid": (1.05, 1.20, 1.35),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 2,
+        "max_hold_bars": 32,
+        "warmup": 180,
+        "min_train_n": 10,
+        "require_htf_or_dual_cluster": True,
+        "allow_climax_guard": False,
+        "enforce_index_cash_session": True,
+    },
+    "15m": {
+        "code": "SESSION_KILLZONE_STRUCTURE_15M",
+        "priority_families": (
+            "NY_13UTC_ORB_BREAKOUT",
+            "LONDON_07UTC_ORB_BREAKOUT",
+            "SESSION_ORB_VWAP_IMPULSE",
+            "BOS_RETEST",
+            "OB_MITIGATION",
+            "WAVE_PULLBACK",
+            "LIQUIDITY_SWEEP_RECLAIM",
+            "SQUEEZE_RVOL_IMPULSE",
+        ),
+        "entry_grid": ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"),
+        "exit_grid": ("INTRADAY_HIGH_PROB_78", "PRECISION_BALANCED", "MEAN_REV_HARVEST", "STRUCTURAL_RUNNER"),
+        "sl_mult_grid": (1.05, 1.20, 0.92, 1.35),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 2,
+        "max_hold_bars": 28,
+        "warmup": 180,
+        "min_train_n": 10,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": False,
+        "enforce_index_cash_session": True,
+    },
+    "30m": {
+        "code": "HYBRID_TREND_RANGE_DUAL_SCALE_30M",
+        "priority_families": (
+            "BOS_RETEST",
+            "WAVE_PULLBACK",
+            "ICHIMOKU_P",
+            "KELTNER_P",
+            "SR_SWING_BOUNCE",
+            "VWAP_BAND_REVERSION",
+            "OB_MITIGATION",
+            "SMC_LIQ_SWEEP",
+            "ZSCORE",
+        ),
+        "entry_grid": ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"),
+        "exit_grid": ("HTF_SWING_HARVEST_80", "PRECISION_BALANCED", "MEAN_REV_HARVEST", "STRUCTURAL_RUNNER"),
+        "sl_mult_grid": (1.00, 1.15, 1.30, 0.90),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 2,
+        "max_hold_bars": 26,
+        "warmup": 180,
+        "min_train_n": 9,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": False,
+        "trial_index_cash_session": True,
+    },
+    "1h": {
+        "code": "INSTITUTIONAL_FLOW_CLIMAX_GUARD_1H",
+        "priority_families": (
+            "WAVE_PULLBACK",
+            "BOS_RETEST",
+            "ICHIMOKU_P",
+            "CHANDELIER",
+            "DONCHIAN_N",
+            "KELTNER_P",
+            "SMC_LIQ_SWEEP",
+            "OB_MITIGATION",
+            "HZ3_STRUCTURAL_BOS_SWING",
+        ),
+        "entry_grid": ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"),
+        "exit_grid": ("HTF_SWING_HARVEST_80", "PRECISION_BALANCED", "STRUCTURAL_RUNNER", "MEAN_REV_HARVEST"),
+        "sl_mult_grid": (1.00, 1.15, 1.30, 0.88),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 2,
+        "max_hold_bars": 24,
+        "warmup": 160,
+        "min_train_n": 9,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": True,
+        "trial_index_cash_session": True,
+    },
+    "4h": {
+        "code": "FAST_WARMUP_MACRO_SWING_4H",
+        "priority_families": (
+            "WAVE_PULLBACK",
+            "BOS_RETEST",
+            "CHANDELIER",
+            "ICHIMOKU_P",
+            "DONCHIAN_N",
+            "KELTNER_P",
+            "SMC_LIQ_SWEEP",
+            "MACRO_RSI_PULLBACK",
+            "ZSCORE",
+        ),
+        "entry_grid": ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT"),
+        "exit_grid": ("HTF_SWING_HARVEST_80", "PRECISION_BALANCED", "STRUCTURAL_RUNNER", "MEAN_REV_HARVEST"),
+        "sl_mult_grid": (1.00, 1.15, 1.30, 0.88),
+        "scale_modes": ("NATURAL_STRUCTURAL", "LEGACY"),
+        "cooldown_min": 1,
+        "max_hold_bars": 22,
+        "warmup": 110,
+        "min_train_n": 8,
+        "require_htf_or_dual_cluster": False,
+        "allow_climax_guard": True,
+        "trial_index_cash_session": False,
+    },
+}
+
+
+def get_timeframe_archetype(nova_tf: str) -> dict[str, Any]:
+    return dict(TIMEFRAME_ARCHETYPES.get(nova_tf, TIMEFRAME_ARCHETYPES["15m"]))
+
+
 def _candidate_families_for_non_gold(symbol: str, asset_class: str, nova_tf: str) -> list[tuple[str, str]]:
     from app.nova import unified_ai_core as U
     from app.nova.core_override import gate_modes
 
     cls = U.asset_class_of(symbol, asset_class)
+    arch = get_timeframe_archetype(nova_tf)
+    prio_fams = list(arch.get("priority_families") or ())
     base_fams = list(U.CORE_POOLS.get(cls, U.CORE_POOLS["FOREX"]))
     if cls == "CRYPTO":
         try:
             from app.nova.crypto_engine import CRYPTO_TF_POOLS
 
-            base_fams = list(dict.fromkeys(list(CRYPTO_TF_POOLS.get(nova_tf, ())) + base_fams))
+            base_fams = list(dict.fromkeys(prio_fams + list(CRYPTO_TF_POOLS.get(nova_tf, ())) + base_fams))
         except Exception:
-            pass
+            base_fams = list(dict.fromkeys(prio_fams + base_fams))
+    else:
+        # Filter out crypto-only squeeze family on non-crypto assets while prioritizing timeframe archetype families
+        filtered_prio = [f for f in prio_fams if f != "CRYPTO_SQUEEZE_EXPANSION"]
+        base_fams = list(dict.fromkeys(filtered_prio + base_fams))
     pairs: list[tuple[str, str]] = []
     for fam in base_fams:
         for g in gate_modes(fam):
@@ -394,12 +588,21 @@ def train_cell_sync(
             "reason_tr": f"{symbol} {nova_tf} sağlıklı kazanan hücre korundu.",
         }
 
-    holdout_min_n = holdout_min_n_for_tf(nova_tf)
-    if len(clean_bars) < warmup + 260:
+    arch = get_timeframe_archetype(nova_tf)
+    eff_warmup = int(arch.get("warmup", 110)) if (nova_tf == "4h" and warmup == 210) else (
+        min(int(warmup), int(arch.get("warmup", warmup))) if warmup == 210 else int(warmup)
+    )
+    if nova_tf == "4h":
+        holdout_min_n = 5 if len(clean_bars) < 900 else 6
+    else:
+        holdout_min_n = holdout_min_n_for_tf(nova_tf)
+    min_bars_needed = (eff_warmup + 180) if nova_tf == "4h" else (eff_warmup + 240)
+    if len(clean_bars) < min_bars_needed:
         return {
             "promote": False,
             "outcome_tier": "INSUFFICIENT_BARS",
             "bars": len(clean_bars),
+            "archetype_code": str(arch["code"]),
             "failure_code": failure_code or "CHOP_BREAKOUT_TRAP",
             "wrong_signal_lesson_tr": FAILURE_LESSONS_TR.get(failure_code, FAILURE_LESSONS_TR["CHOP_BREAKOUT_TRAP"]),
             "action_taken_tr": public_action_taken_tr("KEEP_CURRENT"),
@@ -427,7 +630,7 @@ def train_cell_sync(
             current_wr_pct=cur_wr,
             current_pf=cur_pf,
             failure_code=eff_failure,
-            warmup=warmup,
+            warmup=eff_warmup,
             holdout_min_n=holdout_min_n,
             time_budget_sec=time_budget_sec,
         )
@@ -452,6 +655,7 @@ def train_cell_sync(
     n = len(x["c"])
     tf_sec = int(TF_SEC_MAP.get(nova_tf, 900))
     cls = U.asset_class_of(symbol, asset_class)
+    is_idx_eq = U.is_index_or_equity_symbol(symbol, asset_class)
     if cls == "CRYPTO":
         try:
             from app.nova.crypto_engine import attach_crypto_flow
@@ -460,16 +664,17 @@ def train_cell_sync(
         except Exception:
             pass
 
-    usable = n - warmup
-    train_end_idx = warmup + int(0.70 * usable)
+    usable = n - eff_warmup
+    train_end_idx = eff_warmup + int(0.70 * usable)
+    arch_max_hold = int(arch.get("max_hold_bars") or TIMEFRAME_MAX_HOLD.get(nova_tf, 36))
     max_hold_bars = int(TIMEFRAME_MAX_HOLD.get(nova_tf, 44))
+    embargo_ref = max(arch_max_hold, min(max_hold_bars, 45))
     raw_holdout_span = n - train_end_idx
-    # Enforce >= max_hold_bars embargo whenever deep series permits; bound cleanly on compact unit-test series
-    eff_purge = max_hold_bars if raw_holdout_span >= (max_hold_bars + 60) else min(max_hold_bars, max(12, raw_holdout_span // 4))
+    eff_purge = embargo_ref if raw_holdout_span >= (embargo_ref + 60) else min(embargo_ref, max(12, raw_holdout_span // 4))
     holdout_start_idx = min(n - 20, train_end_idx + eff_purge)
     train_end_ts = int(x["t"][train_end_idx])
     holdout_start_ts = int(x["t"][holdout_start_idx])
-    mid_train_ts = int(x["t"][warmup + int(0.35 * usable)])
+    mid_train_ts = int(x["t"][eff_warmup + int(0.35 * usable)])
 
     # Detect regime strictly on TRAIN slice (`<= train_end_idx`, zero lookahead!)
     detected_regime = classify_regime(
@@ -479,6 +684,7 @@ def train_cell_sync(
 
     fams = _candidate_families_for_non_gold(symbol, asset_class, nova_tf)
     arrays = U.specialist_arrays(x, fams, nova_tf)
+    prio_set = set(arch.get("priority_families") or ())
 
     base_hold = _stats(
         [
@@ -490,64 +696,73 @@ def train_cell_sync(
     eff_cur_wr = cur_wr if cur_wr > 0 else float(base_hold.get("win_rate_pct") or 0.0)
     eff_cur_pf = cur_pf if cur_pf > 0 else float(base_hold.get("profit_factor") or 0.0)
 
-    # Tailored search grids ordered by `(nova_tf, detected_regime, eff_failure)`
-    if nova_tf in ("1m", "5m", "10m"):
-        exit_grid = ("PRECISION_65_SCALP", "MEAN_REV_HARVEST", "PRECISION_BALANCED", "STRUCTURAL_RUNNER")
-    elif nova_tf in ("15m", "30m"):
-        exit_grid = ("PRECISION_BALANCED", "STRUCTURAL_RUNNER", "MEAN_REV_HARVEST", "PRECISION_65_SCALP")
-    else:
-        exit_grid = ("STRUCTURAL_RUNNER", "PRECISION_BALANCED", "MEAN_REV_HARVEST")
-
+    # Timeframe-archetype tailored grids adjusted for `(detected_regime, eff_failure)`
+    exit_grid = tuple(arch["exit_grid"])
     if eff_failure == "PAYOFF_ASYMMETRY_DRAG":
-        exit_grid = ("STRUCTURAL_RUNNER", "PRECISION_BALANCED") + tuple(
-            e for e in exit_grid if e not in ("STRUCTURAL_RUNNER", "PRECISION_BALANCED")
-        )
+        pref_ex = tuple(e for e in ("HTF_SWING_HARVEST_80", "STRUCTURAL_RUNNER", "PRECISION_BALANCED") if e in exit_grid)
+        exit_grid = pref_ex + tuple(e for e in exit_grid if e not in pref_ex)
     elif detected_regime == "RANGE_CHOP":
-        exit_grid = ("MEAN_REV_HARVEST", "PRECISION_65_SCALP") + tuple(
-            e for e in exit_grid if e not in ("MEAN_REV_HARVEST", "PRECISION_65_SCALP")
-        )
+        pref_mr = tuple(e for e in ("ULTRA_FAST_HARVEST_1M", "INTRADAY_HIGH_PROB_78", "MEAN_REV_HARVEST") if e in exit_grid)
+        exit_grid = pref_mr + tuple(e for e in exit_grid if e not in pref_mr)
 
-    entry_grid = (
-        ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT")
-        if (eff_failure in ("CHOP_BREAKOUT_TRAP", "TIGHT_STOP_NOISE_SWEEP") or detected_regime == "RANGE_CHOP")
-        else ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
-    )
+    base_entries = tuple(arch["entry_grid"])
+    if nova_tf == "1m" or eff_failure in ("CHOP_BREAKOUT_TRAP", "TIGHT_STOP_NOISE_SWEEP") or detected_regime == "RANGE_CHOP":
+        entry_grid = ("LIMIT_PULLBACK_STRICT", "BODY_CLOSE_STRICT")
+    else:
+        entry_grid = base_entries
+
+    base_sls = tuple(arch["sl_mult_grid"])
     sl_mult_grid = (
-        (1.20, 1.35, 1.05, 0.90)
+        tuple(sorted(base_sls, key=lambda v: -abs(v - 1.25)))[:4]
         if eff_failure == "TIGHT_STOP_NOISE_SWEEP"
-        else (1.05, 1.20, 0.90, 1.35)
+        else base_sls
     )
 
     # Council topologies: (k_book, min_votes, agree_window)
-    # Single specialist (1,1,0), dual-confirm (2,2,1) / (3,2,1), and 3-specialist consensus (4,2,2) / (3,3,2)
-    topology_grid: tuple[tuple[int, int, int], ...] = (
-        ((3, 2, 1), (2, 2, 1), (4, 3, 2), (2, 1, 0), (1, 1, 0))
-        if eff_failure in ("OVERTRADING_CLUSTERING", "CHOP_BREAKOUT_TRAP")
-        else ((3, 1, 0), (3, 2, 1), (2, 2, 1), (1, 1, 0), (4, 3, 2))
-    )
+    if nova_tf == "10m":
+        # 10m Archetype: dual-cluster confirmation or HTF-aligned single/multi specialist
+        topology_grid: tuple[tuple[int, int, int], ...] = ((3, 2, 1), (2, 2, 1), (3, 1, 0), (2, 1, 0), (4, 2, 2))
+    elif eff_failure in ("OVERTRADING_CLUSTERING", "CHOP_BREAKOUT_TRAP"):
+        topology_grid = ((3, 2, 1), (2, 2, 1), (4, 3, 2), (2, 1, 0), (1, 1, 0))
+    else:
+        topology_grid = ((3, 1, 0), (3, 2, 1), (2, 2, 1), (1, 1, 0), (4, 3, 2))
+
+    cd_min = int(arch.get("cooldown_min", 2))
+    chop_def = float(arch.get("chop_er_default", 0.0))
+    force_idx_cash = bool(is_idx_eq and arch.get("enforce_index_cash_session", False))
+    trial_idx_cash = bool(is_idx_eq and arch.get("trial_index_cash_session", False))
+    allow_climax = bool(arch.get("allow_climax_guard", False))
+    req_htf_or_dual = bool(arch.get("require_htf_or_dual_cluster", False))
 
     filter_packs: list[dict[str, Any]] = [
         {
-            "chop_er_min": 0.24 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else 0.0,
-            "htf_ema_align": eff_failure == "COUNTER_HTF_FLOW",
+            "chop_er_min": max(chop_def, 0.24 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else chop_def),
+            "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
             "rvol_min": 1.05 if cls == "CRYPTO" and nova_tf in ("1m", "5m", "10m") else 0.0,
-            "cooldown_bars": 4 if nova_tf in ("1m", "5m") else 2,
+            "cooldown_bars": max(cd_min, 4 if nova_tf == "1m" else cd_min),
+            "climax_guard": allow_climax,
+            "index_cash_session_only": force_idx_cash or trial_idx_cash,
         },
         {
-            "chop_er_min": 0.22,
+            "chop_er_min": max(chop_def, 0.22),
             "htf_ema_align": True,
             "rvol_min": 0.0,
-            "cooldown_bars": 3,
+            "cooldown_bars": max(cd_min, 3),
+            "climax_guard": allow_climax,
+            "index_cash_session_only": force_idx_cash,
         },
         {
-            "chop_er_min": 0.0,
+            "chop_er_min": chop_def,
             "htf_ema_align": False,
             "rvol_min": 0.0,
-            "cooldown_bars": 2,
+            "cooldown_bars": cd_min,
+            "climax_guard": False,
+            "index_cash_session_only": force_idx_cash,
         },
     ]
 
-    scale_modes = ("NATURAL_STRUCTURAL", "LEGACY") if nova_tf in ("1m", "5m", "10m", "15m") else ("NATURAL_STRUCTURAL",)
+    scale_modes = tuple(arch.get("scale_modes") or ("NATURAL_STRUCTURAL", "LEGACY"))
+    min_train_n = int(arch.get("min_train_n") or max(8, holdout_min_n))
     dev_shortlist: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
 
     for scale_m in scale_modes:
@@ -561,10 +776,16 @@ def train_cell_sync(
             tf=nova_tf,
             decimals=decimals,
             end_idx=train_end_idx,
-            warmup=warmup,
-            min_n=4,
+            warmup=eff_warmup,
+            min_n=3 if nova_tf == "4h" else 4,
             scale_mode=scale_m,
         )
+        # Small archetype-alignment bonus on TRAIN score for families built for this timeframe's physics
+        if prio_set:
+            for d_s in (1, -1):
+                for z in scored.get(d_s, ()):
+                    if z["family"] in prio_set:
+                        z["score"] = float(z["score"]) + 0.08
         books_cache: dict[int, Optional[dict[str, list[dict[str, Any]]]]] = {
             k_sz: _build_topology_books(scored, k_sz, nova_tf) for k_sz in {t[0] for t in topology_grid}
         }
@@ -573,7 +794,7 @@ def train_cell_sync(
             if books is None:
                 continue
             for entry_m in entry_grid:
-                for exit_ov in exit_grid[:3]:
+                for exit_ov in exit_grid[:4]:
                     for sl_m in sl_mult_grid[:3]:
                         for flt in filter_packs[:2]:
                             if time.time() - t0 > time_budget_sec:
@@ -582,11 +803,13 @@ def train_cell_sync(
                                 try:
                                     from app.nova.router import active_foreground_requests
 
-                                    time.sleep(0.015 if active_foreground_requests() > 0 else 0.0015)
+                                    time.sleep(0.05 if active_foreground_requests() > 0 else 0.002)
                                 except Exception:
-                                    time.sleep(0.0015)
-                            core_base = {
+                                    time.sleep(0.002)
+                            eff_htf_align = bool(flt["htf_ema_align"]) or (req_htf_or_dual and int(min_v) < 2)
+                            core_base: dict[str, Any] = {
                                 "id": U.CORE_ID,
+                                "archetype": str(arch["code"]),
                                 "books": books,
                                 "min_agree": min_v,
                                 "min_votes": min_v,
@@ -594,8 +817,11 @@ def train_cell_sync(
                                 "session_gate": True,
                                 "rvol_min": float(flt["rvol_min"]),
                                 "chop_er_min": float(flt["chop_er_min"]),
-                                "htf_ema_align": bool(flt["htf_ema_align"]),
-                                "cooldown_bars": int(flt["cooldown_bars"]),
+                                "htf_ema_align": eff_htf_align,
+                                "cooldown_bars": max(cd_min, int(flt["cooldown_bars"])),
+                                "max_hold_bars": arch_max_hold,
+                                "climax_guard": bool(flt.get("climax_guard", False)),
+                                "index_cash_session_only": bool(flt.get("index_cash_session_only", False)),
                                 "p_min": 0.0,
                                 "exit": exit_ov,
                                 "entry": entry_m,
@@ -613,7 +839,7 @@ def train_cell_sync(
                                 asset_class=asset_class,
                                 tf=nova_tf,
                                 decimals=decimals,
-                                warmup=warmup,
+                                warmup=eff_warmup,
                             )
                             if not cands:
                                 continue
@@ -640,7 +866,7 @@ def train_cell_sync(
                                 ]
                                 st_tr = _stats([float(c["sim"]["net_r"]) for c in calib])
                                 if (
-                                    st_tr["count"] < max(10, holdout_min_n)
+                                    st_tr["count"] < min_train_n
                                     or st_tr["win_rate_pct"] < 54.0
                                     or st_tr["net_r"] <= 0
                                     or _is_payoff_trap(st_tr)
@@ -661,7 +887,7 @@ def train_cell_sync(
                                 # Directional Asymmetry Trial (train-only discovery, validated on blind holdout without sample starvation)
                                 for side_only in (1, -1):
                                     side_calib = [c for c in calib if int(c["d"]) == side_only]
-                                    if len(side_calib) < max(10, holdout_min_n + 2):
+                                    if len(side_calib) < max(min_train_n, holdout_min_n + 2):
                                         continue
                                     st_side = _stats([float(c["sim"]["net_r"]) for c in side_calib])
                                     if (
@@ -684,6 +910,7 @@ def train_cell_sync(
         return {
             "promote": False,
             "outcome_tier": tier_none,
+            "archetype_code": str(arch["code"]),
             "failure_code": eff_failure,
             "wrong_signal_lesson_tr": lesson_tr,
             "action_taken_tr": public_action_taken_tr(tier_none, eff_failure),
@@ -702,24 +929,30 @@ def train_cell_sync(
             "secs": round(time.time() - t0, 2),
         }
 
-    # Evaluate ONLY top 4 structurally distinct DEV champions on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
+    # V13.1: Evaluate up to 12 structurally diverse DEV finalists on untouched blind 30% holdout (`bar_ts >= holdout_start_ts`)
     dev_shortlist.sort(key=lambda z: -z[0])
     seen_topologies: set[tuple[Any, ...]] = set()
     top_dev: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
     for item in dev_shortlist:
         c_cfg = item[1]
+        bks = c_cfg.get("books") or {}
+        lead_sig = (
+            tuple(m["family"] for m in (bks.get("1") or ())[:2]),
+            tuple(m["family"] for m in (bks.get("-1") or ())[:2]),
+        )
         sig_key = (
+            lead_sig,
             c_cfg.get("min_votes"),
             c_cfg.get("entry"),
             c_cfg.get("exit"),
+            c_cfg.get("scale_mode"),
             tuple(c_cfg.get("allowed_sides") or (1, -1)),
-            bool(c_cfg.get("htf_ema_align")),
         )
         if sig_key in seen_topologies:
             continue
         seen_topologies.add(sig_key)
         top_dev.append(item)
-        if len(top_dev) >= 4:
+        if len(top_dev) >= 12:
             break
 
     best_graduated: Optional[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = None
@@ -738,22 +971,25 @@ def train_cell_sync(
             best_any_hold = hold_st
         if hold_st["count"] < holdout_min_n or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
             continue
-        rank_val = hold_st["win_rate_pct"] + min(hold_st["profit_factor"], 4.0) * 5.0 + hold_st["net_r"]
+        # Complexity / Overfit Regularization: penalize candidates with |train_wr - holdout_wr| > 18.0%
+        gap_wr = abs(float(calib_st["win_rate_pct"]) - float(hold_st["win_rate_pct"]))
+        overfit_pen = max(0.0, gap_wr - 18.0) * 1.35
+        rank_val = hold_st["win_rate_pct"] + min(hold_st["profit_factor"], 4.0) * 5.0 + hold_st["net_r"] - overfit_pen
 
-        # Tier 1: GRADUATED_60_PLUS (`hold_wr >= 60.0%`, `PF >= 1.15`, `net_r > 0`, `n >= holdout_min_n`, `train_wr >= 56.0%`)
+        # Tier 1: GRADUATED_60_PLUS (`hold_wr >= 60.0%`, `PF >= 1.15`, `net_r > 0`, `n >= holdout_min_n`, `train_wr >= 55.0%`)
         if (
             hold_st["win_rate_pct"] >= 60.0
             and hold_st["profit_factor"] >= 1.15
-            and calib_st["win_rate_pct"] >= 56.0
+            and calib_st["win_rate_pct"] >= 55.0
             and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
         ):
             if best_graduated is None or rank_val > best_graduated[0]:
                 best_graduated = (rank_val, cand_core, calib_st, hold_st)
-        # Tier 2: STEPPING_STONE_UPGRADE (`current_wr < 54%`, `hold_wr >= max(55%, current_wr + 6%)`, `PF >= 1.22`, `train_wr >= 54%`)
+        # Tier 2: STEPPING_STONE_UPGRADE (`eff_cur_wr < 58.0%`, `hold_wr >= max(56.5%, eff_cur_wr + 4.0%)`, `PF >= 1.20`, `net_r > 0`)
         elif (
-            eff_cur_wr < 54.0
-            and hold_st["win_rate_pct"] >= max(55.0, eff_cur_wr + 6.0)
-            and hold_st["profit_factor"] >= 1.22
+            eff_cur_wr < 58.0
+            and hold_st["win_rate_pct"] >= max(56.5, eff_cur_wr + 4.0)
+            and hold_st["profit_factor"] >= 1.20
             and calib_st["win_rate_pct"] >= 54.0
         ):
             if best_stepping is None or rank_val > best_stepping[0]:
@@ -765,6 +1001,7 @@ def train_cell_sync(
             "promote": True,
             "outcome_tier": "GRADUATED_60_PLUS",
             "tier": "GRADUATED_60_PLUS",
+            "archetype_code": str(arch["code"]),
             "core": win_core,
             "calibration": cal_s,
             "holdout": hld_s,
@@ -792,6 +1029,7 @@ def train_cell_sync(
             "promote": True,
             "outcome_tier": "STEPPING_STONE_UPGRADE",
             "tier": "STEPPING_STONE",
+            "archetype_code": str(arch["code"]),
             "core": win_core,
             "calibration": cal_s,
             "holdout": hld_s,
@@ -818,6 +1056,7 @@ def train_cell_sync(
     return {
         "promote": False,
         "outcome_tier": tier_out,
+        "archetype_code": str(arch["code"]),
         "detected_regime": detected_regime,
         "failure_code": eff_failure,
         "wrong_signal_lesson_tr": lesson_tr,

@@ -251,6 +251,31 @@ MEAN_REV_HARVEST_EXIT = NovaExitPlan(
     profile_code="MEAN_REV_HARVEST", profile_label_tr="Ortalamaya Dönüş Hızlı Hasat Çıkışı (TP1 0.82R · %68)",
     be_trigger_r=0.66, be_buffer_r=0.06, lock_cost_plus_r=0.20,
 )
+# V13.1 dedicated timeframe high-win-rate first-passage harvest exits
+ULTRA_FAST_HARVEST_1M_EXIT = NovaExitPlan(
+    tp1_r=0.72, tp1_part=0.72, lock_r_after_tp1=0.18, tp2_r=1.80, trail_atr_mult=1.55, max_fee_to_tp1_ratio=0.22,
+    profile_code="ULTRA_FAST_HARVEST_1M",
+    profile_label_tr="Mikro 1dk/5dk Ultra Hızlı Hasat Çıkışı (TP1 0.72R · %72 · BE 0.58R)",
+    be_trigger_r=0.58, be_buffer_r=0.06, lock_cost_plus_r=0.18,
+)
+INTRADAY_HIGH_PROB_78_EXIT = NovaExitPlan(
+    tp1_r=0.78, tp1_part=0.68, lock_r_after_tp1=0.20, tp2_r=2.10, trail_atr_mult=1.75, max_fee_to_tp1_ratio=0.21,
+    profile_code="INTRADAY_HIGH_PROB_78",
+    profile_label_tr="Gün İçi Yüksek Olasılıklı Hasat Çıkışı (TP1 0.78R · %68 · BE 0.62R)",
+    be_trigger_r=0.62, be_buffer_r=0.06, lock_cost_plus_r=0.20,
+)
+HTF_SWING_HARVEST_80_EXIT = NovaExitPlan(
+    tp1_r=0.80, tp1_part=0.66, lock_r_after_tp1=0.22, tp2_r=2.50, trail_atr_mult=1.95, max_fee_to_tp1_ratio=0.20,
+    profile_code="HTF_SWING_HARVEST_80",
+    profile_label_tr="Üst Zaman Dilimi Salınım Hasat Çıkışı (TP1 0.80R · %66 · BE 0.65R)",
+    be_trigger_r=0.65, be_buffer_r=0.05, lock_cost_plus_r=0.20,
+)
+GOLD_SWING_HARVEST_78_EXIT = NovaExitPlan(
+    tp1_r=0.78, tp1_part=0.68, lock_r_after_tp1=0.20, tp2_r=2.20, trail_atr_mult=1.85, max_fee_to_tp1_ratio=0.20,
+    profile_code="GOLD_SWING_HARVEST_78",
+    profile_label_tr="Altın Yüksek Olasılıklı Salınım Hasat Çıkışı (TP1 0.78R · %68 · BE 0.60R)",
+    be_trigger_r=0.60, be_buffer_r=0.08, lock_cost_plus_r=0.18,
+)
 # V12.3 GoldPro first-passage harvest exits (XAUUSD only): TP1 near the gold MFE distribution, a fee-covered lock from
 # be_trigger_r so +0.6R..+0.9R moves stop turning into -1R reversals, runner to 2.3R
 _GOLD_PRO_TP1_BE = {"1m": (0.75, 0.59), "5m": (0.75, 0.59), "10m": (0.78, 0.62), "15m": (0.80, 0.64),
@@ -267,6 +292,10 @@ GOLD_MAX_HOLD: dict[str, int] = {"1m": 45, "5m": 36, "10m": 32, "15m": 28, "30m"
 PRECISION_EXITS: dict[str, NovaExitPlan] = {
     "PRECISION_BALANCED": PRECISION_BALANCED_EXIT, "PRECISION_65_SCALP": PRECISION_65_SCALP_EXIT,
     "STRUCTURAL_RUNNER": STRUCTURAL_RUNNER_EXIT, "MEAN_REV_HARVEST": MEAN_REV_HARVEST_EXIT,
+    "ULTRA_FAST_HARVEST_1M": ULTRA_FAST_HARVEST_1M_EXIT,
+    "INTRADAY_HIGH_PROB_78": INTRADAY_HIGH_PROB_78_EXIT,
+    "HTF_SWING_HARVEST_80": HTF_SWING_HARVEST_80_EXIT,
+    "GOLD_SWING_HARVEST_78": GOLD_SWING_HARVEST_78_EXIT,
     "GOLD_1M_SCALP": GOLD_1M_SCALP_EXIT, "GOLD_SWING_092": GOLD_SWING_092_EXIT, "GOLD_WIDE_RUNNER": GOLD_WIDE_RUNNER_EXIT,
     "WIDE_RUNNER_NO_EARLY_BE": WIDE_RUNNER_NO_EARLY_BE_EXIT, "BALANCED_NO_EARLY_BE": BALANCED_NO_EARLY_BE_EXIT,
 }

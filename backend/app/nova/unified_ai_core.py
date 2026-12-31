@@ -249,6 +249,45 @@ def _in(m: int, a: int, b: int) -> bool:
     return a <= m < b if a <= b else (m >= a or m < b)
 
 
+EU_CASH_INDEX_SYMBOLS: frozenset[str] = frozenset({"GER40", "UK100", "DE40", "EU50", "FRA40"})
+US_CASH_INDEX_EQUITY_SYMBOLS: frozenset[str] = frozenset({
+    "US30", "NAS100", "SPX500", "US500", "US2000",
+    "AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "GOOGL", "META", "AMD", "NFLX", "COIN",
+})
+
+
+def is_index_or_equity_symbol(symbol: str, asset_class: str = "") -> bool:
+    s = str(symbol or "").strip().upper()
+    a = str(asset_class or "").strip().upper()
+    return (
+        s in EU_CASH_INDEX_SYMBOLS
+        or s in US_CASH_INDEX_EQUITY_SYMBOLS
+        or a in ("INDICES", "STOCKS", "EQUITIES")
+    )
+
+
+def index_cash_session_ok(symbol: str, asset_class: str, bar_ts: int) -> tuple[bool, str]:
+    """
+    Active cash/killzone session gate for `INDICES` & `EQUITIES` (`index_cash_session_only=True`):
+      - Blocks dead overnight Asian chop bars (`00:00–07:00 UTC` for EU indices; `00:00–13:00 UTC` and `20:15–24:00 UTC`
+        for US indices/equities like `US30`, `NAS100`, `SPX500`, `AAPL`, `TSLA`, `NVDA`, `MSFT`) across ALL timeframes.
+      - Strictly causal: reads `bar_ts` of closed bar `i` only.
+    """
+    wd = (int(bar_ts) // 86400 + 4) % 7  # 0 = Monday
+    if wd >= 5:
+        return False, "Hafta sonu kapalı piyasa"
+    m = (int(bar_ts) // 60) % 1440
+    s = str(symbol or "").strip().upper()
+    if s in EU_CASH_INDEX_SYMBOLS:
+        if _in(m, 420, 990):  # 07:00 - 16:30 UTC Frankfurt / London cash session
+            return True, "Avrupa Nakit Borsa Seansı"
+        return False, "Asya/Gece Seansı (Avrupa Nakit Borsa Kapalı)"
+    # US Indices & Equities: 13:00 - 20:15 UTC (NY pre-open structure + NY cash session)
+    if _in(m, 780, 1215):
+        return True, "New York Nakit Borsa Seansı"
+    return False, "Asya/Gece Yatay Seansı (ABD Nakit Seans Dışı)"
+
+
 def session_ok(cls: str, symbol: str, tf: str, bar_ts: int) -> tuple[bool, str]:
     """(c) liquidity window of the bar (UTC minute of day). Returns (allowed, Turkish label)."""
     m = (int(bar_ts) // 60) % 1440
@@ -405,6 +444,7 @@ def build_candidates(
     chop_er_min = max(0.0, float(core.get("chop_er_min") or 0.0))
     adx_min_gate = max(0.0, float(core.get("adx_min") or 0.0))
     htf_ema_align = bool(core.get("htf_ema_align", False))
+    index_cash_only = bool(core.get("index_cash_session_only", False)) and is_index_or_equity_symbol(symbol, asset_class)
     raw_allowed = core.get("allowed_sides")
     allowed_sides: set[int] = (
         {int(s) for s in raw_allowed if int(s) in (1, -1)}
@@ -478,7 +518,13 @@ def build_candidates(
             lead_k = max((k for k in leads if fired[k, i]), key=lambda k: float(book[k].get("wr") or 0.0))
             lead = book[lead_k]
             bar_ts = int(x["t"][i])
+            if index_cash_only:
+                ic_ok, ic_tr = index_cash_session_ok(symbol, asset_class, bar_ts)
+                if not ic_ok:
+                    continue
             sess_ok, sess_tr = session_ok(cls, symbol, tf, bar_ts)
+            if index_cash_only:
+                sess_tr = ic_tr
             if gold_pro:
                 if not gold_pro_session_ok(tf, bar_ts):
                     continue
@@ -511,10 +557,14 @@ def build_candidates(
             if not is_xau and rvol_min > 0 and float(vm30[i]) > 0 and not (rvol[i] >= rvol_min or is_sweep):
                 continue
             plan = select_nova_exit_plan(lead["family"], quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
-            if exit_ov:
+            if exit_ov == "GOLD_PRO" and is_xau:
+                from app.nova.simulator import GOLD_PRO_EXITS as _GPE
+
+                plan = _GPE.get(tf, plan)
+            elif exit_ov:
                 plan = apply_exit_override(plan, exit_ov)
-            if gold_v12 and plan.be_trigger_r > 0 and not gold_pro:
-                plan = _dc_replace(plan, be_trigger_r=0.0)  # V12: no premature break-even scratch on XAUUSD
+            if gold_v12 and plan.be_trigger_r > 0 and not gold_pro and exit_ov not in ("GOLD_PRO", "GOLD_SWING_HARVEST_78"):
+                plan = _dc_replace(plan, be_trigger_r=0.0)  # V12: no premature break-even scratch on legacy V12 gold exits
             sl_raw = float(arrays[(lead["family"], lead.get("gate", "raw"))][1])
             sl_mult = max(float(lead.get("sl_atr") or sl_raw) * base_mult * sl_mult_scale, sl_floor)
             max_hold = int(core.get("max_hold_bars") or 0)

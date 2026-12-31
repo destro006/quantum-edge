@@ -35,11 +35,18 @@ import threading
 import time
 from typing import Any, Optional, Sequence
 
+from app.nova.config_state import (
+    _INITIALIZED_WAL_PATHS,
+    ensure_wal_once_sync,
+    open_ro_conn_sync,
+)
+
 logger = logging.getLogger("quantum_edge.nova.reactive_brain")
 
 TSI_TZ = timezone(timedelta(hours=3))
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
 BOOT_SEED_DELAY_SEC = 25.0
+SNAPSHOT_UPSERT_INTERVAL_SEC = 300.0
 NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
 SHIELD_RETEST_COOLDOWN_SEC = 6 * 3600  # 6 hours automatic re-test for DEFENSIVE_SELECTIVE_SHIELD
 MAX_BRAIN_EVENTS_ROWS = 4000
@@ -222,6 +229,9 @@ class ReactiveBrainStore:
 
         return nova_db_path()
 
+    def _ro_conn(self) -> Optional[sqlite3.Connection]:
+        return open_ro_conn_sync(self._resolve_path())
+
     def _conn(self) -> sqlite3.Connection:
         p = self._resolve_path()
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -230,9 +240,9 @@ class ReactiveBrainStore:
         c.execute("PRAGMA busy_timeout=15000;")
         c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA temp_store=MEMORY;")
+        ensure_wal_once_sync(c, p)
         p_str = str(p)
         if self._ready_path != p_str:
-            c.execute("PRAGMA journal_mode=WAL;")
             has_ev = c.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nova_daily_brain_events'"
             ).fetchone()
@@ -242,15 +252,18 @@ class ReactiveBrainStore:
         return c
 
     def brain_generation(self, fallback: int = 1) -> int:
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'brain_generation'").fetchone()
-            if r is not None:
-                try:
-                    return max(fallback, int(r["val_text"]))
-                except Exception:
-                    return fallback
-            c.execute("INSERT OR REPLACE INTO nova_brain_meta (key, val_text) VALUES ('brain_generation', ?)", (str(fallback),))
+        ro = self._ro_conn()
+        if ro is None:
             return fallback
+        try:
+            r = ro.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'brain_generation'").fetchone()
+            if r is not None and r["val_text"] is not None:
+                return max(fallback, int(r["val_text"]))
+        except Exception:
+            return fallback
+        finally:
+            ro.close()
+        return fallback
 
     def bump_brain_generation(self, floor: int = 1) -> int:
         with self._lock, self._conn() as c:
@@ -489,25 +502,53 @@ class ReactiveBrainStore:
 
     def queue_depth(self, now_ts: Optional[float] = None) -> int:
         ts_now = int(now_ts if now_ts is not None else time.time())
-        with self._lock, self._conn() as c:
-            r = c.execute(
+        ro = self._ro_conn()
+        if ro is None:
+            return 0
+        try:
+            r = ro.execute(
                 "SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED' AND retry_after_ts <= ?",
                 (ts_now,),
             ).fetchone()
             return int(r[0]) if r else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            ro.close()
 
     def total_queued_including_scheduled(self) -> int:
-        with self._lock, self._conn() as c:
-            r = c.execute("SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED'").fetchone()
+        ro = self._ro_conn()
+        if ro is None:
+            return 0
+        try:
+            r = ro.execute("SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED'").fetchone()
             return int(r[0]) if r else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            ro.close()
 
     def stats_24h(self, now_ts: Optional[float] = None) -> dict[str, int]:
         cut = int((now_ts if now_ts is not None else time.time()) - 86400)
-        with self._lock, self._conn() as c:
-            rows = c.execute(
+        default_out = {
+            "cells_trained_24h": 0,
+            "promotions_24h": 0,
+            "graduated_60_plus_24h": 0,
+            "stepping_stones_24h": 0,
+            "shields_activated_24h": 0,
+        }
+        ro = self._ro_conn()
+        if ro is None:
+            return default_out
+        try:
+            rows = ro.execute(
                 "SELECT outcome_tier, COUNT(*) AS cnt FROM nova_daily_brain_events WHERE ts >= ? GROUP BY outcome_tier",
                 (cut,),
             ).fetchall()
+        except sqlite3.Error:
+            return default_out
+        finally:
+            ro.close()
         by_t = {str(r["outcome_tier"]): int(r["cnt"]) for r in rows}
         grad = by_t.get("GRADUATED_60_PLUS", 0)
         step = by_t.get("STEPPING_STONE_UPGRADE", 0)
@@ -522,8 +563,11 @@ class ReactiveBrainStore:
         }
 
     def events_for_date(self, day_tsi: str, limit: int = 60) -> list[dict[str, Any]]:
-        with self._lock, self._conn() as c:
-            rows = c.execute(
+        ro = self._ro_conn()
+        if ro is None:
+            return []
+        try:
+            rows = ro.execute(
                 """
                 SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
                        wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
@@ -536,8 +580,7 @@ class ReactiveBrainStore:
                 (day_tsi, int(limit)),
             ).fetchall()
             if not rows:
-                # Fallback to rolling 24h around end of day if early morning TSİ just rolled past 00:00
-                rows = c.execute(
+                rows = ro.execute(
                     """
                     SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
                            wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
@@ -549,6 +592,10 @@ class ReactiveBrainStore:
                     """,
                     (int(time.time() - 86400), int(limit)),
                 ).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            ro.close()
         return [dict(r) for r in rows]
 
     def upsert_daily_snapshot(
@@ -617,8 +664,11 @@ class ReactiveBrainStore:
 
     def history_days(self, days: int = 7) -> list[dict[str, Any]]:
         lim = max(1, min(30, int(days)))
-        with self._lock, self._conn() as c:
-            rows = c.execute(
+        ro = self._ro_conn()
+        if ro is None:
+            return []
+        try:
+            rows = ro.execute(
                 """
                 SELECT day_tsi AS date_tsi, total_ge_60_cells, cells_trained, promotions, avg_wr_pct, sim_net_pnl_usd
                 FROM nova_daily_brain_snapshots
@@ -627,23 +677,30 @@ class ReactiveBrainStore:
                 """,
                 (lim,),
             ).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            ro.close()
         return [dict(r) for r in rows]
 
 
 _REACTIVE_STORE: Optional[ReactiveBrainStore] = None
 _REACTIVE_STORE_LOCK = threading.RLock()
 _DAILY_REPORT_MEM_CACHE: dict[tuple[str, int, bool], tuple[float, dict[str, Any]]] = {}
+_LATEST_DAILY_REPORT_SNAPSHOT: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}
 _LAST_GOOD_REPORT_SNAPSHOT: dict[bool, dict[str, Any]] = {}
 _MATRIX_560_CACHE: Optional[tuple[float, dict[str, Any]]] = None
 _LAST_SNAPSHOT_UPSERT_TS: dict[str, float] = {}
 _DAILY_REPORT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nova_daily_rep")
 
 
-def invalidate_daily_report_cache() -> None:
+def invalidate_daily_report_cache(*, clear_warm_snapshot: bool = False) -> None:
     global _MATRIX_560_CACHE
     _DAILY_REPORT_MEM_CACHE.clear()
-    _LAST_GOOD_REPORT_SNAPSHOT.clear()
     _MATRIX_560_CACHE = None
+    if clear_warm_snapshot:
+        _LATEST_DAILY_REPORT_SNAPSHOT.clear()
+        _LAST_GOOD_REPORT_SNAPSHOT.clear()
 
 
 def get_reactive_brain_store() -> ReactiveBrainStore:
@@ -657,7 +714,7 @@ def get_reactive_brain_store() -> ReactiveBrainStore:
 def reset_reactive_brain_for_tests(db_path: Optional[Path] = None) -> "ReactiveBrainTrainer":
     global _REACTIVE_STORE, _REACTIVE_TRAINER
     with _REACTIVE_STORE_LOCK:
-        invalidate_daily_report_cache()
+        invalidate_daily_report_cache(clear_warm_snapshot=True)
         _LAST_SNAPSHOT_UPSERT_TS.clear()
         _REACTIVE_STORE = ReactiveBrainStore(db_path)
         _REACTIVE_TRAINER = ReactiveBrainTrainer(store=_REACTIVE_STORE)
@@ -670,28 +727,17 @@ def _read_all_tfs_matrix_sources_readonly_sync(live_ov_keys: set[str]) -> tuple[
     set[str],
     dict[str, tuple[int, float, float]],
 ]:
-    """Single-pass (<35ms) read-only WAL scan of `nova_signal_ledger`, `v101_daily_accuracy`, and `v126_precision_shield`."""
-    from app.nova.config_state import nova_db_path
-
+    """Single-pass (<20ms) read-only WAL scan of `nova_signal_ledger`, `v101_daily_accuracy`, and `v126_precision_shield`."""
     ledger_map: dict[tuple[str, str], list[tuple[int, str, float, int, str]]] = {}
     gov_map: dict[tuple[str, str], dict[str, Any]] = {}
     shielded_set: set[str] = set()
     lf_health_by_cell: dict[str, tuple[int, float, float]] = {}
 
-    db_file = nova_db_path()
-    if not db_file.exists():
+    db_file = get_reactive_brain_store()._resolve_path()
+    conn = open_ro_conn_sync(db_file)
+    if conn is None:
         return ledger_map, gov_map, shielded_set, lf_health_by_cell
-
     try:
-        conn = sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True, timeout=1.5, isolation_level=None)
-    except Exception:
-        conn = sqlite3.connect(str(db_file), timeout=1.5, isolation_level=None)
-    try:
-        conn.execute("PRAGMA busy_timeout=1500;")
-        try:
-            conn.execute("PRAGMA query_only = ON;")
-        except Exception:
-            pass
         try:
             rows = conn.execute(
                 "SELECT symbol, timeframe, bar_ts, outcome, realized_r, is_live_forward, slot_fp "
@@ -775,11 +821,12 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
     reg = load_nova_registry() or {}
     reg_cutoff = int(reg.get("calibration_cutoff_ts") or 0)
     pair_slots = reg.get("pair_slots") or {}
+    group_slots = reg.get("slots") or {}
     raw_ov_map = all_live_overrides_map()
     all_specs = all_80_governor_instruments()
+    grp_by_sym = {sp.symbol: resolve_asset_group(sp.symbol, sp.asset_class) for sp in all_specs}
 
     ledger_map, gov_map, shielded_set, _ = _read_all_tfs_matrix_sources_readonly_sync(set(raw_ov_map.keys()))
-    static_locks = static_locked_cells()
 
     cells_by_tf: dict[str, list[dict[str, Any]]] = {tf: [] for tf in NOVA_TFS}
     all_cells: list[dict[str, Any]] = []
@@ -791,17 +838,15 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
             cell = f"{sym}|{tf}"
             has_pair_slot = cell in pair_slots
             ov_row = None if cell in GOLD_PROTECTED_LOCKED_CELLS else raw_ov_map.get(cell)
-            if ov_row is not None and cell in static_locks:
-                # Static locked cell only uses override if live-forward broke down (already filtered in all_live_overrides_map)
-                pass
             ov_ev = (ov_row or {}).get("evidence") if isinstance((ov_row or {}).get("evidence"), dict) else {}
             ov_tier = str((ov_ev or {}).get("tier") or "")
 
-            base_slot = (
-                pair_slots[cell]
-                if has_pair_slot and isinstance(pair_slots[cell], dict)
-                else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), tf)
-            )
+            if has_pair_slot and isinstance(pair_slots[cell], dict):
+                base_slot = pair_slots[cell]
+            else:
+                grp_s = grp_by_sym[sym]
+                g_map = group_slots.get(grp_s) or group_slots.get("CRYPTO") or {}
+                base_slot = g_map.get(tf) if isinstance(g_map, dict) and isinstance(g_map.get(tf), dict) else {}
             eff_slot = _augment_runtime_gold_slot(sym, tf, _merge_override_dict_pure(base_slot, sym, ov_row))
             ov_meta = eff_slot.get("core_override") if isinstance(eff_slot.get("core_override"), dict) else None
             ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
@@ -824,13 +869,13 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                     pf_val = round(float(st_m["profit_factor"]), 2)
 
             tup_rows = ledger_map.get((sym_u, tf))
+            act_fp = slot_fingerprint(eff_slot) if tup_rows else ""
             if wr_pct is None and tup_rows:
-                act_fp = slot_fingerprint(eff_slot)
                 valid_tups = [
                     tr
                     for tr in tup_rows
                     if (tr[3] == 1 and (not act_fp or tr[4] in ("", act_fp)))
-                    or (tr[3] == 0 and (slot_cutoff <= 0 or tr[0] >= slot_cutoff))
+                    or (tr[3] == 0 and (slot_cutoff <= 0 or tr[0] >= slot_cutoff) and (not act_fp or tr[4] in ("", act_fp)))
                 ]
                 if valid_tups:
                     n_l, wr_l, pf_l = _fast_stats_from_tuples(valid_tups)
@@ -839,15 +884,25 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                         wr_pct = wr_l
                         pf_val = pf_l
 
-            if wr_pct is None and isinstance(ov_ev, dict) and isinstance(ov_ev.get("holdout"), dict):
-                h_ov = ov_ev["holdout"]
-                if int(h_ov.get("count") or 0) >= 1:
-                    n_cnt = int(h_ov["count"])
-                    wr_pct = round(float(h_ov.get("win_rate_pct") or 0.0), 1)
-                    pf_val = round(float(h_ov.get("profit_factor") or 0.0), 2)
+            if ov_row is not None and n_cnt < 8:
+                from app.nova.core_override import blend_override_holdout_with_live_stats
+
+                act_ts_ov = int(ov_row.get("activated_ts") or 0)
+                post_promo_rs = [
+                    tr[2]
+                    for tr in (tup_rows or [])
+                    if tr[3] == 1
+                    and (not act_fp or tr[4] == act_fp)
+                    and (act_ts_ov <= 0 or tr[0] >= act_ts_ov)
+                ]
+                blended = blend_override_holdout_with_live_stats(post_promo_rs, ov_row)
+                if blended is not None and int(blended.get("count") or 0) >= 1:
+                    n_cnt = int(blended["count"])
+                    wr_pct = float(blended["win_rate_pct"])
+                    pf_val = float(blended["profit_factor"])
 
             g_pack = gov_map.get((sym_u, tf))
-            if wr_pct is None and g_pack is not None:
+            if wr_pct is None and ov_row is None and g_pack is not None:
                 g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
                 g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
                 g_pick = g_30 if int(g_30.get("count") or 0) >= 8 else g_all
@@ -1096,13 +1151,16 @@ class ReactiveBrainTrainer:
         """Pops and trains the highest-priority discomforted cell cooperatively (yielding to foreground HTTP traffic)."""
         from app.nova.daily_accuracy_governor import measure_cell, resolve_any_80_instrument
         from app.nova.engine import TF_SEC_MAP, evaluate_nova_series_sync
+        from app.nova.ledger import active_slot_fingerprint
         from app.nova.per_cell_trainer import apply_training_outcome_sync, load_training_bars_for_cell, train_cell_sync
         from app.nova.router import (
             _FAST_FP_CACHE,
             _LEADERBOARD_CACHE,
             _NOVA_EVAL_CACHE,
+            active_foreground_requests,
             wait_for_foreground_idle,
         )
+        from app.nova.simulator import summarize_nova_signals
 
         await wait_for_foreground_idle()
         item = await asyncio.to_thread(self.store.pop_next_queued)
@@ -1122,24 +1180,82 @@ class ReactiveBrainTrainer:
 
             loop = asyncio.get_running_loop()
 
+            def _load_known_baseline_fast_sync(now_w: float) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                mem_hit = _NOVA_EVAL_CACHE.get((spec.symbol, tf))
+                if mem_hit is not None:
+                    sigs_m = list(mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or [])
+                    if sigs_m:
+                        eff_c = int(mem_hit.get("calibration_cutoff_ts") or 0)
+                        m_st = measure_cell(sigs_m, eff_c, now_w)
+                        return sigs_m, (m_st.get(str(m_st.get("status_basis") or "oos_tum")) or {})
+
+                ro = self.store._ro_conn()
+                if ro is not None:
+                    try:
+                        act_fp = active_slot_fingerprint(spec.symbol, spec.asset_class, tf)
+                        rows = ro.execute(
+                            """
+                            SELECT bar_ts, direction, outcome, realized_r, resolved_ts, is_live_forward, slot_fp,
+                                   htf_aligned, mfe_r, mfe_before_sl_r, bars_held
+                            FROM nova_signal_ledger
+                            WHERE symbol = ? AND timeframe = ? AND outcome IN ('TP_HIT', 'SL_HIT')
+                            ORDER BY bar_ts ASC
+                            """,
+                            (spec.symbol, tf),
+                        ).fetchall()
+                        scoped = [
+                            dict(r)
+                            for r in rows
+                            if (not act_fp) or (str(r["slot_fp"] or "") in ("", act_fp))
+                        ]
+                        if scoped:
+                            st_sc = summarize_nova_signals(scoped)
+                            return scoped, {
+                                "count": int(st_sc.get("count") or 0),
+                                "win_rate_pct": float(st_sc.get("win_rate_pct") or 0.0),
+                                "profit_factor": float(st_sc.get("profit_factor") or 0.0),
+                            }
+                    except Exception:
+                        pass
+                    finally:
+                        ro.close()
+
+                if _MATRIX_560_CACHE is not None:
+                    for c_row in _MATRIX_560_CACHE[1].get("all_cells", ()):
+                        if c_row.get("cell") == cell and c_row.get("win_rate_pct") is not None:
+                            return [], {
+                                "count": int(c_row.get("sample_size") or 0),
+                                "win_rate_pct": float(c_row["win_rate_pct"]),
+                                "profit_factor": float(c_row.get("profit_factor") or 0.0),
+                            }
+                return [], {}
+
             def _eval_and_train_worker() -> tuple[dict[str, Any], int]:
                 now_w = time.time()
                 latest_b_ts = int(bars[-1]["time"]) if bars else 0
-                base_ev = (
-                    evaluate_nova_series_sync(
-                        bars,
+                if active_foreground_requests() > 0:
+                    time.sleep(0.05)
+
+                base_sigs, basis_st = _load_known_baseline_fast_sync(now_w)
+                # V13.1 Zero-GIL-Starvation: NEVER evaluate 2400+ bars before training when baseline is already known;
+                # only run baseline scan when base_signals are strictly absent AND cap strictly to the latest 650 bars!
+                if not base_sigs and len(bars) >= 240:
+                    if active_foreground_requests() > 0:
+                        time.sleep(0.05)
+                    scan_bars = bars[-650:] if len(bars) > 650 else bars
+                    base_ev = evaluate_nova_series_sync(
+                        scan_bars,
                         symbol=spec.symbol,
                         asset_class=spec.asset_class,
                         nova_tf=tf,
                         decimals=spec.decimals,
                         now_ts=now_w,
                     )
-                    if len(bars) >= 240
-                    else {"signals": []}
-                )
-                base_sigs = base_ev.get("signals") or []
-                m_stats = measure_cell(base_sigs, 0, now_w)
-                basis_st = m_stats.get(str(m_stats.get("status_basis") or "oos_tum")) or {}
+                    base_sigs = list(base_ev.get("signals") or [])
+                    if not basis_st and base_sigs:
+                        m_stats = measure_cell(base_sigs, 0, now_w)
+                        basis_st = m_stats.get(str(m_stats.get("status_basis") or "oos_tum")) or {}
+
                 res_tr = train_cell_sync(
                     bars,
                     symbol=spec.symbol,
@@ -1162,10 +1278,13 @@ class ReactiveBrainTrainer:
                 latest_bar_ts=latest_bar_ts,
                 tf_sec=tf_sec,
             )
-            invalidate_daily_report_cache()
+            invalidate_daily_report_cache(clear_warm_snapshot=False)
 
             tier = str(train_res.get("outcome_tier") or "")
             if tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD"):
+                from app.nova.evolution_v10 import clear_effective_lock_cache
+
+                clear_effective_lock_cache()
                 _NOVA_EVAL_CACHE.pop((spec.symbol, tf), None)
                 _FAST_FP_CACHE.pop((spec.symbol, tf), None)
                 _LEADERBOARD_CACHE.clear()
@@ -1177,6 +1296,8 @@ class ReactiveBrainTrainer:
                         brain_service.brain_generation = new_gen
                 except Exception:
                     pass
+            # Refresh warm in-memory daily report snapshot in the background so GET /api/nova/daily-brain-report stays < 5ms
+            await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=False)
             return {"cell": cell, **train_res}
         except Exception as exc:
             logger.warning("[V13-REACTIVE] cell %s training error: %s", cell, exc)
@@ -1206,24 +1327,35 @@ class ReactiveBrainTrainer:
         """Supervised 24/7 background loop started in FastAPI lifespan (`boot + 25s`)."""
         self.active = True
         self._wake_event = asyncio.Event()
+        try:
+            await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=False)
+        except Exception:
+            pass
         await asyncio.sleep(BOOT_SEED_DELAY_SEC)
         try:
             seed_rep = await asyncio.to_thread(self.seed_560_discomfort_queue_sync)
             logger.info("[V13-REACTIVE] Initial 560-cell discomfort seed: %s", seed_rep)
+            await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
         except Exception as exc:
             logger.warning("[V13-REACTIVE] Boot seed warning: %s", exc)
 
         last_reseed_ts = time.time()
+        last_snapshot_db_ts = time.time()
         while True:
             self.active = True
             try:
                 res = await self.train_one_queued_cell_async(allow_network=True)
+                now_loop = time.time()
+                if now_loop - last_snapshot_db_ts >= SNAPSHOT_UPSERT_INTERVAL_SEC:
+                    last_snapshot_db_ts = now_loop
+                    await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
                 if res is not None:
                     await asyncio.sleep(0.25)
                     continue
-                if time.time() - last_reseed_ts >= 1800.0:
-                    last_reseed_ts = time.time()
+                if now_loop - last_reseed_ts >= 1800.0:
+                    last_reseed_ts = now_loop
                     await asyncio.to_thread(self.seed_560_discomfort_queue_sync)
+                    await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
                 self._wake_event.clear()
                 try:
                     await asyncio.wait_for(self._wake_event.wait(), timeout=20.0)
@@ -1400,172 +1532,53 @@ def _build_executive_summary_tr(
     return " ".join(part for part in (s1, s2, s3, s4, s5) if part)
 
 
-async def build_daily_brain_report_async(
+def _assemble_daily_brain_report_readonly_sync(
+    trainer: ReactiveBrainTrainer,
     *,
-    date_tsi: Optional[str] = None,
-    days: int = 7,
-    is_admin: bool = False,
-) -> dict[str, Any]:
+    rep_date: str,
+    clamped_days: int,
+    now_ts: float,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Builds the live, IP-redacted `GET /api/nova/daily-brain-report` payload (accessible to guests, members, and
-    external AI assistants like Gemini without 403).
+    100% read-only assembly of `(admin_payload, public_redacted_payload)` using zero-lock `_ro_conn()` calls ONLY.
+    Never performs any SQLite write (`0` `upsert_daily_snapshot`, `0` `PRAGMA journal_mode=WAL`, `0` `self._lock`).
     """
     from app.auth.redaction import sanitize_daily_brain_report_for_public
 
-    now_ts = time.time()
-    rep_date = str(date_tsi).strip() if (date_tsi and len(str(date_tsi).strip()) == 10) else format_tsi_date(now_ts)
-    clamped_days = max(1, min(30, int(days or 7)))
+    import os as _os
+    import sys as _sys
 
-    trainer = get_reactive_brain_trainer()
     store = trainer.store
-    cache_key = (rep_date, clamped_days, bool(is_admin))
-    hit = _DAILY_REPORT_MEM_CACHE.get(cache_key)
-    if hit is not None and (now_ts - hit[0]) < 12.0:
-        cached_payload = dict(hit[1])
-        cached_payload["generated_at_tsi"] = format_tsi_iso(now_ts)
-        st_live = dict(cached_payload.get("trainer_live_status") or {})
-        st_live["active"] = bool(trainer.active)
-        st_live["current_cell"] = trainer.current_cell
-        cached_payload["trainer_live_status"] = st_live
-        return cached_payload
+    ml_mod = _sys.modules.get("app.brain.meta_learner")
+    bs_obj = getattr(ml_mod, "brain_service", None) if ml_mod is not None else None
+    base_gen = int(getattr(bs_obj, "brain_generation", 1)) if bs_obj is not None else 1
+    main_mod = _sys.modules.get("app.main")
+    rel_sha = str(
+        getattr(main_mod, "RELEASE_SHA", None)
+        or (_os.getenv("RAILWAY_GIT_COMMIT_SHA") or _os.getenv("GIT_COMMIT_SHA") or "live")[:7]
+    )
 
-    try:
-        from app.brain.meta_learner import brain_service
-        from app.main import RELEASE_SHA
-
-        base_gen = int(getattr(brain_service, "brain_generation", 1))
-        rel_sha = str(RELEASE_SHA)
-    except Exception:
-        base_gen = 1
-        rel_sha = "live"
-
-    def _read_report_tables_readonly_sync() -> tuple[int, int, dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
-        p = store._resolve_path()
-        default_s24 = {
-            "cells_trained_24h": 0,
-            "promotions_24h": 0,
-            "graduated_60_plus_24h": 0,
-            "stepping_stones_24h": 0,
-            "shields_activated_24h": 0,
-        }
-        if not p.exists():
-            return base_gen, 0, default_s24, [], []
-        try:
-            c = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=1.5, isolation_level=None)
-        except Exception:
-            c = sqlite3.connect(str(p), timeout=1.5, isolation_level=None)
-        c.row_factory = sqlite3.Row
-        try:
-            c.execute("PRAGMA busy_timeout=1500;")
-            has_ev = c.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nova_daily_brain_events'"
-            ).fetchone()
-            if not has_ev:
-                return base_gen, 0, default_s24, [], []
-            bg_r = c.execute("SELECT val_text FROM nova_brain_meta WHERE key = 'brain_generation'").fetchone()
-            bg_v = max(base_gen, int(bg_r["val_text"])) if bg_r and bg_r["val_text"] else base_gen
-            qd_r = c.execute("SELECT COUNT(*) FROM nova_brain_queue_state WHERE status = 'QUEUED'").fetchone()
-            qd_v = int(qd_r[0]) if qd_r else 0
-
-            cut_24 = int(now_ts - 86400)
-            s_rows = c.execute(
-                "SELECT outcome_tier, COUNT(*) AS cnt FROM nova_daily_brain_events WHERE ts >= ? GROUP BY outcome_tier",
-                (cut_24,),
-            ).fetchall()
-            by_t = {str(r["outcome_tier"]): int(r["cnt"]) for r in s_rows}
-            grad = by_t.get("GRADUATED_60_PLUS", 0)
-            step = by_t.get("STEPPING_STONE_UPGRADE", 0)
-            sh = by_t.get("DEFENSIVE_SELECTIVE_SHIELD", 0)
-            s24_v = {
-                "cells_trained_24h": sum(by_t.values()),
-                "promotions_24h": grad + step,
-                "graduated_60_plus_24h": grad,
-                "stepping_stones_24h": step,
-                "shields_activated_24h": sh,
-            }
-
-            iv_rows = c.execute(
-                """
-                SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
-                       wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
-                       before_wr_pct, after_wr_pct, delta_wr_pct, before_pf, after_pf, holdout_sample_n
-                FROM nova_daily_brain_events
-                WHERE day_tsi = ?
-                ORDER BY ts DESC, event_id DESC
-                LIMIT 60
-                """,
-                (rep_date,),
-            ).fetchall()
-            if not iv_rows:
-                iv_rows = c.execute(
-                    """
-                    SELECT ts, time_tsi, symbol, timeframe, trigger_tr, discomfort_score,
-                           wrong_signal_lesson_tr, action_taken_tr, outcome_tier,
-                           before_wr_pct, after_wr_pct, delta_wr_pct, before_pf, after_pf, holdout_sample_n
-                    FROM nova_daily_brain_events
-                    WHERE ts >= ?
-                    ORDER BY ts DESC, event_id DESC
-                    LIMIT 60
-                    """,
-                    (cut_24,),
-                ).fetchall()
-            ivs_v = [dict(r) for r in iv_rows]
-
-            hd_rows = c.execute(
-                """
-                SELECT day_tsi AS date_tsi, total_ge_60_cells, cells_trained, promotions, avg_wr_pct, sim_net_pnl_usd
-                FROM nova_daily_brain_snapshots
-                ORDER BY day_tsi DESC
-                LIMIT ?
-                """,
-                (clamped_days,),
-            ).fetchall()
-            hd_v = [dict(r) for r in hd_rows]
-            return bg_v, qd_v, s24_v, ivs_v, hd_v
-        finally:
-            c.close()
-
-    def _build_sync() -> tuple[int, int, dict[str, int], dict[str, Any], list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-        bg, qd, s24, ivs, hd = _read_report_tables_readonly_sync()
-        mp = collect_560_matrix_cell_states_sync()
-        sd = _collect_simulation_daily_digest_readonly_sync(now_ts)
-        ms = mp["matrix_560_summary"]
-        t_tsi = format_tsi_date(now_ts)
-        if not hd and rep_date == t_tsi:
-            hd = [
-                {
-                    "date_tsi": t_tsi,
-                    "total_ge_60_cells": int(ms.get("ge_60_count") or 0),
-                    "cells_trained": int(s24.get("cells_trained_24h") or 0),
-                    "promotions": int(s24.get("promotions_24h") or 0),
-                    "avg_wr_pct": round(float(ms.get("avg_win_rate_pct") or 0.0), 1),
-                    "sim_net_pnl_usd": round(float(sd.get("net_pnl_24h_usd") or 0.0), 2),
-                }
-            ]
-        return bg, qd, s24, mp, ivs, sd, hd
-
-    import app.nova.router as _nova_rt
-
-    last_good = _LAST_GOOD_REPORT_SNAPSHOT.get(bool(is_admin))
-    eff_timeout = 2.5 if last_good is not None else 25.0
-    _nova_rt._ACTIVE_FOREGROUND_REQUESTS += 1
-    try:
-        loop = asyncio.get_running_loop()
-        fut = loop.run_in_executor(_DAILY_REPORT_EXECUTOR, _build_sync)
-        brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest, hist_days = await asyncio.wait_for(
-            asyncio.shield(fut),
-            timeout=eff_timeout,
-        )
-    except asyncio.TimeoutError:
-        if last_good is not None:
-            fb = dict(last_good)
-            fb["generated_at_tsi"] = format_tsi_iso(now_ts)
-            return fb
-        brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest, hist_days = await fut
-    finally:
-        _nova_rt._ACTIVE_FOREGROUND_REQUESTS = max(0, _nova_rt._ACTIVE_FOREGROUND_REQUESTS - 1)
-
+    brain_gen = max(base_gen, store.brain_generation(base_gen))
+    q_depth = store.total_queued_including_scheduled()
+    st_24 = store.stats_24h(now_ts)
+    interventions = store.events_for_date(rep_date, limit=60)
+    hist_days = store.history_days(clamped_days)
+    matrix_pack = collect_560_matrix_cell_states_sync()
+    sim_digest = _collect_simulation_daily_digest_readonly_sync(now_ts)
     matrix_summary = matrix_pack["matrix_560_summary"]
+
+    t_tsi = format_tsi_date(now_ts)
+    if not hist_days and rep_date == t_tsi:
+        hist_days = [
+            {
+                "date_tsi": t_tsi,
+                "total_ge_60_cells": int(matrix_summary.get("ge_60_count") or 0),
+                "cells_trained": int(st_24.get("cells_trained_24h") or 0),
+                "promotions": int(st_24.get("promotions_24h") or 0),
+                "avg_wr_pct": round(float(matrix_summary.get("avg_win_rate_pct") or 0.0), 1),
+                "sim_net_pnl_usd": round(float(sim_digest.get("net_pnl_24h_usd") or 0.0), 2),
+            }
+        ]
 
     trainer_live_status = {
         "active": bool(trainer.active),
@@ -1581,7 +1594,7 @@ async def build_daily_brain_report_async(
         sim_digest=sim_digest,
     )
 
-    payload: dict[str, Any] = {
+    admin_payload: dict[str, Any] = {
         "ok": True,
         "generated_at_tsi": format_tsi_iso(now_ts),
         "report_date_tsi": rep_date,
@@ -1594,10 +1607,115 @@ async def build_daily_brain_report_async(
         "executive_summary_tr": exec_summary,
         "history_days": hist_days,
     }
+    public_payload = sanitize_daily_brain_report_for_public(admin_payload)
+    return admin_payload, public_payload
 
-    out = payload if is_admin else sanitize_daily_brain_report_for_public(payload)
+
+def _refresh_warm_daily_report_snapshot_sync(
+    trainer: Optional[ReactiveBrainTrainer] = None,
+    *,
+    persist_db: bool = False,
+) -> None:
+    """
+    Background helper invoked by `ReactiveBrainTrainer` after cell training and every 5 minutes:
+      1. Rebuilds the warm `_LATEST_DAILY_REPORT_SNAPSHOT` in memory so `GET /api/nova/daily-brain-report` serves in < 1ms.
+      2. When `persist_db=True` (background worker ONLY, never inside `GET`!), upserts today's row into `nova_daily_brain_snapshots`.
+    """
+    tr = trainer or get_reactive_brain_trainer()
+    now_ts = time.time()
+    today_tsi = format_tsi_date(now_ts)
+    if persist_db:
+        try:
+            mp = collect_560_matrix_cell_states_sync(use_cache=False)
+            ms = mp["matrix_560_summary"]
+            sd = _collect_simulation_daily_digest_readonly_sync(now_ts)
+            tr.store.upsert_daily_snapshot(
+                today_tsi,
+                total_ge_60_cells=int(ms.get("ge_60_count") or 0),
+                total_ge_70_cells=int(ms.get("ge_70_count") or 0),
+                avg_wr_pct=float(ms.get("avg_win_rate_pct") or 0.0),
+                sim_net_pnl_usd=float(sd.get("net_pnl_24h_usd") or 0.0),
+                matrix_summary=ms,
+                now_ts=now_ts,
+            )
+        except Exception as exc:
+            logger.debug("[V13-REACTIVE] background snapshot upsert warning: %s", exc)
+
+    admin_p, pub_p = _assemble_daily_brain_report_readonly_sync(
+        tr, rep_date=today_tsi, clamped_days=30, now_ts=now_ts
+    )
+    _LATEST_DAILY_REPORT_SNAPSHOT[(today_tsi, True)] = (now_ts, admin_p)
+    _LATEST_DAILY_REPORT_SNAPSHOT[(today_tsi, False)] = (now_ts, pub_p)
+    _LAST_GOOD_REPORT_SNAPSHOT[True] = admin_p
+    _LAST_GOOD_REPORT_SNAPSHOT[False] = pub_p
+
+
+def _decorate_live_report_copy(base_payload: dict[str, Any], trainer: ReactiveBrainTrainer, clamped_days: int, now_ts: float) -> dict[str, Any]:
+    out = dict(base_payload)
+    out["generated_at_tsi"] = format_tsi_iso(now_ts)
+    st_live = dict(out.get("trainer_live_status") or {})
+    st_live["active"] = bool(trainer.active)
+    st_live["current_cell"] = trainer.current_cell
+    out["trainer_live_status"] = st_live
+    hd = list(out.get("history_days") or [])
+    if len(hd) > clamped_days:
+        out["history_days"] = hd[:clamped_days]
+    return out
+
+
+async def build_daily_brain_report_async(
+    *,
+    date_tsi: Optional[str] = None,
+    days: int = 7,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    """
+    100% read-only, `< 25ms` `GET /api/nova/daily-brain-report` builder (accessible to guests, members, and AI
+    assistants without 403). Uses `_LATEST_DAILY_REPORT_SNAPSHOT` when warm and zero-lock `_ro_conn()` on cold reads.
+    """
+    now_ts = time.time()
+    rep_date = str(date_tsi).strip() if (date_tsi and len(str(date_tsi).strip()) == 10) else format_tsi_date(now_ts)
+    clamped_days = max(1, min(30, int(days or 7)))
+
+    trainer = get_reactive_brain_trainer()
+    warm_hit = _LATEST_DAILY_REPORT_SNAPSHOT.get((rep_date, bool(is_admin)))
+    if warm_hit is not None:
+        snap_ts, snap_payload = warm_hit
+        if (now_ts - snap_ts) > 15.0:
+            try:
+                _DAILY_REPORT_EXECUTOR.submit(_refresh_warm_daily_report_snapshot_sync, trainer)
+            except Exception:
+                pass
+        if (now_ts - snap_ts) < 120.0:
+            return _decorate_live_report_copy(snap_payload, trainer, clamped_days, now_ts)
+
+    cache_key = (rep_date, clamped_days, bool(is_admin))
+    hit = _DAILY_REPORT_MEM_CACHE.get(cache_key)
+    if hit is not None and (now_ts - hit[0]) < 15.0:
+        return _decorate_live_report_copy(hit[1], trainer, clamped_days, now_ts)
+
+    import app.nova.router as _nova_rt
+
+    _nova_rt._ACTIVE_FOREGROUND_REQUESTS += 1
+    try:
+        loop = asyncio.get_running_loop()
+        admin_p, pub_p = await loop.run_in_executor(
+            _DAILY_REPORT_EXECUTOR,
+            lambda: _assemble_daily_brain_report_readonly_sync(
+                trainer, rep_date=rep_date, clamped_days=max(clamped_days, 14), now_ts=now_ts
+            ),
+        )
+    finally:
+        _nova_rt._ACTIVE_FOREGROUND_REQUESTS = max(0, _nova_rt._ACTIVE_FOREGROUND_REQUESTS - 1)
+
+    if rep_date == format_tsi_date(now_ts):
+        _LATEST_DAILY_REPORT_SNAPSHOT[(rep_date, True)] = (now_ts, admin_p)
+        _LATEST_DAILY_REPORT_SNAPSHOT[(rep_date, False)] = (now_ts, pub_p)
+    _LAST_GOOD_REPORT_SNAPSHOT[True] = admin_p
+    _LAST_GOOD_REPORT_SNAPSHOT[False] = pub_p
+
+    chosen = admin_p if is_admin else pub_p
     if len(_DAILY_REPORT_MEM_CACHE) > 24:
         _DAILY_REPORT_MEM_CACHE.clear()
-    _DAILY_REPORT_MEM_CACHE[cache_key] = (now_ts, out)
-    _LAST_GOOD_REPORT_SNAPSHOT[bool(is_admin)] = out
-    return out
+    _DAILY_REPORT_MEM_CACHE[cache_key] = (now_ts, chosen)
+    return _decorate_live_report_copy(chosen, trainer, clamped_days, now_ts)

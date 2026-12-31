@@ -820,16 +820,38 @@ def _format_nova_signals_payload(
         logger.warning("[SELF-HEAL] telemetry %s %s: %s", spec.symbol, nova_tf, exc)
 
     ev = res.get("slot_evidence") or {}
+    from app.nova.core_override import blend_override_holdout_with_live_stats, live_core_override_for
+
+    live_ov_row = live_core_override_for(spec.symbol, nova_tf)
+    ov_blended: Optional[dict[str, Any]] = None
+    if live_ov_row is not None and int(oos_all_stats.get("count") or 0) < OOS_CONFIDENT_MIN:
+        ov_act_ts = int(live_ov_row.get("activated_ts") or 0)
+        act_fp_cur = str(eval_pack.get("slot_fp") or "")
+        post_promo_rs = [
+            float(s.get("realized_r", s.get("net_r", 0.0)) or 0.0)
+            for s in forward_all
+            if s.get("outcome") in ("TP_HIT", "SL_HIT")
+            and ((not act_fp_cur) or str(s.get("slot_fp") or "") == act_fp_cur)
+            and (ov_act_ts <= 0 or int(s.get("bar_ts") or 0) >= ov_act_ts)
+        ]
+        ov_blended = blend_override_holdout_with_live_stats(post_promo_rs, live_ov_row)
+
     display_stats: Optional[dict[str, Any]]
     # Badge: live-forward alone only once it is statistically meaningful (>= FORWARD_PRIMARY_MIN); until then the
     # pooled post-cutoff sample (live-forward + post-cutoff replay) so 3 fresh live trades never hide 20-45 OOS
-    # results (the old "0% [3]" distortion). Below OOS_CONFIDENT_MIN the percentage is flagged as low-sample.
+    # results (the old "0% [3]" distortion). For newly promoted per-cell overrides with < 8 post-promotion ledger
+    # rows so far, blend post-promotion live-forward rows with the override's untouched blind holdout OOS stats.
     if range_stats["count"] >= FORWARD_PRIMARY_MIN:
         display_stats = range_stats
         accuracy_scope_tr = f"Canlı İleri Test · {range_key}"
     elif fwd_stats["count"] >= FORWARD_PRIMARY_MIN:
         display_stats = fwd_stats
         accuracy_scope_tr = "Canlı İleri Test · Tümü"
+    elif ov_blended is not None and int(ov_blended["count"]) >= max(int(oos_all_stats.get("count") or 0), MIN_FORWARD_RESOLVED):
+        display_stats = ov_blended
+        accuracy_scope_tr = (
+            f"Doğrulanmış Kör Test + Canlı (canlı {ov_blended['live_count']} + kör test {ov_blended['holdout_count']})"
+        )
     elif oos_all_stats["count"] >= MIN_FORWARD_RESOLVED:
         display_stats = oos_all_stats
         accuracy_scope_tr = (
@@ -1107,25 +1129,18 @@ def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[d
     Returns `(ledger_rows_by_symbol, governor_stats_by_symbol)`.
     """
     import json as _json
-    import sqlite3 as _sqlite3
-    from app.nova.config_state import nova_db_path
+    from pathlib import Path as _Path
+    from app.nova.config_state import nova_db_path, open_ro_conn_sync
+    from app.nova.core_override import _resolve_active_override_db_path
 
-    db_file = nova_db_path()
+    db_file = _resolve_active_override_db_path() or nova_db_path()
     ledger_by_sym: dict[str, list[dict[str, Any]]] = {}
     gov_by_sym: dict[str, dict[str, Any]] = {}
-    if not db_file.exists():
+    conn = open_ro_conn_sync(_Path(db_file))
+    if conn is None:
         return ledger_by_sym, gov_by_sym
 
     try:
-        conn = _sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True, timeout=1.5)
-    except Exception:
-        conn = _sqlite3.connect(str(db_file), timeout=1.5)
-    conn.row_factory = _sqlite3.Row
-    try:
-        try:
-            conn.execute("PRAGMA query_only = ON")
-        except Exception:
-            pass
         try:
             rows = conn.execute(
                 """
@@ -1252,6 +1267,15 @@ def _build_timeframe_leaderboard_sync(
         sp for sym, sp in POOL_80_INSTRUMENTS.items() if sym not in INSTRUMENTS
     ]
 
+    from app.nova.core_override import (
+        all_live_overrides_map,
+        apply_core_override,
+        blend_override_holdout_with_live_stats,
+    )
+    from app.nova.ledger import _augment_runtime_gold_slot, _merge_override_dict_pure
+
+    live_ov_map_lb = all_live_overrides_map()
+
     items: list[dict[str, Any]] = []
     for spec in all_specs:
         sym = spec.symbol
@@ -1271,12 +1295,10 @@ def _build_timeframe_leaderboard_sync(
         )
         mcap_rank = market_cap_rank_for(sym, spec.asset_class)
 
-        from app.nova.core_override import apply_core_override
-        from app.nova.ledger import _augment_runtime_gold_slot
-
+        ov_row_lb = live_ov_map_lb.get(f"{sym}|{nova_tf}")
         raw_p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
         base_p_slot = raw_p_slot if isinstance(raw_p_slot, dict) else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), nova_tf)
-        p_slot = _augment_runtime_gold_slot(sym, nova_tf, apply_core_override(base_p_slot, sym, nova_tf))
+        p_slot = _augment_runtime_gold_slot(sym, nova_tf, _merge_override_dict_pure(base_p_slot, sym, ov_row_lb) if ov_row_lb is not None else apply_core_override(base_p_slot, sym, nova_tf))
         ov_meta_lb = p_slot.get("core_override") if isinstance(p_slot.get("core_override"), dict) else None
         ov_cut_lb = int((ov_meta_lb or {}).get("holdout_start_ts") or 0)
         slot_cutoff = ov_cut_lb if ov_cut_lb > 0 else int((p_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
@@ -1319,13 +1341,16 @@ def _build_timeframe_leaderboard_sync(
                     last_sig_ts = b_last
 
         # 2. Active-slot `nova_signal_ledger` OOS rows (`slot_fp`-matched)
+        active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf) if (sym in ledger_by_sym or ov_row_lb is not None) else ""
         if acc_pct is None and sym in ledger_by_sym:
-            active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf)
             l_rows = ledger_by_sym[sym]
             valid_oos: list[dict[str, Any]] = []
             for lr in l_rows:
                 is_fwd = bool(lr.get("is_live_forward"))
-                if is_fwd and active_fp and str(lr.get("slot_fp") or "") not in ("", active_fp):
+                r_fp = str(lr.get("slot_fp") or "")
+                if active_fp and r_fp and r_fp != active_fp:
+                    continue
+                if ov_row_lb is not None and is_fwd and active_fp and r_fp != active_fp:
                     continue
                 b_ts = int(lr.get("bar_ts") or 0)
                 if is_fwd or slot_cutoff <= 0 or b_ts >= slot_cutoff:
@@ -1347,8 +1372,28 @@ def _build_timeframe_leaderboard_sync(
                     pf_val = round(float(st_l.get("profit_factor") or 0.0), 2)
                     net_r_val = round(float(st_l.get("net_r") or 0.0), 2)
 
-        # 3. `v101_daily_accuracy` latest governor snapshot
-        if acc_pct is None and sym in gov_by_sym:
+        # 2b. Newly promoted per-cell `core_override` with < 8 post-promotion ledger rows:
+        #     blend post-promotion live-forward rows with untouched blind `evidence["holdout"]` immediately!
+        if ov_row_lb is not None and resolved_cnt < OOS_CONFIDENT_MIN:
+            ov_act_ts = int(ov_row_lb.get("activated_ts") or 0)
+            l_rows_ov = ledger_by_sym.get(sym, [])
+            post_promo_rs = [
+                float(lr.get("realized_r") or 0.0)
+                for lr in l_rows_ov
+                if bool(lr.get("is_live_forward"))
+                and str(lr.get("outcome") or "") in ("TP_HIT", "SL_HIT")
+                and ((not active_fp) or str(lr.get("slot_fp") or "") == active_fp)
+                and (ov_act_ts <= 0 or int(lr.get("bar_ts") or 0) >= ov_act_ts)
+            ]
+            blended_lb = blend_override_holdout_with_live_stats(post_promo_rs, ov_row_lb)
+            if blended_lb is not None and int(blended_lb.get("count") or 0) >= 1:
+                resolved_cnt = int(blended_lb["count"])
+                acc_pct = float(blended_lb["win_rate_pct"])
+                pf_val = float(blended_lb["profit_factor"])
+                net_r_val = float(blended_lb["net_r"])
+
+        # 3. `v101_daily_accuracy` latest governor snapshot (skipped when an active override replaced the old slot)
+        if acc_pct is None and ov_row_lb is None and sym in gov_by_sym:
             g_pack = gov_by_sym[sym]
             g_30 = g_pack.get("30g") if isinstance(g_pack.get("30g"), dict) else {}
             g_all = g_pack.get("oos_tum") if isinstance(g_pack.get("oos_tum"), dict) else {}
@@ -1360,11 +1405,15 @@ def _build_timeframe_leaderboard_sync(
                 pf_val = round(float(g_pick.get("profit_factor") or 0.0), 2)
                 net_r_val = round(float(g_pick.get("net_r") or 0.0), 2)
 
-        # 4. Pair-specific registry OOS evidence fallback (strictly pair-scoped, never generic group broadcast)
-        if acc_pct is None and isinstance(p_slot, dict):
-            ev_oos = ((p_slot.get("evidence") or {}).get("oos")) if isinstance(p_slot.get("evidence"), dict) else None
-            if not isinstance(ev_oos, dict):
-                ev_oos = p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None
+        # 4. Pair-specific registry OOS evidence fallback (STRICTLY pair-scoped or active override; NEVER generic group broadcast!)
+        if acc_pct is None and isinstance(p_slot, dict) and (isinstance(raw_p_slot, dict) or ov_meta_lb is not None):
+            ev_dict = p_slot.get("evidence") if isinstance(p_slot.get("evidence"), dict) else {}
+            ev_oos = (
+                ev_dict.get("oos")
+                or ev_dict.get("oos_15pct")
+                or ev_dict.get("oos_30pct")
+                or (p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None)
+            )
             if isinstance(ev_oos, dict):
                 n_ev = int(ev_oos.get("n") or ev_oos.get("count") or 0)
                 wr_raw = ev_oos.get("wr", ev_oos.get("win_rate_pct"))
