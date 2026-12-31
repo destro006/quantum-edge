@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import time
 from typing import Any, Optional, Sequence
 
@@ -577,6 +578,13 @@ def train_cell_sync(
                         for flt in filter_packs[:2]:
                             if time.time() - t0 > time_budget_sec:
                                 break
+                            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                                try:
+                                    from app.nova.router import active_foreground_requests
+
+                                    time.sleep(0.015 if active_foreground_requests() > 0 else 0.0015)
+                                except Exception:
+                                    time.sleep(0.0015)
                             core_base = {
                                 "id": U.CORE_ID,
                                 "books": books,

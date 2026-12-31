@@ -632,6 +632,12 @@ class ReactiveBrainStore:
 
 _REACTIVE_STORE: Optional[ReactiveBrainStore] = None
 _REACTIVE_STORE_LOCK = threading.RLock()
+_DAILY_REPORT_MEM_CACHE: dict[tuple[str, int, bool], tuple[float, dict[str, Any]]] = {}
+_LAST_SNAPSHOT_UPSERT_TS: dict[str, float] = {}
+
+
+def invalidate_daily_report_cache() -> None:
+    _DAILY_REPORT_MEM_CACHE.clear()
 
 
 def get_reactive_brain_store() -> ReactiveBrainStore:
@@ -645,6 +651,8 @@ def get_reactive_brain_store() -> ReactiveBrainStore:
 def reset_reactive_brain_for_tests(db_path: Optional[Path] = None) -> "ReactiveBrainTrainer":
     global _REACTIVE_STORE, _REACTIVE_TRAINER
     with _REACTIVE_STORE_LOCK:
+        invalidate_daily_report_cache()
+        _LAST_SNAPSHOT_UPSERT_TS.clear()
         _REACTIVE_STORE = ReactiveBrainStore(db_path)
         _REACTIVE_TRAINER = ReactiveBrainTrainer(store=_REACTIVE_STORE)
         return _REACTIVE_TRAINER
@@ -659,17 +667,18 @@ def collect_560_matrix_cell_states_sync() -> dict[str, Any]:
       - Pair-specific `nova_registry.json` OOS evidence & `v112_core_override` holdout evidence
       - Active `v126_precision_shield` states
     """
-    from app.nova.core_override import all_live_overrides_map, apply_core_override
+    from app.nova.core_override import all_live_overrides_map, locked_cells
     from app.nova.daily_accuracy_governor import all_80_governor_instruments, get_governor_store
     from app.nova.engine import TF_LABELS_TR, get_slot_config, load_nova_registry, resolve_asset_group
-    from app.nova.ledger import _augment_runtime_gold_slot
-    from app.nova.router import _NOVA_EVAL_CACHE, _fast_active_slot_fp, _query_fast_leaderboard_sources_sync
+    from app.nova.ledger import _augment_runtime_gold_slot, _merge_override_dict_pure, slot_fingerprint
+    from app.nova.router import _NOVA_EVAL_CACHE, _query_fast_leaderboard_sources_sync
     from app.nova.simulator import summarize_nova_signals
 
     reg = load_nova_registry() or {}
     reg_cutoff = int(reg.get("calibration_cutoff_ts") or 0)
     pair_slots = reg.get("pair_slots") or {}
-    live_ov_map = all_live_overrides_map()
+    eff_locked = locked_cells()
+    live_ov_map = {k: v for k, v in all_live_overrides_map().items() if k not in eff_locked}
     gov_store = get_governor_store()
     all_specs = all_80_governor_instruments()
 
@@ -699,7 +708,7 @@ def collect_560_matrix_cell_states_sync() -> dict[str, Any]:
                 if has_pair_slot and isinstance(pair_slots[cell], dict)
                 else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), tf)
             )
-            eff_slot = _augment_runtime_gold_slot(sym, tf, apply_core_override(base_slot, sym, tf))
+            eff_slot = _augment_runtime_gold_slot(sym, tf, _merge_override_dict_pure(base_slot, sym, ov_row))
             ov_meta = eff_slot.get("core_override") if isinstance(eff_slot.get("core_override"), dict) else None
             ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
             slot_cutoff = ov_cut if ov_cut > 0 else int((eff_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
@@ -721,7 +730,7 @@ def collect_560_matrix_cell_states_sync() -> dict[str, Any]:
                     pf_val = round(float(st_m["profit_factor"]), 2)
 
             if wr_pct is None and sym in ledger_by_sym:
-                act_fp = _fast_active_slot_fp(sym, spec.asset_class, tf)
+                act_fp = slot_fingerprint(eff_slot)
                 valid = [
                     lr
                     for lr in ledger_by_sym[sym]
@@ -981,6 +990,7 @@ class ReactiveBrainTrainer:
                     enqueued += 1
 
         if enqueued > 0:
+            invalidate_daily_report_cache()
             self._notify_wake()
         return {
             "enqueued": enqueued,
@@ -988,7 +998,7 @@ class ReactiveBrainTrainer:
             "queue_depth": self.store.queue_depth(ts_now),
         }
 
-    async def train_one_queued_cell_async(self, *, allow_network: bool = True, time_budget_sec: float = 28.0) -> Optional[dict[str, Any]]:
+    async def train_one_queued_cell_async(self, *, allow_network: bool = True, time_budget_sec: float = 12.0) -> Optional[dict[str, Any]]:
         """Pops and trains the highest-priority discomforted cell cooperatively (yielding to foreground HTTP traffic)."""
         from app.nova.daily_accuracy_governor import measure_cell, resolve_any_80_instrument
         from app.nova.engine import TF_SEC_MAP, evaluate_nova_series_sync
@@ -1058,6 +1068,7 @@ class ReactiveBrainTrainer:
                 latest_bar_ts=latest_bar_ts,
                 tf_sec=tf_sec,
             )
+            invalidate_daily_report_cache()
 
             tier = str(train_res.get("outcome_tier") or "")
             if tier in ("GRADUATED_60_PLUS", "STEPPING_STONE_UPGRADE", "DEFENSIVE_SELECTIVE_SHIELD"):
@@ -1066,7 +1077,7 @@ class ReactiveBrainTrainer:
                 _LEADERBOARD_CACHE.clear()
                 new_gen = await asyncio.to_thread(self.store.bump_brain_generation, 1)
                 try:
-                    from app.brain.continuous_brain import brain_service
+                    from app.brain.meta_learner import brain_service
 
                     if int(getattr(brain_service, "brain_generation", 1)) < new_gen:
                         brain_service.brain_generation = new_gen
@@ -1280,9 +1291,19 @@ async def build_daily_brain_report_async(
 
     trainer = get_reactive_brain_trainer()
     store = trainer.store
+    cache_key = (rep_date, clamped_days, bool(is_admin))
+    hit = _DAILY_REPORT_MEM_CACHE.get(cache_key)
+    if hit is not None and (now_ts - hit[0]) < 12.0:
+        cached_payload = dict(hit[1])
+        cached_payload["generated_at_tsi"] = format_tsi_iso(now_ts)
+        st_live = dict(cached_payload.get("trainer_live_status") or {})
+        st_live["active"] = bool(trainer.active)
+        st_live["current_cell"] = trainer.current_cell
+        cached_payload["trainer_live_status"] = st_live
+        return cached_payload
 
     try:
-        from app.brain.continuous_brain import brain_service
+        from app.brain.meta_learner import brain_service
         from app.main import RELEASE_SHA
 
         base_gen = int(getattr(brain_service, "brain_generation", 1))
@@ -1302,7 +1323,8 @@ async def build_daily_brain_report_async(
 
     matrix_summary = matrix_pack["matrix_560_summary"]
     today_tsi = format_tsi_date(now_ts)
-    if rep_date == today_tsi:
+    if rep_date == today_tsi and (now_ts - _LAST_SNAPSHOT_UPSERT_TS.get(today_tsi, 0.0)) >= 180.0:
+        _LAST_SNAPSHOT_UPSERT_TS[today_tsi] = now_ts
         await asyncio.to_thread(
             store.upsert_daily_snapshot,
             today_tsi,
@@ -1343,6 +1365,8 @@ async def build_daily_brain_report_async(
         "history_days": hist_days,
     }
 
-    if is_admin:
-        return payload
-    return sanitize_daily_brain_report_for_public(payload)
+    out = payload if is_admin else sanitize_daily_brain_report_for_public(payload)
+    if len(_DAILY_REPORT_MEM_CACHE) > 24:
+        _DAILY_REPORT_MEM_CACHE.clear()
+    _DAILY_REPORT_MEM_CACHE[cache_key] = (now_ts, out)
+    return out

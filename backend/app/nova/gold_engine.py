@@ -356,6 +356,13 @@ class GoldCellTrainer:
                             for min_v in ((2, 1) if failure_code == "OVERTRADING_CLUSTERING" else (1, 2)):
                                 if _time.time() - t0 > time_budget_sec:
                                     break
+                                if not __import__("os").environ.get("PYTEST_CURRENT_TEST"):
+                                    try:
+                                        from app.nova.router import active_foreground_requests
+
+                                        _time.sleep(0.015 if active_foreground_requests() > 0 else 0.0015)
+                                    except Exception:
+                                        _time.sleep(0.0015)
                                 raw_core = {
                                     "id": U.CORE_ID,
                                     "engine": GOLD_CELL_ENGINE,
