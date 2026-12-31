@@ -1546,20 +1546,22 @@ async def build_daily_brain_report_async(
 
     import app.nova.router as _nova_rt
 
+    last_good = _LAST_GOOD_REPORT_SNAPSHOT.get(bool(is_admin))
+    eff_timeout = 2.5 if last_good is not None else 25.0
     _nova_rt._ACTIVE_FOREGROUND_REQUESTS += 1
     try:
         loop = asyncio.get_running_loop()
+        fut = loop.run_in_executor(_DAILY_REPORT_EXECUTOR, _build_sync)
         brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest, hist_days = await asyncio.wait_for(
-            loop.run_in_executor(_DAILY_REPORT_EXECUTOR, _build_sync),
-            timeout=5.0,
+            asyncio.shield(fut),
+            timeout=eff_timeout,
         )
     except asyncio.TimeoutError:
-        last_good = _LAST_GOOD_REPORT_SNAPSHOT.get(bool(is_admin))
         if last_good is not None:
             fb = dict(last_good)
             fb["generated_at_tsi"] = format_tsi_iso(now_ts)
             return fb
-        raise
+        brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest, hist_days = await fut
     finally:
         _nova_rt._ACTIVE_FOREGROUND_REQUESTS = max(0, _nova_rt._ACTIVE_FOREGROUND_REQUESTS - 1)
 
