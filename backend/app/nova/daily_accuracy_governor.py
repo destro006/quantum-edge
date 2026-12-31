@@ -230,11 +230,11 @@ class GovernorStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL;")
-        c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
+            c.execute("PRAGMA journal_mode=WAL;")
             has_sh = c.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v126_precision_shield'"
             ).fetchone()

@@ -442,13 +442,13 @@ def _connect_ledger_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
     try:
         conn = sqlite3.connect(str(target), timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
         if str(target) not in _SCHEMA_VERIFIED_PATHS:
             with _SCHEMA_LOCK:
                 if str(target) not in _SCHEMA_VERIFIED_PATHS:
+                    conn.execute("PRAGMA journal_mode=WAL")
                     conn.executescript(DDL_LEDGER)
                     _ensure_schema_and_version_isolation(conn, str(target))
         return conn

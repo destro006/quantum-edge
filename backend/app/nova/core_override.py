@@ -221,6 +221,7 @@ class CoreOverrideStore:
         self._lock = threading.RLock()
         self._ready = False
         self._cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
+        self._all_live_cache: Optional[tuple[float, list[dict[str, Any]]]] = None
 
     def _conn(self) -> sqlite3.Connection:
         if self._db_path is not None:
@@ -232,11 +233,11 @@ class CoreOverrideStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(str(p), timeout=15.0)
         c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL;")
-        c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA busy_timeout=15000;")
+        c.execute("PRAGMA synchronous=NORMAL;")
         c.execute("PRAGMA temp_store=MEMORY;")
         if not self._ready:
+            c.execute("PRAGMA journal_mode=WAL;")
             has_tbl = c.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v112_core_override'"
             ).fetchone()
@@ -276,12 +277,14 @@ class CoreOverrideStore:
                 ),
             )
             self._cache.pop(cell, None)
+            self._all_live_cache = None
         return {"cell": cell, "activated_ts": act_ts, "holdout_start_ts": holdout_cut_ts, "tier": tier, "override_fp": ov_fp}
 
     def deactivate(self, cell: str) -> None:
         with self._lock, self._conn() as c:
             c.execute("UPDATE v112_core_override SET active = 0 WHERE cell = ?", (cell,))
             self._cache.pop(cell, None)
+            self._all_live_cache = None
 
     def live(self, cell: str) -> Optional[dict[str, Any]]:
         now = time.time()
@@ -297,9 +300,25 @@ class CoreOverrideStore:
         return val
 
     def all_live(self) -> list[dict[str, Any]]:
+        now = time.time()
+        hit = self._all_live_cache
+        if hit is not None and (now - hit[0]) < OVERRIDE_CACHE_TTL:
+            return hit[1]
         with self._lock, self._conn() as c:
-            rows = c.execute("SELECT cell, activated_ts, evidence_json FROM v112_core_override WHERE active = 1 ORDER BY cell").fetchall()
-        return [{"cell": r["cell"], "activated_ts": int(r["activated_ts"]), "evidence": json.loads(r["evidence_json"])} for r in rows]
+            rows = c.execute(
+                "SELECT cell, activated_ts, core_json, evidence_json FROM v112_core_override WHERE active = 1 ORDER BY cell"
+            ).fetchall()
+        out = [
+            {
+                "cell": str(r["cell"]),
+                "activated_ts": int(r["activated_ts"]),
+                "core": json.loads(r["core_json"] or "{}"),
+                "evidence": json.loads(r["evidence_json"] or "{}"),
+            }
+            for r in rows
+        ]
+        self._all_live_cache = (now, out)
+        return out
 
 
 _STORE: Optional[CoreOverrideStore] = None
@@ -416,7 +435,13 @@ def all_live_overrides_map() -> dict[str, dict[str, Any]]:
     """Returns `{cell: row}` for all active unlocked per-cell overrides in `v112_core_override`."""
     try:
         rows = get_core_override_store().all_live()
-        return {str(r["cell"]): r for r in rows if not is_override_locked(str(r["cell"]))}
+        st_locks = static_locked_cells()
+        return {
+            str(r["cell"]): r
+            for r in rows
+            if str(r["cell"]) not in GOLD_PROTECTED_LOCKED_CELLS
+            and (str(r["cell"]) not in st_locks or not is_override_locked(str(r["cell"])))
+        }
     except Exception:
         return {}
 
