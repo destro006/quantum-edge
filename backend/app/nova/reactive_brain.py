@@ -631,7 +631,7 @@ class ReactiveBrainStore:
 
 
 _REACTIVE_STORE: Optional[ReactiveBrainStore] = None
-_REACTIVE_STORE_LOCK = threading.Lock()
+_REACTIVE_STORE_LOCK = threading.RLock()
 
 
 def get_reactive_brain_store() -> ReactiveBrainStore:
@@ -1136,10 +1136,12 @@ _REACTIVE_TRAINER: Optional[ReactiveBrainTrainer] = None
 
 
 def get_reactive_brain_trainer() -> ReactiveBrainTrainer:
-    global _REACTIVE_TRAINER
+    global _REACTIVE_STORE, _REACTIVE_TRAINER
     with _REACTIVE_STORE_LOCK:
+        if _REACTIVE_STORE is None:
+            _REACTIVE_STORE = ReactiveBrainStore()
         if _REACTIVE_TRAINER is None:
-            _REACTIVE_TRAINER = ReactiveBrainTrainer()
+            _REACTIVE_TRAINER = ReactiveBrainTrainer(store=_REACTIVE_STORE)
         return _REACTIVE_TRAINER
 
 

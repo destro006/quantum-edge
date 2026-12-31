@@ -516,13 +516,15 @@ def test_phase4_daily_brain_report_guest_member_200_zero_ip_leak_and_admin_403(
     assert guest_client.get("/api/health", headers=guest_headers).json()["db_ok"] is True
 
 
-@pytest.mark.asyncio
-async def test_cold_boot_init_nova_db_zero_nested_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Regression guard: cold-boot `init_nova_db()` before `CoreOverrideStore` is ready completes in < 1.0s with 0 self-locks."""
+def test_cold_boot_init_nova_db_zero_nested_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression guard: cold-boot `init_nova_db()` & `get_reactive_brain_trainer()` complete in < 1.0s with 0 self-locks."""
+    import asyncio as _aio
     import time as _t
     import app.nova.config_state as nova_cfg_state
     import app.nova.core_override as co_mod
     import app.nova.ledger as ledger_mod
+    import app.nova.reactive_brain as rb
+    from app.main import app
     from app.nova import init_nova_db
 
     cold_db = tmp_path / "cold_boot_nova.db"
@@ -532,6 +534,20 @@ async def test_cold_boot_init_nova_db_zero_nested_lock(tmp_path: Path, monkeypat
     co_mod.reset_for_tests(cold_db)  # _ready is False before init_nova_db()!
 
     t_start = _t.perf_counter()
-    await init_nova_db()
+    _aio.run(init_nova_db())
     elapsed = _t.perf_counter() - t_start
     assert elapsed < 1.0, f"init_nova_db took too long ({elapsed:.2f}s)"
+
+    # Cold-singleton ReactiveBrainTrainer initialization + full FastAPI lifespan boot test (`_REACTIVE_STORE = None`, `_REACTIVE_TRAINER = None`)
+    rb._REACTIVE_STORE = None
+    rb._REACTIVE_TRAINER = None
+    tr_cold = rb.get_reactive_brain_trainer()
+    assert tr_cold is not None and tr_cold.store is not None
+
+    rb._REACTIVE_STORE = None
+    rb._REACTIVE_TRAINER = None
+    with TestClient(app) as live_client:
+        rh = live_client.get("/api/health")
+        assert rh.status_code == 200 and rh.json()["ok"] is True
+        rr = live_client.get("/api/nova/daily-brain-report?days=3")
+        assert rr.status_code == 200 and rr.json()["matrix_560_summary"]["total_cells"] == 560
