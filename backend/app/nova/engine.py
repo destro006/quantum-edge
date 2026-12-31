@@ -2517,7 +2517,7 @@ def evaluate_nova_series_sync(
         last_emit_idx = i
         last_emit_dir = dir_int
         last_emit_price = float(c[i])
-        if one_open_per_side or shield_cfg is not None:
+        if one_open_per_side or shield_active_i:
             open_until[dir_int] = int(sim["exit_bar_idx"]) if sim.get("exit_bar_idx") is not None else n
 
         sig_pathology = ""
@@ -2539,7 +2539,7 @@ def evaluate_nova_series_sync(
                     )
                 )
             if sim["outcome"] == "SL_HIT" or float(sim["net_r"]) < 0.0:
-                if (crypto_sl_cooldown_bars > 0 or shield_cfg is not None) and ex_i < n:
+                if (crypto_sl_cooldown_bars > 0 or shield_active_i) and ex_i < n:
                     sl_cooldown_events_at[ex_i].append(dir_int)
             if sim["outcome"] == "SL_HIT":
                 reb_ok = False

@@ -351,26 +351,26 @@ class GoldCellTrainer:
 
         dev_shortlist: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
         mid_train_ts = int(x["t"][eff_warmup + int(0.35 * usable)])
+        _g_iter = 0
 
-        for k_sz in (1, 2, 3):
+        for k_sz in (2, 1, 3):
             books = _build_gold_books(k_sz)
             if books is None:
                 continue
-            min_v_opts = (1,) if (k_sz == 1 or (len(books["1"]) < 2 or len(books["-1"]) < 2)) else (
-                (2, 1) if failure_code == "OVERTRADING_CLUSTERING" else (1, 2)
-            )
-            for prof_cfg in profile_grid:
-                for entry_m in entry_grid:
-                    for exit_code in exits_by_tf:
-                        for sl_m in sl_grid:
-                            for min_v in min_v_opts:
+            min_v_opts = (1,) if (k_sz == 1 or (len(books["1"]) < 2 or len(books["-1"]) < 2)) else (1, 2)
+            for min_v in min_v_opts:
+                for prof_cfg in profile_grid:
+                    for entry_m in entry_grid:
+                        for exit_code in exits_by_tf:
+                            for sl_m in sl_grid:
                                 if _time.time() - t0 > time_budget_sec:
                                     break
-                                if not __import__("os").environ.get("PYTEST_CURRENT_TEST"):
+                                _g_iter += 1
+                                if (_g_iter & 7) == 0 and not __import__("os").environ.get("PYTEST_CURRENT_TEST"):
                                     try:
                                         from app.nova.router import active_foreground_requests
 
-                                        _time.sleep(0.05 if active_foreground_requests() > 0 else 0.002)
+                                        _time.sleep(0.03 if active_foreground_requests() > 0 else 0.002)
                                     except Exception:
                                         _time.sleep(0.002)
                                 eff_exit_code = "" if (prof_cfg["gold_pro"] and exit_code == "GOLD_PRO") else exit_code

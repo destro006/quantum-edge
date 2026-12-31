@@ -47,16 +47,17 @@ HOLDOUT_MIN_N_BY_TF: dict[str, int] = {
     "4h": 6,
 }
 
-# Deep training loader windows targeting 1800–3000 native uncoarsened closed bars per timeframe
+# Deep training loader windows targeting 2200–3600 native uncoarsened closed bars per timeframe
 DEEP_TRAINING_LOADER_SPEC: dict[str, tuple[str, int, int, int]] = {
     # tf -> (range_key, max_bars_fetch, min_target_bars, eval_cap_bars)
-    "1m": ("4G", 6000, 1800, 3000),
-    "5m": ("20G", 6500, 2000, 3000),
-    "10m": ("40G", 6500, 2000, 3000),
-    "15m": ("2A", 6500, 1800, 3000),
-    "30m": ("3A", 5000, 1600, 2600),
-    "1h": ("8A", 6000, 1600, 2600),
-    "4h": ("2Y", 5000, 1200, 2400),
+    # V13.2: 1m uses "1H" (7d = 10,080 <= 15,000) so resolve_effective_timeframe NEVER auto-coarsens 1m -> 5m!
+    "1m": ("1H", 15000, 2200, 3600),
+    "5m": ("20G", 15000, 2000, 3000),
+    "10m": ("40G", 12000, 2000, 3000),
+    "15m": ("2A", 10000, 1800, 3000),
+    "30m": ("3A", 6000, 1600, 2600),
+    "1h": ("8A", 6500, 1600, 2600),
+    "4h": ("2Y", 6000, 1200, 2400),
 }
 
 # Public IP-safe Turkish wrong-signal pathology lessons (ZERO indicator/parameter/formula tokens!)
@@ -227,32 +228,37 @@ async def load_training_bars_for_cell(
 
     now = float(now_ts or time.time())
     range_key, max_fetch, min_target, eval_cap = DEEP_TRAINING_LOADER_SPEC.get(
-        nova_tf, ("2A", 6000, 1800, 3000)
+        nova_tf, ("2A", 10000, 1800, 3000)
     )
-    if str(spec.symbol).upper() == "XAUUSD" and nova_tf in ("1m", "5m", "10m", "15m"):
-        if nova_tf == "1m":
-            range_key = "1A"
-            max_fetch = 10000
-            eval_cap = 3500
-        else:
-            range_key = "2A"
-            max_fetch = 18000 if nova_tf in ("5m", "10m") else 8000
+    if str(spec.symbol).upper() == "XAUUSD" and nova_tf in ("5m", "10m", "15m"):
+        range_key = "2A"
+        max_fetch = 18000
 
-    local_closed: list[dict[str, Any]] = []
-    try:
-        hist_loc = await load_deep_chart_history(
+    fallback_rk = "4G" if nova_tf == "1m" else ("1H" if nova_tf in ("5m", "10m") else ("20G" if nova_tf == "15m" else range_key))
+
+    async def _pull_native_bars(rk: str, net: bool) -> tuple[Optional[str], list[dict[str, Any]]]:
+        hist = await load_deep_chart_history(
             spec.symbol,
             timeframe=nova_tf,
-            range_key=range_key,
-            allow_network=False,
+            range_key=rk,
+            allow_network=net,
             include_warmup_bars=NOVA_WARMUP_BARS + 80,
             max_bars=max_fetch,
         )
-        if hist_loc.get("effective_timeframe") in (None, nova_tf):
-            raw_loc = hist_loc.get("_all_with_warmup") or (
-                (hist_loc.get("warmup_candles") or []) + (hist_loc.get("candles") or [])
-            )
-            local_closed = [b for b in filter_strictly_closed_bars(raw_loc, nova_tf, now_ts=now) if not b.get("synthetic")]
+        eff_tf = hist.get("effective_timeframe")
+        if eff_tf not in (None, nova_tf):
+            return str(eff_tf), []
+        raw = hist.get("_all_with_warmup") or (
+            (hist.get("warmup_candles") or []) + (hist.get("candles") or [])
+        )
+        closed = [b for b in filter_strictly_closed_bars(raw, nova_tf, now_ts=now) if not b.get("synthetic")]
+        return eff_tf, closed
+
+    local_closed: list[dict[str, Any]] = []
+    try:
+        eff_loc, local_closed = await _pull_native_bars(range_key, False)
+        if eff_loc not in (None, nova_tf) and fallback_rk != range_key:
+            _, local_closed = await _pull_native_bars(fallback_rk, False)
     except Exception as exc:
         logger.debug("[V13-TRAINER] local bar load %s|%s: %s", spec.symbol, nova_tf, exc)
 
@@ -267,21 +273,11 @@ async def load_training_bars_for_cell(
         pass
 
     try:
-        hist_net = await load_deep_chart_history(
-            spec.symbol,
-            timeframe=nova_tf,
-            range_key=range_key,
-            allow_network=True,
-            include_warmup_bars=NOVA_WARMUP_BARS + 80,
-            max_bars=max_fetch,
-        )
-        if hist_net.get("effective_timeframe") in (None, nova_tf):
-            raw_net = hist_net.get("_all_with_warmup") or (
-                (hist_net.get("warmup_candles") or []) + (hist_net.get("candles") or [])
-            )
-            net_closed = [b for b in filter_strictly_closed_bars(raw_net, nova_tf, now_ts=now) if not b.get("synthetic")]
-            if len(net_closed) > len(local_closed):
-                return net_closed[-eval_cap:] if len(net_closed) > eval_cap else net_closed
+        eff_net, net_closed = await _pull_native_bars(range_key, True)
+        if eff_net not in (None, nova_tf) and fallback_rk != range_key:
+            _, net_closed = await _pull_native_bars(fallback_rk, True)
+        if len(net_closed) > len(local_closed):
+            return net_closed[-eval_cap:] if len(net_closed) > eval_cap else net_closed
     except Exception as exc:
         logger.debug("[V13-TRAINER] network bar load %s|%s: %s", spec.symbol, nova_tf, exc)
 
@@ -718,14 +714,15 @@ def train_cell_sync(
         else base_sls
     )
 
-    # Council topologies: (k_book, min_votes, agree_window)
-    if nova_tf == "10m":
-        # 10m Archetype: dual-cluster confirmation or HTF-aligned single/multi specialist
-        topology_grid: tuple[tuple[int, int, int], ...] = ((3, 2, 1), (2, 2, 1), (3, 1, 0), (2, 1, 0), (4, 2, 2))
-    elif eff_failure in ("OVERTRADING_CLUSTERING", "CHOP_BREAKOUT_TRAP"):
-        topology_grid = ((3, 2, 1), (2, 2, 1), (4, 3, 2), (2, 1, 0), (1, 1, 0))
-    else:
-        topology_grid = ((3, 1, 0), (3, 2, 1), (2, 2, 1), (1, 1, 0), (4, 3, 2))
+    # V13.2 Sample-Healthy Council Topologies (`min_votes=1` runs FIRST across all timeframes before multi-vote stacks
+    # so 1m/5m/10m candidates consistently generate n >= 8..25 holdout trades instead of n = 1..5 starvation!):
+    topology_grid: tuple[tuple[int, int, int], ...] = (
+        (2, 1, 0),
+        (3, 1, 0),
+        (1, 1, 0),
+        (3, 2, 1),
+        (2, 2, 1),
+    )
 
     cd_min = int(arch.get("cooldown_min", 2))
     chop_def = float(arch.get("chop_er_default", 0.0))
@@ -734,36 +731,42 @@ def train_cell_sync(
     allow_climax = bool(arch.get("allow_climax_guard", False))
     req_htf_or_dual = bool(arch.get("require_htf_or_dual_cluster", False))
 
+    # V13.2: Balanced sample-healthy pack (`chop_er_min=0.0, htf_ema_align=False, rvol_min=0.0, cooldown_bars=cd_min`)
+    # is always evaluated inside `filter_packs[:3]` alongside regime-selective packs!
     filter_packs: list[dict[str, Any]] = [
         {
-            "chop_er_min": max(chop_def, 0.24 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else chop_def),
-            "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
-            "rvol_min": 1.05 if cls == "CRYPTO" and nova_tf in ("1m", "5m", "10m") else 0.0,
-            "cooldown_bars": max(cd_min, 4 if nova_tf == "1m" else cd_min),
-            "climax_guard": allow_climax,
-            "index_cash_session_only": force_idx_cash or trial_idx_cash,
-        },
-        {
-            "chop_er_min": max(chop_def, 0.22),
-            "htf_ema_align": True,
-            "rvol_min": 0.0,
-            "cooldown_bars": max(cd_min, 3),
-            "climax_guard": allow_climax,
-            "index_cash_session_only": force_idx_cash,
-        },
-        {
-            "chop_er_min": chop_def,
+            "chop_er_min": 0.0,
             "htf_ema_align": False,
             "rvol_min": 0.0,
             "cooldown_bars": cd_min,
             "climax_guard": False,
             "index_cash_session_only": force_idx_cash,
+            "balanced_unfiltered": True,
+        },
+        {
+            "chop_er_min": max(chop_def, 0.22 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else chop_def),
+            "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
+            "rvol_min": 0.95 if cls == "CRYPTO" and nova_tf in ("1m", "5m", "10m") else 0.0,
+            "cooldown_bars": max(cd_min, 4 if nova_tf == "1m" else cd_min),
+            "climax_guard": allow_climax,
+            "index_cash_session_only": force_idx_cash or trial_idx_cash,
+            "balanced_unfiltered": False,
+        },
+        {
+            "chop_er_min": max(chop_def, 0.20),
+            "htf_ema_align": True,
+            "rvol_min": 0.0,
+            "cooldown_bars": max(cd_min, 3),
+            "climax_guard": allow_climax,
+            "index_cash_session_only": force_idx_cash,
+            "balanced_unfiltered": False,
         },
     ]
 
     scale_modes = tuple(arch.get("scale_modes") or ("NATURAL_STRUCTURAL", "LEGACY"))
     min_train_n = int(arch.get("min_train_n") or max(8, holdout_min_n))
     dev_shortlist: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
+    _cand_iter = 0
 
     for scale_m in scale_modes:
         if time.time() - t0 > time_budget_sec:
@@ -793,20 +796,29 @@ def train_cell_sync(
             books = books_cache.get(k_sz)
             if books is None:
                 continue
-            for entry_m in entry_grid:
+            # Always test BOTH BODY_CLOSE_STRICT and LIMIT_PULLBACK_STRICT on min_votes=1 first!
+            eff_entries = (
+                ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT")
+                if (int(min_v) == 1 and nova_tf != "1m")
+                else entry_grid
+            )
+            for entry_m in eff_entries:
                 for exit_ov in exit_grid[:4]:
                     for sl_m in sl_mult_grid[:3]:
-                        for flt in filter_packs[:2]:
+                        for flt in filter_packs[:3]:
                             if time.time() - t0 > time_budget_sec:
                                 break
-                            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                            _cand_iter += 1
+                            if (_cand_iter & 7) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
                                 try:
                                     from app.nova.router import active_foreground_requests
 
-                                    time.sleep(0.05 if active_foreground_requests() > 0 else 0.002)
+                                    time.sleep(0.03 if active_foreground_requests() > 0 else 0.002)
                                 except Exception:
                                     time.sleep(0.002)
-                            eff_htf_align = bool(flt["htf_ema_align"]) or (req_htf_or_dual and int(min_v) < 2)
+                            eff_htf_align = bool(flt["htf_ema_align"]) or (
+                                req_htf_or_dual and int(min_v) < 2 and not bool(flt.get("balanced_unfiltered"))
+                            )
                             core_base: dict[str, Any] = {
                                 "id": U.CORE_ID,
                                 "archetype": str(arch["code"]),
@@ -1116,11 +1128,13 @@ def apply_training_outcome_sync(
         return {"applied": "CORE_OVERRIDE", **act_meta, "outcome_tier": tier}
 
     if tier == "DEFENSIVE_SELECTIVE_SHIELD":
+        base_n = int((train_res.get("holdout_base") or {}).get("count") or train_res.get("holdout_sample_n") or 0)
         sh = get_governor_store().activate_precision_shield(
             cell,
             {
                 "before_wr_pct": train_res.get("before_wr_pct", 0.0),
                 "before_pf": train_res.get("before_pf", 0.0),
+                "sample_n": base_n,
                 "aplus_only": True,
                 "exclude_from_sim": True,
                 "retest_after_ts": ts_int + 6 * 3600,

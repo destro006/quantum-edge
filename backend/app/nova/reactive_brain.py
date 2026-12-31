@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS nova_brain_queue_state (
     retry_after_ts INTEGER NOT NULL DEFAULT 0,
     last_trained_ts INTEGER NOT NULL DEFAULT 0,
     last_trained_bar_ts INTEGER NOT NULL DEFAULT 0,
+    last_pain_sl_bar_ts INTEGER NOT NULL DEFAULT 0,
     current_tier TEXT NOT NULL DEFAULT '',
     updated_ts INTEGER NOT NULL
 );
@@ -204,6 +205,14 @@ def evaluate_sl_hit_discomfort(signals: Sequence[dict[str, Any]]) -> Optional[di
         return None
 
     eff_wr = min(wr_all, wr_10) if len(tail10) >= 4 else wr_all
+    latest_sl_signal_bar_ts = max(
+        (
+            int(s.get("bar_ts") or 0)
+            for s in resolved
+            if str(s.get("outcome")) == "SL_HIT" or float(s.get("realized_r", 0.0) or 0.0) <= 0
+        ),
+        default=int(last.get("bar_ts") or 0),
+    )
     return {
         "trigger_code": "SL_HIT_PAIN",
         "discomfort_score": compute_discomfort_score(eff_wr, pf_all, consec_sl),
@@ -212,7 +221,7 @@ def evaluate_sl_hit_discomfort(signals: Sequence[dict[str, Any]]) -> Optional[di
         "overall_wr": round(wr_all, 1),
         "overall_pf": pf_all,
         "count": n_all,
-        "last_sl_bar_ts": int(last.get("bar_ts") or 0),
+        "last_sl_bar_ts": int(latest_sl_signal_bar_ts),
     }
 
 
@@ -248,6 +257,14 @@ class ReactiveBrainStore:
             ).fetchone()
             if not has_ev:
                 c.executescript(REACTIVE_SCHEMA)
+            q_cols = {
+                str(r["name"] if isinstance(r, sqlite3.Row) else r[1])
+                for r in c.execute("PRAGMA table_info(nova_brain_queue_state)").fetchall()
+            }
+            if q_cols and "last_pain_sl_bar_ts" not in q_cols:
+                c.execute(
+                    "ALTER TABLE nova_brain_queue_state ADD COLUMN last_pain_sl_bar_ts INTEGER NOT NULL DEFAULT 0"
+                )
             self._ready_path = p_str
         return c
 
@@ -283,11 +300,14 @@ class ReactiveBrainStore:
         now_ts: Optional[float] = None,
         force_bypass_cooldown: bool = False,
         latest_bar_ts: int = 0,
+        last_sl_bar_ts: int = 0,
         tf_sec: int = 900,
     ) -> bool:
         """
         Enqueues `(symbol, timeframe)` into the Discomfort Reflex Queue unless immune or inside retry cooldown.
-        Immediate `SL_HIT_PAIN` or `>= 12` newly closed bars bypass `NO_CANDIDATE` cooldown!
+        V13.2 Deduplication: `SL_HIT_PAIN` sets effective `force_bypass_cooldown = True` ONLY when
+        `last_sl_bar_ts > row["last_pain_sl_bar_ts"]` (a genuinely NEW `SL_HIT` after the last training),
+        preventing infinite re-queueing on the same historical `SL_HIT` bar and letting all 376+ queued cells drain!
         """
         from app.nova.core_override import is_override_locked
 
@@ -300,49 +320,74 @@ class ReactiveBrainStore:
         prio = 0 if sym_u in PRIORITY_CORE_SYMBOLS else 1
         trig_tr = TRIGGER_LABELS_TR.get(trigger_code, TRIGGER_LABELS_TR["SUB_60_ACCURACY_GAP"])
         score = round(min(100.0, max(5.0, float(discomfort_score))), 1)
+        sl_ts_in = max(0, int(last_sl_bar_ts or 0))
 
         with self._lock, self._conn() as c:
             row = c.execute(
-                "SELECT status, retry_after_ts, last_trained_bar_ts, discomfort_score, current_tier FROM nova_brain_queue_state WHERE cell = ?",
+                """
+                SELECT status, retry_after_ts, last_trained_bar_ts, last_pain_sl_bar_ts, discomfort_score, current_tier
+                FROM nova_brain_queue_state
+                WHERE cell = ?
+                """,
                 (cell,),
             ).fetchone()
+            eff_force_bypass = bool(force_bypass_cooldown)
             if row is not None:
                 st_cur = str(row["status"] or "")
                 retry_at = int(row["retry_after_ts"] or 0)
                 last_bar = int(row["last_trained_bar_ts"] or 0)
+                prev_pain_sl_ts = int(row["last_pain_sl_bar_ts"] or 0)
                 cur_tier = str(row["current_tier"] or "")
-                if st_cur == "QUEUED":
-                    # Upgrade priority/score if new trigger is more urgent
-                    if score > float(row["discomfort_score"] or 0.0) or force_bypass_cooldown:
+
+                if trigger_code == "SL_HIT_PAIN":
+                    # Bypass cooldown ONLY if a genuinely NEW SL_HIT occurred after the last recorded pain SL bar!
+                    eff_force_bypass = bool(force_bypass_cooldown and sl_ts_in > 0 and sl_ts_in > prev_pain_sl_ts)
+
+                if st_cur == "RUNNING":
+                    return False
+
+                if st_cur == "QUEUED" and retry_at <= ts_now:
+                    # Already ready in queue (`retry_after_ts <= now`): upgrade score / record new SL timestamp if needed
+                    if score > float(row["discomfort_score"] or 0.0) or eff_force_bypass or sl_ts_in > prev_pain_sl_ts:
                         c.execute(
                             """
                             UPDATE nova_brain_queue_state
-                            SET trigger_code = ?, trigger_tr = ?, discomfort_score = ?, retry_after_ts = 0, updated_ts = ?
+                            SET trigger_code = ?,
+                                trigger_tr = ?,
+                                discomfort_score = ?,
+                                last_pain_sl_bar_ts = MAX(last_pain_sl_bar_ts, ?),
+                                retry_after_ts = 0,
+                                updated_ts = ?
                             WHERE cell = ?
                             """,
-                            (trigger_code, trig_tr, max(score, float(row["discomfort_score"] or 0.0)), ts_now, cell),
+                            (
+                                trigger_code,
+                                trig_tr,
+                                max(score, float(row["discomfort_score"] or 0.0)),
+                                sl_ts_in,
+                                ts_now,
+                                cell,
+                            ),
                         )
                     return True
-                if st_cur == "RUNNING":
-                    return False
+
                 bars_advanced = ((latest_bar_ts - last_bar) // max(60, tf_sec)) if (latest_bar_ts > 0 and last_bar > 0) else 0
-                if not force_bypass_cooldown:
-                    if cur_tier == "GRADUATED_60_PLUS" and trigger_code not in ("SL_HIT_PAIN", "ADMIN_MANUAL"):
-                        # Graduated cell stays out of discomfort queue unless accuracy drifts < 60% or SL pain hits
+                if not eff_force_bypass:
+                    if cur_tier == "GRADUATED_60_PLUS" and trigger_code != "ADMIN_MANUAL":
                         if retry_at > ts_now:
                             return False
-                    if cur_tier == "STEPPING_STONE" and trigger_code == "STEPPING_STONE_HUNGER":
-                        if last_bar > 0 and latest_bar_ts > 0 and bars_advanced < 20 and ts_now < retry_at:
+                    if cur_tier == "STEPPING_STONE":
+                        if ts_now < retry_at and (last_bar <= 0 or latest_bar_ts <= 0 or bars_advanced < 20):
                             return False
-                    elif ts_now < retry_at and bars_advanced < 12:
+                    elif ts_now < retry_at and bars_advanced < 15:
                         return False
 
             c.execute(
                 """
                 INSERT INTO nova_brain_queue_state (
                     cell, symbol, timeframe, trigger_code, trigger_tr, discomfort_score,
-                    priority_tier, status, retry_after_ts, updated_ts
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'QUEUED', 0, ?)
+                    priority_tier, status, retry_after_ts, last_pain_sl_bar_ts, updated_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'QUEUED', 0, ?, ?)
                 ON CONFLICT(cell) DO UPDATE SET
                     trigger_code = excluded.trigger_code,
                     trigger_tr = excluded.trigger_tr,
@@ -350,9 +395,10 @@ class ReactiveBrainStore:
                     priority_tier = excluded.priority_tier,
                     status = 'QUEUED',
                     retry_after_ts = 0,
+                    last_pain_sl_bar_ts = MAX(nova_brain_queue_state.last_pain_sl_bar_ts, excluded.last_pain_sl_bar_ts),
                     updated_ts = excluded.updated_ts
                 """,
-                (cell, sym_u, timeframe, trigger_code, trig_tr, score, prio, ts_now),
+                (cell, sym_u, timeframe, trigger_code, trig_tr, score, prio, sl_ts_in, ts_now),
             )
             return True
 
@@ -383,10 +429,12 @@ class ReactiveBrainStore:
         *,
         latest_bar_ts: int,
         tf_sec: int,
+        last_sl_bar_ts: int = 0,
         now_ts: Optional[float] = None,
     ) -> int:
         ts_now = int(now_ts if now_ts is not None else time.time())
         cell = str(item["cell"])
+        recorded_sl_ts = max(int(item.get("last_pain_sl_bar_ts") or 0), int(last_sl_bar_ts or 0))
         outcome_tier = str(train_res.get("outcome_tier") or "KEEP_CURRENT")
         if outcome_tier == "GRADUATED_60_PLUS":
             next_status = "GRADUATED"
@@ -427,6 +475,7 @@ class ReactiveBrainStore:
                     retry_after_ts = ?,
                     last_trained_ts = ?,
                     last_trained_bar_ts = ?,
+                    last_pain_sl_bar_ts = MAX(last_pain_sl_bar_ts, ?),
                     current_tier = ?,
                     trigger_code = CASE WHEN ? = 'STEPPING_STONE' THEN 'STEPPING_STONE_HUNGER'
                                         WHEN ? = 'DEFENSIVE_SELECTIVE_SHIELD' THEN 'SHIELD_RETEST_6H'
@@ -442,6 +491,7 @@ class ReactiveBrainStore:
                     retry_after,
                     ts_now,
                     int(latest_bar_ts),
+                    int(recorded_sl_ts),
                     cur_tier,
                     cur_tier,
                     cur_tier,
@@ -1047,6 +1097,7 @@ class ReactiveBrainTrainer:
                 now_ts=now_ts,
                 force_bypass_cooldown=True,
                 latest_bar_ts=last_bar_ts,
+                last_sl_bar_ts=int(pain.get("last_sl_bar_ts") or 0),
                 tf_sec=tf_sec,
             )
             if ok:
@@ -1147,7 +1198,7 @@ class ReactiveBrainTrainer:
             "queue_depth": self.store.queue_depth(ts_now),
         }
 
-    async def train_one_queued_cell_async(self, *, allow_network: bool = True, time_budget_sec: float = 12.0) -> Optional[dict[str, Any]]:
+    async def train_one_queued_cell_async(self, *, allow_network: bool = True, time_budget_sec: float = 24.0) -> Optional[dict[str, Any]]:
         """Pops and trains the highest-priority discomforted cell cooperatively (yielding to foreground HTTP traffic)."""
         from app.nova.daily_accuracy_governor import measure_cell, resolve_any_80_instrument
         from app.nova.engine import TF_SEC_MAP, evaluate_nova_series_sync
@@ -1256,6 +1307,14 @@ class ReactiveBrainTrainer:
                         m_stats = measure_cell(base_sigs, 0, now_w)
                         basis_st = m_stats.get(str(m_stats.get("status_basis") or "oos_tum")) or {}
 
+                latest_sl_ts = max(
+                    (
+                        int(s.get("bar_ts") or 0)
+                        for s in base_sigs
+                        if str(s.get("outcome")) == "SL_HIT" or float(s.get("realized_r", 0.0) or 0.0) <= 0
+                    ),
+                    default=0,
+                )
                 res_tr = train_cell_sync(
                     bars,
                     symbol=spec.symbol,
@@ -1267,15 +1326,16 @@ class ReactiveBrainTrainer:
                     time_budget_sec=time_budget_sec,
                 )
                 apply_training_outcome_sync(spec.symbol, tf, res_tr, now_ts=now_w)
-                return res_tr, latest_b_ts
+                return res_tr, latest_b_ts, latest_sl_ts
 
-            train_res, latest_bar_ts = await loop.run_in_executor(self._executor, _eval_and_train_worker)
+            train_res, latest_bar_ts, trained_sl_ts = await loop.run_in_executor(self._executor, _eval_and_train_worker)
             await wait_for_foreground_idle()
             await asyncio.to_thread(
                 self.store.complete_cell_training,
                 item,
                 train_res,
                 latest_bar_ts=latest_bar_ts,
+                last_sl_bar_ts=trained_sl_ts,
                 tf_sec=tf_sec,
             )
             invalidate_daily_report_cache(clear_warm_snapshot=False)

@@ -1123,10 +1123,13 @@ def _fast_active_slot_fp(sym: str, asset_class: str, nova_tf: str) -> str:
     return fp
 
 
-def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+def _query_fast_leaderboard_sources_sync(
+    nova_tf: str,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """
-    Fast (<10ms) non-blocking read-only query of `nova_signal_ledger` and latest `v101_daily_accuracy` for `nova_tf`.
-    Returns `(ledger_rows_by_symbol, governor_stats_by_symbol)`.
+    Fast (<12ms) non-blocking read-only query of `nova_signal_ledger`, latest per-symbol `v101_daily_accuracy`,
+    and `v126_precision_shield` / `nova_daily_brain_events` baseline stats for `nova_tf`.
+    Returns `(ledger_rows_by_symbol, governor_stats_by_symbol, shield_baseline_by_symbol)`.
     """
     import json as _json
     from pathlib import Path as _Path
@@ -1136,9 +1139,10 @@ def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[d
     db_file = _resolve_active_override_db_path() or nova_db_path()
     ledger_by_sym: dict[str, list[dict[str, Any]]] = {}
     gov_by_sym: dict[str, dict[str, Any]] = {}
+    shield_by_sym: dict[str, dict[str, Any]] = {}
     conn = open_ro_conn_sync(_Path(db_file))
     if conn is None:
-        return ledger_by_sym, gov_by_sym
+        return ledger_by_sym, gov_by_sym, shield_by_sym
 
     try:
         try:
@@ -1160,27 +1164,75 @@ def _query_fast_leaderboard_sources_sync(nova_tf: str) -> tuple[dict[str, list[d
             pass
 
         try:
-            run_row = conn.execute(
-                "SELECT run_id FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1"
-            ).fetchone()
-            if run_row is not None:
-                g_rows = conn.execute(
-                    "SELECT symbol, stats_json FROM v101_daily_accuracy WHERE run_id = ? AND timeframe = ?",
-                    (int(run_row["run_id"]), nova_tf),
-                ).fetchall()
-                for gr in g_rows:
-                    s_k = str(gr["symbol"] or "").strip().upper()
+            # Query latest finished governor measurement PER SYMBOL so a partial run never hides GBPJPY or core pairs
+            g_rows = conn.execute(
+                """
+                SELECT da.symbol, da.stats_json
+                FROM v101_daily_accuracy da
+                JOIN v101_daily_runs dr ON dr.run_id = da.run_id
+                WHERE dr.finished_ts IS NOT NULL AND da.timeframe = ?
+                ORDER BY da.run_id ASC
+                """,
+                (nova_tf,),
+            ).fetchall()
+            for gr in g_rows:
+                s_k = str(gr["symbol"] or "").strip().upper()
+                try:
+                    parsed = _json.loads(str(gr["stats_json"] or "{}"))
+                    if isinstance(parsed, dict) and parsed:
+                        gov_by_sym[s_k] = parsed
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        try:
+            suffix = f"|{nova_tf}"
+            sh_rows = conn.execute(
+                "SELECT cell, stats_json FROM v126_precision_shield WHERE active = 1 AND cell LIKE ?",
+                (f"%{suffix}",),
+            ).fetchall()
+            for sr in sh_rows:
+                ck = str(sr["cell"] or "")
+                if ck.endswith(suffix):
+                    s_k = ck[: -len(suffix)].strip().upper()
                     try:
-                        parsed = _json.loads(str(gr["stats_json"] or "{}"))
-                        if isinstance(parsed, dict):
-                            gov_by_sym[s_k] = parsed
+                        st_p = _json.loads(str(sr["stats_json"] or "{}"))
+                        if isinstance(st_p, dict):
+                            shield_by_sym[s_k] = st_p
                     except Exception:
                         pass
         except Exception:
             pass
+
+        try:
+            ev_rows = conn.execute(
+                """
+                SELECT symbol, after_wr_pct, after_pf, before_wr_pct, before_pf, holdout_sample_n
+                FROM nova_daily_brain_events
+                WHERE timeframe = ?
+                ORDER BY event_id ASC
+                """,
+                (nova_tf,),
+            ).fetchall()
+            for er in ev_rows:
+                s_k = str(er["symbol"] or "").strip().upper()
+                wr_e = float(er["after_wr_pct"] or er["before_wr_pct"] or 0.0)
+                pf_e = float(er["after_pf"] or er["before_pf"] or 0.0)
+                n_e = int(er["holdout_sample_n"] or 0)
+                if s_k and wr_e > 0:
+                    prev = shield_by_sym.get(s_k) or {}
+                    shield_by_sym[s_k] = {
+                        **prev,
+                        "event_wr_pct": wr_e,
+                        "event_pf": pf_e,
+                        "event_sample_n": n_e,
+                    }
+        except Exception:
+            pass
     finally:
         conn.close()
-    return ledger_by_sym, gov_by_sym
+    return ledger_by_sym, gov_by_sym, shield_by_sym
 
 
 def _schedule_leaderboard_bg_warm(nova_tf: str, cfg: dict[str, Any]) -> None:
@@ -1260,7 +1312,7 @@ def _build_timeframe_leaderboard_sync(
     days = RANGE_DAYS_MAP.get(range_key, 7)
     window_start_ts = int(time.time() - days * 86400)
 
-    ledger_by_sym, gov_by_sym = ({}, {}) if ram_only else _query_fast_leaderboard_sources_sync(nova_tf)
+    ledger_by_sym, gov_by_sym, shield_by_sym = ({}, {}, {}) if ram_only else _query_fast_leaderboard_sources_sync(nova_tf)
     core_ticks = {t.symbol: t for t in market_feed.latest_ticks()}
 
     all_specs: list[InstrumentSpec] = list(INSTRUMENTS.values()) + [
@@ -1412,6 +1464,7 @@ def _build_timeframe_leaderboard_sync(
                 ev_dict.get("oos")
                 or ev_dict.get("oos_15pct")
                 or ev_dict.get("oos_30pct")
+                or ev_dict.get("dev_validation")
                 or (p_slot.get("oos") if isinstance(p_slot.get("oos"), dict) else None)
             )
             if isinstance(ev_oos, dict):
@@ -1425,6 +1478,35 @@ def _build_timeframe_leaderboard_sync(
                     acc_pct = round(wr_f, 1)
                     pf_val = round(float(ev_oos.get("pf", ev_oos.get("profit_factor", 1.0)) or 1.0), 2)
                     net_r_val = round(float(ev_oos.get("net_r", 0.0) or 0.0), 2)
+
+        # 5. Anti-blanking guard when `v126_precision_shield` is active on a dedicated `raw_p_slot` / governor / override cell
+        #    (e.g. `GBPJPY|5m/10m/15m/30m` whose `OMNI_V6` evidence stores `val_pf` without an `oos` subdict):
+        if acc_pct is None and (isinstance(raw_p_slot, dict) or ov_row_lb is not None or sym in gov_by_sym):
+            if sym in ledger_by_sym:
+                any_res = [
+                    r
+                    for r in ledger_by_sym[sym]
+                    if str(r.get("outcome") or "") in ("TP_HIT", "SL_HIT")
+                    and ((not active_fp) or str(r.get("slot_fp") or "") in ("", active_fp))
+                ]
+                if any_res:
+                    st_any = summarize_nova_signals(any_res)
+                    n_any = int(st_any.get("count") or 0)
+                    if n_any >= 1:
+                        resolved_cnt = n_any
+                        acc_pct = round(float(st_any.get("win_rate_pct") or 0.0), 1)
+                        pf_val = round(float(st_any.get("profit_factor") or 0.0), 2)
+                        net_r_val = round(float(st_any.get("net_r") or 0.0), 2)
+            if acc_pct is None and sym in shield_by_sym:
+                sh_st = shield_by_sym[sym]
+                sh_wr = float(sh_st.get("before_wr_pct") or sh_st.get("win_rate_pct") or sh_st.get("event_wr_pct") or 0.0)
+                sh_pf = float(sh_st.get("before_pf") or sh_st.get("profit_factor") or sh_st.get("event_pf") or 0.0)
+                sh_n = int(sh_st.get("sample_n") or sh_st.get("count") or sh_st.get("event_sample_n") or 8)
+                if sh_wr > 0:
+                    resolved_cnt = max(1, sh_n)
+                    acc_pct = round(sh_wr, 1)
+                    pf_val = round(sh_pf, 2)
+                    net_r_val = 0.0
 
         low_s = bool(int(resolved_cnt) < 8)
         items.append(

@@ -99,14 +99,16 @@ def score_members(x: dict[str, np.ndarray], arrays: dict[tuple[str, str], tuple[
     floor = U.FX_FAST_SL_FLOOR if (cls == "FOREX" and tf in ("1m", "5m", "10m")) else 0.0
     gap = 10 if tf == "1m" else (3 if tf in ("5m", "10m") else 2)
     out: dict[int, list[dict[str, Any]]] = {1: [], -1: []}
+    _m_iter = 0
     for (fid, gmode), (s_arr, sl_raw) in arrays.items():
         if not U.can_lead(fid, tf):
             continue
-        if not os.environ.get("PYTEST_CURRENT_TEST"):
+        _m_iter += 1
+        if (_m_iter & 7) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
                 from app.nova.router import active_foreground_requests
 
-                time.sleep(0.05 if active_foreground_requests() > 0 else 0.002)
+                time.sleep(0.03 if active_foreground_requests() > 0 else 0.002)
             except Exception:
                 time.sleep(0.002)
         plan = select_nova_exit_plan(fid, quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)

@@ -508,7 +508,7 @@ async def test_phase4_timeframe_archetypes_index_cash_session_gold_k1_deep_1m_an
         m_utc = (int(cd["bar_ts"]) // 60) % 1440
         assert 780 <= m_utc < 1215, f"Overnight Asian/pre-open bar leaked past index_cash_session_only: minute={m_utc}"
 
-    # 4. Verify `XAUUSD|1m` deep loader requests `range_key='1A'`, `max_bars=10000`, and caps to `3500`
+    # 4. Verify `XAUUSD|1m` deep loader requests non-coarsening native `range_key='1H'`, `max_bars=15000`, and caps to `3600`
     captured_calls: list[dict[str, Any]] = []
     fake_4200 = _synth_bars(4200, 60, 2650.0, seed=5, t0=int(time.time()) - 4500 * 60, volume=False)
 
@@ -519,9 +519,9 @@ async def test_phase4_timeframe_archetypes_index_cash_session_gold_k1_deep_1m_an
     monkeypatch.setattr(hist_mod, "load_deep_chart_history", _fake_load_deep)
     xau_spec = get_instrument("XAUUSD")
     loaded_xau_1m = await load_training_bars_for_cell(xau_spec, "1m", allow_network=False)
-    assert captured_calls[0]["range_key"] == "1A"
-    assert captured_calls[0]["max_bars"] == 10000
-    assert len(loaded_xau_1m) == 3500
+    assert captured_calls[0]["range_key"] == "1H"
+    assert captured_calls[0]["max_bars"] == 15000
+    assert len(loaded_xau_1m) == 3600
 
     # 5. Verify `4h` fast-warmup (`warmup=110`, 420 bars sufficient!) & `GoldCellTrainer` (`k_size=1..3`, `GOLD_BANNED_FLAGS`, `lookahead == 0`)
     bars_4h_eth = _synth_bars(430, 14400, 3100.0, seed=71)
