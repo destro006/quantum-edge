@@ -634,6 +634,7 @@ _REACTIVE_STORE: Optional[ReactiveBrainStore] = None
 _REACTIVE_STORE_LOCK = threading.RLock()
 _DAILY_REPORT_MEM_CACHE: dict[tuple[str, int, bool], tuple[float, dict[str, Any]]] = {}
 _LAST_SNAPSHOT_UPSERT_TS: dict[str, float] = {}
+_DAILY_REPORT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nova_daily_rep")
 
 
 def invalidate_daily_report_cache() -> None:
@@ -1156,38 +1157,79 @@ def get_reactive_brain_trainer() -> ReactiveBrainTrainer:
         return _REACTIVE_TRAINER
 
 
-async def _collect_simulation_daily_digest_async(now_ts: float) -> dict[str, Any]:
+def _collect_simulation_daily_digest_readonly_sync(now_ts: float) -> dict[str, Any]:
+    """Fast (<5ms) read-only WAL query on `quantum_brain.db` bypassing aiosqlite & default thread-pool queues."""
+    fallback = {
+        "balance_usd": 100.0,
+        "equity_usd": 100.0,
+        "net_pnl_24h_usd": 0.0,
+        "closed_24h": 0,
+        "wins_24h": 0,
+        "win_rate_24h_pct": 0.0,
+        "open_positions_count": 0,
+    }
     try:
-        from app.simulation.test_workspace import test_workspace_service
+        from app.config import settings
 
-        cfg = await test_workspace_service.get_config()
-        start_bal = float(cfg.get("starting_balance_usd") or 100.0)
-        st = test_workspace_service._storage()
-        closed_rows = await st.load_test_workspace_trades(status="CLOSED", limit=600)
-        open_rows = await st.load_test_workspace_trades(status="OPEN", limit=100)
-        realized_all = sum(float(t.get("realized_pnl") or 0.0) for t in closed_rows) + sum(
-            float(t.get("realized_pnl") or 0.0) for t in open_rows
+        db_p = Path(settings.brain_db_path)
+        if not db_p.exists():
+            return fallback
+        try:
+            c = sqlite3.connect(f"file:{db_p.as_posix()}?mode=ro", uri=True, timeout=1.2, isolation_level=None)
+        except Exception:
+            c = sqlite3.connect(str(db_p), timeout=1.2, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        try:
+            c.execute("PRAGMA busy_timeout=1200;")
+            has_tbl = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_workspace_trades'"
+            ).fetchone()
+            if not has_tbl:
+                return fallback
+            start_bal = 100.0
+            try:
+                has_cfg = c.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_workspace_config'"
+                ).fetchone()
+                if has_cfg:
+                    r_cfg = c.execute("SELECT payload_json FROM test_workspace_config LIMIT 1").fetchone()
+                    if r_cfg and r_cfg[0]:
+                        start_bal = float((json.loads(r_cfg[0]) or {}).get("starting_balance_usd") or 100.0)
+            except Exception:
+                start_bal = 100.0
+
+            closed_rows = c.execute(
+                "SELECT realized_pnl, closed_at FROM test_workspace_trades WHERE status = 'CLOSED' ORDER BY closed_at DESC LIMIT 600"
+            ).fetchall()
+            open_rows = c.execute(
+                "SELECT realized_pnl, unrealized_pnl FROM test_workspace_trades WHERE status = 'OPEN' LIMIT 100"
+            ).fetchall()
+        finally:
+            c.close()
+
+        realized_all = sum(float(r["realized_pnl"] or 0.0) for r in closed_rows) + sum(
+            float(r["realized_pnl"] or 0.0) for r in open_rows
         )
-        unreal_open = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_rows)
+        unreal_open = sum(float(r["unrealized_pnl"] or 0.0) for r in open_rows)
         balance_usd = round(start_bal + realized_all, 2)
         equity_usd = round(balance_usd + unreal_open, 2)
 
         cut_24h = now_ts - 86400.0
-        closed_24h_list: list[dict[str, Any]] = []
-        for t in closed_rows:
-            c_iso = str(t.get("closed_at") or "")
-            c_ts = 0.0
-            if c_iso:
-                try:
-                    c_ts = datetime.fromisoformat(c_iso.replace("Z", "+00:00")).timestamp()
-                except Exception:
-                    c_ts = 0.0
+        closed_24h_pnls: list[float] = []
+        for r in closed_rows:
+            c_iso = str(r["closed_at"] or "")
+            if not c_iso:
+                continue
+            try:
+                c_ts = datetime.fromisoformat(c_iso.replace("Z", "+00:00")).timestamp()
+            except Exception:
+                c_ts = 0.0
             if c_ts >= cut_24h:
-                closed_24h_list.append(t)
+                closed_24h_pnls.append(float(r["realized_pnl"] or 0.0))
 
-        net_24h = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed_24h_list), 2)
-        wins_24h = sum(1 for t in closed_24h_list if float(t.get("realized_pnl") or 0.0) > 0)
-        n_24h = len(closed_24h_list)
+        net_24h = round(sum(closed_24h_pnls), 2)
+        wins_24h = sum(1 for p in closed_24h_pnls if p > 0)
+        n_24h = len(closed_24h_pnls)
         wr_24h = round(100.0 * wins_24h / n_24h, 1) if n_24h > 0 else 0.0
         return {
             "balance_usd": balance_usd,
@@ -1199,15 +1241,7 @@ async def _collect_simulation_daily_digest_async(now_ts: float) -> dict[str, Any
             "open_positions_count": len(open_rows),
         }
     except Exception:
-        return {
-            "balance_usd": 100.0,
-            "equity_usd": 100.0,
-            "net_pnl_24h_usd": 0.0,
-            "closed_24h": 0,
-            "wins_24h": 0,
-            "win_rate_24h_pct": 0.0,
-            "open_positions_count": 0,
-        }
+        return fallback
 
 
 def _build_executive_summary_tr(
@@ -1312,30 +1346,44 @@ async def build_daily_brain_report_async(
         base_gen = 1
         rel_sha = "live"
 
-    brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest = await asyncio.gather(
-        asyncio.to_thread(store.brain_generation, base_gen),
-        asyncio.to_thread(store.total_queued_including_scheduled),
-        asyncio.to_thread(store.stats_24h, now_ts),
-        asyncio.to_thread(collect_560_matrix_cell_states_sync),
-        asyncio.to_thread(store.events_for_date, rep_date, 60),
-        _collect_simulation_daily_digest_async(now_ts),
-    )
+    def _build_sync() -> tuple[int, int, dict[str, int], dict[str, Any], list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+        bg = store.brain_generation(base_gen)
+        qd = store.total_queued_including_scheduled()
+        s24 = store.stats_24h(now_ts)
+        mp = collect_560_matrix_cell_states_sync()
+        ivs = store.events_for_date(rep_date, 60)
+        sd = _collect_simulation_daily_digest_readonly_sync(now_ts)
+        ms = mp["matrix_560_summary"]
+        t_tsi = format_tsi_date(now_ts)
+        if rep_date == t_tsi and (now_ts - _LAST_SNAPSHOT_UPSERT_TS.get(t_tsi, 0.0)) >= 180.0:
+            _LAST_SNAPSHOT_UPSERT_TS[t_tsi] = now_ts
+            try:
+                store.upsert_daily_snapshot(
+                    t_tsi,
+                    total_ge_60_cells=int(ms.get("ge_60_count") or 0),
+                    total_ge_70_cells=int(ms.get("ge_70_count") or 0),
+                    avg_wr_pct=float(ms.get("avg_win_rate_pct") or 0.0),
+                    sim_net_pnl_usd=float(sd.get("net_pnl_24h_usd") or 0.0),
+                    matrix_summary=ms,
+                    now_ts=now_ts,
+                )
+            except Exception:
+                pass
+        hd = store.history_days(clamped_days)
+        return bg, qd, s24, mp, ivs, sd, hd
+
+    import app.nova.router as _nova_rt
+
+    _nova_rt._ACTIVE_FOREGROUND_REQUESTS += 1
+    try:
+        loop = asyncio.get_running_loop()
+        brain_gen, q_depth, st_24, matrix_pack, interventions, sim_digest, hist_days = await loop.run_in_executor(
+            _DAILY_REPORT_EXECUTOR, _build_sync
+        )
+    finally:
+        _nova_rt._ACTIVE_FOREGROUND_REQUESTS = max(0, _nova_rt._ACTIVE_FOREGROUND_REQUESTS - 1)
 
     matrix_summary = matrix_pack["matrix_560_summary"]
-    today_tsi = format_tsi_date(now_ts)
-    if rep_date == today_tsi and (now_ts - _LAST_SNAPSHOT_UPSERT_TS.get(today_tsi, 0.0)) >= 180.0:
-        _LAST_SNAPSHOT_UPSERT_TS[today_tsi] = now_ts
-        await asyncio.to_thread(
-            store.upsert_daily_snapshot,
-            today_tsi,
-            total_ge_60_cells=int(matrix_summary.get("ge_60_count") or 0),
-            total_ge_70_cells=int(matrix_summary.get("ge_70_count") or 0),
-            avg_wr_pct=float(matrix_summary.get("avg_win_rate_pct") or 0.0),
-            sim_net_pnl_usd=float(sim_digest.get("net_pnl_24h_usd") or 0.0),
-            matrix_summary=matrix_summary,
-            now_ts=now_ts,
-        )
-    hist_days = await asyncio.to_thread(store.history_days, clamped_days)
 
     trainer_live_status = {
         "active": bool(trainer.active),
