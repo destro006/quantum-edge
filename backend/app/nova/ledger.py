@@ -390,7 +390,10 @@ def split_active_slot_rows(
     for r in persisted:
         if not r.get("is_live_forward"):
             r_fp = str(r.get("slot_fp") or "")
-            if active_fp and r_fp and r_fp != active_fp:
+            if active_fp and r_fp != active_fp:
+                cur_r = by_bar.get(int(r.get("bar_ts") or 0))
+                if cur_r is not None and not r_fp:
+                    out.append({**cur_r, "slot_fp": active_fp})
                 continue
             if computed and str(r.get("outcome") or "").upper() == "OPEN" and int(r.get("bar_ts") or 0) not in by_bar:
                 continue
@@ -556,7 +559,7 @@ def _resolve_orphaned_open_rows_against_bars(
     """
     if len(closed_bars) < 3:
         return
-    from app.market.instruments import get_instrument
+    from app.market.instruments import resolve_any_80_instrument
     from app.nova.simulator import TIMEFRAME_MAX_HOLD, cost_rate_for_asset
 
     open_rows = conn.execute(
@@ -566,7 +569,7 @@ def _resolve_orphaned_open_rows_against_bars(
     if not open_rows:
         return
 
-    spec = get_instrument(symbol)
+    spec = resolve_any_80_instrument(symbol)
     cost_rate = cost_rate_for_asset(spec.symbol, spec.asset_class)
     max_hold = TIMEFRAME_MAX_HOLD.get(timeframe, 44)
     last_closed_ts = int(closed_bars[-1]["time"])
@@ -908,7 +911,7 @@ def sync_and_read_nova_ledger_sync(
             from app.nova.reactive_brain import get_reactive_brain_trainer
 
             active_scoped = [
-                s for s in out if (not slot_fp) or (not s.get("is_live_forward")) or (str(s.get("slot_fp") or "") in ("", str(slot_fp)))
+                s for s in out if (not slot_fp) or (str(s.get("slot_fp") or "") == str(slot_fp))
             ]
             if active_scoped:
                 get_reactive_brain_trainer().notify_signals_evaluated(symbol, timeframe, active_scoped)

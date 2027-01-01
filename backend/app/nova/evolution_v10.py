@@ -137,9 +137,11 @@ def _batch_read_lock_health_sync(
     empty_entry = {
         "lf": {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0},
         "oos": {"count": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "net_r": 0.0},
+        "has_active_override": False,
     }
     health_map: dict[str, dict[str, Any]] = {
-        c: {"lf": dict(empty_entry["lf"]), "oos": dict(empty_entry["oos"])} for c in candidate_cells
+        c: {"lf": dict(empty_entry["lf"]), "oos": dict(empty_entry["oos"]), "has_active_override": False}
+        for c in candidate_cells
     }
     ro = open_ro_conn_sync(p)
     if ro is None:
@@ -187,6 +189,25 @@ def _batch_read_lock_health_sync(
                 ).fetchall()
             except sqlite3.Error:
                 rows = []
+            from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
+            active_ov_set: set[str] = set()
+            active_sh_set: set[str] = set()
+            try:
+                active_ov_set = {
+                    str(r[0])
+                    for r in ro.execute("SELECT cell FROM v112_core_override WHERE active = 1").fetchall()
+                }
+            except sqlite3.Error:
+                pass
+            try:
+                active_sh_set = {
+                    str(r[0])
+                    for r in ro.execute("SELECT cell FROM v126_precision_shield WHERE active = 1").fetchall()
+                }
+            except sqlite3.Error:
+                pass
+
             for r in rows:
                 ck = f"{r['symbol']}|{r['timeframe']}"
                 if ck not in health_map:
@@ -194,44 +215,60 @@ def _batch_read_lock_health_sync(
                 act_fp = slot_fp_by_cell.get(ck, "")
                 r_fp = str(r["slot_fp"] or "")
                 is_lf = int(r["is_live_forward"] or 0) == 1
+                strict_fp = (
+                    ck in GOLD_PROTECTED_LOCKED_CELLS
+                    or ck in active_ov_set
+                    or ck in active_sh_set
+                    or (not is_lf)
+                )
                 rv = float(r["realized_r"] or 0.0)
+                fp_ok = (not act_fp) or (r_fp == act_fp if strict_fp else r_fp in ("", act_fp))
                 if is_lf:
-                    if (not act_fp) or (r_fp in ("", act_fp)):
+                    if fp_ok:
                         lf_rs_by_cell.setdefault(ck, []).append(rv)
                         oos_rs_by_cell.setdefault(ck, []).append(rv)
                 else:
                     cut_c = slot_cut_by_cell.get(ck, reg_cutoff)
-                    if ((not act_fp) or (r_fp in ("", act_fp))) and (cut_c <= 0 or int(r["bar_ts"] or 0) >= cut_c):
+                    if fp_ok and (cut_c <= 0 or int(r["bar_ts"] or 0) >= cut_c):
                         oos_rs_by_cell.setdefault(ck, []).append(rv)
 
-            # Fallback to latest governor snapshot (`v101_daily_accuracy`) for cells where ledger OOS count < 8
+            # Fallback to latest finished governor snapshot per cell (`v101_daily_accuracy`)
+            # so a 1-cell intraday heal never wipes the 560-cell matrix!
             try:
-                run_row = ro.execute(
-                    "SELECT run_id FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1"
-                ).fetchone()
-                if run_row is not None:
-                    c_ph = ",".join("?" for _ in candidate_cells)
-                    g_rows = ro.execute(
-                        f"SELECT cell, stats_json FROM v101_daily_accuracy WHERE run_id = ? AND cell IN ({c_ph})",
-                        (int(run_row[0]), *sorted(candidate_cells)),
-                    ).fetchall()
-                    for gr in g_rows:
-                        ck = str(gr["cell"])
-                        if len(oos_rs_by_cell.get(ck, ())) >= LOCK_MIN_MEASURED_N:
-                            continue
-                        st_j = json.loads(gr["stats_json"] or "{}") if gr["stats_json"] else {}
-                        g30 = st_j.get("30g") if isinstance(st_j.get("30g"), dict) else {}
-                        gall = st_j.get("oos_tum") if isinstance(st_j.get("oos_tum"), dict) else {}
-                        gpick = g30 if int(g30.get("count") or 0) >= LOCK_MIN_MEASURED_N else gall
-                        if isinstance(gpick, dict) and int(gpick.get("count") or 0) >= 1:
-                            health_map[ck]["oos"] = {
-                                "count": int(gpick.get("count") or 0),
-                                "win_rate_pct": float(gpick.get("win_rate_pct") or 0.0),
-                                "profit_factor": float(gpick.get("profit_factor") or 0.0),
-                                "net_r": float(gpick.get("net_r") or 0.0),
-                            }
+                c_ph = ",".join("?" for _ in candidate_cells)
+                g_rows = ro.execute(
+                    f"""
+                    SELECT da.cell, da.stats_json
+                    FROM v101_daily_accuracy da
+                    JOIN v101_daily_runs dr ON dr.run_id = da.run_id
+                    WHERE dr.finished_ts IS NOT NULL AND da.cell IN ({c_ph})
+                    ORDER BY da.run_id ASC
+                    """,
+                    tuple(sorted(candidate_cells)),
+                ).fetchall()
+                for gr in g_rows:
+                    ck = str(gr["cell"])
+                    if len(oos_rs_by_cell.get(ck, ())) >= LOCK_MIN_MEASURED_N:
+                        continue
+                    st_j = json.loads(gr["stats_json"] or "{}") if gr["stats_json"] else {}
+                    g30 = st_j.get("30g") if isinstance(st_j.get("30g"), dict) else {}
+                    gall = st_j.get("oos_tum") if isinstance(st_j.get("oos_tum"), dict) else {}
+                    gpick = g30 if int(g30.get("count") or 0) >= LOCK_MIN_MEASURED_N else gall
+                    if isinstance(gpick, dict) and int(gpick.get("count") or 0) >= 1:
+                        health_map[ck]["oos"] = {
+                            "count": int(gpick.get("count") or 0),
+                            "win_rate_pct": float(gpick.get("win_rate_pct") or 0.0),
+                            "profit_factor": float(gpick.get("profit_factor") or 0.0),
+                            "net_r": float(gpick.get("net_r") or 0.0),
+                        }
             except sqlite3.Error:
                 pass
+
+            # Reuse `active_ov_set` queried above: any non-Gold-protected cell with an active `v112_core_override`
+            # must NEVER silently re-lock across container reboots when base-slot rows < 8.
+            for ck_ov in active_ov_set:
+                if ck_ov in health_map and ck_ov not in GOLD_PROTECTED_LOCKED_CELLS:
+                    health_map[ck_ov]["has_active_override"] = True
     finally:
         ro.close()
 
@@ -264,6 +301,10 @@ def _batch_read_lock_health_sync(
                 s_c, t_c = ck.split("|", 1)
                 m_hit = _NOVA_EVAL_CACHE.get((s_c, t_c))
                 if m_hit is not None:
+                    exp_fp = slot_fp_by_cell.get(ck, "")
+                    hit_fp = str(m_hit.get("slot_fp") or "")
+                    if exp_fp and hit_fp and hit_fp != exp_fp:
+                        continue
                     p_rows = m_hit.get("persisted_active") or m_hit.get("persisted_all") or m_hit.get("all_sigs") or []
                     eff_c = int(m_hit.get("calibration_cutoff_ts") or slot_cut_by_cell.get(ck, reg_cutoff) or 0)
                     oos_r = [
@@ -334,6 +375,11 @@ def _decide_cell_lock_from_health(
         if m_n >= LOCK_MIN_MEASURED_N and m_wr < GOLD_LOCK_KEEP_MIN_WR:
             return False
         return True
+
+    # 1b. V13.5 Anti-Relock Guard: non-Gold-protected cells with an active `v112_core_override` (e.g. `DOGE/USDT|4h`)
+    #     remain unlocked so their graduated override stays live across reboots.
+    if bool((entry or {}).get("has_active_override")):
+        return False
 
     # 2. Live-forward breakdown circuit breaker (`ETH/USDT|10m` regime-shift protection)
     lf_count = int(lf.get("count") or 0)

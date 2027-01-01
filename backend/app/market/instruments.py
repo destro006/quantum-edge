@@ -447,19 +447,68 @@ for _sym, _spec in INSTRUMENTS.items():
         _spec.tv_symbol = TV_REFERENCE_MAP.get(_sym, _sym)
 
 
+SYMBOL_ALIASES: dict[str, str] = {
+    "GER40": "DE40",
+    "GER30": "DE40",
+    "DE30": "DE40",
+    "DAX": "DE40",
+    "DAX40": "DE40",
+    "US500": "SPX500",
+    "SP500": "SPX500",
+    "SPX": "SPX500",
+    "USTEC": "NAS100",
+    "NDX": "NAS100",
+    "NDX100": "NAS100",
+    "NAS100USD": "NAS100",
+    "US30USD": "US30",
+    "DJI": "US30",
+    "DJ30": "US30",
+    "FTSE": "UK100",
+    "FTSE100": "UK100",
+    "UK100GBP": "UK100",
+    "JPN225": "JP225",
+    "NIKKEI": "JP225",
+    "NI225": "JP225",
+    "JP225USD": "JP225",
+    "USOIL": "WTI",
+    "WTIUSD": "WTI",
+    "CRUDE": "WTI",
+    "UKOIL": "BRENT",
+    "BRENTUSD": "BRENT",
+    "GOLD": "XAUUSD",
+    "XAU/USD": "XAUUSD",
+    "SILVER": "XAGUSD",
+    "XAG/USD": "XAGUSD",
+    "PLATINUM": "XPTUSD",
+    "PALLADIUM": "XPDUSD",
+    "NGAS": "NATGAS",
+    "1000PEPEUSDT": "PEPE/USDT",
+    "1000BONKUSDT": "BONK/USDT",
+    "1000FLOKIUSDT": "FLOKI/USDT",
+}
+
+
 def get_instrument(symbol: str) -> InstrumentSpec:
     normalized = (symbol or "").strip().upper().replace("-", "/")
+    compact = normalized.replace("/", "")
+    normalized = SYMBOL_ALIASES.get(normalized) or SYMBOL_ALIASES.get(compact) or normalized
+    compact = normalized.replace("/", "")
     if normalized in INSTRUMENTS:
         return INSTRUMENTS[normalized]
     if normalized in POOL_80_INSTRUMENTS:
         return POOL_80_INSTRUMENTS[normalized]
     for key, spec in INSTRUMENTS.items():
-        if key.replace("/", "") == normalized:
+        if key.replace("/", "") == compact:
             return spec
     for key, spec in POOL_80_INSTRUMENTS.items():
-        if key.replace("/", "") == normalized:
+        if key.replace("/", "") == compact:
             return spec
     raise KeyError(f"Bilinmeyen parite: {symbol}")
+
+
+def resolve_any_80_instrument(symbol: str) -> InstrumentSpec:
+    """Canonical resolver across the 17 core `INSTRUMENTS`, full 80 `POOL_80_INSTRUMENTS`, and `SYMBOL_ALIASES`."""
+    return get_instrument(symbol)
 
 
 def get_pool_routing(symbol: str) -> dict[str, Any]:

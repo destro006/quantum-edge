@@ -902,12 +902,13 @@ def train_cell_sync(
                             if time.time() - t0 > time_budget_sec:
                                 break
                             _cand_iter += 1
-                            if (_cand_iter & 7) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
-                                try:
-                                    from app.nova.router import active_foreground_requests
+                            if (_cand_iter & 1) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
+                                from app.nova.core_override import yield_to_foreground_requests_sync
 
-                                    time.sleep(0.03 if active_foreground_requests() > 0 else 0.002)
-                                except Exception:
+                                paused_fg = yield_to_foreground_requests_sync()
+                                if paused_fg > 0:
+                                    t0 += paused_fg
+                                elif (_cand_iter & 7) == 0:
                                     time.sleep(0.002)
                             eff_htf_align = bool(flt["htf_ema_align"]) or (
                                 req_htf_or_dual and int(min_v) < 2 and not bool(flt.get("balanced_unfiltered"))

@@ -21,7 +21,7 @@ GOLD_NAMESPACE = "gold_xauusd_brain"
 GOLD_ENGINE = "GoldDedicatedEngine"
 CRYPTO_ENGINE = "CryptoDedicatedEngine"
 MACRO_ENGINE = "MacroDedicatedEngine"
-INDEX_SYMBOLS = frozenset({"NAS100", "US30", "SPX500", "US500", "GER40", "UK100", "JP225"})
+INDEX_SYMBOLS = frozenset({"NAS100", "US30", "SPX500", "US500", "GER40", "DE40", "UK100", "JP225"})
 
 DOMAIN_LABEL_TR = {
     "GOLD": "Altın (XAUUSD) Özel Motoru",

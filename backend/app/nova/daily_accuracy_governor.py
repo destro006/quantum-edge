@@ -268,6 +268,11 @@ class GovernorStore:
         self._lock = threading.RLock()
         self._ready = False
         self._shield_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
+        try:
+            if self._resolve_path().exists():
+                self._ensure_v134_shield_migrated_once()
+        except Exception:
+            pass
 
     def _resolve_path(self) -> Path:
         if self._db_path is not None:
@@ -288,7 +293,6 @@ class GovernorStore:
             pass
 
     def _ro_conn(self) -> Optional[sqlite3.Connection]:
-        self._ensure_v134_shield_migrated_once()
         return open_ro_conn_sync(self._resolve_path())
 
     def _conn(self) -> sqlite3.Connection:
@@ -544,10 +548,9 @@ def all_80_governor_instruments() -> list[Any]:
 
 
 def resolve_any_80_instrument(symbol: str) -> Any:
-    from app.market.instruments import INSTRUMENTS, POOL_80_INSTRUMENTS, get_instrument
+    from app.market.instruments import resolve_any_80_instrument as _resolve_80
 
-    sym_u = str(symbol or "").strip().upper()
-    return INSTRUMENTS.get(sym_u) or POOL_80_INSTRUMENTS.get(sym_u) or get_instrument(sym_u)
+    return _resolve_80(symbol)
 
 
 def is_bleeding_for_precision_shield(st: Optional[dict[str, Any]]) -> bool:
@@ -1016,7 +1019,13 @@ class DailyNovaAccuracyGovernor:
                 except Exception:
                     continue
                 act_fp = active_slot_fingerprint(spec.symbol, spec.asset_class, tf)
-                rs = [rv for fp, rv in evs if not act_fp or fp in ("", act_fp)]
+                from app.nova.core_override import live_core_override_for
+
+                strict_cell = (
+                    live_core_override_for(spec.symbol, tf) is not None
+                    or get_governor_store().live_precision_shield(cell) is not None
+                )
+                rs = [rv for fp, rv in evs if not act_fp or (fp == act_fp if strict_cell else fp in ("", act_fp))]
                 if len(rs) < INTRADAY_FWD_MIN_TRADES:
                     continue
                 st = window_stats(rs)

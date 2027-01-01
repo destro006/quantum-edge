@@ -83,6 +83,24 @@ def _stats(rs: Sequence[float]) -> dict[str, Any]:
             "payoff": round(avg_w / avg_l, 3) if avg_l > 0 else (round(avg_w / 0.85, 3) if avg_w > 0 else 0.0)}
 
 
+def yield_to_foreground_requests_sync(max_wait_sec: float = 1.5) -> float:
+    """Cooperatively pauses background single-vCPU trainer threads while foreground HTTP requests execute."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0.0
+    try:
+        from app.nova.router import active_foreground_requests
+    except Exception:
+        return 0.0
+    if active_foreground_requests() <= 0:
+        return 0.0
+    t_start = time.monotonic()
+    waited = 0.0
+    while active_foreground_requests() > 0 and waited < max_wait_sec:
+        time.sleep(0.05)
+        waited = time.monotonic() - t_start
+    return waited
+
+
 def score_members(
     x: dict[str, np.ndarray],
     arrays: dict[tuple[str, str], tuple[np.ndarray, float]],
@@ -179,12 +197,9 @@ def score_members(
         if not U.can_lead(fid, tf):
             continue
         _m_iter += 1
-        if (_m_iter & 7) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
-            try:
-                from app.nova.router import active_foreground_requests
-
-                time.sleep(0.03 if active_foreground_requests() > 0 else 0.002)
-            except Exception:
+        if (_m_iter & 1) == 0 and not os.environ.get("PYTEST_CURRENT_TEST"):
+            yield_to_foreground_requests_sync()
+            if (_m_iter & 7) == 0:
                 time.sleep(0.002)
         plan = select_nova_exit_plan(fid, quality_grade="A", dynamic_enabled=True, timeframe=tf, micro_profile=prof)
         if exit_override == "GOLD_PRO" and is_xau:
@@ -273,6 +288,9 @@ def search_core_override_sync(x: dict[str, np.ndarray], *, symbol: str, asset_cl
                 for agree, win in AGREE_GRID:
                     if time.time() - t0 > time_budget_sec:
                         break
+                    paused_sc = yield_to_foreground_requests_sync()
+                    if paused_sc > 0:
+                        t0 += paused_sc
                     core = {"id": U.CORE_ID, "books": books, "min_agree": agree, "agree_window": win, "session_gate": True,
                             "rvol_min": 0.0, "p_min": 0.0, "exit": "", "entry": entry, "scale_mode": scale,
                             **({"entry_frac": 0.25} if entry == "LIMIT_PULLBACK_STRICT" else {}), "prior_strength": 16}
@@ -378,6 +396,12 @@ class CoreOverrideStore:
             )
         self._cache.pop(cell, None)
         self._all_live_cache = None
+        try:
+            from app.nova.evolution_v10 import clear_effective_lock_cache
+
+            clear_effective_lock_cache()
+        except Exception:
+            pass
         return {"cell": cell, "activated_ts": act_ts, "holdout_start_ts": holdout_cut_ts, "tier": tier, "override_fp": ov_fp}
 
     def deactivate(self, cell: str) -> None:
@@ -385,6 +409,12 @@ class CoreOverrideStore:
             c.execute("UPDATE v112_core_override SET active = 0 WHERE cell = ?", (cell,))
         self._cache.pop(cell, None)
         self._all_live_cache = None
+        try:
+            from app.nova.evolution_v10 import clear_effective_lock_cache
+
+            clear_effective_lock_cache()
+        except Exception:
+            pass
 
     def live(self, cell: str) -> Optional[dict[str, Any]]:
         now = time.time()

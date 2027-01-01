@@ -48,11 +48,31 @@ def snapshot_db_path() -> Path:
     return p
 
 
+_INIT_PATHS: set[str] = set()
+
+
 def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path or snapshot_db_path()), timeout=5.0)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute(_DDL)
+    p = Path(db_path or snapshot_db_path())
+    conn = sqlite3.connect(str(p), timeout=5.0)
+    key = str(p.resolve())
+    if key not in _INIT_PATHS:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(_DDL)
+        _INIT_PATHS.add(key)
     return conn
+
+
+def _ro_connect(db_path: Optional[Path] = None) -> Optional[sqlite3.Connection]:
+    p = Path(db_path or snapshot_db_path())
+    if not p.exists():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=1.5, isolation_level=None)
+        conn.execute("PRAGMA busy_timeout=1500;")
+        conn.execute("PRAGMA query_only=ON;")
+        return conn
+    except sqlite3.Error:
+        return None
 
 
 def in_boot_window(now_ts: Optional[float] = None) -> bool:
@@ -95,12 +115,16 @@ def load_snapshot_sync(
     """The persisted payload when it was produced by the slot active now (same `slot_fp`) and is fresh enough."""
     if not slot_fp:
         return None
-    conn = _connect(db_path)
+    conn = _ro_connect(db_path)
+    if conn is None:
+        return None
     try:
         row = conn.execute(
             "SELECT slot_fp, saved_ts, payload FROM nova_signal_snapshot WHERE symbol=? AND timeframe=? AND range_key=?",
             (symbol, timeframe, range_key),
         ).fetchone()
+    except sqlite3.Error:
+        return None
     finally:
         conn.close()
     if not row or str(row[0]) != slot_fp:

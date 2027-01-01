@@ -21,7 +21,7 @@ from typing import Any
 import aiosqlite
 import httpx
 import numpy as np
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 
 from app.backtest.blind_engine import TF_SECONDS, _resample_bars, build_deterministic_fallback_candles
 from app.brain.candle_vault import candle_vault
@@ -34,7 +34,7 @@ from app.core.volume_guard import (
 )
 from app.database import ring_store
 from app.market.feed import market_feed
-from app.market.instruments import POOL_80_EXCHANGE_ROUTING, get_instrument
+from app.market.instruments import POOL_80_EXCHANGE_ROUTING, get_instrument, resolve_any_80_instrument
 from app.market.providers.base import aggregate_bars, normalize_timeframe, resample_5m_to_10m
 from app.market.schedule import evaluate_market_schedule
 
@@ -98,6 +98,13 @@ YAHOO_SYMBOL_MAP: dict[str, str] = {
 }
 
 _cache_table_ready_path: Path | None = None
+_BG_CACHE_WRITE_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_bg_cache_write(symbol: str, timeframe: str, bars: list[dict[str, Any]]) -> None:
+    t = asyncio.create_task(_write_cached_bars(symbol, timeframe, bars))
+    _BG_CACHE_WRITE_TASKS.add(t)
+    t.add_done_callback(_BG_CACHE_WRITE_TASKS.discard)
 
 
 def _candles_db_path() -> Path:
@@ -290,7 +297,9 @@ async def _write_cached_bars(symbol: str, timeframe: str, bars: list[dict[str, A
         logger.warning("[MarketHistory] Non-fatal cache write skipped on %s/%s: %s", symbol, timeframe, exc)
 
 
-async def _fetch_binance_paginated(symbol: str, tf: str, start_ts: int, end_ts: int) -> list[dict[str, Any]]:
+async def _fetch_binance_paginated(
+    symbol: str, tf: str, start_ts: int, end_ts: int, *, max_pages: int = 6
+) -> list[dict[str, Any]]:
     b_sym = BINANCE_SYMBOL_MAP.get(symbol)
     if not b_sym:
         return []
@@ -298,9 +307,11 @@ async def _fetch_binance_paginated(symbol: str, tf: str, start_ts: int, end_ts: 
     collected: dict[int, dict[str, Any]] = {}
     cursor_end_ms = int(end_ts * 1000)
     target_start_ms = int(start_ts * 1000)
+    eff_pages = max(1, min(int(max_pages or 6), 6))
+    cli_timeout = httpx.Timeout(2.4, connect=1.4) if eff_pages <= 2 else httpx.Timeout(2.8, connect=1.8)
 
-    async with httpx.AsyncClient(timeout=2.8) as client:
-        for _ in range(6):
+    async with httpx.AsyncClient(timeout=cli_timeout) as client:
+        for _ in range(eff_pages):
             if cursor_end_ms <= target_start_ms:
                 break
             try:
@@ -365,7 +376,7 @@ async def _fetch_yahoo_deep(symbol: str, tf: str, days: int) -> list[dict[str, A
 
     try:
         async with httpx.AsyncClient(
-            timeout=3.0 if days <= 90 else 8.0,  # multi-month 60m payloads are larger
+            timeout=httpx.Timeout(3.2, connect=1.5) if days <= 95 else httpx.Timeout(8.0, connect=2.0),  # bounded connect/read
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
         ) as client:
             resp = await client.get(
@@ -460,13 +471,16 @@ async def load_deep_chart_history(
     allow_network: bool = True,
     include_warmup_bars: int = 45,
     max_bars: int = 0,
+    skip_synthetic_prefix: bool = False,
+    defer_cache_write: bool = False,
+    max_binance_pages: int = 6,
 ) -> dict[str, Any]:
     """
     Unified deep historical candle loader for `1G`, `1H`, `1A`, and `3A`.
     Returns `{ symbol, requested_timeframe, effective_timeframe, range_key, days,
     resolution_note_tr, source, candles, warmup_candles }`.
     """
-    spec = get_instrument(symbol)
+    spec = resolve_any_80_instrument(symbol)
     req_tf = normalize_timeframe(timeframe, default="15m")
     eff_tf, days, res_note = resolve_effective_timeframe(req_tf, range_key, max_bars)
     visible_cap = max(MAX_CANDLES_CAP, min(int(max_bars or 0), RESEARCH_MAX_BARS))
@@ -526,7 +540,9 @@ async def load_deep_chart_history(
         if need_more_5m and allow_network:
             fetched_5m: list[dict[str, Any]] = []
             if spec.asset_class == "CRYPTO":
-                fetched_5m = await _fetch_binance_paginated(spec.symbol, "5m", fetch_start_ts, end_ts + 600)
+                fetched_5m = await _fetch_binance_paginated(
+                    spec.symbol, "5m", fetch_start_ts, end_ts + 600, max_pages=max_binance_pages
+                )
                 if fetched_5m:
                     source = "BINANCE_VISION_2X5M_RESAMPLED"
             else:
@@ -548,7 +564,10 @@ async def load_deep_chart_history(
                             ]
                     source = "TRADFI_2X5M_RESAMPLED"
             if fetched_5m:
-                await _write_cached_bars(spec.symbol, "5m", fetched_5m)
+                if defer_cache_write:
+                    _schedule_bg_cache_write(spec.symbol, "5m", fetched_5m)
+                else:
+                    await _write_cached_bars(spec.symbol, "5m", fetched_5m)
                 for fb5 in fetched_5m:
                     if int(fb5["time"]) >= fetch_start_ts:
                         t5 = (int(fb5["time"]) // 300) * 300
@@ -557,7 +576,10 @@ async def load_deep_chart_history(
         if merged_5m:
             resampled_10m = resample_5m_to_10m([merged_5m[t] for t in sorted(merged_5m)])
             if resampled_10m:
-                await _write_cached_bars(spec.symbol, "10m", resampled_10m)
+                if defer_cache_write:
+                    _schedule_bg_cache_write(spec.symbol, "10m", resampled_10m)
+                else:
+                    await _write_cached_bars(spec.symbol, "10m", resampled_10m)
                 for r10 in resampled_10m:
                     if int(r10["time"]) >= fetch_start_ts:
                         merged[int(r10["time"])] = r10
@@ -584,7 +606,9 @@ async def load_deep_chart_history(
     if need_more and allow_network:
         fetched: list[dict[str, Any]] = []
         if spec.asset_class == "CRYPTO":
-            fetched = await _fetch_binance_paginated(spec.symbol, eff_tf, fetch_start_ts, end_ts + step)
+            fetched = await _fetch_binance_paginated(
+                spec.symbol, eff_tf, fetch_start_ts, end_ts + step, max_pages=max_binance_pages
+            )
             if fetched:
                 source = "BINANCE_VISION_PAGINATED"
         else:
@@ -608,7 +632,10 @@ async def load_deep_chart_history(
                 source = "MULTI_MONTH_MARKET_HISTORY"
 
         if fetched:
-            await _write_cached_bars(spec.symbol, eff_tf, fetched)
+            if defer_cache_write:
+                _schedule_bg_cache_write(spec.symbol, eff_tf, fetched)
+            else:
+                await _write_cached_bars(spec.symbol, eff_tf, fetched)
             for fb in fetched:
                 if int(fb["time"]) >= fetch_start_ts:
                     t_a = (int(fb["time"]) // step) * step
@@ -616,7 +643,7 @@ async def load_deep_chart_history(
 
     # 3. Guarantee full `1H / 1A / 3A` span at both head and tail even in offline CI or provider caps
     earliest_after = min(merged.keys()) if merged else end_ts
-    if earliest_after > window_start_ts + step * 4:
+    if (not skip_synthetic_prefix) and earliest_after > window_start_ts + step * 4:
         anchor_px = (
             float(merged[earliest_after]["open"])
             if merged
@@ -680,8 +707,12 @@ async def get_market_history_endpoint(
     max_bars: int = Query(0, ge=0, le=18000),
 ) -> dict[str, Any]:
     try:
+        spec = resolve_any_80_instrument(symbol)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Bilinmeyen parite: {symbol}")
+    try:
         pack = await load_deep_chart_history(
-            symbol=symbol,
+            symbol=spec.symbol,
             timeframe=timeframe,
             range_key=range_key,
             allow_network=True,
@@ -690,8 +721,7 @@ async def get_market_history_endpoint(
         pack.pop("_all_with_warmup", None)
         return pack
     except Exception as exc:
-        logger.warning("[MarketHistory] Graceful fallback for %s/%s (%s): %s", symbol, timeframe, range_key, exc)
-        spec = get_instrument(symbol)
+        logger.warning("[MarketHistory] Graceful fallback for %s/%s (%s): %s", spec.symbol, timeframe, range_key, exc)
         eff_tf, days, res_note = resolve_effective_timeframe(timeframe, range_key)
         fb = [{**b, "synthetic": True} for b in build_deterministic_fallback_candles(spec, eff_tf, count=120)]
         return {

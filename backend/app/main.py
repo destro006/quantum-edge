@@ -520,6 +520,11 @@ REQUIRED_NATIVE_CORE_VERSION = 2
 @app.exception_handler(Exception)
 async def _global_unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Logs exact traceback to `/api/health` (`last_500_error`) and triggers disk rescue on SQLite/OS errors."""
+    from fastapi import HTTPException as _FastAPIHTTPException
+    from starlette.exceptions import HTTPException as _StarletteHTTPException
+
+    if isinstance(exc, (_FastAPIHTTPException, _StarletteHTTPException)):
+        return JSONResponse(status_code=int(exc.status_code), content={"detail": exc.detail})
     global _LAST_500_ERROR
     tb_tail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)[-6:])
     _LAST_500_ERROR = {
@@ -930,7 +935,10 @@ async def api_veteran_audit(
     symbol: str | None = Query(None),
     style: str | None = Query(None),
 ) -> dict[str, Any]:
-    symbols = [get_instrument(symbol).symbol] if symbol else None
+    try:
+        symbols = [get_instrument(symbol).symbol] if symbol else None
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Bilinmeyen parite: {symbol}")
     styles = (style.upper(),) if style and style.upper() in ("SCALP", "INTRADAY", "SWING") else ("SCALP", "INTRADAY", "SWING")
     state = await veteran_service.run_portfolio_audit(
         symbols=symbols,

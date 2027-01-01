@@ -518,10 +518,16 @@ async def evaluate_apex_for_symbol(
     supported_syms = _supported_symbols_from_registry(reg_doc)
 
     try:
-        spec = get_instrument(symbol)
+        from app.market.instruments import resolve_any_80_instrument
+
+        spec = resolve_any_80_instrument(symbol)
         canon_sym = spec.symbol
         asset_class = spec.asset_class
         decimals = spec.decimals
+    except KeyError:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail=f"Bilinmeyen parite: {symbol}")
     except Exception:
         canon_sym = str(symbol or "BTC/USDT").strip().upper()
         asset_class = "COMMODITIES" if canon_sym in GOLD_SYMBOLS else "CRYPTO"
@@ -981,9 +987,14 @@ async def get_apex_signals(
     chart_tf: Optional[str] = Query(None),
 ) -> dict[str, Any]:
     """Return causal closed-bar APEX chart signals, entry/SL/TP1/TP2 levels, and 3-pillar Turkish breakdown."""
-    norm_sym = symbol.strip()
-    if norm_sym not in INSTRUMENTS and norm_sym.upper() in INSTRUMENTS:
-        norm_sym = norm_sym.upper()
+    from app.market.instruments import resolve_any_80_instrument
+
+    try:
+        norm_sym = resolve_any_80_instrument(symbol).symbol
+    except KeyError:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail=f"Bilinmeyen parite: {symbol}")
     return await evaluate_apex_for_symbol(
         norm_sym,
         range_key=range_key,

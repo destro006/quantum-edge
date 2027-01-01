@@ -45,7 +45,7 @@ logger = logging.getLogger("quantum_edge.nova.reactive_brain")
 
 TSI_TZ = timezone(timedelta(hours=3))
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
-TRAINER_ALGO_EPOCH = "V13_4"
+TRAINER_ALGO_EPOCH = "V13_5"
 BOOT_SEED_DELAY_SEC = 15.0
 SNAPSHOT_UPSERT_INTERVAL_SEC = 300.0
 NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
@@ -73,7 +73,7 @@ PRIORITY_CORE_SYMBOLS: frozenset[str] = frozenset(
         "AUDUSD",
     }
 )
-SUPER_PRIORITY_SYMBOLS: frozenset[str] = PRIORITY_CORE_SYMBOLS | frozenset({"SPX500", "GER40", "UK100"})
+SUPER_PRIORITY_SYMBOLS: frozenset[str] = PRIORITY_CORE_SYMBOLS | frozenset({"SPX500", "DE40", "GER40", "UK100"})
 
 TRIGGER_LABELS_TR: dict[str, str] = {
     "SL_HIT_PAIN": "Zarar Kes (SL) Rahatsızlık Refleksi",
@@ -864,29 +864,36 @@ def _read_all_tfs_matrix_sources_readonly_sync(live_ov_keys: set[str]) -> tuple[
         except Exception:
             pass
         try:
-            run_row = conn.execute(
-                "SELECT run_id FROM v101_daily_runs WHERE finished_ts IS NOT NULL ORDER BY run_id DESC LIMIT 1"
-            ).fetchone()
-            if run_row is not None:
-                g_rows = conn.execute(
-                    "SELECT symbol, timeframe, stats_json FROM v101_daily_accuracy WHERE run_id = ?",
-                    (int(run_row[0]),),
-                ).fetchall()
-                for sym_g, tf_g, st_j in g_rows:
-                    s_u = str(sym_g or "").strip().upper()
-                    tf_s = str(tf_g or "")
-                    if s_u and tf_s and st_j:
-                        try:
-                            parsed = json.loads(str(st_j))
-                            if isinstance(parsed, dict):
-                                gov_map[(s_u, tf_s)] = parsed
-                        except Exception:
-                            pass
+            g_rows = conn.execute(
+                """
+                SELECT da.symbol, da.timeframe, da.stats_json
+                FROM v101_daily_accuracy da
+                JOIN v101_daily_runs dr ON dr.run_id = da.run_id
+                WHERE dr.finished_ts IS NOT NULL
+                ORDER BY da.run_id ASC
+                """
+            ).fetchall()
+            for sym_g, tf_g, st_j in g_rows:
+                s_u = str(sym_g or "").strip().upper()
+                tf_s = str(tf_g or "")
+                if s_u and tf_s and st_j:
+                    try:
+                        parsed = json.loads(str(st_j))
+                        if isinstance(parsed, dict):
+                            gov_map[(s_u, tf_s)] = parsed
+                    except Exception:
+                        pass
         except Exception:
             pass
         try:
+            from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
             s_rows = conn.execute("SELECT cell FROM v126_precision_shield WHERE active = 1").fetchall()
-            shielded_set = {str(r[0]) for r in s_rows if str(r[0]) not in live_ov_keys}
+            shielded_set = {
+                str(r[0])
+                for r in s_rows
+                if str(r[0]) not in live_ov_keys and str(r[0]) not in GOLD_PROTECTED_LOCKED_CELLS
+            }
         except Exception:
             shielded_set = set()
     finally:
@@ -953,11 +960,10 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
             ov_tier = str((ov_ev or {}).get("tier") or "")
 
             if has_pair_slot and isinstance(pair_slots[cell], dict):
-                base_slot = pair_slots[cell]
+                base_slot = get_slot_config(sym, grp_by_sym[sym], tf)
             else:
                 grp_s = grp_by_sym[sym]
-                g_map = group_slots.get(grp_s) or group_slots.get("CRYPTO") or {}
-                base_slot = g_map.get(tf) if isinstance(g_map, dict) and isinstance(g_map.get(tf), dict) else {}
+                base_slot = group_slots.get(f"{grp_s}|{tf}") or get_slot_config(sym, grp_s, tf)
             eff_slot = _augment_runtime_gold_slot(sym, tf, _merge_override_dict_pure(base_slot, sym, ov_row))
             ov_meta = eff_slot.get("core_override") if isinstance(eff_slot.get("core_override"), dict) else None
             ov_cut = int((ov_meta or {}).get("holdout_start_ts") or 0)
@@ -969,9 +975,25 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
             pf_val: float = 0.0
             n_cnt: int = 0
 
+            tup_rows = ledger_map.get((sym_u, tf))
+            if is_shielded or ov_row is not None or tup_rows:
+                if is_shielded:
+                    from app.nova.ledger import active_slot_fingerprint as _act_fp_fn
+
+                    act_fp = _act_fp_fn(sym, spec.asset_class, tf)
+                else:
+                    act_fp = slot_fingerprint(eff_slot)
+            else:
+                act_fp = ""
+
             mem_hit = _NOVA_EVAL_CACHE.get((sym, tf))
-            if mem_hit is not None:
+            has_mem_fp = isinstance(mem_hit, dict) and ("slot_fp" in mem_hit)
+            mem_fp = str((mem_hit or {}).get("slot_fp") or "")
+            mem_fp_ok = (not has_mem_fp and not is_shielded and ov_row is None) or (not act_fp) or (mem_fp == act_fp)
+            if mem_hit is not None and mem_fp_ok:
                 p_rows = mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or []
+                if (is_shielded or ov_row is not None) and act_fp:
+                    p_rows = [s for s in p_rows if str(s.get("slot_fp") or "") == act_fp]
                 eff_cut = int(mem_hit.get("calibration_cutoff_ts") or slot_cutoff or 0)
                 fwd = [s for s in p_rows if s.get("is_live_forward")]
                 oos_rep = [s for s in p_rows if not s.get("is_live_forward") and (eff_cut <= 0 or int(s.get("bar_ts") or 0) >= eff_cut)]
@@ -981,16 +1003,6 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                     wr_pct = round(float(st_m["win_rate_pct"]), 1)
                     pf_val = round(float(st_m["profit_factor"]), 2)
 
-            tup_rows = ledger_map.get((sym_u, tf))
-            if tup_rows:
-                if is_shielded:
-                    from app.nova.ledger import active_slot_fingerprint as _act_fp_fn
-
-                    act_fp = _act_fp_fn(sym, spec.asset_class, tf)
-                else:
-                    act_fp = slot_fingerprint(eff_slot)
-            else:
-                act_fp = ""
             if wr_pct is None and tup_rows:
                 valid_tups = [
                     tr
@@ -999,7 +1011,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                         tr[3] == 1
                         and (
                             not act_fp
-                            or (tr[4] == act_fp if is_shielded else tr[4] in ("", act_fp))
+                            or (tr[4] == act_fp if (is_shielded or ov_row is not None) else tr[4] in ("", act_fp))
                         )
                     )
                     or (
@@ -1007,7 +1019,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                         and (slot_cutoff <= 0 or tr[0] >= slot_cutoff)
                         and (
                             not act_fp
-                            or (tr[4] == act_fp if is_shielded else tr[4] in ("", act_fp))
+                            or (tr[4] == act_fp if (is_shielded or ov_row is not None) else tr[4] in ("", act_fp))
                         )
                     )
                 ]
@@ -1018,7 +1030,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                         wr_pct = wr_l
                         pf_val = pf_l
 
-            if ov_row is not None and n_cnt < min_n_tf:
+            if ov_row is not None and n_cnt < max(10, min_n_tf):
                 from app.nova.core_override import blend_override_holdout_with_live_stats
 
                 act_ts_ov = int(ov_row.get("activated_ts") or 0)
@@ -1030,7 +1042,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                     and (act_ts_ov <= 0 or tr[0] >= act_ts_ov)
                 ]
                 blended = blend_override_holdout_with_live_stats(post_promo_rs, ov_row)
-                if blended is not None and int(blended.get("count") or 0) >= 1:
+                if blended is not None and int(blended.get("count") or 0) >= max(n_cnt, 3):
                     n_cnt = int(blended["count"])
                     wr_pct = float(blended["win_rate_pct"])
                     pf_val = float(blended["profit_factor"])
@@ -1211,23 +1223,43 @@ class ReactiveBrainTrainer:
         pf_res = float(st.get("profit_factor") or 0.0)
         min_n_eval = 6 if timeframe == "4h" else 8
         if n_res >= min_n_eval and wr_res < 60.0:
-            from app.nova.core_override import live_core_override_for
-            from app.nova.daily_accuracy_governor import live_precision_shield_for
+            from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, live_core_override_for
+            from app.nova.daily_accuracy_governor import get_governor_store, live_precision_shield_for
 
+            sym_up = str(symbol or "").strip().upper()
+            cell_k = f"{sym_up}|{timeframe}"
             is_unshielded_visible = (
                 live_precision_shield_for(symbol, timeframe) is None
                 and live_core_override_for(symbol, timeframe) is None
             )
-            sym_up = str(symbol or "").strip().upper()
+            if is_unshielded_visible and wr_res < 55.0 and cell_k not in GOLD_PROTECTED_LOCKED_CELLS:
+                ts_q = int(now_ts if now_ts is not None else time.time())
+                try:
+                    get_governor_store().activate_precision_shield(
+                        cell_k,
+                        {
+                            "before_wr_pct": round(wr_res, 1),
+                            "before_pf": round(pf_res, 2),
+                            "sample_n": n_res,
+                            "aplus_only": True,
+                            "exclude_from_sim": True,
+                            "full_window_quarantine": True,
+                            "sub55_immediate_quarantine": True,
+                            "retest_after_ts": ts_q + 6 * 3600,
+                        },
+                        ts=ts_q,
+                    )
+                except Exception:
+                    pass
             base_sc = compute_discomfort_score(wr_res, pf_res, 0)
             eff_sc = min(100.0, base_sc + (20.0 if (is_unshielded_visible and sym_up in SUPER_PRIORITY_SYMBOLS) else 0.0))
             ok = self.store.enqueue_cell(
                 symbol,
                 timeframe,
-                trigger_code="SUB_60_ACCURACY_GAP",
+                trigger_code="SUB_55_IMMEDIATE_QUARANTINE" if (is_unshielded_visible and wr_res < 55.0) else "SUB_60_ACCURACY_GAP",
                 discomfort_score=eff_sc,
                 now_ts=now_ts,
-                force_bypass_cooldown=False,
+                force_bypass_cooldown=bool(is_unshielded_visible and wr_res < 55.0),
                 latest_bar_ts=last_bar_ts,
                 tf_sec=tf_sec,
                 priority_tier_override=-1 if is_unshielded_visible else None,
@@ -1236,6 +1268,91 @@ class ReactiveBrainTrainer:
                 self._notify_wake()
             return ok
         return False
+
+    def quarantine_ungraduated_sub55_cells_sync(
+        self,
+        *,
+        snap: Optional[dict[str, Any]] = None,
+        now_ts: Optional[float] = None,
+    ) -> list[str]:
+        """
+        Immediately places `full_window_quarantine` shields on any non-immune, un-overridden, unshielded cell
+        whose confident accuracy (`n >= 6` on `4h`, `n >= 8` otherwise) is `< 55.0%` and queues it at
+        `priority_tier = -1` so zero `< 55%` legacy cells emit unfiltered losing signals while awaiting graduation.
+        """
+        from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, is_healthy_winner_immune
+        from app.nova.daily_accuracy_governor import get_governor_store
+        from app.nova.engine import TF_SEC_MAP
+
+        eff_snap = snap if snap is not None else collect_560_matrix_cell_states_sync(use_cache=False)
+        ts_now = float(now_ts if now_ts is not None else time.time())
+        ts_int = int(ts_now)
+        gov_store = get_governor_store()
+        quarantined: list[str] = []
+
+        for row in eff_snap.get("all_cells") or ():
+            sym = str(row["symbol"])
+            tf = str(row["timeframe"])
+            sym_up = sym.strip().upper()
+            cell = f"{sym}|{tf}"
+            if cell in GOLD_PROTECTED_LOCKED_CELLS:
+                continue
+            if bool(row.get("shielded")) or row.get("override_tier"):
+                continue
+            n_c = int(row.get("sample_size") or 0)
+            wr_c = row.get("win_rate_pct")
+            pf_c = float(row.get("profit_factor") or 0.0)
+            min_n_row = 6 if tf == "4h" else 8
+            if wr_c is None or n_c < min_n_row or float(wr_c) >= 55.0:
+                continue
+            st_obj = {"count": n_c, "win_rate_pct": float(wr_c), "profit_factor": pf_c}
+            if is_healthy_winner_immune(sym, tf, stats=st_obj):
+                continue
+            try:
+                gov_store.activate_precision_shield(
+                    cell,
+                    {
+                        "before_wr_pct": round(float(wr_c), 1),
+                        "before_pf": round(pf_c, 2),
+                        "sample_n": n_c,
+                        "aplus_only": True,
+                        "exclude_from_sim": True,
+                        "full_window_quarantine": True,
+                        "sub55_immediate_quarantine": True,
+                        "retest_after_ts": ts_int + 6 * 3600,
+                    },
+                    ts=ts_int,
+                )
+            except Exception:
+                continue
+            base_sc = compute_discomfort_score(float(wr_c), pf_c, 0)
+            eff_sc = min(100.0, base_sc + (20.0 if sym_up in SUPER_PRIORITY_SYMBOLS else 0.0))
+            self.store.enqueue_cell(
+                sym,
+                tf,
+                trigger_code="SUB_55_IMMEDIATE_QUARANTINE",
+                discomfort_score=eff_sc,
+                now_ts=ts_now,
+                force_bypass_cooldown=True,
+                tf_sec=int(TF_SEC_MAP.get(tf, 900)),
+                priority_tier_override=-1,
+            )
+            quarantined.append(cell)
+
+        if quarantined:
+            try:
+                from app.nova.router import _FAST_FP_CACHE, _LEADERBOARD_CACHE, _NOVA_EVAL_CACHE
+
+                for q_cell in quarantined:
+                    qs, qt = q_cell.split("|", 1)
+                    _NOVA_EVAL_CACHE.pop((qs, qt), None)
+                    _FAST_FP_CACHE.pop((qs, qt), None)
+                _LEADERBOARD_CACHE.clear()
+            except Exception:
+                pass
+            invalidate_daily_report_cache(clear_warm_snapshot=False)
+            self._notify_wake()
+        return quarantined
 
     def seed_560_discomfort_queue_sync(
         self,
@@ -1246,8 +1363,9 @@ class ReactiveBrainTrainer:
         now_ts: Optional[float] = None,
     ) -> dict[str, Any]:
         """
-        Scans all `80 × 7 = 560` cells (core watchlist first, then full `POOL_80`) and enqueues:
-          - Every cell with confident accuracy (`n >= 8`) `< 60.0%`,
+        Scans all `80 × 7 = 560` cells (core watchlist first, then full `POOL_80`), immediately quarantines
+        any ungraduated `< 55.0%` legacy cell under `full_window_quarantine`, and enqueues:
+          - Every cell with confident accuracy (`n >= 8`) `< 60.0%` (`priority_tier = -1`),
           - Every cell on `STEPPING_STONE` (`55%–59.9%`),
           - Every cell lacking a dedicated per-cell validated slot (`not has_dedicated_slot`).
         Healthy immune cells (`n >= 12, WR >= 62%, PF >= 1.15` or locked winners) are skipped untouched.
@@ -1255,16 +1373,24 @@ class ReactiveBrainTrainer:
         from app.nova.core_override import is_healthy_winner_immune
         from app.nova.engine import TF_SEC_MAP
 
-        snap = collect_560_matrix_cell_states_sync()
-        sym_allow = {str(s).strip().upper() for s in symbols_filter} if symbols_filter else None
-        enqueued = 0
-        skipped_immune = 0
         ts_now = float(now_ts if now_ts is not None else time.time())
+        snap = collect_560_matrix_cell_states_sync(use_cache=False)
+        quarantined_sub55 = self.quarantine_ungraduated_sub55_cells_sync(snap=snap, now_ts=ts_now)
+        if quarantined_sub55:
+            q_set = set(quarantined_sub55)
+            for r_q in snap.get("all_cells") or ():
+                if r_q.get("cell") in q_set:
+                    r_q["shielded"] = True
+        sym_allow = {str(s).strip().upper() for s in symbols_filter} if symbols_filter else None
+        enqueued = len(quarantined_sub55)
+        skipped_immune = 0
 
         for row in snap["all_cells"]:
             sym = str(row["symbol"])
             tf = str(row["timeframe"])
             if sym_allow is not None and sym.upper() not in sym_allow:
+                continue
+            if str(row.get("cell") or "") in quarantined_sub55:
                 continue
             n_c = int(row.get("sample_size") or 0)
             wr_c = row.get("win_rate_pct")
@@ -1331,6 +1457,7 @@ class ReactiveBrainTrainer:
             self._notify_wake()
         return {
             "enqueued": enqueued,
+            "quarantined_sub55": len(quarantined_sub55),
             "skipped_immune": skipped_immune,
             "queue_depth": self.store.queue_depth(ts_now),
         }
@@ -1394,7 +1521,7 @@ class ReactiveBrainTrainer:
                         scoped = [
                             dict(r)
                             for r in rows
-                            if (not act_fp) or (str(r["slot_fp"] or "") in ("", act_fp))
+                            if (not act_fp) or (str(r["slot_fp"] or "") == act_fp)
                         ]
                         if scoped:
                             st_sc = summarize_nova_signals(scoped)
@@ -1526,14 +1653,17 @@ class ReactiveBrainTrainer:
             self.current_cell = None
 
     async def run_forever(self) -> None:
-        """Supervised 24/7 background loop started in FastAPI lifespan (`boot + 25s`)."""
+        """Supervised 24/7 background loop started in FastAPI lifespan."""
         self.active = True
         self._wake_event = asyncio.Event()
         try:
-            await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=False)
+            from app.nova.daily_accuracy_governor import get_governor_store
+
+            await asyncio.to_thread(get_governor_store()._ensure_v134_shield_migrated_once)
         except Exception:
             pass
-        await asyncio.sleep(BOOT_SEED_DELAY_SEC)
+        # V13.5: quarantine remaining `< 55%` legacy cells at T + 1.5s before heavy trainer loop starts!
+        await asyncio.sleep(1.5)
         try:
             ep_rep = await asyncio.to_thread(self.store.apply_algo_epoch_reset_if_needed_sync)
             logger.info("[V13-REACTIVE] Algo epoch check: %s", ep_rep)
@@ -1542,6 +1672,7 @@ class ReactiveBrainTrainer:
             await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
         except Exception as exc:
             logger.warning("[V13-REACTIVE] Boot seed warning: %s", exc)
+        await asyncio.sleep(max(1.0, BOOT_SEED_DELAY_SEC - 1.5))
 
         last_reseed_ts = time.time()
         last_snapshot_db_ts = time.time()
@@ -1890,8 +2021,16 @@ async def build_daily_brain_report_async(
                 _DAILY_REPORT_EXECUTOR.submit(_refresh_warm_daily_report_snapshot_sync, trainer)
             except Exception:
                 pass
-        if (now_ts - snap_ts) < 120.0:
+        if (now_ts - snap_ts) < 600.0:
             return _decorate_live_report_copy(snap_payload, trainer, clamped_days, now_ts)
+
+    last_good = _LAST_GOOD_REPORT_SNAPSHOT.get(bool(is_admin))
+    if last_good is not None and rep_date == format_tsi_date(now_ts):
+        try:
+            _DAILY_REPORT_EXECUTOR.submit(_refresh_warm_daily_report_snapshot_sync, trainer)
+        except Exception:
+            pass
+        return _decorate_live_report_copy(last_good, trainer, clamped_days, now_ts)
 
     cache_key = (rep_date, clamped_days, bool(is_admin))
     hit = _DAILY_REPORT_MEM_CACHE.get(cache_key)
