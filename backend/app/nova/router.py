@@ -853,6 +853,9 @@ async def _compute_full_nova_slot_async(
         _NOVA_EVAL_CACHE.move_to_end(cache_key)
         while len(_NOVA_EVAL_CACHE) > _MAX_NOVA_EVAL_CACHE:
             _NOVA_EVAL_CACHE.popitem(last=False)
+        for ck_lb in list(_LEADERBOARD_CACHE.keys()):
+            if ck_lb == nova_tf or (isinstance(ck_lb, tuple) and ck_lb and ck_lb[0] == nova_tf):
+                _LEADERBOARD_CACHE.pop(ck_lb, None)
         return entry
 
     task = asyncio.create_task(_run_eval())
@@ -872,7 +875,7 @@ _BG_WARM_SEM: Optional[asyncio.Semaphore] = None
 def _bg_warm_semaphore() -> asyncio.Semaphore:
     global _BG_WARM_SEM
     if _BG_WARM_SEM is None:
-        _BG_WARM_SEM = asyncio.Semaphore(2)
+        _BG_WARM_SEM = asyncio.Semaphore(1)
     return _BG_WARM_SEM
 
 
@@ -916,6 +919,101 @@ def _schedule_sibling_timeframes_warm(spec: InstrumentSpec, active_nova_tf: str,
             _BG_WARM_TASKS.pop(spec.symbol, None)
 
     _BG_WARM_TASKS[spec.symbol] = asyncio.create_task(_warm())
+
+
+_SUB55_QUARANTINE_INFLIGHT: set[str] = set()
+
+
+def _schedule_sub55_auto_quarantine(symbol: str, nova_tf: str, wr: float, pf: float, n: int) -> None:
+    """Non-blocking background quarantine for any unshielded `< 55.0%` cell (including drifted overrides)."""
+    import os as _os
+
+    from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
+    cell = f"{symbol}|{nova_tf}"
+    if cell in GOLD_PROTECTED_LOCKED_CELLS or cell in _SUB55_QUARANTINE_INFLIGHT or _os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _SUB55_QUARANTINE_INFLIGHT.add(cell)
+
+    def _apply() -> None:
+        try:
+            from app.nova.core_override import get_core_override_store, live_core_override_for
+            from app.nova.daily_accuracy_governor import get_governor_store
+            from app.nova.reactive_brain import (
+                SUPER_PRIORITY_SYMBOLS,
+                compute_discomfort_score,
+                get_reactive_brain_trainer,
+                invalidate_daily_report_cache,
+            )
+
+            ts_now = time.time()
+            ts_int = int(ts_now)
+            if live_core_override_for(symbol, nova_tf) is not None:
+                get_core_override_store().deactivate(cell)
+            get_governor_store().activate_precision_shield(
+                cell,
+                {
+                    "before_wr_pct": round(float(wr), 1),
+                    "before_pf": round(float(pf), 2),
+                    "sample_n": int(n),
+                    "aplus_only": True,
+                    "exclude_from_sim": True,
+                    "full_window_quarantine": True,
+                    "sub55_immediate_quarantine": True,
+                    "retest_after_ts": ts_int + 6 * 3600,
+                },
+                ts=ts_int,
+            )
+            base_sc = compute_discomfort_score(float(wr), float(pf), 0)
+            eff_sc = min(100.0, base_sc + (20.0 if symbol.strip().upper() in SUPER_PRIORITY_SYMBOLS else 0.0))
+            tr = get_reactive_brain_trainer()
+            tr.store.enqueue_cell(
+                symbol,
+                nova_tf,
+                trigger_code="SUB_55_IMMEDIATE_QUARANTINE",
+                discomfort_score=eff_sc,
+                now_ts=ts_now,
+                force_bypass_cooldown=True,
+                tf_sec=int(TF_SEC_MAP.get(nova_tf, 900)),
+                priority_tier_override=-1,
+            )
+            _NOVA_EVAL_CACHE.pop((symbol, nova_tf), None)
+            _FAST_FP_CACHE.pop((symbol, nova_tf), None)
+            _LEADERBOARD_CACHE.clear()
+            invalidate_daily_report_cache(clear_warm_snapshot=False)
+        except Exception as exc:
+            logger.debug("[SUB55-GUARD] %s failed: %s", cell, exc)
+        finally:
+            _SUB55_QUARANTINE_INFLIGHT.discard(cell)
+
+    try:
+        loop.run_in_executor(None, _apply)
+    except Exception:
+        _SUB55_QUARANTINE_INFLIGHT.discard(cell)
+
+
+def _chain_one_open_per_side_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pure causal `one_open_per_side` chaining matching `ledger.split_active_slot_rows`."""
+    ordered = sorted(rows, key=lambda row: int(row.get("bar_ts") or 0))
+    out: list[dict[str, Any]] = []
+    side_busy_until: dict[str, int] = {"BUY": -1, "SELL": -1}
+    side_has_open: dict[str, bool] = {"BUY": False, "SELL": False}
+    for row in ordered:
+        d_side = "SELL" if str(row.get("direction") or "BUY").upper() == "SELL" else "BUY"
+        b_ts = int(row.get("bar_ts") or 0)
+        if side_has_open[d_side] or (side_busy_until[d_side] > 0 and b_ts < side_busy_until[d_side]):
+            continue
+        out.append(row)
+        res_ts = row.get("resolved_ts")
+        if str(row.get("outcome") or "").upper() == "OPEN" or not res_ts:
+            side_has_open[d_side] = True
+        else:
+            side_busy_until[d_side] = int(res_ts)
+    return out
 
 
 def _format_nova_signals_payload(
@@ -1052,12 +1150,35 @@ def _format_nova_signals_payload(
     if display_stats is not None and low_sample and "düşük örneklem" not in accuracy_scope_tr:
         accuracy_scope_tr += " · düşük örneklem"
 
-    if is_shielded_sig and (
-        resolved_count < min_disp_n or (raw_sample_accuracy_pct is not None and raw_sample_accuracy_pct < 58.0)
+    from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
+    if (
+        not is_shielded_sig
+        and f"{spec.symbol}|{nova_tf}" not in GOLD_PROTECTED_LOCKED_CELLS
+        and resolved_count >= min_disp_n
+        and raw_sample_accuracy_pct is not None
+        and float(raw_sample_accuracy_pct) < 55.0
     ):
+        _schedule_sub55_auto_quarantine(
+            spec.symbol,
+            nova_tf,
+            float(raw_sample_accuracy_pct),
+            float((display_stats or {}).get("profit_factor") or 0.0),
+            int(resolved_count),
+        )
+        is_shielded_sig = True
         accuracy_pct: Optional[float] = None
         raw_sample_accuracy_pct = None
         profit_factor: Optional[float] = None
+        low_sample = True
+        display_badge_tr = "🛡️ Eğitiliyor"
+        accuracy_scope_tr = "Kalkan · Yeniden Eğitiliyor"
+    elif is_shielded_sig and (
+        resolved_count < min_disp_n or (raw_sample_accuracy_pct is not None and raw_sample_accuracy_pct < 58.0)
+    ):
+        accuracy_pct = None
+        raw_sample_accuracy_pct = None
+        profit_factor = None
         low_sample = True
         display_badge_tr = "🛡️ Eğitiliyor"
         accuracy_scope_tr = "Kalkan · Yeniden Eğitiliyor"
@@ -1366,7 +1487,7 @@ def _query_fast_leaderboard_sources_sync(
         try:
             rows = conn.execute(
                 """
-                SELECT symbol, bar_ts, direction, outcome, realized_r, is_live_forward, slot_fp
+                SELECT symbol, bar_ts, direction, outcome, realized_r, resolved_ts, is_live_forward, slot_fp
                 FROM nova_signal_ledger
                 WHERE timeframe = ?
                 """,
@@ -1646,6 +1767,19 @@ def _build_timeframe_leaderboard_sync(
                         continue
                 if is_fwd or slot_cutoff <= 0 or b_ts >= slot_cutoff:
                     valid_oos.append(lr)
+            from app.nova.crypto_engine import is_crypto_fast_chop_protected_cell
+            from app.nova.fx_index_fast_gate import is_fx_index_silver_fast_protected_cell
+            from app.nova.unified_ai_core import is_core_slot
+
+            cell_one_open_lb = (
+                bool((p_slot or {}).get("one_open_per_side"))
+                or is_core_slot(p_slot or {})
+                or (sym == "XAUUSD" and nova_tf in ("5m", "10m", "15m"))
+                or is_crypto_fast_chop_protected_cell(sym, resolve_asset_group(sym, spec.asset_class), nova_tf)
+                or is_fx_index_silver_fast_protected_cell(sym, spec.asset_class, nova_tf)
+            )
+            if cell_one_open_lb and len(valid_oos) > 1:
+                valid_oos = _chain_one_open_per_side_rows(valid_oos)
             open_cnt = sum(1 for r in valid_oos if str(r.get("outcome") or "OPEN") == "OPEN")
             if l_rows and last_dir is None:
                 d_last = str(l_rows[-1].get("direction") or "").upper()
@@ -1742,8 +1876,31 @@ def _build_timeframe_leaderboard_sync(
 
         # V13.3 Sample Hygiene & Shield Quarantine Gate:
         # NEVER emit `before_wr_pct` (`20%`, `30%`) for shielded cells, and NEVER emit `0%`/`100%` on `n < min_n` flukes!
+        from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS
+
         raw_sample_acc: Optional[float] = acc_pct
-        if is_shielded and (int(resolved_cnt) < min_n or (acc_pct is not None and float(acc_pct) < 58.0)):
+        if (
+            not is_shielded
+            and f"{sym}|{nova_tf}" not in GOLD_PROTECTED_LOCKED_CELLS
+            and int(resolved_cnt) >= min_n
+            and acc_pct is not None
+            and float(acc_pct) < 55.0
+        ):
+            _schedule_sub55_auto_quarantine(
+                sym,
+                nova_tf,
+                float(acc_pct),
+                float(pf_val or 0.0),
+                int(resolved_cnt),
+            )
+            is_shielded = True
+            acc_pct = None
+            raw_sample_acc = None
+            pf_val = None
+            net_r_val = None
+            low_s = True
+            badge_tr = "🛡️ Eğitiliyor"
+        elif is_shielded and (int(resolved_cnt) < min_n or (acc_pct is not None and float(acc_pct) < 58.0)):
             acc_pct = None
             raw_sample_acc = None
             pf_val = None
@@ -2054,7 +2211,7 @@ async def run_daily_accuracy(trigger: str = "schedule", symbols: Optional[list[s
     return await get_governor().run_once(_governor_eval, specs=specs, trigger=trigger, load_x=_governor_load_x)
 
 
-GOVERNOR_BOOT_DELAY_SEC = 60.0
+GOVERNOR_BOOT_DELAY_SEC = 600.0
 _INTRADAY_HEAL_INFLIGHT: set[str] = set()
 
 
@@ -2380,7 +2537,7 @@ async def evaluate_latest_nova_for_autotrader(symbol: str, timeframe: str = "1h"
 
 async def background_nova_loop() -> None:
     """Periodic background refresher keeping core pairs' NOVA V5 cache, forward ledger & AI post-mortems hot."""
-    await asyncio.sleep(2.0)
+    await asyncio.sleep(2.5)
     try:
         cfg0 = await get_nova_config()
         loop0 = asyncio.get_running_loop()
@@ -2399,7 +2556,7 @@ async def background_nova_loop() -> None:
                 _LEADERBOARD_CACHE[ck0] = (time.time(), len(_NOVA_EVAL_CACHE), p0)
     except Exception:
         pass
-    await asyncio.sleep(8.0)
+    await asyncio.sleep(25.0)
     while True:
         try:
             deriv_task = asyncio.create_task(warm_crypto_derivatives_store(time.time()))
@@ -2424,7 +2581,7 @@ async def background_nova_loop() -> None:
                             await _compute_full_nova_slot_async(
                                 spec, tf, cfg, time.time(), allow_stale_while_revalidate=True, foreground_priority=False
                             )
-                        await asyncio.sleep(0.05)
+                        await asyncio.sleep(0.30)
         except Exception as exc:
             logger.warning("[NOVA] background loop warning: %s", exc)
         await asyncio.sleep(90.0)

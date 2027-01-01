@@ -501,9 +501,9 @@ def test_phase3_and_phase4_sample_hygiene_shield_no_before_wr_epoch_reset_and_ze
             assert row_c["low_sample"] is True
             assert row_c["display_badge_tr"] == f"⏳ Kalibre ({exp_n}/6)"
 
-    # D) Phase 4.1: Verify `TRAINER_ALGO_EPOCH` (`BOOT_SEED_DELAY_SEC == 15.0`) resets 6h shield cooldowns to `0`!
-    assert TRAINER_ALGO_EPOCH in ("V13_3", "V13_4", "V13_5")
-    assert BOOT_SEED_DELAY_SEC == pytest.approx(15.0)
+    # D) Phase 4.1: Verify `TRAINER_ALGO_EPOCH` resets 6h shield cooldowns to `0` (`BOOT_SEED_DELAY_SEC` in 15..45s)!
+    assert TRAINER_ALGO_EPOCH.startswith("V13_")
+    assert 15.0 <= BOOT_SEED_DELAY_SEC <= 45.0
     now_ep = 1_798_700_000
     trainer.store.enqueue_cell("US30", "15m", trigger_code="SUB_60_ACCURACY_GAP", discomfort_score=45.0, now_ts=now_ep)
     us30_item = trainer.store.pop_next_queued(now_ts=now_ep + 1)

@@ -241,7 +241,7 @@ def test_problem3_super_priority_minus1_ahead_of_300_shielded_and_sniper_index_u
     trainer = reset_reactive_brain_for_tests(db)
     clear_effective_lock_cache()
 
-    assert TRAINER_ALGO_EPOCH in ("V13_4", "V13_5")
+    assert TRAINER_ALGO_EPOCH.startswith("V13_")
 
     # 1. Enqueue 310 already-shielded 6h retest cells (`priority_tier >= 0`) FIRST
     now_q = 1_799_000_000

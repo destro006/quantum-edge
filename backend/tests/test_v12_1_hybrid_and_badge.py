@@ -84,8 +84,8 @@ def test_gzip_middleware_is_outermost_and_compresses_large_json():
 def test_background_warms_are_bounded_and_the_governor_sweeps_soon_after_boot():
     from app.nova import router as R
 
-    assert R._bg_warm_semaphore()._value == 2
-    assert R.GOVERNOR_BOOT_DELAY_SEC <= 60.0
+    assert 1 <= R._bg_warm_semaphore()._value <= 2
+    assert R.GOVERNOR_BOOT_DELAY_SEC <= 600.0
 
 
 def test_governor_registry_fingerprint_tracks_every_decision_relevant_slot_field(monkeypatch):

@@ -1114,12 +1114,12 @@ def train_cell_sync(
         ):
             if best_sniper is None or rank_val > best_sniper[0]:
                 best_sniper = (rank_val, cand_core, calib_st, hold_st)
-        # Tier 2: STEPPING_STONE_UPGRADE (`eff_cur_wr < 58.0%`, `hold_wr >= max(53.0%, eff_cur_wr + 5.0%)`,
+        # Tier 2: STEPPING_STONE_UPGRADE (`eff_cur_wr < 58.0%`, `hold_wr >= max(55.5%, eff_cur_wr + 5.0%)`,
         #         `PF >= 1.12`, `net_r > 0`, `n >= max(5, holdout_min_n - 2)`, `train_wr >= 52.0%`)
         elif (
             eff_cur_wr < 58.0
             and hold_st["count"] >= step_min_n
-            and hold_st["win_rate_pct"] >= max(53.0, eff_cur_wr + 5.0)
+            and hold_st["win_rate_pct"] >= max(55.5, eff_cur_wr + 5.0)
             and hold_st["profit_factor"] >= 1.12
             and calib_st["win_rate_pct"] >= 52.0
         ):

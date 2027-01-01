@@ -97,6 +97,7 @@ def _wait_for_release_sha(base_url: str, expected_sha: str, wait_sec: int) -> tu
     deadline = time.time() + max(0, wait_sec)
     last_body: Optional[dict[str, Any]] = None
     attempt = 0
+    sha_matched_at: Optional[float] = None
     while True:
         attempt += 1
         st, dt, raw = _http_get(base_url, "/api/health", timeout=10.0)
@@ -104,18 +105,22 @@ def _wait_for_release_sha(base_url: str, expected_sha: str, wait_sec: int) -> tu
             try:
                 last_body = json.loads(raw.decode("utf-8"))
                 cur_sha = str(last_body.get("release_sha") or "").strip().lower()
+                warm_ok = bool(last_body.get("warmup_ready"))
                 print(
                     f"[WAIT {attempt}] /api/health {st} ({dt:.2f}s) release_sha={cur_sha} "
-                    f"db_ok={last_body.get('db_ok')} warmup={last_body.get('warmup_ready')}"
+                    f"db_ok={last_body.get('db_ok')} warmup={warm_ok}"
                 )
                 if cur_sha.startswith(want):
-                    return True, last_body
+                    if sha_matched_at is None:
+                        sha_matched_at = time.time()
+                    if warm_ok or (time.time() - sha_matched_at) >= 75.0:
+                        return True, last_body
             except Exception as exc:
                 print(f"[WAIT {attempt}] /api/health JSON parse error: {exc}")
         else:
             print(f"[WAIT {attempt}] /api/health status={st} ({dt:.2f}s)")
         if time.time() >= deadline:
-            return False, last_body
+            return (sha_matched_at is not None), last_body
         time.sleep(8.0)
 
 
@@ -196,7 +201,27 @@ def main() -> int:
         f"http={st_r} leaks={leaks_r}",
     )
 
-    # 4. All 7 leaderboards (`1m..4h`)
+    # 4. Signal probes FIRST so freshly evaluated candles populate cache before leaderboard parity compare
+    probed_signals: list[tuple[str, str, float, dict[str, Any] | None, int, str]] = []
+    for sym, tf in SIGNAL_PROBES:
+        q_sym = urllib.parse.quote(sym, safe="")
+        st_s, dt_s, raw_s = _http_get(
+            args.base_url,
+            f"/api/nova/signals?symbol={q_sym}&timeframe={tf}&range=1A",
+            timeout=max(10.0, args.max_cold_sec + 4.0),
+        )
+        body_s: Optional[dict[str, Any]] = None
+        err_s = ""
+        if st_s == 200:
+            try:
+                body_s = json.loads(raw_s.decode("utf-8"))
+            except Exception as exc:
+                err_s = f"json_err={exc}"
+        else:
+            err_s = f"http={st_s} body={raw_s[:160].decode('utf-8', 'replace')}"
+        probed_signals.append((sym, tf, dt_s, body_s, st_s, err_s))
+
+    # 5. All 7 leaderboards (`1m..4h`)
     lb_by_tf: dict[str, dict[str, dict[str, Any]]] = {}
     for tf in LEADERBOARD_TFS:
         st_l, dt_l, raw_l = _http_get(
@@ -251,55 +276,43 @@ def main() -> int:
             )
         record(f"GET /api/nova/leaderboard?tf={tf}", ok_l, f"{dt_l:.2f}s", detail)
 
-    # 5. Signal probes (core + POOL_80 + alias)
-    for sym, tf in SIGNAL_PROBES:
-        q_sym = urllib.parse.quote(sym, safe="")
-        st_s, dt_s, raw_s = _http_get(
-            args.base_url,
-            f"/api/nova/signals?symbol={q_sym}&timeframe={tf}&range=1A",
-            timeout=max(10.0, args.max_cold_sec + 4.0),
+    # Evaluate signal probes & chart-vs-leaderboard parity
+    for sym, tf, dt_s, body_s, st_s, err_s in probed_signals:
+        if body_s is None:
+            record(f"GET /api/nova/signals {sym}|{tf}", False, f"{dt_s:.2f}s", err_s)
+            continue
+        leaks_s = _find_ip_leaks(body_s)
+        acc_s = body_s.get("accuracy_pct")
+        sh_s = bool(body_s.get("shield_active"))
+        badge_s = str(body_s.get("display_badge_tr") or "")
+        canon_sym = str(body_s.get("symbol") or sym).upper()
+        sh_leak = sh_s and acc_s is not None and float(acc_s) < 58.0
+        unsh_sub55 = (not sh_s) and acc_s is not None and float(acc_s) < 55.0
+        lb_row = lb_by_tf.get(tf, {}).get(canon_sym)
+        parity_ok = True
+        parity_note = ""
+        if lb_row is not None:
+            if sh_s != bool(lb_row.get("shield_active")):
+                parity_ok = False
+                parity_note += f" parity_shield(sig={sh_s}, lb={lb_row.get('shield_active')})"
+            if acc_s != lb_row.get("accuracy_pct"):
+                parity_ok = False
+                parity_note += f" parity_acc(sig={acc_s}, lb={lb_row.get('accuracy_pct')})"
+        if sym == "DOGE/USDT" and tf == "4h" and acc_s == 0.0:
+            parity_ok = False
+            parity_note += " doge_zero_ghost"
+        if sym == "DOGE/USDT" and tf == "4h" and not sh_s and acc_s is not None and float(acc_s) < 60.0:
+            parity_ok = False
+            parity_note += f" doge_below_60({acc_s})"
+        ok_s = (
+            st_s == 200
+            and dt_s <= args.max_cold_sec
+            and not leaks_s
+            and not sh_leak
+            and not unsh_sub55
+            and parity_ok
         )
-        ok_s = False
-        detail = f"http={st_s}"
-        if st_s == 200:
-            try:
-                body_s = json.loads(raw_s.decode("utf-8"))
-            except Exception as exc:
-                record(f"GET /api/nova/signals {sym}|{tf}", False, f"{dt_s:.2f}s", f"json_err={exc}")
-                continue
-            leaks_s = _find_ip_leaks(body_s)
-            acc_s = body_s.get("accuracy_pct")
-            sh_s = bool(body_s.get("shield_active"))
-            badge_s = str(body_s.get("display_badge_tr") or "")
-            canon_sym = str(body_s.get("symbol") or sym).upper()
-            sh_leak = sh_s and acc_s is not None and float(acc_s) < 58.0
-            unsh_sub55 = (not sh_s) and acc_s is not None and float(acc_s) < 55.0
-            lb_row = lb_by_tf.get(tf, {}).get(canon_sym)
-            parity_ok = True
-            parity_note = ""
-            if lb_row is not None:
-                if sh_s != bool(lb_row.get("shield_active")):
-                    parity_ok = False
-                    parity_note += f" parity_shield(sig={sh_s}, lb={lb_row.get('shield_active')})"
-                if acc_s != lb_row.get("accuracy_pct"):
-                    parity_ok = False
-                    parity_note += f" parity_acc(sig={acc_s}, lb={lb_row.get('accuracy_pct')})"
-            if sym == "DOGE/USDT" and tf == "4h" and acc_s == 0.0:
-                parity_ok = False
-                parity_note += " doge_zero_ghost"
-            if sym == "DOGE/USDT" and tf == "4h" and not sh_s and acc_s is not None and float(acc_s) < 60.0:
-                parity_ok = False
-                parity_note += f" doge_below_60({acc_s})"
-            ok_s = (
-                dt_s <= args.max_cold_sec
-                and not leaks_s
-                and not sh_leak
-                and not unsh_sub55
-                and parity_ok
-            )
-            detail = f"sym={canon_sym} badge='{badge_s}' acc={acc_s} sh={sh_s} unsh_sub55={unsh_sub55} leaks={leaks_s}{parity_note}"
-        else:
-            detail = f"http={st_s} body={raw_s[:160].decode('utf-8', 'replace')}"
+        detail = f"sym={canon_sym} badge='{badge_s}' acc={acc_s} sh={sh_s} unsh_sub55={unsh_sub55} leaks={leaks_s}{parity_note}"
         record(f"GET /api/nova/signals {sym}|{tf}", ok_s, f"{dt_s:.2f}s", detail)
 
     # 6. Unknown symbol must return 404 (NOT 500) and leave `/api/health` `last_500_error == None`

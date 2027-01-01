@@ -700,6 +700,7 @@ class DailyNovaAccuracyGovernor:
         core_candidates: list[tuple[float, Any, str, str, list[dict[str, Any]], int, dict[str, Any], dict[str, Any]]] = []
         try:
             for c0 in range(0, len(specs), CHUNK_PAIRS):
+                await _yield_to_foreground()
                 chunk_specs = specs[c0 : c0 + CHUNK_PAIRS]
                 is_pool80_tail_chunk = using_default_80_universe and any(sp.symbol not in INSTRUMENTS for sp in chunk_specs)
                 for spec in chunk_specs:

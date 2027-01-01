@@ -559,7 +559,7 @@ class GoldCellTrainer:
             elif (
                 eff_cur_wr < 58.0
                 and hold_st["count"] >= step_min_n_g
-                and hold_st["win_rate_pct"] >= max(53.0, eff_cur_wr + 5.0)
+                and hold_st["win_rate_pct"] >= max(55.5, eff_cur_wr + 5.0)
                 and hold_st["profit_factor"] >= 1.12
                 and calib_st["win_rate_pct"] >= 52.0
             ):

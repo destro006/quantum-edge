@@ -71,17 +71,32 @@ CREATE INDEX IF NOT EXISTS idx_nova_paper_ver_sym_tf_closed
 """
 
 
+from app.nova.config_state import ensure_wal_once_sync, open_ro_conn_sync
+
+_PAPER_SCHEMA_READY_PATHS: set[str] = set()
+
+
 def _connect_paper_outcomes_sync(db_path: Optional[Path] = None) -> sqlite3.Connection:
     from app.core.volume_guard import is_sqlite_disk_full_error, resolve_tmp_fallback_db_path
 
-    target = db_path or _nova_cfg_state.nova_db_path()
+    target = Path(db_path or _nova_cfg_state.nova_db_path())
+    target_key = str(target.resolve())
     try:
-        conn = sqlite3.connect(str(target), timeout=12.0)
+        conn = sqlite3.connect(str(target), timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
-        conn.executescript(DDL_PAPER_OUTCOMES)
+        ensure_wal_once_sync(conn, target)
+        if target_key not in _PAPER_SCHEMA_READY_PATHS:
+            conn.executescript(DDL_PAPER_OUTCOMES)
+            _PAPER_SCHEMA_READY_PATHS.add(target_key)
+        else:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nova_paper_trade_outcomes'"
+            ).fetchone()
+            if not has_tbl:
+                conn.executescript(DDL_PAPER_OUTCOMES)
         return conn
     except Exception as exc:
         if is_sqlite_disk_full_error(exc):
@@ -464,7 +479,10 @@ def load_causal_paper_outcomes_sync(
     Loads strictly completed, version-matched paper trade outcomes available at or before `ref_ts`
     (`closed_ts <= ref_ts`), ordered chronologically (`closed_ts ASC, trade_id ASC`) for deterministic replay.
     """
-    conn = _connect_paper_outcomes_sync(db_path)
+    target = Path(db_path or _nova_cfg_state.nova_db_path())
+    conn = open_ro_conn_sync(target)
+    if conn is None:
+        return []
     try:
         sym_p = str(symbol) if symbol else None
         tf_p = str(timeframe) if timeframe else None

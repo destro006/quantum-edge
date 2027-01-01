@@ -45,8 +45,8 @@ logger = logging.getLogger("quantum_edge.nova.reactive_brain")
 
 TSI_TZ = timezone(timedelta(hours=3))
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
-TRAINER_ALGO_EPOCH = "V13_5"
-BOOT_SEED_DELAY_SEC = 15.0
+TRAINER_ALGO_EPOCH = "V13_5_1"
+BOOT_SEED_DELAY_SEC = 40.0
 SNAPSHOT_UPSERT_INTERVAL_SEC = 300.0
 NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
 SHIELD_RETEST_COOLDOWN_SEC = 6 * 3600  # 6 hours automatic re-test for DEFENSIVE_SELECTIVE_SHIELD
@@ -1223,18 +1223,20 @@ class ReactiveBrainTrainer:
         pf_res = float(st.get("profit_factor") or 0.0)
         min_n_eval = 6 if timeframe == "4h" else 8
         if n_res >= min_n_eval and wr_res < 60.0:
-            from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, live_core_override_for
+            from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, get_core_override_store, live_core_override_for
             from app.nova.daily_accuracy_governor import get_governor_store, live_precision_shield_for
 
             sym_up = str(symbol or "").strip().upper()
             cell_k = f"{sym_up}|{timeframe}"
-            is_unshielded_visible = (
-                live_precision_shield_for(symbol, timeframe) is None
-                and live_core_override_for(symbol, timeframe) is None
-            )
-            if is_unshielded_visible and wr_res < 55.0 and cell_k not in GOLD_PROTECTED_LOCKED_CELLS:
+            has_sh = live_precision_shield_for(symbol, timeframe) is not None
+            has_ov = live_core_override_for(symbol, timeframe) is not None
+            is_unshielded_visible = (not has_sh) and (not has_ov)
+            force_sub55_quarantine = (not has_sh) and wr_res < 55.0 and cell_k not in GOLD_PROTECTED_LOCKED_CELLS
+            if force_sub55_quarantine:
                 ts_q = int(now_ts if now_ts is not None else time.time())
                 try:
+                    if has_ov:
+                        get_core_override_store().deactivate(f"{symbol}|{timeframe}")
                     get_governor_store().activate_precision_shield(
                         cell_k,
                         {
@@ -1252,17 +1254,17 @@ class ReactiveBrainTrainer:
                 except Exception:
                     pass
             base_sc = compute_discomfort_score(wr_res, pf_res, 0)
-            eff_sc = min(100.0, base_sc + (20.0 if (is_unshielded_visible and sym_up in SUPER_PRIORITY_SYMBOLS) else 0.0))
+            eff_sc = min(100.0, base_sc + (20.0 if ((is_unshielded_visible or force_sub55_quarantine) and sym_up in SUPER_PRIORITY_SYMBOLS) else 0.0))
             ok = self.store.enqueue_cell(
                 symbol,
                 timeframe,
-                trigger_code="SUB_55_IMMEDIATE_QUARANTINE" if (is_unshielded_visible and wr_res < 55.0) else "SUB_60_ACCURACY_GAP",
+                trigger_code="SUB_55_IMMEDIATE_QUARANTINE" if force_sub55_quarantine else "SUB_60_ACCURACY_GAP",
                 discomfort_score=eff_sc,
                 now_ts=now_ts,
-                force_bypass_cooldown=bool(is_unshielded_visible and wr_res < 55.0),
+                force_bypass_cooldown=bool(force_sub55_quarantine),
                 latest_bar_ts=last_bar_ts,
                 tf_sec=tf_sec,
-                priority_tier_override=-1 if is_unshielded_visible else None,
+                priority_tier_override=-1 if (is_unshielded_visible or force_sub55_quarantine) else None,
             )
             if ok:
                 self._notify_wake()
@@ -1280,7 +1282,7 @@ class ReactiveBrainTrainer:
         whose confident accuracy (`n >= 6` on `4h`, `n >= 8` otherwise) is `< 55.0%` and queues it at
         `priority_tier = -1` so zero `< 55%` legacy cells emit unfiltered losing signals while awaiting graduation.
         """
-        from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, is_healthy_winner_immune
+        from app.nova.core_override import GOLD_PROTECTED_LOCKED_CELLS, get_core_override_store, is_healthy_winner_immune
         from app.nova.daily_accuracy_governor import get_governor_store
         from app.nova.engine import TF_SEC_MAP
 
@@ -1288,6 +1290,7 @@ class ReactiveBrainTrainer:
         ts_now = float(now_ts if now_ts is not None else time.time())
         ts_int = int(ts_now)
         gov_store = get_governor_store()
+        ov_store = get_core_override_store()
         quarantined: list[str] = []
 
         for row in eff_snap.get("all_cells") or ():
@@ -1297,7 +1300,7 @@ class ReactiveBrainTrainer:
             cell = f"{sym}|{tf}"
             if cell in GOLD_PROTECTED_LOCKED_CELLS:
                 continue
-            if bool(row.get("shielded")) or row.get("override_tier"):
+            if bool(row.get("shielded")):
                 continue
             n_c = int(row.get("sample_size") or 0)
             wr_c = row.get("win_rate_pct")
@@ -1309,6 +1312,8 @@ class ReactiveBrainTrainer:
             if is_healthy_winner_immune(sym, tf, stats=st_obj):
                 continue
             try:
+                if row.get("override_tier"):
+                    ov_store.deactivate(cell)
                 gov_store.activate_precision_shield(
                     cell,
                     {
@@ -1662,8 +1667,8 @@ class ReactiveBrainTrainer:
             await asyncio.to_thread(get_governor_store()._ensure_v134_shield_migrated_once)
         except Exception:
             pass
-        # V13.5: quarantine remaining `< 55%` legacy cells at T + 1.5s before heavy trainer loop starts!
-        await asyncio.sleep(1.5)
+        # V13.5.1: quarantine remaining `< 55%` legacy/drifted cells at T + 0.8s BEFORE leaderboard warms at T + 2.5s!
+        await asyncio.sleep(0.8)
         try:
             ep_rep = await asyncio.to_thread(self.store.apply_algo_epoch_reset_if_needed_sync)
             logger.info("[V13-REACTIVE] Algo epoch check: %s", ep_rep)
@@ -1672,7 +1677,7 @@ class ReactiveBrainTrainer:
             await asyncio.to_thread(_refresh_warm_daily_report_snapshot_sync, self, persist_db=True)
         except Exception as exc:
             logger.warning("[V13-REACTIVE] Boot seed warning: %s", exc)
-        await asyncio.sleep(max(1.0, BOOT_SEED_DELAY_SEC - 1.5))
+        await asyncio.sleep(max(1.0, BOOT_SEED_DELAY_SEC - 0.8))
 
         last_reseed_ts = time.time()
         last_snapshot_db_ts = time.time()

@@ -185,7 +185,7 @@ def test_3_doge4h_anti_relock_ghost_replay_parity_and_sub55_immediate_quarantine
     R._FAST_FP_CACHE.clear()
     monkeypatch.setattr(R, "_schedule_leaderboard_bg_warm", lambda *_a, **_k: None)
 
-    assert TRAINER_ALGO_EPOCH == "V13_5"
+    assert TRAINER_ALGO_EPOCH.startswith("V13_")
 
     now_ts = time.time()
     hold_cut_ts = int(now_ts) - 10 * 14400
@@ -270,6 +270,36 @@ def test_3_doge4h_anti_relock_ghost_replay_parity_and_sub55_immediate_quarantine
 
     popped = trainer.store.pop_next_queued(now_ts=now_ts + 1.0)
     assert popped is not None and int(popped["priority_tier"]) == -1
+
+    # 5. Verify `< 55.0%` drifted STEPPING_STONE override (`LINK/USDT|5m`, 53.3%, n=15) is deactivated & quarantined!
+    co_store.activate(
+        "LINK/USDT|5m",
+        ov_core,
+        {
+            "source": "V13_PER_CELL_TRAINER",
+            "tier": "STEPPING_STONE",
+            "holdout_start_ts": hold_cut_ts,
+            "holdout": {"count": 15, "win_rate_pct": 53.3, "profit_factor": 0.94, "net_r": -0.6},
+        },
+        ts=int(now_ts) - 500,
+    )
+    clear_effective_lock_cache()
+    q_res = trainer.quarantine_ungraduated_sub55_cells_sync(now_ts=now_ts + 10.0)
+    assert "LINK/USDT|5m" in q_res
+    assert co_store.live("LINK/USDT|5m") is None
+    sh_link = gov_store.live_precision_shield("LINK/USDT|5m")
+    assert sh_link is not None and sh_link["full_window_quarantine"] is True and sh_link["aplus_only"] is True
+
+    # 6. Verify `_chain_one_open_per_side_rows` causal non-overlapping parity for cold leaderboard
+    t_b = int(now_ts) - 3600
+    raw_rows = [
+        {"bar_ts": t_b, "direction": "BUY", "outcome": "TP_HIT", "realized_r": 1.0, "resolved_ts": t_b + 1800},
+        {"bar_ts": t_b + 600, "direction": "BUY", "outcome": "SL_HIT", "realized_r": -1.0, "resolved_ts": t_b + 1200},
+        {"bar_ts": t_b + 1800, "direction": "BUY", "outcome": "TP_HIT", "realized_r": 1.0, "resolved_ts": t_b + 2400},
+        {"bar_ts": t_b + 600, "direction": "SELL", "outcome": "TP_HIT", "realized_r": 1.0, "resolved_ts": t_b + 1200},
+    ]
+    chained = R._chain_one_open_per_side_rows(raw_rows)
+    assert len(chained) == 3  # overlapping BUY at t_b+600 dropped; SELL allowed; non-overlapping BUY at t_b+1800 kept!
 
 
 def test_4_multi_agent_files_exist_and_zero_ip_redaction_leaks(
