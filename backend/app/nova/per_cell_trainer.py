@@ -753,40 +753,83 @@ def train_cell_sync(
     allow_climax = bool(arch.get("allow_climax_guard", False))
     req_htf_or_dual = bool(arch.get("require_htf_or_dual_cluster", False))
 
-    # V13.2: Balanced sample-healthy pack (`chop_er_min=0.0, htf_ema_align=False, rvol_min=0.0, cooldown_bars=cd_min`)
-    # is always evaluated inside `filter_packs[:3]` alongside regime-selective packs!
-    filter_packs: list[dict[str, Any]] = [
-        {
-            "chop_er_min": 0.0,
-            "htf_ema_align": False,
-            "rvol_min": 0.0,
-            "cooldown_bars": cd_min,
-            "climax_guard": False,
-            "index_cash_session_only": force_idx_cash,
-            "balanced_unfiltered": True,
-        },
-        {
-            "chop_er_min": max(chop_def, 0.22 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else chop_def),
-            "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
-            "rvol_min": 0.95 if cls == "CRYPTO" and nova_tf in ("1m", "5m", "10m") else 0.0,
-            "cooldown_bars": max(cd_min, 4 if nova_tf == "1m" else cd_min),
-            "climax_guard": allow_climax,
-            "index_cash_session_only": force_idx_cash or trial_idx_cash,
-            "balanced_unfiltered": False,
-        },
-        {
-            "chop_er_min": max(chop_def, 0.20),
-            "htf_ema_align": True,
-            "rvol_min": 0.0,
-            "cooldown_bars": max(cd_min, 3),
-            "climax_guard": allow_climax,
-            "index_cash_session_only": force_idx_cash,
-            "balanced_unfiltered": False,
-        },
-    ]
+    is_idx_multi_session_tf = bool(is_idx_eq and nova_tf in ("10m", "15m", "30m", "1h", "4h"))
+    # V13.2/V13.4: Balanced sample-healthy pack (`chop_er_min=0.0, htf_ema_align=False, rvol_min=0.0, cooldown_bars=cd_min`)
+    # runs FIRST; for INDICES/EQUITIES on `10m/15m/30m/1h/4h`, explicitly evaluate BOTH `index_cash_session_only=True`
+    # AND `index_cash_session_only=False` because multi-hour index swing bars span multi-session timestamps!
+    if is_idx_multi_session_tf:
+        filter_packs: list[dict[str, Any]] = [
+            {
+                "chop_er_min": 0.0,
+                "htf_ema_align": False,
+                "rvol_min": 0.0,
+                "cooldown_bars": cd_min,
+                "climax_guard": False,
+                "index_cash_session_only": False,
+                "balanced_unfiltered": True,
+            },
+            {
+                "chop_er_min": 0.0,
+                "htf_ema_align": False,
+                "rvol_min": 0.0,
+                "cooldown_bars": cd_min,
+                "climax_guard": False,
+                "index_cash_session_only": True,
+                "balanced_unfiltered": True,
+            },
+            {
+                "chop_er_min": max(chop_def, 0.20),
+                "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
+                "rvol_min": 0.0,
+                "cooldown_bars": max(cd_min, 3),
+                "climax_guard": allow_climax,
+                "index_cash_session_only": False,
+                "balanced_unfiltered": False,
+            },
+            {
+                "chop_er_min": max(chop_def, 0.20),
+                "htf_ema_align": True,
+                "rvol_min": 0.0,
+                "cooldown_bars": max(cd_min, 3),
+                "climax_guard": allow_climax,
+                "index_cash_session_only": True,
+                "balanced_unfiltered": False,
+            },
+        ]
+    else:
+        filter_packs = [
+            {
+                "chop_er_min": 0.0,
+                "htf_ema_align": False,
+                "rvol_min": 0.0,
+                "cooldown_bars": cd_min,
+                "climax_guard": False,
+                "index_cash_session_only": force_idx_cash,
+                "balanced_unfiltered": True,
+            },
+            {
+                "chop_er_min": max(chop_def, 0.22 if (eff_failure == "CHOP_BREAKOUT_TRAP" or detected_regime == "RANGE_CHOP") else chop_def),
+                "htf_ema_align": bool(eff_failure == "COUNTER_HTF_FLOW" or nova_tf == "10m"),
+                "rvol_min": 0.95 if cls == "CRYPTO" and nova_tf in ("1m", "5m", "10m") else 0.0,
+                "cooldown_bars": max(cd_min, 4 if nova_tf == "1m" else cd_min),
+                "climax_guard": allow_climax,
+                "index_cash_session_only": force_idx_cash or trial_idx_cash,
+                "balanced_unfiltered": False,
+            },
+            {
+                "chop_er_min": max(chop_def, 0.20),
+                "htf_ema_align": True,
+                "rvol_min": 0.0,
+                "cooldown_bars": max(cd_min, 3),
+                "climax_guard": allow_climax,
+                "index_cash_session_only": force_idx_cash,
+                "balanced_unfiltered": False,
+            },
+        ]
 
     scale_modes = tuple(arch.get("scale_modes") or ("NATURAL_STRUCTURAL", "LEGACY"))
-    min_train_n = int(arch.get("min_train_n") or max(8, holdout_min_n))
+    min_train_n = 8 if nova_tf == "4h" else min(10, int(arch.get("min_train_n") or max(8, holdout_min_n)))
+    max_flt_packs = 4 if is_idx_multi_session_tf else 3
     dev_shortlist: list[tuple[float, dict[str, Any], dict[str, Any], list[dict[str, Any]]]] = []
     _cand_iter = 0
 
@@ -806,9 +849,33 @@ def train_cell_sync(
             scale_mode=scale_m,
             exit_override=str(arch["exit_grid"][0]),
             entry_mode=str(arch["entry_grid"][0]),
-            index_cash_session_only=bool(force_idx_cash or trial_idx_cash),
+            index_cash_session_only=False if is_idx_multi_session_tf else bool(force_idx_cash or trial_idx_cash),
             max_hold_override=arch_max_hold,
         )
+        if is_idx_multi_session_tf:
+            scored_cash = score_members(
+                x,
+                arrays,
+                symbol=symbol,
+                asset_class=asset_class,
+                tf=nova_tf,
+                decimals=decimals,
+                end_idx=train_end_idx,
+                warmup=eff_warmup,
+                min_n=3 if nova_tf == "4h" else 4,
+                scale_mode=scale_m,
+                exit_override=str(arch["exit_grid"][0]),
+                entry_mode=str(arch["entry_grid"][0]),
+                index_cash_session_only=True,
+                max_hold_override=arch_max_hold,
+            )
+            for d_m in (1, -1):
+                by_fg = {(z["family"], z["gate"]): z for z in scored.get(d_m, ())}
+                for zc in scored_cash.get(d_m, ()):
+                    fg_k = (zc["family"], zc["gate"])
+                    if fg_k not in by_fg or float(zc["score"]) > float(by_fg[fg_k]["score"]):
+                        by_fg[fg_k] = zc
+                scored[d_m] = list(by_fg.values())
         # Small archetype-alignment bonus on TRAIN score for families built for this timeframe's physics
         if prio_set:
             for d_s in (1, -1):
@@ -831,7 +898,7 @@ def train_cell_sync(
             for entry_m in eff_entries:
                 for exit_ov in exit_grid[:4]:
                     for sl_m in sl_mult_grid[:3]:
-                        for flt in filter_packs[:3]:
+                        for flt in filter_packs[:max_flt_packs]:
                             if time.time() - t0 > time_budget_sec:
                                 break
                             _cand_iter += 1
@@ -882,7 +949,9 @@ def train_cell_sync(
                             if not cands:
                                 continue
                             meta = U._meta_probabilities(cands, x, tf_sec)
-                            for p_thr in (0.0, 0.55, 0.60):
+                            asym_min_n = 7 if is_idx_multi_session_tf else max(min_train_n, holdout_min_n + 2)
+                            asym_wr_lift = 3.5 if is_idx_multi_session_tf else 5.0
+                            for p_thr in (0.0, 0.56, 0.62, 0.68):
                                 c_try = {**core_base, "p_min": p_thr}
                                 taken = U.decide(
                                     [dict(c) for c in cands],
@@ -903,6 +972,29 @@ def train_cell_sync(
                                     and int(c["resolved_ts"]) <= train_end_ts
                                 ]
                                 st_tr = _stats([float(c["sim"]["net_r"]) for c in calib])
+
+                                # Directional Asymmetry Trial (`LONG-only` / `SHORT-only`, `len(side_calib) >= 7` on indices;
+                                # evaluated strictly on train bars `<= train_end_ts`, validated on blind holdout)
+                                for side_only in (1, -1):
+                                    side_calib = [c for c in calib if int(c["d"]) == side_only]
+                                    if len(side_calib) < asym_min_n:
+                                        continue
+                                    st_side = _stats([float(c["sim"]["net_r"]) for c in side_calib])
+                                    if (
+                                        st_side["win_rate_pct"] >= max(58.0, st_tr["win_rate_pct"] + asym_wr_lift)
+                                        and st_side["profit_factor"] >= 1.20
+                                        and st_side["net_r"] > 0
+                                        and not _is_payoff_trap(st_side)
+                                    ):
+                                        c_asym = {**c_try, "allowed_sides": [side_only]}
+                                        taken_side = [c for c in taken if int(c["d"]) == side_only]
+                                        obj_s = (
+                                            (st_side["win_rate_pct"] - 50.0) / 8.0
+                                            + st_side["net_r"] / max(math.sqrt(st_side["count"]), 1.0)
+                                            + min(st_side["profit_factor"], 3.5) * 0.30
+                                        )
+                                        dev_shortlist.append((obj_s, c_asym, st_side, taken_side))
+
                                 if (
                                     st_tr["count"] < min_train_n
                                     or st_tr["win_rate_pct"] < 52.0
@@ -921,27 +1013,6 @@ def train_cell_sync(
                                     + (0.50 if both_halves_ok else 0.0)
                                 )
                                 dev_shortlist.append((obj, c_try, st_tr, taken))
-
-                                # Directional Asymmetry Trial (train-only discovery, validated on blind holdout without sample starvation)
-                                for side_only in (1, -1):
-                                    side_calib = [c for c in calib if int(c["d"]) == side_only]
-                                    if len(side_calib) < max(min_train_n, holdout_min_n + 2):
-                                        continue
-                                    st_side = _stats([float(c["sim"]["net_r"]) for c in side_calib])
-                                    if (
-                                        st_side["win_rate_pct"] >= st_tr["win_rate_pct"] + 5.0
-                                        and st_side["win_rate_pct"] >= 58.0
-                                        and st_side["net_r"] > 0
-                                        and not _is_payoff_trap(st_side)
-                                    ):
-                                        c_asym = {**c_try, "allowed_sides": [side_only]}
-                                        taken_side = [c for c in taken if int(c["d"]) == side_only]
-                                        obj_s = (
-                                            (st_side["win_rate_pct"] - 50.0) / 8.0
-                                            + st_side["net_r"] / max(math.sqrt(st_side["count"]), 1.0)
-                                            + min(st_side["profit_factor"], 3.5) * 0.30
-                                        )
-                                        dev_shortlist.append((obj_s, c_asym, st_side, taken_side))
 
     if not dev_shortlist:
         tier_none = "DEFENSIVE_SELECTIVE_SHIELD" if eff_cur_wr < 55.0 else "KEEP_CURRENT"
@@ -984,6 +1055,8 @@ def train_cell_sync(
             c_cfg.get("entry"),
             c_cfg.get("exit"),
             c_cfg.get("scale_mode"),
+            bool(c_cfg.get("index_cash_session_only", False)),
+            round(float(c_cfg.get("p_min") or 0.0), 2),
             tuple(c_cfg.get("allowed_sides") or (1, -1)),
         )
         if sig_key in seen_topologies:
@@ -1009,7 +1082,7 @@ def train_cell_sync(
         )
         if best_any_hold is None or hold_st["win_rate_pct"] > best_any_hold["win_rate_pct"]:
             best_any_hold = hold_st
-        if hold_st["count"] < 5 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
+        if hold_st["count"] < 4 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
             continue
         # Complexity / Overfit Regularization: penalize candidates with |train_wr - holdout_wr| > 18.0%
         gap_wr = abs(float(calib_st["win_rate_pct"]) - float(hold_st["win_rate_pct"]))
@@ -1026,15 +1099,16 @@ def train_cell_sync(
         ):
             if best_graduated is None or rank_val > best_graduated[0]:
                 best_graduated = (rank_val, cand_core, calib_st, hold_st)
-        # Tier 1B: SELECTIVE_SNIPER_60_PLUS (`5 <= n < holdout_min_n`, `hold_wr >= 62.5%`, `PF >= 1.30`, `net_r > 0`
-        #          AND `train`: `WR >= 60.0%`, `PF >= 1.25`, `n >= 12`)
+        # Tier 1B: SELECTIVE_SNIPER_60_PLUS (`4 <= n < holdout_min_n`, `hold_wr >= 62.5%`, `PF >= 1.25`, `net_r > 0`
+        #          AND `train`: `WR >= 60.0%`, `PF >= 1.20`, `n >= 10`, `net_r > 0`)
         elif (
-            5 <= hold_st["count"] < holdout_min_n
+            4 <= hold_st["count"] < holdout_min_n
             and hold_st["win_rate_pct"] >= 62.5
-            and hold_st["profit_factor"] >= 1.30
-            and int(calib_st["count"]) >= 12
+            and hold_st["profit_factor"] >= 1.25
+            and int(calib_st["count"]) >= 10
             and float(calib_st["win_rate_pct"]) >= 60.0
-            and float(calib_st["profit_factor"]) >= 1.25
+            and float(calib_st["profit_factor"]) >= 1.20
+            and float(calib_st["net_r"]) > 0
             and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
         ):
             if best_sniper is None or rank_val > best_sniper[0]:

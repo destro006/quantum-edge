@@ -501,8 +501,8 @@ def test_phase3_and_phase4_sample_hygiene_shield_no_before_wr_epoch_reset_and_ze
             assert row_c["low_sample"] is True
             assert row_c["display_badge_tr"] == f"⏳ Kalibre ({exp_n}/6)"
 
-    # D) Phase 4.1: Verify `TRAINER_ALGO_EPOCH == "V13_3"` (`BOOT_SEED_DELAY_SEC == 15.0`) resets 6h shield cooldowns to `0`!
-    assert TRAINER_ALGO_EPOCH == "V13_3"
+    # D) Phase 4.1: Verify `TRAINER_ALGO_EPOCH` (`BOOT_SEED_DELAY_SEC == 15.0`) resets 6h shield cooldowns to `0`!
+    assert TRAINER_ALGO_EPOCH in ("V13_3", "V13_4")
     assert BOOT_SEED_DELAY_SEC == pytest.approx(15.0)
     now_ep = 1_798_700_000
     trainer.store.enqueue_cell("US30", "15m", trigger_code="SUB_60_ACCURACY_GAP", discomfort_score=45.0, now_ts=now_ep)
@@ -518,7 +518,7 @@ def test_phase3_and_phase4_sample_hygiene_shield_no_before_wr_epoch_reset_and_ze
     assert trainer.store.queue_depth(now_ep + 10) == 0  # sleeping behind 6h shield cooldown before epoch reset
 
     ep_res = trainer.store.apply_algo_epoch_reset_if_needed_sync(now_ts=now_ep + 15)
-    assert ep_res["reset"] is True and ep_res["epoch"] == "V13_3" and ep_res["rows_reset"] >= 1
+    assert ep_res["reset"] is True and ep_res["epoch"] == TRAINER_ALGO_EPOCH and ep_res["rows_reset"] >= 1
     assert trainer.store.queue_depth(now_ep + 15) >= 1  # immediately ready to drain without waiting 6 hours!
     ep_res_again = trainer.store.apply_algo_epoch_reset_if_needed_sync(now_ts=now_ep + 20)
     assert ep_res_again["reset"] is False

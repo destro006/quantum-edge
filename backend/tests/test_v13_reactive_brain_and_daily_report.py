@@ -418,7 +418,7 @@ def test_phase3_reactive_brain_discomfort_reflex_and_no_16_cell_cap(
         force_bypass_cooldown=True,
     )
     first_out = trainer.store.pop_next_queued(1_798_000_110)
-    assert first_out is not None and first_out["priority_tier"] == 0  # core watchlist pair trained first!
+    assert first_out is not None and first_out["priority_tier"] <= 0  # super-priority (-1) / core watchlist (0) pair trained first!
 
 
 # ---------------------------------------------------------------------------

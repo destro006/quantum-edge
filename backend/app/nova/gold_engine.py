@@ -431,7 +431,7 @@ class GoldCellTrainer:
                                 if not cands:
                                     continue
                                 meta = U._meta_probabilities(cands, x, tf_sec)
-                                for p_thr in (0.0, 0.54, 0.58):
+                                for p_thr in (0.0, 0.56, 0.62, 0.68):
                                     c_try = {**core, "p_min": p_thr}
                                     taken = U.decide(
                                         [dict(c) for c in cands],
@@ -498,7 +498,14 @@ class GoldCellTrainer:
                 tuple(m["family"] for m in (bks.get("1") or ())[:2]),
                 tuple(m["family"] for m in (bks.get("-1") or ())[:2]),
             )
-            sig_k = (lead_sig, c_cfg.get("min_votes"), c_cfg.get("entry"), c_cfg.get("exit"), c_cfg.get("gold_pro"))
+            sig_k = (
+                lead_sig,
+                c_cfg.get("min_votes"),
+                c_cfg.get("entry"),
+                c_cfg.get("exit"),
+                c_cfg.get("gold_pro"),
+                round(float(c_cfg.get("p_min") or 0.0), 2),
+            )
             if sig_k in seen_sig:
                 continue
             seen_sig.add(sig_k)
@@ -522,7 +529,7 @@ class GoldCellTrainer:
             )
             if best_any_hold is None or hold_st["win_rate_pct"] > best_any_hold["win_rate_pct"]:
                 best_any_hold = hold_st
-            if hold_st["count"] < 5 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
+            if hold_st["count"] < 4 or hold_st["net_r"] <= 0 or _is_payoff_trap(hold_st):
                 continue
             gap_wr = abs(float(calib_st["win_rate_pct"]) - float(hold_st["win_rate_pct"]))
             overfit_pen = max(0.0, gap_wr - 18.0) * 1.35
@@ -537,12 +544,13 @@ class GoldCellTrainer:
                 if best_grad is None or h_score > best_grad[0]:
                     best_grad = (h_score, cand_core, calib_st, hold_st)
             elif (
-                5 <= hold_st["count"] < eff_hold_min_n
+                4 <= hold_st["count"] < eff_hold_min_n
                 and hold_st["win_rate_pct"] >= 62.5
-                and hold_st["profit_factor"] >= 1.30
-                and int(calib_st["count"]) >= 12
+                and hold_st["profit_factor"] >= 1.25
+                and int(calib_st["count"]) >= 10
                 and float(calib_st["win_rate_pct"]) >= 60.0
-                and float(calib_st["profit_factor"]) >= 1.25
+                and float(calib_st["profit_factor"]) >= 1.20
+                and float(calib_st["net_r"]) > 0
                 and hold_st["win_rate_pct"] >= max(eff_cur_wr, float(base_hold.get("win_rate_pct") or 0.0) - 0.5)
             ):
                 if best_sniper_g is None or h_score > best_sniper_g[0]:

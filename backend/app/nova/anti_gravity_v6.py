@@ -120,16 +120,16 @@ def evaluate_v6_cell_sync(
                 "tradfi_fast_domain": classify_tradfi_fast_domain(symbol, asset_class),
             }
     p_shield = kwargs.get("precision_shield")
-    if (
+    shield_enforced = bool(
         isinstance(p_shield, dict)
         and bool(p_shield.get("active", True))
-        and bool(p_shield.get("full_window_quarantine", False))
         and f"{sym_u}|{nova_tf}" not in ("XAUUSD|5m", "XAUUSD|10m")
-    ):
+    )
+    if shield_enforced:
         kwargs = {
             **kwargs,
             "consensus_only": True,
-            "aplus_only": bool(p_shield.get("aplus_only", True)),
+            "aplus_only": True,
             "one_open_per_side": True,
         }
     accepted = set(inspect.signature(v6.evaluate_nova_series_sync).parameters)
@@ -158,6 +158,21 @@ def evaluate_v6_cell_sync(
             s["engine_id"] = NOVA_ENGINE_ID
         s.setdefault("bars_held", 0)
         s.setdefault("mfe_before_sl_r", 0.0)
+    if shield_enforced:
+        p_min_v6 = float((p_shield or {}).get("p_min") or 0.64)
+        min_conf_v6 = max(2, int((p_shield or {}).get("min_confluence") or 2))
+        filtered_v6 = [
+            s
+            for s in (res.get("signals") or [])
+            if str(s.get("quality_grade") or "A") == "A+"
+            and (
+                bool(s.get("is_consensus"))
+                or len(s.get("confirmed_specialists") or ()) >= min_conf_v6
+            )
+            and (s.get("p_edge") is None or float(s.get("p_edge") or 0.0) >= p_min_v6)
+        ]
+        res["signals"] = filtered_v6
+        res["precision_shield"] = p_shield
     res["active_engine"] = ANTI_GRAVITY_V6
     res["active_engine_tr"] = ENGINE_LABEL_TR
     res["learning_namespace"] = ns

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import contextvars
 import logging
 import time
 from typing import Any, Literal, Optional
@@ -103,10 +104,18 @@ GOLD_DEEP_MAX_EVAL_BARS = 12000
 _BG_DEEPEN_LAST: dict[tuple[str, str], float] = {}
 BG_DEEPEN_MIN_INTERVAL_SEC = 3600.0
 MIN_DISPLAY_ACCURACY_SAMPLE = 8
+COLD_SIGNAL_NETWORK_TIMEOUT_SEC = 6.5
 
 
 def min_display_accuracy_sample(nova_tf: str) -> int:
     return 6 if str(nova_tf or "").strip().lower() == "4h" else MIN_DISPLAY_ACCURACY_SAMPLE
+
+
+def _core_prewarm_symbols() -> list[str]:
+    """17 core `INSTRUMENTS` + `WATCH_SYMBOLS` + `US30` + `NAS100` for sub-0.6s click latency."""
+    from app.market.instruments import INSTRUMENTS
+
+    return list(dict.fromkeys(list(WATCH_SYMBOLS) + list(INSTRUMENTS.keys()) + ["US30", "NAS100"]))
 
 
 def gold_deep_loader(symbol: str, nova_tf: str) -> tuple[str, int] | None:
@@ -175,6 +184,9 @@ class _ForegroundRequestScope:
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         global _ACTIVE_FOREGROUND_REQUESTS
         _ACTIVE_FOREGROUND_REQUESTS = max(0, _ACTIVE_FOREGROUND_REQUESTS - 1)
+
+
+_FG_SLOT_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("nova_fg_slot_ctx", default=False)
 
 
 def _foreground_request_scope() -> _ForegroundRequestScope:
@@ -318,12 +330,20 @@ async def load_native_closed_bars_for_nova(
     *,
     allow_blocking_network_fallback: bool = True,
     range_override: Optional[str] = None,
+    foreground_priority: bool = False,
+    network_timeout_sec: float = COLD_SIGNAL_NETWORK_TIMEOUT_SEC,
 ) -> list[dict[str, Any]]:
     """
     Loads strictly native, uncoarsened closed bars for `nova_tf` (`1m..4h`) from local `ring_store` + `ohlcv_cache`
-    FIRST (`allow_network=False`, ~10ms, zero HTTP stall!), falling back to synchronous network fetch ONLY when
-    local bars are below warmup threshold (`< NOVA_WARMUP_BARS + 10`), and refreshing stale tails asynchronously.
+    FIRST (`allow_network=False`, ~10ms, zero HTTP stall!):
+      - For foreground HTTP requests, if local cache already holds `>= NOVA_WARMUP_BARS + 60` closed bars whose tail is
+        fresh (`<= 3 * tf_sec` old, or market closed), serves immediately in `< 0.5s` and schedules any deeper refresh
+        in the background.
+      - When a live network fetch IS required on a cold symbol, wraps the provider call in a strict `6.5s` timeout
+        falling back cleanly to local/vault bars so `/api/nova/signals` NEVER hangs for 18–22s!
     """
+    from app.market.history import evaluate_market_schedule
+
     loader_range = range_override or native_loader_range(symbol, nova_tf)
     raw: list[dict[str, Any]] = []
     try:
@@ -344,12 +364,28 @@ async def load_native_closed_bars_for_nova(
     if gold_deep_loader(symbol, nova_tf) is not None and len(closed_local) > GOLD_DEEP_MAX_EVAL_BARS:
         closed_local = closed_local[-GOLD_DEEP_MAX_EVAL_BARS:]
     tf_sec = TF_SEC_MAP.get(nova_tf, 900)
+    is_fg = bool(foreground_priority or _FG_SLOT_CTX.get() or active_foreground_requests() > 0)
+
+    if is_fg and len(closed_local) >= NOVA_WARMUP_BARS + 60:
+        tail_age = now_ts - float(closed_local[-1]["time"] + tf_sec)
+        try:
+            mkt_open = bool(evaluate_market_schedule(symbol).market_open)
+        except Exception:
+            mkt_open = True
+        if (not mkt_open) or tail_age <= (tf_sec * 3):
+            if mkt_open and tail_age > tf_sec:
+                _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
+            elif range_override is None and _needs_head_deepen(closed_local, loader_range, now_ts):
+                key = (symbol, nova_tf)
+                if now_ts - _BG_DEEPEN_LAST.get(key, 0.0) >= BG_DEEPEN_MIN_INTERVAL_SEC:
+                    _BG_DEEPEN_LAST[key] = now_ts
+                    _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
+            return closed_local
 
     if len(closed_local) >= NOVA_WARMUP_BARS + 10:
         if (now_ts - float(closed_local[-1]["time"] + tf_sec)) > (tf_sec * 2):
             _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
         elif range_override is None and _needs_head_deepen(closed_local, loader_range, now_ts):
-            # the cache holds a shorter window than the loader range: deepen it in the background (hourly at most)
             key = (symbol, nova_tf)
             if now_ts - _BG_DEEPEN_LAST.get(key, 0.0) >= BG_DEEPEN_MIN_INTERVAL_SEC:
                 _BG_DEEPEN_LAST[key] = now_ts
@@ -359,21 +395,41 @@ async def load_native_closed_bars_for_nova(
     if not allow_blocking_network_fallback:
         return closed_local
 
+    eff_timeout = max(1.0, float(network_timeout_sec or COLD_SIGNAL_NETWORK_TIMEOUT_SEC))
     try:
-        hist_net = await load_deep_chart_history(
-            symbol,
-            timeframe=nova_tf,
-            range_key=loader_range,
-            allow_network=True,
-            include_warmup_bars=NOVA_WARMUP_BARS + 60,
-            max_bars=_loader_max_bars(symbol, nova_tf, loader_range),
+        hist_net = await asyncio.wait_for(
+            load_deep_chart_history(
+                symbol,
+                timeframe=nova_tf,
+                range_key=loader_range,
+                allow_network=True,
+                include_warmup_bars=NOVA_WARMUP_BARS + 60,
+                max_bars=_loader_max_bars(symbol, nova_tf, loader_range),
+            ),
+            timeout=eff_timeout,
         )
         raw_net = hist_net.get("_all_with_warmup") or (
             (hist_net.get("warmup_candles") or []) + (hist_net.get("candles") or [])
         )
-        return filter_strictly_closed_bars(raw_net, nova_tf, now_ts=now_ts)
-    except Exception:
-        return closed_local
+        closed_net = filter_strictly_closed_bars(raw_net, nova_tf, now_ts=now_ts)
+        return closed_net if closed_net else closed_local
+    except (asyncio.TimeoutError, Exception) as exc:
+        logger.debug("[NOVA] Cold network load capped at %.1fs for %s %s (%s); falling back to local cache", eff_timeout, symbol, nova_tf, type(exc).__name__)
+        _schedule_bg_network_history_refresh(symbol, nova_tf, loader_range)
+        if closed_local:
+            return closed_local
+        try:
+            hist_fb = await load_deep_chart_history(
+                symbol,
+                timeframe=nova_tf,
+                range_key="1H",
+                allow_network=False,
+                include_warmup_bars=NOVA_WARMUP_BARS + 20,
+            )
+            raw_fb = hist_fb.get("_all_with_warmup") or ((hist_fb.get("warmup_candles") or []) + (hist_fb.get("candles") or []))
+            return filter_strictly_closed_bars(raw_fb, nova_tf, now_ts=now_ts)
+        except Exception:
+            return closed_local
 
 
 async def get_live_crypto_sector_timeline_async(nova_tf: str, now_ts: float) -> Optional[dict[str, Any]]:
@@ -449,17 +505,24 @@ async def warm_crypto_derivatives_store(now_ts: float, *, min_interval_sec: floa
 
 
 async def _load_bars_and_parent_htf(
-    symbol: str, nova_tf: str, now_ts: float
+    symbol: str,
+    nova_tf: str,
+    now_ts: float,
+    *,
+    foreground_priority: Optional[bool] = None,
 ) -> tuple[list[dict[str, Any]], Optional[list[dict[str, Any]]]]:
+    fg = bool(_FG_SLOT_CTX.get() or active_foreground_requests() > 0) if foreground_priority is None else bool(foreground_priority)
     # Note: PARENT_HTF_MAP maps 1m->1m, 5m->5m, 10m->10m so 10m NEVER gates 1m or 5m!
     parent_tf = PARENT_HTF_MAP.get(nova_tf, nova_tf)
     if parent_tf != nova_tf:
         bars, htf_bars = await asyncio.gather(
-            load_native_closed_bars_for_nova(symbol, nova_tf, now_ts),
-            load_native_closed_bars_for_nova(symbol, parent_tf, now_ts, allow_blocking_network_fallback=False),
+            load_native_closed_bars_for_nova(symbol, nova_tf, now_ts, foreground_priority=fg),
+            load_native_closed_bars_for_nova(
+                symbol, parent_tf, now_ts, allow_blocking_network_fallback=False, foreground_priority=fg
+            ),
         )
         return bars, htf_bars
-    bars = await load_native_closed_bars_for_nova(symbol, nova_tf, now_ts)
+    bars = await load_native_closed_bars_for_nova(symbol, nova_tf, now_ts, foreground_priority=fg)
     return bars, None
 
 
@@ -528,12 +591,16 @@ async def _compute_full_nova_slot_async(
             if adaptive_on
             else asyncio.sleep(0.0, result=[])
         )
-        (bars, htf_bars), weights_pack, paper_rows, sector_tl = await asyncio.gather(
-            _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
-            weights_coro,
-            paper_coro,
-            sector_coro,
-        )
+        fg_tok = _FG_SLOT_CTX.set(bool(use_fg_pool))
+        try:
+            (bars, htf_bars), weights_pack, paper_rows, sector_tl = await asyncio.gather(
+                _load_bars_and_parent_htf(spec.symbol, nova_tf, now_ts),
+                weights_coro,
+                paper_coro,
+                sector_coro,
+            )
+        finally:
+            _FG_SLOT_CTX.reset(fg_tok)
         btc_tl = await get_live_btc_leader_timeline_async(nova_tf, now_ts) if spec.asset_class == "CRYPTO" else None
         try:
             entry_tl = await _run_cpu(combined_live_timeline, spec.symbol, spec.asset_class, nova_tf)
@@ -826,16 +893,30 @@ def _format_nova_signals_payload(
 
     ev = res.get("slot_evidence") or {}
     from app.nova.core_override import blend_override_holdout_with_live_stats, live_core_override_for
+    from app.nova.daily_accuracy_governor import live_precision_shield_for
 
     min_disp_n = min_display_accuracy_sample(nova_tf)
     live_ov_row = live_core_override_for(spec.symbol, nova_tf)
-    ps_obj = res.get("precision_shield") or eval_pack.get("precision_shield")
+    act_fp_cur = str(eval_pack.get("slot_fp") or "")
+    ps_obj = (
+        res.get("precision_shield")
+        or eval_pack.get("precision_shield")
+        or (live_precision_shield_for(spec.symbol, nova_tf) if act_fp_cur else None)
+    )
     is_shielded_sig = bool(isinstance(ps_obj, dict) and bool(ps_obj.get("active", True)) and live_ov_row is None)
+
+    if is_shielded_sig and act_fp_cur:
+        forward_all = [s for s in forward_all if str(s.get("slot_fp") or "") == act_fp_cur]
+        forward_in_range = [s for s in forward_all if int(s["bar_ts"]) >= window_start_ts]
+        oos_replay = [s for s in oos_replay if str(s.get("slot_fp") or "") in ("", act_fp_cur)]
+        fwd_stats = summarize_nova_signals(forward_all)
+        range_stats = summarize_nova_signals(forward_in_range)
+        oos_replay_stats = summarize_nova_signals(oos_replay)
+        oos_all_stats = summarize_nova_signals(forward_all + oos_replay)
 
     ov_blended: Optional[dict[str, Any]] = None
     if live_ov_row is not None and int(oos_all_stats.get("count") or 0) < OOS_CONFIDENT_MIN:
         ov_act_ts = int(live_ov_row.get("activated_ts") or 0)
-        act_fp_cur = str(eval_pack.get("slot_fp") or "")
         post_promo_rs = [
             float(s.get("realized_r", s.get("net_r", 0.0)) or 0.0)
             for s in forward_all
@@ -877,8 +958,11 @@ def _format_nova_signals_payload(
     if display_stats is not None and low_sample and "düşük örneklem" not in accuracy_scope_tr:
         accuracy_scope_tr += " · düşük örneklem"
 
-    if is_shielded_sig and resolved_count < min_disp_n:
+    if is_shielded_sig and (
+        resolved_count < min_disp_n or (raw_sample_accuracy_pct is not None and raw_sample_accuracy_pct < 58.0)
+    ):
         accuracy_pct: Optional[float] = None
+        raw_sample_accuracy_pct = None
         profit_factor: Optional[float] = None
         low_sample = True
         display_badge_tr = "🛡️ Eğitiliyor"
@@ -980,7 +1064,7 @@ def _format_nova_signals_payload(
         "last_signal": last_sig,
         "signals": persisted_in_range,
         "self_healing": self_heal,
-        "precision_shield": res.get("precision_shield") or eval_pack.get("precision_shield"),
+        "precision_shield": ps_obj,
     }
 
 
@@ -1259,7 +1343,7 @@ def _schedule_leaderboard_bg_warm(nova_tf: str, cfg: dict[str, Any]) -> None:
     cfg_sig = _config_eval_signature(cfg)
     missing = [
         sym
-        for sym in WATCH_SYMBOLS
+        for sym in _core_prewarm_symbols()
         if (sym, nova_tf) not in _NOVA_EVAL_CACHE
         or _NOVA_EVAL_CACHE[(sym, nova_tf)].get("cfg_sig") != cfg_sig
     ]
@@ -1393,8 +1477,11 @@ def _build_timeframe_leaderboard_sync(
         ov_row_lb = live_ov_map_lb.get(f"{sym}|{nova_tf}")
         sh_meta_lb = shield_by_sym.get(sym_u)
         is_shielded = bool((sh_meta_lb is not None) and (ov_row_lb is None))
-        sh_act_ts = int((sh_meta_lb or {}).get("activated_ts") or 0) if is_shielded else 0
-        sh_full_q = bool((sh_meta_lb or {}).get("full_window_quarantine", False)) if is_shielded else False
+        active_fp = (
+            _fast_active_slot_fp(sym, spec.asset_class, nova_tf)
+            if (is_shielded or ov_row_lb is not None or sym_u in ledger_by_sym or (sym, nova_tf) in _NOVA_EVAL_CACHE)
+            else ""
+        )
 
         raw_p_slot = pair_slots.get(f"{sym}|{nova_tf}") if isinstance(pair_slots, dict) else None
         base_p_slot = raw_p_slot if isinstance(raw_p_slot, dict) else get_slot_config(sym, resolve_asset_group(sym, spec.asset_class), nova_tf)
@@ -1403,14 +1490,20 @@ def _build_timeframe_leaderboard_sync(
         ov_cut_lb = int((ov_meta_lb or {}).get("holdout_start_ts") or 0)
         slot_cutoff = ov_cut_lb if ov_cut_lb > 0 else int((p_slot or {}).get("calibration_cutoff_ts") or reg_cutoff or 0)
 
-        # 1. In-memory `_NOVA_EVAL_CACHE` (sub-millisecond, exact chart badge parity)
+        # 1. In-memory `_NOVA_EVAL_CACHE` (sub-millisecond, exact chart badge parity; skip stale pre-shield cache!)
         mem_hit = _NOVA_EVAL_CACHE.get((sym, nova_tf))
-        if mem_hit is not None and mem_hit.get("cfg_sig") == cfg_sig:
+        mem_fp_ok = not is_shielded or not active_fp or str((mem_hit or {}).get("slot_fp") or "") == active_fp
+        if mem_hit is not None and mem_hit.get("cfg_sig") == cfg_sig and mem_fp_ok:
             p_rows = mem_hit.get("persisted_active") or mem_hit.get("persisted_all") or mem_hit.get("all_sigs") or []
             if aplus_only:
                 p_rows = [s for s in p_rows if s.get("quality_grade") == "A+"]
-            if is_shielded and not sh_full_q and sh_act_ts > 0:
-                p_rows = [s for s in p_rows if int(s.get("bar_ts") or 0) >= sh_act_ts]
+            if is_shielded and active_fp:
+                p_rows = [
+                    s
+                    for s in p_rows
+                    if (not s.get("is_live_forward") and str(s.get("slot_fp") or "") in ("", active_fp))
+                    or (bool(s.get("is_live_forward")) and str(s.get("slot_fp") or "") == active_fp)
+                ]
             eff_cut = int(mem_hit.get("calibration_cutoff_ts") or slot_cutoff or 0)
             open_cnt = sum(1 for s in p_rows if str(s.get("outcome") or "OPEN") == "OPEN")
             fwd = [s for s in p_rows if s.get("is_live_forward")]
@@ -1443,7 +1536,6 @@ def _build_timeframe_leaderboard_sync(
                     last_sig_ts = b_last
 
         # 2. Active-slot `nova_signal_ledger` OOS rows (`slot_fp`-matched)
-        active_fp = _fast_active_slot_fp(sym, spec.asset_class, nova_tf) if (sym_u in ledger_by_sym or ov_row_lb is not None or is_shielded) else ""
         if acc_pct is None and sym_u in ledger_by_sym:
             l_rows = ledger_by_sym[sym_u]
             valid_oos: list[dict[str, Any]] = []
@@ -1452,10 +1544,7 @@ def _build_timeframe_leaderboard_sync(
                 r_fp = str(lr.get("slot_fp") or "")
                 b_ts = int(lr.get("bar_ts") or 0)
                 if is_shielded:
-                    if sh_full_q:
-                        if active_fp and r_fp != active_fp:
-                            continue
-                    elif sh_act_ts > 0 and b_ts < sh_act_ts:
+                    if active_fp and r_fp != active_fp:
                         continue
                 else:
                     if active_fp and r_fp and r_fp != active_fp:
@@ -1561,8 +1650,9 @@ def _build_timeframe_leaderboard_sync(
         # V13.3 Sample Hygiene & Shield Quarantine Gate:
         # NEVER emit `before_wr_pct` (`20%`, `30%`) for shielded cells, and NEVER emit `0%`/`100%` on `n < min_n` flukes!
         raw_sample_acc: Optional[float] = acc_pct
-        if is_shielded and int(resolved_cnt) < min_n:
+        if is_shielded and (int(resolved_cnt) < min_n or (acc_pct is not None and float(acc_pct) < 58.0)):
             acc_pct = None
+            raw_sample_acc = None
             pf_val = None
             net_r_val = None
             low_s = True
@@ -2225,13 +2315,20 @@ async def background_nova_loop() -> None:
         try:
             cfg = await get_nova_config()
             if cfg.get("enabled", True):
-                for sym in WATCH_SYMBOLS:
-                    spec = get_instrument(sym)
-                    for tf in NOVA_SUPPORTED_TFS:
+                prewarm_tfs = ("15m", "5m", "30m", "10m", "1h", "4h", "1m")
+                for sym in _core_prewarm_symbols():
+                    try:
+                        from app.nova.daily_accuracy_governor import resolve_any_80_instrument
+
+                        spec = resolve_any_80_instrument(sym)
+                    except Exception:
+                        continue
+                    for tf in prewarm_tfs:
                         await wait_for_foreground_idle()
-                        await _compute_full_nova_slot_async(
-                            spec, tf, cfg, time.time(), allow_stale_while_revalidate=False
-                        )
+                        async with _bg_warm_semaphore():
+                            await _compute_full_nova_slot_async(
+                                spec, tf, cfg, time.time(), allow_stale_while_revalidate=True, foreground_priority=False
+                            )
                         await asyncio.sleep(0.05)
         except Exception as exc:
             logger.warning("[NOVA] background loop warning: %s", exc)

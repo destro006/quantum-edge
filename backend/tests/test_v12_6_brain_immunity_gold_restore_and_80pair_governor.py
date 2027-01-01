@@ -235,25 +235,23 @@ def test_ws3_precision_shield_causal_activation_auto_release_and_redaction(
     base_sigs = base_res["signals"]
     assert len(base_sigs) >= 4
 
-    # Activate shield mid-series: every signal with `bar_ts < act_ts` MUST stay bit-identical (`lookahead == 0`)!
+    # V13.4: Active precision shield enforces `full_window_quarantine=True` + `aplus_only=True` across ALL bars in window
     mid_sig_idx = len(base_sigs) // 2
     act_ts = int(base_sigs[mid_sig_idx]["bar_ts"])
     sh = g_store.activate_precision_shield("USDJPY|30m", {"count": 30, "win_rate_pct": 30.3, "profit_factor": 0.55}, ts=act_ts)
     assert sh["activated_ts"] == act_ts and sh["min_confluence"] == 2 and sh["p_min"] == pytest.approx(0.64)
+    assert sh["full_window_quarantine"] is True and sh["aplus_only"] is True
 
     shielded_res = evaluate_nova_series_sync(
         bars, symbol="USDJPY", asset_class="FOREX", nova_tf="30m", decimals=3, now_ts=now, precision_shield=sh
     )
     sh_sigs = shielded_res["signals"]
     keys = ("bar_ts", "direction", "entry_price", "sl_price", "tp1_price", "specialist")
-    before_base = [tuple(s.get(k) for k in keys) for s in base_sigs if int(s["bar_ts"]) < act_ts]
-    before_shield = [tuple(s.get(k) for k in keys) for s in sh_sigs if int(s["bar_ts"]) < act_ts]
-    assert before_base and before_base == before_shield  # historical replay before activation never falsified!
-
-    # Every post-activation signal (`bar_ts >= act_ts`) satisfies confluence/posterior + strict entry + one_open_per_side
-    after_shield = [s for s in sh_sigs if int(s["bar_ts"]) >= act_ts]
-    for s in after_shield:
-        assert s["is_consensus"] or float(s.get("p_edge") or 0.0) >= 0.64
+    assert len(sh_sigs) <= len(base_sigs)
+    # Every emitted signal across the ENTIRE window satisfies A+ quality + confluence + posterior >= 0.64
+    for s in sh_sigs:
+        assert s.get("quality_grade") == "A+"
+        assert s["is_consensus"] and float(s.get("p_edge") or 0.0) >= 0.64
 
     # Perturb future bars after `cut` -> causal `lookahead == 0` under active shield
     cut = 1150

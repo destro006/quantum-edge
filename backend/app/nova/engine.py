@@ -1283,10 +1283,10 @@ def evaluate_nova_series_sync(
     slot = apply_core_override(slot, symbol, nova_tf)  # V11.2: blind-validated daily core override (never on locked winners)
 
     if is_core_slot(slot):
-        # V11: the unified AI core is the single decision path for this cell (no stacked legacy layers)
+        # V11/V13.4: the unified AI core is the single decision path for this cell (honoring precision_shield when un-overridden)
         return evaluate_unified_core_sync(closed_bars, slot, symbol=symbol, asset_class=asset_class, nova_tf=nova_tf,
                                           decimals=decimals, now_ts=now_ts, cost_mult=cost_mult,
-                                          btc_leader_timeline=btc_leader_timeline)
+                                          btc_leader_timeline=btc_leader_timeline, precision_shield=precision_shield)
     from app.nova.anti_gravity_v6 import evaluate_v6_cell_sync
     from app.nova.gold_engine import GOLD_BANNED_FLAGS, evaluate_v6_sync, is_gold, is_v6_slot
 
@@ -1356,12 +1356,15 @@ def evaluate_nova_series_sync(
     one_open_per_side = bool(slot.get("one_open_per_side")) or crypto_fast_chop_guard or tradfi_fast_guard
     shield_cfg = (
         precision_shield
-        if isinstance(precision_shield, dict) and bool(precision_shield.get("active", True)) and not is_gold(symbol)
+        if isinstance(precision_shield, dict)
+        and bool(precision_shield.get("active", True))
+        and not slot.get("core_override")
+        and f"{str(symbol or '').strip().upper()}|{nova_tf}" not in ("XAUUSD|5m", "XAUUSD|10m")
         else None
     )
     shield_activated_ts = int(shield_cfg.get("activated_ts") or 0) if shield_cfg else 0
-    shield_full_window_quarantine = bool(shield_cfg.get("full_window_quarantine", False)) if shield_cfg else False
-    shield_aplus_only = bool(shield_cfg.get("aplus_only", False)) if shield_cfg else False
+    shield_full_window_quarantine = bool(shield_cfg.get("full_window_quarantine", True)) if shield_cfg else False
+    shield_aplus_only = bool(shield_cfg.get("aplus_only", True)) if shield_cfg else False
     shield_min_conf = max(2, int(shield_cfg.get("min_confluence") or 2)) if shield_cfg else 2
     shield_p_min = float(shield_cfg.get("p_min") or 0.64) if shield_cfg else 0.64
     shield_strict_entry = bool(shield_cfg.get("strict_entry", True)) if shield_cfg else False
@@ -2330,7 +2333,15 @@ def evaluate_nova_series_sync(
         )
         p_edge, p_unc = brain.predict_edge_with_uncertainty(entry_feat)
         if shield_active_i:
-            if not (is_consensus or len(winning_team) >= shield_min_conf or float(p_edge) >= shield_p_min):
+            conf_ok_sh = is_consensus or len(winning_team) >= shield_min_conf
+            p_ok_sh = float(p_edge) >= shield_p_min
+            if shield_full_window_quarantine:
+                if not (conf_ok_sh and p_ok_sh):
+                    if i == n - 1:
+                        last_veto_code = "PRECISION_QUARANTINE_SHIELD"
+                        last_veto_tr = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"
+                    continue
+            elif not (conf_ok_sh or p_ok_sh):
                 if i == n - 1:
                     last_veto_code = "PRECISION_QUARANTINE_SHIELD"
                     last_veto_tr = "Yapay Zekâ Keskin Nişancı Koruması (Yüksek Seçicilik Aktif)"

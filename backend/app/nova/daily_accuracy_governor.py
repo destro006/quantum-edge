@@ -219,6 +219,49 @@ def next_run_ts(now: float) -> float:
     return float(t if t > now else t + 86400)
 
 
+_MIGRATED_V134_SHIELD_PATHS: set[str] = set()
+
+
+def _migrate_v126_precision_shield_v134_sync(conn: sqlite3.Connection, db_path: Path) -> int:
+    """One-time idempotent startup migration upgrading all active `v126_precision_shield` rows to `full_window_quarantine=True` and `aplus_only=True`."""
+    p_key = str(db_path.resolve()) if db_path else ""
+    if p_key and p_key in _MIGRATED_V134_SHIELD_PATHS:
+        return 0
+    upgraded = 0
+    try:
+        has_sh = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v126_precision_shield'"
+        ).fetchone()
+        if not has_sh:
+            if p_key:
+                _MIGRATED_V134_SHIELD_PATHS.add(p_key)
+            return 0
+        rows = conn.execute("SELECT cell, stats_json FROM v126_precision_shield WHERE active = 1").fetchall()
+        for r in rows:
+            cell_k = str(r[0] or "")
+            try:
+                st = json.loads(str(r[1] or "{}")) if r[1] else {}
+            except Exception:
+                st = {}
+            if not isinstance(st, dict):
+                st = {}
+            if st.get("full_window_quarantine") is not True or st.get("aplus_only") is not True:
+                st["full_window_quarantine"] = True
+                st["aplus_only"] = True
+                conn.execute(
+                    "UPDATE v126_precision_shield SET stats_json = ? WHERE cell = ?",
+                    (json.dumps(st, ensure_ascii=False, default=str), cell_k),
+                )
+                upgraded += 1
+        if upgraded > 0:
+            conn.commit()
+        if p_key:
+            _MIGRATED_V134_SHIELD_PATHS.add(p_key)
+    except sqlite3.Error:
+        pass
+    return upgraded
+
+
 class GovernorStore:
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self._db_path = db_path
@@ -233,7 +276,19 @@ class GovernorStore:
 
         return nova_db_path()
 
+    def _ensure_v134_shield_migrated_once(self) -> None:
+        p = self._resolve_path()
+        p_key = str(p.resolve())
+        if p_key in _MIGRATED_V134_SHIELD_PATHS or not p.exists():
+            return
+        try:
+            with self._lock, self._conn() as c:
+                _migrate_v126_precision_shield_v134_sync(c, p)
+        except Exception:
+            pass
+
     def _ro_conn(self) -> Optional[sqlite3.Connection]:
+        self._ensure_v134_shield_migrated_once()
         return open_ro_conn_sync(self._resolve_path())
 
     def _conn(self) -> sqlite3.Connection:
@@ -251,7 +306,10 @@ class GovernorStore:
             ).fetchone()
             if not has_sh:
                 c.executescript(SCHEMA)
+            _migrate_v126_precision_shield_v134_sync(c, p)
             self._ready = True
+        elif str(p.resolve()) not in _MIGRATED_V134_SHIELD_PATHS:
+            _migrate_v126_precision_shield_v134_sync(c, p)
         return c
 
     def start_run(self, trigger: str, now: float) -> int:
@@ -316,6 +374,11 @@ class GovernorStore:
         reason_tr: str = PRECISION_SHIELD_PUBLIC_TR,
     ) -> dict[str, Any]:
         act_ts = int(ts if ts is not None else time.time())
+        stats_payload = {
+            **(stats or {}),
+            "aplus_only": True,
+            "full_window_quarantine": True,
+        }
         with self._lock, self._conn() as c:
             prev = c.execute(
                 "SELECT activated_ts, active FROM v126_precision_shield WHERE cell = ?",
@@ -345,7 +408,7 @@ class GovernorStore:
                     float(p_min),
                     1 if strict_entry else 0,
                     str(reason_tr),
-                    json.dumps(stats or {}, ensure_ascii=False, default=str),
+                    json.dumps(stats_payload, ensure_ascii=False, default=str),
                 ),
             )
             val = {
@@ -355,10 +418,10 @@ class GovernorStore:
                 "min_confluence": int(min_confluence),
                 "p_min": float(p_min),
                 "strict_entry": bool(strict_entry),
-                "aplus_only": bool((stats or {}).get("aplus_only", True)),
-                "exclude_from_sim": bool((stats or {}).get("exclude_from_sim", True)),
-                "full_window_quarantine": bool((stats or {}).get("full_window_quarantine", False)),
-                "retest_after_ts": int((stats or {}).get("retest_after_ts") or 0),
+                "aplus_only": True,
+                "exclude_from_sim": bool(stats_payload.get("exclude_from_sim", True)),
+                "full_window_quarantine": True,
+                "retest_after_ts": int(stats_payload.get("retest_after_ts") or 0),
                 "reason_tr": str(reason_tr),
                 "status_tr": PRECISION_SHIELD_PUBLIC_TR,
             }
@@ -401,9 +464,9 @@ class GovernorStore:
                 "min_confluence": int(r["min_confluence"]),
                 "p_min": float(r["p_min"]),
                 "strict_entry": bool(r["strict_entry"]),
-                "aplus_only": bool(st_meta.get("aplus_only", True)),
+                "aplus_only": True,
                 "exclude_from_sim": bool(st_meta.get("exclude_from_sim", True)),
-                "full_window_quarantine": bool(st_meta.get("full_window_quarantine", False)),
+                "full_window_quarantine": True,
                 "retest_after_ts": int(st_meta.get("retest_after_ts") or 0),
                 "reason_tr": str(r["reason_tr"]),
                 "status_tr": PRECISION_SHIELD_PUBLIC_TR,
@@ -467,6 +530,8 @@ def get_governor_store() -> GovernorStore:
 def reset_governor_store_for_tests(db_path: Optional[Path] = None) -> GovernorStore:
     global _STORE
     with _STORE_LOCK:
+        if db_path is not None:
+            _MIGRATED_V134_SHIELD_PATHS.discard(str(Path(db_path).resolve()))
         _STORE = GovernorStore(db_path)
         return _STORE
 

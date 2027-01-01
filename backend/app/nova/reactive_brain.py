@@ -45,7 +45,7 @@ logger = logging.getLogger("quantum_edge.nova.reactive_brain")
 
 TSI_TZ = timezone(timedelta(hours=3))
 NOVA_TFS: tuple[str, ...] = ("1m", "5m", "10m", "15m", "30m", "1h", "4h")
-TRAINER_ALGO_EPOCH = "V13_3"
+TRAINER_ALGO_EPOCH = "V13_4"
 BOOT_SEED_DELAY_SEC = 15.0
 SNAPSHOT_UPSERT_INTERVAL_SEC = 300.0
 NO_CANDIDATE_RETRY_COOLDOWN_SEC = 2 * 3600  # 2 hours if same bar head; bypassed immediately on new SL_HIT or >=12 bars
@@ -73,6 +73,7 @@ PRIORITY_CORE_SYMBOLS: frozenset[str] = frozenset(
         "AUDUSD",
     }
 )
+SUPER_PRIORITY_SYMBOLS: frozenset[str] = PRIORITY_CORE_SYMBOLS | frozenset({"SPX500", "GER40", "UK100"})
 
 TRIGGER_LABELS_TR: dict[str, str] = {
     "SL_HIT_PAIN": "Zarar Kes (SL) Rahatsızlık Refleksi",
@@ -303,12 +304,15 @@ class ReactiveBrainStore:
         latest_bar_ts: int = 0,
         last_sl_bar_ts: int = 0,
         tf_sec: int = 900,
+        priority_tier_override: Optional[int] = None,
     ) -> bool:
         """
         Enqueues `(symbol, timeframe)` into the Discomfort Reflex Queue unless immune or inside retry cooldown.
         V13.2 Deduplication: `SL_HIT_PAIN` sets effective `force_bypass_cooldown = True` ONLY when
         `last_sl_bar_ts > row["last_pain_sl_bar_ts"]` (a genuinely NEW `SL_HIT` after the last training),
         preventing infinite re-queueing on the same historical `SL_HIT` bar and letting all 376+ queued cells drain!
+        V13.4 Super-Priority: `priority_tier_override = -1` places visible unshielded `< 60%` cells at the head of
+        the queue ahead of all `priority_tier >= 0` already-shielded 6h retest cells.
         """
         from app.nova.core_override import is_override_locked
 
@@ -318,7 +322,7 @@ class ReactiveBrainStore:
             return False
 
         ts_now = int(now_ts if now_ts is not None else time.time())
-        prio = 0 if sym_u in PRIORITY_CORE_SYMBOLS else 1
+        prio = int(priority_tier_override) if priority_tier_override is not None else (0 if sym_u in SUPER_PRIORITY_SYMBOLS else 1)
         trig_tr = TRIGGER_LABELS_TR.get(trigger_code, TRIGGER_LABELS_TR["SUB_60_ACCURACY_GAP"])
         score = round(min(100.0, max(5.0, float(discomfort_score))), 1)
         sl_ts_in = max(0, int(last_sl_bar_ts or 0))
@@ -326,7 +330,7 @@ class ReactiveBrainStore:
         with self._lock, self._conn() as c:
             row = c.execute(
                 """
-                SELECT status, retry_after_ts, last_trained_bar_ts, last_pain_sl_bar_ts, discomfort_score, current_tier
+                SELECT status, retry_after_ts, last_trained_bar_ts, last_pain_sl_bar_ts, discomfort_score, current_tier, priority_tier
                 FROM nova_brain_queue_state
                 WHERE cell = ?
                 """,
@@ -339,6 +343,7 @@ class ReactiveBrainStore:
                 last_bar = int(row["last_trained_bar_ts"] or 0)
                 prev_pain_sl_ts = int(row["last_pain_sl_bar_ts"] or 0)
                 cur_tier = str(row["current_tier"] or "")
+                prev_prio = int(row["priority_tier"] if row["priority_tier"] is not None else 1)
 
                 if trigger_code == "SL_HIT_PAIN":
                     # Bypass cooldown ONLY if a genuinely NEW SL_HIT occurred after the last recorded pain SL bar!
@@ -348,14 +353,20 @@ class ReactiveBrainStore:
                     return False
 
                 if st_cur == "QUEUED" and retry_at <= ts_now:
-                    # Already ready in queue (`retry_after_ts <= now`): upgrade score / record new SL timestamp if needed
-                    if score > float(row["discomfort_score"] or 0.0) or eff_force_bypass or sl_ts_in > prev_pain_sl_ts:
+                    # Already ready in queue (`retry_after_ts <= now`): upgrade priority_tier / score / new SL timestamp if needed
+                    if (
+                        prio < prev_prio
+                        or score > float(row["discomfort_score"] or 0.0)
+                        or eff_force_bypass
+                        or sl_ts_in > prev_pain_sl_ts
+                    ):
                         c.execute(
                             """
                             UPDATE nova_brain_queue_state
                             SET trigger_code = ?,
                                 trigger_tr = ?,
                                 discomfort_score = ?,
+                                priority_tier = MIN(priority_tier, ?),
                                 last_pain_sl_bar_ts = MAX(last_pain_sl_bar_ts, ?),
                                 retry_after_ts = 0,
                                 updated_ts = ?
@@ -365,6 +376,7 @@ class ReactiveBrainStore:
                                 trigger_code,
                                 trig_tr,
                                 max(score, float(row["discomfort_score"] or 0.0)),
+                                prio,
                                 sl_ts_in,
                                 ts_now,
                                 cell,
@@ -1057,7 +1069,7 @@ def collect_560_matrix_cell_states_sync(*, use_cache: bool = True) -> dict[str, 
                                 wr_pct = round(wr_f, 1)
                                 pf_val = round(pf_ev, 2)
 
-            if n_cnt < min_n_tf:
+            if n_cnt < min_n_tf or (is_shielded and wr_pct is not None and float(wr_pct) < 58.0):
                 wr_pct = None
                 pf_val = 0.0
 
@@ -1197,16 +1209,28 @@ class ReactiveBrainTrainer:
         n_res = int(st.get("count") or 0)
         wr_res = float(st.get("win_rate_pct") or 0.0)
         pf_res = float(st.get("profit_factor") or 0.0)
-        if n_res >= 8 and wr_res < 60.0:
+        min_n_eval = 6 if timeframe == "4h" else 8
+        if n_res >= min_n_eval and wr_res < 60.0:
+            from app.nova.core_override import live_core_override_for
+            from app.nova.daily_accuracy_governor import live_precision_shield_for
+
+            is_unshielded_visible = (
+                live_precision_shield_for(symbol, timeframe) is None
+                and live_core_override_for(symbol, timeframe) is None
+            )
+            sym_up = str(symbol or "").strip().upper()
+            base_sc = compute_discomfort_score(wr_res, pf_res, 0)
+            eff_sc = min(100.0, base_sc + (20.0 if (is_unshielded_visible and sym_up in SUPER_PRIORITY_SYMBOLS) else 0.0))
             ok = self.store.enqueue_cell(
                 symbol,
                 timeframe,
                 trigger_code="SUB_60_ACCURACY_GAP",
-                discomfort_score=compute_discomfort_score(wr_res, pf_res, 0),
+                discomfort_score=eff_sc,
                 now_ts=now_ts,
                 force_bypass_cooldown=False,
                 latest_bar_ts=last_bar_ts,
                 tf_sec=tf_sec,
+                priority_tier_override=-1 if is_unshielded_visible else None,
             )
             if ok:
                 self._notify_wake()
@@ -1253,20 +1277,38 @@ class ReactiveBrainTrainer:
             need_train = False
             eff_trig = trigger_code
             score = 22.0
-            if row.get("override_tier") in ("STEPPING_STONE", "SELECTIVE_SNIPER_60_PLUS"):
+            prio_override: Optional[int] = None
+            min_n_row = 6 if tf == "4h" else 8
+            sym_up = sym.strip().upper()
+            is_unshielded_sub60 = (
+                not bool(row.get("shielded"))
+                and not row.get("override_tier")
+                and wr_c is not None
+                and n_c >= min_n_row
+                and float(wr_c) < 60.0
+            )
+            if is_unshielded_sub60:
+                need_train = True
+                prio_override = -1
+                base_sc = compute_discomfort_score(float(wr_c), pf_c, 0)
+                score = min(100.0, base_sc + (20.0 if sym_up in SUPER_PRIORITY_SYMBOLS else 0.0))
+            elif row.get("override_tier") in ("STEPPING_STONE", "SELECTIVE_SNIPER_60_PLUS"):
                 need_train = True
                 eff_trig = "STEPPING_STONE_HUNGER"
                 score = compute_discomfort_score(float(wr_c or 56.0), pf_c, 0)
+            elif wr_c is not None and n_c >= min_n_row and float(wr_c) < 60.0 and not bool(row.get("shielded")):
+                need_train = True
+                prio_override = -1
+                base_sc = compute_discomfort_score(float(wr_c), pf_c, 0)
+                score = min(100.0, base_sc + (20.0 if sym_up in SUPER_PRIORITY_SYMBOLS else 0.0))
             elif bool(row.get("shielded")):
                 need_train = True
                 eff_trig = "SHIELD_RETEST_6H"
-                score = 38.0 if sym in PRIORITY_CORE_SYMBOLS else 28.0
-            elif wr_c is not None and n_c >= 8 and float(wr_c) < 60.0:
-                need_train = True
-                score = compute_discomfort_score(float(wr_c), pf_c, 0)
+                prio_override = 1 if sym_up in SUPER_PRIORITY_SYMBOLS else 2
+                score = 38.0 if sym_up in SUPER_PRIORITY_SYMBOLS else 28.0
             elif not bool(row.get("has_dedicated_slot")):
                 need_train = True
-                score = 26.0 if sym in PRIORITY_CORE_SYMBOLS else 18.0
+                score = 26.0 if sym_up in SUPER_PRIORITY_SYMBOLS else 18.0
             elif force and (wr_c is None or float(wr_c) < 62.0):
                 need_train = True
                 score = compute_discomfort_score(float(wr_c or 52.0), pf_c, 0)
@@ -1278,8 +1320,9 @@ class ReactiveBrainTrainer:
                     trigger_code=eff_trig,
                     discomfort_score=score,
                     now_ts=ts_now,
-                    force_bypass_cooldown=force,
+                    force_bypass_cooldown=bool(force or is_unshielded_sub60),
                     tf_sec=int(TF_SEC_MAP.get(tf, 900)),
+                    priority_tier_override=prio_override,
                 ):
                     enqueued += 1
 

@@ -219,14 +219,15 @@ def _read_active_quarantine_shields_on_conn(conn: Optional[sqlite3.Connection]) 
             ).fetchall()
             for r in rows:
                 st_j = json.loads(r[4] or "{}") if r[4] else {}
-                if isinstance(st_j, dict) and bool(st_j.get("full_window_quarantine", False)):
-                    out[str(r[0])] = {
-                        "quarantine": True,
-                        "min_confluence": int(r[1] or 2),
-                        "p_min": round(float(r[2] or 0.64), 3),
-                        "strict_entry": bool(r[3]),
-                        "aplus_only": bool(st_j.get("aplus_only", True)),
-                    }
+                if not isinstance(st_j, dict):
+                    st_j = {}
+                out[str(r[0])] = {
+                    "quarantine": True,
+                    "min_confluence": int(r[1] or 2),
+                    "p_min": round(float(r[2] or 0.64), 3),
+                    "strict_entry": bool(r[3]),
+                    "aplus_only": True,
+                }
         except Exception:
             return {}
         return out
@@ -346,7 +347,7 @@ def active_slot_fingerprint(symbol: str, asset_class: str, timeframe: str) -> st
         eff = _augment_runtime_gold_slot(symbol, timeframe, apply_core_override(slot, symbol, timeframe))
         if "core_override" not in eff:
             sh = live_precision_shield_for(symbol, timeframe)
-            if isinstance(sh, dict) and bool(sh.get("active", True)) and bool(sh.get("full_window_quarantine", False)):
+            if isinstance(sh, dict) and bool(sh.get("active", True)):
                 eff = _attach_quarantine_shield_fp(
                     eff,
                     {
@@ -354,7 +355,7 @@ def active_slot_fingerprint(symbol: str, asset_class: str, timeframe: str) -> st
                         "min_confluence": int(sh.get("min_confluence") or 2),
                         "p_min": round(float(sh.get("p_min") or 0.64), 3),
                         "strict_entry": bool(sh.get("strict_entry", True)),
-                        "aplus_only": bool(sh.get("aplus_only", True)),
+                        "aplus_only": True,
                     },
                 )
         return slot_fingerprint(eff)

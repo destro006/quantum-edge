@@ -847,6 +847,7 @@ def evaluate_unified_core_sync(
     now_ts: Optional[float] = None,
     cost_mult: float = 1.0,
     btc_leader_timeline: Optional[dict[str, np.ndarray]] = None,
+    precision_shield: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Full engine result (same shape as `evaluate_nova_series_sync`) produced by the unified core alone."""
     from app.nova import NOVA_ENGINE_ID, NOVA_ENGINE_VERSION
@@ -861,7 +862,32 @@ def evaluate_unified_core_sync(
     from app.nova.simulator import cost_rate_for_asset, describe_v2_exit_matrix_tr, summarize_nova_signals
     from app.quant import engine_lab as E
 
-    core = slot["core"]
+    raw_core = dict(slot["core"])
+    shield_active = bool(
+        isinstance(precision_shield, dict)
+        and bool(precision_shield.get("active", True))
+        and not slot.get("core_override")
+        and f"{str(symbol or '').strip().upper()}|{nova_tf}" not in ("XAUUSD|5m", "XAUUSD|10m")
+    )
+    if shield_active:
+        bks_sh = raw_core.get("books") or {}
+        min_bk_len = min(len(bks_sh.get("1") or ()), len(bks_sh.get("-1") or ()))
+        req_conf = max(2, int((precision_shield or {}).get("min_confluence") or 2))
+        eff_votes = min(req_conf, max(1, min_bk_len)) if min_bk_len > 0 else req_conf
+        req_p_min = max(float(raw_core.get("p_min") or 0.0), float((precision_shield or {}).get("p_min") or 0.64))
+        cur_entry = str(raw_core.get("entry") or "MARKET").upper()
+        strict_entry_m = cur_entry if cur_entry in ("BODY_CLOSE_STRICT", "LIMIT_PULLBACK_STRICT") else "BODY_CLOSE_STRICT"
+        core = {
+            **raw_core,
+            "min_agree": eff_votes,
+            "min_votes": eff_votes,
+            "p_min": req_p_min,
+            "entry": strict_entry_m,
+            "one_open_per_side": True,
+            "cooldown_bars": max(int(raw_core.get("cooldown_bars") or 0), 4 if nova_tf in ("1m", "5m") else 2),
+        }
+    else:
+        core = raw_core
     tf_tr = TF_LABELS_TR.get(nova_tf, nova_tf)
     tf_sec = int(TF_SEC_MAP.get(nova_tf, 900))
     asset_group = resolve_asset_group(symbol, asset_class)
@@ -905,6 +931,14 @@ def evaluate_unified_core_sync(
     cost = cost_rate_for_asset(symbol, asset_class) * max(0.0, float(cost_mult))
     signals = evaluate_core_signals(x, core, symbol=symbol, asset_class=asset_class, tf=nova_tf, decimals=decimals,
                                     warmup=NOVA_WARMUP_BARS, cost_rate=cost)
+    if shield_active:
+        p_min_sh = float((precision_shield or {}).get("p_min") or 0.64)
+        signals = [
+            s
+            for s in signals
+            if str(s.get("quality_grade") or "A") == "A+"
+            and (bool(s.get("is_consensus")) or float(s.get("p_edge") or 0.0) >= p_min_sh)
+        ]
     last_i = len(clean) - 1
     last_ts = int(x["t"][last_i])
     adx_last = float(np.nan_to_num(x["adx"][last_i], nan=0.0))
@@ -926,6 +960,7 @@ def evaluate_unified_core_sync(
              "evaluated_now_ts": round(float(now_ts), 3) if now_ts is not None else None, "closed_bars_used": len(clean)}
     return {
         **base,
+        **({"precision_shield": precision_shield} if shield_active else {}),
         "ai_cortex": summarize_signals_pathology(symbol, tf_tr, signals, benched_engines=[], promoted_engines=[],
                                                  fast_harvest_active=False, sl_buffer_mult=1.0,
                                                  active_archetype_boost_tr="Birleşik AI Çekirdeği"),
